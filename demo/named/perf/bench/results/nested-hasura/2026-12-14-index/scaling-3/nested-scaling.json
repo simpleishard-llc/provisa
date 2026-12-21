@@ -1,0 +1,5431 @@
+{
+ "part": "scaling",
+ "cpus": {
+  "product": 8,
+  "postgresql": 14,
+  "harness": 8
+ },
+ "steps": [
+  {
+   "product": "provisa",
+   "cpus": 1,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 1,
+   "requests": 5165,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.50007,
+   "cpu_s": 0.071109,
+   "p50_ms": 0.151227,
+   "p95_ms": 1.408118,
+   "p99_ms": 2.38759,
+   "rps": 3443.1726519429094,
+   "cpu_seconds": {
+    "product": 0.8120169999999973,
+    "postgresql": 0.784637
+   },
+   "cpu_ms_per_request": {
+    "product": 0.15721529525653385,
+    "postgresql": 0.15191423039690224
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 230.55179090029043,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 5165,
+     "p50_ms": 0.151227,
+     "p95_ms": 1.408118,
+     "p99_ms": 2.38759
+    }
+   ],
+   "served": {
+    "rust": 6728,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 761036800,
+     "anonymous": 688181248
+    },
+    "postgresql": {
+     "all": 2020229120,
+     "anonymous": 110272512
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 1,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 16,
+   "requests": 16752,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500078,
+   "cpu_s": 0.30389,
+   "p50_ms": 0.582246,
+   "p95_ms": 5.497727,
+   "p99_ms": 7.876395,
+   "rps": 11167.419294196701,
+   "cpu_seconds": {
+    "product": 1.4977859999999978,
+    "postgresql": 3.696580000000001
+   },
+   "cpu_ms_per_request": {
+    "product": 0.0894093839541546,
+    "postgresql": 0.22066499522445085
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 230.5733046800382,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 16752,
+     "p50_ms": 0.582246,
+     "p95_ms": 5.497727,
+     "p99_ms": 7.876395
+    }
+   ],
+   "served": {
+    "rust": 22918,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 762056704,
+     "anonymous": 689176576
+    },
+    "postgresql": {
+     "all": 2020859904,
+     "anonymous": 110395392
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 1,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 64,
+   "requests": 15699,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500094,
+   "cpu_s": 0.300716,
+   "p50_ms": 5.624245,
+   "p95_ms": 11.73208,
+   "p99_ms": 14.521797,
+   "rps": 10465.344171765235,
+   "cpu_seconds": {
+    "product": 1.4990760000000023,
+    "postgresql": 3.5779289999999975
+   },
+   "cpu_ms_per_request": {
+    "product": 0.09548862984903511,
+    "postgresql": 0.22790808331740858
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 230.57366711255494,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 15699,
+     "p50_ms": 5.624245,
+     "p95_ms": 11.73208,
+     "p99_ms": 14.521797
+    }
+   ],
+   "served": {
+    "rust": 21145,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 762339328,
+     "anonymous": 689786880
+    },
+    "postgresql": {
+     "all": 2021101568,
+     "anonymous": 110403584
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 1,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 1,
+   "requests": 134,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500098,
+   "cpu_s": 0.049829,
+   "p50_ms": 5.675589,
+   "p95_ms": 44.395687,
+   "p99_ms": 110.996442,
+   "rps": 89.32749727017836,
+   "cpu_seconds": {
+    "product": 0.08409899999999482,
+    "postgresql": 1.4029610000000048
+   },
+   "cpu_ms_per_request": {
+    "product": 0.6276044776119016,
+    "postgresql": 10.469858208955259
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 149333.62686567163,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 134,
+     "p50_ms": 5.675589,
+     "p95_ms": 44.395687,
+     "p99_ms": 110.996442
+    }
+   ],
+   "served": {
+    "rust": 192,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 780423168,
+     "anonymous": 707096576
+    },
+    "postgresql": {
+     "all": 2083278848,
+     "anonymous": 112332800
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 1,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 16,
+   "requests": 980,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500086,
+   "cpu_s": 0.375689,
+   "p50_ms": 18.163406,
+   "p95_ms": 42.625736,
+   "p99_ms": 189.428925,
+   "rps": 653.2958777030117,
+   "cpu_seconds": {
+    "product": 0.39030300000000295,
+    "postgresql": 14.603761000000006
+   },
+   "cpu_ms_per_request": {
+    "product": 0.39826836734694177,
+    "postgresql": 14.901796938775517
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 149283.57346938775,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 980,
+     "p50_ms": 18.163406,
+     "p95_ms": 42.625736,
+     "p99_ms": 189.428925
+    }
+   ],
+   "served": {
+    "rust": 1334,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 781295616,
+     "anonymous": 707096576
+    },
+    "postgresql": {
+     "all": 2083766272,
+     "anonymous": 112558080
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 1,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 64,
+   "requests": 986,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500101,
+   "cpu_s": 0.377678,
+   "p50_ms": 87.323493,
+   "p95_ms": 137.399016,
+   "p99_ms": 260.951986,
+   "rps": 657.2890758688916,
+   "cpu_seconds": {
+    "product": 0.4000559999999993,
+    "postgresql": 14.523094
+   },
+   "cpu_ms_per_request": {
+    "product": 0.4057363083164293,
+    "postgresql": 14.729304259634889
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 149286.04462474646,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 986,
+     "p50_ms": 87.323493,
+     "p95_ms": 137.399016,
+     "p99_ms": 260.951986
+    }
+   ],
+   "served": {
+    "rust": 1386,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 781803520,
+     "anonymous": 707125248
+    },
+    "postgresql": {
+     "all": 2084225024,
+     "anonymous": 112566272
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 1,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 1,
+   "requests": 2256,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500111,
+   "cpu_s": 0.174916,
+   "p50_ms": 0.579497,
+   "p95_ms": 0.709559,
+   "p99_ms": 3.227888,
+   "rps": 1503.8887122352946,
+   "cpu_seconds": {
+    "product": 0.4880599999999973,
+    "postgresql": 0.7926130000000029
+   },
+   "cpu_ms_per_request": {
+    "product": 0.2163386524822683,
+    "postgresql": 0.3513355496453914
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 28656.277482269503,
+   "rows_mean": 182.03235815602838,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 2256,
+     "p50_ms": 0.579497,
+     "p95_ms": 0.709559,
+     "p99_ms": 3.227888
+    }
+   ],
+   "served": {
+    "rust": 2959,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 788123648,
+     "anonymous": 713596928
+    },
+    "postgresql": {
+     "all": 2089189376,
+     "anonymous": 114601984
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 1,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 16,
+   "requests": 8870,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500081,
+   "cpu_s": 0.326181,
+   "p50_ms": 1.728718,
+   "p95_ms": 5.97366,
+   "p99_ms": 8.515194,
+   "rps": 5913.014030575682,
+   "cpu_seconds": {
+    "product": 1.4910959999999989,
+    "postgresql": 4.1814779999999985
+   },
+   "cpu_ms_per_request": {
+    "product": 0.16810552423900776,
+    "postgresql": 0.4714180383314541
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 28695.87429537768,
+   "rows_mean": 182.29921082299887,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 8870,
+     "p50_ms": 1.728718,
+     "p95_ms": 5.97366,
+     "p99_ms": 8.515194
+    }
+   ],
+   "served": {
+    "rust": 12173,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 788377600,
+     "anonymous": 713904128
+    },
+    "postgresql": {
+     "all": 2090422272,
+     "anonymous": 114606080
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 1,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 64,
+   "requests": 8921,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.50008,
+   "cpu_s": 0.369774,
+   "p50_ms": 10.393302,
+   "p95_ms": 18.330112,
+   "p99_ms": 20.937787,
+   "rps": 5947.016159138179,
+   "cpu_seconds": {
+    "product": 1.489569000000003,
+    "postgresql": 4.276775999999998
+   },
+   "cpu_ms_per_request": {
+    "product": 0.16697332137652765,
+    "postgresql": 0.4794054478197509
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 28698.951911220716,
+   "rows_mean": 182.31823786571013,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 8921,
+     "p50_ms": 10.393302,
+     "p95_ms": 18.330112,
+     "p99_ms": 20.937787
+    }
+   ],
+   "served": {
+    "rust": 12101,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 788828160,
+     "anonymous": 713908224
+    },
+    "postgresql": {
+     "all": 2093920256,
+     "anonymous": 114634752
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 1,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 1,
+   "requests": 564,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400074,
+   "cpu_s": 0.157781,
+   "p50_ms": 4.017839,
+   "p95_ms": 4.76523,
+   "p99_ms": 5.534237,
+   "rps": 234.99275439007297,
+   "cpu_seconds": {
+    "product": 0.6276620000000008,
+    "postgresql": 2.0549800000000005
+   },
+   "cpu_ms_per_request": {
+    "product": 1.1128758865248243,
+    "postgresql": 3.643581560283689
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 376696.75,
+   "rows_mean": 2395.79609929078,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 564,
+     "p50_ms": 4.017839,
+     "p95_ms": 4.76523,
+     "p99_ms": 5.534237
+    }
+   ],
+   "served": {
+    "rust": 669,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 824307712,
+     "anonymous": 749191168
+    },
+    "postgresql": {
+     "all": 2106916864,
+     "anonymous": 117313536
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 1,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 16,
+   "requests": 2552,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400091,
+   "cpu_s": 0.275885,
+   "p50_ms": 14.042229,
+   "p95_ms": 22.197896,
+   "p99_ms": 29.098234,
+   "rps": 1063.293016806446,
+   "cpu_seconds": {
+    "product": 2.400821999999998,
+    "postgresql": 10.974270000000018
+   },
+   "cpu_ms_per_request": {
+    "product": 0.940760971786833,
+    "postgresql": 4.300262539184961
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 377310.3036833856,
+   "rows_mean": 2399.8655956112852,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 2552,
+     "p50_ms": 14.042229,
+     "p95_ms": 22.197896,
+     "p99_ms": 29.098234
+    }
+   ],
+   "served": {
+    "rust": 3118,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 825290752,
+     "anonymous": 749817856
+    },
+    "postgresql": {
+     "all": 2108645376,
+     "anonymous": 117346304
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 1,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 64,
+   "requests": 2625,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400104,
+   "cpu_s": 0.303089,
+   "p50_ms": 56.545012,
+   "p95_ms": 80.782955,
+   "p99_ms": 84.7706,
+   "rps": 1093.7026062203972,
+   "cpu_seconds": {
+    "product": 2.399778000000005,
+    "postgresql": 11.578701999999993
+   },
+   "cpu_ms_per_request": {
+    "product": 0.9142011428571447,
+    "postgresql": 4.410934095238092
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 377421.1843809524,
+   "rows_mean": 2400.600761904762,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 2625,
+     "p50_ms": 56.545012,
+     "p95_ms": 80.782955,
+     "p99_ms": 84.7706
+    }
+   ],
+   "served": {
+    "rust": 3236,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 825221120,
+     "anonymous": 749821952
+    },
+    "postgresql": {
+     "all": 2108444672,
+     "anonymous": 117350400
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 1,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 1,
+   "requests": 1573,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500104,
+   "cpu_s": 0.046911,
+   "p50_ms": 0.828734,
+   "p95_ms": 1.500321,
+   "p99_ms": 2.435786,
+   "rps": 1048.5939641518187,
+   "cpu_seconds": {
+    "product": 1.058134,
+    "postgresql": 0.3691379999999924
+   },
+   "cpu_ms_per_request": {
+    "product": 0.6726853146853147,
+    "postgresql": 0.23467132867132384
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 239.31150667514305,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 1573,
+     "p50_ms": 0.828734,
+     "p95_ms": 1.500321,
+     "p99_ms": 2.435786
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 167968768,
+     "anonymous": 160583680
+    },
+    "postgresql": {
+     "all": 2218319872,
+     "anonymous": 210894848
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 1,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 16,
+   "requests": 1905,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500099,
+   "cpu_s": 0.066696,
+   "p50_ms": 11.356801,
+   "p95_ms": 22.561905,
+   "p99_ms": 28.476422,
+   "rps": 1269.9161855317548,
+   "cpu_seconds": {
+    "product": 1.4997449999999999,
+    "postgresql": 0.4611769999999922
+   },
+   "cpu_ms_per_request": {
+    "product": 0.787267716535433,
+    "postgresql": 0.24208766404199064
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 239.42729658792652,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 1905,
+     "p50_ms": 11.356801,
+     "p95_ms": 22.561905,
+     "p99_ms": 28.476422
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 168411136,
+     "anonymous": 160604160
+    },
+    "postgresql": {
+     "all": 2214035456,
+     "anonymous": 205307904
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 1,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 64,
+   "requests": 1815,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.50008,
+   "cpu_s": 0.068779,
+   "p50_ms": 23.590412,
+   "p95_ms": 216.696378,
+   "p99_ms": 234.468645,
+   "rps": 1209.935470108261,
+   "cpu_seconds": {
+    "product": 1.4998950000000004,
+    "postgresql": 0.5208560000000091
+   },
+   "cpu_ms_per_request": {
+    "product": 0.8263884297520664,
+    "postgresql": 0.28697300275482596
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 239.4044077134986,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 1815,
+     "p50_ms": 23.590412,
+     "p95_ms": 216.696378,
+     "p99_ms": 234.468645
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 169902080,
+     "anonymous": 162123776
+    },
+    "postgresql": {
+     "all": 2213961728,
+     "anonymous": 205307904
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 1,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 1,
+   "requests": 95,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.50011,
+   "cpu_s": 0.037323,
+   "p50_ms": 8.60247,
+   "p95_ms": 82.301068,
+   "p99_ms": 159.301348,
+   "rps": 63.3286892294565,
+   "cpu_seconds": {
+    "product": 0.09910599999999992,
+    "postgresql": 1.3659419999999898
+   },
+   "cpu_ms_per_request": {
+    "product": 1.043221052631578,
+    "postgresql": 14.378336842105156
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 157391.0105263158,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 95,
+     "p50_ms": 8.60247,
+     "p95_ms": 82.301068,
+     "p99_ms": 159.301348
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 204394496,
+     "anonymous": 197001216
+    },
+    "postgresql": {
+     "all": 2228977664,
+     "anonymous": 212480000
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 1,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 16,
+   "requests": 767,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500106,
+   "cpu_s": 0.306755,
+   "p50_ms": 20.478682,
+   "p95_ms": 59.692966,
+   "p99_ms": 356.314429,
+   "rps": 511.29720166441575,
+   "cpu_seconds": {
+    "product": 0.8174320000000002,
+    "postgresql": 19.651314000000013
+   },
+   "cpu_ms_per_request": {
+    "product": 1.0657522816166887,
+    "postgresql": 25.62100912646677
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 157286.79921773143,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 767,
+     "p50_ms": 20.478682,
+     "p95_ms": 59.692966,
+     "p99_ms": 356.314429
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 231550976,
+     "anonymous": 224960512
+    },
+    "postgresql": {
+     "all": 2232541184,
+     "anonymous": 213217280
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 1,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 64,
+   "requests": 812,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500106,
+   "cpu_s": 0.333401,
+   "p50_ms": 85.507593,
+   "p95_ms": 211.952848,
+   "p99_ms": 687.642403,
+   "rps": 541.2950818142185,
+   "cpu_seconds": {
+    "product": 0.8984080000000016,
+    "postgresql": 20.975559000000004
+   },
+   "cpu_ms_per_request": {
+    "product": 1.1064137931034503,
+    "postgresql": 25.831969211822667
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 157282.60467980296,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 812,
+     "p50_ms": 85.507593,
+     "p95_ms": 211.952848,
+     "p99_ms": 687.642403
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 234369024,
+     "anonymous": 226299904
+    },
+    "postgresql": {
+     "all": 2238713856,
+     "anonymous": 217313280
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 1,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 1,
+   "requests": 887,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500083,
+   "cpu_s": 0.109795,
+   "p50_ms": 1.604315,
+   "p95_ms": 1.819116,
+   "p99_ms": 1.89724,
+   "rps": 591.3006146993199,
+   "cpu_seconds": {
+    "product": 0.6896710000000006,
+    "postgresql": 0.6559420000000102
+   },
+   "cpu_ms_per_request": {
+    "product": 0.7775321307779037,
+    "postgresql": 0.739506200676449
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 30331.545659526495,
+   "rows_mean": 182.8173618940248,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 887,
+     "p50_ms": 1.604315,
+     "p95_ms": 1.819116,
+     "p99_ms": 1.89724
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 191262720,
+     "anonymous": 184688640
+    },
+    "postgresql": {
+     "all": 2266497024,
+     "anonymous": 233189376
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 1,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 16,
+   "requests": 1566,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500101,
+   "cpu_s": 0.194597,
+   "p50_ms": 13.908127,
+   "p95_ms": 25.812791,
+   "p99_ms": 31.129946,
+   "rps": 1043.9297087329453,
+   "cpu_seconds": {
+    "product": 1.4993480000000012,
+    "postgresql": 1.416685000000001
+   },
+   "cpu_ms_per_request": {
+    "product": 0.9574380587484044,
+    "postgresql": 0.9046519795657734
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 30243.294380587486,
+   "rows_mean": 182.25095785440612,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 1566,
+     "p50_ms": 13.908127,
+     "p95_ms": 25.812791,
+     "p99_ms": 31.129946
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 191598592,
+     "anonymous": 184688640
+    },
+    "postgresql": {
+     "all": 2267463680,
+     "anonymous": 233193472
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 1,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 64,
+   "requests": 1542,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500084,
+   "cpu_s": 0.196733,
+   "p50_ms": 59.757777,
+   "p95_ms": 72.932924,
+   "p99_ms": 77.382678,
+   "rps": 1027.9424352236274,
+   "cpu_seconds": {
+    "product": 1.4989600000000003,
+    "postgresql": 1.405856
+   },
+   "cpu_ms_per_request": {
+    "product": 0.972088197146563,
+    "postgresql": 0.9117094682230868
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 30311.86900129702,
+   "rows_mean": 182.69001297016862,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 1542,
+     "p50_ms": 59.757777,
+     "p95_ms": 72.932924,
+     "p99_ms": 77.382678
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 192536576,
+     "anonymous": 185274368
+    },
+    "postgresql": {
+     "all": 2273267712,
+     "anonymous": 236969984
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 1,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 1,
+   "requests": 243,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400102,
+   "cpu_s": 0.166621,
+   "p50_ms": 9.318542,
+   "p95_ms": 11.083726,
+   "p99_ms": 11.411429,
+   "rps": 101.24569705787505,
+   "cpu_seconds": {
+    "product": 0.3201800000000006,
+    "postgresql": 1.9943590000000313
+   },
+   "cpu_ms_per_request": {
+    "product": 1.3176131687242822,
+    "postgresql": 8.2072386831277
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 396721.9012345679,
+   "rows_mean": 2392.9423868312756,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 243,
+     "p50_ms": 9.318542,
+     "p95_ms": 11.083726,
+     "p99_ms": 11.411429
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 302780416,
+     "anonymous": 297541632
+    },
+    "postgresql": {
+     "all": 2297630720,
+     "anonymous": 257245184
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 1,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 16,
+   "requests": 1778,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400085,
+   "cpu_s": 0.228251,
+   "p50_ms": 20.528081,
+   "p95_ms": 32.982645,
+   "p99_ms": 39.250191,
+   "rps": 740.8070964153353,
+   "cpu_seconds": {
+    "product": 2.248193999999998,
+    "postgresql": 23.242958999999985
+   },
+   "cpu_ms_per_request": {
+    "product": 1.2644510686164219,
+    "postgresql": 13.072530371203591
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 397859.11304836895,
+   "rows_mean": 2400.110798650169,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 1778,
+     "p50_ms": 20.528081,
+     "p95_ms": 32.982645,
+     "p99_ms": 39.250191
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 300097536,
+     "anonymous": 295907328
+    },
+    "postgresql": {
+     "all": 2309570560,
+     "anonymous": 261619712
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 1,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 64,
+   "requests": 1706,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400087,
+   "cpu_s": 0.228073,
+   "p50_ms": 86.802495,
+   "p95_ms": 134.260859,
+   "p99_ms": 158.769885,
+   "rps": 710.8075665590455,
+   "cpu_seconds": {
+    "product": 2.358853,
+    "postgresql": 23.732110999999975
+   },
+   "cpu_ms_per_request": {
+    "product": 1.3826805392731536,
+    "postgresql": 13.910967760844065
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 398203.2919109027,
+   "rows_mean": 2402.2801875732707,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 1706,
+     "p50_ms": 86.802495,
+     "p95_ms": 134.260859,
+     "p99_ms": 158.769885
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 304939008,
+     "anonymous": 298045440
+    },
+    "postgresql": {
+     "all": 2320539648,
+     "anonymous": 269922304
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 2,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 1,
+   "requests": 4614,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500099,
+   "cpu_s": 0.07209,
+   "p50_ms": 0.192165,
+   "p95_ms": 1.428446,
+   "p99_ms": 2.727773,
+   "rps": 3075.7969973981717,
+   "cpu_seconds": {
+    "product": 2.065585999999996,
+    "postgresql": 0.724222999999995
+   },
+   "cpu_ms_per_request": {
+    "product": 0.4476779367143468,
+    "postgresql": 0.1569620719549187
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 230.51647160814912,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 4614,
+     "p50_ms": 0.192165,
+     "p95_ms": 1.428446,
+     "p99_ms": 2.727773
+    }
+   ],
+   "served": {
+    "rust": 6145,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 1392889856,
+     "anonymous": 1302085632
+    },
+    "postgresql": {
+     "all": 2281512960,
+     "anonymous": 200855552
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 2,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 16,
+   "requests": 17892,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500079,
+   "cpu_s": 0.334606,
+   "p50_ms": 0.616355,
+   "p95_ms": 5.087277,
+   "p99_ms": 8.339096,
+   "rps": 11927.37182508388,
+   "cpu_seconds": {
+    "product": 2.999135999999993,
+    "postgresql": 3.8410939999999982
+   },
+   "cpu_ms_per_request": {
+    "product": 0.16762441314553952,
+    "postgresql": 0.2146822043371338
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 230.5552202101498,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 17892,
+     "p50_ms": 0.616355,
+     "p95_ms": 5.087277,
+     "p99_ms": 8.339096
+    }
+   ],
+   "served": {
+    "rust": 26278,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 1392885760,
+     "anonymous": 1302102016
+    },
+    "postgresql": {
+     "all": 2281553920,
+     "anonymous": 201424896
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 2,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 64,
+   "requests": 19133,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500082,
+   "cpu_s": 0.376177,
+   "p50_ms": 4.861728,
+   "p95_ms": 9.730114,
+   "p99_ms": 13.389549,
+   "rps": 12754.6360798943,
+   "cpu_seconds": {
+    "product": 2.9988400000000155,
+    "postgresql": 4.079633000000001
+   },
+   "cpu_ms_per_request": {
+    "product": 0.1567365285109505,
+    "postgresql": 0.21322495165421007
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 230.58725761772854,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 19133,
+     "p50_ms": 4.861728,
+     "p95_ms": 9.730114,
+     "p99_ms": 13.389549
+    }
+   ],
+   "served": {
+    "rust": 25558,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 1393782784,
+     "anonymous": 1302716416
+    },
+    "postgresql": {
+     "all": 2281279488,
+     "anonymous": 200863744
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 2,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 1,
+   "requests": 134,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500123,
+   "cpu_s": 0.048312,
+   "p50_ms": 5.722045,
+   "p95_ms": 41.829808,
+   "p99_ms": 112.076871,
+   "rps": 89.32600860062807,
+   "cpu_seconds": {
+    "product": 0.09287100000000237,
+    "postgresql": 1.390133999999989
+   },
+   "cpu_ms_per_request": {
+    "product": 0.6930671641791222,
+    "postgresql": 10.374134328358128
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 149333.62686567163,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 134,
+     "p50_ms": 5.722045,
+     "p95_ms": 41.829808,
+     "p99_ms": 112.076871
+    }
+   ],
+   "served": {
+    "rust": 192,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 1433788416,
+     "anonymous": 1342435328
+    },
+    "postgresql": {
+     "all": 2291412992,
+     "anonymous": 204132352
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 2,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 16,
+   "requests": 979,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.50009,
+   "cpu_s": 0.374263,
+   "p50_ms": 16.804797,
+   "p95_ms": 47.517667,
+   "p99_ms": 220.037796,
+   "rps": 652.6275090161257,
+   "cpu_seconds": {
+    "product": 0.4812769999999773,
+    "postgresql": 17.557995000000005
+   },
+   "cpu_ms_per_request": {
+    "product": 0.4916006128702526,
+    "postgresql": 17.934622063329936
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 149288.9591419816,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 979,
+     "p50_ms": 16.804797,
+     "p95_ms": 47.517667,
+     "p99_ms": 220.037796
+    }
+   ],
+   "served": {
+    "rust": 1352,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 1433899008,
+     "anonymous": 1342590976
+    },
+    "postgresql": {
+     "all": 2293485568,
+     "anonymous": 205611008
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 2,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 64,
+   "requests": 943,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500086,
+   "cpu_s": 0.348082,
+   "p50_ms": 91.144747,
+   "p95_ms": 143.518728,
+   "p99_ms": 457.387452,
+   "rps": 628.6306251774898,
+   "cpu_seconds": {
+    "product": 0.4993650000000116,
+    "postgresql": 20.814839000000006
+   },
+   "cpu_ms_per_request": {
+    "product": 0.5295493107105107,
+    "postgresql": 22.073000000000008
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 149289.17709437964,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 943,
+     "p50_ms": 91.144747,
+     "p95_ms": 143.518728,
+     "p99_ms": 457.387452
+    }
+   ],
+   "served": {
+    "rust": 1353,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 1434370048,
+     "anonymous": 1342603264
+    },
+    "postgresql": {
+     "all": 2295115776,
+     "anonymous": 204857344
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 2,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 1,
+   "requests": 2397,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500107,
+   "cpu_s": 0.189795,
+   "p50_ms": 0.570498,
+   "p95_ms": 0.693933,
+   "p99_ms": 0.747192,
+   "rps": 1597.8860174640874,
+   "cpu_seconds": {
+    "product": 0.6286320000000103,
+    "postgresql": 0.7938290000000165
+   },
+   "cpu_ms_per_request": {
+    "product": 0.2622578222778516,
+    "postgresql": 0.3311760534000903
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 28659.181476846057,
+   "rows_mean": 182.05131414267834,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 2397,
+     "p50_ms": 0.570498,
+     "p95_ms": 0.693933,
+     "p99_ms": 0.747192
+    }
+   ],
+   "served": {
+    "rust": 3164,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 1439645696,
+     "anonymous": 1348374528
+    },
+    "postgresql": {
+     "all": 2302148608,
+     "anonymous": 210059264
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 2,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 16,
+   "requests": 9644,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500074,
+   "cpu_s": 0.296055,
+   "p50_ms": 1.706486,
+   "p95_ms": 5.696606,
+   "p99_ms": 8.145832,
+   "rps": 6429.016168535686,
+   "cpu_seconds": {
+    "product": 2.9751190000000065,
+    "postgresql": 4.660875000000033
+   },
+   "cpu_ms_per_request": {
+    "product": 0.30849429697221137,
+    "postgresql": 0.48329272086271596
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 28705.6358357528,
+   "rows_mean": 182.36437163002904,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 9644,
+     "p50_ms": 1.706486,
+     "p95_ms": 5.696606,
+     "p99_ms": 8.145832
+    }
+   ],
+   "served": {
+    "rust": 13758,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 1440202752,
+     "anonymous": 1348485120
+    },
+    "postgresql": {
+     "all": 2302533632,
+     "anonymous": 210079744
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 2,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 64,
+   "requests": 9961,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500087,
+   "cpu_s": 0.357205,
+   "p50_ms": 9.268115,
+   "p95_ms": 17.153812,
+   "p99_ms": 20.587015,
+   "rps": 6640.2815303379075,
+   "cpu_seconds": {
+    "product": 2.996795999999989,
+    "postgresql": 4.6685489999999845
+   },
+   "cpu_ms_per_request": {
+    "product": 0.30085292641300965,
+    "postgresql": 0.46868276277482024
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 28702.844794699326,
+   "rows_mean": 182.34313823913263,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 9961,
+     "p50_ms": 9.268115,
+     "p95_ms": 17.153812,
+     "p99_ms": 20.587015
+    }
+   ],
+   "served": {
+    "rust": 13740,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 1440067584,
+     "anonymous": 1348648960
+    },
+    "postgresql": {
+     "all": 2302619648,
+     "anonymous": 210087936
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 2,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 1,
+   "requests": 572,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400112,
+   "cpu_s": 0.145555,
+   "p50_ms": 4.021117,
+   "p95_ms": 4.688263,
+   "p99_ms": 4.826187,
+   "rps": 238.32221163012392,
+   "cpu_seconds": {
+    "product": 0.7335269999999809,
+    "postgresql": 2.11601399999995
+   },
+   "cpu_ms_per_request": {
+    "product": 1.282389860139827,
+    "postgresql": 3.6993251748250877
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 377236.5541958042,
+   "rows_mean": 2399.3793706293704,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 572,
+     "p50_ms": 4.021117,
+     "p95_ms": 4.688263,
+     "p99_ms": 4.826187
+    }
+   ],
+   "served": {
+    "rust": 677,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 1507180544,
+     "anonymous": 1415745536
+    },
+    "postgresql": {
+     "all": 2307805184,
+     "anonymous": 215793664
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 2,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 16,
+   "requests": 2998,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400102,
+   "cpu_s": 0.323108,
+   "p50_ms": 13.812875,
+   "p95_ms": 21.952528,
+   "p99_ms": 32.353313,
+   "rps": 1249.1135793395447,
+   "cpu_seconds": {
+    "product": 4.7476190000000145,
+    "postgresql": 15.250188999999978
+   },
+   "cpu_ms_per_request": {
+    "product": 1.5835953969312924,
+    "postgresql": 5.08678752501667
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 377240.6654436291,
+   "rows_mean": 2399.403935957305,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 2998,
+     "p50_ms": 13.812875,
+     "p95_ms": 21.952528,
+     "p99_ms": 32.353313
+    }
+   ],
+   "served": {
+    "rust": 3624,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 1508356096,
+     "anonymous": 1415823360
+    },
+    "postgresql": {
+     "all": 2308009984,
+     "anonymous": 215826432
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 2,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 64,
+   "requests": 3040,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400092,
+   "cpu_s": 0.341347,
+   "p50_ms": 48.85033,
+   "p95_ms": 69.502304,
+   "p99_ms": 77.623127,
+   "rps": 1266.6181129723361,
+   "cpu_seconds": {
+    "product": 4.799620000000004,
+    "postgresql": 16.212287000000003
+   },
+   "cpu_ms_per_request": {
+    "product": 1.578822368421054,
+    "postgresql": 5.332989144736843
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 377468.54375,
+   "rows_mean": 2400.9154605263157,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 3040,
+     "p50_ms": 48.85033,
+     "p95_ms": 69.502304,
+     "p99_ms": 77.623127
+    }
+   ],
+   "served": {
+    "rust": 3750,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 1508552704,
+     "anonymous": 1415995392
+    },
+    "postgresql": {
+     "all": 2308460544,
+     "anonymous": 215920640
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 2,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 1,
+   "requests": 1453,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.50008,
+   "cpu_s": 0.048477,
+   "p50_ms": 0.89237,
+   "p95_ms": 1.582528,
+   "p99_ms": 2.705051,
+   "rps": 968.615007199616,
+   "cpu_seconds": {
+    "product": 1.0548190000000002,
+    "postgresql": 0.3026320000000169
+   },
+   "cpu_ms_per_request": {
+    "product": 0.7259593943565039,
+    "postgresql": 0.20828079834825663
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 239.3331039229181,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 1453,
+     "p50_ms": 0.89237,
+     "p95_ms": 1.582528,
+     "p99_ms": 2.705051
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 176140288,
+     "anonymous": 168464384
+    },
+    "postgresql": {
+     "all": 2418139136,
+     "anonymous": 310206464
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 2,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 16,
+   "requests": 2038,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500079,
+   "cpu_s": 0.07317,
+   "p50_ms": 11.373793,
+   "p95_ms": 13.791131,
+   "p99_ms": 21.267237,
+   "rps": 1358.5951139906633,
+   "cpu_seconds": {
+    "product": 2.166378,
+    "postgresql": 0.4471529999999575
+   },
+   "cpu_ms_per_request": {
+    "product": 1.0629921491658487,
+    "postgresql": 0.21940775269870338
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 239.49509322865555,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 2038,
+     "p50_ms": 11.373793,
+     "p95_ms": 13.791131,
+     "p99_ms": 21.267237
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 175341568,
+     "anonymous": 167456768
+    },
+    "postgresql": {
+     "all": 2419314688,
+     "anonymous": 310206464
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 2,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 64,
+   "requests": 2137,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500085,
+   "cpu_s": 0.074871,
+   "p50_ms": 45.463594,
+   "p95_ms": 109.849828,
+   "p99_ms": 159.807944,
+   "rps": 1424.5859401300595,
+   "cpu_seconds": {
+    "product": 2.4448229999999995,
+    "postgresql": 0.5085860000000366
+   },
+   "cpu_ms_per_request": {
+    "product": 1.1440444548432378,
+    "postgresql": 0.2379906410856512
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 239.5507721104352,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 2137,
+     "p50_ms": 45.463594,
+     "p95_ms": 109.849828,
+     "p99_ms": 159.807944
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 177901568,
+     "anonymous": 169381888
+    },
+    "postgresql": {
+     "all": 2420158464,
+     "anonymous": 310218752
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 2,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 1,
+   "requests": 92,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500099,
+   "cpu_s": 0.036472,
+   "p50_ms": 8.77517,
+   "p95_ms": 85.201919,
+   "p99_ms": 159.767728,
+   "rps": 61.3292856004837,
+   "cpu_seconds": {
+    "product": 0.11680000000000135,
+    "postgresql": 1.397154999999998
+   },
+   "cpu_ms_per_request": {
+    "product": 1.269565217391319,
+    "postgresql": 15.186467391304324
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 157405.52173913043,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 92,
+     "p50_ms": 8.77517,
+     "p95_ms": 85.201919,
+     "p99_ms": 159.767728
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 228499456,
+     "anonymous": 222711808
+    },
+    "postgresql": {
+     "all": 2434367488,
+     "anonymous": 317480960
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 2,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 16,
+   "requests": 773,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500105,
+   "cpu_s": 0.308277,
+   "p50_ms": 20.319589,
+   "p95_ms": 56.078024,
+   "p99_ms": 337.372314,
+   "rps": 515.2972625249565,
+   "cpu_seconds": {
+    "product": 1.0853900000000003,
+    "postgresql": 19.868914000000018
+   },
+   "cpu_ms_per_request": {
+    "product": 1.404126778783959,
+    "postgresql": 25.703640362225123
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 157287.43467011643,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 773,
+     "p50_ms": 20.319589,
+     "p95_ms": 56.078024,
+     "p99_ms": 337.372314
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 234139648,
+     "anonymous": 225759232
+    },
+    "postgresql": {
+     "all": 2438066176,
+     "anonymous": 318799872
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 2,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 64,
+   "requests": 808,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500098,
+   "cpu_s": 0.309984,
+   "p50_ms": 79.300844,
+   "p95_ms": 221.398802,
+   "p99_ms": 741.712236,
+   "rps": 538.6314760768963,
+   "cpu_seconds": {
+    "product": 1.220498000000001,
+    "postgresql": 20.984847999999943
+   },
+   "cpu_ms_per_request": {
+    "product": 1.5105173267326744,
+    "postgresql": 25.971346534653396
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 157279.83292079208,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 808,
+     "p50_ms": 79.300844,
+     "p95_ms": 221.398802,
+     "p99_ms": 741.712236
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 237187072,
+     "anonymous": 229081088
+    },
+    "postgresql": {
+     "all": 2443309056,
+     "anonymous": 320167936
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 2,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 1,
+   "requests": 852,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500072,
+   "cpu_s": 0.102435,
+   "p50_ms": 1.671527,
+   "p95_ms": 1.949421,
+   "p99_ms": 2.074387,
+   "rps": 567.9727373086091,
+   "cpu_seconds": {
+    "product": 0.7241779999999984,
+    "postgresql": 0.6300750000000335
+   },
+   "cpu_ms_per_request": {
+    "product": 0.849974178403754,
+    "postgresql": 0.7395246478873633
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 30365.49530516432,
+   "rows_mean": 183.0293427230047,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 852,
+     "p50_ms": 1.671527,
+     "p95_ms": 1.949421,
+     "p99_ms": 2.074387
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 193585152,
+     "anonymous": 186986496
+    },
+    "postgresql": {
+     "all": 2478751744,
+     "anonymous": 343080960
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 2,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 16,
+   "requests": 1876,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500073,
+   "cpu_s": 0.231541,
+   "p50_ms": 12.710965,
+   "p95_ms": 16.577451,
+   "p99_ms": 22.219547,
+   "rps": 1250.6058038508793,
+   "cpu_seconds": {
+    "product": 2.3115019999999973,
+    "postgresql": 1.6690989999999601
+   },
+   "cpu_ms_per_request": {
+    "product": 1.2321439232409366,
+    "postgresql": 0.8897116204690619
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 30283.83049040512,
+   "rows_mean": 182.50479744136462,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 1876,
+     "p50_ms": 12.710965,
+     "p95_ms": 16.577451,
+     "p99_ms": 22.219547
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 197763072,
+     "anonymous": 190324736
+    },
+    "postgresql": {
+     "all": 2479763456,
+     "anonymous": 343257088
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 2,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 64,
+   "requests": 2159,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.50008,
+   "cpu_s": 0.283899,
+   "p50_ms": 42.515714,
+   "p95_ms": 53.823308,
+   "p99_ms": 57.368889,
+   "rps": 1439.2565729827743,
+   "cpu_seconds": {
+    "product": 2.764655000000001,
+    "postgresql": 1.7063100000000304
+   },
+   "cpu_ms_per_request": {
+    "product": 1.2805257063455309,
+    "postgresql": 0.7903242241778742
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 30247.579434923577,
+   "rows_mean": 182.2755905511811,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 2159,
+     "p50_ms": 42.515714,
+     "p95_ms": 53.823308,
+     "p99_ms": 57.368889
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 211271680,
+     "anonymous": 204034048
+    },
+    "postgresql": {
+     "all": 2480640000,
+     "anonymous": 343486464
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 2,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 1,
+   "requests": 231,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.4001,
+   "cpu_s": 0.167821,
+   "p50_ms": 9.774017,
+   "p95_ms": 11.605561,
+   "p99_ms": 12.005476,
+   "rps": 96.24598975042706,
+   "cpu_seconds": {
+    "product": 0.38031700000000157,
+    "postgresql": 1.9409489999999323
+   },
+   "cpu_ms_per_request": {
+    "product": 1.6463939393939464,
+    "postgresql": 8.40237662337633
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 398097.0779220779,
+   "rows_mean": 2401.6103896103896,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 231,
+     "p50_ms": 9.774017,
+     "p95_ms": 11.605561,
+     "p99_ms": 12.005476
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 332443648,
+     "anonymous": 325230592
+    },
+    "postgresql": {
+     "all": 2504314880,
+     "anonymous": 367190016
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 2,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 16,
+   "requests": 2043,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400097,
+   "cpu_s": 0.272565,
+   "p50_ms": 18.227639,
+   "p95_ms": 26.139358,
+   "p99_ms": 32.479571,
+   "rps": 851.2155967029665,
+   "cpu_seconds": {
+    "product": 3.636795000000003,
+    "postgresql": 28.361624000000006
+   },
+   "cpu_ms_per_request": {
+    "product": 1.7801248164464036,
+    "postgresql": 13.882341654429764
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 397865.87958883995,
+   "rows_mean": 2400.153206069506,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 2043,
+     "p50_ms": 18.227639,
+     "p95_ms": 26.139358,
+     "p99_ms": 32.479571
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 332070912,
+     "anonymous": 325115904
+    },
+    "postgresql": {
+     "all": 2509508608,
+     "anonymous": 371679232
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 2,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 64,
+   "requests": 2059,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400099,
+   "cpu_s": 0.28569,
+   "p50_ms": 69.984555,
+   "p95_ms": 122.658092,
+   "p99_ms": 140.475014,
+   "rps": 857.8812790639053,
+   "cpu_seconds": {
+    "product": 4.009819,
+    "postgresql": 30.48852999999997
+   },
+   "cpu_ms_per_request": {
+    "product": 1.9474594463331716,
+    "postgresql": 14.807445361826115
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 397818.72948033025,
+   "rows_mean": 2399.855755220981,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 2059,
+     "p50_ms": 69.984555,
+     "p95_ms": 122.658092,
+     "p99_ms": 140.475014
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 328646656,
+     "anonymous": 320659456
+    },
+    "postgresql": {
+     "all": 2511577088,
+     "anonymous": 374116352
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 4,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 1,
+   "requests": 5301,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500094,
+   "cpu_s": 0.076989,
+   "p50_ms": 0.173651,
+   "p95_ms": 0.860987,
+   "p99_ms": 1.618196,
+   "rps": 3533.778549877541,
+   "cpu_seconds": {
+    "product": 1.4007990000000063,
+    "postgresql": 0.9862229999999954
+   },
+   "cpu_ms_per_request": {
+    "product": 0.2642518392756096,
+    "postgresql": 0.18604470854555658
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 230.554800980947,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 5301,
+     "p50_ms": 0.173651,
+     "p95_ms": 0.860987,
+     "p99_ms": 1.618196
+    }
+   ],
+   "served": {
+    "rust": 6747,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 2558115840,
+     "anonymous": 2440130560
+    },
+    "postgresql": {
+     "all": 2494672896,
+     "anonymous": 375742464
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 4,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 16,
+   "requests": 32038,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500087,
+   "cpu_s": 0.580234,
+   "p50_ms": 0.391161,
+   "p95_ms": 2.797589,
+   "p99_ms": 4.667066,
+   "rps": 21357.42793584639,
+   "cpu_seconds": {
+    "product": 5.853289000000018,
+    "postgresql": 7.962991000000102
+   },
+   "cpu_ms_per_request": {
+    "product": 0.18269832698670385,
+    "postgresql": 0.2485483176228261
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 230.56894937262,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 32038,
+     "p50_ms": 0.391161,
+     "p95_ms": 2.797589,
+     "p99_ms": 4.667066
+    }
+   ],
+   "served": {
+    "rust": 43772,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 2558861312,
+     "anonymous": 2440237056
+    },
+    "postgresql": {
+     "all": 2494566400,
+     "anonymous": 375742464
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 4,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 64,
+   "requests": 39042,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500086,
+   "cpu_s": 0.677793,
+   "p50_ms": 1.295767,
+   "p95_ms": 7.507503,
+   "p99_ms": 10.676174,
+   "rps": 26026.507813552023,
+   "cpu_seconds": {
+    "product": 5.97922299999999,
+    "postgresql": 10.914725999999973
+   },
+   "cpu_ms_per_request": {
+    "product": 0.15314848112289306,
+    "postgresql": 0.27956370063009
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 230.57392039342247,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 39042,
+     "p50_ms": 1.295767,
+     "p95_ms": 7.507503,
+     "p99_ms": 10.676174
+    }
+   ],
+   "served": {
+    "rust": 53561,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 2559864832,
+     "anonymous": 2441826304
+    },
+    "postgresql": {
+     "all": 2495766528,
+     "anonymous": 376102912
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 4,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 1,
+   "requests": 137,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500119,
+   "cpu_s": 0.048648,
+   "p50_ms": 5.679215,
+   "p95_ms": 40.803937,
+   "p99_ms": 111.61436,
+   "rps": 91.32608813034166,
+   "cpu_seconds": {
+    "product": 0.118362999999988,
+    "postgresql": 1.409762999999998
+   },
+   "cpu_ms_per_request": {
+    "product": 0.8639635036495474,
+    "postgresql": 10.290240875912396
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 149333.54744525548,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 137,
+     "p50_ms": 5.679215,
+     "p95_ms": 40.803937,
+     "p99_ms": 111.61436
+    }
+   ],
+   "served": {
+    "rust": 195,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 2623225856,
+     "anonymous": 2504585216
+    },
+    "postgresql": {
+     "all": 2520727552,
+     "anonymous": 391168000
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 4,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 16,
+   "requests": 951,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500077,
+   "cpu_s": 0.346209,
+   "p50_ms": 15.323501,
+   "p95_ms": 50.52896,
+   "p99_ms": 317.312744,
+   "rps": 633.9674563372413,
+   "cpu_seconds": {
+    "product": 0.5226020000000062,
+    "postgresql": 20.53224499999999
+   },
+   "cpu_ms_per_request": {
+    "product": 0.5495289169295544,
+    "postgresql": 21.590162986330167
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 149284.39116719243,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 951,
+     "p50_ms": 15.323501,
+     "p95_ms": 50.52896,
+     "p99_ms": 317.312744
+    }
+   ],
+   "served": {
+    "rust": 1313,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 2624958464,
+     "anonymous": 2504826880
+    },
+    "postgresql": {
+     "all": 2513309696,
+     "anonymous": 383270912
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 4,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 64,
+   "requests": 953,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500085,
+   "cpu_s": 0.366862,
+   "p50_ms": 77.717343,
+   "p95_ms": 180.146349,
+   "p99_ms": 649.796899,
+   "rps": 635.2973331511215,
+   "cpu_seconds": {
+    "product": 0.5196599999999876,
+    "postgresql": 20.985032000000047
+   },
+   "cpu_ms_per_request": {
+    "product": 0.5452885624344046,
+    "postgresql": 22.019970619097634
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 149283.60860440714,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 953,
+     "p50_ms": 77.717343,
+     "p95_ms": 180.146349,
+     "p99_ms": 649.796899
+    }
+   ],
+   "served": {
+    "rust": 1377,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 2625392640,
+     "anonymous": 2504847360
+    },
+    "postgresql": {
+     "all": 2518597632,
+     "anonymous": 384569344
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 4,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 1,
+   "requests": 2441,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500106,
+   "cpu_s": 0.192846,
+   "p50_ms": 0.566973,
+   "p95_ms": 0.671506,
+   "p99_ms": 0.733909,
+   "rps": 1627.218343237078,
+   "cpu_seconds": {
+    "product": 0.6324970000000008,
+    "postgresql": 0.8111430000000155
+   },
+   "cpu_ms_per_request": {
+    "product": 0.2591138877509221,
+    "postgresql": 0.33229946743138694
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 28666.96353953298,
+   "rows_mean": 182.10364604670218,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 2441,
+     "p50_ms": 0.566973,
+     "p95_ms": 0.671506,
+     "p99_ms": 0.733909
+    }
+   ],
+   "served": {
+    "rust": 3234,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 2631475200,
+     "anonymous": 2511470592
+    },
+    "postgresql": {
+     "all": 2536022016,
+     "anonymous": 394104832
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 4,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 16,
+   "requests": 18196,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500073,
+   "cpu_s": 0.520304,
+   "p50_ms": 1.125681,
+   "p95_ms": 2.5583,
+   "p99_ms": 4.22964,
+   "rps": 12130.076336284968,
+   "cpu_seconds": {
+    "product": 5.427457000000004,
+    "postgresql": 8.845791000000077
+   },
+   "cpu_ms_per_request": {
+    "product": 0.29827747856671816,
+    "postgresql": 0.4861393163332643
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 28679.08606287096,
+   "rows_mean": 182.18855792481864,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 18196,
+     "p50_ms": 1.125681,
+     "p95_ms": 2.5583,
+     "p99_ms": 4.22964
+    }
+   ],
+   "served": {
+    "rust": 24905,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 2631581696,
+     "anonymous": 2511761408
+    },
+    "postgresql": {
+     "all": 2536030208,
+     "anonymous": 394133504
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 4,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 64,
+   "requests": 20346,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500088,
+   "cpu_s": 0.600568,
+   "p50_ms": 4.644572,
+   "p95_ms": 9.772743,
+   "p99_ms": 11.562004,
+   "rps": 13563.204292014867,
+   "cpu_seconds": {
+    "product": 5.983470000000011,
+    "postgresql": 10.721543999999994
+   },
+   "cpu_ms_per_request": {
+    "product": 0.2940858153936897,
+    "postgresql": 0.5269607785314064
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 28688.29465251155,
+   "rows_mean": 182.24909073036468,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 20346,
+     "p50_ms": 4.644572,
+     "p95_ms": 9.772743,
+     "p99_ms": 11.562004
+    }
+   ],
+   "served": {
+    "rust": 28622,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 2632200192,
+     "anonymous": 2511814656
+    },
+    "postgresql": {
+     "all": 2536243200,
+     "anonymous": 394174464
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 4,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 1,
+   "requests": 565,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400108,
+   "cpu_s": 0.150903,
+   "p50_ms": 4.072584,
+   "p95_ms": 4.76464,
+   "p99_ms": 4.948112,
+   "rps": 235.40607339336398,
+   "cpu_seconds": {
+    "product": 0.7243980000000079,
+    "postgresql": 2.074500999999941
+   },
+   "cpu_ms_per_request": {
+    "product": 1.2821203539823147,
+    "postgresql": 3.6716831858406036
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 376703.5185840708,
+   "rows_mean": 2395.8407079646017,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 565,
+     "p50_ms": 4.072584,
+     "p95_ms": 4.76464,
+     "p99_ms": 4.948112
+    }
+   ],
+   "served": {
+    "rust": 670,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 2744938496,
+     "anonymous": 2624573440
+    },
+    "postgresql": {
+     "all": 2547208192,
+     "anonymous": 405811200
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 4,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 16,
+   "requests": 4507,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400088,
+   "cpu_s": 0.451866,
+   "p50_ms": 8.38418,
+   "p95_ms": 11.537235,
+   "p99_ms": 13.299854,
+   "rps": 1877.8478122468841,
+   "cpu_seconds": {
+    "product": 7.0625,
+    "postgresql": 29.73179600000003
+   },
+   "cpu_ms_per_request": {
+    "product": 1.567006878189483,
+    "postgresql": 6.596804082538281
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 377349.0195251831,
+   "rows_mean": 2400.122698025294,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 4507,
+     "p50_ms": 8.38418,
+     "p95_ms": 11.537235,
+     "p99_ms": 13.299854
+    }
+   ],
+   "served": {
+    "rust": 5450,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 2745311232,
+     "anonymous": 2624618496
+    },
+    "postgresql": {
+     "all": 2548846592,
+     "anonymous": 407293952
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 4,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 64,
+   "requests": 4721,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400097,
+   "cpu_s": 0.538152,
+   "p50_ms": 31.600363,
+   "p95_ms": 49.144477,
+   "p99_ms": 56.217397,
+   "rps": 1967.0038335950587,
+   "cpu_seconds": {
+    "product": 7.484315999999978,
+    "postgresql": 33.28771399999994
+   },
+   "cpu_ms_per_request": {
+    "product": 1.585324295700059,
+    "postgresql": 7.05098792628679
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 377230.86634187674,
+   "rows_mean": 2399.3382757890276,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 4721,
+     "p50_ms": 31.600363,
+     "p95_ms": 49.144477,
+     "p99_ms": 56.217397
+    }
+   ],
+   "served": {
+    "rust": 5741,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 2746118144,
+     "anonymous": 2625884160
+    },
+    "postgresql": {
+     "all": 2550042624,
+     "anonymous": 407212032
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 4,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 1,
+   "requests": 1421,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500081,
+   "cpu_s": 0.046068,
+   "p50_ms": 0.921869,
+   "p95_ms": 1.604433,
+   "p99_ms": 2.531993,
+   "rps": 947.2821800956082,
+   "cpu_seconds": {
+    "product": 1.0843940000000005,
+    "postgresql": 0.3366390000001047
+   },
+   "cpu_ms_per_request": {
+    "product": 0.7631203377902889,
+    "postgresql": 0.23690288529212156
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 239.28219563687543,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 1421,
+     "p50_ms": 0.921869,
+     "p95_ms": 1.604433,
+     "p99_ms": 2.531993
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 191152128,
+     "anonymous": 182804480
+    },
+    "postgresql": {
+     "all": 2658029568,
+     "anonymous": 499679232
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 4,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 16,
+   "requests": 3182,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.50008,
+   "cpu_s": 0.107528,
+   "p50_ms": 7.39887,
+   "p95_ms": 8.709869,
+   "p99_ms": 12.945993,
+   "rps": 2121.2202015892485,
+   "cpu_seconds": {
+    "product": 3.4677490000000004,
+    "postgresql": 0.6337949999999637
+   },
+   "cpu_ms_per_request": {
+    "product": 1.0898016970458833,
+    "postgresql": 0.19918133249527456
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 239.5779384035198,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 3182,
+     "p50_ms": 7.39887,
+     "p95_ms": 8.709869,
+     "p99_ms": 12.945993
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 190193664,
+     "anonymous": 181190656
+    },
+    "postgresql": {
+     "all": 2657939456,
+     "anonymous": 499679232
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 4,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 64,
+   "requests": 3432,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500086,
+   "cpu_s": 0.116773,
+   "p50_ms": 27.786668,
+   "p95_ms": 42.190085,
+   "p99_ms": 50.136672,
+   "rps": 2287.8688288538124,
+   "cpu_seconds": {
+    "product": 4.5082640000000005,
+    "postgresql": 0.836324999999988
+   },
+   "cpu_ms_per_request": {
+    "product": 1.3135967365967367,
+    "postgresql": 0.24368444055943705
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 239.61655011655012,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 3432,
+     "p50_ms": 27.786668,
+     "p95_ms": 42.190085,
+     "p99_ms": 50.136672
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 194490368,
+     "anonymous": 184987648
+    },
+    "postgresql": {
+     "all": 2658471936,
+     "anonymous": 499720192
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 4,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 1,
+   "requests": 93,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500106,
+   "cpu_s": 0.034493,
+   "p50_ms": 8.778582,
+   "p95_ms": 82.139241,
+   "p99_ms": 160.302206,
+   "rps": 61.99561897625902,
+   "cpu_seconds": {
+    "product": 0.11713599999999857,
+    "postgresql": 1.353501999999935
+   },
+   "cpu_ms_per_request": {
+    "product": 1.2595268817204148,
+    "postgresql": 14.55378494623586
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 157405.18279569893,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 93,
+     "p50_ms": 8.778582,
+     "p95_ms": 82.139241,
+     "p99_ms": 160.302206
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 243286016,
+     "anonymous": 235327488
+    },
+    "postgresql": {
+     "all": 2673176576,
+     "anonymous": 505589760
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 4,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 16,
+   "requests": 773,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500106,
+   "cpu_s": 0.297792,
+   "p50_ms": 19.790489,
+   "p95_ms": 55.535195,
+   "p99_ms": 342.585376,
+   "rps": 515.2969190177228,
+   "cpu_seconds": {
+    "product": 0.9648260000000022,
+    "postgresql": 20.377125999999862
+   },
+   "cpu_ms_per_request": {
+    "product": 1.2481578266494207,
+    "postgresql": 26.36109443725726
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 157289.297542044,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 773,
+     "p50_ms": 19.790489,
+     "p95_ms": 55.535195,
+     "p99_ms": 342.585376
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 256450560,
+     "anonymous": 249004032
+    },
+    "postgresql": {
+     "all": 2677895168,
+     "anonymous": 508702720
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 4,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 64,
+   "requests": 813,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.50009,
+   "cpu_s": 0.318506,
+   "p50_ms": 83.993817,
+   "p95_ms": 221.656521,
+   "p99_ms": 734.767189,
+   "rps": 541.967481951083,
+   "cpu_seconds": {
+    "product": 1.3428049999999985,
+    "postgresql": 20.9850399999998
+   },
+   "cpu_ms_per_request": {
+    "product": 1.6516666666666648,
+    "postgresql": 25.811857318572937
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 157278.60516605165,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 813,
+     "p50_ms": 83.993817,
+     "p95_ms": 221.656521,
+     "p99_ms": 734.767189
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 252145664,
+     "anonymous": 245882880
+    },
+    "postgresql": {
+     "all": 2681278464,
+     "anonymous": 511315968
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 4,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 1,
+   "requests": 838,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.50011,
+   "cpu_s": 0.100993,
+   "p50_ms": 1.702717,
+   "p95_ms": 1.997721,
+   "p99_ms": 2.20166,
+   "rps": 558.6257007819427,
+   "cpu_seconds": {
+    "product": 0.7357449999999979,
+    "postgresql": 0.6165020000000823
+   },
+   "cpu_ms_per_request": {
+    "product": 0.8779773269689711,
+    "postgresql": 0.7356825775657306
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 30350.650357995226,
+   "rows_mean": 182.93198090692124,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 838,
+     "p50_ms": 1.702717,
+     "p95_ms": 1.997721,
+     "p99_ms": 2.20166
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 224718848,
+     "anonymous": 217706496
+    },
+    "postgresql": {
+     "all": 2702086144,
+     "anonymous": 521453568
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 4,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 16,
+   "requests": 3078,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500102,
+   "cpu_s": 0.349459,
+   "p50_ms": 8.194212,
+   "p95_ms": 9.868768,
+   "p99_ms": 12.68903,
+   "rps": 2051.8604734878027,
+   "cpu_seconds": {
+    "product": 3.798241000000001,
+    "postgresql": 2.4860630000000583
+   },
+   "cpu_ms_per_request": {
+    "product": 1.2339964262508125,
+    "postgresql": 0.8076877842755226
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 30187.179987004547,
+   "rows_mean": 181.91163092917478,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 3078,
+     "p50_ms": 8.194212,
+     "p95_ms": 9.868768,
+     "p99_ms": 12.68903
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 223993856,
+     "anonymous": 217706496
+    },
+    "postgresql": {
+     "all": 2702356480,
+     "anonymous": 521486336
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 4,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 64,
+   "requests": 2604,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500084,
+   "cpu_s": 0.323118,
+   "p50_ms": 35.996711,
+   "p95_ms": 41.552085,
+   "p99_ms": 42.601405,
+   "rps": 1735.902789443791,
+   "cpu_seconds": {
+    "product": 3.5683650000000036,
+    "postgresql": 2.5277350000001206
+   },
+   "cpu_ms_per_request": {
+    "product": 1.3703398617511533,
+    "postgresql": 0.9707123655914441
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 30184.57411674347,
+   "rows_mean": 181.89247311827958,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 2604,
+     "p50_ms": 35.996711,
+     "p95_ms": 41.552085,
+     "p99_ms": 42.601405
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 227409920,
+     "anonymous": 219688960
+    },
+    "postgresql": {
+     "all": 2713579520,
+     "anonymous": 529125376
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 4,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 1,
+   "requests": 233,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400098,
+   "cpu_s": 0.161755,
+   "p50_ms": 9.689219,
+   "p95_ms": 11.527655,
+   "p99_ms": 11.642111,
+   "rps": 97.0793692590886,
+   "cpu_seconds": {
+    "product": 0.3549509999999998,
+    "postgresql": 2.0135099999999966
+   },
+   "cpu_ms_per_request": {
+    "product": 1.5233948497854068,
+    "postgresql": 8.641673819742474
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 397172.24034334766,
+   "rows_mean": 2395.781115879828,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 233,
+     "p50_ms": 9.689219,
+     "p95_ms": 11.527655,
+     "p99_ms": 11.642111
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 368693248,
+     "anonymous": 361644032
+    },
+    "postgresql": {
+     "all": 2738597888,
+     "anonymous": 550871040
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 4,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 16,
+   "requests": 2153,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400095,
+   "cpu_s": 0.289859,
+   "p50_ms": 17.400251,
+   "p95_ms": 24.184799,
+   "p99_ms": 28.384436,
+   "rps": 897.047825190253,
+   "cpu_seconds": {
+    "product": 3.7775669999999977,
+    "postgresql": 31.258910000000014
+   },
+   "cpu_ms_per_request": {
+    "product": 1.7545596841616338,
+    "postgresql": 14.518769159312594
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 397578.90803529957,
+   "rows_mean": 2398.3446353924755,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 2153,
+     "p50_ms": 17.400251,
+     "p95_ms": 24.184799,
+     "p99_ms": 28.384436
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 367308800,
+     "anonymous": 359952384
+    },
+    "postgresql": {
+     "all": 2743316480,
+     "anonymous": 556322816
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 4,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 64,
+   "requests": 2187,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400088,
+   "cpu_s": 0.304324,
+   "p50_ms": 67.539395,
+   "p95_ms": 105.018775,
+   "p99_ms": 127.413081,
+   "rps": 911.21658872508,
+   "cpu_seconds": {
+    "product": 4.782275999999996,
+    "postgresql": 33.58264400000007
+   },
+   "cpu_ms_per_request": {
+    "product": 2.1866831275720147,
+    "postgresql": 15.355575674439905
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 397867.57110196614,
+   "rows_mean": 2400.164151806127,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 2187,
+     "p50_ms": 67.539395,
+     "p95_ms": 105.018775,
+     "p99_ms": 127.413081
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 355930112,
+     "anonymous": 347836416
+    },
+    "postgresql": {
+     "all": 2753814528,
+     "anonymous": 566747136
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 8,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 1,
+   "requests": 5319,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500108,
+   "cpu_s": 0.084032,
+   "p50_ms": 0.171244,
+   "p95_ms": 0.794564,
+   "p99_ms": 1.774375,
+   "rps": 3545.7447063811405,
+   "cpu_seconds": {
+    "product": 0.8299090000000433,
+    "postgresql": 0.933907999999974
+   },
+   "cpu_ms_per_request": {
+    "product": 0.15602726076330953,
+    "postgresql": 0.17557962022936152
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 230.5986087610453,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 5319,
+     "p50_ms": 0.171244,
+     "p95_ms": 0.794564,
+     "p99_ms": 1.774375
+    }
+   ],
+   "served": {
+    "rust": 7166,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 4944543744,
+     "anonymous": 4767649792
+    },
+    "postgresql": {
+     "all": 2903142400,
+     "anonymous": 707190784
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 8,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 16,
+   "requests": 46682,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500068,
+   "cpu_s": 0.822893,
+   "p50_ms": 0.29667,
+   "p95_ms": 1.944399,
+   "p99_ms": 3.415984,
+   "rps": 31119.922563510456,
+   "cpu_seconds": {
+    "product": 9.71901600000001,
+    "postgresql": 13.354380999999876
+   },
+   "cpu_ms_per_request": {
+    "product": 0.20819622124159226,
+    "postgresql": 0.28607131228310434
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 230.56210102394928,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 46682,
+     "p50_ms": 0.29667,
+     "p95_ms": 1.944399,
+     "p99_ms": 3.415984
+    }
+   ],
+   "served": {
+    "rust": 63129,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 4944175104,
+     "anonymous": 4767932416
+    },
+    "postgresql": {
+     "all": 2904092672,
+     "anonymous": 707473408
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 8,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 64,
+   "requests": 59049,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500073,
+   "cpu_s": 1.006999,
+   "p50_ms": 0.722126,
+   "p95_ms": 5.313898,
+   "p99_ms": 10.026051,
+   "rps": 39364.08428123165,
+   "cpu_seconds": {
+    "product": 11.319758999999976,
+    "postgresql": 19.21239300000002
+   },
+   "cpu_ms_per_request": {
+    "product": 0.19170111263526862,
+    "postgresql": 0.3253635624650717
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 230.55812968890243,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 59049,
+     "p50_ms": 0.722126,
+     "p95_ms": 5.313898,
+     "p99_ms": 10.026051
+    }
+   ],
+   "served": {
+    "rust": 79671,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "product",
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 4945670144,
+     "anonymous": 4768382976
+    },
+    "postgresql": {
+     "all": 2906628096,
+     "anonymous": 709431296
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 8,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 1,
+   "requests": 134,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.5001,
+   "cpu_s": 0.048624,
+   "p50_ms": 5.856509,
+   "p95_ms": 41.807538,
+   "p99_ms": 112.059331,
+   "rps": 89.32737817478835,
+   "cpu_seconds": {
+    "product": 0.1726059999999734,
+    "postgresql": 1.4061679999999797
+   },
+   "cpu_ms_per_request": {
+    "product": 1.2881044776117416,
+    "postgresql": 10.493791044775968
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 149333.62686567163,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 134,
+     "p50_ms": 5.856509,
+     "p95_ms": 41.807538,
+     "p99_ms": 112.059331
+    }
+   ],
+   "served": {
+    "rust": 192,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 5028962304,
+     "anonymous": 4851544064
+    },
+    "postgresql": {
+     "all": 2929475584,
+     "anonymous": 721719296
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 8,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 16,
+   "requests": 954,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500083,
+   "cpu_s": 0.356144,
+   "p50_ms": 14.994587,
+   "p95_ms": 48.399198,
+   "p99_ms": 309.862024,
+   "rps": 635.9648099471829,
+   "cpu_seconds": {
+    "product": 0.56254899999999,
+    "postgresql": 20.599560999999994
+   },
+   "cpu_ms_per_request": {
+    "product": 0.5896740041928616,
+    "postgresql": 21.59283123689727
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 149286.80083857442,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 954,
+     "p50_ms": 14.994587,
+     "p95_ms": 48.399198,
+     "p99_ms": 309.862024
+    }
+   ],
+   "served": {
+    "rust": 1310,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 5028835328,
+     "anonymous": 4852051968
+    },
+    "postgresql": {
+     "all": 2932068352,
+     "anonymous": 722460672
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 8,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 64,
+   "requests": 988,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500087,
+   "cpu_s": 0.366715,
+   "p50_ms": 57.899666,
+   "p95_ms": 226.345965,
+   "p99_ms": 746.55892,
+   "rps": 658.6284662156262,
+   "cpu_seconds": {
+    "product": 0.6834299999999303,
+    "postgresql": 20.999202000000196
+   },
+   "cpu_ms_per_request": {
+    "product": 0.6917307692306986,
+    "postgresql": 21.254253036437444
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 149280.27125506074,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 988,
+     "p50_ms": 57.899666,
+     "p95_ms": 226.345965,
+     "p99_ms": 746.55892
+    }
+   ],
+   "served": {
+    "rust": 1437,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 5030359040,
+     "anonymous": 4853125120
+    },
+    "postgresql": {
+     "all": 2937446400,
+     "anonymous": 725012480
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 8,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 1,
+   "requests": 2331,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.50009,
+   "cpu_s": 0.187621,
+   "p50_ms": 0.594579,
+   "p95_ms": 0.701712,
+   "p99_ms": 0.76711,
+   "rps": 1553.9067655940644,
+   "cpu_seconds": {
+    "product": 0.6277539999999817,
+    "postgresql": 0.826001000000133
+   },
+   "cpu_ms_per_request": {
+    "product": 0.26930673530672744,
+    "postgresql": 0.3543547833548404
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 28667.867438867437,
+   "rows_mean": 182.1098241098241,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 2331,
+     "p50_ms": 0.594579,
+     "p95_ms": 0.701712,
+     "p99_ms": 0.76711
+    }
+   ],
+   "served": {
+    "rust": 3132,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 5040562176,
+     "anonymous": 4862124032
+    },
+    "postgresql": {
+     "all": 2980323328,
+     "anonymous": 746434560
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 8,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 16,
+   "requests": 25105,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500086,
+   "cpu_s": 0.697133,
+   "p50_ms": 0.919221,
+   "p95_ms": 1.329006,
+   "p99_ms": 1.701359,
+   "rps": 16735.707152789906,
+   "cpu_seconds": {
+    "product": 7.4480499999999665,
+    "postgresql": 13.209707999999864
+   },
+   "cpu_ms_per_request": {
+    "product": 0.29667596096395005,
+    "postgresql": 0.5261783708424562
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 28687.30133439554,
+   "rows_mean": 182.24194383588926,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 25105,
+     "p50_ms": 0.919221,
+     "p95_ms": 1.329006,
+     "p99_ms": 1.701359
+    }
+   ],
+   "served": {
+    "rust": 33594,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 5040443392,
+     "anonymous": 4862185472
+    },
+    "postgresql": {
+     "all": 2979876864,
+     "anonymous": 746139648
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 8,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 64,
+   "requests": 33713,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500086,
+   "cpu_s": 0.945776,
+   "p50_ms": 2.613477,
+   "p95_ms": 5.345501,
+   "p99_ms": 6.98543,
+   "rps": 22474.044821430238,
+   "cpu_seconds": {
+    "product": 10.121666000000005,
+    "postgresql": 20.324134999999842
+   },
+   "cpu_ms_per_request": {
+    "product": 0.3002303562423992,
+    "postgresql": 0.6028575030403654
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 28683.892267077983,
+   "rows_mean": 182.21932192329368,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 33713,
+     "p50_ms": 2.613477,
+     "p95_ms": 5.345501,
+     "p99_ms": 6.98543
+    }
+   ],
+   "served": {
+    "rust": 45175,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 5040459776,
+     "anonymous": 4862337024
+    },
+    "postgresql": {
+     "all": 2980601856,
+     "anonymous": 746319872
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 8,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 1,
+   "requests": 563,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400121,
+   "cpu_s": 0.158242,
+   "p50_ms": 4.036491,
+   "p95_ms": 4.784624,
+   "p99_ms": 5.023885,
+   "rps": 234.5715070198544,
+   "cpu_seconds": {
+    "product": 0.8327899999999318,
+    "postgresql": 2.11888799999997
+   },
+   "cpu_ms_per_request": {
+    "product": 1.4792007104794525,
+    "postgresql": 3.7635666074599823
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 376567.34813499113,
+   "rows_mean": 2394.936056838366,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 563,
+     "p50_ms": 4.036491,
+     "p95_ms": 4.784624,
+     "p99_ms": 5.023885
+    }
+   ],
+   "served": {
+    "rust": 666,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 5164044288,
+     "anonymous": 4986478592
+    },
+    "postgresql": {
+     "all": 3004178432,
+     "anonymous": 768471040
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 8,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 16,
+   "requests": 4623,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400076,
+   "cpu_s": 0.533133,
+   "p50_ms": 8.142329,
+   "p95_ms": 11.089362,
+   "p99_ms": 13.0457,
+   "rps": 1926.189004014873,
+   "cpu_seconds": {
+    "product": 7.253534999999943,
+    "postgresql": 31.208078999999998
+   },
+   "cpu_ms_per_request": {
+    "product": 1.569010382868255,
+    "postgresql": 6.750611940298507
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 377317.1148604802,
+   "rows_mean": 2399.9108803807053,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 4623,
+     "p50_ms": 8.142329,
+     "p95_ms": 11.089362,
+     "p99_ms": 13.0457
+    }
+   ],
+   "served": {
+    "rust": 5581,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 5164847104,
+     "anonymous": 4986630144
+    },
+    "postgresql": {
+     "all": 3004477440,
+     "anonymous": 768978944
+    }
+   }
+  },
+  {
+   "product": "provisa",
+   "cpus": 8,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 64,
+   "requests": 4693,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400032,
+   "cpu_s": 0.553318,
+   "p50_ms": 32.150723,
+   "p95_ms": 47.855574,
+   "p99_ms": 56.767544,
+   "rps": 1955.3905947920696,
+   "cpu_seconds": {
+    "product": 7.612735000000043,
+    "postgresql": 33.52551100000005
+   },
+   "cpu_ms_per_request": {
+    "product": 1.6221468144044413,
+    "postgresql": 7.143727040272757
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 377286.8274025144,
+   "rows_mean": 2399.7099936075006,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 4693,
+     "p50_ms": 32.150723,
+     "p95_ms": 47.855574,
+     "p99_ms": 56.767544
+    }
+   ],
+   "served": {
+    "rust": 5702,
+    "python_kept": 0,
+    "compiled": 0,
+    "keep_compiles": 0,
+    "compiled_for": {},
+    "not_kept": {}
+   },
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 5167972352,
+     "anonymous": 4990091264
+    },
+    "postgresql": {
+     "all": 3004637184,
+     "anonymous": 769286144
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 8,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 1,
+   "requests": 1352,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500094,
+   "cpu_s": 0.04218,
+   "p50_ms": 0.97826,
+   "p95_ms": 1.613737,
+   "p99_ms": 2.729065,
+   "rps": 901.2768533171921,
+   "cpu_seconds": {
+    "product": 1.0670589999999995,
+    "postgresql": 0.29160799999999654
+   },
+   "cpu_ms_per_request": {
+    "product": 0.7892448224852068,
+    "postgresql": 0.21568639053254182
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 239.30917159763314,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 1352,
+     "p50_ms": 0.97826,
+     "p95_ms": 1.613737,
+     "p99_ms": 2.729065
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 217907200,
+     "anonymous": 207769600
+    },
+    "postgresql": {
+     "all": 3113164800,
+     "anonymous": 862072832
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 8,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 16,
+   "requests": 9375,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500102,
+   "cpu_s": 0.241351,
+   "p50_ms": 2.363295,
+   "p95_ms": 4.451489,
+   "p99_ms": 5.882034,
+   "rps": 6249.575028898034,
+   "cpu_seconds": {
+    "product": 9.413205999999999,
+    "postgresql": 2.058612000000039
+   },
+   "cpu_ms_per_request": {
+    "product": 1.0040753066666666,
+    "postgresql": 0.21958528000000418
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 239.59104,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 9375,
+     "p50_ms": 2.363295,
+     "p95_ms": 4.451489,
+     "p99_ms": 5.882034
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 219795456,
+     "anonymous": 209637376
+    },
+    "postgresql": {
+     "all": 3114369024,
+     "anonymous": 862072832
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 8,
+   "form": "zone_trips_1",
+   "kind": "zone_trips",
+   "size": 1,
+   "connections": 64,
+   "requests": 4486,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500087,
+   "cpu_s": 0.148769,
+   "p50_ms": 21.149306,
+   "p95_ms": 25.230067,
+   "p99_ms": 26.314154,
+   "rps": 2990.4932180600194,
+   "cpu_seconds": {
+    "product": 5.671602,
+    "postgresql": 0.9411979999999858
+   },
+   "cpu_ms_per_request": {
+    "product": 1.2642893446277308,
+    "postgresql": 0.20980784663396917
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 239.5222915737851,
+   "rows_mean": 1.0,
+   "by_rows": [
+    {
+     "rows_to": 1,
+     "n": 4486,
+     "p50_ms": 21.149306,
+     "p95_ms": 25.230067,
+     "p99_ms": 26.314154
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 223055872,
+     "anonymous": 212189184
+    },
+    "postgresql": {
+     "all": 3116068864,
+     "anonymous": 862699520
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 8,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 1,
+   "requests": 89,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500107,
+   "cpu_s": 0.033306,
+   "p50_ms": 9.202442,
+   "p95_ms": 83.291768,
+   "p99_ms": 160.839983,
+   "rps": 59.32910119078172,
+   "cpu_seconds": {
+    "product": 0.14681999999999817,
+    "postgresql": 1.3467839999998432
+   },
+   "cpu_ms_per_request": {
+    "product": 1.649662921348294,
+    "postgresql": 15.13240449438026
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 157412.2584269663,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 89,
+     "p50_ms": 9.202442,
+     "p95_ms": 83.291768,
+     "p99_ms": 160.839983
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 276594688,
+     "anonymous": 268021760
+    },
+    "postgresql": {
+     "all": 3130425344,
+     "anonymous": 869916672
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 8,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 16,
+   "requests": 776,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500098,
+   "cpu_s": 0.314136,
+   "p50_ms": 20.063179,
+   "p95_ms": 56.530713,
+   "p99_ms": 353.938039,
+   "rps": 517.2995364302866,
+   "cpu_seconds": {
+    "product": 0.91845,
+    "postgresql": 20.30715299999997
+   },
+   "cpu_ms_per_request": {
+    "product": 1.183569587628866,
+    "postgresql": 26.169011597938105
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 157286.7048969072,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 776,
+     "p50_ms": 20.063179,
+     "p95_ms": 56.530713,
+     "p99_ms": 353.938039
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 284651520,
+     "anonymous": 275722240
+    },
+    "postgresql": {
+     "all": 3134246912,
+     "anonymous": 871235584
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 8,
+   "form": "zone_trips_1000",
+   "kind": "zone_trips",
+   "size": 1000,
+   "connections": 64,
+   "requests": 805,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500085,
+   "cpu_s": 0.321044,
+   "p50_ms": 84.217133,
+   "p95_ms": 216.377376,
+   "p99_ms": 613.925695,
+   "rps": 536.6362572787542,
+   "cpu_seconds": {
+    "product": 1.5348359999999985,
+    "postgresql": 21.01276000000007
+   },
+   "cpu_ms_per_request": {
+    "product": 1.9066285714285696,
+    "postgresql": 26.102807453416236
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 157273.06335403727,
+   "rows_mean": 1000.0,
+   "by_rows": [
+    {
+     "rows_to": 1000,
+     "n": 805,
+     "p50_ms": 84.217133,
+     "p95_ms": 216.377376,
+     "p99_ms": 613.925695
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 284172288,
+     "anonymous": 273989632
+    },
+    "postgresql": {
+     "all": 3137810432,
+     "anonymous": 872325120
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 8,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 1,
+   "requests": 806,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.5001,
+   "cpu_s": 0.100914,
+   "p50_ms": 1.76692,
+   "p95_ms": 2.018677,
+   "p99_ms": 2.206417,
+   "rps": 537.2975134991001,
+   "cpu_seconds": {
+    "product": 0.7545900000000003,
+    "postgresql": 0.6452360000000681
+   },
+   "cpu_ms_per_request": {
+    "product": 0.9362158808933007,
+    "postgresql": 0.8005409429281242
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 30402.16377171216,
+   "rows_mean": 183.27047146401986,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 806,
+     "p50_ms": 1.76692,
+     "p95_ms": 2.018677,
+     "p99_ms": 2.206417
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 263569408,
+     "anonymous": 255037440
+    },
+    "postgresql": {
+     "all": 3174035456,
+     "anonymous": 894369792
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 8,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 16,
+   "requests": 7386,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500085,
+   "cpu_s": 0.442714,
+   "p50_ms": 3.129607,
+   "p95_ms": 4.674281,
+   "p99_ms": 5.903996,
+   "rps": 4923.720989143949,
+   "cpu_seconds": {
+    "product": 8.742852,
+    "postgresql": 6.413490999999794
+   },
+   "cpu_ms_per_request": {
+    "product": 1.183705930138099,
+    "postgresql": 0.8683307608989703
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 30245.839290549688,
+   "rows_mean": 182.2789060384511,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 7386,
+     "p50_ms": 3.129607,
+     "p95_ms": 4.674281,
+     "p99_ms": 5.903996
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 269336576,
+     "anonymous": 260272128
+    },
+    "postgresql": {
+     "all": 3174383616,
+     "anonymous": 894373888
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 8,
+   "form": "zones_page_200",
+   "kind": "zones_page",
+   "size": 200,
+   "connections": 64,
+   "requests": 3930,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 1.500081,
+   "cpu_s": 0.396623,
+   "p50_ms": 23.937211,
+   "p95_ms": 28.823109,
+   "p99_ms": 31.520406,
+   "rps": 2619.8585276395074,
+   "cpu_seconds": {
+    "product": 5.703944999999997,
+    "postgresql": 4.165296000000126
+   },
+   "cpu_ms_per_request": {
+    "product": 1.4513854961832053,
+    "postgresql": 1.0598717557252229
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 30221.289058524173,
+   "rows_mean": 182.11577608142494,
+   "by_rows": [
+    {
+     "rows_to": 300,
+     "n": 3930,
+     "p50_ms": 23.937211,
+     "p95_ms": 28.823109,
+     "p99_ms": 31.520406
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 267026432,
+     "anonymous": 258355200
+    },
+    "postgresql": {
+     "all": 3176185856,
+     "anonymous": 895492096
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 8,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 1,
+   "requests": 230,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400089,
+   "cpu_s": 0.171191,
+   "p50_ms": 9.830849,
+   "p95_ms": 11.689095,
+   "p99_ms": 11.847219,
+   "rps": 95.82977964567148,
+   "cpu_seconds": {
+    "product": 0.3571529999999967,
+    "postgresql": 1.9831630000001041
+   },
+   "cpu_ms_per_request": {
+    "product": 1.5528391304347684,
+    "postgresql": 8.62244782608741
+   },
+   "clients": 1,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 397764.37391304347,
+   "rows_mean": 2399.513043478261,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 230,
+     "p50_ms": 9.830849,
+     "p95_ms": 11.689095,
+     "p99_ms": 11.847219
+    }
+   ],
+   "served": null,
+   "limited_by": [],
+   "memory_bytes": {
+    "product": {
+     "all": 384151552,
+     "anonymous": 374734848
+    },
+    "postgresql": {
+     "all": 3195809792,
+     "anonymous": 915107840
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 8,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 16,
+   "requests": 2157,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400085,
+   "cpu_s": 0.289924,
+   "p50_ms": 17.317618,
+   "p95_ms": 24.147271,
+   "p99_ms": 28.94594,
+   "rps": 898.7181703981319,
+   "cpu_seconds": {
+    "product": 3.5344750000000005,
+    "postgresql": 31.785521000000017
+   },
+   "cpu_ms_per_request": {
+    "product": 1.6386068613815485,
+    "postgresql": 14.735985628187304
+   },
+   "clients": 16,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 397516.54937413073,
+   "rows_mean": 2397.951784886416,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 2157,
+     "p50_ms": 17.317618,
+     "p95_ms": 24.147271,
+     "p99_ms": 28.94594
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 519712768,
+     "anonymous": 511193088
+    },
+    "postgresql": {
+     "all": 3201093632,
+     "anonymous": 920432640
+    }
+   }
+  },
+  {
+   "product": "hasura",
+   "cpus": 8,
+   "form": "zones_few_2500",
+   "kind": "zones_few",
+   "size": 2500,
+   "connections": 64,
+   "requests": 2166,
+   "errors": 0,
+   "timeouts": 0,
+   "error_samples": [],
+   "window_s": 2.400111,
+   "cpu_s": 0.309904,
+   "p50_ms": 69.313938,
+   "p95_ms": 103.001349,
+   "p99_ms": 125.115451,
+   "rps": 902.4582613054147,
+   "cpu_seconds": {
+    "product": 5.944742000000005,
+    "postgresql": 33.570434000000205
+   },
+   "cpu_ms_per_request": {
+    "product": 2.74457156048015,
+    "postgresql": 15.498815327793261
+   },
+   "clients": 64,
+   "values_in": "variables",
+   "limit_s": 30.0,
+   "bytes_mean": 397769.1274238227,
+   "rows_mean": 2399.5438596491226,
+   "by_rows": [
+    {
+     "rows_to": 3000,
+     "n": 2166,
+     "p50_ms": 69.313938,
+     "p95_ms": 103.001349,
+     "p99_ms": 125.115451
+    }
+   ],
+   "served": null,
+   "limited_by": [
+    "postgresql"
+   ],
+   "memory_bytes": {
+    "product": {
+     "all": 397635584,
+     "anonymous": 389382144
+    },
+    "postgresql": {
+     "all": 3208052736,
+     "anonymous": 928120832
+    }
+   }
+  }
+ ]
+}
