@@ -363,10 +363,48 @@ async def test_a_first_build_is_a_replica_as_soon_as_its_first_part_has_landed(i
     # No table had a copy in this store: each is recorded as readable, once, in this store.
     assert sorted(key for key, _s, _c in in_place["partial"]) == sorted(KEYS)
     assert {store for _k, store, _c in in_place["partial"]} == {"store-a"}
-    # And says how many of the source's mailboxes have been read to their end.
-    assert {(kw["done"], kw["total"], kw["unit"], kw["first"]) for _k, kw in in_place["parts"]} == {
-        (1, 2, "mailboxes", True)
-    }
+    # And says, before its first part is written, that it writes in place; then how many of the
+    # source's mailboxes have been read to their end.
+    said = [
+        (kw["done"], kw["total"], kw["unit"], kw["first"], kw["wrote"])
+        for _k, kw in in_place["parts"]
+    ]
+    assert said == [(0, 2, "mailboxes", True, True)] * len(KEYS) + [
+        (1, 2, "mailboxes", True, True)
+    ] * len(KEYS)
+
+
+async def test_a_pass_says_it_writes_in_place_before_its_first_part_is_written(in_place):
+    """REQ-860 (amended 2026-12-14): a pass that fails after writing a part leaves a copy that
+    may hold two builds; its record says so before the write, so no read serves that copy as
+    the old one."""
+    state = _in_place_state(in_place)
+    applies = state.federation_engine.apply_change_group
+
+    async def _part_fails(changes):
+        if in_place["applied"]:  # the tables are made; the first part is being written
+            assert {kw["wrote"] for _k, kw in in_place["parts"]} == {True}
+            raise ConnectionError("store went away")
+        await applies(changes)
+
+    state.federation_engine.apply_change_group = _part_fails
+    with pytest.raises(ConnectionError):
+        await replica_builds.build_group(state, KEYS, _noop)
+    assert sorted(key for key, _kw in in_place["parts"]) == sorted(KEYS)
+
+
+async def test_a_pass_that_wrote_nothing_says_so(in_place, monkeypatch):
+    """A pass whose units change nothing never says it wrote in place: its copy is whole."""
+
+    async def no_changes(self):
+        from provisa.core.canonical_mail import Unit
+
+        self.total = 1
+        yield Unit("a@x.test", rows={}, links={"": "where-it-reached"}, last=True)
+
+    monkeypatch.setattr(_UnitRead, "units", no_changes)
+    await replica_builds.build_group(_in_place_state(in_place), KEYS, _noop)
+    assert {kw["wrote"] for _k, kw in in_place["parts"]} == {False}
 
 
 async def test_a_replica_built_from_another_definition_is_copied_whole_again(in_place):

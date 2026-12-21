@@ -748,7 +748,8 @@
       "rows_cut_unchecked": "结果有 {{limit}} 行，即适用于此次读取的行数限制（{{kind}}）。无法检查是否还有更多匹配的行：{{reason}}",
       "list_at_ceiling": "列表包含行数限制允许此次读取（{{kind}}）的最多 {{limit}} 个条目；可能还有更多。",
       "approximate_index": "最相似的行是通过近似向量索引找到的：可能缺少一行比最后返回的行稍微更相似的行。",
-      "path_cut": "一条没有上限的路径在图深度上限 {{limit}} 跳处被截断：更长的路径未包含在结果中。"
+      "path_cut": "一条没有上限的路径在图深度上限 {{limit}} 跳处被截断：更长的路径未包含在结果中。",
+      "old_copy_served": "{{table}} 读取自截至 {{current_as_of}} 的副本：该副本的刷新失败，正在重试。"
     },
     "wikipedia": {
       "no_pages": "至少指定一个起始页面",

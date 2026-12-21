@@ -29,7 +29,7 @@ from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
 
 from provisa.compiler.cte_utils import names_a_cte_in_scope
-from provisa.core.ir_types import to_ir
+from provisa.core.ir_types import landing_type, to_ir
 
 # sqlglot DataType categories that carry no determinable output type — an EXPLICIT error for schema
 # derivation (REQ-970), never a silent widen to text.
@@ -78,7 +78,9 @@ def derive_output_schema(
     """REQ-970: derive a derived node's OUTPUT schema — (column name, IR type) pairs — from its SQL
     SELECT via SQLGlot qualification + type inference over the input schemas, NOT taken from a source
     (the structural contrast with a replica, REQ-846). ``input_schemas`` maps each input table to its
-    {column: type}. Each output type is mapped native→IR (``to_ir``, REQ-846). An output column whose
+    {column: type}. Each output type is the one the store lands it as (``landing_type``, REQ-846,
+    REQ-826), ``dialect`` taken as the store's: a decimal a column or a cast declares keeps its
+    size, a computed one takes none. An output column whose
     type SQLGlot cannot determine (UNKNOWN/NULL — e.g. an unschematized input or an untyped literal
     NULL) is an EXPLICIT error, never a silent widen. Column order matches the SELECT projection."""
     schema = _sqlglot_schema(input_schemas)
@@ -99,7 +101,12 @@ def derive_output_schema(
                 f"(got {dtype}); the derived store schema is undeterminable — declare the input "
                 f"schema or cast the expression"
             )
-        columns.append((name, to_ir(dtype.sql(dialect=dialect))))
+        native = dtype.sql(dialect=dialect)
+        if not isinstance(proj.unalias(), (exp.Column, exp.Cast)):
+            # REQ-826: a column keeps the size its input or its cast declares. A computed decimal
+            # takes none: SQLGlot gives a sum or a product its input's, which the value may outgrow.
+            native = to_ir(native, dialect)
+        columns.append((name, landing_type(native, dialect)))
     if not columns:
         raise ValueError(f"SELECT produced no output columns in {sql!r}")
     return columns

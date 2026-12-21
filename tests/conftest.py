@@ -220,6 +220,8 @@ _MARKER_SERVICES: dict[str, list[str]] = {
     "requires_prometheus": ["prometheus"],
     "requires_mariadb": ["mariadb"],
     "requires_tidb": ["tidb"],
+    # The MySQL server the Conformance (functions) mysql leg runs on (docker-compose.test.yml).
+    "requires_mysql": ["mysql"],
     "requires_cockroachdb": ["cockroachdb"],
     "requires_greenplum": ["greenplum"],
     "requires_yugabytedb": ["yugabytedb"],
@@ -291,6 +293,7 @@ _HEAVY_MARKERS = frozenset(
         "requires_cockroachdb",
         "requires_tidb",
         "requires_mariadb",
+        "requires_mysql",
         "requires_cassandra",
         "requires_clickhouse",
         "requires_clickhouse_26",

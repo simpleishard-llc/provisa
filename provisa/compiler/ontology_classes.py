@@ -68,14 +68,43 @@ DEFINITION_TABLES: tuple[str, ...] = (
 Served = Callable[[int], "frozenset[str] | None"]
 
 
-#: A Class table's id lies above it (REQ-2281: an entity's hub and link tables, also of no registered
-#: table, lie at or below it).
+#: Ids of no registered table (registered ids are positive) lie below zero, each kind in its own
+#: range so no id of one kind is ever read as another's; :func:`table_id_kind` decides which.
+#: Class tables: (CLASS_TABLE_ID_FLOOR, 0). Action relations (REQ-1679):
+#: [ACTION_TABLE_ID_FLOOR, CLASS_TABLE_ID_FLOOR).
 CLASS_TABLE_ID_FLOOR = -(1 << 40)
+_ACTION_DIGESTS = 1 << 31
+ACTION_TABLE_ID_FLOOR = CLASS_TABLE_ID_FLOOR - _ACTION_DIGESTS
+
+REGISTERED_TABLE = "registered"
+CLASS_TABLE = "class"
+ACTION_RELATION = "action"
+
+
+def table_id_kind(table_id: int) -> str | None:
+    """Which kind of table ``table_id`` belongs to: a registered table, a Class table or an
+    action's relation; None for an id in no kind's range."""
+    if table_id > 0:
+        return REGISTERED_TABLE
+    if CLASS_TABLE_ID_FLOOR < table_id < 0:
+        return CLASS_TABLE
+    if ACTION_TABLE_ID_FLOOR <= table_id < CLASS_TABLE_ID_FLOOR:
+        return ACTION_RELATION
+    return None
 
 
 def class_table_id(term_id: int) -> int:
-    """A Class table's id: never a registered table's, which are positive."""
+    """A Class table's id: never a registered table's, which are positive, nor an action's."""
+    if not 0 < term_id < -CLASS_TABLE_ID_FLOOR:
+        raise ValueError(f"term id {term_id} is outside the Class table id range")
     return -term_id
+
+
+def action_table_id(digest: int) -> int:
+    """An action relation's id from a 31-bit ``digest`` of its name: below every Class id."""
+    if not 0 <= digest < _ACTION_DIGESTS:
+        raise ValueError(f"action digest {digest} is outside the action relation id range")
+    return CLASS_TABLE_ID_FLOOR - 1 - digest
 
 
 def class_view_key(row: dict[str, Any]) -> str:
@@ -87,7 +116,7 @@ def class_view_key(row: dict[str, Any]) -> str:
 
 def is_class_table_id(table_id: int) -> bool:
     """Whether ``table_id`` is a Class table's (:func:`class_table_id`)."""
-    return CLASS_TABLE_ID_FLOOR < table_id < 0
+    return table_id_kind(table_id) == CLASS_TABLE
 
 
 def _relation(table: dict) -> str:

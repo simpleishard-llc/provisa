@@ -242,13 +242,14 @@ def _state(connector, registered: list):
         source_catalogs={"scores-src": "org_acme__scores_src"},
         federation_engine=SimpleNamespace(
             engine=SimpleNamespace(scan_connectors={"python": connector}),
-            register_source=lambda source, password, catalog_name: registered.append(
+            register_source=lambda source, password, catalog_name, made_at: registered.append(
                 (source.id, catalog_name)
             ),
             drop_source=lambda source_id, catalog_name: registered.append(
                 ("dropped", source_id, catalog_name)
             ),
         ),
+        _active_runtime=lambda: SimpleNamespace(runtime_sources_at=1),
     )
 
 

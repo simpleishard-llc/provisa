@@ -23,7 +23,7 @@ from provisa.api.errors import ApiError
 from provisa.compiler.directives import NO_CACHE_HINT
 from provisa.executor.redirect import DeliveryFailed
 from provisa.transpiler.router import Route
-from tests.helpers import stand_in_plan
+from tests.helpers import stand_in_delivery, stand_in_plan
 
 
 def _field_through(monkeypatch, *, materialize, failure):
@@ -50,7 +50,7 @@ def _field_through(monkeypatch, *, materialize, failure):
 
 
 async def test_a_forced_redirect_that_fails_is_refused_and_never_answered_inline(monkeypatch):
-    delivery = SimpleNamespace(output_format="parquet")
+    delivery = stand_in_delivery()
     failed = DeliveryFailed(RuntimeError("bucket unreachable"), forced=True)
     with pytest.raises(ApiError) as refused:
         await _field_through(monkeypatch, materialize=delivery, failure=failed)

@@ -8,11 +8,11 @@ This page lists every feature that has a polyfill or a limitation on MySQL. A fe
 
 When MySQL is a serving engine reading a source it attaches directly, it may push work into that source, with the source's semantics, so a result can depend on the pair; the cases known are fixed by hints, listed under each source at the end of this page.
 
-Rules on this page: 414, of which 260 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
+Rules on this page: 416, of which 262 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
 
 The rows below are made on the Conformance (functions) legs of MySQL: `mysql` on mysql@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00; `mariadb` on mariadb@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc; `tidb` on pingcap/tidb@sha256:49159e21bdb8671cca48394ab4b6dc4e92527a775d24daf5a4b4c8d6f175a9fe. They were last verified by run 49318384844 at 753a7876a2, on mysql, mariadb, tidb. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-289 of the grid's 654 features are native on MySQL and left out.
+288 of the grid's 655 features are native on MySQL and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -450,7 +450,7 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>abs</strong><br>The absolute value; of an integer type&#x27;s least value, out of range.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>abs($a)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
-<tr><td><strong>mod of integers on trino</strong><br>The remainder of two integers; of a zero divisor, division by zero.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>mod of integers on trino</strong><br>The remainder of two integers; of a zero divisor, division by zero.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>function provisa.transpiler.polyfill.floats._my_mod: mod (and %) on the MySQL family: PostgreSQL&#x27;s 22012 of a zero divisor. A call of two</code></pre></td><td></td><td></td><td></td></tr>
 <tr><td><strong>gcd</strong><br>The greatest common divisor of two integers; out of range past the type.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>gcd($a, $b)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
@@ -502,6 +502,8 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>clock_timestamp</strong><br>The time now, read as the statement runs.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>clock_timestamp()
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: clock_timestamp(). <code>0A000</code> clock_timestamp() has no form on mysql</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>to_timestamp(double precision)</strong><br>The instant a count of seconds after 1970-01-01 UTC is.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>function provisa.transpiler.polyfill.dates.my_stamps_refused: to_date and to_timestamp on the MySQL family (MySQL, MariaDB, TiDB), refused by name: the</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>to_date(text, text)|to_timestamp(text, text)</strong><br>The date or the instant a text says in a template.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>function provisa.transpiler.polyfill.dates.my_stamps_refused: to_date and to_timestamp on the MySQL family (MySQL, MariaDB, TiDB), refused by name: the</code></pre></td><td></td><td></td><td></td></tr>
 <tr><td><strong>to_char(timestamp, text)</strong><br>A timestamp&#x27;s or an instant&#x27;s text in a template.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>to_char($a, $b)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>

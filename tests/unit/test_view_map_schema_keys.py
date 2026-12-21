@@ -119,7 +119,7 @@ _GOV = GovernanceContext(table_map={"views.v1": 7, "sales.v1": 7, "otherschema.v
 @pytest.mark.parametrize("mark", [False, True])
 def test_a_name_governance_gives_the_view_is_the_view(mark: bool) -> None:
     names = view_names(_VIEWS, _GOV.table_map)
-    assert names == {"sales.v1": "views.v1"}
+    assert names == {"sales.v1": "views.v1", "v1": "views.v1"}
     for sql in ('SELECT * FROM "sales"."v1" AS t', "SELECT * FROM sales.v1"):
         assert "vault" in expand_view_refs(sql, _VIEWS, mark=mark, names=names), sql
     other = "SELECT * FROM otherschema.v1"

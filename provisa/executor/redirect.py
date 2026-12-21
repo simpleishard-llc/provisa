@@ -635,12 +635,74 @@ class Delivery:  # REQ-1194, REQ-1195
     ``over_threshold``: the request named a threshold and did not force the redirect (REQ-137), so
     the result is landed only when it is over ``config.threshold`` rows and answered as rows
     otherwise. The terminal decides, as it does for the operator's own threshold (REQ-1224).
+
+    ``column_names``: the names the request's inline answer gives the statement's first columns,
+    in order (REQ-1224, amended 2026-12-14): the saved file names them so. Empty when the
+    statement's own names are the answer's (SQL, Cypher, JSON:API).
     """
 
     output_format: str
     config: RedirectConfig
     role: str | None = None
     over_threshold: bool = False
+    column_names: tuple[str, ...] = ()
+
+
+def name_deliveries(plan: Any, column_names: Sequence[str]) -> None:  # noqa: ANN401  # REQ-1224
+    """Name the columns of whatever ``plan`` (a governed ``_Plan``) lands as its transport's
+    inline answer names them (REQ-1224, amended 2026-12-14): its forced delivery and its
+    threshold's alike. A transport that answers under other names than the statement's (REST and
+    GraphQL answer a column by its field) calls this between governing the plan and running it."""
+    from dataclasses import replace
+
+    names = tuple(column_names)
+    for slot in ("materialize", "auto_deliver"):
+        delivery = getattr(plan, slot)
+        if delivery is not None:
+            setattr(plan, slot, replace(delivery, column_names=names))
+
+
+def _named_as_answered(physical: exp.Expr, names: tuple[str, ...]) -> exp.Expr:  # REQ-1224
+    """``physical`` with its first ``len(names)`` columns named ``names`` (REQ-1224, amended
+    2026-12-14): the outermost read's projections are renamed in place, never wrapped (an engine
+    may drop a subquery's order), and an ORDER BY term that names a renamed column by its old name
+    follows it. A column past ``names`` (a root's place among nested lists, REQ-2405) keeps its
+    name."""
+    import sqlglot.expressions as exp
+
+    head = physical
+    while isinstance(head, exp.SetOperation):
+        head = head.this
+    if not isinstance(head, exp.Select):
+        raise TypeError(f"a landed statement is a SELECT, not {type(head).__name__}")
+    projections = list(head.expressions)
+    if len(projections) < len(names) or any(
+        isinstance(p, exp.Star) for p in projections[: len(names)]
+    ):
+        raise ValueError(
+            f"the landed statement has {len(projections)} columns, not the {len(names)} "
+            "its answer names"
+        )
+    renamed: dict[str, str] = {}
+    for i, name in enumerate(names):
+        value = projections[i]
+        old = value.alias_or_name
+        if old == name:
+            continue
+        renamed[old] = name
+        bare = value.this if isinstance(value, exp.Alias) else value
+        projections[i] = exp.alias_(bare, exp.to_identifier(name, quoted=True))
+    if not renamed:
+        return physical
+    head.set("expressions", projections)
+    for order in (head.args.get("order"), physical.args.get("order")):
+        if order is None:
+            continue
+        for term in order.expressions:
+            column = term.this
+            if isinstance(column, exp.Column) and not column.table and column.name in renamed:
+                term.set("this", exp.column(exp.to_identifier(renamed[column.name], quoted=True)))
+    return physical
 
 
 class DeliveryFailed(RuntimeError):  # REQ-171, REQ-1194
@@ -933,6 +995,9 @@ async def run_materialize(
 
     # REQ-2405: what is landed is the statement's rows, not objects built of them.
     physical = without_row_ids(physical)
+    if delivery.column_names:
+        # REQ-1224 (amended 2026-12-14): under the names the inline answer gives them.
+        physical = _named_as_answered(physical, delivery.column_names)
     fmt = delivery.output_format.lower()
     config = delivery.config
 
