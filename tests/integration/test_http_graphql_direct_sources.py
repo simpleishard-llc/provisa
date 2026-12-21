@@ -747,11 +747,12 @@ def test_a_kept_read_whose_deadline_passes_after_its_first_batch_is_answered_as_
 # -- a value root after a list already sent (REQ-2404) --------------------------------------------
 
 
-def _mariadb_doubled(rows: int) -> Source:
-    """A MariaDB view of ``rows`` rows, keys from 1, that holds key 1 twice while
+def _sqlserver_doubled(rows: int) -> Source:
+    """A SQL Server view of ``rows`` rows, keys from 1, that holds key 1 twice while
     ``kept_doubled_flag`` holds a row: the read is kept first, then its key made to match two rows.
-    Its columns are the model's (``_COLUMNS``)."""
-    mariadb = _mariadb()
+    Its columns are the model's (``_COLUMNS``). SQL Server's, whose statements its Python driver
+    runs for the adapter (``http_graphql._run_by_python``)."""
+    sqlserver = _sqlserver()
     view = "kept_doubled_parcels"
     digits = ", ".join(f"({d})" for d in range(10))
     drop = (
@@ -761,8 +762,8 @@ def _mariadb_doubled(rows: int) -> Source:
         "DROP TABLE IF EXISTS kept_doubled_flag",
     )
     columns = (
-        "CAST(NULL AS CHAR(40)) AS label, CAST(NULL AS DECIMAL(10,2)) AS weight, "
-        "CAST(NULL AS DOUBLE) AS ratio, CAST(NULL AS DATETIME(3)) AS sent, "
+        "CAST(NULL AS NVARCHAR(40)) AS label, CAST(NULL AS DECIMAL(10,2)) AS weight, "
+        "CAST(NULL AS FLOAT) AS ratio, CAST(NULL AS DATETIME2(3)) AS sent, "
         "CAST(NULL AS DATE) AS seen"
     )
     seed = [
@@ -778,10 +779,10 @@ def _mariadb_doubled(rows: int) -> Source:
         f"CREATE VIEW {view} AS SELECT id, {columns} FROM kept_doubled_many "
         f"UNION ALL SELECT 1 AS id, {columns} FROM kept_doubled_flag",
     ]
-    return mariadb._replace(table=view, seed=seed, drop=drop[0])
+    return sqlserver._replace(table=view, seed=seed, drop=drop[0])
 
 
-@pytest.mark.requires_mariadb
+@pytest.mark.requires_sqlserver
 def test_a_value_root_after_a_list_already_sent_fails_the_request_as_pythons_does(postgres):
     """A list root past a batch of rows, then a ``_by_pk`` root whose key matched two rows. Python's
     own path reads every value root before it writes anything of the answer
@@ -790,7 +791,7 @@ def test_a_value_root_after_a_list_already_sent_fails_the_request_as_pythons_doe
     never with the failure as an error beside the list's rows already sent (a 200)."""
     from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
-    source = _mariadb_doubled(_STREAM_BATCH_ROWS + 4_000)
+    source = _sqlserver_doubled(_STREAM_BATCH_ROWS + 4_000)
     query = "{ parcels { id } parcels_by_pk(id: 1) { id } }"
     with _launched(postgres, source, "provisa_kept_value_late", (_WHOLE,)) as server:
         _kept(server, query, None, role="whole")
