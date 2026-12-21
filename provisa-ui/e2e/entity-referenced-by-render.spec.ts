@@ -100,6 +100,7 @@ const DETAIL = {
   kinds: [],
   aliases: [],
   alias_lists: [],
+  crosswalks: [],
   exclusions: [],
 };
 

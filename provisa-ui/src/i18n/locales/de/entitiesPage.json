@@ -204,6 +204,27 @@
         "mention": "Gescannter Text"
       }
     },
-    "definedTitle": "Definiert in"
+    "definedTitle": "Definiert in",
+    "crosswalksTitle": "Querverweistabellen",
+    "crosswalksHelp": "Die Querverweistabelle eines MDM-Hubs verknüpft jeden Quelldatensatz mit seiner Golden-ID. Nennen Sie die Tabelle, ihre Golden-ID-, Quellsystem- und Quellschlüsselspalten und ordnen Sie jedes Quellsystem einer registrierten Tabelle zu; Zeilen mit derselben Golden-ID sind ein Datensatz.",
+    "noCrosswalks": "Keine Querverweistabellen.",
+    "crosswalkHidden": "Eine Querverweistabelle in einer Domäne, die Sie nicht lesen können",
+    "crosswalkColumns": "Golden-ID {{golden}}, System {{system}}, Schlüssel {{key}}:",
+    "crosswalkMapping": "{{system}} zu {{table}}",
+    "removeCrosswalk": "Querverweistabelle entfernen",
+    "crosswalkTableLabel": "Querverweistabelle",
+    "crosswalkGoldenLabel": "Golden-ID-Spalte",
+    "crosswalkSystemLabel": "Quellsystemspalte",
+    "crosswalkSourceTableLabel": "Quelltabellenspalte",
+    "crosswalkKeyLabel": "Quellschlüsselspalte",
+    "crosswalkMappingSystemLabel": "Quellsystem",
+    "crosswalkMappingSourceTableLabel": "Quelltabelle",
+    "crosswalkMappingTableLabel": "Zugeordnete Tabelle",
+    "crosswalkMappingColumnsLabel": "Schlüsselspalten, in Reihenfolge",
+    "crosswalkMappingColumnsDefault": "Die eine Schlüsselspalte der Tabelle",
+    "crosswalkMappingSeparatorLabel": "Trennzeichen",
+    "addCrosswalkMapping": "Zuordnung hinzufügen",
+    "removeCrosswalkMapping": "Zuordnung entfernen",
+    "addCrosswalk": "Querverweistabelle hinzufügen"
   }
 }

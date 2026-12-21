@@ -121,6 +121,7 @@ const DETAIL = {
       score: null,
     },
   ],
+  crosswalks: [],
   exclusions: [
     {
       id: 3,

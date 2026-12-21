@@ -89,6 +89,15 @@
     "bulkAcceptUndo": "撤消",
     "bulkAcceptTitle": "接受建议的术语边",
     "bulkAcceptEdge": "术语边",
-    "bulkAcceptCovers": "关系"
+    "bulkAcceptCovers": "关系",
+    "crosswalkTitle": "被拒绝的交叉引用行",
+    "crosswalkCount": "未链接的行",
+    "crosswalkRow": "{{domain}} 中的 {{entity}}：{{table}}，系统 {{system}}，键 {{key}}",
+    "crosswalkReason": {
+      "no_golden_id": "没有黄金 ID",
+      "unmapped_system": "没有映射指定其源系统（黄金 ID {{golden}}）",
+      "undecodable_key": "其键文本无法解码为该表的键（黄金 ID {{golden}}）",
+      "no_source_row": "映射表中没有行具有此键（黄金 ID {{golden}}）"
+    }
   }
 }

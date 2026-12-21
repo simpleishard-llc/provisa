@@ -55,6 +55,7 @@ const DETAIL = {
   // A typed alias opens the Aliases fold, where the alias table pickers sit.
   aliases: [{ alias: "bob@old.com", canonical: "bob@new.com", negative: false, reason: null }],
   alias_lists: [],
+  crosswalks: [],
   exclusions: [],
 };
 

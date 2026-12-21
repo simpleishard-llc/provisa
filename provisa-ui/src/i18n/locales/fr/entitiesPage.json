@@ -206,6 +206,27 @@
         "mention": "Texte analysé"
       }
     },
-    "definedTitle": "Défini dans"
+    "definedTitle": "Défini dans",
+    "crosswalksTitle": "Tables de références croisées",
+    "crosswalksHelp": "La table de références croisées d'un hub MDM relie chaque enregistrement source à son identifiant doré. Indiquez la table, ses colonnes d'identifiant doré, de système source et de clé source, et associez chaque système source à une table enregistrée ; les lignes qui partagent un identifiant doré forment un seul enregistrement.",
+    "noCrosswalks": "Aucune table de références croisées.",
+    "crosswalkHidden": "Une table de références croisées dans un domaine que vous ne pouvez pas lire",
+    "crosswalkColumns": "identifiant doré {{golden}}, système {{system}}, clé {{key}} :",
+    "crosswalkMapping": "{{system}} vers {{table}}",
+    "removeCrosswalk": "Retirer la table de références croisées",
+    "crosswalkTableLabel": "Table de références croisées",
+    "crosswalkGoldenLabel": "Colonne d'identifiant doré",
+    "crosswalkSystemLabel": "Colonne de système source",
+    "crosswalkSourceTableLabel": "Colonne de table source",
+    "crosswalkKeyLabel": "Colonne de clé source",
+    "crosswalkMappingSystemLabel": "Système source",
+    "crosswalkMappingSourceTableLabel": "Table source",
+    "crosswalkMappingTableLabel": "Associé à la table",
+    "crosswalkMappingColumnsLabel": "Colonnes de clé, dans l'ordre",
+    "crosswalkMappingColumnsDefault": "L'unique colonne de clé de la table",
+    "crosswalkMappingSeparatorLabel": "Séparateur",
+    "addCrosswalkMapping": "Ajouter une association",
+    "removeCrosswalkMapping": "Retirer l'association",
+    "addCrosswalk": "Ajouter une table de références croisées"
   }
 }

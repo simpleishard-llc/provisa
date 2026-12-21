@@ -204,6 +204,27 @@
         "mention": "Gescande tekst"
       }
     },
-    "definedTitle": "Gedefinieerd in"
+    "definedTitle": "Gedefinieerd in",
+    "crosswalksTitle": "Kruisverwijzingstabellen",
+    "crosswalksHelp": "De kruisverwijzingstabel van een MDM-hub koppelt elk bronrecord aan zijn gouden ID. Geef de tabel, de kolommen voor gouden ID, bronsysteem en bronsleutel op, en wijs elk bronsysteem toe aan een geregistreerde tabel; rijen met dezelfde gouden ID zijn één record.",
+    "noCrosswalks": "Geen kruisverwijzingstabellen.",
+    "crosswalkHidden": "Een kruisverwijzingstabel in een domein dat u niet kunt lezen",
+    "crosswalkColumns": "gouden ID {{golden}}, systeem {{system}}, sleutel {{key}}:",
+    "crosswalkMapping": "{{system}} naar {{table}}",
+    "removeCrosswalk": "Kruisverwijzingstabel verwijderen",
+    "crosswalkTableLabel": "Kruisverwijzingstabel",
+    "crosswalkGoldenLabel": "Kolom gouden ID",
+    "crosswalkSystemLabel": "Kolom bronsysteem",
+    "crosswalkSourceTableLabel": "Kolom brontabel",
+    "crosswalkKeyLabel": "Kolom bronsleutel",
+    "crosswalkMappingSystemLabel": "Bronsysteem",
+    "crosswalkMappingSourceTableLabel": "Brontabel",
+    "crosswalkMappingTableLabel": "Toegewezen aan tabel",
+    "crosswalkMappingColumnsLabel": "Sleutelkolommen, op volgorde",
+    "crosswalkMappingColumnsDefault": "De enige sleutelkolom van de tabel",
+    "crosswalkMappingSeparatorLabel": "Scheidingsteken",
+    "addCrosswalkMapping": "Toewijzing toevoegen",
+    "removeCrosswalkMapping": "Toewijzing verwijderen",
+    "addCrosswalk": "Kruisverwijzingstabel toevoegen"
   }
 }

@@ -85,6 +85,7 @@ const DETAIL = {
   kinds: [{ id: "tax_id", label: "tax_id", numeric: false }],
   aliases: [],
   alias_lists: [],
+  crosswalks: [],
   exclusions: [],
 };
 
