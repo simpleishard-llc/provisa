@@ -657,6 +657,57 @@ def context_full_names(ctx: Any) -> dict[int, tuple[str, str]]:  # REQ-039
     }
 
 
+#: REQ-2426: the meta table whose rows carry each view's SQL, and the column holding it.
+_DEFINITIONS_VIEW = "registered_tables"  # read as registered_tables_meta
+_DEFINITION_COLUMN = "view_sql"
+
+
+def _withhold_view_definitions(
+    gov: GovernanceContext, tables: list[dict], ctx: CompilationContext
+) -> None:
+    """REQ-2426: the meta catalog's ``view_sql`` read as NULL on the row of each view whose
+    definition names what the role cannot read (compiler.view_definition), on every protocol: a
+    mask by the row's ``id``. Decided from the role's own column visibility, as every read of it."""
+    from provisa.compiler.view_definition import DefinitionJudge
+    from provisa.security.masking import MaskingRule, MaskType
+    from provisa.security.rights import META_DOMAIN_ID
+
+    meta = [
+        t
+        for t in tables
+        if t.get("domain_id") == META_DOMAIN_ID and t.get("table_name") == _DEFINITIONS_VIEW
+    ]
+    views = [t for t in tables if t.get("view_sql")]
+    if not meta or not views:
+        return
+    judge = DefinitionJudge(tables, {tm.table_id: tm for tm in ctx.tables.values()}.values())
+
+    def served(table_id: int) -> frozenset[str] | None:
+        # None: every column; a table the role holds no entry for is served none.
+        return gov.visible_columns.get(table_id, frozenset())
+
+    withheld = sorted(int(t["id"]) for t in views if judge.withheld(t["view_sql"], served))
+    if not withheld:
+        return
+    hidden = MaskingRule(mask_type=MaskType.constant, value=None)
+    for table in meta:
+        column = next(
+            (c for c in table.get("columns") or [] if c["column_name"] == _DEFINITION_COLUMN),
+            None,
+        )
+        if column is None:
+            continue
+        rule = MaskingRule(
+            mask_type=MaskType.by_source,
+            source_column="id",
+            by_source=tuple((str(i), hidden) for i in withheld),
+        )
+        gov.masking_rules[(int(table["id"]), _DEFINITION_COLUMN)] = (
+            rule,
+            column.get("data_type") or "varchar",
+        )
+
+
 def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, REQ-971
     role_id: str,
     rls_context,
@@ -914,6 +965,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             if served and not _reads_ontology:
                 _public.add(tbl["id"])
     gov.public_tables = frozenset(_public)
+    _withhold_view_definitions(gov, tables, ctx)
 
     # table_map from compilation context — semantic refs only
     gov.full_names = context_full_names(ctx)

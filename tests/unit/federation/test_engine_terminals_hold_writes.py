@@ -169,10 +169,10 @@ def _copy_out(monkeypatch, writes_tables: frozenset) -> list[str]:
     monkeypatch.setattr(_pipeline, "streams_from_terminal", lambda p: True)
     handler = copy_handler.CopyHandler(types.SimpleNamespace())
     monkeypatch.setattr(
-        handler, "_exec_engine_flight", lambda p, f: (taken.append("engine-arrow"), ([], 0))[1]
+        handler, "_exec_engine_flight", lambda p, f: (taken.append("engine-arrow"), ([], 0, 0))[1]
     )
     monkeypatch.setattr(
-        handler, "_exec_direct_plan", lambda p, f: (taken.append("pipeline"), ([], 0))[1]
+        handler, "_exec_direct_plan", lambda p, f: (taken.append("pipeline"), ([], 0, 0))[1]
     )
     monkeypatch.setattr(handler, "_finalize_audit", lambda *a: None)
     monkeypatch.setattr(handler, "_send_copy_out_response", lambda *a: None)

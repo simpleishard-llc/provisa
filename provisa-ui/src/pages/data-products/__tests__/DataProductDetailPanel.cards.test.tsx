@@ -219,6 +219,7 @@ const PRODUCT = {
   id: "pet_health",
   domainId: "pet-store",
   name: "Pet Health",
+  status: "live",
   owners: ["pam"],
   namedOwners: [{ principal: "pam", kind: "person" as const }],
   supportContact: "pets@example.com",

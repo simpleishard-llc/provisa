@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import type { LibraryDocument } from "../../api/referenceLibrary";
 import { WHOLE_ORG } from "../../components/admin/referenceScope";
 import { indexLabel, readerLabel } from "./libraryParts";
+import { StatusBadge } from "../../components/StatusBadge";
 import { Tip } from "../../components/Tip";
 
 export function ReaderBadges({ domains }: { domains: string[] }) {
@@ -30,14 +31,13 @@ export function ReaderBadges({ domains }: { domains: string[] }) {
   );
 }
 
-export function StatusBadge({ status }: { status: LibraryDocument["status"] }) {
+/** A document's status: proposed (waiting for review) or kept. */
+export function DocumentStatusBadge({ status }: { status: LibraryDocument["status"] }) {
   const { t } = useTranslation();
-  return (
-    <Badge size="xs" variant="light" color={status === "proposed" ? "yellow" : "green"}>
-      {status === "proposed"
-        ? t("referenceLibrary.statusProposed")
-        : t("referenceLibrary.statusKept")}
-    </Badge>
+  return status === "proposed" ? (
+    <StatusBadge status={status} tone="pending" label={t("referenceLibrary.statusProposed")} />
+  ) : (
+    <StatusBadge status={status} tone="ok" label={t("referenceLibrary.statusKept")} />
   );
 }
 

@@ -29,8 +29,10 @@ from typing import Any
 import psutil
 import psycopg
 import pytest
+from psycopg import sql
 
 from provisa.core import model_epochs
+from provisa.federation.replica_address import replica_table_name
 from provisa.federation.replica_state import ReplicaRecord
 from provisa.federation.replica_state_view import ReplicaStateView
 from tests import source_login
@@ -53,6 +55,8 @@ _ROLES = ["org_admin", "analyst", "masked"]
 _BRIEF_TTL = 4
 
 _BRIEF_TABLE = "CREATE TABLE public.brief_trips AS SELECT * FROM public.trips"
+#: A table whose replica a test drops, so the engine refuses the statement that reads it.
+_DOOMED_TABLE = "CREATE TABLE public.doomed_trips AS SELECT * FROM public.trips"
 
 
 def _trips(table: str, ttl: int) -> dict[str, Any]:
@@ -98,7 +102,12 @@ def _launched(postgres: Any, database: str) -> Iterator[WorkerBoot]:
         extra_config={
             "federation_engine": "pg",
             "sources": [sales, fares],
-            "tables": [orders, _trips("trips", 3600), _trips("brief_trips", _BRIEF_TTL)],
+            "tables": [
+                orders,
+                _trips("trips", 3600),
+                _trips("brief_trips", _BRIEF_TTL),
+                _trips("doomed_trips", 3600),
+            ],
             "roles": [
                 {
                     "id": "masked",
@@ -127,6 +136,7 @@ def _launched(postgres: Any, database: str) -> Iterator[WorkerBoot]:
     with psycopg.connect(postgres.dsn(database), autocommit=True) as conn:
         conn.execute(_TRIPS_TABLE)
         conn.execute(_BRIEF_TABLE)
+        conn.execute(_DOOMED_TABLE)
         for statement in source_login.grant_statements("public"):
             conn.execute(statement)
     try:
@@ -242,6 +252,29 @@ def test_a_kept_engine_read_ends_when_its_replica_is_stale_and_its_new_generatio
         assert time.monotonic() < deadline, _state(server)
         time.sleep(0.2)
     assert _ask(server, query, variables) == expected
+
+
+def test_a_statement_the_engine_refuses_is_answered_as_python_answers_it(server, postgres):
+    """The kept read's replica is dropped from the engine: the engine refuses the statement, the
+    adapter hands the request to Python, and both answer with the engine's own error (a 500
+    naming it), as for a request that was never kept (REQ-2404)."""
+    query, variables = _read("doomed_trips")
+    _until_kept(server, query, variables)
+    replica = replica_table_name("fares-pg", "public", "doomed_trips")
+    with psycopg.connect(postgres.dsn(server.database), autocommit=True) as conn:
+        schemas = [
+            row[0]
+            for row in conn.execute(
+                "SELECT table_schema FROM information_schema.tables WHERE table_name = %s",
+                (replica,),
+            )
+        ]
+        assert len(schemas) == 1, (replica, schemas)
+        conn.execute(sql.SQL("DROP TABLE {} CASCADE").format(sql.Identifier(schemas[0], replica)))
+    pythons = _ask(server, query, variables, **_PYTHONS)
+    assert pythons.status == 500, pythons
+    assert _ask(server, query, variables) == pythons
+    assert _ask(server, query, variables, **_PYTHONS) == pythons
 
 
 def test_the_processors_time_a_kept_engine_read_takes(server, capsys):

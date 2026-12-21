@@ -83,12 +83,10 @@ def test_the_assertion_runs_after_the_restart_in_every_deploy_arm():
     assert len(arms) >= 5
     for arm in arms:
         # The commerce arm (REQ-2424) restarts through commerce_recreate, and only when a value
-        # changed; with none changed the running stack already holds the values it checks.
-        step = (
-            "commerce_recreate;"
-            if arm.lstrip().startswith("push_commerce_replace;")
-            else "restart;"
-        )
+        # changed; with none changed the running stack already holds the values it checks. It is
+        # named by its push_commerce_replace step: since REQ-918 (amended 2026-12-20) the arm opens
+        # with preflight_release, so its first step no longer names it.
+        step = "commerce_recreate;" if "push_commerce_replace;" in arm else "restart;"
         assert step in arm and arm.index(step) < arm.index("verify_commerce"), arm
     # A release (REQ-2421): its configure step recreates the new pair's stack, and its verify step,
     # which runs after it, asserts the seam on it.

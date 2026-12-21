@@ -18,24 +18,27 @@ import { Alert, Badge, Button, Group, Stack, Table, Text } from "@mantine/core";
 import { FileUp } from "lucide-react";
 import {
   listOntologyImports,
+  type AlignmentStatus,
   type CountsByStatus,
+  type ItemStatus,
   type OntologyImport,
 } from "../../../api/ontologyImport";
 import type { GlossaryTermSummary } from "../../../api/glossary";
 import { ListRow } from "../../list/ListTable";
+import { StatusBadge, type StatusTone } from "../../StatusBadge";
 import { SortGroupTable } from "../../list/SortGroupTable";
 import { SplitPane } from "../../list/SplitPane";
 import { ImportOntologyDialog } from "./ImportOntologyDialog";
 import { ImportReviewPanel } from "./ImportReviewPanel";
 
-const COUNT_COLOUR: Record<string, string> = {
-  pending: "yellow",
-  excluded: "gray",
-  applied: "teal",
-  proposed: "yellow",
-  approved: "teal",
-  rejected: "gray",
-  written: "blue",
+const COUNT_TONE: Readonly<Record<ItemStatus | AlignmentStatus, StatusTone>> = {
+  pending: "pending",
+  excluded: "off",
+  applied: "ok",
+  proposed: "pending",
+  approved: "ok",
+  rejected: "off",
+  written: "info",
 };
 
 /** Counts by status as small badges, the statuses with none left out. */
@@ -47,14 +50,20 @@ function Counts({
   testId: string;
 }) {
   const { t } = useTranslation();
-  const entries = Object.entries(counts).filter(([, n]) => (n ?? 0) > 0);
+  const entries = (
+    Object.entries(counts) as [ItemStatus | AlignmentStatus, number | undefined][]
+  ).filter((e): e is [ItemStatus | AlignmentStatus, number] => (e[1] ?? 0) > 0);
   if (entries.length === 0) return <Text size="sm">0</Text>;
   return (
     <Group gap={4} wrap="wrap" data-testid={testId}>
       {entries.map(([status, n]) => (
-        <Badge key={status} size="xs" variant="light" color={COUNT_COLOUR[status] ?? "gray"}>
-          {t("ontologyImport.countOf", { count: n, status: t(`ontologyImport.status_${status}`) })}
-        </Badge>
+        <StatusBadge
+          key={status}
+          status={status}
+          tone={COUNT_TONE[status]}
+          label={t(`ontologyImport.status_${status}`)}
+          count={n}
+        />
       ))}
     </Group>
   );
