@@ -234,6 +234,30 @@ def relations_of(statement: exp.Expr) -> list[exp.Expr]:
     return items + _joined(statement.args.get("joins"))
 
 
+def joins_on_an_item(tree: exp.Expr) -> list[exp.Expr]:  # REQ-039
+    """Each FROM item in ``tree`` that holds JOINs of its own: one written on a joined item,
+    ``a JOIN b JOIN c ON .. ON ..`` (``c`` is joined to ``b``), or one inside parentheses -- on a
+    table, a derived table, a VALUES list or a LATERAL. Not the first item of a write's FROM or
+    USING, which holds that list's JOINs (``UPDATE t .. FROM a JOIN b ON ..``)."""
+    found: list[exp.Expr] = []
+    for node in tree.walk():
+        if isinstance(node, exp.Query) and not isinstance(node, exp.Subquery):
+            continue  # a query's own JOINs
+        if not (node.args.get("joins") or node.args.get("laterals")):
+            continue
+        holder = node.parent.parent if isinstance(node.parent, exp.From) else node.parent
+        if isinstance(holder, (exp.Update, exp.Delete)):
+            continue
+        found.append(node)
+    return found
+
+
+def parenthesised_items(tree: exp.Expr) -> list[exp.Subquery]:  # REQ-039
+    """Each pair of parentheses in ``tree`` round FROM items and no query: ``(a JOIN b ON ..)``,
+    ``(a) x``."""
+    return [node for node in tree.find_all(exp.Subquery) if not isinstance(node.this, exp.Query)]
+
+
 def _joined(joins: list[exp.Join] | None) -> list[exp.Expr]:
     return [member for join in joins or [] for member in _members(join.this)]
 

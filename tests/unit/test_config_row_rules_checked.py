@@ -69,6 +69,9 @@ _REFUSED = {
     # A table the model does not hold, and what is no predicate.
     "id IN (SELECT id FROM s.zone)": "'s.zone', which the model does not register",
     "fare + 1": "must be a boolean expression",
+    # REQ-039: a parenthesised group, and a join written on a joined item, refused by name.
+    "EXISTS (SELECT 1 FROM (s.zones z JOIN s.zones y ON z.id = y.id) WHERE trips.fare > 15)": "a parenthesised FROM item, which a rule cannot read",
+    "EXISTS (SELECT 1 FROM s.zones a JOIN s.zones z JOIN s.zones y ON z.id = y.id ON a.id = z.id WHERE trips.fare > 15)": "a join written on a joined item, which a rule cannot read",
 }  # fmt: skip
 #: Rules the model answers, each keeping trip 2 alone.
 _LOADED = [

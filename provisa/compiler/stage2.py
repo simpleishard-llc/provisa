@@ -24,6 +24,7 @@ from provisa.compiler.cte_utils import (
     RULE_NAME_AS_JUDGED,
     ctes_read,
     is_write_target,
+    joins_on_an_item,
     keep_reads,
     lead_with,
     names_a_cte_in_scope,
@@ -1325,6 +1326,34 @@ def parenthesised_join_message(tbl: exp.Table) -> str:
     return (
         f"Relation {tbl.sql(dialect='postgres')!r} is in a parenthesised join group, which is "
         "not supported: write the join without the parentheses"
+    )
+
+
+def joined_on_an_item(tree: exp.Expr, gov_ctx: GovernanceContext) -> list[exp.Expr]:  # REQ-039
+    """Each FROM item that :func:`flatten_leftmost_join_groups` leaves holding JOINs of its own
+    (cte_utils.joins_on_an_item), ``a JOIN b JOIN c ON .. ON ..``, where a registered relation is
+    among it and its JOINs, and each LATERAL that holds JOINs. Governance puts the item behind the
+    role's relation and its JOINs go with it unseen, so the relations they join would go
+    ungoverned; a LATERAL's JOINs are lost when the statement is written out. Refused, as a
+    parenthesised group is (:func:`parenthesised_join_tables`)."""
+    found: list[exp.Expr] = []
+    for item in joins_on_an_item(tree):
+        if isinstance(item, exp.Lateral) or any(
+            (tbl is item or not _within_query(tbl, item))
+            and _table_id_for_node(tbl, gov_ctx) is not None
+            for tbl in item.find_all(exp.Table)
+        ):
+            found.append(item)
+    return found
+
+
+def joined_on_an_item_message(item: exp.Expr) -> str:
+    joins = " ".join(join.sql(dialect="postgres") for join in item.args.get("joins") or ())
+    bare = item.copy()
+    bare.set("joins", None)
+    return (
+        f"{bare.sql(dialect='postgres')!r} holds the join {joins!r} written on it, which is not "
+        "supported: write each join after the one before it, with its own ON"
     )
 
 
@@ -3590,6 +3619,9 @@ def govern(
     hidden = parenthesised_join_tables(tree, gov_ctx)
     if hidden:
         raise PermissionError(f"[V006] {parenthesised_join_message(hidden[0])}")
+    nested = joined_on_an_item(tree, gov_ctx)
+    if nested:
+        raise PermissionError(f"[V006] {joined_on_an_item_message(nested[0])}")
     # REQ-039: a statement holds at most one write, at its root or as WITH w AS (<write>
     # RETURNING ...) SELECT ... FROM w; it is a write wherever it stands.
     write = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types parse_one as Expr

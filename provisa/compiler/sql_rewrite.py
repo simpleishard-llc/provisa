@@ -667,6 +667,13 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
     from provisa.compiler import temp_tables
     from provisa.compiler.naming import registered_name, relation_key
 
+    for lateral in tree.find_all(exp.Lateral):
+        if lateral.args.get("joins"):
+            # REQ-039: a JOIN written on a LATERAL is no part of it written out: refused by name,
+            # never dropped.
+            from provisa.compiler.stage2 import joined_on_an_item_message
+
+            raise PermissionError(f"[V006] {joined_on_an_item_message(lateral)}")
     # The alias pinned below hides the table's schema-qualified name from its column references.
     bind_schema_qualified_columns(tree)
     quoted_aliases: set[str] = set()

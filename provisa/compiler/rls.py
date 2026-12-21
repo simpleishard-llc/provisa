@@ -32,6 +32,8 @@ from provisa.compiler.cte_utils import (
     RULE_ROW_NAME,
     ColumnsOf,
     folded_identifier,
+    joins_on_an_item,
+    parenthesised_items,
     registered_spelling,
     relation_gives,
     relation_name,
@@ -229,21 +231,15 @@ def nested_joins(rule: Rule) -> list[str]:  # REQ-039, REQ-1366
     written out without it -- so the rule would read rows it never joined; and an engine may
     resolve a name inside a group to the governed row outside it. Refused by name, never
     dropped, as a client's statement of that form is (stage2.parenthesised_join_tables)."""
-    problems: list[str] = []
-    for node in rule.walk():
-        if isinstance(node, exp.Select):
-            continue
-        if node.args.get("joins") or node.args.get("laterals"):
-            problems.append(
-                f"reads {_item_written(node)!r}, a join written on a joined item or inside "
-                f"parentheses, which a rule cannot read: {_FLAT_JOINS}"
-            )
-        elif isinstance(node, exp.Subquery) and not isinstance(node.this, exp.Query):
-            problems.append(
-                f"reads {node.sql(dialect='postgres')!r}, a parenthesised FROM item, which a "
-                f"rule cannot read: {_FLAT_JOINS}"
-            )
-    return problems
+    return [
+        f"reads {group.sql(dialect='postgres')!r}, a parenthesised FROM item, which a rule "
+        f"cannot read: {_FLAT_JOINS}"
+        for group in parenthesised_items(rule)
+    ] + [
+        f"reads {_item_written(item)!r}, a join written on a joined item, which a rule cannot "
+        f"read: {_FLAT_JOINS}"
+        for item in joins_on_an_item(rule)
+    ]
 
 
 def registered_under(
