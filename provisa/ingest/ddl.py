@@ -105,3 +105,26 @@ def extract_value(payload: dict, path: str | None) -> Any:  # REQ-334
         else:
             return None
     return cur
+
+
+def commit_order(dialect: str) -> tuple[str, str | None]:  # REQ-336
+    """For an ingest table on the store ``dialect`` (a SQLAlchemy dialect name): the column whose
+    order is the order its posts committed, which a subscription reads its events by, and the
+    statement each post runs first in its transaction to make it so (``{table}`` stands for the
+    table), or None when the store needs none.
+
+    A time cannot be that column: a transaction's time is when it started, so a long post that
+    commits after a short one carries the older time, and a subscriber that polled in between is
+    already past it."""
+    if dialect == "postgresql":
+        # ``id`` is SERIAL: its number is drawn at the INSERT, not at the commit, so two posts in
+        # flight at once could commit out of id order. SHARE ROW EXCLUSIVE conflicts with itself
+        # and with every other write and lets reads through: posts to one table are written one
+        # at a time, and each draws its ids after the one before it committed.
+        return "id", "LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE"
+    if dialect == "sqlite":
+        # SQLite has one writer at a time: a transaction holds the write lock from its first
+        # write to its commit, so the rowid each row draws (one more than the largest) follows
+        # the commits. ``id SERIAL`` is not a rowid alias there and is left NULL.
+        return "rowid", None
+    raise ValueError(f"an ingest table on {dialect!r} has no order a subscription can follow")

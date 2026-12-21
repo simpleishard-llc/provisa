@@ -19,6 +19,7 @@ either word marks the value."""
 from __future__ import annotations
 
 import gc
+import math
 import time
 
 import pytest
@@ -109,14 +110,22 @@ def test_an_equals_sign_against_a_word_marks_the_value(line):
 
 
 def _timed(texts: list[str]) -> list[float]:
+    """The least CPU time of three reads of each text by this thread: the work done, not the wall
+    clock, which counts the time other test workers on a shared runner take from it (the
+    bracketed_names proportion failed in Unit run 50730464837 at 3.1 times on wall clock, with
+    redaction unchanged). A first, short text compiles the patterns, so no read pays setup."""
     took = []
+    redaction.redact(texts[0][:1_000], "acme")
     gc.collect()
     gc.freeze()
     try:
         for text in texts:
-            start = time.perf_counter()
-            redaction.redact(text, "acme")
-            took.append(time.perf_counter() - start)
+            least = math.inf
+            for _ in range(3):
+                start = time.thread_time()
+                redaction.redact(text, "acme")
+                least = min(least, time.thread_time() - start)
+            took.append(least)
     finally:
         gc.unfreeze()
     return took
