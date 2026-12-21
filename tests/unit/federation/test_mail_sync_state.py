@@ -182,7 +182,9 @@ async def test_a_first_build_is_a_replica_once_its_first_part_has_landed(db):
             built_columns=[],
             kept_for_good=False,
         )
-        await replica_state.record_parts(conn, key, done=1, total=40, unit="mailboxes", first=True)
+        await replica_state.record_parts(
+            conn, key, done=1, total=40, unit="mailboxes", first=True, wrote=True
+        )
         record = await replica_state.read(conn, key)
         assert (made, again) == (True, False)  # said once
         assert record.exists_in("store-a") and record.build_state == "building"
@@ -191,6 +193,7 @@ async def test_a_first_build_is_a_replica_once_its_first_part_has_landed(db):
             "total": 40,
             "unit": "mailboxes",
             "first": True,
+            "wrote": True,
         }
         assert record.built_columns == [["id", "text"]]
         await replica_state.record_completed(
@@ -245,5 +248,7 @@ async def test_a_later_pass_over_a_replica_that_exists_is_not_partial(db):
             )
             is False
         )
-        await replica_state.record_parts(conn, key, done=2, total=40, unit="mailboxes", first=False)
+        await replica_state.record_parts(
+            conn, key, done=2, total=40, unit="mailboxes", first=False, wrote=True
+        )
         assert (await replica_state.read(conn, key)).partial is False

@@ -44,6 +44,7 @@ export async function fetchMe(): Promise<{
   display_name: string | null;
   given_name: string | null;
   family_name: string | null;
+  picture: string | null; // REQ-1795: the sign-in provider's picture claim
   dev_mode: boolean;
   billing: boolean; // REQ-1469
   active_org_id: string | null;

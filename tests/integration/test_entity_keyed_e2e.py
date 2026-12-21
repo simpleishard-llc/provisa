@@ -290,6 +290,21 @@ def test_cypher_walks_from_each_inquiry_to_its_own_hub_row(inquiry):
     ]
 
 
+def test_the_hub_reaches_each_inquiry_back_through_its_integer_key(inquiry):
+    # REQ-2281 (amended 2026-12-20, THE HUB REACHES ITS SOURCES): the reverse walk joins the link's
+    # text raw_value to the bigint key, cast as the forward walk's join is (REQ-1586).
+    rows = _cypher(
+        inquiry,
+        "MATCH (i:Inquiry)-[:HAS_INQUIRY]->(q) RETURN i.hub_key AS hub_key, q.id AS id ORDER BY id",
+    )
+    hub = _hub_of_key(inquiry)
+    assert [(str(r["id"]), r["hub_key"]) for r in rows] == [
+        ("1", hub["1"]),
+        ("2", hub["2"]),
+        ("3", hub["3"]),
+    ]
+
+
 def test_the_values_table_reaches_the_hub_under_value_of(inquiry):
     # REQ-2281: each values row walks to its own hub row under VALUE_OF, a type no source table
     # reaches the hub under.

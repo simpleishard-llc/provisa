@@ -164,6 +164,16 @@ export interface SqlNamedTable {
 }
 
 /**
+ * REQ-256, REQ-2281: the name REST and JSON:API address a registered table by
+ * (`/<domain>/<name>`) and JSON:API types its resources with: its alias, its model name, where it
+ * has one, else its table name (the server's naming.model_table_name). An entity view's stored
+ * name is its registration's alone and never appears in a request.
+ */
+export function modelTableName(table: SqlNamedTable): string {
+  return table.alias || table.tableName;
+}
+
+/**
  * REQ-471: the quoted, domain-qualified name a statement uses for a registered table -- the
  * domain's SQL name, then the table's alias where it has one. This is the ONE place that name is
  * built: the governed pipeline resolves it (stage2's table map) and it does not resolve a table

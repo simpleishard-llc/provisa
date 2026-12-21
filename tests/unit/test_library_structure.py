@@ -348,7 +348,7 @@ def db(control_plane):
     return control_plane.org()
 
 
-async def _add(conn, data: bytes = MANUAL, name: str = "manual.md") -> int:
+async def _add(db, conn, data: bytes = MANUAL, name: str = "manual.md") -> int:
     return await library.add(
         conn,
         library.file_content(name, data),
@@ -356,6 +356,7 @@ async def _add(conn, data: bytes = MANUAL, name: str = "manual.md") -> int:
         domains=["sales"],
         status=store.KEPT,
         added_by="alice",
+        model_db=db,
     )
 
 
@@ -372,7 +373,7 @@ async def _sections(conn, document_id: int) -> list:
 
 async def test_the_sections_table_holds_each_sections_path_parent_and_neighbours(db):
     async with db.acquire() as conn:
-        d = await _add(conn)
+        d = await _add(db, conn)
         rows = await _sections(conn, d)
     assert [tuple(r)[1:6] for r in rows] == [
         ("Manual", "Manual", None, None, f"{d}:1"),
@@ -384,7 +385,7 @@ async def test_the_sections_table_holds_each_sections_path_parent_and_neighbours
 async def test_a_paragraph_cut_into_passages_is_one_paragraph_of_its_sections_text(db):
     long = " ".join(f"Sentence {i} is about settlement terms." for i in range(120))
     async with db.acquire() as conn:
-        d = await _add(conn, f"# Terms\n\nOpening.\n\n{long}\n\nClosing.\n".encode())
+        d = await _add(db, conn, f"# Terms\n\nOpening.\n\n{long}\n\nClosing.\n".encode())
         (row,) = await _sections(conn, d)
         assert len(await store.passages(conn, d)) > 2
     assert row.body == f"Opening.\n\n{long}\n\nClosing."
@@ -395,7 +396,7 @@ async def test_a_document_read_before_paths_were_kept_is_held_as_it_was(db):
     """Its sections keep their ids, text and fingerprints -- so nothing is embedded again -- and
     its path is the heading it has."""
     async with db.acquire() as conn:
-        d = await _add(conn, b"# Terms\n\nOne.\n\n## Scope\n\nTwo.\n")
+        d = await _add(db, conn, b"# Terms\n\nOne.\n\n## Scope\n\nTwo.\n")
         before = await _sections(conn, d)
         await conn.execute_core(
             update(reference_passages).values(heading_path=None, parent_ordinal=None)
@@ -417,7 +418,9 @@ async def _cite(conn, document_id: int, heading: str) -> citations.Citation:
 
 async def test_a_citation_shows_its_sections_full_path(db):
     async with db.acquire() as conn:
-        d = await _add(conn, MANUAL.replace(b"## Part B", b"## Part B\n\n### Terms\n\nNet 30.\n"))
+        d = await _add(
+            db, conn, MANUAL.replace(b"## Part B", b"## Part B\n\n### Terms\n\nNet 30.\n")
+        )
         assert (await _cite(conn, d, "Terms")).heading_path == "Manual > Part B > Terms"
         # a heading under two others is cited, and shown, under both
         assert (
@@ -431,7 +434,7 @@ async def test_the_same_content_read_again_keeps_its_current_citations(db):
     """The reader writes a table's rows otherwise than it did; the document did not change."""
     table = b"# Limits\n\n| Region | Limit |\n|---|---|\n| EU | 500 |\n"
     async with db.acquire() as conn:
-        d = await _add(conn, table)
+        d = await _add(db, conn, table)
         # as an earlier reader held the section, and the section cited then
         await conn.execute_core(
             update(reference_passages).values(text="| Region | Limit | |---|---| | EU | 500 |")
@@ -449,7 +452,7 @@ async def test_the_same_content_read_again_keeps_its_current_citations(db):
                 text_sha256="of an earlier version",
             )
         )
-        await library.new_version(conn, d, library.file_content("manual.md", table))
+        await library.new_version(conn, d, library.file_content("manual.md", table), model_db=db)
         assert [p.text for p in await store.passages(conn, d)] == [
             "Region | Limit\nRegion: EU · Limit: 500"
         ]
@@ -457,7 +460,10 @@ async def test_the_same_content_read_again_keeps_its_current_citations(db):
         assert states == {"pii": citations.CURRENT, "finance": citations.DRIFTED}
 
         await library.new_version(
-            conn, d, library.file_content("manual.md", table.replace(b"500", b"700"))
+            conn,
+            d,
+            library.file_content("manual.md", table.replace(b"500", b"700")),
+            model_db=db,
         )
         states = {c.tag_id: c.state for c in await citations.citing(conn, d)}
         assert states == {"pii": citations.DRIFTED, "finance": citations.DRIFTED}
@@ -465,7 +471,7 @@ async def test_the_same_content_read_again_keeps_its_current_citations(db):
 
 async def test_a_search_hit_carries_its_path_and_brings_the_section_above_it(db):
     async with db.acquire() as conn:
-        d = await _add(conn)
+        d = await _add(db, conn)
         held = await caller_library(conn, None, EMBEDDER)
         found = await retrieve.retrieve_with_neighbours(
             conn, "Which supplier?", held, None, EMBEDDER, k=1, budget=3

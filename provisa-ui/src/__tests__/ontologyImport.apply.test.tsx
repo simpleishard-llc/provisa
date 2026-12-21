@@ -128,6 +128,9 @@ describe("a term's IRI", () => {
     refs: [],
     command_refs: [],
     experts: [],
+    measured_by: [],
+    // REQ-1387 (amended 2026-12-19): the server always sends it (glossary_router.get_term).
+    grounding_metrics: [],
     export_excluded: false,
     iri: ACCOUNT.iri,
   } as unknown as GlossaryTermDetail;

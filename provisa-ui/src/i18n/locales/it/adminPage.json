@@ -150,7 +150,7 @@
         "minted_pgwire": "PostgreSQL wire per token emessi",
         "minted_flight": "Arrow Flight per token emessi"
       },
-      "addRow": "Aggiungi riga",
+      "addRow": "Riga",
       "removeRow": "Rimuovi riga"
     },
     "transportHelp": {

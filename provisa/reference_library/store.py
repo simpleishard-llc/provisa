@@ -142,6 +142,30 @@ class Member:
         }
 
 
+@dataclass(frozen=True)
+class Reading:
+    """How a PDF was read (REQ-2389, amended 2026-12-19): how its sections were found
+    (extract.DECLARED ... extract.POSITION), its reading profile as kept (the org's model's or a
+    steward's, with who decided it; None when it has none), and its lines, kept for a PDF the
+    rules found no structure in so a steward's correction is applied without the file. A document
+    of any other format has none of them (:data:`UNREAD`)."""
+
+    structure: str | None = None
+    profile: dict[str, Any] | None = None
+    lines: bytes | None = None
+
+    def values(self) -> dict[str, Any]:
+        return {
+            "structure": self.structure,
+            "reading_profile": self.profile,
+            "reading_lines": self.lines,
+        }
+
+
+#: What a document read without a reading holds: none of it.
+UNREAD = Reading()
+
+
 _DOCUMENT_COLUMNS = (
     documents_t.c.id,
     documents_t.c.title,
@@ -272,8 +296,10 @@ async def insert_document(
     domains: Collection[str],
     passages: Sequence[StoredPassage],
     member: Member | None = None,
+    reading: Reading = UNREAD,
 ) -> int:
-    """A ready document. ``member``: the folder's or repository's file it is (REQ-2389)."""
+    """A ready document. ``member``: the folder's or repository's file it is (REQ-2389);
+    ``reading``: how a PDF was read (REQ-2389, amended 2026-12-19)."""
     placed = {} if member is None else member.values()
     result = await conn.execute_core(
         insert(documents_t)
@@ -286,6 +312,7 @@ async def insert_document(
             status=status,
             added_by=added_by,
             **placed,
+            **reading.values(),
         )
         .returning(documents_t.c.id)
     )
@@ -372,9 +399,10 @@ async def finish_indexing(
     media_type: str,
     content_sha256: str,
     passages: Sequence[StoredPassage],
+    reading: Reading = UNREAD,
 ) -> bool:
-    """The document made ready with ``passages``, its uploaded bytes dropped. False when it is no
-    longer indexing, and nothing is written."""
+    """The document made ready with ``passages`` and ``reading``, its uploaded bytes dropped.
+    False when it is no longer indexing, and nothing is written."""
     result = await conn.execute_core(
         update(documents_t)
         .where(documents_t.c.id == document_id, documents_t.c.index_status == INDEXING)
@@ -382,6 +410,7 @@ async def finish_indexing(
             title=title,
             media_type=media_type,
             content_sha256=content_sha256,
+            **reading.values(),
             index_status=READY,
             index_error=None,
             index_step=None,
@@ -515,15 +544,19 @@ async def replace_content(
     refreshed: bool,
     stamp: str | None = None,
     markdown: str | None = None,
+    reading: Reading = UNREAD,
 ) -> None:
     """The document's content replaced by ``passages``; earlier content is not kept. Its place,
     status and domains stay. ``refreshed``: fetched again from its URL or read again from its
     folder or repository, then at ``stamp`` (else a new version was uploaded, named ``source``).
-    ``markdown``: a written document's edited text, kept as it was written (REQ-2185)."""
+    ``markdown``: a written document's edited text, kept as it was written (REQ-2185).
+    ``reading``: how a PDF was read, replacing how it was read before (REQ-2389, amended
+    2026-12-19)."""
     now = func.now()
     values: dict[str, Any] = {
         "media_type": media_type,
         "content_sha256": content_sha256,
+        **reading.values(),
     }
     if stamp is not None:
         values["member_stamp"] = stamp
@@ -537,6 +570,56 @@ async def replace_content(
         values["source"] = source
     await conn.execute_core(
         update(documents_t).where(documents_t.c.id == document_id).values(**values)
+    )
+    await conn.execute_core(delete(passages_t).where(passages_t.c.document_id == document_id))
+    await _write_passages(conn, document_id, passages)
+
+
+async def reading_of_content(conn: Connection, sha256: str) -> Reading | None:
+    """The reading kept for a PDF whose content has digest ``sha256`` (REQ-2389, amended
+    2026-12-19): the one of the document holding it that has a reading profile, its model's or a
+    steward's; None when none has one. An unchanged file is never sent to the model again."""
+    result = await conn.execute_core(
+        select(documents_t.c.structure, documents_t.c.reading_profile, documents_t.c.reading_lines)
+        .where(
+            documents_t.c.content_sha256 == sha256,
+            documents_t.c.reading_profile.isnot(None),
+        )
+        .limit(1)
+    )
+    row = result.fetchone()
+    if row is None:
+        return None
+    return Reading(row[0], row[1], None if row[2] is None else bytes(row[2]))
+
+
+async def reading(conn: Connection, document_id: int) -> Reading | None:
+    """How document ``document_id`` was read; None when the library holds no such document."""
+    result = await conn.execute_core(
+        select(
+            documents_t.c.structure, documents_t.c.reading_profile, documents_t.c.reading_lines
+        ).where(documents_t.c.id == document_id)
+    )
+    row = result.fetchone()
+    if row is None:
+        return None
+    return Reading(row[0], row[1], None if row[2] is None else bytes(row[2]))
+
+
+async def restructure(
+    conn: Connection,
+    document_id: int,
+    *,
+    structure: str,
+    profile: dict[str, Any],
+    passages: Sequence[StoredPassage],
+) -> None:
+    """A document's passages found again by a new reading profile (a steward's correction), its
+    content unchanged (REQ-2389, amended 2026-12-19)."""
+    await conn.execute_core(
+        update(documents_t)
+        .where(documents_t.c.id == document_id)
+        .values(structure=structure, reading_profile=profile)
     )
     await conn.execute_core(delete(passages_t).where(passages_t.c.document_id == document_id))
     await _write_passages(conn, document_id, passages)

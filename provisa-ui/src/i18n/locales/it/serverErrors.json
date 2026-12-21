@@ -22,7 +22,8 @@
     "ai_models": {
       "vector_model_fields_required": "ogni voce di vector_models richiede id, provider e dimensions",
       "embedding_library_missing": "Il modello di embedding {{model}} usa il provider {{provider}}, che richiede l'extra {{extra}} (il modulo {{module}} non è installato): pip install 'provisa[{{extra}}]'.",
-      "vector_model_batch_invalid": "Modello vettoriale {{model}}: {{field}} deve essere un numero intero maggiore di zero"
+      "vector_model_batch_invalid": "Modello vettoriale {{model}}: {{field}} deve essere un numero intero maggiore di zero",
+      "library_setting_invalid": "library.pdf_structure_by_model è true o false"
     },
     "ai": {
       "key_required": "{{vendor}} non ha una chiave. Impostane una in Amministrazione, Modelli AI.",
@@ -747,7 +748,8 @@
       "rows_cut_unchecked": "La risposta ha {{limit}} righe, il limite di righe che si applica a questa lettura ({{kind}}). Non è stato possibile verificare se corrispondono altre righe: {{reason}}",
       "list_at_ceiling": "Un elenco contiene il massimo di {{limit}} voci consentito dal limite di righe per questa lettura ({{kind}}); potrebbe averne di più.",
       "approximate_index": "Le righe più simili sono state trovate tramite un indice vettoriale approssimato: potrebbe mancare una riga leggermente più simile dell'ultima restituita.",
-      "path_cut": "Un percorso senza limite superiore è stato troncato al limite di profondità del grafo di {{limit}} salti: i percorsi più lunghi mancano dalla risposta."
+      "path_cut": "Un percorso senza limite superiore è stato troncato al limite di profondità del grafo di {{limit}} salti: i percorsi più lunghi mancano dalla risposta.",
+      "old_copy_served": "{{table}} è stata letta dalla sua copia aggiornata al {{current_as_of}}: l'aggiornamento di quella copia non è riuscito e viene ritentato."
     },
     "wikipedia": {
       "no_pages": "Indicare almeno una pagina di partenza",
@@ -943,7 +945,10 @@
       },
       "owner_not_eligible": "{{owner}} non ha alcun ruolo con la capability data_product_owner, quindi non può essere nominato proprietario del prodotto dati {{data_product}}. Assegnagli prima un ruolo simile.",
       "owner_role_not_eligible": "Il ruolo {{role}} non ha la capability data_product_owner, quindi non può essere nominato proprietario del prodotto dati {{data_product}}. Assegna prima questa capability al ruolo.",
-      "owners_change_refused": "Solo un amministratore dell'organizzazione o un proprietario attuale del prodotto dati {{data_product}} può cambiarne i proprietari."
+      "owners_change_refused": "Solo un amministratore dell'organizzazione o un proprietario attuale del prodotto dati {{data_product}} può cambiarne i proprietari.",
+      "offer": {
+        "product_not_live": "Un'offerta si fa solo su un prodotto dati attivo; {{data_product}} è {{status}}."
+      }
     },
     "erd": {
       "database_unavailable": "Impossibile leggere i layout dell'ERD: il database non è disponibile",

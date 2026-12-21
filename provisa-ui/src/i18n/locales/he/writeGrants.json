@@ -27,7 +27,7 @@
     "presetLiteral": "{{column}} ל-{{value}}",
     "addPreset": "קביעת עמודה",
     "removePreset": "הסרת עמודה זו",
-    "addGrant": "הוספת כתיבה",
+    "addGrant": "כתיבה",
     "removeGrant": "הסרת כתיבה זו",
     "save": "שמירת כתיבות",
     "saved": "הכתיבות נשמרו.",

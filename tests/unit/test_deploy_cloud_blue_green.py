@@ -191,7 +191,9 @@ def _run_release_arm(tmp_path: Path, fail: str) -> tuple[subprocess.CompletedPro
         "release_begin",
         "wake_and_hold",
         "release_create",
+        "release_wake_slot",
         "release_configure",
+        "release_site_env",
         "release_cutover",
         "release_verify_live",
         "release_record",
@@ -251,6 +253,12 @@ def test_every_verify_passed_reaches_the_cutover(tmp_path):
     done, log = _run_release_arm(tmp_path, "")
     assert done.returncode == 0, done.stderr
     assert log.index("verify_sandbox_demos") < log.index("release_cutover")
+    # The new pair is woken and held once it exists, before configure's first ssh.
+    assert (
+        log.index("release_create")
+        < log.index("release_wake_slot")
+        < log.index("release_configure")
+    )
     # The site opens on the new slot's coordinator address, read first.
     read = f"slot_address provisa-saas-coordinator-internal-{_SLOT}"
     assert log.index(read) < log.index("open_private_site") < log.index("verify")
