@@ -8,20 +8,23 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2147 (amended 2026-12-20, EVERY CLASSIFICATION KIND IS A TERM IN THE ONTOLOGY): each kind,
-shipped or added by the org, has its glossary term from the moment the kind exists -- approved,
-defined from the kind's noun and test -- not only once a column is confirmed. Disabling a kind
-keeps its term; deleting an added kind deprecates its term unless a column still carries it; an
-edit of the kind rewrites the definition unless a steward has edited the term.
+"""REQ-2147 (amended 2026-12-21, A KIND'S TERM APPEARS WITH ITS FIRST COLUMN): a classification
+kind's glossary term is created when a column of the org is first confirmed as that kind, or when
+a steward adds it; a kind no column carries puts no term in the glossary. The term's definition is
+written from the kind (its noun and its test in words), and a sensitive kind's term is marked pii.
+A kind term already created that holds no column, and whose wording no steward has edited, is
+deprecated by the sync. Disabling a kind keeps its term; deleting an added kind deprecates its term
+unless a column still carries it; an edit of the kind rewrites the definition unless a steward has
+edited the term.
 
-REQ-2145 (amended 2026-12-20, A CLASSIFICATION KIND'S TERM MAY CARRY PII): the sync tags the term of
-every sensitive kind pii, while it is still a Concept holding no column, and takes the tag off when
-the kind is no longer sensitive; the tag flows to each column once one is linked."""
+REQ-2145: pii reaches a kind's term with its first column, so the term is a Property whenever it
+carries it, and the tag_wrong_kind finding (``misplaced_tags``) flags no kind term."""
 
 # Requirements: REQ-2147, REQ-2145
 
 from __future__ import annotations
 
+import datetime
 import types
 from typing import Any
 
@@ -33,7 +36,7 @@ from provisa.core.glossary import term_status
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import glossary_terms, tag_assignments
 from provisa.core.term_tags import TermTagRefused, effective_column_tags, refuse_term_tag
-from provisa.profiler import kind_terms
+from provisa.profiler import classifications, kind_terms
 from provisa.profiler.classify import catalogue
 from tests.unit.test_glossary_class_grounding import _surface
 
@@ -47,6 +50,8 @@ EMPLOYEE_ID = {
     "maskPreset": None,
     "term": "employee id",
 }
+
+SSN = "us social security number"
 
 
 def _request() -> Any:
@@ -67,6 +72,14 @@ def plane(control_plane, monkeypatch):
     return db
 
 
+@pytest.fixture
+async def org(control_plane, monkeypatch, plane):
+    """Three tables in ``sales``, each with a non-key ``note`` column, the kinds' routes bound to
+    the same plane."""
+    async with _surface(control_plane, monkeypatch) as (db, ids, _notified):
+        yield db, ids
+
+
 async def _terms(db, name: str) -> list[dict]:
     async with db.acquire() as conn:
         rows = (
@@ -85,6 +98,16 @@ async def _seed(db) -> None:
         await kind_terms.seed(conn)
 
 
+async def _confirm(db, table_id: int, kind_id: str) -> classifications.Accepted:
+    """A steward accepts the kind on the table's ``note`` column."""
+    async with db.acquire() as conn:
+        kind = (await classifications.org_kinds_on(conn))[kind_id]
+        async with conn.transaction():
+            return await classifications.accept_effects(
+                conn, table_id, "note", kind, "97% of sampled values pass"
+            )
+
+
 async def _create(**over: Any) -> dict:
     return await router_mod.create_kind(
         _request(), router_mod.CustomKind(**{**EMPLOYEE_ID, **over})
@@ -95,27 +118,97 @@ async def _change(kind_id: str, **change: Any) -> dict:
     return await router_mod.change_kind(_request(), kind_id, router_mod.KindChange(**change))
 
 
-# -- a fresh org ----------------------------------------------------------------------------------
+async def _tags(db, name: str) -> list[str]:
+    term = await _term(db, name)
+    async with db.acquire() as conn:
+        return [t["tag_id"] for t in await glossary_repo.term_tags(conn, term["id"])]
+
+
+async def _misplaced(db) -> list[dict]:
+    async with db.acquire() as conn:
+        return await glossary_repo.misplaced_tags(conn)
+
+
+async def _kind_term_as_the_2026_12_20_sync_left_it(db, name: str, *, definition: str) -> int:
+    """A kind's term the superseded rule created with no column: approved, adopted for its kinds,
+    and, for a sensitive kind, marked pii while still a Concept."""
+    kinds = kind_terms.by_term(catalogue())[name]
+    async with db.acquire() as conn:
+        term_id = await glossary_repo.create_abstract_term(conn, name, domains=set())
+        await glossary_repo.set_definition(conn, term_id, definition)
+        await glossary_repo.approve_term(conn, term_id, by=None)
+        await glossary_repo.add_term_source(
+            conn,
+            term_id,
+            catalog=kind_terms.CATALOG,
+            catalog_ref=" ".join(sorted(k.id for k in kinds)),
+            at=datetime.datetime.now(datetime.UTC),
+        )
+        if any(k.sensitive for k in kinds):
+            await kind_terms._set_pii(conn, term_id, carried=True)  # noqa: SLF001
+    return term_id
+
+
+# -- a kind no column carries ---------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_a_fresh_org_has_an_approved_defined_term_for_every_shipped_kind(plane):
+async def test_a_kind_no_column_carries_has_no_term(plane):
     await _seed(plane)
-    for name, kinds in kind_terms.by_term(catalogue()).items():
-        term = await _term(plane, name)
-        assert term_status(term) == "approved", name
-        assert term["definition"] == kind_terms.definition_of(kinds)
-    ssn = await _term(plane, "us social security number")
-    assert ssn["definition"] == (
+    for name in kind_terms.by_term(catalogue()):
+        assert await _terms(plane, name) == [], name
+    listed = await router_mod.list_kinds(_request())
+    assert all(k["termIds"] == [] for k in listed["kinds"])
+
+
+@pytest.mark.asyncio
+async def test_an_added_kind_has_no_term_until_a_column_is_confirmed_as_it(plane):
+    await _seed(plane)
+    doc = await _create()
+    assert await _terms(plane, "employee id") == []
+    (kind,) = [k for k in doc["kinds"] if k["id"] == doc["id"]]
+    assert kind["termIds"] == []
+
+
+# -- the first column -----------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_confirming_the_first_column_creates_the_term_defined_approved_and_pii(org):
+    db, ids = org
+    await _seed(db)
+    accepted = await _confirm(db, ids["notes"], "us_ssn")
+    assert accepted.term == SSN
+    term = await _term(db, SSN)
+    assert term_status(term) == "approved"
+    assert term["definition"] == (
         "A US social security number. A column's values are recognised as a US social security"
         " number when they pass the SSN rules."
     )
+    assert await _tags(db, SSN) == ["pii"]
+    async with db.acquire() as conn:
+        assert await glossary_repo.term_role(conn, term["id"]) == "property"
+    listed = await router_mod.list_kinds(_request())
+    (ssn,) = [k for k in listed["kinds"] if k["id"] == "us_ssn"]
+    assert ssn["termIds"] == [term["id"]]
 
 
 @pytest.mark.asyncio
-async def test_two_kinds_naming_one_term_define_it_together(plane):
-    await _seed(plane)
-    ip = await _term(plane, "ip address")
+async def test_a_column_linked_to_a_sensitive_kinds_term_carries_pii_through_it(org):
+    db, ids = org
+    await _confirm(db, ids["notes"], "us_ssn")
+    async with db.acquire() as conn:
+        tags = (await effective_column_tags(conn, {ids["notes"]}))[(ids["notes"], "note")]
+    assert {"tag_id": "pii", "base_tag_id": "pii", "via": "term"}.items() <= next(
+        t for t in tags if t["via"] == "term"
+    ).items()
+
+
+@pytest.mark.asyncio
+async def test_two_kinds_naming_one_term_define_it_together(org):
+    db, ids = org
+    await _confirm(db, ids["notes"], "ipv4_address")
+    ip = await _term(db, "ip address")
     assert ip["definition"] == (
         "An IPv4 address or an IPv6 address. A column's values are recognised as an IPv4 address"
         " when they are IPv4 addresses. A column's values are recognised as an IPv6 address when"
@@ -124,13 +217,15 @@ async def test_two_kinds_naming_one_term_define_it_together(plane):
 
 
 @pytest.mark.asyncio
-async def test_seeding_again_changes_nothing(plane):
-    await _seed(plane)
-    async with plane.acquire() as conn:
+async def test_seeding_again_changes_nothing(org):
+    db, ids = org
+    await _confirm(db, ids["notes"], "us_ssn")
+    await _seed(db)
+    async with db.acquire() as conn:
         before = (await conn.execute_core(select(glossary_terms))).fetchall()
         tags_before = (await conn.execute_core(select(tag_assignments))).fetchall()
-    await _seed(plane)
-    async with plane.acquire() as conn:
+    await _seed(db)
+    async with db.acquire() as conn:
         after = (await conn.execute_core(select(glossary_terms))).fetchall()
         tags_after = (await conn.execute_core(select(tag_assignments))).fetchall()
     assert [dict(r._mapping) for r in after] == [dict(r._mapping) for r in before]
@@ -138,43 +233,73 @@ async def test_seeding_again_changes_nothing(plane):
 
 
 @pytest.mark.asyncio
-async def test_a_term_of_the_kinds_name_already_there_is_adopted_not_duplicated(
-    control_plane, monkeypatch, plane
-):
-    async with _surface(control_plane, monkeypatch) as (db, _ids, _notified):
-        async with db.acquire() as conn:
-            held = await glossary_repo.create_abstract_term(
-                conn, "email address", domains={"sales"}
-            )
-        await _seed(db)
-        (term,) = await _terms(db, "email address")
-        assert term["id"] == held and term_status(term) == "approved"
-        assert term["definition"].startswith("An email address.")
+async def test_a_term_a_steward_added_is_the_one_the_first_column_takes(org):
+    db, ids = org
+    async with db.acquire() as conn:
+        held = await glossary_repo.create_abstract_term(conn, "email address", domains={"sales"})
+    await _seed(db)
+    (term,) = await _terms(db, "email address")
+    assert term["id"] == held and term_status(term) == "draft"  # the sync leaves it alone
+    await _confirm(db, ids["notes"], "email_address")
+    (term,) = await _terms(db, "email address")
+    assert term["id"] == held and term_status(term) == "approved"
+    assert term["definition"].startswith("An email address.")
+
+
+# -- a kind term holding no column ----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_kind_term_holding_no_column_is_deprecated_and_loses_its_pii(org):
+    db, ids = org
+    words = kind_terms.definition_of(kind_terms.by_term(catalogue())[SSN])
+    term_id = await _kind_term_as_the_2026_12_20_sync_left_it(db, SSN, definition=words)
+    assert [t["term_id"] for t in await _misplaced(db)] == [term_id]
+    await _seed(db)
+    term = await _term(db, SSN)
+    assert term_status(term) == "deprecated"
+    assert term["status_reason"] == kind_terms.NO_COLUMN_REASON
+    assert await _tags(db, SSN) == []
+    assert await _misplaced(db) == []
+    # Its first column brings it back, defined and pii again.
+    await _confirm(db, ids["notes"], "us_ssn")
+    term = await _term(db, SSN)
+    assert term["id"] == term_id and term_status(term) == "approved"
+    assert await _tags(db, SSN) == ["pii"]
+    assert await _misplaced(db) == []
+
+
+@pytest.mark.asyncio
+async def test_a_kind_term_a_steward_worded_is_left_alone(org):
+    db, _ids = org
+    term_id = await _kind_term_as_the_2026_12_20_sync_left_it(
+        db, "city", definition="A city our stores ship to."
+    )
+    await _seed(db)
+    term = await _term(db, "city")
+    assert term["id"] == term_id and term_status(term) == "approved"
+    assert term["definition"] == "A city our stores ship to."
+
+
+@pytest.mark.asyncio
+async def test_no_kind_term_is_flagged_for_a_tag_on_the_wrong_kind(org):
+    db, ids = org
+    await _seed(db)
+    await _confirm(db, ids["notes"], "us_ssn")
+    await _confirm(db, ids["customers"], "ipv4_address")
+    await _confirm(db, ids["accounts"], "email_address")
+    await _seed(db)
+    assert await _tags(db, SSN) == ["pii"]
+    assert await _misplaced(db) == []
 
 
 # -- the kinds' routes ----------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_an_added_kind_has_its_term_and_the_kinds_page_links_it(plane):
-    await _seed(plane)
-    doc = await _create()
-    term = await _term(plane, "employee id")
-    assert term_status(term) == "approved"
-    assert term["definition"] == (
-        r"Employee ID. A column's values are recognised as Employee ID when they match the"
-        r" pattern EMP-\d{6}."
-    )
-    (kind,) = [k for k in doc["kinds"] if k["id"] == doc["id"]]
-    assert kind["termIds"] == [term["id"]]
-    listed = await router_mod.list_kinds(_request())
-    assert all(len(k["termIds"]) == 1 for k in listed["kinds"])
-
-
-@pytest.mark.asyncio
-async def test_an_added_kinds_test_in_words_names_its_check_and_ignored_characters(plane):
-    await _seed(plane)
-    await _create(
+async def test_an_added_kinds_term_is_defined_from_its_test_in_words(org):
+    db, ids = org
+    created = await _create(
         label="Card",
         pattern=r"\d{16}",
         check="payment_card",
@@ -183,136 +308,111 @@ async def test_an_added_kinds_test_in_words_names_its_check_and_ignored_characte
         maskPreset="card_last4",
         term="staff card",
     )
-    term = await _term(plane, "staff card")
+    await _confirm(db, ids["notes"], created["id"])
+    term = await _term(db, "staff card")
     assert term["definition"] == (
         r"Card. A column's values are recognised as Card when they match the pattern \d{16} once"
         r" the characters matching [\s-] are removed, and pass the Luhn check."
     )
+    assert await _tags(db, "staff card") == ["pii"]
 
 
 @pytest.mark.asyncio
-async def test_editing_a_kind_rewrites_its_terms_definition(plane):
-    await _seed(plane)
+async def test_editing_a_kind_rewrites_its_terms_definition(org):
+    db, ids = org
     created = await _create()
+    await _confirm(db, ids["notes"], created["id"])
     await _change(created["id"], pattern=r"EMP-\d{8}")
-    assert (await _term(plane, "employee id"))["definition"].endswith(
-        r"match the pattern EMP-\d{8}."
-    )
+    assert (await _term(db, "employee id"))["definition"].endswith(r"match the pattern EMP-\d{8}.")
 
 
 @pytest.mark.asyncio
-async def test_a_stewards_wording_wins_over_an_edit_of_the_kind(plane):
-    await _seed(plane)
+async def test_a_stewards_wording_wins_over_an_edit_of_the_kind(org):
+    db, ids = org
     created = await _create()
-    term = await _term(plane, "employee id")
-    async with plane.acquire() as conn:
+    await _confirm(db, ids["notes"], created["id"])
+    term = await _term(db, "employee id")
+    async with db.acquire() as conn:
         await glossary_repo.set_definition(conn, term["id"], "The badge number HR issues.")
     await _change(created["id"], pattern=r"EMP-\d{8}")
-    assert (await _term(plane, "employee id"))["definition"] == "The badge number HR issues."
+    assert (await _term(db, "employee id"))["definition"] == "The badge number HR issues."
 
 
 @pytest.mark.asyncio
-async def test_renaming_an_added_kinds_term_moves_it_to_the_new_term(plane):
-    await _seed(plane)
+async def test_renaming_an_added_kinds_term_keeps_the_old_term_its_column_carries(org):
+    db, ids = org
     created = await _create()
+    await _confirm(db, ids["notes"], created["id"])
     await _change(created["id"], term="staff id")
-    assert term_status(await _term(plane, "staff id")) == "approved"
-    assert term_status(await _term(plane, "employee id")) == "deprecated"
+    assert await _terms(db, "staff id") == []
+    assert term_status(await _term(db, "employee id")) == "approved"
 
 
 @pytest.mark.asyncio
-async def test_disabling_a_kind_keeps_its_term(plane):
-    await _seed(plane)
+async def test_disabling_a_kind_keeps_its_term(org):
+    db, ids = org
+    await _confirm(db, ids["notes"], "us_ssn")
     await _change("us_ssn", enabled=False)
-    assert term_status(await _term(plane, "us social security number")) == "approved"
+    assert term_status(await _term(db, SSN)) == "approved"
 
 
 @pytest.mark.asyncio
-async def test_deleting_an_added_kind_deprecates_its_term_and_adding_it_again_restores_it(plane):
-    await _seed(plane)
+async def test_deleting_an_added_kind_deprecates_its_term_and_its_next_column_restores_it(org):
+    db, ids = org
     created = await _create()
+    await _confirm(db, ids["notes"], created["id"])
+    held = await _term(db, "employee id")
+    async with db.acquire() as conn:  # the column moves to another meaning
+        await glossary_repo.move_ref(conn, ids["notes"], "note", ids["party"])
     await router_mod.delete_kind(_request(), created["id"])
-    gone = await _term(plane, "employee id")
+    gone = await _term(db, "employee id")
+    assert gone["id"] == held["id"]
     assert term_status(gone) == "deprecated" and gone["status_reason"] == kind_terms.UNNAMED_REASON
-    await _create()
-    (back,) = await _terms(plane, "employee id")
+    again = await _create()
+    await _confirm(db, ids["customers"], again["id"])
+    (back,) = await _terms(db, "employee id")
     assert back["id"] == gone["id"] and term_status(back) == "approved"
 
 
 @pytest.mark.asyncio
-async def test_deleting_an_added_kind_keeps_its_term_while_a_column_carries_it(
-    control_plane, monkeypatch, plane
-):
-    async with _surface(control_plane, monkeypatch) as (db, ids, _notified):
-        await _seed(db)
-        created = await _create()
-        term = await _term(db, "employee id")
-        async with db.acquire() as conn:
-            await glossary_repo.move_ref(conn, ids["notes"], "note", term["id"])
-        await router_mod.delete_kind(_request(), created["id"])
-        assert term_status(await _term(db, "employee id")) == "approved"
-
-
-# -- pii on a sensitive kind's term (REQ-2145, amended 2026-12-20) --------------------------------
-
-
-async def _tags(db, name: str) -> list[str]:
-    term = await _term(db, name)
-    async with db.acquire() as conn:
-        return [t["tag_id"] for t in await glossary_repo.term_tags(conn, term["id"])]
-
-
-@pytest.mark.asyncio
-async def test_a_sensitive_kinds_term_carries_pii_while_it_is_still_a_concept(plane):
-    await _seed(plane)
-    term = await _term(plane, "us social security number")
-    async with plane.acquire() as conn:
-        assert await glossary_repo.term_role(conn, term["id"]) == "concept"
-    assert await _tags(plane, "us social security number") == ["pii"]
-    for name, kinds in kind_terms.by_term(catalogue()).items():
-        sensitive = any(k.sensitive for k in kinds)
-        assert ("pii" in await _tags(plane, name)) == sensitive, name
-
-
-@pytest.mark.asyncio
-async def test_a_kind_no_longer_sensitive_takes_pii_off_its_term(plane):
-    await _seed(plane)
-    await _change("us_ssn", sensitive=False, maskPreset=None)
-    assert await _tags(plane, "us social security number") == []
-    await _change("us_ssn", sensitive=True, maskPreset="ssn_last4")
-    assert await _tags(plane, "us social security number") == ["pii"]
-
-
-@pytest.mark.asyncio
-async def test_an_added_kind_made_sensitive_tags_its_term_pii(plane):
-    await _seed(plane)
+async def test_deleting_an_added_kind_keeps_its_term_while_a_column_carries_it(org):
+    db, ids = org
     created = await _create()
-    assert await _tags(plane, "employee id") == []
+    await _confirm(db, ids["notes"], created["id"])
+    await router_mod.delete_kind(_request(), created["id"])
+    assert term_status(await _term(db, "employee id")) == "approved"
+
+
+# -- pii on a sensitive kind's term (REQ-2145) ----------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_kind_no_longer_sensitive_takes_pii_off_its_term(org):
+    db, ids = org
+    await _confirm(db, ids["notes"], "us_ssn")
+    await _change("us_ssn", sensitive=False, maskPreset=None)
+    assert await _tags(db, SSN) == []
+    await _change("us_ssn", sensitive=True, maskPreset="ssn_last4")
+    assert await _tags(db, SSN) == ["pii"]
+
+
+@pytest.mark.asyncio
+async def test_an_added_kind_made_sensitive_tags_its_term_pii(org):
+    db, ids = org
+    created = await _create()
+    await _confirm(db, ids["notes"], created["id"])
+    assert await _tags(db, "employee id") == []
     await _change(created["id"], sensitive=True, maskPreset="all_but_last4")
-    assert await _tags(plane, "employee id") == ["pii"]
+    assert await _tags(db, "employee id") == ["pii"]
 
 
 @pytest.mark.asyncio
-async def test_a_column_linked_to_a_sensitive_kinds_term_carries_pii_through_it(
-    control_plane, monkeypatch, plane
-):
-    async with _surface(control_plane, monkeypatch) as (db, ids, _notified):
-        await _seed(db)
-        term = await _term(db, "us social security number")
-        async with db.acquire() as conn:
-            await glossary_repo.move_ref(conn, ids["notes"], "note", term["id"])
-            tags = (await effective_column_tags(conn, {ids["notes"]}))[(ids["notes"], "note")]
-        assert {"tag_id": "pii", "base_tag_id": "pii", "via": "term"}.items() <= next(
-            t for t in tags if t["via"] == "term"
-        ).items()
-
-
-@pytest.mark.asyncio
-async def test_pii_goes_on_a_kinds_concept_term_but_not_on_any_other_concept(plane):
-    await _seed(plane)
-    term = await _term(plane, "us social security number")
-    async with plane.acquire() as conn:
-        await refuse_term_tag(conn, term["id"], "pii")
+async def test_pii_goes_on_a_kinds_concept_term_but_not_on_any_other_concept(org):
+    db, _ids = org
+    words = kind_terms.definition_of(kind_terms.by_term(catalogue())[SSN])
+    term_id = await _kind_term_as_the_2026_12_20_sync_left_it(db, SSN, definition=words)
+    async with db.acquire() as conn:
+        await refuse_term_tag(conn, term_id, "pii")
         other = await glossary_repo.create_abstract_term(conn, "badge", domains=set())
         await glossary_repo.set_definition(conn, other, "A badge.")
         with pytest.raises(TermTagRefused) as refused:
