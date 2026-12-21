@@ -2355,11 +2355,15 @@ def _text_read(tree: exp.Expr) -> str:
     return function_macros.without_number_lists(tree.sql(dialect="postgres"))
 
 
-def _statement(pg_sql: str | exp.Expr) -> tuple[exp.Expr, str]:
+def _statement(pg_sql: str | exp.Expr, written: str | None = None) -> tuple[exp.Expr, str]:
     """The statement's tree, and the text the steps' mention tests read (REQ-913: walk-test, each
     such test only decides whether a step walks the tree). A tree is the pipeline's, owned by this
-    call and changed in place; its text is written once for those tests."""
+    call and changed in place; its text is written once for those tests. ``written``: the tree's
+    PostgreSQL text where its caller already wrote it, read in place of a second write
+    (REQ-2403)."""
     if isinstance(pg_sql, exp.Expr):
+        if written is not None:
+            return pg_sql, function_macros.without_number_lists(written)
         return pg_sql, _text_read(pg_sql)
     # REQ-913: client-statement -- the statement as a caller holds it, read once where it enters
     # the transpile; every step after this reads and writes the tree.
@@ -2446,10 +2450,12 @@ def lowered(
     generated: bool,
     engine_kind: str | None = None,
     json_build_object: bool = False,
+    written: str | None = None,
 ) -> exp.Expr:  # REQ-913
     """:func:`transpile`'s tree, every step taken, ready to be written by :func:`written` (with
-    the same ``quote_identifiers``). A tree ``pg_sql`` is this call's and is changed in place."""
-    tree, said = _statement(pg_sql)
+    the same ``quote_identifiers``). A tree ``pg_sql`` is this call's and is changed in place;
+    ``written``, its PostgreSQL text where the caller already wrote it (:func:`_statement`)."""
+    tree, said = _statement(pg_sql, written)
     tree, _identify = _lowered(
         tree,
         said,
@@ -2639,10 +2645,11 @@ def lowered_statement(
     engine_kind: str | None = None,
     json_build_object: bool = False,
     dictionary: bool = False,
+    written: str | None = None,
 ) -> Lowered:  # REQ-913
     """:func:`lowered` kept with what renders it (:class:`Lowered`). A tree ``pg_sql`` is this
     call's and is changed in place. ``dictionary``: a read of the engine's own catalog, its names
-    written as authored (:attr:`Lowered.dictionary`)."""
+    written as authored (:attr:`Lowered.dictionary`). ``written``: as :func:`lowered`'s."""
     tree = lowered(
         pg_sql,
         target_dialect,
@@ -2652,6 +2659,7 @@ def lowered_statement(
         generated=generated,
         engine_kind=engine_kind,
         json_build_object=json_build_object,
+        written=written,
     )
     return Lowered(tree, target_dialect, quote_identifiers, dictionary)
 

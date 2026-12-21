@@ -61,7 +61,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.governed_relation import ReadThrough, keep_read_outputs, relation_of
 from provisa.compiler.sql_rewrite import _literal_predicate_target, _split_and
-from provisa.executor.drivers import clickhouse_condition_cache
+from provisa.federation import clickhouse_condition_cache
 
 
 # DuckDB's widest DECIMAL precision; a ClickHouse Decimal past it exports as a lossy DOUBLE.

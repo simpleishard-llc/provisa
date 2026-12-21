@@ -387,14 +387,17 @@ def _local_instance() -> Iterator[Instance]:
         )
         processes.append(backend)
         restarts = 0
+        #: The running backend's log: a restarted backend writes a log of its own.
+        current_log = log_dir / "backend.log"
 
         def _restart_backend() -> None:
-            nonlocal backend, restarts
+            nonlocal backend, restarts, current_log
             os.killpg(backend.pid, signal.SIGTERM)
             backend.wait(timeout=60)
             restarts += 1
             # A log of its own: the earlier backends' are kept.
             name = f"backend-restart-{restarts}"
+            current_log = log_dir / f"{name}.log"
             backend = _spawn(
                 name,
                 ["-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", str(api)],
@@ -416,7 +419,7 @@ def _local_instance() -> Iterator[Instance]:
             sides.petstore,
             base,
             restart_backend=_restart_backend,
-            backend_log=lambda: (log_dir / "backend.log").read_text(errors="replace"),
+            backend_log=lambda: current_log.read_text(errors="replace"),
         )
         _wait_for_ready(backend, running.url, log_dir / "backend.log")
         seat_principal(database_url)

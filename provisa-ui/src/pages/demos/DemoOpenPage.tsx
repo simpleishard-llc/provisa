@@ -12,7 +12,8 @@
 // the demo -- no sign-in -- and goes to it. From cold both of the deployment's machines are off, so
 // the page waits through each stage of a start (the server waking or being updated, the demo server
 // starting, the demo's stores and template), saying which, for as long as a start takes: it asks the
-// demo's status at a steady interval and opens it the moment it is ready. While an open waits for a
+// demo's status at a steady interval, and at once when its tab is shown again or gets focus, and
+// opens it on the first answer that says it is ready, in a background tab too. While an open waits for a
 // demo server to start it, the page says the visitor's place in line, asked of the same status with
 // the open's ticket. A failure is named as the server words it, with a way to try again where it
 // passes with time. The deployment's public invite ("Use your own data") opens the same sandbox
@@ -121,8 +122,6 @@ function clock(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-const pause = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
-
 export function DemoOpenPage() {
   const { t } = useTranslation();
   const { name = "" } = useParams<{ name: string }>();
@@ -141,10 +140,37 @@ export function DemoOpenPage() {
   useEffect(() => {
     let current = true;
     const started = Date.now();
-    const tick = window.setInterval(
-      () => setSeconds(Math.floor((Date.now() - started) / 1000)),
-      1000,
-    );
+    // The waits between status asks. A browser holds back a hidden tab's timers, and may never fire
+    // one, so a wait ends at its own timer, at the elapsed clock's tick once it is due, or at once
+    // when the tab is shown or the window gets focus: a ready demo is opened on the first ask after.
+    const waits = new Set<{ due: number; end: () => void }>();
+    const pause = (ms: number) =>
+      new Promise<void>((resolve) => {
+        const wait = {
+          due: Date.now() + ms,
+          end: () => {
+            window.clearTimeout(timer);
+            waits.delete(wait);
+            resolve();
+          },
+        };
+        const timer = window.setTimeout(wait.end, ms);
+        waits.add(wait);
+      });
+    const endDueWaits = () => {
+      const now = Date.now();
+      for (const wait of [...waits]) if (wait.due <= now) wait.end();
+    };
+    const askNow = () => {
+      if (document.visibilityState !== "visible") return;
+      for (const wait of [...waits]) wait.end();
+    };
+    document.addEventListener("visibilitychange", askNow);
+    window.addEventListener("focus", askNow);
+    const tick = window.setInterval(() => {
+      setSeconds(Math.floor((Date.now() - started) / 1000));
+      endDueWaits();
+    }, 1000);
     const fail = (refused: SandboxRefused) => {
       window.clearInterval(tick);
       setQueued(null);
@@ -229,6 +255,9 @@ export function DemoOpenPage() {
     return () => {
       current = false;
       window.clearInterval(tick);
+      document.removeEventListener("visibilitychange", askNow);
+      window.removeEventListener("focus", askNow);
+      for (const wait of [...waits]) wait.end();
     };
   }, [name, ownData, attempt, t]);
 

@@ -1163,6 +1163,8 @@ class PgClickHouseFdwConnector(Connector):  # REQ-1870
             ],
             "local_schema": local_schema,
             "server": server,
+            # REQ-986: the engine turns the server's query condition cache off (pg_runtime).
+            "condition_cache": True,
         }
 
 

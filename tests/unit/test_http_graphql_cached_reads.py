@@ -40,7 +40,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 
-from provisa.api import http_graphql
+from provisa.api import kept_reads
 from provisa.cache.store import RedisCacheStore
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.served_redis import ServedRedis
@@ -923,39 +923,39 @@ def test_no_answer_leaves_the_table_its_rows_were_landed_in(federated):
 
 
 def _plan(**held: Any) -> SimpleNamespace:
-    names = http_graphql._MORE_THAN_A_READ
+    names = kept_reads.MORE_THAN_A_READ
     # As the pipeline's plan (_pipeline._Plan): its replicas are fresh by their age alone until
     # its residency says otherwise (REQ-2404).
     return SimpleNamespace(**{**dict.fromkeys(names, ()), "replicas_aged": True, **held})
 
 
-@pytest.mark.parametrize("name", http_graphql._MORE_THAN_A_READ)
+@pytest.mark.parametrize("name", kept_reads.MORE_THAN_A_READ)
 def test_what_says_only_how_the_rows_are_read_says_nothing_of_a_cached_answer(name):
     plan = _plan(**{name: ("hot-table inline: hubs",)})
     if name == "replicas_read":
         # REQ-2404: replicas fresh for their reader by their age alone are one statement's read,
         # kept until the first is not.
-        http_graphql._check_answer(plan, cached=False)
+        kept_reads.check_answer(plan, cached=False)
     else:
-        with pytest.raises(http_graphql._Pythons):
-            http_graphql._check_answer(plan, cached=False)
+        with pytest.raises(kept_reads.Pythons):
+            kept_reads.check_answer(plan, cached=False)
     of_the_run = {"pk_bounds", "live_caps", "session_hints", "scratch", "stored_views"}
     if name in of_the_run | {"optimizations"}:
-        http_graphql._check_answer(plan, cached=True)
+        kept_reads.check_answer(plan, cached=True)
     else:
-        with pytest.raises(http_graphql._Pythons):
-            http_graphql._check_answer(plan, cached=True)
+        with pytest.raises(kept_reads.Pythons):
+            kept_reads.check_answer(plan, cached=True)
 
 
 def test_replicas_fresh_by_more_than_their_age_keep_an_uncached_read_pythons():
     """REQ-2404: a replica refreshed while read, kept elsewhere, gated on freshness or a probe,
     or landed row by row is not fresh by its age alone, so no kept read of it is made."""
     plan = _plan(replicas_read=("s.sch.orders",), replicas_aged=False)
-    with pytest.raises(http_graphql._Pythons, match="their age"):
-        http_graphql._check_answer(plan, cached=False)
+    with pytest.raises(kept_reads.Pythons, match="their age"):
+        kept_reads.check_answer(plan, cached=False)
 
 
 def test_an_answer_a_materialized_view_gave_stays_pythons():
     plan = _plan(optimizations=("hot-table inline: hubs", "materialized view: carried (whole)"))
-    with pytest.raises(http_graphql._Pythons, match="materialized view"):
-        http_graphql._check_answer(plan, cached=True)
+    with pytest.raises(kept_reads.Pythons, match="materialized view"):
+        kept_reads.check_answer(plan, cached=True)

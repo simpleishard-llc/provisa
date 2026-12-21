@@ -9412,6 +9412,9 @@ async def _route_compiled(
                 generated=True,
                 # As a source of PostgreSQL's dialect is sent it (direct_physical).
                 json_build_object=dialect == "postgres",
+                # REQ-2403: the physical statement's text, written above; the marks since are the
+                # tables' meta, which no text holds.
+                written=physical_sql,
             )
             _direct = (_lowered_direct, _lowered_direct.text(), physical_sql)
             if not _optimized:
