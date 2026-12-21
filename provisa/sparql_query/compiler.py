@@ -110,6 +110,7 @@ from provisa.gql.ir import (
     WhereClause,
     WithClause,
 )
+from provisa.compiler.sql_types import LeftOut
 from provisa.gql.iri import parse_subject_iri
 from provisa.gql.label_map import GRAPH_ID, is_session_node
 from provisa.gql.terms import subject_key, union_allowance, union_refusal
@@ -132,6 +133,7 @@ from provisa.sparql_query.vocabulary import (
     XSD,
     ColumnPredicate,
     Vocabulary,
+    edge_iri,
     under_base,
 )
 
@@ -268,6 +270,9 @@ class CompiledSparql:
     empty: bool = False
     #: The one solution an empty query still has: an aggregate over no solutions (COUNT is 0).
     empty_row: dict[str, Any] | None = None
+    #: REQ-2426: the relationships the query names that were left out for its reader (server-side
+    #: only; their hidden tables are never told the reader).
+    left_out: tuple[LeftOut, ...] = ()
     #: The statement it was admitted as, with its graph variables, once it was
     #: (sparql_router.semantic_statement, REQ-2403); a kept query is admitted once.
     admitted: tuple[Any, dict[str, Any]] | None = field(default=None, compare=False, repr=False)
@@ -3148,6 +3153,36 @@ def _put_order(parts: list[tuple[CypherAST, list[_PartOrder]]], several: set[int
     return lanes
 
 
+def _left_out_optionals(group: _Group, vocab: Vocabulary, lm: Any, found: list[LeftOut]) -> _Group:
+    """``group`` with each OPTIONAL reading an edge its reader cannot follow taken out: it matches
+    nothing, so its variables are unbound (REQ-2426, amended 2026-12-20, EVERY RELATIONSHIP IS
+    OPTIONAL, NO ATTRIBUTE). Such an edge is in no vocabulary of the reader, so a group that must
+    match it has no interpretation and no solution already. Each is recorded in ``found``."""
+    hidden = {
+        edge_iri(vocab.base, n.rel_type): n
+        for n in lm.unserved
+        if edge_iri(vocab.base, n.rel_type) not in vocab.edges
+    }
+    if not hidden:
+        return group
+
+    def reads_hidden(g: _Group) -> bool:
+        hit = False
+        for _s, p, _o in g.triples:
+            node = hidden.get(str(p))
+            if node is not None:
+                found.append(LeftOut(node.relationship_id, f"rel:{node.rel_type}", node.table_id))
+                hit = True
+        return hit
+
+    def pruned(g: _Group) -> _Group:
+        reads_hidden(g)
+        g.optionals = [pruned(o) for o in g.optionals if not reads_hidden(o)]
+        return g
+
+    return pruned(group)
+
+
 def _compile_algebra(
     form: str, algebra: CompValue, vocab: Vocabulary, lm: Any, columns: list[str] | None = None
 ) -> CompiledSparql:
@@ -3178,6 +3213,9 @@ def _compile_algebra(
     specs = []
     combinations = 0
     alternatives = [_numbered(_resolve_graphs(g)) for g in _alternatives(pattern)]
+    # REQ-2426: an edge the reader cannot follow matches nothing (gql.left_out).
+    left_out: list[LeftOut] = []
+    alternatives = [_left_out_optionals(g, vocab, lm, left_out) for g in alternatives]
     for group in alternatives:
         for expanded in lowering.expand_axiom_joins(group):
             for labels in lowering.interpretations(expanded, {}):
@@ -3237,7 +3275,14 @@ def _compile_algebra(
                     empty_row[var] = {"literal": 0, "datatype": f"{XSD}integer"}
                 elif a is not None and a.name == "Aggregate_GroupConcat":
                     empty_row[var] = {"literal": "", "datatype": f"{XSD}string"}
-        return CompiledSparql(form, None, variables, empty=True, empty_row=empty_row)
+        return CompiledSparql(
+            form,
+            None,
+            variables,
+            empty=True,
+            empty_row=empty_row,
+            left_out=tuple(dict.fromkeys(left_out)),
+        )
     lanes = set(key_orders) if over_parts else _put_order(parts, lanes)
     head = parts[0][0]
     head.union_parts = [(p, True) for p, _ in parts[1:]]
@@ -3264,4 +3309,4 @@ def _compile_algebra(
     if form == "CONSTRUCT" and _chooses_solutions(mods):
         assert template is not None
         head = lowering.construct_over(head, template)
-    return CompiledSparql(form, head, variables)
+    return CompiledSparql(form, head, variables, left_out=tuple(dict.fromkeys(left_out)))

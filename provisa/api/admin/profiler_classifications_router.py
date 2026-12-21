@@ -423,26 +423,39 @@ def _refused(exc: ValueError, kind_id: str | None) -> ApiError:
 
 
 async def _kinds_doc() -> dict:
-    from provisa.profiler import classifications
+    from provisa.profiler import classifications, kind_terms
 
     settings = await classifications.read_settings(_db())
+    async with _db().acquire() as conn:
+        terms = await kind_terms.term_ids(conn)
     return {
         "kinds": [
-            classifications.kind_doc(k, k.id not in settings.disabled) for k in settings.kinds
+            {
+                **classifications.kind_doc(k, k.id not in settings.disabled),
+                # REQ-2147 (amended 2026-12-20): the kind's term, which exists from the moment the
+                # kind does (kind_terms.sync); one a domain where several domains hold the name.
+                "termIds": terms[kind_terms.term_name(k)],
+            }
+            for k in settings.kinds
         ],
         **classifications.kind_choices(),
     }
 
 
-async def _save(request: Request, settings: Any) -> None:
+async def _save(request: Request, settings: Any, before: Any) -> None:
+    """Store the org's kinds ``settings`` (they were ``before``), and give every kind its term
+    (REQ-2147, amended 2026-12-20)."""
     from provisa.core.org_settings import write_org_overrides
-    from provisa.profiler import classifications
+    from provisa.profiler import classifications, kind_terms
 
     await write_org_overrides(
         _db(),
         {classifications.SETTING_KEY: classifications.setting_of(settings)},
         updated_by=_caller(request) or "unknown",
     )
+    async with _db().acquire() as conn:
+        async with conn.transaction():
+            await kind_terms.sync(conn, settings.kinds, before.kinds)
 
 
 @router.get("/classification-kinds")
@@ -466,7 +479,7 @@ async def set_enabled_kinds(request: Request, body: EnabledKinds) -> dict:
         raise ApiError(
             422, "profile.classification_kind_unknown", exc.args[0], kind=", ".join(unknown)
         ) from exc
-    await _save(request, changed)
+    await _save(request, changed, settings)
     return await _kinds_doc()
 
 
@@ -482,7 +495,7 @@ async def create_kind(request: Request, body: CustomKind) -> dict:
         changed, kind_id = classifications.with_custom(settings, _stored(body.model_dump()))
     except ValueError as exc:
         raise _refused(exc, None) from exc
-    await _save(request, changed)
+    await _save(request, changed, settings)
     return {"id": kind_id, **await _kinds_doc()}
 
 
@@ -494,7 +507,7 @@ async def change_kind(request: Request, kind_id: str, body: KindChange) -> dict:
     from provisa.profiler.classify import CHANGEABLE, kind_in
 
     require_capability_request(request, _RIGHT)
-    settings = await classifications.read_settings(_db())
+    settings = before = await classifications.read_settings(_db())
     try:
         kind = kind_in(settings.kinds, kind_id)
     except KeyError as exc:
@@ -520,7 +533,7 @@ async def change_kind(request: Request, kind_id: str, body: KindChange) -> dict:
             )
     except ValueError as exc:
         raise _refused(exc, kind_id) from exc
-    await _save(request, settings)
+    await _save(request, settings, before)
     return await _kinds_doc()
 
 
@@ -541,7 +554,7 @@ async def delete_kind(request: Request, kind_id: str) -> dict:
     async with _db().acquire() as conn:
         async with conn.transaction():
             await classifications.forget_kind(conn, kind_id)
-    await _save(request, changed)
+    await _save(request, changed, settings)
     return await _kinds_doc()
 
 
