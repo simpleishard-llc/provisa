@@ -82,6 +82,8 @@ _REFUSED = [
     _over("(VALUES (1)) AS trips", "(trips).fare"),
     _over("(SELECT * FROM (VALUES (1)) v) AS trips", "(trips).fare"),
     _over("(VALUES (1)) AS g", "(Trips).fare"),
+    _over("s.zones AS trips", "(trips).fare"),
+    _over("s.trips AS trips", "(trips).fare"),
     "(trips).fare > 15",
     "(Trips).fare > 15",
     "EXISTS (SELECT 1 FROM s.trips AS trips(a) WHERE trips.fare > 15)",
