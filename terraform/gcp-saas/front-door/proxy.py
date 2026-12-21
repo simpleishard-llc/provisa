@@ -12,10 +12,15 @@
 
 Runs on the always-free e2-micro that owns the shared static IP. Splices every
 protocol port straight through to the coordinator when it is up. When it is
-down, a hit on any port wakes it: a suspended coordinator is resumed, a stopped
-one (a deploy's or an operator's stop) started. HTTPS ports get a TLS
-"waking up" page (browser) / 503 JSON (API), raw TCP ports are held open until
-the coordinator accepts, then spliced. After idle_stop_minutes with zero
+down, a hit wakes nothing: HTTPS ports get a TLS "waking up" page (browser) /
+503 JSON (API), and only that page's own script wakes it -- a same-origin POST
+to WAKE_PATH -- so a client that does not run the page (a scanner) wakes
+nothing (2026-12-21: scanners woke it 69 times in a day and spent the cost
+guard's daily hours). Woken, a suspended coordinator is resumed, a stopped one
+(a deploy's or an operator's stop) started. Raw TCP ports never wake it: while
+it is waking or being updated they are held open until it accepts, then
+spliced; asleep, they are refused, a pgwire client with a message saying how
+to wake it. After idle_stop_minutes with zero
 traffic the coordinator is suspended again: suspended, it keeps its memory, so
 its servers, its control-plane database and the API's built state resume as
 they were instead of booting again.
@@ -31,10 +36,12 @@ import logging
 import select
 import socket
 import ssl
+import struct
 import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -58,8 +65,8 @@ BOOT_GRACE_SECONDS = CFG["boot_grace_seconds"]
 # Whose traffic wakes the coordinator and counts as use of it: the same CIDRs the firewall's
 # protocols rule admits (terraform var.public_cidrs), so a client that is not allowed to reach the
 # coordinator can neither wake it nor keep it awake. cloud.provisa.dev is public (0.0.0.0/0): any
-# visitor wakes it and waits, START_DEBOUNCE_SECONDS bounds the start calls, and the cost guard's
-# daily hours (cost_guard.py) bound the bill.
+# visitor whose browser runs the waking page wakes it and waits (WAKE_PATH), START_DEBOUNCE_SECONDS
+# bounds the start calls, and the cost guard's daily hours (cost_guard.py) bound the bill.
 ACTIVITY_NETWORKS = [ipaddress.ip_network(c) for c in CFG["activity_cidrs"]]
 TLS_CERT = CFG["tls_cert"]  # path; "" when the deploy runs without TLS material
 TLS_KEY = CFG["tls_key"]
@@ -77,6 +84,23 @@ WAKE_SECONDS = 300
 #: The paths a demo is opened by, as ui_server.DEMO_OPEN_PREFIXES and the live demos' page: a
 #: visitor here needs the sandbox VM too.
 DEMO_PATHS = ("/demos", "/public/demos/", "/sandboxes/")
+#: Where the waking page's script asks for the wake: a POST from the page's own origin, with the
+#: page's path in ``for`` (a demo's page wakes the sandbox VM too). Nothing else wakes the
+#: coordinator through a protocol port; the status port's authenticated POST /wake is the deploys'.
+WAKE_PATH = "/__front-door/wake"
+#: Instance states in which the coordinator is going or gone down: a request finding it so is
+#: answered that it is waking (the page will wake it), and a raw protocol client is refused.
+ASLEEP_STATUSES = ("SUSPENDING", "SUSPENDED", "STOPPING", "STOPPED", "TERMINATED")
+#: How long a raw client that is refused gets to send its opening bytes (_refuse_raw).
+REFUSE_READ_SECONDS = 5.0
+#: pgwire's opening codes (the PostgreSQL frontend/backend protocol).
+PG_SSL_REQUEST = 80877103
+PG_GSSENC_REQUEST = 80877104
+PG_PROTOCOL_3 = 196608
+ASLEEP_PGWIRE_MESSAGE = (
+    "Provisa is asleep, and a protocol connection does not wake it. Open the web UI in a browser "
+    "to wake it (about five minutes), then connect again."
+)
 SPLICE_BUF = 65536
 #: How long a spliced connection may carry no byte either way before the proxy drops it. It must
 #: outlast the slowest request the app answers in one go: the UI server's own proxy timeout
@@ -224,6 +248,17 @@ def wake_sandbox(wait: bool = False) -> None:
 def waking_from_idle() -> bool:
     """Whether the coordinator is down because this proxy is waking it from idle (see _last_woke)."""
     return time.monotonic() - _last_woke < BOOT_GRACE_SECONDS
+
+
+def asleep() -> bool:
+    """Whether the coordinator is going or gone down and nothing here is waking it."""
+    return not waking_from_idle() and coordinator_status() in ASLEEP_STATUSES
+
+
+def wake_text_applies() -> bool:
+    """Whether a request that found the coordinator down is told it is waking, as opposed to being
+    updated: this proxy woke it, or it is asleep and the page's script is about to wake it."""
+    return waking_from_idle() or coordinator_status() in ASLEEP_STATUSES
 
 
 def _touch() -> None:
@@ -417,6 +452,9 @@ __PROGRESS__
 __BINARY_STREAMS__
 </script>
 <script>
+fetch("__WAKE_PATH__?for="+encodeURIComponent(location.pathname),{method:"POST",cache:"no-store"}).catch(function(){});
+</script>
+<script>
 (function(){
 var canvas=document.getElementById("wake-canvas");
 if(!canvas||!canvas.getContext)return;
@@ -433,7 +471,9 @@ reduce:window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").
 });
 })();
 </script>
-</body></html>""".replace("__BINARY_STREAMS__", BINARY_STREAMS_JS)
+</body></html>""".replace("__BINARY_STREAMS__", BINARY_STREAMS_JS).replace(
+    "__WAKE_PATH__", WAKE_PATH
+)
 
 
 def waking_page(text: tuple[str, str]) -> str:
@@ -472,6 +512,21 @@ def waking_json(waking: bool) -> dict:
     }
 
 
+def _parse_head(request: bytes) -> tuple[str, str, dict[str, str]]:
+    """The method, the target and the headers (names lower-cased) of these request bytes."""
+    head = request.split(b"\r\n\r\n", 1)[0].decode("latin-1")
+    lines = head.split("\r\n")
+    parts = lines[0].split(" ")
+    method = parts[0].upper()
+    target = parts[1] if len(parts) > 1 else ""
+    headers = {}
+    for line in lines[1:]:
+        name, sep, value = line.partition(":")
+        if sep:
+            headers[name.strip().lower()] = value.strip()
+    return method, target, headers
+
+
 def _wants_html(request: bytes) -> bool:
     """Whether these request bytes are a browser navigating, as opposed to the SPA calling an API.
 
@@ -481,28 +536,52 @@ def _wants_html(request: bytes) -> bool:
     ui_server.is_spa_navigation makes -- Sec-Fetch-Dest: document, or, for a UA that omits it, the
     GET + Accept: text/html pair.
     """
-    head = request.split(b"\r\n\r\n", 1)[0].decode("latin-1")
-    lines = head.split("\r\n")
-    method = lines[0].split(" ")[0].upper() if lines else ""
-    headers = {}
-    for line in lines[1:]:
-        name, sep, value = line.partition(":")
-        if sep:
-            headers[name.strip().lower()] = value.strip()
+    method, _target, headers = _parse_head(request)
     dest = headers.get("sec-fetch-dest")
     if dest is not None:
         return dest == "document"
     return method == "GET" and "text/html" in headers.get("accept", "")
 
 
+def _is_demo_path(path: str) -> bool:
+    """Whether this path opens a demo (DEMO_PATHS)."""
+    return path == "/demos" or path.startswith("/demos/") or path.startswith(DEMO_PATHS[1:])
+
+
 def _names_a_demo(request: bytes) -> bool:
     """Whether these request bytes ask for a demo (DEMO_PATHS)."""
     parts = request.split(b"\r\n", 1)[0].decode("latin-1").split(" ")
     path = parts[1].split("?", 1)[0] if len(parts) > 1 else ""
-    return path == "/demos" or path.startswith("/demos/") or path.startswith(DEMO_PATHS[1:])
+    return _is_demo_path(path)
 
 
-def _drain(tls: ssl.SSLSocket) -> None:
+def _from_own_origin(headers: dict[str, str]) -> bool:
+    """Whether a request was sent by a page of this origin: its Origin is the https origin of its
+    own Host, and its Sec-Fetch-Site, where the browser sends one, says same-origin. A browser
+    sets both and a page cannot forge them; a client that does not run the page has no Origin."""
+    host = headers.get("host", "")
+    site = headers.get("sec-fetch-site", "same-origin")
+    return bool(host) and headers.get("origin") == f"https://{host}" and site == "same-origin"
+
+
+def _wake_request(port: int, request: bytes) -> tuple[str, dict] | None:
+    """The answer to the waking page's wake POST, waking what it asks for; None for any other
+    request. Only the browser port serves the page, so only it takes the POST."""
+    method, target, headers = _parse_head(request)
+    path, _, query = target.partition("?")
+    if method != "POST" or path != WAKE_PATH:
+        return None
+    if PORTS[port]["wake_style"] != "html" or not _from_own_origin(headers):
+        log.info("refused a wake POST on :%s: not from the waking page's own origin", port)
+        return "403 Forbidden", {"error": "not_same_origin"}
+    trigger_wake()
+    page = urllib.parse.parse_qs(query).get("for", ["/"])[0]
+    if _is_demo_path(page):
+        wake_sandbox()
+    return "202 Accepted", {"status": "waking"}
+
+
+def _drain(tls: socket.socket) -> None:
     """Read whatever is left of the request before closing.
 
     A GraphQL call is a POST, and the first recv takes the headers -- the body often arrives in a
@@ -532,9 +611,20 @@ def _serve_wake_response(client: socket.socket, port: int) -> None:
         tls = ctx.wrap_socket(client, server_side=True)
         tls.settimeout(10)
         request = tls.recv(SPLICE_BUF)
-        waking = waking_from_idle()
-        if _names_a_demo(request):
-            wake_sandbox()
+        woke = _wake_request(port, request)
+        if woke is not None:
+            code, answer = woke
+            payload = json.dumps(answer).encode()
+            tls.sendall(
+                f"HTTP/1.1 {code}\r\nContent-Type: application/json\r\n"
+                f"Content-Length: {len(payload)}\r\nCache-Control: no-store\r\n"
+                "Connection: close\r\n\r\n".encode()
+                + payload
+            )
+            _drain(tls)
+            tls.close()
+            return
+        waking = wake_text_applies()
         if PORTS[port]["wake_style"] == "html" and _wants_html(request):
             body = waking_page(WAKING_TEXT if waking else UPDATING_TEXT).encode()
             ctype = "text/html; charset=utf-8"
@@ -587,6 +677,54 @@ def _status_payload() -> dict:
         "all_up": all(ports.values()),
         "idle_seconds": int(idle),
     }
+
+
+def _pgwire_error(message: str) -> bytes:
+    """A pgwire FATAL ErrorResponse: cannot_connect_now (57P03), with this message."""
+    fields = b"".join(
+        tag + value.encode() + b"\x00"
+        for tag, value in ((b"S", "FATAL"), (b"V", "FATAL"), (b"C", "57P03"), (b"M", message))
+    )
+    body = fields + b"\x00"
+    return b"E" + struct.pack("!i", 4 + len(body)) + body
+
+
+def _refuse_raw(client: socket.socket, port: int) -> None:
+    """Refuse a raw protocol client of a sleeping coordinator, saying why where it can be said.
+
+    A protocol port cannot show the waking page, so it never wakes the coordinator. pgwire is
+    answered in its own protocol (its client reads the message out); Bolt, Flight and gRPC need
+    framing this proxy does not speak, so they are closed and the journal says why.
+    """
+    kind = "unrecognised"
+    try:
+        client.settimeout(REFUSE_READ_SECONDS)
+        opening = client.recv(8)
+        if len(opening) == 8:
+            _length, code = struct.unpack("!ii", opening)
+            if code in (PG_SSL_REQUEST, PG_GSSENC_REQUEST):
+                kind = "pgwire"
+                client.sendall(b"N")  # no TLS here: the startup follows in the clear
+                client.recv(SPLICE_BUF)
+                client.sendall(_pgwire_error(ASLEEP_PGWIRE_MESSAGE))
+            elif code == PG_PROTOCOL_3:
+                kind = "pgwire"
+                client.sendall(_pgwire_error(ASLEEP_PGWIRE_MESSAGE))
+    except OSError as exc:
+        log.debug("refusing a client on :%s: %s", port, exc)
+    # What the client sent past its opening is read first, or the close is an RST and the client
+    # reports a reset instead of the message just written (see _drain).
+    _drain(client)
+    log.info(
+        "refused a %s client on :%s: coordinator asleep, and a protocol connection does not wake "
+        "it (the waking page does)",
+        kind,
+        port,
+    )
+    try:
+        client.close()
+    except OSError:
+        pass
 
 
 def _serve_status(client: socket.socket) -> None:
@@ -658,7 +796,8 @@ def _handle(client: socket.socket, port: int, peer: str) -> None:
         if not activity:
             client.close()
             return
-        trigger_wake()
+        # No wake here: only the waking page's own script asks for one (_wake_request), so a
+        # client that does not run the page -- a scanner probing the port -- wakes nothing.
         # The 503 this proxy answers itself, never the app's: why, for the next one to be read
         # from the journal (a slow /health on a RUNNING box once gave a walk one with no trace).
         why, took = _health_why.get(port, ("not probed", 0.0))
@@ -680,14 +819,15 @@ def _handle(client: socket.socket, port: int, peer: str) -> None:
     if not activity:
         client.close()
         return
-    trigger_wake()
-    # Raw TCP protocol: hold the client while the coordinator boots, then splice.
+    # A protocol port cannot show the waking page, so it wakes nothing: asleep, the client is
+    # refused and told how to wake it; waking or being updated, it is held until the coordinator
+    # accepts, then spliced.
+    if asleep():
+        _refuse_raw(client, port)
+        return
     deadline = time.monotonic() + WAKE_HOLD_SECONDS
     while time.monotonic() < deadline:
         time.sleep(3)
-        # A hit that found it SUSPENDING (or STOPPING) could not wake it; asked again (debounced),
-        # it is resumed once it is down, while this client is still held.
-        trigger_wake()
         backend = _backend_connect(port)
         if backend:
             _splice(client, backend, activity)
