@@ -390,10 +390,15 @@ def test_a_count_answers_each_types_objects_with_no_walk_to_their_holders(monkey
         leak_probe.gc, "get_referrers", lambda *o: walked.append(len(o)) or referrers(*o)
     )
     before = client.get("/debug/leak-probe?objects=count").json()["types"]
-    monkeypatch.setitem(held_sizes.__dict__, "_entries_of_test", [Entry() for _ in range(5000)])
+    # The count answers the most numerous types only, so what grew must outnumber the least of
+    # them: in a worker that ran other files first, a type of 5000 objects was not among them
+    # (run 50789822037). Twice the least leaves room for the other types to grow meanwhile.
+    least = min(before.values()) if len(before) == leak_probe._COUNTED else 0
+    grew = max(5000, 2 * least)
+    monkeypatch.setitem(held_sizes.__dict__, "_entries_of_test", [Entry() for _ in range(grew)])
     after = client.get("/debug/leak-probe?objects=count").json()["types"]
     named = next(t for t in after if t.endswith("Entry"))
-    assert after[named] - before.get(named, 0) == 5000
+    assert after[named] - before.get(named, 0) == grew
     assert not walked
 
 
