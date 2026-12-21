@@ -175,7 +175,7 @@ async def keep(mutation: KeptMutation, state: Any) -> Any:
     from provisa.api.app import _rebuild_schemas
     from provisa.core import env_changes
     from provisa.core.environments import org_schema
-    from provisa.core.ir_types import to_ir
+    from provisa.core.ir_types import landing_type
     from provisa.core.request_context import active_env, require_current_org
     from provisa.executor.result import QueryResult
     from provisa.pgwire._pipeline import _execute_plan
@@ -211,7 +211,13 @@ async def keep(mutation: KeptMutation, state: Any) -> Any:
             result = await _execute_plan(plan, state)
             rows = [dict(zip(given, r, strict=True)) for r in result.rows]
         found.append((op, rows))
-    types = [(c["column_name"], to_ir(c["data_type"])) for c in table["columns"]]
+    # The log is a table of the environment's state store: each column typed as that store lands
+    # it, a decimal with its declared size (REQ-826, A COPY KEEPS A DECIMAL'S SIZE).
+    dialect = state.tenant_db.capabilities.dialect
+    types = [
+        (c["column_name"], landing_type(c["data_type"], dialect, c.get("native_type")))
+        for c in table["columns"]
+    ]
     schema = org_schema(require_current_org(), active_env())
     first = mutation.table_id not in state._active_runtime().kept
     kept = 0
