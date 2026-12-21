@@ -249,6 +249,30 @@ def joins_on_an_item(tree: exp.Expr) -> list[exp.Expr]:  # REQ-039
     ]
 
 
+def comma_listed(item: exp.Expr) -> list[exp.Expr] | None:  # REQ-039
+    """The relations of a write's FROM or USING list whose first item is ``item``, each on its
+    own, when the list holds only commas: sqlglot hangs ``UPDATE t .. FROM a, b, c`` on ``a`` as
+    comma JOINs (``a`` holding ``b`` and ``c``). Copies. None: ``item`` holds no JOIN, or holds
+    one written as a JOIN (``a JOIN b ON ..``)."""
+    joins = item.args.get("joins")
+    if not joins or item.args.get("laterals"):
+        return None
+    # A comma is a JOIN that states nothing but the relation it joins.
+    if any({key for key, value in join.args.items() if value} != {"this"} for join in joins):
+        return None
+    bare = item.copy()
+    bare.set("joins", None)
+    return [bare, *(join.this.copy() for join in joins)]
+
+
+def in_a_writes_list(item: exp.Expr) -> bool:  # REQ-039
+    """Whether ``item`` is the first item of an UPDATE's FROM or a DELETE's USING."""
+    holder = item.parent
+    return (isinstance(holder, exp.From) and isinstance(holder.parent, exp.Update)) or (
+        isinstance(holder, exp.Delete) and item.arg_key == "using"
+    )
+
+
 def parenthesised_items(tree: exp.Expr) -> list[exp.Subquery]:  # REQ-039
     """Each pair of parentheses in ``tree`` round FROM items and no query: ``(a JOIN b ON ..)``,
     ``(a) x``."""

@@ -23,6 +23,8 @@ import sqlglot.expressions as exp
 from provisa.compiler.cte_utils import (
     RULE_NAME_AS_JUDGED,
     ctes_read,
+    comma_listed,
+    in_a_writes_list,
     is_write_target,
     joins_on_an_item,
     keep_reads,
@@ -1387,9 +1389,13 @@ def joined_on_an_item(tree: exp.Expr, gov_ctx: GovernanceContext) -> list[exp.Ex
     among it and its JOINs, and each LATERAL that holds JOINs. Governance puts the item behind the
     role's relation and its JOINs go with it unseen, so the relations they join would go
     ungoverned; a LATERAL's JOINs are lost when the statement is written out. Refused, as a
-    parenthesised group is (:func:`parenthesised_join_tables`)."""
+    parenthesised group is (:func:`parenthesised_join_tables`). A write's FROM or USING list of
+    commas is not: its first item holds the others, and each is read on its own
+    (:func:`_keyed_write`)."""
     found: list[exp.Expr] = []
     for item in joins_on_an_item(tree):
+        if in_a_writes_list(item) and comma_listed(item) is not None:
+            continue
         if isinstance(item, exp.Lateral) or any(
             (tbl is item or not _within_query(tbl, item))
             and _table_id_for_node(tbl, gov_ctx) is not None
@@ -1400,18 +1406,25 @@ def joined_on_an_item(tree: exp.Expr, gov_ctx: GovernanceContext) -> list[exp.Ex
 
 
 def joined_on_an_item_message(item: exp.Expr) -> str:
-    joins = " ".join(join.sql(dialect="postgres") for join in item.args.get("joins") or ())
+    in_a_write = in_a_writes_list(item)
+    # A write's list may hold commas (comma_listed): its JOINs are what is refused.
+    joins = " ".join(
+        join.sql(dialect="postgres")
+        for join in item.args.get("joins") or ()
+        if not in_a_write or {key for key, value in join.args.items() if value} != {"this"}
+    )
     bare = item.copy()
     bare.set("joins", None)
-    holder = item.parent.parent if isinstance(item.parent, exp.From) else item.parent
-    how = (
-        "list the relations a write reads with commas, and its conditions in WHERE"
-        if isinstance(holder, (exp.Update, exp.Delete))
-        else "write each join after the one before it, with its own ON"
-    )
+    if in_a_write:
+        # sqlglot hangs every JOIN of the list on its first item: which item one joins is not
+        # known, so the JOIN alone is named.
+        return (
+            f"{joins!r} in the FROM or USING list of a write is not supported: list the "
+            "relations a write reads with commas, and their join conditions in WHERE"
+        )
     return (
         f"{bare.sql(dialect='postgres')!r} holds the join {joins!r} written on it, which is not "
-        f"supported: {how}"
+        "supported: write each join after the one before it, with its own ON"
     )
 
 
@@ -3409,7 +3422,10 @@ def _keyed_write(
         items.append(from_.this)
     items.extend(write.args.get("using") or [])
     for item in items:
-        body = body.join(item.copy(), join_type="CROSS")
+        # REQ-039: each relation of a comma list on its own, so each is governed as itself; one
+        # left on the first item would go behind its governed relation unseen.
+        for relation in comma_listed(item) or [item]:
+            body = body.join(relation.copy(), join_type="CROSS")
     for join in write.args.get("joins") or []:
         body.append("joins", join.copy())
     if role_where is not None:
