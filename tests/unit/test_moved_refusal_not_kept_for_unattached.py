@@ -145,3 +145,21 @@ def test_a_table_still_refused_stays_refused(monkeypatch):
     _walk(backend, state, monkeypatch, moved=True)
     _walk(backend, state, monkeypatch, moved=True, only={_KEY})
     assert "has changed since this server read it" in backend._failed[_KEY]
+
+
+def test_a_table_kept_for_good_is_not_left_refused(monkeypatch):
+    """A landed table that never expires is read only from its replica: the walk detaches it and
+    never attaches it, so the boot's refusal of it does not hold either."""
+    backend = _Backend(lambda _src: SimpleNamespace(reads_in_place=True))
+    detached: list[Any] = []
+    backend._runtime = SimpleNamespace(detach_source=detached.append)  # type: ignore[assignment]
+    state = _state()
+
+    _walk(backend, state, monkeypatch, moved=True)
+    assert _KEY in backend._failed
+
+    state.replica_routes = ReplicaRoutes(floored={}, kept_for_good=frozenset({_KEY[1:]}))
+    _walk(backend, state, monkeypatch, moved=False, only={_KEY})
+    assert _KEY not in backend._failed
+    assert _KEY not in backend._attached
+    assert [d.table_name for d in detached] == [_KEY[3]]
