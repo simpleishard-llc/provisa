@@ -53,15 +53,31 @@ _INFO_SCHEMA_LENGTHS = (
     "SELECT column_name, character_maximum_length FROM information_schema.columns "
     "WHERE table_schema = $1 AND table_name = $2 AND character_maximum_length > 0"
 )
+#: Spelled in upper case, as their listing spells it: a Fabric warehouse's collation is case
+#: sensitive.
+_INFO_SCHEMA_LENGTHS_UPPER = (
+    "SELECT COLUMN_NAME, CHARACTER_MAXIMUM_LENGTH FROM INFORMATION_SCHEMA.COLUMNS "
+    "WHERE TABLE_SCHEMA = $1 AND TABLE_NAME = $2 AND CHARACTER_MAXIMUM_LENGTH > 0"
+)
 _LENGTHS: dict[str, str] = {
+    # A type that declares no length (SQL Server's and Fabric's MAX) is -1; Snowflake's TEXT states
+    # its largest, 16,777,216.
     **{
         kind: _INFO_SCHEMA_LENGTHS
-        for kind in ("mysql", "mariadb", "tidb", "singlestore", "sqlserver")
+        for kind in ("mysql", "mariadb", "tidb", "singlestore", "sqlserver", "snowflake")
     },
-    # CHAR_LENGTH is 0 for a type that declares none (a CLOB), as SQL Server's is -1.
+    **{kind: _INFO_SCHEMA_LENGTHS_UPPER for kind in ("fabric", "synapse")},
+    # CHAR_LENGTH is 0 for a type that declares none (a CLOB).
     "oracle": (
         "SELECT column_name, char_length FROM all_tab_columns "
         "WHERE owner = $1 AND table_name = $2 AND char_length > 0"
+    ),
+    # LENGTH is stated for every type (a number's precision): only a character type's is a length.
+    # A CLOB or NCLOB declares none.
+    "saphana": (
+        "SELECT COLUMN_NAME, LENGTH FROM SYS.TABLE_COLUMNS "
+        "WHERE SCHEMA_NAME = $1 AND TABLE_NAME = $2 "
+        "AND DATA_TYPE_NAME IN ('VARCHAR', 'NVARCHAR', 'CHAR', 'NCHAR', 'ALPHANUM', 'SHORTTEXT')"
     ),
 }
 

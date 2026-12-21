@@ -62,7 +62,7 @@ def _db() -> Any:
     return state.model_db
 
 
-def _person(request: Request) -> str:
+def _pin_person(request: Request) -> str:
     """The signed-in person: a pin is a person's, so an anonymous caller is refused."""
     user_id = getattr(getattr(request.state, "identity", None), "user_id", None)
     if user_id is None or user_id == _ANONYMOUS:
@@ -110,7 +110,7 @@ def _answer(pin: pin_repo.Pin, opens: dict[int, str]) -> dict[str, Any]:
 
 @router.get("")
 async def my_pins(request: Request) -> dict[str, Any]:
-    person = _person(request)
+    person = _pin_person(request)
     async with _db().acquire() as conn:
         held = await pin_repo.mine(conn, person)
         opens = await pin_repo.targets(conn, held, _reader(request))
@@ -119,7 +119,7 @@ async def my_pins(request: Request) -> dict[str, Any]:
 
 @router.post("")
 async def create_pin(body: CreateBody, request: Request) -> dict[str, Any]:
-    person = _person(request)
+    person = _pin_person(request)
     try:
         async with _db().acquire() as conn:
             async with conn.transaction():
@@ -141,7 +141,7 @@ async def create_pin(body: CreateBody, request: Request) -> dict[str, Any]:
 
 @router.patch("/{pin_id}")
 async def rename_pin(pin_id: int, body: RenameBody, request: Request) -> dict[str, Any]:
-    person = _person(request)
+    person = _pin_person(request)
     try:
         async with _db().acquire() as conn:
             async with conn.transaction():
@@ -154,7 +154,7 @@ async def rename_pin(pin_id: int, body: RenameBody, request: Request) -> dict[st
 
 @router.delete("/{pin_id}")
 async def delete_pin(pin_id: int, request: Request) -> dict[str, Any]:
-    person = _person(request)
+    person = _pin_person(request)
     try:
         async with _db().acquire() as conn:
             async with conn.transaction():

@@ -147,6 +147,7 @@ def _state(connector, source_type: str, tables: dict[str, list[str]], register=N
         ),
         model_db=None,
         config=SimpleNamespace(graphql_remote=None),
+        _active_runtime=lambda: SimpleNamespace(runtime_sources_at=1),
     )
 
 
@@ -202,7 +203,7 @@ async def test_a_sidecar_that_does_not_start_leaves_trinos_other_catalogs_create
     code["bad-src"] = code["good-src"] = _code("scores")
     created: list[str] = []
 
-    def _create(source, password, catalog_name):
+    def _create(source, password, catalog_name, made_at):
         if source.id == "bad-src":
             raise RuntimeError("its sidecar ended before it listened")
         created.append(catalog_name)

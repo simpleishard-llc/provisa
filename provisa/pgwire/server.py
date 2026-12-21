@@ -4432,6 +4432,8 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         return None
 
     def handle_describe(self, ctx: BVContext, payload: bytes) -> None:
+        from provisa.compiler.sql_rewrite import holds_no_statement
+
         if not self._admitted(ctx):
             return
         ba = bytearray(payload)
@@ -4445,7 +4447,9 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             if not self._fetchable(ctx, portal):
                 return
             stmt_name = ctx.portals.get(portal, (None,))[0] if portal in ctx.portals else None
-            if stmt_name is not None and not ctx.stmts.get(stmt_name, ("x",))[0].strip():
+            # REQ-2167: a statement holding only comments (Grafana's ``-- ping``) is described
+            # as PostgreSQL's empty query, not run: its Execute answers EmptyQueryResponse.
+            if stmt_name is not None and holds_no_statement(ctx.stmts.get(stmt_name, ("x",))[0]):
                 self.send_no_data()
                 return
         elif ba[0] == ord("S"):
@@ -4454,7 +4458,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
                 self.send_error(UnknownStatement(stmt), ctx)
                 return
             sql = ctx.stmts[stmt][0]
-            if not sql.strip():
+            if holds_no_statement(sql):
                 self.send_parameter_description([])
                 self.send_no_data()
                 return

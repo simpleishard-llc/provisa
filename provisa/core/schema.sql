@@ -480,6 +480,7 @@ DO $$ BEGIN
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS modeling_history TEXT;  -- REQ-1320
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS view_metrics JSONB;  -- REQ-1318
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS golden_record JSONB;  -- REQ-2281
+    ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS granted_roles JSONB;  -- REQ-2281
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_aggregates BOOLEAN NOT NULL DEFAULT TRUE;  -- REQ-2400
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_group_by BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS live JSONB;
@@ -2912,6 +2913,17 @@ CREATE TABLE IF NOT EXISTS source_watchers (
     checked_at TIMESTAMPTZ NOT NULL
 );
 
+-- REQ-1914: each engine catalog of this model's sources that the engine can say nothing of (a
+-- Trino catalog's properties cannot be read back): the 'model' stamp the source rows it was made
+-- from are no older than, and the mark of the connection it was made of
+-- (provisa/federation/attach_record.py).
+CREATE TABLE IF NOT EXISTS engine_attaches (
+    catalog   TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL,
+    made_at   BIGINT NOT NULL,
+    mark      TEXT NOT NULL
+);
+
 -- REQ-1395: per-org secrets (e.g. the org's Anthropic API key), encrypted at rest via
 -- provisa.encryption.runtime.encryption_service() — same pattern as api_sources.auth.
 -- Never echoed back in reads; write-only from the admin API.
@@ -3519,6 +3531,11 @@ CREATE TABLE IF NOT EXISTS reference_collections (
     sign_in          JSONB,
     tenant_id        UUID
 );
+-- REQ-2389: these came after the table first landed; a control plane made before has none.
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS depth INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_schemes JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_hosts JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS sign_in JSONB;
 
 CREATE TABLE IF NOT EXISTS reference_documents (
     id              SERIAL PRIMARY KEY,

@@ -25,6 +25,7 @@ from graphql import (
 from provisa.compiler.introspect import introspect_table_columns
 from provisa.compiler.naming import source_to_catalog
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
+from provisa.core import config_stamp
 from provisa.core.config_loader import apply_config, parse_config_dict, register_sources
 from provisa.core.db import init_schema
 from provisa.core.repositories import (
@@ -140,7 +141,11 @@ async def _load_config(tenant_db, _init_schema, platform_admin_db):
                 await conn.execute("SET search_path TO org_default")
                 await apply_config(config, conn, app_mod.state.federation_engine)
             # The engine catalogs of the applied sources, as boot issues them (REQ-1919).
-            register_sources(app_mod.state.federation_engine, list(config.sources))
+            async with tenant_db.acquire() as conn:
+                await conn.execute("SET search_path TO org_default")
+                # REQ-1914: the stamp the applied sources are no older than.
+                made_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
+            register_sources(app_mod.state.federation_engine, list(config.sources), made_at=made_at)
             # And the Kafka sources' catalogs: their topics are registered tables of the model
             # (REQ-1919), introspected off the engine like every other table.
             for kafka_source in raw.get("kafka_sources", []):

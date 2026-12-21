@@ -322,7 +322,7 @@ class TestMemFreshPruneRace:
         from provisa.api_source.engine_cache import CacheLocation
 
         def _table(name):
-            return fill_cache.FillTable(CacheLocation("c", "s", "relational"), name, ())
+            return fill_cache.FillTable(CacheLocation("c", "s", "relational"), name, (), "src", 0)
 
         def worker(barrier, sink):
             barrier.wait()

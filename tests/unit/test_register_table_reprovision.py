@@ -53,8 +53,15 @@ async def test_the_source_is_provisioned_with_its_password_resolved_in_the_org_v
     )
     registered: list[tuple] = []
 
-    async def _sources(_state):
+    async def _sources(_state, _conn):
         return [source]
+
+    @asynccontextmanager
+    async def _acquire():
+        yield object()
+
+    # REQ-1914: the stamp read before the row the catalog is made from.
+    monkeypatch.setattr("provisa.core.config_stamp.read_on", AsyncMock(return_value={"model": 4}))
 
     async def _synthesize(_pool, _model):
         return None
@@ -65,15 +72,15 @@ async def test_the_source_is_provisioned_with_its_password_resolved_in_the_org_v
     )
     state = SimpleNamespace(
         federation_engine=SimpleNamespace(
-            register_source=lambda model, password, *, catalog_name: registered.append(
-                (model.id, password, catalog_name)
+            register_source=lambda model, password, *, catalog_name, made_at: registered.append(
+                (model.id, password, catalog_name, made_at)
             )
         ),
         source_catalogs={"src": "src_catalog"},
     )
     monkeypatch.setattr("provisa.api.org_runtime.count_source_moves", AsyncMock())
-    await reprovision_source_after_registration(object(), state, "src")
-    assert registered == [("src", "s3cret", "src_catalog")]
+    await reprovision_source_after_registration(SimpleNamespace(acquire=_acquire), state, "src")
+    assert registered == [("src", "s3cret", "src_catalog", 4)]
 
 
 def test_outside_the_vault_the_reference_does_not_resolve():
