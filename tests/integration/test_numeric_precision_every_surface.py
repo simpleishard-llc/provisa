@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 from decimal import Decimal
 from typing import Any
@@ -233,6 +234,95 @@ def _until(read, wanted, timeout: float = 120.0):
         time.sleep(2)
 
 
+# REQ-826, REQ-1961: a size a person declares over an unsized numeric (not the measured one), and
+# what the engine route answers when the size does not hold a value. The widest value
+# numeric(20,5) holds, which a double cannot carry.
+_DECLARED = "123456789012345.12345"
+_FEDERATED_SQL = "-- @provisa route=federated\nSELECT id, amount FROM sales.measures ORDER BY id"
+
+
+def _http_answer(port: int, body: dict, headers: dict | None = None) -> str:
+    """The text of an HTTP answer, a refusal's status included."""
+    try:
+        return json.dumps(
+            _post(port, "/data/sql" if "sql" in body else "/data/graphql", body, headers)
+        )
+    except urllib.error.HTTPError as refused:
+        return refused.read().decode()
+
+
+def _a_declared_size_is_read_exactly_or_refused_by_name(boot: WorkerBoot) -> None:
+    """A table registered through the admin API with its unsized numeric declared numeric(20,5):
+    on the engine route (DuckDB) it is read exactly, cast at its source, and once a value has
+    more decimals than the size holds, each surface refuses the read with one message (22003)
+    naming the column, the table and what to do. gRPC has no route hint, so its read of the
+    table is the source's own (an open question in the job's report)."""
+    import psycopg
+
+    http_port, flight_port = boot.ports["http"], boot.ports["flight"]
+    registered = _post(
+        http_port,
+        "/admin/graphql",
+        {
+            "query": 'mutation { registerTable(input: {sourceId: "sales-pg", '
+            'domainId: "sales", schemaName: "public", tableName: "measures", columns: ['
+            '{name: "id", visibleTo: ["org_admin"], dataType: "integer"}, '
+            '{name: "amount", visibleTo: ["org_admin"], dataType: "numeric(20,5)"}]}) '
+            "{ success message } }"
+        },
+    )
+    assert registered["data"]["registerTable"]["success"], registered
+
+    def _read():
+        try:
+            return _flight(flight_port, _FEDERATED_SQL).column("amount").to_pylist()
+        except fl.FlightError as not_yet:
+            return not_yet
+
+    exact = [Decimal(_DECLARED), Decimal("0.50000")]
+    assert _until(_read, lambda got: got == exact) == exact
+    answered = json.loads(_http_answer(http_port, {"sql": _FEDERATED_SQL, "role": "org_admin"}))
+    assert [row["amount"] for row in answered["data"]["sql"]] == [_DECLARED, "0.50000"]
+
+    source = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
+    with source.connect() as conn:
+        conn.execute(sa.text("INSERT INTO public.measures VALUES (3, 0.123456)"))
+    source.dispose()
+
+    refusal = (
+        "column 'amount' of sales-pg.public.measures holds a value its registered type "
+        "numeric(20,5) does not hold: register the column as numeric(p,s), s the most decimals "
+        "and p - s the most digits before the point a value of it can have"
+    )
+    with pytest.raises(fl.FlightError) as flight:
+        _flight(flight_port, _FEDERATED_SQL)
+    with psycopg.connect(
+        host="127.0.0.1",
+        port=boot.ports["pgwire"],
+        user="org_admin",
+        password="x",
+        dbname="provisa",
+        connect_timeout=10,
+        autocommit=True,
+    ) as conn:
+        with pytest.raises(psycopg.Error) as pgwire:
+            conn.execute(_FEDERATED_SQL).fetchall()
+    measures = _graphql_field(http_port, "measures")
+    answers = {
+        "Flight SQL": str(flight.value),
+        "pgwire": str(pgwire.value),
+        "SQL over HTTP": _http_answer(http_port, {"sql": _FEDERATED_SQL, "role": "org_admin"}),
+        "GraphQL": _http_answer(
+            http_port,
+            {"query": f"query @route(engine: FEDERATED) {{ {measures} {{ id amount }} }}"},
+            {"X-Provisa-Role": "org_admin"},
+        ),
+    }
+    assert pgwire.value.sqlstate == "22003", answers["pgwire"]
+    unlike = {name: text for name, text in answers.items() if refusal not in text}
+    assert not unlike, unlike
+
+
 def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface():
     boot = WorkerBoot(
         1,
@@ -258,6 +348,10 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
                 )
             )
             conn.execute(sa.text("INSERT INTO public.codes VALUES (1, 'A-1', 'yes')"))
+            conn.execute(
+                sa.text("CREATE TABLE public.measures (id integer PRIMARY KEY, amount numeric)")
+            )
+            conn.execute(sa.text(f"INSERT INTO public.measures VALUES (1, {_DECLARED}), (2, 0.5)"))
             conn.execute(
                 sa.text("INSERT INTO public.ledger VALUES (1, 12.50, 0.5, 3), (2, 0.25, 0.25, 4)")
             )
@@ -528,6 +622,8 @@ def test_a_numeric_is_listed_and_read_as_the_model_declares_it_on_every_surface(
             [("code", 1043, 24), ("flag", 1042, 7)],
         )
         assert _until(_codes_described, lambda got: got == wanted) == wanted
+
+        _a_declared_size_is_read_exactly_or_refused_by_name(boot)
 
         # The model's size for the column changes: the next read is typed by the new declaration.
         _declare_amount(http_port, "numeric(18,3)")

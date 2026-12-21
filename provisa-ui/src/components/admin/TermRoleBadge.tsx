@@ -24,7 +24,8 @@ import {
 import { Tip } from "../Tip";
 import { GroundIcon } from "../GroundIcon";
 import { toReview } from "./termFindings";
-import { StatusBadge } from "../lifecycle/StatusBadge";
+import { StatusBadge } from "../StatusBadge";
+import { LIFECYCLE_TONE } from "../lifecycle/lifecycleTone";
 
 const COLOUR: Record<TermRole, string> = { class: "grape", property: "blue", concept: "gray" };
 
@@ -83,6 +84,7 @@ export function TermStatusBadge({
   return (
     <StatusBadge
       status={status}
+      tone={LIFECYCLE_TONE[status]}
       label={t(`glossaryTab.status_${status}`)}
       help={status === "draft" ? (draftHelp ?? t("glossaryTab.draftHelp")) : undefined}
       testId={testId}
