@@ -211,6 +211,7 @@ async def test_sparql_explain(served):
         role_id=_ROLE,
         state=served.state,
         analyze=False,
+        left_out=[],  # REQ-2426: the door collects the relationships the plans left out
     )
     answer: Any = await _sparql_plan(door)
     assert answer.status_code == 403

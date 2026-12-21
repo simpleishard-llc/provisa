@@ -947,6 +947,7 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
 
     _register_relationship_joins(si, ctx, table_lookup, physical_map)
     _register_unserved_ends(si, ctx, table_lookup, domain_alias_map)
+    _register_left_out_fields(si, ctx, table_lookup, domain_alias_map)
 
     meta_rt = _register_meta_synthetic_joins(si, ctx, tables, physical_map)
 
@@ -1039,6 +1040,51 @@ def _register_unserved_ends(  # REQ-440, REQ-444, REQ-1132
             UnservedEnd(
                 rel, far, _field_names(si.naming_rules, si.domain_prefix, far, domain_alias_map)[1]
             )
+        )
+
+
+def _register_left_out_fields(  # REQ-2426
+    si: object,  # object-ok: SchemaInput, imported inside build_context (circular boundary)
+    ctx: CompilationContext,
+    table_lookup: Mapping[int, _TableInfoProto],
+    domain_alias_map: dict[str, str],
+) -> None:
+    """The GraphQL field each relationship from a served table would be served under where the
+    role cannot read its target or its junction (REQ-2426, amended 2026-12-20, EVERY RELATIONSHIP
+    IS OPTIONAL, NO ATTRIBUTE): no join is registered for it (_register_relationship_joins), and a
+    statement naming it has it left out rather than refused. Named as a served one is
+    (_join_field_name), from the registry rows of the ends the role is not served."""
+    from provisa.compiler.schema_gen import SchemaInput
+
+    assert isinstance(si, SchemaInput)
+    rows = {row["id"]: row for row in si.tables}
+    for rel in si.relationships:
+        src_id, tgt_id = rel["source_table_id"], rel["target_table_id"]
+        if src_id not in table_lookup or rel.get("target_function_name"):
+            continue
+        via_id = rel.get("via_table_id")
+        if tgt_id in table_lookup and (not via_id or via_id in table_lookup):
+            continue  # followed: _register_relationship_joins registered it
+        if tgt_id not in rows or (via_id and via_id not in rows):
+            continue  # an end outside the registry: no table it could reach
+        target = rows[tgt_id]
+        target_field = (
+            unprefixed_field_name(table_lookup[tgt_id].field_name, table_lookup[tgt_id].domain_id)
+            if tgt_id in table_lookup
+            else _field_names(si.naming_rules, si.domain_prefix, target, domain_alias_map)[1]
+        )
+        field = relationship_field_name(
+            rel["cardinality"],
+            target_field_name=target_field,
+            graphql_alias=rel.get("graphql_alias"),
+            via_label_source=rel.get("via_label_source"),
+            via_type_value=rel.get("via_type_value"),
+            via_table_name=rows[via_id]["table_name"] if via_id else None,
+            cypher_alias=rel.get("alias"),
+        )
+        ctx.left_out_fields[(table_lookup[src_id].type_name, field)] = (
+            rel.get("id") or "(unnamed)",
+            tgt_id,
         )
 
 
