@@ -137,18 +137,23 @@ def test_the_mysql_reading_runs_where_a_backslash_precedes_a_quote():
 
 
 def _took(text: str) -> float:
-    # CPU time of this process: time the process spends descheduled while a loaded CI runner
-    # serves other work is not counted, so the ratio measures the code, not the machine.
-    start = time.process_time()
+    # CPU time of this thread: time it spends descheduled while a loaded CI runner serves other
+    # work is not counted, nor the CPU of another thread an earlier test left running in the same
+    # worker, so the ratio measures the code, not the machine.
+    start = time.thread_time()
     _kept(text)
-    return time.process_time() - start
+    return time.thread_time() - start
 
 
 def _doubling_times(unit: str) -> list[float]:
     # Best of five rounds, each round timing every size once. A sibling worker sharing the core
     # slows the CPU time of a stretch of consecutive calls; interleaving the sizes spreads that
-    # stretch across sizes, so each size keeps an uncontended round.
+    # stretch across sizes, so each size keeps an uncontended round. The statement memo (REQ-2404)
+    # keeps nothing while the sizes are timed: every call redacts its statement, so a memo hit on
+    # one size and a miss on another never reads as a cost that grows faster than the text.
     texts = [unit * (size // len(unit)) for size in (50_000, 100_000, 200_000)]
+    memo_size = redaction.STATEMENT_MEMO_SIZE
+    redaction.STATEMENT_MEMO_SIZE = 0
     gc.collect()
     gc.freeze()
     try:
@@ -160,6 +165,7 @@ def _doubling_times(unit: str) -> list[float]:
         return best
     finally:
         gc.unfreeze()
+        redaction.STATEMENT_MEMO_SIZE = memo_size
 
 
 def _assert_each_doubling_at_most_about_doubles(took: list[float]) -> None:
@@ -218,4 +224,23 @@ def test_contention_over_consecutive_measurements_inflates_no_size(monkeypatch):
         return redact(sql, org)
 
     monkeypatch.setattr(redaction, "redact", contended)
+    _assert_each_doubling_at_most_about_doubles(_doubling_times(unit))
+
+
+def test_a_statement_memo_forgotten_mid_measurement_inflates_no_size(monkeypatch):
+    # Run 50709686981, control_words: [0.143, 0.495, 0.837] for a linear scan. The warm-up
+    # redacted only the smallest text, so where the statement memo (REQ-2404) was forgotten during
+    # the rounds (any state change in the worker, ``_swap``), the smallest size stayed a memo hit
+    # while the larger sizes redacted their statements again in every round. Forgetting the memo
+    # after each larger text stands in for that.
+    unit = "IF @a = 'x' UPDATE u SET dbPass = 'y' "
+    smallest = len(unit * (50_000 // len(unit)))
+    redact = redaction.redact
+
+    def forgetting(sql: str, org: str) -> str:
+        if len(sql) > smallest:
+            redaction._forget_statements(redaction._state)
+        return redact(sql, org)
+
+    monkeypatch.setattr(redaction, "redact", forgetting)
     _assert_each_doubling_at_most_about_doubles(_doubling_times(unit))
