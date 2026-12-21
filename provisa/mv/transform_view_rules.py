@@ -280,13 +280,10 @@ def _figured(node: exp.Expr) -> tuple[str, int]:  # pyright: ignore[reportPrivat
         return "array", 2
     if isinstance(node, exp.Anonymous):
         return node.name.lower(), 2
+    if isinstance(node, exp.Binary):
+        return "", 0  # an operator, ->> among them (sqlglot reads it as a function)
     if isinstance(node, exp.Func):
-        # The function's name, where it is written as a call of it; an operator sqlglot reads as
-        # a function (->>) is none.
-        name = node.sql_name()
-        written = node.sql(dialect="postgres", normalize_functions=False).upper()
-        if written == name or written.startswith(f"{name}("):
-            return name.lower(), 2
+        return node.sql_name().lower(), 2
     return "", 0
 
 
