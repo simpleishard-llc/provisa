@@ -129,7 +129,7 @@ A request that reaches its time limit, or whose client closes it, cancels the st
 | --- | --- |
 | IBM Db2 engine | Its Python driver has no cancel. The statement runs until Db2 finishes it. |
 | MonetDB engine | Its Python driver has no cancel. The statement runs until MonetDB finishes it. |
-| Qdrant source | Its API has no cancel. Each read carries a time limit of 5 seconds, or what is left of the request if that is less, and Qdrant stops the read at that limit. |
+| Qdrant source | Its API has no cancel. Each call of a read or a write carries a time limit of 5 seconds, or what is left of the request if that is less. Qdrant stops a read at that limit. A write it has not applied by then fails the statement, and Qdrant still applies it. |
 <!-- no-statement-cancel:end -->
 
 A JDBC source is cancelled through its driver's `Statement.cancel`. A JDBC driver that does not support it raises an error, which Provisa logs, and its statement runs until the database finishes it.
