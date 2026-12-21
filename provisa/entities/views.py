@@ -49,7 +49,6 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select as sa_select
-from sqlalchemy import update as sa_update
 from sqlglot import exp
 
 from provisa.core.models import DERIVED_SOURCE_ID
@@ -340,7 +339,7 @@ async def _technical(
     names is not tagged again: a steward who took the tag off keeps it off. True when a tag was
     applied."""
     from provisa.core.registration_tags import SuppliedTags, apply_supplied, recorded
-    from provisa.core.schema_org import registered_tables as rt
+    from provisa.core.repositories import table as table_repo
     from provisa.entities.served import technical_columns
 
     held = recorded(source_tags)
@@ -359,12 +358,10 @@ async def _technical(
     for column, tags in missing.items():
         kept = merged.get(column, ())
         merged[column] = (*kept, *(t for t in tags if t not in kept))
-    await conn.execute_core(
-        sa_update(rt)
-        .where(rt.c.id == table_id)
-        .values(
-            source_tags=SuppliedTags(table=held.table, columns=merged).recorded_with(SuppliedTags())
-        )
+    await table_repo.record_source_tags(
+        conn,
+        table_id,
+        SuppliedTags(table=held.table, columns=merged).recorded_with(SuppliedTags()),
     )
     return True
 
