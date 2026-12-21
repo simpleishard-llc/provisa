@@ -1207,10 +1207,8 @@ def _kept_field(
 
         # REQ-2404: as the engine's read pool runs it (PgFederationRuntime.lent_read).
         written = Lowered(plan.physical_tree, "postgres").numbered(len(values)).compiled
-        lender = state.federation_engine.lent_pool().lender
     else:
         written = plan.direct.numbered(len(values)).compiled
-        lender = plan.handles(state).get(plan.source_id).lender  # REQ-1914
     slots: list[tuple[Any, ...]] = [
         ("variable", variables[at], [], binding.types[variables[at]])
         if at in variables
@@ -1253,6 +1251,9 @@ def _kept_field(
             cut_at=cut_at,
             record=_owed(record),
         )
+    # A PostgreSQL connection the adapter drives itself: lent by the engine's read pool, or by the
+    # source's own pool (REQ-1914). A source whose Python driver runs the statement lends none.
+    lender = state.federation_engine.lent_pool().lender if driver is None else driver.lender
     return http_graphql.Field(
         dumps(compiled.root_field) + b":",
         template,
