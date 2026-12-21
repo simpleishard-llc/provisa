@@ -423,7 +423,9 @@ def _ranked_reader(*, row_rule: bool = False, masked: tuple[str, ...] = ()) -> G
 def test_a_code_command_view_read_by_a_restricted_role_gets_only_its_rows_masked():
     """The reader's row rule on the input the view joins filters the stored rows over the kept
     column; the command's output is computed from every column of the table it is given, so a
-    mask on any of them masks it, while id (from the joined input) stays clear."""
+    mask on any of them masks it. id is joined equal to the command's supplier_id, so it holds
+    that output's value and is masked with it: only a registered relationship's key derives from
+    its key column alone (REQ-2131, amended b0823d303a)."""
     state = _state(MVStatus.FRESH, {1: _east()}, definition=RANKED)
     answered = _answered(
         RANKED_STATEMENT, state, _ranked_reader(row_rule=True, masked=("raw_address",))
@@ -432,7 +434,7 @@ def test_a_code_command_view_read_by_a_restricted_role_gets_only_its_rows_masked
     items = _items(answered)
     # a double output keeps its type: NULL, never '***'
     assert items["score"] == "CAST(NULL AS DOUBLE PRECISION)"
-    assert items["id"] == '"clean_suppliers"."id"'
+    assert items["id"] == "CAST(NULL AS INT)"
     assert "rank_suppliers" not in answered  # no command is called on a read
 
 

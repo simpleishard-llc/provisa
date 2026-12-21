@@ -827,8 +827,13 @@ class _Lineage:
         own, and of each query nested in it (read with this scope as its outer) every output and
         everything its predicates read: which rows it reads is computed from those too (an
         EXISTS, a scalar subquery's filter)."""
-        owner = node if isinstance(node, exp.Query) else node.find_ancestor(exp.Query)
         found: set[tuple[int, str]] = set()
+        if isinstance(node, exp.Query):
+            # A query standing for a value (= (SELECT ...), IN (SELECT ...)): nested in this scope.
+            for _, lineage in self.of_query(node, ctes, scope, found):
+                found |= lineage
+            return frozenset(found)
+        owner = node.find_ancestor(exp.Query)
         for column in node.find_all(exp.Column):
             if column.find_ancestor(exp.Query) is owner:
                 found |= self._column(column, scope)

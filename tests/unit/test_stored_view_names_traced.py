@@ -449,6 +449,15 @@ _PREDICATE_FORMS = {
         "SELECT s.id, clean_address(e.value) FROM fx.suppliers AS s "
         "JOIN fx.suppliers AS d ON d.key = s.raw_address JOIN fx.suppliers AS e ON e.value = d.key"
     ),
+    "a scalar subquery it is equal to": (
+        "SELECT s.id, clean_address(d.value) FROM fx.suppliers AS s "
+        "JOIN fx.suppliers AS d ON d.value = (SELECT x.raw_address FROM fx.suppliers AS x "
+        "WHERE x.id = s.id)"
+    ),
+    "an IN subquery": (
+        "SELECT s.id, clean_address(d.value) FROM fx.suppliers AS s "
+        "JOIN fx.suppliers AS d ON d.value IN (SELECT x.raw_address FROM fx.suppliers AS x)"
+    ),
     "an IN list": (
         "SELECT s.id, clean_address(d.value) FROM fx.suppliers AS s "
         "JOIN fx.suppliers AS d ON d.value IN (s.raw_address)"
