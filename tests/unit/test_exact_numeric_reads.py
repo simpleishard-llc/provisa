@@ -34,7 +34,7 @@ _WIDE = {
 _NOT_HELD = (
     '"amount" <> ROUND("amount", 6) OR ABS(ROUND("amount", 6)) >= 100000000000000000000000000000000'
 )
-_CAST = f'CASE WHEN {_NOT_HELD} THEN NULL ELSE CAST("amount" AS DECIMAL(38, 6)) END'
+_CAST = f'CAST(CASE WHEN {_NOT_HELD} THEN NULL ELSE "amount" END AS DECIMAL(38, 6))'
 
 # The view src.public.t stands for remote.t on the raw attach "src_raw".
 _REMOTE = {("src", "public", "t"): ("src_raw", "remote", "t")}.get
@@ -155,7 +155,7 @@ def test_a_declared_size_is_held_by_its_digits_before_the_point_too():
     out = exact_numeric_reads(tree, {("src", "public", "t"): held}, _REMOTE).sql(dialect="duckdb")
     flag = '"amount" <> ROUND("amount", 5) OR ABS(ROUND("amount", 5)) >= 1000000000000000'
     assert (
-        f'CASE WHEN {flag} THEN NULL ELSE CAST("amount" AS DECIMAL(20, 5)) END AS "amount", '
+        f'CAST(CASE WHEN {flag} THEN NULL ELSE "amount" END AS DECIMAL(20, 5)) AS "amount", '
         f'{flag} AS "provisa_rounds_1"'
     ) in out
     assert "column ''amount'' of pg.ledger.declared holds a value its registered type" in out

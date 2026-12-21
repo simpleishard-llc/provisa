@@ -145,10 +145,12 @@ def _source_select(schema: str, table: str, held: WideTable, names: list[str]) -
             columns.append(column)
             continue
         changed = _not_held(column, held.wide[name])
-        cast = exp.cast(column.copy(), exp.DataType.build(held.wide[name], dialect="postgres"))
         # Cast only a value the size holds: PostgreSQL refuses one with too many digits before
-        # the point by its own error, which would name neither the column nor what to do.
-        kept = exp.case().when(changed.copy(), exp.null()).else_(cast)
+        # the point by its own error, which would name neither the column nor what to do. The
+        # cast is outside the CASE, whose result would otherwise be a numeric with no size, which
+        # DuckDB's reader takes as a double.
+        held_value = exp.case().when(changed.copy(), exp.null()).else_(column.copy())
+        kept = exp.cast(held_value, exp.DataType.build(held.wide[name], dialect="postgres"))
         columns.append(exp.alias_(kept, exp.to_identifier(name, quoted=True)))
         columns.append(exp.alias_(changed, exp.to_identifier(_rounds(held, name), quoted=True)))
     source = exp.select(*columns).from_(exp.table_(table, db=schema, quoted=True))
