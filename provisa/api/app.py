@@ -2063,6 +2063,12 @@ async def _load_and_build(
         from provisa.core.org_settings import own_domain_policy
 
         domain_policy.configure(*own_domain_policy(state._default_runtime().settings_overrides))
+        if apply:
+            # REQ-2147 (amended 2026-12-20): every classification kind of the org has its term,
+            # once the model is seeded (a demo's was just rebuilt from its file).
+            from provisa.profiler import kind_terms
+
+            await kind_terms.seed(conn)
 
         # A stored source's password is a ${secret:NAME} reference the org's vault resolves. From
         # here on every reader of a model section (views, hot tables, the schema build) reads the
@@ -3299,6 +3305,11 @@ async def _build_org_runtime(
                         await _reload(rt)
                         # The rebuild's apply set the configuration's mode: the org's own again.
                         domain_policy.configure(*own_domain_policy(rt.settings_overrides))
+                    # REQ-2147 (amended 2026-12-20): every classification kind of the org has its
+                    # term, once the model is read (a demo's was just rebuilt from its file).
+                    from provisa.profiler import kind_terms
+
+                    await kind_terms.seed(conn)
                     from provisa.core import config_stamp
 
                     # REQ-1914: the stamp before the sources its connections are made from.
