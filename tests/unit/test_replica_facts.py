@@ -223,8 +223,9 @@ def test_an_unknown_replica_and_a_lapsed_permission_are_pythons():
     key = ("src", "public", "t")
     rule = freshness.Rule.timed(60.0)
     assert view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)[0] == freshness.PYTHON
-    view.read(ORG, key, _landed(key, age=600.0, state=replica_state.REQUESTED))
-    view.grant_old(ORG, key, warn=False, now=NOW)
+    requested = _landed(key, age=600.0, state=replica_state.REQUESTED)
+    view.read(ORG, key, requested)
+    view.grant_old_on(ORG, key, requested, warn=False, now=NOW)
     assert (
         view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW + 0.1)[0] == freshness.OLD
     )
@@ -233,8 +234,9 @@ def test_an_unknown_replica_and_a_lapsed_permission_are_pythons():
         view.judge(ORG, key, rule, protected=False, store=STORE, now=after)[0] == freshness.PYTHON
     )
     # A warned permission is given on a record whose last build failed.
-    view.read(ORG, key, _landed(key, age=600.0, state=replica_state.FAILED))
-    view.grant_old(ORG, key, warn=True, now=NOW)
+    failed = _landed(key, age=600.0, state=replica_state.FAILED)
+    view.read(ORG, key, failed)
+    view.grant_old_on(ORG, key, failed, warn=True, now=NOW)
     assert (
         view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)[0] == freshness.OLD_WARNED
     )

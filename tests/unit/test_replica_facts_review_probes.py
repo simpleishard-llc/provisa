@@ -209,8 +209,9 @@ def test_a_permission_is_reckoned_from_when_its_record_was_read():
     key = ("src", "public", "t")
     rule = freshness.Rule.timed(60.0)
     taken = time.monotonic() - 0.15  # read 0.15 s ago
-    view.read(ORG, key, _landed(key, age=600.0, state=replica_state.REQUESTED), read_at=taken)
-    view.grant_old(ORG, key, warn=False, now=NOW)
+    requested = _landed(key, age=600.0, state=replica_state.REQUESTED)
+    view.read(ORG, key, requested, read_at=taken)
+    view.grant_old_on(ORG, key, requested, warn=False, now=NOW)
     assert view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)[0] == freshness.OLD
     late = NOW + 0.1  # 0.25 s after the record was read: past OLD_S
     assert view.judge(ORG, key, rule, protected=False, store=STORE, now=late)[0] == freshness.PYTHON
@@ -227,7 +228,7 @@ async def test_the_reader_leaves_an_entry_a_read_published_after_it_listed_it(mo
     older = _landed(key, age=600.0, state=replica_state.REQUESTED)
     newer = _landed(key, age=0.0)
     view.read(None, key, older)
-    view.grant_old(None, key, warn=False, now=time.time())
+    view.grant_old_on(None, key, older, warn=False, now=time.time())
 
     async def read_many(conn, keys):
         view.read(None, key, newer)  # a request's re-read lands while the reader's runs

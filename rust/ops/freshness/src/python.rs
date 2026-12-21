@@ -63,10 +63,10 @@ impl PyTable {
     }
 
     /// Put `record` and its facts in place of what `key` held, with the permission
-    /// `old_until`/`old_warn`/`old_state` (none when `old_until` is None). `if_read_at`: only in
-    /// place of the entry read at that instant (None: whatever is held). Returns the record
-    /// replaced and when it was read, or None when it replaced none.
-    #[pyo3(signature = (key, record, *, completed_at, current_at, built_store, fits, failed, read_at, judged_at, old_until, old_warn, old_state, if_read_at))]
+    /// `old_until`/`old_warn`/`old_state` (none when `old_until` is None). `if_seq`: only in place
+    /// of the entry the publish of that number put in place (`known`; None: whatever is held).
+    /// Returns the record replaced and when it was read, or None when it replaced none.
+    #[pyo3(signature = (key, record, *, completed_at, current_at, built_store, fits, failed, read_at, judged_at, old_until, old_warn, old_state, if_seq))]
     #[allow(clippy::too_many_arguments)]
     fn publish(
         &self,
@@ -83,7 +83,7 @@ impl PyTable {
         old_until: Option<f64>,
         old_warn: bool,
         old_state: Option<String>,
-        if_read_at: Option<f64>,
+        if_seq: Option<u64>,
     ) -> PyResult<Option<(PyObject, f64)>> {
         let facts = Facts {
             completed_at,
@@ -107,7 +107,7 @@ impl PyTable {
         };
         Ok(self
             .0
-            .publish(key, Entry { facts, read_at, record }, old, judged_at, if_read_at)
+            .publish(key, Entry { facts, read_at, record }, old, judged_at, if_seq)
             .map(|before| held(py, &before)))
     }
 
@@ -140,17 +140,21 @@ impl PyTable {
         (code, entry.map(|e| e.record.clone_ref(py)))
     }
 
-    /// The record held for `key` and when it was read; None when no entry is held.
-    fn known(&self, py: Python<'_>, key: Key) -> Option<(PyObject, f64)> {
-        self.0.known(&key).map(|entry| held(py, &entry))
+    /// The record held for `key`, when it was read, and the number of the publish that put it in
+    /// place; None when no entry is held.
+    fn known(&self, py: Python<'_>, key: Key) -> Option<(PyObject, f64, u64)> {
+        self.0.known(&key).map(|(entry, seq)| {
+            let (record, read_at) = held(py, &entry);
+            (record, read_at, seq)
+        })
     }
 
     /// Let reads of `key` answer from its old copy until `until`, with the warning when `warn`,
-    /// given on a record of the build state `state`: only when the entry held is the one read at
-    /// `read_at`. False when it is not, and nothing is granted.
-    #[pyo3(signature = (key, *, read_at, until, warn, state))]
-    fn grant_old(&self, key: Key, read_at: f64, until: f64, warn: bool, state: String) -> bool {
-        self.0.grant_old(&key, read_at, Old { until, warn, state })
+    /// given on a record of the build state `state`: only when the entry held is the one the
+    /// publish numbered `seq` put in place. False when it is not, and nothing is granted.
+    #[pyo3(signature = (key, *, seq, until, warn, state))]
+    fn grant_old(&self, key: Key, seq: u64, until: f64, warn: bool, state: String) -> bool {
+        self.0.grant_old(&key, seq, Old { until, warn, state })
     }
 
     /// The permission held for `key` as (until, warn, state), lapsed or not; None when there is

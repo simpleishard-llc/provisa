@@ -72,19 +72,22 @@ async def test_probe2_a_warned_grant_lands_on_the_retry_another_read_published(
     await _expired(plane, pets)
     await _failed_rebuild(plane, pets)
     view = view_for(state)
-    real_grant = view.grant_old
+    real_grant = view.grant_old_on
+    granted: list[object] = []
 
-    def racing(org_id, key, *, warn, now):
-        _known, held = view.known(org_id, key)
-        if held is not None and held.build_state == replica_state.FAILED:
+    def racing(org_id, key, record, *, warn, now):
+        granted.append(record)
+        if record is not None and record.build_state == replica_state.FAILED:
             # Read B publishes the retry, last_error kept until a build completes.
-            retried = dataclasses.replace(held, build_state=replica_state.REQUESTED)
+            retried = dataclasses.replace(record, build_state=replica_state.REQUESTED)
             view.read(org_id, key, retried, by_read=False)
-        real_grant(org_id, key, warn=warn, now=now)
+        real_grant(org_id, key, record, warn=warn, now=now)
 
-    view.grant_old = racing  # type: ignore[method-assign]
+    view.grant_old_on = racing  # type: ignore[method-assign]
     first = await _residency_of(state)
-    view.grant_old = real_grant  # type: ignore[method-assign]
+    view.grant_old_on = real_grant  # type: ignore[method-assign]
+    # The race was run: read A's grant, on the FAILED record it judged, came after B's publish.
+    assert [r.build_state for r in granted] == [replica_state.FAILED]
     assert first.past_freshness  # FAILED: the old copy with its warning, on main and branch
     async with plane.acquire() as conn:
         assert await replica_state.request_build(conn, _key(pets), replica_state.REASON_OPERATOR)
@@ -113,7 +116,7 @@ def test_probe2_an_unwarned_grant_lands_on_a_failed_copy_written_in_place():
     mixed = dataclasses.replace(failed, build_progress={"first": False, "wrote": True})
     assert mixed.written_in_place
     view.read(ORG, key, mixed, by_read=False)  # another read's publish lands first
-    view.grant_old(ORG, key, warn=False, now=NOW)  # read A's grant, after the lock
+    view.grant_old_on(ORG, key, requested, warn=False, now=NOW)  # read A's grant, after the lock
     verdict, _held = view.judge(
         ORG, key, freshness.Rule.timed(60.0), protected=False, store=STORE, now=NOW
     )

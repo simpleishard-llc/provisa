@@ -164,15 +164,16 @@ class ReplicaStateView:
         by_read: bool = True,
         old: _Old | None = None,
         read_at: float | None = None,
-        if_read_at: float | None = None,
+        if_seq: int | None = None,
     ) -> None:
         """What the control plane just returned for this replica, published whole with its facts.
         ``by_read``: a read asked for it (False: the
         background reader, which does not make the replica one read recently). ``old``: the
         permission (until, warn, build state) published with it; none ends any held. ``read_at``:
-        when the record was read (``time.monotonic()``); None: now. ``if_read_at``: publish only
-        in place of the entry read at that instant, as the background reader listed it; a record
-        published since by a read is newer than the reader's, and stays (None: whatever is held).
+        when the record was read (``time.monotonic()``); None: now. ``if_seq``: publish only in
+        place of the entry that publish put in place (the third item of ``Table.known``), as the
+        background reader listed it; a record published since by a read is newer than the
+        reader's, and stays (None: whatever is held).
 
         A new generation of it (a build completed, or its probe found the source unchanged,
         since the copy held) ends the reads kept under the one before (REQ-2404): their records
@@ -190,7 +191,7 @@ class ReplicaStateView:
             old_until=None if old is None else old[0],
             old_warn=False if old is None else old[1],
             old_state=None if old is None else old[2],
-            if_read_at=if_read_at,
+            if_seq=if_seq,
         )
         if before is not None and _generation(before[0]) != _generation(record):
             model_epochs.moved()
@@ -218,25 +219,18 @@ class ReplicaStateView:
             return
         self._grant(table, key, held, warn=warn, now=now)
 
-    def grant_old(self, org_id: str | None, key: ReplicaKey, *, warn: bool, now: float) -> None:
-        """:meth:`grant_old_on` the record held for ``key`` now."""
-        table = self._table(org_id)
-        held = table.known(key)
-        if held is None:
-            return
-        self._grant(table, key, held, warn=warn, now=now)
-
     @staticmethod
     def _grant(table: Any, key: ReplicaKey, held: tuple, *, warn: bool, now: float) -> None:
-        """Grant onto the entry ``held``, read at ``held[1]``, if its record allows the
-        permission (:func:`_allows`), and only while that entry is the one held: the crate
-        compares when it was read, under its lock."""
-        record, read_at = held
+        """Grant onto the entry ``held`` (record, when it was read, the number of its publish)
+        if its record allows the permission (:func:`_allows`), and only while that entry is the
+        one held: the crate compares the number of its publish, under its lock. Not when it was
+        read: a clock of coarse ticks gives two publishes one instant."""
+        record, read_at, seq = held
         if not _allows(record, warn=warn):
             return
         table.grant_old(
             key,
-            read_at=read_at,
+            seq=seq,
             until=now - (time.monotonic() - read_at) + OLD_S,
             warn=warn,
             state=record.build_state,
@@ -381,7 +375,7 @@ class ReplicaStateView:
                 continue  # a read is re-reading it now, and publishes what it reads
             async with lock:
                 now_held = table.known(key)
-                if now_held is None or now_held[1] != held[1]:
+                if now_held is None or now_held[2] != held[2]:
                     continue  # dropped, or published from a later read, since it was listed
                 record = records.get(key)
                 old = table.old(key)
@@ -402,7 +396,7 @@ class ReplicaStateView:
                     by_read=False,
                     old=(asked_wall + OLD_S, old[1], old[2]) if kept and old is not None else None,
                     read_at=asked_at,
-                    if_read_at=held[1],
+                    if_seq=held[2],
                 )
 
 

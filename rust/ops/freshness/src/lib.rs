@@ -133,14 +133,24 @@ pub struct Entry<P> {
 
 struct Held<P> {
     entry: Arc<Entry<P>>,
+    /// Which publish put the entry in place: what a grant and a conditional publish compare.
+    /// `read_at` cannot tell two entries apart, since a coarse clock gives one instant to two
+    /// publishes (Python 3.12's `time.monotonic` ticks every 15.6 ms on Windows).
+    seq: u64,
     old: Option<Old>,
     /// When a read last asked for its verdict; what the background reader goes by.
     judged_at: f64,
 }
 
+struct Inner<P> {
+    held: HashMap<Key, Held<P>>,
+    /// The number of the last publish.
+    published: u64,
+}
+
 /// The replica facts of one org environment in one worker.
 pub struct Table<P> {
-    held: Mutex<HashMap<Key, Held<P>>>,
+    inner: Mutex<Inner<P>>,
 }
 
 impl<P> Default for Table<P> {
@@ -152,52 +162,60 @@ impl<P> Default for Table<P> {
 impl<P> Table<P> {
     pub fn new() -> Self {
         Self {
-            held: Mutex::new(HashMap::new()),
+            inner: Mutex::new(Inner {
+                held: HashMap::new(),
+                published: 0,
+            }),
         }
     }
 
-    fn held(&self) -> MutexGuard<'_, HashMap<Key, Held<P>>> {
+    fn inner(&self) -> MutexGuard<'_, Inner<P>> {
         // Nothing panics while holding it; a poisoned lock is that bug, and says so.
-        self.held.lock().expect("the replica facts' lock was poisoned")
+        self.inner.lock().expect("the replica facts' lock was poisoned")
     }
 
     /// Replace the entry of `key` with `entry` and the permission `old`, at once. `judged_at`: the
     /// read that read the record, or None for the background reader, which keeps the last read's.
-    /// `if_read_at`: replace only the entry read at that instant (a compare-and-set: none held, or
-    /// one published since, and nothing is published). Returns the entry it replaced; None when
-    /// it replaced none.
+    /// `if_seq`: replace only the entry that publish numbered (`known`) put in place (a
+    /// compare-and-set: none held, or one published since, and nothing is published). Returns the
+    /// entry it replaced; None when it replaced none.
     pub fn publish(
         &self,
         key: Key,
         entry: Entry<P>,
         old: Option<Old>,
         judged_at: Option<f64>,
-        if_read_at: Option<f64>,
+        if_seq: Option<u64>,
     ) -> Option<Arc<Entry<P>>> {
-        let mut held = self.held();
-        let before = held.get(&key);
-        if let Some(at) = if_read_at {
-            if before.is_none_or(|h| h.entry.read_at != at) {
+        let mut inner = self.inner();
+        let before = inner.held.get(&key);
+        if let Some(seq) = if_seq {
+            if before.is_none_or(|h| h.seq != seq) {
                 return None;
             }
         }
         let judged_at = judged_at.or(before.map(|h| h.judged_at)).unwrap_or(f64::NEG_INFINITY);
-        held.insert(
-            key,
-            Held {
-                entry: Arc::new(entry),
-                old,
-                judged_at,
-            },
-        )
-        .map(|h| h.entry)
+        inner.published += 1;
+        let seq = inner.published;
+        inner
+            .held
+            .insert(
+                key,
+                Held {
+                    entry: Arc::new(entry),
+                    seq,
+                    old,
+                    judged_at,
+                },
+            )
+            .map(|h| h.entry)
     }
 
     /// The verdict on the read `ask` of `key` (`verdict`), with the entry it was judged on. No
     /// entry: Python. The read is remembered as recent.
     pub fn judge(&self, key: &[String], ask: Ask<'_>) -> (Verdict, Option<Arc<Entry<P>>>) {
-        let mut held = self.held();
-        match held.get_mut(key) {
+        let mut inner = self.inner();
+        match inner.held.get_mut(key) {
             None => (Verdict::Python, None),
             Some(h) => {
                 h.judged_at = ask.now;
@@ -206,17 +224,17 @@ impl<P> Table<P> {
         }
     }
 
-    /// The entry of `key`, if one is held.
-    pub fn known(&self, key: &[String]) -> Option<Arc<Entry<P>>> {
-        self.held().get(key).map(|h| Arc::clone(&h.entry))
+    /// The entry of `key` and the number of the publish that put it in place, if one is held.
+    pub fn known(&self, key: &[String]) -> Option<(Arc<Entry<P>>, u64)> {
+        self.inner().held.get(key).map(|h| (Arc::clone(&h.entry), h.seq))
     }
 
-    /// Let reads of `key` answer from its old copy under `old`, if the entry held is the one read
-    /// at `read_at`: the one the read that gives it judged. False when it is not (none held, or
-    /// one published since), and nothing is granted.
-    pub fn grant_old(&self, key: &[String], read_at: f64, old: Old) -> bool {
-        match self.held().get_mut(key) {
-            Some(h) if h.entry.read_at == read_at => {
+    /// Let reads of `key` answer from its old copy under `old`, if the entry held is the one the
+    /// publish numbered `seq` put in place: the one the read that gives it judged. False when it
+    /// is not (none held, or one published since), and nothing is granted.
+    pub fn grant_old(&self, key: &[String], seq: u64, old: Old) -> bool {
+        match self.inner().held.get_mut(key) {
+            Some(h) if h.seq == seq => {
                 h.old = Some(old);
                 true
             }
@@ -226,22 +244,23 @@ impl<P> Table<P> {
 
     /// The permission held for `key`, lapsed or not.
     pub fn old(&self, key: &[String]) -> Option<Old> {
-        self.held().get(key).and_then(|h| h.old.clone())
+        self.inner().held.get(key).and_then(|h| h.old.clone())
     }
 
     /// Drop the entry of `key`: the next read of it is Python's. True when one was held.
     pub fn forget(&self, key: &[String]) -> bool {
-        self.held().remove(key).is_some()
+        self.inner().held.remove(key).is_some()
     }
 
     /// Drop every entry.
     pub fn clear(&self) {
-        self.held().clear();
+        self.inner().held.clear();
     }
 
     /// The keys a read asked about at or after `since`.
     pub fn recent(&self, since: f64) -> Vec<Key> {
-        self.held()
+        self.inner()
+            .held
             .iter()
             .filter(|(_, h)| h.judged_at >= since)
             .map(|(k, _)| k.clone())
@@ -251,7 +270,8 @@ impl<P> Table<P> {
     /// Of those, the ones that hold a permission to serve the old copy that has not lapsed at
     /// `now`: a lapsed one is the next read's to give again.
     pub fn served_old(&self, since: f64, now: f64) -> Vec<Key> {
-        self.held()
+        self.inner()
+            .held
             .iter()
             .filter(|(_, h)| h.judged_at >= since && h.old.as_ref().is_some_and(|old| now < old.until))
             .map(|(k, _)| k.clone())
@@ -259,11 +279,11 @@ impl<P> Table<P> {
     }
 
     pub fn len(&self) -> usize {
-        self.held().len()
+        self.inner().held.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.held().is_empty()
+        self.inner().held.is_empty()
     }
 }
 
@@ -427,8 +447,9 @@ mod tests {
         assert_eq!((v, held.map(|e| e.record)), (Verdict::Fresh, Some("r1")));
         assert_eq!(table.recent(5.0), vec![key("a")]);
         assert!(table.served_old(0.0, 5.0).is_empty());
-        assert!(table.grant_old(&key("a"), 7.0, old(6.0, false)));
-        assert!(!table.grant_old(&key("c"), 7.0, old(6.0, false)));
+        let (_, seq) = table.known(&key("a")).unwrap();
+        assert!(table.grant_old(&key("a"), seq, old(6.0, false)));
+        assert!(!table.grant_old(&key("c"), seq, old(6.0, false)));
         assert_eq!(table.served_old(0.0, 5.0), vec![key("a")]);
         assert_eq!(table.old(&key("a")), Some(old(6.0, false)));
         // A lapsed permission is no longer one being served.
@@ -444,15 +465,34 @@ mod tests {
         assert!(table.is_empty());
     }
 
+    fn seq_of(table: &Table<&'static str>, name: &str) -> u64 {
+        table.known(&key(name)).unwrap().1
+    }
+
     #[test]
     fn a_permission_is_granted_only_onto_the_entry_its_read_judged() {
         let table: Table<&str> = Table::new();
         table.publish(key("a"), entry_read(0.0, "judged", 1.0), None, Some(1.0), None);
+        let judged = seq_of(&table, "a");
         // Another read publishes the record before the grant of the read that judged the first.
         table.publish(key("a"), entry_read(0.0, "later", 2.0), None, Some(2.0), None);
-        assert!(!table.grant_old(&key("a"), 1.0, old(9.0, true)));
+        assert!(!table.grant_old(&key("a"), judged, old(9.0, true)));
         assert_eq!(table.old(&key("a")), None);
-        assert!(table.grant_old(&key("a"), 2.0, old(9.0, true)));
+        assert!(table.grant_old(&key("a"), seq_of(&table, "a"), old(9.0, true)));
+    }
+
+    #[test]
+    fn two_entries_read_at_one_instant_are_still_two() {
+        // A coarse clock (15.6 ms ticks) gives two publishes the same read_at.
+        let table: Table<&str> = Table::new();
+        table.publish(key("a"), entry_read(0.0, "judged", 1.0), None, Some(1.0), None);
+        let judged = seq_of(&table, "a");
+        table.publish(key("a"), entry_read(0.0, "later", 1.0), None, Some(1.0), None);
+        assert!(!table.grant_old(&key("a"), judged, old(9.0, true)));
+        assert!(table
+            .publish(key("a"), entry_read(0.0, "reader", 1.0), None, None, Some(judged))
+            .is_none());
+        assert_eq!(table.known(&key("a")).map(|(e, _)| e.record), Some("later"));
     }
 
     #[test]
@@ -460,18 +500,20 @@ mod tests {
         let table: Table<&str> = Table::new();
         // Nothing held: nothing published.
         assert!(table
-            .publish(key("a"), entry_read(0.0, "r", 1.0), None, None, Some(1.0))
+            .publish(key("a"), entry_read(0.0, "r", 1.0), None, None, Some(1))
             .is_none());
         assert!(table.known(&key("a")).is_none());
         table.publish(key("a"), entry_read(0.0, "listed", 1.0), None, Some(1.0), None);
+        let listed = seq_of(&table, "a");
         table.publish(key("a"), entry_read(5.0, "newer", 3.0), None, Some(3.0), None);
-        // The reader listed the entry read at 1.0: the newer one stays.
+        let newer = seq_of(&table, "a");
+        // The reader listed the entry it numbered first: the newer one stays.
         assert!(table
-            .publish(key("a"), entry_read(0.0, "reader", 2.0), None, None, Some(1.0))
+            .publish(key("a"), entry_read(0.0, "reader", 2.0), None, None, Some(listed))
             .is_none());
-        assert_eq!(table.known(&key("a")).map(|e| e.record), Some("newer"));
-        let replaced = table.publish(key("a"), entry_read(5.0, "reader", 4.0), None, None, Some(3.0));
+        assert_eq!(table.known(&key("a")).map(|(e, _)| e.record), Some("newer"));
+        let replaced = table.publish(key("a"), entry_read(5.0, "reader", 4.0), None, None, Some(newer));
         assert_eq!(replaced.map(|e| e.record), Some("newer"));
-        assert_eq!(table.known(&key("a")).map(|e| e.record), Some("reader"));
+        assert_eq!(table.known(&key("a")).map(|(e, _)| e.record), Some("reader"));
     }
 }

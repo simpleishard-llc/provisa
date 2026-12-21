@@ -53,20 +53,26 @@ class Table:
         judged_at: float | None,
         old_until: float | None,
         old_warn: bool,
+        old_state: str | None,
+        if_seq: int | None,
     ) -> tuple[Any, float] | None:
-        """Replace ``key``'s entry, permission included; the record replaced and when it was
-        read, or None when there was none."""
+        """Replace ``key``'s entry, permission included (only that numbered ``if_seq`` when it
+        is given); the record replaced and when it was read, or None when none was replaced."""
     def judge(
         self, key: tuple[str, ...], rule: Rule, *, protected: bool, store: str, now: float
     ) -> tuple[int, Any]:
         """The verdict on a read of ``key`` at ``now`` by an engine reading the store ``store``,
         and the record it was judged on."""
-    def known(self, key: tuple[str, ...]) -> tuple[Any, float] | None:
-        """The record held for ``key`` and when it was read."""
-    def grant_old(self, key: tuple[str, ...], *, until: float, warn: bool) -> bool:
-        """Let reads of ``key`` answer from its old copy until ``until``."""
-    def old(self, key: tuple[str, ...]) -> tuple[float, bool] | None:
-        """The permission held for ``key`` as (until, warn), lapsed or not."""
+    def known(self, key: tuple[str, ...]) -> tuple[Any, float, int] | None:
+        """The record held for ``key``, when it was read, and the number of the publish that
+        put it in place."""
+    def grant_old(
+        self, key: tuple[str, ...], *, seq: int, until: float, warn: bool, state: str
+    ) -> bool:
+        """Let reads of ``key`` answer from its old copy until ``until``, only while the entry
+        held is the one publish ``seq`` put in place."""
+    def old(self, key: tuple[str, ...]) -> tuple[float, bool, str] | None:
+        """The permission held for ``key`` as (until, warn, state), lapsed or not."""
     def forget(self, key: tuple[str, ...]) -> bool:
         """Drop ``key``'s entry."""
     def clear(self) -> None:
