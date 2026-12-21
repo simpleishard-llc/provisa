@@ -67,6 +67,16 @@ describe("buildTableUpdateInput", () => {
     });
   });
 
+  it("leaves out a definition the caller is not shown, so the save keeps it (REQ-2426)", () => {
+    const withheld = "This view reads data outside your access, so its definition is not shown to you.";
+    expect(sent({ ...MODELED, viewSql: null, viewSqlWithheld: withheld })).not.toHaveProperty(
+      "viewSql",
+    );
+    expect(sent({ ...MODELED, viewSql: "SELECT 1", viewSqlWithheld: null })).toMatchObject({
+      viewSql: "SELECT 1",
+    });
+  });
+
   it("sends the role a live Kafka output publishes as (REQ-286)", () => {
     const input = sent({
       ...MODELED,
