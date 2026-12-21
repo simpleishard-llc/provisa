@@ -3799,6 +3799,24 @@ async def _converge_after_seed(org_id: str, env: str) -> None:
     start_replica_convergence()
 
 
+async def _load_configured_hot_tables() -> None:  # REQ-230, issue #436
+    """The runtime took a model stamp, which empties its hot tier's place: the tables configured
+    ``hot: true`` there are loaded again under it (``HotTableManager.load_configured``, which loads
+    them once per model). No hot manager: the cache is off, or a boot whose engine is still waking
+    has not loaded the hot tier yet (``_load_and_build._load_hot_tables``), and loads it under the
+    model in force once it serves."""
+    hot_mgr = state.hot_manager
+    if hot_mgr is None:
+        return
+    await hot_mgr.load_configured(
+        state.federation_engine,
+        state.tables,
+        state.api_endpoints,
+        state.api_sources,
+        state.source_catalogs,
+    )
+
+
 @rebuild_trace.caused
 async def _rebuild_schemas(
     raw_config: dict | None = None,
@@ -3842,6 +3860,7 @@ async def _rebuild_schemas(
                 loaded = state._active_runtime().model_stamp
                 if await _built_current():
                     record.outcome = rebuild_trace.CURRENT
+                    await _load_configured_hot_tables()
                     return state._active_runtime().model_stamp != loaded
             # REQ-1882: the replica routing reads the model this rebuild builds from once, for the
             # landed tables' reconcile and the routes it publishes alike.
@@ -3855,6 +3874,8 @@ async def _rebuild_schemas(
                 state._active_runtime().building(),
             ):
                 await _rebuild_schemas_impl(raw_config, announce=announce, converge=converge)
+            # After the model is in force: its stamp is the one the hot rows are loaded under.
+            await _load_configured_hot_tables()
     finally:
         # One line per build, with its phases, cause, stamps and counts; a slow one at WARNING,
         # which a hosted tier logs at: how its operator sees what a slow save or open spent, and

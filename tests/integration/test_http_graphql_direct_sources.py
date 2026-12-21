@@ -751,7 +751,7 @@ def _sqlserver_doubled(rows: int) -> Source:
     """A SQL Server view of ``rows`` rows, keys from 1, that holds key 1 twice while
     ``kept_doubled_flag`` holds a row: the read is kept first, then its key made to match two rows.
     Its columns are the model's (``_COLUMNS``). SQL Server's, whose statements its Python driver
-    runs for the adapter (``http_graphql._run_by_python``)."""
+    runs for the adapter (``kept_reads.run_by_python``)."""
     sqlserver = _sqlserver()
     view = "kept_doubled_parcels"
     digits = ", ".join(f"({d})" for d in range(10))
