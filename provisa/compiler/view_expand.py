@@ -261,16 +261,30 @@ def _view_named(
     db = tbl.args.get("db")
     quoted = bool(tbl.this.quoted) or (isinstance(db, exp.Identifier) and bool(db.quoted))
     if db is not None:
-        view = _view_under(view_key(_folded(db), name), keys, names, unquoted, quoted=quoted)
         catalog = tbl.args.get("catalog")
+        view = _view_under(
+            view_key(_folded(db), name),
+            keys,
+            names,
+            unquoted,
+            quoted=quoted,
+            cataloged=catalog is not None,
+        )
         if view is None or catalog is None:
             return view
         if _catalog_reads(_folded(catalog), _folded(db), name, view, names, view_catalog):
             return view
         return None
-    view = unqualified.get(name.lower())
-    if view is None or (quoted and view_table(view) != name):
-        return None
+    if names is not None and name in names:
+        # The bare name governance reads the reference by: a view's served name, or another
+        # table's that a view's stored name shares, which wins (REQ-1366, mv.view_read.view_names).
+        view = names[name]
+        if view not in keys:
+            return None
+    else:
+        view = unqualified.get(name.lower())
+        if view is None or (quoted and view_table(view) != name):
+            return None
     if id(tbl) in (_cte_reads(tbl.root()) if cte_reads is None else cte_reads):
         return None
     return view
@@ -283,9 +297,17 @@ def _view_under(
     unquoted: Mapping[str, str],
     *,
     quoted: bool,
+    cataloged: bool = False,
 ) -> str | None:
     """The view a reference qualified ``key`` (``schema.name``) names: its own key, another
-    qualified name ``names`` gives it, or, wholly unquoted, ``unquoted``'s."""
+    qualified name ``names`` gives it, or, wholly unquoted, ``unquoted``'s. Not ``cataloged`` (no
+    catalog before it), a key ``names`` gives another table (None) or another view is that one's:
+    the name is its served name, which wins over the view's stored one (REQ-1366,
+    ``mv.view_read.view_names``). Under a catalog the catalog-physical name decides
+    (:func:`_catalog_reads`)."""
+    if not cataloged and names is not None and key in names:
+        other = names[key]
+        return other if other in keys else None
     if key in keys:
         return key
     other = (names or {}).get(key)
