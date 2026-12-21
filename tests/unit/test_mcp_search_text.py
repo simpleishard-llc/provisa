@@ -30,6 +30,7 @@ from types import SimpleNamespace
 import duckdb
 import pytest
 
+from provisa.entities.served import HUB, VALUES
 from provisa.entities.text import patterns as pl
 from provisa.transpiler.transpile import transpile
 from provisa.vector import name_vocabulary
@@ -287,20 +288,22 @@ def _target(table_id, table_name, column="body"):
     )
 
 
-#: The product entity's hub, as the build registered it.
+#: The product entity's hub and values views, as the build registered them.
 HUB_ID = 60
+VALUES_ID = 61
 
 
-def _hub_row(entity, table_id):
+def _view_row(kind, entity, table_id):
     from provisa.core.models import DERIVED_SOURCE_ID
-    from provisa.entities.served import HUB, VIEW_SCHEMA, hub_table, stored_name
+    from provisa.entities.served import VIEW_SCHEMA, entity_view
 
+    view = entity_view(kind, entity)
     return {
         "id": table_id,
         "source_id": DERIVED_SOURCE_ID,
         "schema_name": VIEW_SCHEMA,
-        "table_name": stored_name(HUB, entity),
-        "alias": hub_table(entity).alias,
+        "table_name": view.table_name,
+        "alias": view.alias,
         "domain_id": "entities",
     }
 
@@ -371,10 +374,10 @@ def runtime(monkeypatch):
         lambda state, role: SimpleNamespace(rls_rules=rules.get(role, {})),
     )
     # The names Provisa holds, as one model build read them: the product entity's (its hub row
-    # Widget Pro) and the glossary term Shipment, scoped to sales.
+    # Widget) and the glossary term Shipment, scoped to sales.
     names = HeldNames.of(
         pl.build(
-            [pl.EntityValues(name="product", rows=(("p-7", "widget pro", "Widget Pro"),))],
+            [pl.EntityValues(name="product", rows=(("p-7", "widget", "Widget"),))],
             [pl.GlossaryTerm(3, "Shipment")],
             [],
         ),
@@ -419,12 +422,12 @@ def runtime(monkeypatch):
             (9, "id"): "id",
         },
     )
-    # The build's registered tables (``state.tables``): the product entity's hub and no domain's
-    # link table, so no searched column carries a link table (REQ-2281, amended 2026-12-01).
+    # The build's registered tables (``state.tables``): the product entity's hub and values views
+    # and no domain's link table, so no searched column carries a link table (REQ-2281, amended 2026-12-01).
     state = SimpleNamespace(
         model_db=_Pool(),
         contexts={"analyst": ctx},
-        tables=[_hub_row("product", HUB_ID)],
+        tables=[_view_row(HUB, "product", HUB_ID), _view_row(VALUES, "product", VALUES_ID)],
         roles={
             "analyst": {
                 "id": "analyst",
@@ -760,13 +763,16 @@ class TestNameCorrection:
         assert _found(rows) == ["2"]
         assert _said(rows) == []
 
-    async def test_an_entity_name_under_a_row_rule_is_never_a_correction(self, page, monkeypatch):
-        # The restricted role reads note 2, but its row rule on the product hub may hide Widget
-        # Pro's row: correcting to it would tell the name.
+    @pytest.mark.parametrize("ruled", [HUB_ID, VALUES_ID])
+    async def test_an_entity_name_under_a_row_rule_is_never_a_correction(
+        self, page, monkeypatch, ruled
+    ):
+        # The restricted role reads note 2, but its row rule on the product's hub or values view
+        # may hide Widget's row or a name of it: correcting to it would tell the name.
         state, holder = page
         holder["store"] = await _store()
         _no_vector_model(monkeypatch)
-        state.rules["restricted"] = {HUB_ID: object()}
+        state.rules["restricted"] = {ruled: object()}
         rows = await _page_rows(state, "restricted", "widgett")
         assert _said(rows) == [] and _found(rows) == []
         assert "widget" not in json.dumps(rows).replace("widgett", "")

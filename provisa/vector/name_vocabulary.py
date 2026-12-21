@@ -12,21 +12,23 @@
 
 The names are those the text scan links (``_entity_text.load_patterns``): every name an entity's
 hub rows hold and every alias of the entity, and every glossary term's own name (a synonym is a
-term of its own, seen by its own domains). Each is split into its words (:func:`name_words`), and
-each word is held with what holds it: an entity (by its name) or a term (by its id).
+term of its own, seen by its own domains). Each is split into its words (:func:`name_words`: never
+an ordinary word, unless it is the whole name), and each word is held with what holds it: an
+entity (by its name) or a term (by its id).
 
 They are read once per model build of an org environment (:func:`held`, keyed by the schema
 version a build moves) and kept, so a search reads nothing for them. A reader sees an entity's
-names where it reads that entity's hub with its name columns plain and no row rule, and a term
-where it may read the glossary and the term is in its domains (``glossary.readable_term``):
-a correction is only ever to a name the reader may see, so it never reveals one
-(:class:`ReaderNames`).
+names where it reads that entity's hub and values views with their name columns plain and no row
+rule, and a term where it may read the glossary and the term is in its domains
+(``glossary.readable_term``): a correction is only ever to a name the reader may see, so it never
+reveals one (:class:`ReaderNames`).
 """
 
 # Requirements: REQ-2282
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
@@ -40,17 +42,26 @@ ENTITY = "entity"
 TERM = "term"
 Owner = tuple[str, str]
 
-#: The hub columns a reader must read plainly to see an entity's names.
-NAME_COLUMNS = ("norm_name", "display_name")
+#: The columns of an entity's views a reader must read plainly to see its names: the hub's name
+#: columns and the values view's value (where the hub rows' other names are, its aliases' among
+#: them).
+HUB_NAME_COLUMNS = ("norm_name", "display_name")
+VALUE_NAME_COLUMNS = ("value",)
 
 
 def name_words(name: str) -> list[str]:
-    """The words of ``name`` a search's word may be corrected to: those its keyword search would
-    look for (``text_search.words``), less the common words."""
+    """The words of ``name`` a search's word may be corrected to, never an ordinary word: a name of
+    one word whole (Acme, Shipment), and of a longer name only the words no dictionary lists
+    (microsoft of Microsoft Corporation, not corporation); each as long as a word a keyword search
+    looks for (``text_search.MIN_WORD``) and not a common word."""
     from provisa.vector.common_words import COMMON_WORDS
-    from provisa.vector.text_search import MIN_WORD, _tokens
+    from provisa.vector.text_search import MIN_WORD, _forms, _tokens
 
-    return [w for w in _tokens(name.lower()) if len(w) >= MIN_WORD and w not in COMMON_WORDS]
+    tokens = _tokens(name.lower())
+    kept = [w for w in tokens if len(w) >= MIN_WORD and w not in COMMON_WORDS]
+    if len(tokens) == 1:
+        return kept
+    return [w for w in kept if not _forms(w)[1]]
 
 
 @dataclass(frozen=True)
@@ -108,19 +119,30 @@ class ReaderNames:
 
 
 def readable_entities(state: Any, role: str) -> frozenset[str]:
-    """The entities whose names ``role`` sees: those whose hub it reads, its name columns plain and
-    no row rule of the role on it (a row rule may hide a row whose name a correction would tell)."""
+    """The entities whose names ``role`` sees: those whose hub and values views it reads whole,
+    their name columns plain and no row rule of the role on either (a row rule may hide a row whose
+    name a correction would tell). The names are held without which view holds each, so both."""
     from provisa.api.catalog_commands import _role_governance
     from provisa.api.mcp.column_state import column_state
-    from provisa.entities.served import HUB, served_ids
+    from provisa.entities.served import HUB, VALUES, served_ids
 
     gov = _role_governance(state, role)
+    served = served_ids(state.tables)
+
+    def whole(kind: str, entity: str, columns: tuple[str, ...]) -> bool:
+        table_id = served.get((kind, entity))
+        return (
+            table_id is not None
+            and table_id not in gov.rls_rules
+            and all(column_state(gov, table_id, c) == "plain" for c in columns)
+        )
+
     return frozenset(
         entity
-        for (kind, entity), table_id in served_ids(state.tables).items()
+        for kind, entity in served
         if kind == HUB
-        and table_id not in gov.rls_rules
-        and all(column_state(gov, table_id, c) == "plain" for c in NAME_COLUMNS)
+        and whole(HUB, entity, HUB_NAME_COLUMNS)
+        and whole(VALUES, entity, VALUE_NAME_COLUMNS)
     )
 
 
@@ -163,7 +185,8 @@ async def held(state: Any) -> HeldNames:
     async with state.model_db.acquire() as conn:
         patterns = await load_patterns(state, conn)
         domains = await term_domains(conn)
-    names = HeldNames.of(patterns, domains)
+    # Off the loop: splitting the names reads the dictionary.
+    names = await asyncio.to_thread(HeldNames.of, patterns, domains)
     with _GUARD:
         _HELD[key] = (version, names)
     return names

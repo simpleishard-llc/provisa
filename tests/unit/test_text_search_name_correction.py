@@ -184,7 +184,8 @@ def test_the_names_held_are_entities_aliases_and_terms_by_word():
     held = _held()
     words = {w: owners for by in held.by_length.values() for w, owners in by.items()}
     assert words["microsoft"] == {("entity", "vendor")}
-    assert words["corporation"] == {("entity", "vendor")}
+    # An ordinary word of a longer name is no correction: corporation of Microsoft Corporation.
+    assert "corporation" not in words
     assert words["msft"] == {("entity", "vendor")}
     assert words["bluebird"] == {("entity", "secret_project")}
     # A term's own name: a synonym is a term of its own, seen by its own domains.
@@ -195,6 +196,21 @@ def test_the_names_held_are_entities_aliases_and_terms_by_word():
     assert held.term_domains == {"1": frozenset({"sales"}), "2": frozenset({"finance"})}
 
 
+@pytest.mark.parametrize(
+    ("name", "held"),
+    [
+        ("Microsoft Corporation", ["microsoft"]),  # corporation is in the dictionary
+        ("Acme", ["acme"]),  # a name of one word is held whole, a dictionary word or not
+        ("Shipment", ["shipment"]),
+        ("Widget Pro", []),  # both words are in the dictionary
+        ("HubSpot CRM", ["hubspot", "crm"]),
+        ("ox", []),  # shorter than any word a keyword search looks for
+    ],
+)
+def test_a_name_is_held_by_its_words_never_an_ordinary_one(name, held):
+    assert name_vocabulary.name_words(name) == held
+
+
 def test_a_reader_sees_only_the_names_of_what_it_reads():
     reader = ReaderNames(_held(), frozenset({"vendor"}), frozenset({"1"}))
     assert reader.sees("microsoft") and reader.sees("shipment")
@@ -203,35 +219,52 @@ def test_a_reader_sees_only_the_names_of_what_it_reads():
     assert corrections("bluebirt shipmnet", reader) == {"shipmnet": ("shipment",)}
 
 
-def _hub_row(entity: str, table_id: int) -> dict:
+def _view_row(kind: str, entity: str, table_id: int) -> dict:
+    """An entity's hub or values view as the build registered it."""
     from provisa.core.models import DERIVED_SOURCE_ID
-    from provisa.entities.served import HUB, VIEW_SCHEMA, hub_table, stored_name
+    from provisa.entities.served import VIEW_SCHEMA, entity_view
 
+    view = entity_view(kind, entity)
     return {
         "id": table_id,
         "source_id": DERIVED_SOURCE_ID,
         "schema_name": VIEW_SCHEMA,
-        "table_name": stored_name(HUB, entity),
-        "alias": hub_table(entity).alias,
+        "table_name": view.table_name,
+        "alias": view.alias,
         "domain_id": "entities",
     }
 
 
 @pytest.fixture
 def governed(monkeypatch):
-    """Three hubs: vendor read plainly, secret_project under a row rule, person with its name
-    masked; and the reader's governance as the query pipeline checks it."""
+    """Entities whose hub and values views the reader reads: vendor's both plainly;
+    secret_project's hub under a row rule; person's hub name masked; partner's values view under a
+    row rule; client's values view not served; supplier's value masked. And the reader's
+    governance as the query pipeline checks it."""
     from provisa.api import catalog_commands
     from provisa.api.mcp import column_state
+    from provisa.entities.served import HUB, VALUES
 
-    gov = SimpleNamespace(rls_rules={61: object()})
-    states = {(62, "display_name"): "masked"}
+    gov = SimpleNamespace(rls_rules={61: object(), 73: object()})
+    states = {(62, "display_name"): "masked", (75, "value"): "masked"}
     monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: gov)
     monkeypatch.setattr(
         column_state, "column_state", lambda g, tid, col: states.get((tid, col), "plain")
     )
     return SimpleNamespace(
-        tables=[_hub_row("vendor", 60), _hub_row("secret_project", 61), _hub_row("person", 62)],
+        tables=[
+            *(
+                _view_row(HUB, e, 60 + n)
+                for n, e in enumerate(
+                    ["vendor", "secret_project", "person", "partner", "client", "supplier"]
+                )
+            ),
+            *(
+                _view_row(VALUES, e, 70 + n)
+                for n, e in enumerate(["vendor", "secret_project", "person", "partner"])
+            ),
+            _view_row(VALUES, "supplier", 75),
+        ],
         roles={
             "analyst": {"id": "analyst", "capabilities": ["glossary_read"], "domain_access": ["*"]},
             "sales_rep": {
@@ -244,7 +277,7 @@ def governed(monkeypatch):
     )
 
 
-def test_an_entity_is_seen_where_its_hub_is_read_plainly_and_whole(governed):
+def test_an_entity_is_seen_where_its_hub_and_values_are_read_plainly_and_whole(governed):
     assert name_vocabulary.readable_entities(governed, "analyst") == {"vendor"}
 
 
