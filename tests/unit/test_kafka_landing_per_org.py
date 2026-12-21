@@ -40,7 +40,7 @@ import provisa.subscriptions.kafka_provider as kp
 from provisa.subscriptions.base import ChangeEvent
 
 # Autouse: the wiring reads each source's connection version beside its rows (REQ-1895).
-from tests.unit.test_push_wiring_orchestration import source_versions  # noqa: F401, E402
+from tests.unit.test_push_wiring_orchestration import wiring_reads  # noqa: F401, E402
 
 _SCHEMA = fastavro.parse_schema(
     {

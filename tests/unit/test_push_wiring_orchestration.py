@@ -56,16 +56,26 @@ def _kafka_table(table_name: str = "orders", with_pk: bool = True) -> dict:
 
 
 @pytest.fixture(autouse=True)
-def source_versions():
-    """The version of each source's connection the wiring reads beside its rows (REQ-1914): none
-    moved unless a test says so."""
-    versions: dict[str, int] = {}
-    # Every served source has a version; one no write has touched is at 0 (``read_on``).
-    with patch(
-        "provisa.core.source_version.read_on",
-        AsyncMock(side_effect=lambda _conn: defaultdict(int, versions)),
+def wiring_reads():
+    """What the wiring reads beside its rows (REQ-1895): the ``model`` stamp before them and the
+    version of each source's connection after them. Nothing moved unless a test says so."""
+    from types import SimpleNamespace
+
+    from provisa.core import config_stamp
+
+    reads = SimpleNamespace(stamp=0, versions={})
+    with (
+        patch(
+            "provisa.core.config_stamp.read_on",
+            AsyncMock(side_effect=lambda _conn: {config_stamp.MODEL: reads.stamp}),
+        ),
+        # Every source read has a version; one no write has touched is at 0 (``read_on``).
+        patch(
+            "provisa.core.source_version.read_on",
+            AsyncMock(side_effect=lambda _conn, _known=(): defaultdict(int, reads.versions)),
+        ),
     ):
-        yield versions
+        yield reads
 
 
 def _key(node: str) -> tuple:
@@ -248,15 +258,13 @@ async def test_a_listener_whose_table_is_withdrawn_is_stopped_on_the_next_wire()
     assert refunds.done()
 
 
-@pytest.mark.asyncio
-async def test_a_listener_whose_source_moved_is_started_again_on_the_new_place(source_versions):
-    """REQ-1895: a source pointed elsewhere has its running listener stopped on the next wire, and
-    one started on the new place, without a restart; a source that did not move keeps its own."""
+async def _wire_moves(wiring_reads, reads: list[tuple[int, int, str]]) -> tuple:
+    """Wire once per entry of ``reads``: the ``model`` stamp read before the rows, the source's
+    version read after them, and the broker its row names. The listeners' tasks run until
+    stopped; returns the state, the tasks each wire started, and the brokers dialled."""
     import asyncio
 
     state = _FakeState()
-    before = Source(id="kafka_src", type=SourceType.kafka, host="broker:9092")
-    after = Source(id="kafka_src", type=SourceType.kafka, host="other-broker:9092")
     dialled: list[str] = []
 
     def _provider(_kind, config):
@@ -266,31 +274,49 @@ async def test_a_listener_whose_source_moved_is_started_again_on_the_new_place(s
     async def _runs_until_stopped(**kwargs):
         await asyncio.sleep(3600)
 
+    rows = [[Source(id="kafka_src", type=SourceType.kafka, host=host)] for _, _, host in reads]
+    started = []
     with (
         patch(
             "provisa.api.admin.db_queries.fetch_tables", AsyncMock(return_value=[_kafka_table()])
         ),
-        patch(
-            "provisa.federation.registry_view.registered_sources",
-            AsyncMock(side_effect=[[before], [before], [after]]),
-        ),
+        patch("provisa.federation.registry_view.registered_sources", AsyncMock(side_effect=rows)),
         patch("provisa.subscriptions.registry.get_provider", _provider),
         patch("provisa.events.push_wiring._run_listener", _runs_until_stopped),
     ):
-        source_versions["kafka_src"] = 3
-        first = await wire_push_listeners(state=state, log=logging.getLogger("test"))
-        old = state.push_listener_handles[_key("kafka_src/s.orders")]
-        old_stop = state.push_listener_disconnects[_key("kafka_src/s.orders")]
-        unmoved = await wire_push_listeners(state=state, log=logging.getLogger("test"))
-        assert unmoved == [] and not old.done()
+        for stamp, version, _ in reads:
+            wiring_reads.stamp, wiring_reads.versions = stamp, {"kafka_src": version}
+            started.append(await wire_push_listeners(state=state, log=logging.getLogger("test")))
+    return state, started, dialled
 
-        source_versions["kafka_src"] = 9  # the source is pointed elsewhere
-        moved = await wire_push_listeners(state=state, log=logging.getLogger("test"))
 
-    assert len(first) == 1 and len(moved) == 1
-    assert old_stop.is_set() and old.done() and old not in state.push_listener_tasks
-    new = state.push_listener_handles[_key("kafka_src/s.orders")]
-    assert new is moved[0] and not new.done()
+@pytest.mark.asyncio
+async def test_a_listener_whose_source_moved_is_started_again_on_the_new_place(wiring_reads):
+    """REQ-1895: a source pointed elsewhere has its running listener stopped on the next wire, and
+    one started on the new place, without a restart; one that did not move keeps its own."""
+    state, started, dialled = await _wire_moves(
+        wiring_reads,
+        [(5, 3, "broker:9092"), (6, 3, "broker:9092"), (9, 9, "other-broker:9092")],
+    )
+    first, unmoved, moved = started
+    assert len(first) == 1 and unmoved == [] and len(moved) == 1
+    assert first[0].done() and first[0] not in state.push_listener_tasks
+    assert state.push_listener_handles[_key("kafka_src/s.orders")] is moved[0]
+    assert not moved[0].done()
+    assert dialled == ["broker:9092", "other-broker:9092"]
+    await shutdown_push_listeners(state)
+
+
+@pytest.mark.asyncio
+async def test_a_move_stored_between_the_rows_and_the_versions_is_followed(wiring_reads):
+    """A move committed after the wiring read the rows and before it read the versions: the
+    listener was started from the place before, and the next wire starts it again from the rows
+    it reads then, though the version it reads has not risen since."""
+    state, started, dialled = await _wire_moves(
+        wiring_reads, [(3, 9, "broker:9092"), (9, 9, "other-broker:9092")]
+    )
+    first, moved = started
+    assert len(first) == 1 and len(moved) == 1 and first[0].done()
     assert dialled == ["broker:9092", "other-broker:9092"]
     await shutdown_push_listeners(state)
 
