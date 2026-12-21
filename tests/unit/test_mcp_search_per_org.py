@@ -199,10 +199,7 @@ async def test_reloading_one_orgs_catalog_leaves_the_others_index(world):
     await _search(world, "second", "analyst", "sku")
     embedded = world.embedder.embedded
 
-    _publish(world, "second", [_table("sales", "offers", "price")])
-    token = set_current_org("second")
-    world.state.mcp_catalog_index = None  # what _rebuild_schemas_impl does for the org it rebuilds
-    reset_current_org(token)
+    _published(world, "second", [_table("sales", "offers", "price")])
 
     await _search(world, "first", "analyst", "email")
     assert world.embedder.embedded - embedded == 1, "only the query was embedded: no rebuild"
@@ -230,9 +227,6 @@ async def test_a_search_while_the_catalog_is_rebuilt_leaves_no_index_of_the_old_
     runtime = world.state.org_registry.get("first")
     outside = contextvars.copy_context()
     with runtime.building():
-        token = set_current_org("first")
-        world.state.mcp_catalog_index = None  # what _rebuild_schemas_impl does as it starts
-        reset_current_org(token)
         # Another request, on its own task: the model in force is the one before.
         task = asyncio.get_running_loop().create_task(
             _search(world, "first", "analyst", "email"), context=outside
