@@ -12,7 +12,6 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Alert, Code, Stack, Table, Tabs, Text } from "@mantine/core";
-import { Fingerprint } from "lucide-react";
 import {
   fetchEntities,
   fetchEntity,
@@ -22,7 +21,6 @@ import {
 } from "../../api/entities";
 import { TextScanLine, TextScanSettingsForm } from "./EntityTextScan";
 import { EntityPageLink } from "../../components/EntityLink";
-import { PageTitle } from "../../components/PageTitle";
 import { FilterInput } from "../../components/admin/FilterInput";
 import { ListRow } from "../../components/list/ListTable";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
@@ -94,17 +92,15 @@ export function EntitiesPage() {
   const { t } = useTranslation();
   const [tab, setTab] = useUrlTab<EntityTab>("tab", ENTITY_TABS);
   const [search, setSearch] = useUrlFilter();
-  const header = (
+  // No page title (maintainer 2026-12-15): the header is the entities' filter, on their tab only.
+  const header = tab === "entities" && (
     <div className="page-header">
-      <PageTitle icon={Fingerprint}>{t("entitiesPage.title")}</PageTitle>
-      {tab === "entities" && (
-        <FilterInput
-          value={search}
-          onChange={setSearch}
-          placeholder={t("entitiesPage.filterPlaceholder")}
-          testId="entities-filter"
-        />
-      )}
+      <FilterInput
+        value={search}
+        onChange={setSearch}
+        placeholder={t("entitiesPage.filterPlaceholder")}
+        testId="entities-filter"
+      />
     </div>
   );
   return (

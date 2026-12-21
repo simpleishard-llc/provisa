@@ -618,6 +618,14 @@ main {
   width: 100%;
   min-width: 0;
 }
+/* A header without a page title (the Data and Context pages, maintainer 2026-12-15) keeps the filter
+ * in the middle track and the actions in the right one, as a titled header has them. */
+.page-header > .search-wrap {
+  grid-column: 2;
+}
+.page-header > .search-wrap ~ .page-actions {
+  grid-column: 3;
+}
 .page-header .page-actions {
   align-items: center;
 }

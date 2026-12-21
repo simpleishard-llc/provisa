@@ -1,6 +1,5 @@
 {
   "entitiesPage": {
-    "title": "Entitäten",
     "filterPlaceholder": "Entitäten filtern",
     "loading": "Entitäten werden geladen...",
     "intro": "Eine Entität gibt an, welche Datensätze quellenübergreifend dasselbe sind. Ihre Quellen sind die Verankerungen ihres Begriffs, jede mit einer Rolle; Provisa baut ihren Hub und ihre Verknüpfungen.",

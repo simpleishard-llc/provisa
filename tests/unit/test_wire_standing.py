@@ -923,8 +923,10 @@ def directory(provider, plane, monkeypatch):
 
 @pytest.fixture
 def clock(monkeypatch):
-    """The monotonic clock a standing reads, moved by the test."""
-    now = [time.monotonic()]
+    """The monotonic clock a standing reads, moved by the test. It starts at a whole second, so
+    every step a test takes moves it by exactly that step: from the process's own clock, a start
+    just below a power of two (1020.584212498, run 50814559108) took 5 s to 5 s less one ulp."""
+    now = [1000.0]
     monkeypatch.setattr(standing, "time", SimpleNamespace(time=time.time, monotonic=lambda: now[0]))
     return now
 

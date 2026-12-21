@@ -105,6 +105,12 @@ function entryNames(): string[] {
 }
 
 describe("GlossaryPage", () => {
+  it("draws no page title: its help is at the foot of the section's list", async () => {
+    await page();
+    expect(screen.queryByTestId("page-title")).toBeNull();
+    expect(screen.getByTestId("glossary-search")).toBeInTheDocument();
+  });
+
   it("reads the approved-terms endpoint, and shows only what it sends", async () => {
     await page();
     expect(fetchMock).toHaveBeenCalledWith("/admin/glossary/entries");

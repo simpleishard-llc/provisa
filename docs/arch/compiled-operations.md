@@ -396,7 +396,7 @@ The adapter reads the header names it knows and sends a request with any other `
 3. Apply the rules of the table below that can refuse. A refusal is written by Python.
 4. Hash and find the plan. Tighten the deadline to the role's `role_limit_ms`.
 5. Bind every root field's statement.
-6. For each root field, in order: execute it, and encode each chunk of its rows as it arrives. One connection serves them all.
+6. Read every value root first (an aggregate's map, a `_by_pk` row), in the document's order, with nothing sent: a value root that fails fails the request, as on Python's own path. Then, for each list root in order: execute it, and encode each chunk of its rows as it arrives. One connection serves them all.
 7. Enqueue the audit events.
 8. Write the headers and body, and count its bytes.
 

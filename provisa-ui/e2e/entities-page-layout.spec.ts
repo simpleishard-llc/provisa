@@ -9,8 +9,9 @@
 // permission from the copyright holder.
 
 // REQ-2281 (amended 2026-12-01), REQ-2277: Context > Entities lays its page out the way Context >
-// Classification does: the same page gutter on the left and right, and the same header row (title
-// and help at the left, the filter on its line) at the same height. Entities has no add button: an
+// Classification does: the same page gutter on the left and right, and the same header row (no
+// title, maintainer 2026-12-15: the filter in its middle, the help at the foot of the section's
+// list) at the same height. Entities has no add button: an
 // entity is made from its term on the Ontology page. Its tabs and its list and "No entities yet."
 // line start on that gutter too. Measured from bounding boxes at 1280 and 1900 wide. The entities
 // are the route's answer (none, the maintainer's empty state); Classification is the harness's own.
@@ -22,7 +23,7 @@ test.describe.configure({ timeout: 180_000 });
 type Box = { left: number; right: number; top: number; bottom: number; middle: number };
 
 type Layout = {
-  title: Box;
+  head: Box;
   filter: Box;
   add: Box | null;
   intro: Box;
@@ -55,7 +56,7 @@ async function measure(
       };
     };
     return {
-      title: box(".page-header [data-testid='page-title']"),
+      head: box(".page-header"),
       filter: box(".page-header .search-wrap"),
       add: addTestId === null ? null : box(`[data-testid='${addTestId}']`),
       intro: box(".page-header + *"),
@@ -116,29 +117,28 @@ for (const width of [1280, 1900]) {
     ] as const) {
       expect(l.overflow, `${name}: page wider than the window`).toBeLessThanOrEqual(0);
       // A gutter: nothing sits on the window's edge.
-      expect(l.title.left, `${name}: title off the left edge`).toBeGreaterThan(8);
-      // One header row: title and filter share a centre line.
+      expect(l.head.left, `${name}: header off the left edge`).toBeGreaterThan(8);
+      // One header row: the filter on the header's centre line, with no title.
       expect(
-        Math.abs(l.filter.middle - l.title.middle),
-        `${name}: filter on the title's line`,
+        Math.abs(l.filter.middle - l.head.middle),
+        `${name}: filter on the header's line`,
       ).toBeLessThan(4);
+      expect(
+        Math.abs((l.filter.left + l.filter.right) / 2 - (l.head.left + l.head.right) / 2),
+        `${name}: filter centred`,
+      ).toBeLessThan(20);
     }
     // Classification's add button sits on that line, off the right edge, the filter centred.
     const add = cls.add!;
     expect(width - add.right, "classification: add button off the right edge").toBeGreaterThan(8);
     expect(
-      Math.abs(add.middle - cls.title.middle),
-      "classification: add on the title's line",
+      Math.abs(add.middle - cls.filter.middle),
+      "classification: add on the filter's line",
     ).toBeLessThan(4);
-    expect(
-      Math.abs((cls.filter.left + cls.filter.right) / 2 - (cls.title.left + add.right) / 2),
-      "classification: filter centred",
-    ).toBeLessThan(20);
 
     // Entities against Classification: the same gutters and the same header height.
-    expect(Math.abs(ent.title.left - cls.title.left), "title left gutter").toBeLessThan(1);
-    expect(Math.abs(ent.title.top - cls.title.top), "title top").toBeLessThan(1);
-    expect(Math.abs(ent.title.middle - cls.title.middle), "header row centre line").toBeLessThan(1);
+    expect(Math.abs(ent.head.left - cls.head.left), "header left gutter").toBeLessThan(1);
+    expect(Math.abs(ent.head.top - cls.head.top), "header top").toBeLessThan(1);
     expect(Math.abs(ent.filter.middle - cls.filter.middle), "filter centre line").toBeLessThan(1);
     expect(Math.abs(ent.intro.left - cls.intro.left), "intro left gutter").toBeLessThan(1);
     expect(Math.abs(ent.list.left - cls.list.left), "list left gutter").toBeLessThan(1);

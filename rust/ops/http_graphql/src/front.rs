@@ -87,6 +87,8 @@ pub trait Encoder: Send + Sync {
     /// What ends its place in the document when its rows failed, `written` when some of it is
     /// there: a list ends with the rows it has.
     fn cut_short(&self, written: bool) -> &'static [u8];
+    /// Whether the field's answer is a list of rows, not one value.
+    fn is_list(&self) -> bool;
 }
 
 /// One root field's answer, written as its rows arrive.
@@ -137,6 +139,15 @@ impl Run {
         match self {
             Self::Pg { connections, .. } => connections.closed(),
             Self::Python { statements, .. } => statements.closed(),
+        }
+    }
+
+    /// Whether the field's answer is a list of rows, not one value (an aggregate's map, a
+    /// `_by_pk` row).
+    pub fn is_list(&self) -> bool {
+        match self {
+            Self::Pg { encoder, .. } => encoder.is_list(),
+            Self::Python { list, .. } => *list,
         }
     }
 
