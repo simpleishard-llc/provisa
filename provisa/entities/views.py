@@ -567,8 +567,12 @@ def generate(state: Any, mv: "MVDefinition") -> Any:
         ctx: Any = None,
         preprocess: Any = None,
         forced: bool = False,
+        whole: bool = False,
     ) -> tuple[str, dict, str | None] | None:
-        del pending, prior_hash, ctx, preprocess, forced
+        # ``whole`` (rows held of another definition, told by the view processor) asks nothing of
+        # the entity build: it rebuilds a domain's observations when what they are built from
+        # changed (runner.refresh_observations) and resolves the hub and its values every time.
+        del pending, prior_hash, ctx, preprocess, forced, whole
         await build(state, view.kind, view.key)
         return "replace", {"rows": await landed_rows(state, view)}, None
 
