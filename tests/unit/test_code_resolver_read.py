@@ -372,11 +372,11 @@ async def test_a_direct_read_of_the_bridge_is_filtered_by_the_rule_on_each_input
     governed = await _govern(monkeypatch, _READ_BRIDGE, _state(rules={2: "id = 1"}))
     flat = governed.replace('"', "")
     held = (
-        "EXISTS(SELECT 1 FROM pg.sales.clips AS __rule_2 "
-        "WHERE __rule_2.id = _provisa_source.clip_id"
+        "EXISTS(SELECT 1 FROM pg.sales.clips AS _provisa_rule_row_2 "
+        "WHERE _provisa_rule_row_2.id = _provisa_source.clip_id"
     )
     assert held in flat, governed
-    assert "__rule_2.id = 1" in flat, governed
+    assert "_provisa_rule_row_2.id = 1" in flat, governed
 
 
 @pytest.mark.asyncio

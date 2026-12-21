@@ -76,3 +76,32 @@ def test_a_column_of_the_row_inside_a_readers_rule_is_the_stored_rows_kept_input
     }
     assert stored.HELD in columns
     assert not any(c.lower().startswith(("suppliers.", '"suppliers".')) for c in columns)
+
+
+def test_the_rows_a_readers_rule_is_held_through_a_relationship_by_are_read_as_they_are_now():
+    """A code command view's rows are filtered through the input's relationship to the view: the
+    input's rows the reader's rule is read over decide access, as the relations the rule reads do,
+    and are read as they are now, under governance's own names."""
+    rule = "region IN (SELECT r.region FROM fx.regions r WHERE r.manager = 'ann')"
+    _, gov = _reader(rule)
+    state = stored._state(MVStatus.FRESH, definition=stored.CALLED_ONLY)
+    state.role_build_inputs["tables"].append({"id": 3, "source_id": "fx", "domain_id": "fx"})
+    state.relationships = [stored.SUPPLIER_TO_VIEW]
+    gov.all_columns[2] = [("id", "integer"), ("score", "double")]
+    answered = stored._answered(stored.RANKED_STATEMENT, state, gov)
+    tree = sqlglot.parse_one(answered, read="postgres")
+    read = {t.name: t for t in tree.find_all(exp.Table) if t.name in ("suppliers", "regions")}
+    assert set(read) == {"suppliers", "regions"}
+    travel = Travel(default=_AT)
+    for table in read.values():
+        assert rule_own_relation(table), table.sql(dialect="postgres")
+        assert travel.of(table) is None
+
+
+def test_a_bare_column_of_the_row_inside_a_readers_rule_the_build_keeps_not_is_refused():
+    """A bare name inside the rule's subquery that governance judges the row's is a column of the
+    row; the build keeps only the columns it can tell are the row's without the model, so the
+    read is refused by name, never answered by a name the statement around it gives."""
+    state, gov = _reader("EXISTS (SELECT 1 FROM fx.regions AS _r1 WHERE _r1.region = raw_address)")
+    with pytest.raises(PermissionError, match="stored without input raw_address"):
+        stored._answered(stored.STATEMENT, state, gov)

@@ -575,9 +575,12 @@ def _related_filter(
     """EXISTS a row of the table ``name`` under the reader's ``rule`` whose ``input_column`` is
     the stored row's ``view_column``: the reader's rule on that input, held through its
     relationship to the view."""
+    from provisa.compiler.rls import RULE_RELATION  # noqa: PLC0415
     from provisa.compiler.stage2 import _own_rule  # noqa: PLC0415
 
-    inner = f"__rule_{table_id}"
+    # The input's rows decide access, as a rule's own relations do: read under a reserved name,
+    # as they are now (``rls.rule_own_relation``); its own numbering never gives this one.
+    inner = f"{RULE_RELATION}_row_{table_id}"
     # Qualified as every row rule is where it stands in a statement, over the row read as inner.
     pred = _own_rule(gov, table_id, rule, inner)
     joined = exp.EQ(

@@ -589,8 +589,8 @@ def test_a_code_command_views_rows_are_filtered_through_its_relationship_to_the_
     state.relationships = [SUPPLIER_TO_VIEW]
     answered = _answered(RANKED_STATEMENT, state, _ranked_reader(row_rule=True))
     assert (
-        'WHERE EXISTS(SELECT 1 FROM fx.suppliers AS __rule_1 WHERE "__rule_1"."id" = '
-        '"clean_suppliers"."id" AND "__rule_1"."region" = \'east\')'
+        'WHERE EXISTS(SELECT 1 FROM fx.suppliers AS _provisa_rule_row_1 WHERE "_provisa_rule_row_1"."id" = '
+        '"clean_suppliers"."id" AND "_provisa_rule_row_1"."region" = \'east\')'
     ) in answered
     assert "rank_suppliers" not in answered
     assert state.federation_engine.probes == []  # no kept column is read
@@ -625,8 +625,8 @@ def test_a_code_command_views_rows_are_filtered_through_a_junction_through_it():
     state.relationships = [SUPPLIERS_THROUGH_VIEW]
     answered = _answered(RANKED_STATEMENT, state, _ranked_reader(row_rule=True))
     assert (
-        'WHERE EXISTS(SELECT 1 FROM fx.suppliers AS __rule_1 WHERE "__rule_1"."id" = '
-        '"clean_suppliers"."id" AND "__rule_1"."region" = \'east\')'
+        'WHERE EXISTS(SELECT 1 FROM fx.suppliers AS _provisa_rule_row_1 WHERE "_provisa_rule_row_1"."id" = '
+        '"clean_suppliers"."id" AND "_provisa_rule_row_1"."region" = \'east\')'
     ) in answered
 
 

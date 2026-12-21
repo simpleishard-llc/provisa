@@ -954,7 +954,7 @@ def _outermost_rule_relations(tree: "exp.Expr") -> list["exp.Expr"]:  # REQ-1366
 
     return [
         node
-        for node in tree.find_all(exp.Table, exp.Subquery)
+        for node in tree.find_all(exp.Table, exp.Subquery, exp.Lateral)
         if rule_own_relation(node) and not within_rule_relation(node)
     ]
 
