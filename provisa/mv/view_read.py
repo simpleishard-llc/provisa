@@ -922,14 +922,41 @@ def answered_views(
     :func:`unnarrowed_view_bodies` answers it with, in place; the statement returned. The one
     stage every statement bound for the engine passes a view through: the query pipeline's
     raw-SQL and compiled stages, and a statement built from registered tables
-    (``EngineRuntime.engine_physical``)."""
+    (``EngineRuntime.engine_physical``).
+
+    A relation a rule reads to decide access (``rls.rule_own_relation``) is answered first, at
+    current state, whatever ``as_of`` the request reads at: a bitemporal view it reads, directly
+    or through another view, from its log as it is now (REQ-1366, amended 2026-12-14)."""
     from provisa.compiler.view_expand import expand_view_tree  # noqa: PLC0415
 
+    if as_of is not None:
+        for relation in _outermost_rule_relations(tree):
+            now = expand_view_tree(
+                relation,
+                unnarrowed_view_bodies(relation, view_sql_map, state),
+                view_catalog=lowered_view_catalog(state),
+            )
+            if now is not relation:
+                relation.replace(now)  # a view's reference alone is answered by a new node
     return expand_view_tree(
         tree,
         unnarrowed_view_bodies(tree, view_sql_map, state, as_of=as_of),
         view_catalog=lowered_view_catalog(state),
     )
+
+
+def _outermost_rule_relations(tree: "exp.Expr") -> list["exp.Expr"]:  # REQ-1366
+    """Each relation of ``tree`` a rule reads (``rls.rule_own_relation``) that lies inside no
+    other such relation."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    from provisa.compiler.rls import rule_own_relation, within_rule_relation  # noqa: PLC0415
+
+    return [
+        node
+        for node in tree.find_all(exp.Table, exp.Subquery)
+        if rule_own_relation(node) and not within_rule_relation(node)
+    ]
 
 
 def read_views_at(tree: "exp.Expr", state: Any, travel: Any) -> "exp.Expr":  # REQ-1163, REQ-913

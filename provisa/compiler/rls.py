@@ -378,8 +378,28 @@ def own_relations_reserved(rule: Rule) -> Rule:  # REQ-039, REQ-266
 def rule_own_relation(item: exp.Expr) -> bool:  # REQ-1366
     """Whether ``item``, a relation of a governed statement, is one a rule reads to decide access
     (:func:`own_relations_reserved`): such a relation is read as it is now, whatever time the
-    caller puts on a table of its own or on the whole request (REQ-1366, amended 2026-12-14)."""
-    return item.alias_or_name.lower().startswith(f"{RULE_RELATION}_")
+    caller puts on a table of its own or on the whole request (REQ-1366, amended 2026-12-14).
+    A relation inside one -- a table a view the rule reads reads, once the view is expanded under
+    the rule's reserved name, or one inside a derived table of the rule -- is the rule's too, by
+    whatever alias the view's body or the derived table gives it."""
+    return item.alias_or_name.lower().startswith(f"{RULE_RELATION}_") or within_rule_relation(item)
+
+
+def within_rule_relation(node: exp.Expr) -> bool:  # REQ-1366
+    """Whether ``node`` lies inside a relation a rule reads (:func:`rule_own_relation`): a
+    relation around it goes by a reserved name of :func:`own_relations_reserved`."""
+    around = node.parent
+    while around is not None:
+        alias = around.args.get("alias") if isinstance(around, _RELATIONS) else None
+        if isinstance(alias, exp.TableAlias) and alias.name.lower().startswith(f"{RULE_RELATION}_"):
+            return True
+        around = around.parent
+    return False
+
+
+#: The relations a statement reads under an alias of their own: a rule's reserved names are put
+#: on these (:func:`own_relations_reserved`) and carried onto a view's body when it is expanded.
+_RELATIONS = (exp.Table, exp.Subquery, exp.Lateral)
 
 
 def written_as_said(rule: Rule) -> bool:
