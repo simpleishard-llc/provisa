@@ -22,9 +22,10 @@ comparison, an IN or a BETWEEN that stands by itself in a WHERE, against a regis
 type the value is written in. A date or a timestamp with no offset is such a value too, in strict
 ISO form, a ``DATE`` or ``TIMESTAMP`` literal included (REQ-1877, amended 2026-12-14): it is
 bound as its column's own type (a ``date``, a naive ``datetime``, which every driver binds),
-wherever every engine reads the text as that value (:meth:`Operand.bound`). Everything else stays
-in the text, so in the key: a LIMIT, a position, a cast's or a function's argument, a uuid and an
-instant (a timestamptz column's value, until every engine's driver binds them), a moment its text
+where its source compares the bound value as it compares the text (:data:`_BOUND_ALIKE`,
+:meth:`Operand.bound`). Everything else stays in the text, so in the key: a LIMIT, a position, a
+cast's or a function's argument, a uuid and an instant (a timestamptz column's value, until every
+engine's driver binds them), a date or a timestamp of any other source, a moment its text
 names (``today``, ``now``, ``infinity``, ``epoch``), a form the session's DateStyle or TimeZone
 reads, a join
 condition, the value of a relationship's constant side or of a junction's type column, a condition
@@ -374,22 +375,38 @@ _INTEGERS = {
 }
 _VARYING = frozenset({"varchar", "character varying", "text"})
 _MOMENTS = {"date": Operand("date"), "timestamp": Operand("timestamp")}
+#: The moments each source kind compares bound as it compares them written in the text, in every
+#: session zone. Every native type a kind registers as one of these is such a type: PostgreSQL's
+#: and DuckDB's date and zone-less timestamp, ClickHouse's Date and Date32. Not ClickHouse's
+#: timestamp: DateTime('<zone>') registers as it, reads a literal in the column's zone and a bound
+#: DateTime64 in the session's. Not SQL Server's datetime, which a bound datetime2 compares to
+#: at another precision, nor Oracle's, whose literal its NLS format reads.
+_BOUND_ALIKE: dict[str, frozenset[str]] = {
+    "postgresql": frozenset({"date", "timestamp"}),
+    "duckdb": frozenset({"date", "timestamp"}),
+    "clickhouse": frozenset({"date"}),
+}
 _COMPARES = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 _HOLDS = (exp.And, exp.Or, exp.Not, exp.Paren)
 
 
-def _operand_of(registered: Any) -> Operand | None:
-    """The operand a column registered as ``registered`` (``result_shape.RegisteredType``) takes,
-    or None for a type a value's own form does not say (json, char(n)), or one not every engine's
-    driver binds yet (a uuid, a timestamptz). A date or a timestamp is one only where the source's
-    own type, when recorded, is that type too: Oracle's DATE holds a time."""
+def _operand_of(registered: Any, platform: str | None) -> Operand | None:
+    """The operand a column registered as ``registered`` (``result_shape.RegisteredType``) on a
+    source of kind ``platform`` takes, or None for a type a value's own form does not say (json,
+    char(n)), or one not every engine's driver binds yet (a uuid, a timestamptz). A date or a
+    timestamp is one only on a source that compares it bound as it compares its text
+    (:data:`_BOUND_ALIKE`), and where the source's own type, when recorded, is that type too as
+    registration maps it."""
     native = registered.native
     name = str(registered).strip().lower()
     held = name.split("(", 1)[0].strip()
     if held in _MOMENTS:
         from provisa.core.ir_types import to_ir
 
-        return _MOMENTS[held] if native is None or to_ir(native) == held else None
+        # REQ-1877: a source kind not known, or not listed, compares a moment as its text alone.
+        if platform is None or held not in _BOUND_ALIKE.get(platform, ()):
+            return None
+        return _MOMENTS[held] if native is None or to_ir(native, platform) == held else None
     if native is not None and native.strip().lower().split("(", 1)[0].strip() not in _VARYING:
         return None
     if held in _VARYING:
@@ -413,7 +430,9 @@ class Registered:
     types: dict
     #: The tables of a live-only source: the engine's read of one is cut from the statement with
     #: the values in it (``federation.live_only``), and refused where a condition holds none.
-    live_only: frozenset[int] = frozenset()
+    live_only: frozenset[int]
+    #: Each table's source kind (``SourceType``), which says how its source reads a moment.
+    platforms: Mapping[int, str]
 
     @classmethod
     def of(cls, view: "ModelView") -> "Registered":
@@ -430,6 +449,11 @@ class Registered:
                 for table in state.tables
                 if is_live_only(state.source_types.get(table["source_id"]))
             ),
+            {
+                table["id"]: state.source_types[table["source_id"]]
+                for table in state.tables
+                if table["source_id"] in state.source_types
+            },
         )
 
 
@@ -441,6 +465,7 @@ class _Columns:
         self._ctx = ctx = registered.ctx
         self._types = registered.types
         self._live_only = registered.live_only
+        self._platforms = registered.platforms
         self._ctes = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
         self._read: dict[int, dict[str, Operand]] = {}
         self._decides = set(_deciding_columns(ctx))
@@ -502,7 +527,7 @@ class _Columns:
         }
         out: dict[str, Operand] = {}
         for name, registered in table_columns(table_id, ctx, self._types).items():
-            operand = _operand_of(registered)
+            operand = _operand_of(registered, self._platforms.get(table_id))
             lowered = name.lower()
             if operand is None or name in computed or (table_id, lowered) in self._decides:
                 continue

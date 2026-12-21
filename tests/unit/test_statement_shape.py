@@ -1150,7 +1150,9 @@ async def test_a_moment_no_engine_reads_alike_is_never_bound(orders, ask, where)
 def test_a_moment_of_a_column_another_source_type_holds_is_not_bound():
     from provisa.compiler.result_shape import registered_type
 
-    of = statement_shape._operand_of
+    def of(registered):
+        return statement_shape._operand_of(registered, "postgresql")
+
     assert of(registered_type("date", None)) == statement_shape.Operand("date")
     assert of(registered_type("timestamp", "timestamp(3) without time zone")) is not None
     # Not every engine's driver binds an aware datetime or a uuid yet.
