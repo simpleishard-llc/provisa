@@ -69,7 +69,7 @@ from provisa.federation.sql_nodes import insert_select, select_all
 from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
 from provisa.executor.drivers import clickhouse_condition_cache
-from provisa.executor.drivers.clickhouse import result_names
+from provisa.executor.drivers.clickhouse import read_rows
 from provisa.executor.result import QueryResult, ResultStream
 
 if TYPE_CHECKING:
@@ -327,11 +327,15 @@ class _ServerBackend:
         self._client.command(sql, parameters=params or None)
 
     def query(self, sql: str, params: dict | None = None) -> tuple[list[tuple], list[str]]:
+        # Read as Arrow, its values those the row read gives (read_rows): clickhouse-connect's row
+        # read (client.query) takes any text holding "INSERT INTO" -- a string literal -- for an
+        # INSERT and asks the server for no output format.
         qid = str(uuid.uuid4())
+        settings = _settings(qid, sql)
         with request_deadline.cancel_on_deadline(lambda: self._kill(qid)):
-            res = self._client.query(sql, parameters=params or None, settings=_settings(qid, sql))
-            names = result_names(self._client, sql, params or None, res.column_names)
-        return [tuple(r) for r in res.result_rows], names
+            return read_rows(
+                self._client, sql, params or None, settings, settings.get("session_timezone")
+            )
 
     def query_arrow(self, sql: str, params: dict | None = None) -> pa.Table:
         # clickhouse-connect requests FORMAT Arrow and returns a native pyarrow Table — no row
