@@ -43,7 +43,7 @@ from provisa.federation.query_residency import (
     is_stale_of,
     replica_rule,
 )
-from provisa.federation.replica_state import ReplicaRecord
+from provisa.federation.replica_state import ReplicaRecord, RetryPolicy
 from provisa.federation.replica_state_view import ReplicaStateView, view_for
 from tests.unit.test_query_residency import (
     STORE,
@@ -117,7 +117,7 @@ def _landed(
         content_hash=None,
         built_store=None if age is None else store,
         last_error="down" if state == replica_state.FAILED else None,
-        failed_at=None,
+        failed_at=datetime.fromtimestamp(NOW, UTC) if state == replica_state.FAILED else None,
         waiting_on=None,
         definition_hash=definition,
         built_columns=None,
@@ -681,12 +681,57 @@ def test_a_warned_permission_is_extended_only_while_the_state_it_was_given_on_ho
 
     def still(before, record, since):
         return replica_state_view._still_old(
-            ORG, key, before, record, STORE, warn=True, since=since, view=view
+            ORG, key, before, record, STORE, warn=True, since=since, now=NOW, view=view
         )
 
     assert still(failed, failed, replica_state.FAILED)
     assert not still(retried, retried, replica_state.FAILED)
     assert still(retried, retried, replica_state.REQUESTED)
+
+
+def test_a_warned_permission_given_on_a_failed_build_ends_with_its_retry_wait(monkeypatch):
+    """R1. A read in the retry wait of a failed build answers from the old copy with its warning;
+    once the retry is due the next read asks for it, as Python does. The permission a read in the
+    wait gives ends with the wait, and the reader extends it no further."""
+    monkeypatch.setattr(replica_state, "retry_policy", lambda: RetryPolicy(10.0, 10.0))
+    key = ("src", "public", "t")
+    failed = _landed(key, age=600.0, state=replica_state.FAILED)  # failed at NOW: due at NOW + 10
+    due = NOW + 10.0
+    rule = freshness.Rule.timed(60.0)
+    view = ReplicaStateView()
+    # Given close to the end of the wait: it lasts until the retry is due, not OLD_S past it.
+    view.read(ORG, key, failed, read_at=time.monotonic())
+    view.grant_old_on(ORG, key, failed, warn=True, now=due - 0.05)
+    assert view._table(ORG).old(key)[0] == due
+    assert view.judge(ORG, key, rule, protected=False, store=STORE, now=due - 0.01)[0] == (
+        freshness.OLD_WARNED
+    )
+    assert view.judge(ORG, key, rule, protected=False, store=STORE, now=due)[0] == freshness.PYTHON
+    # Given once the retry is due: none.
+    view.read(ORG, key, failed)
+    view.grant_old_on(ORG, key, failed, warn=True, now=due)
+    assert view._table(ORG).old(key) is None
+
+    def still(now):
+        return replica_state_view._still_old(
+            ORG,
+            key,
+            failed,
+            failed,
+            STORE,
+            warn=True,
+            since=replica_state.FAILED,
+            now=now,
+            view=view,
+        )
+
+    assert still(due - 0.01)
+    assert not still(due)
+    # A failed build is retried at once when nothing says when it failed (request_build).
+    unstamped = dataclasses.replace(failed, failed_at=None)
+    view.read(ORG, key, unstamped)
+    view.grant_old_on(ORG, key, unstamped, warn=True, now=NOW)
+    assert view._table(ORG).old(key) is None
 
 
 class _ReaderPlane:
@@ -725,6 +770,35 @@ async def test_the_readers_checkout_waits_no_longer_than_a_permission_lasts(monk
     await view.reread(state, everything=True)
     assert state.tenant_db.waits == [replica_state_view.CHECKOUT_WAIT_S]
     assert replica_state_view.CHECKOUT_WAIT_S <= replica_state_view.OLD_S
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_re_read_ends_at_the_readers_deadline(monkeypatch):
+    """R3. A control plane that takes the reader's statement and then stalls holds the reader
+    no longer than its deadline: the pass ends, and the org environment waits as unreachable."""
+    from provisa.core import request_deadline
+
+    state = _reader_state(monkeypatch)
+    view = view_for(state)
+    key = ("src", "public", "t")
+    view.read(None, key, _landed(key, age=1.0))
+    budgets: list = []
+
+    async def read_many(conn, keys):
+        budgets.append(request_deadline.remaining())
+        stalled_until = time.monotonic() + 10.0
+        while time.monotonic() < stalled_until:
+            time.sleep(0.01)  # a blocking statement, as the driver's is
+        return {}
+
+    monkeypatch.setattr(replica_state, "read_many", read_many)
+    started = time.monotonic()
+    await view.reread(state, everything=True)
+    took = time.monotonic() - started
+    assert budgets and budgets[0] is not None
+    assert budgets[0] <= replica_state_view.READ_S
+    assert took < replica_state_view.READ_S + 2.0
+    assert view._down[(None, None)][2] == "control plane unreachable"
 
 
 @pytest.mark.asyncio
