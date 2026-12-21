@@ -25,6 +25,7 @@ from types import SimpleNamespace
 import pytest
 
 from provisa.api import app
+from provisa.api_source import fill_cache
 from provisa.core.runtime_gone import RuntimeNotBuilt
 from provisa.events import app_wiring, push_wiring, row_materialize_lifecycle
 
@@ -43,6 +44,7 @@ async def _deadlocked(*args, **kwargs):
 
 _STEPS = {
     "push listeners": (push_wiring, "wire_push_listeners"),
+    "moved fills": (fill_cache, "drop_fills_moved_from"),
     "ingest engines": (app, "_init_ingest_engines"),
     "retired nodes": (app_wiring, "retire_unwired_nodes"),
     "poll jobs": (app_wiring, "wire_new_poll_jobs"),

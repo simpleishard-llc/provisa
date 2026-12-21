@@ -16,10 +16,13 @@ import { fireEvent, render, screen, waitFor, within } from "../../test-utils/ren
 import userEvent from "@testing-library/user-event";
 import type { RegisteredTable, RoleTtl } from "../../types/admin";
 
+// One Set for every render, as the provider's state is: a new one each render re-runs every
+// effect that depends on it, and one whose answer re-renders the page then runs without end.
+const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../../context/DomainFilterContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context/DomainFilterContext")>()),
   useDomainFilter: () => ({
-    checkedDomains: new Set<string>(),
+    checkedDomains,
     domains: [],
     domainsEnabled: true,
     setDomains: vi.fn(),
@@ -262,6 +265,35 @@ describe("TablesPage — withdrawn tables", () => {
     expect(within(panel).queryByTestId("table-read-view-withdraw")).toBeNull();
     await select("orders");
     expect(await within(panel).findByTestId("table-read-view-withdraw")).toBeInTheDocument();
+  });
+
+  // REQ-2277 (amended 2026-12-20): the status strip counts the active and the withdrawn tables.
+  it("counts all tables, the active and the withdrawn", async () => {
+    render(<TablesPage />);
+    const strip = await screen.findByTestId("tables-counts");
+    expect(within(strip).getByTestId("tables-counts-total")).toHaveTextContent("All2");
+    expect(within(strip).getByTestId("tables-counts-active")).toHaveTextContent("Active1");
+    expect(within(strip).getByTestId("tables-counts-withdrawn")).toHaveTextContent("Withdrawn1");
+  });
+
+  it("lists only the withdrawn tables once its chip is clicked, and all again on All", async () => {
+    render(<TablesPage />);
+    const list = await screen.findByTestId("tables-list");
+    await within(list).findByText("orders");
+    await userEvent.click(screen.getByRole("checkbox", { name: /Withdrawn/ }));
+    await waitFor(() => expect(within(list).queryByText("orders")).toBeNull());
+    expect(within(list).getByText("staging")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("checkbox", { name: /All/ }));
+    expect(await within(list).findByText("orders")).toBeInTheDocument();
+  });
+
+  it("opens narrowed to the status a link names, and closes a table it hides", async () => {
+    render(<TablesPage />, { initialEntries: ["/tables?status=active&table=8"] });
+    const list = await screen.findByTestId("tables-list");
+    await within(list).findByText("orders");
+    expect(within(list).queryByText("staging")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: /Active/ })).toBeChecked();
+    expect(screen.queryByTestId("tables-split-panel")).toBeNull();
   });
 });
 

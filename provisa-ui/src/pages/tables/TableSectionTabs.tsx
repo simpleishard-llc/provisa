@@ -9,6 +9,7 @@
 // permission from the copyright holder.
 
 import { Badge, Tabs } from "@mantine/core";
+import { DetailTabList } from "../../components/detail/DetailTabList";
 import { useTranslation } from "react-i18next";
 import { TABLE_SECTIONS, type TableSection } from "./tableSections";
 
@@ -28,7 +29,7 @@ export function TableSectionTabs({
   const { t } = useTranslation();
   return (
     <Tabs value={value} onChange={(v) => v && onChange(v as TableSection)}>
-      <Tabs.List aria-label={t("tableSections.label")}>
+      <DetailTabList aria-label={t("tableSections.label")}>
         {TABLE_SECTIONS.map((section) => {
           const count = errors[section] ?? 0;
           return (
@@ -54,7 +55,7 @@ export function TableSectionTabs({
             </Tabs.Tab>
           );
         })}
-      </Tabs.List>
+      </DetailTabList>
     </Tabs>
   );
 }

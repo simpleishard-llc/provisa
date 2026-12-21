@@ -29,9 +29,12 @@ once its expiry passes -- whoever wrote it, and whenever -- or it is deleted, th
 as each HTTP request does, each statement renews an idle expiry (REQ-1600): a session in use keeps
 its environment.
 
-A statement already running finishes under the rights it began with. What only an external identity
-provider knows (an account disabled there, a role claim changed there) moves no stamp here and is
-read at the next sign-in."""
+A statement already running finishes under the rights it began with. An account an outside directory
+holds (LDAP, Firebase) moves no stamp here when it changes there: the directory is asked again
+(:func:`again`) by the first statement once 5 seconds have passed since it was last asked, the
+5 seconds within which an access change holds. One it cannot be asked refuses the statement and
+keeps the connection, as a control plane that cannot be read does. What only an issuer's signed
+token says (OIDC, SAML) cannot be asked again; it holds until the token ends."""
 
 # Requirements: REQ-2404, REQ-1263, REQ-2266, REQ-1523, REQ-1600
 
@@ -57,8 +60,13 @@ if TYPE_CHECKING:
     from provisa.auth.held_assignments import SignIn
     from provisa.auth.models import AuthIdentity
 
-#: The providers whose accounts are Provisa's own: a write here ends one.
-_OWN_ACCOUNTS = frozenset({"basic", "simple"})
+#: The providers whose accounts an outside directory holds and answers for again (REQ-812): a
+#: change there moves no stamp here, so it is asked again on a clock.
+_OUTSIDE_ACCOUNTS = frozenset({"ldap", "firebase"})
+
+#: How long an outside directory's answer holds: an access change holds within 5 seconds
+#: (REQ-2404).
+_ASK_AGAIN_S = 5.0
 
 #: The longest a statement waits for this worker to load a model another process changed.
 _LOAD_WAIT_S = 5.0
@@ -93,15 +101,24 @@ class EnvironmentEnded(SignInEnded):
 
 
 class Standing:
-    """One sign-in's own end. All there is to a sign-in where no control plane is bound: nothing
-    then records a grant, membership, account or token, so none can change."""
+    """One sign-in's own end, and when an outside directory that holds its account was asked. All
+    there is to a sign-in where no control plane is bound: nothing then records a grant,
+    membership, account or token, so none can change here."""
 
     def __init__(self) -> None:
+        """Taken before the credential is checked: the directory is asked after this instant."""
         self._credential_ends: int | None = None
+        # Whether an outside directory holds the accounts signed in: set by begin. A standing made
+        # for no account (a minted call token's) has none to ask.
+        self._outside = False
+        self._asked_at = time.monotonic()
+        self._asks_outside = False
 
     def presented(self, identity: AuthIdentity) -> None:
         """The credential the connection signed in with: called once it is checked."""
         self._credential_ends = identity.credential_ends
+        # A personal access token is Provisa's own: its row is watched like any write here.
+        self._asks_outside = self._outside and identity.credential != "pat"
 
     def in_org(self, org_id: str, env: str) -> None:
         """The roles are read in ``env`` of ``org_id``: called before they are."""
@@ -114,10 +131,11 @@ class Standing:
         control plane bound there is no environment but prod, which never does."""
 
     def holds(self) -> bool:
-        """Whether nothing it rests on changed. :class:`SignInExpired` once its credential ended;
-        :class:`access_watch.Unconfirmed` when this worker cannot say."""
+        """Whether nothing it rests on changed, an outside directory's answer included.
+        :class:`SignInExpired` once its credential ended; :class:`access_watch.Unconfirmed` when
+        this worker cannot say."""
         self._unexpired(int(time.time()))
-        return True
+        return not self._asks_outside or time.monotonic() - self._asked_at < _ASK_AGAIN_S
 
     def _unexpired(self, now: int) -> None:
         if self._credential_ends is not None and now >= self._credential_ends:
@@ -167,13 +185,14 @@ class _Watched(Standing):
         self._env_ends = None if ends is None else int(ends.timestamp())
 
     def holds(self) -> bool:
-        super().holds()
+        asked = super().holds()
         now: Reading = self._watch.reading(self._planes)
         # By whichever clock is later, as a kept principal's end is judged.
         self._unexpired(now.at)
         at = max(now.at, int(time.time()))
         return (
-            (now.platform, now.home, now.org) == (self._platform, self._at_home, self._org)
+            asked
+            and (now.platform, now.home, now.org) == (self._platform, self._at_home, self._org)
             and (self._env_planes is None or self._env(self._env_planes) == self._at_env)
             and self._state.auth_reconfig_generation == self._rules
             and (self._ends is None or at < self._ends)
@@ -199,7 +218,9 @@ async def admit_statement(state: Any, standing: Standing, org_id: str, env: str)
 
 def begin(state: Any) -> Standing:
     """The standing of a connection about to sign in."""
-    return Standing() if state.admin_db is None else _Watched(state)
+    began = Standing() if state.admin_db is None else _Watched(state)
+    began._outside = state.auth_config["provider"] in _OUTSIDE_ACCOUNTS
+    return began
 
 
 @dataclass(frozen=True)
@@ -220,13 +241,16 @@ async def again(
     transport: str,
     env: str | None = None,
 ) -> Renewed:
-    """:func:`_resolved`; :class:`access_watch.Unconfirmed` when the control plane cannot be read:
-    the connection is refused the statement, and stays."""
+    """:func:`_resolved`; :class:`access_watch.Unconfirmed` when the control plane, or the outside
+    directory that holds the account, cannot be read: the connection is refused the statement, and
+    stays."""
+    from provisa.auth.models import DirectoryUnreachable
+
     try:
         return await _resolved(
             state, identity, org_id=org_id, roles_in=roles_in, transport=transport, env=env
         )
-    except (sa_exc.SQLAlchemyError, PoolBusy) as exc:
+    except (sa_exc.SQLAlchemyError, PoolBusy, DirectoryUnreachable) as exc:
         raise access_watch.Unconfirmed from exc
 
 
@@ -248,7 +272,7 @@ async def _resolved(
     from provisa.auth.held_assignments import may_act_cross_org, sign_in
     from provisa.security import role_probe
 
-    standing = _Watched(state)
+    standing = begin(state)
     if roles_in is not None:
         # Read in the environment the caller bound for them, where held_assignments reads them.
         standing.in_org(roles_in, active_env())
@@ -314,8 +338,8 @@ async def _loaded(state: Any, org_id: str, roles: Iterable[str]) -> None:
 
 
 async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
-    """``identity`` read again where Provisa holds it: a personal access token's row, or an account
-    of the deployment's own."""
+    """``identity`` read again where it is held: a personal access token's row, an account of the
+    deployment's own, or one an outside directory answers for again (REQ-812)."""
     if identity.credential == "pat":
         from provisa.auth.pat import PersonalAccessTokenStore, TokenRefused
 
@@ -329,12 +353,20 @@ async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
     from provisa.auth.wiring import build_auth_provider
 
     provider = build_auth_provider(state.auth_config, admin_pool=state.admin_db)
-    if provider.provider_name not in _OWN_ACCOUNTS:
+    if not provider.rereads:
         return identity
     try:
         now = await provider.reread(identity)
     except ValueError as gone:
         # A provider raises ValueError for an account that no longer signs in, as sign-in does.
         raise SignInEnded from gone
-    # The account is read again, not the credential: that ends when it did.
-    return replace(now, credential_ends=identity.credential_ends)
+    # The account is read again, not the credential: what the credential decided (its kind, its
+    # end, the org and environment it names) stands as it was checked.
+    return replace(
+        now,
+        credential=identity.credential,
+        credential_id=identity.credential_id,
+        credential_ends=identity.credential_ends,
+        active_org_id=identity.active_org_id,
+        credential_env=identity.credential_env,
+    )

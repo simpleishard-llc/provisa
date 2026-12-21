@@ -2,7 +2,7 @@
   "computedColumns": {
     "title": "Berekende kolommen",
     "badge": "berekend",
-    "add": "Berekende kolom toevoegen",
+    "add": "Berekende kolom",
     "addTitle": "Een berekende kolom toevoegen",
     "editTitle": "Een berekende kolom bewerken",
     "edit": "{{name}} bewerken",

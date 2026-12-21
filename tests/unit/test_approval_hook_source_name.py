@@ -281,7 +281,9 @@ async def test_a_kept_mutation_reads_under_its_filter_and_is_asked_for_once(
     async def _acquire():
         yield object()
 
-    p.state.tenant_db = SimpleNamespace(acquire=_acquire)
+    p.state.tenant_db = SimpleNamespace(
+        acquire=_acquire, capabilities=SimpleNamespace(dialect="postgresql")
+    )
     monkeypatch.setattr(env_changes, "keep", _keep)
     monkeypatch.setattr(app_mod, "_rebuild_schemas", _rebuilt)
     monkeypatch.setattr(environments, "org_schema", lambda _org, _env: "org_env")

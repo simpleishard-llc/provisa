@@ -2152,7 +2152,7 @@ async def _execute_cypher(
     from provisa.gql.translator import (
         CypherCrossSourceError,
         CypherTranslateError,
-        cypher_to_sql,
+        translate_cypher,
     )
     from provisa.gql.graph_rewriter import apply_graph_rewrites
     from provisa.gql.mistakes import UnservedHopRefused
@@ -2306,7 +2306,9 @@ async def _execute_cypher(
             raise ValueError(str(exc)) from exc
 
         try:
-            sql_ast, ordered_params, graph_vars = cypher_to_sql(ast, label_map, parameters)
+            sql_ast, ordered_params, graph_vars, left_out = translate_cypher(
+                ast, label_map, parameters
+            )
         except UnservedHopRefused as refused:
             await record_unserved_hop(refused, cypher, role_id, app_state)
             raise
@@ -2338,6 +2340,7 @@ async def _execute_cypher(
             ordered_params=tuple(ordered_params),
             param_names=tuple(param_names),
             graph_vars=graph_vars,
+            left_out=left_out,  # REQ-2426
         )
         return made, not composed
 

@@ -386,7 +386,9 @@ class TestGenerateJsonapiQuery:
         assert q == "/data/jsonapi/pet_store/pets?groupBy=species&aggregate=count&includeNodes=true"
 
     def test_no_plan_falls_back_to_old_behavior(self):
-        nm = SimpleNamespace(type_name="DimPet", domain_id="pet_store", table_name="dim_pet")
+        nm = SimpleNamespace(
+            type_name="DimPet", domain_id="pet_store", table_name="dim_pet", alias=""
+        )
         q, e = _generate_jsonapi_query(None, {"DimPet"}, {"DimPet": nm})
         assert e is None
         assert q == "/data/jsonapi/pet_store/dim_pet?page[size]=20&page[total]=true"
@@ -426,7 +428,9 @@ class TestGenerateOpenapiQuery:
         )
 
     def test_no_plan_falls_back_to_old_behavior(self):  # REQ-1853
-        nm = SimpleNamespace(type_name="DimPet", domain_id="pet_store", table_name="dim_pet")
+        nm = SimpleNamespace(
+            type_name="DimPet", domain_id="pet_store", table_name="dim_pet", alias=""
+        )
         q, e = _generate_openapi_query(None, {"DimPet"}, {"DimPet": nm})
         assert e is None
         # Matches _generate_jsonapi_query's equivalent no-plan branch (?page[size]=20) — an

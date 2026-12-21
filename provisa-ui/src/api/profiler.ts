@@ -335,6 +335,9 @@ export interface ClassificationKind {
   families: string[];
   threshold: number;
   term: string;
+  /** REQ-2147 (amended 2026-12-20): the ids of the kind's term, which exists from the moment the
+   *  kind does; several where several domains each hold a term of the name. */
+  termIds: number[];
   maskPreset: string | null;
   enabled: boolean;
 }

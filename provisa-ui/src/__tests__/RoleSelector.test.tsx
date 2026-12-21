@@ -81,6 +81,7 @@ function makeAuthValue(overrides: {
     displayName: null,
     givenName: null,
     familyName: null,
+    picture: null,
     authEnabled: false,
     identityErrorStatus: null,
     multitenancy: false,

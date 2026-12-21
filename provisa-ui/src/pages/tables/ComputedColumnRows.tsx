@@ -15,11 +15,12 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Badge, Button, Group, Table, Text, TextInput } from "@mantine/core";
-import { Pencil, Plus, X } from "lucide-react";
+import { Pencil, X } from "lucide-react";
 import type { ComputedColumn } from "../../types/admin";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { CodeEditorField } from "../../components/CodeEditorField";
+import { CreateButton } from "../../components/CreateButton";
 
 /** The rows of a column table holding the computed columns. `width` is the table's column count;
  * with `onChange` each row has its edit and remove actions at the end of its expression cell. */
@@ -113,15 +114,13 @@ export function ComputedColumnEditor({
   const { t } = useTranslation();
   return (
     <>
-      <Button
+      <CreateButton
         variant="light"
         size="xs"
-        leftSection={<Plus size={14} />}
         onClick={() => setEditing("new")}
         data-testid="computed-column-add"
-      >
-        {t("computedColumns.add")}
-      </Button>
+        label={t("computedColumns.add")}
+      />
       {editing !== null && (
         <ComputedColumnDialog
           initial={editing === "new" ? { name: "", expression: "" } : computed[editing]}

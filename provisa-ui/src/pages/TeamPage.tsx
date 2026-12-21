@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 import { DestructiveConfirmButton } from "../components/form/DestructiveConfirmButton";
-import { UserMinus, Users, X } from "lucide-react";
+import { UserMinus, Users } from "lucide-react";
 import { FilterInput } from "../components/admin/FilterInput";
 import { useRememberedDetail } from "../components/list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../components/list/leftOut";
@@ -30,6 +30,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
+import { DetailTabList } from "../components/detail/DetailTabList";
 import { Select } from "../components/Select";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import { notifications } from "@mantine/notifications";
@@ -77,6 +78,7 @@ import { useCapability } from "../hooks/useCapability";
 import { administersOrg, conferrableRoles } from "../lib/capabilities";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
+import { CreateButton } from "../components/CreateButton";
 
 // REQ-1266: org_admin self-service team management. The org_admin invites people into their
 // active org and picks the role each invitee is granted on redemption (the invite carries
@@ -542,17 +544,16 @@ export function TeamPage() {
               description={t("pageCommands.invite")}
               docs="access-model/#read-constraints-and-grants"
             >
-              <Button
-                variant={inviting ? "outline" : "filled"}
+              <CreateButton
+                label={t("teamPage.inviteButton")}
+                open={inviting}
+                closeLabel={t("teamPage.closeInvite")}
                 onClick={() => {
                   if (!inviting) detail.close();
                   setInviting(!inviting);
                 }}
-                aria-label={inviting ? t("teamPage.closeInvite") : undefined}
                 data-testid="team-invite-open"
-              >
-                {inviting ? <X size={14} /> : t("teamPage.inviteButton")}
-              </Button>
+              />
             </PageCommand>
           </PageActions>
         </div>
@@ -660,14 +661,14 @@ export function TeamPage() {
                     keepMounted={false}
                     data-testid="team-member-tabs"
                   >
-                    <Tabs.List>
+                    <DetailTabList>
                       <Tabs.Tab value="attributes" data-testid="team-member-tab-attributes">
                         {t("teamPage.attributesTab")}
                       </Tabs.Tab>
                       <Tabs.Tab value="access" data-testid="team-member-tab-access">
                         {t("teamPage.accessTab")}
                       </Tabs.Tab>
-                    </Tabs.List>
+                    </DetailTabList>
                     <Tabs.Panel value="attributes" pt="sm">
                       <MemberAttributes key={selectedMemberId} userId={selectedMemberId} />
                     </Tabs.Panel>

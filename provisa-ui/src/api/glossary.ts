@@ -145,12 +145,17 @@ export interface GlossaryTermDetail extends GlossaryTermSummary {
   tags: { tag_id: string; reason: string | null }[];
   // REQ-1387: for a grounded_pending term, the drafts whose approval alone grounds it.
   pending_on: { term_id: number; name: string }[];
+  // REQ-1387 (amended 2026-12-19): the metrics naming the term that ground it, by name.
+  grounding_metrics: string[];
   // REQ-2237: the IRI of an imported concept the term is, set when an ontology import is applied.
   iri: string | null;
   // REQ-2281 (amended 2026-12-01): the entity the term is (Open entity), and whether the caller may
   // make it one (Make an entity).
   entity: string | null;
   can_make_entity: boolean;
+  // REQ-2243 (amended 2026-12-19, MEASURED BY): the metrics that name the term, those the caller
+  // may read. The link is the metric's own; the term holds no metric field.
+  measured_by: { name: string; description: string | null }[];
   // REQ-1327: whether the server would accept this caller's edit, status change or delete of
   // the term (glossary_rw and the per-term curation rule: authorship, enterprise scope, domain).
   curatable: boolean;

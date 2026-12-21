@@ -131,6 +131,7 @@ const KINDS = {
       families: ["text", "numeric"],
       threshold: 0.9,
       term: "us social security number",
+      termIds: [41],
       maskPreset: "ssn_last4",
       enabled: true,
       detections: [{ tableId: 2, tableRef: "crm.public.customers", column: "ssn" }],

@@ -196,11 +196,16 @@ async def _library_domains(conn: Connection, declared: set[str]) -> list[str]:
     return library.check_domains(sorted(declared) or [library.WHOLE_ORG], known)
 
 
-async def _new_document(
-    conn: Connection, body: dict, domains: list[str], org_id: str, request: Request
+async def _new_document(  # noqa: PLR0913 -- the model database ``conn`` is from, stated
+    conn: Connection,
+    model_db: Database,
+    body: dict,
+    domains: list[str],
+    org_id: str,
+    request: Request,
 ) -> int:
     """The document ``body`` gives by ``url`` or file, added to the library as proposed -- or the
-    library's copy when it is already there."""
+    library's copy when it is already there. ``conn`` is from ``model_db``."""
     from provisa.api.admin import reference_library_router as library_api
 
     if body.get("url") is not None:
@@ -219,6 +224,7 @@ async def _new_document(
             domains=domains,
             status=store.PROPOSED,
             added_by=glossary._caller_id(request),
+            model_db=model_db,
         )
     except library.AlreadyInLibrary as exc:
         return exc.document_id
@@ -549,7 +555,7 @@ async def start_scan(request: Request, domains: Selected = None) -> dict:
                     raise library.LibraryRefused("document_id is a library document's id")
             else:
                 document_id = await _new_document(
-                    conn, body, await _library_domains(conn, declared), org_id, request
+                    conn, pool, body, await _library_domains(conn, declared), org_id, request
                 )
             document = await store.document(conn, document_id)
             if document is None:

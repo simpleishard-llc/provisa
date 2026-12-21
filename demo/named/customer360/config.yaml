@@ -648,8 +648,8 @@ views:
       FROM "customer360"."opportunities" AS o
       JOIN "customer360"."accounts" AS a ON a."Id" = o."AccountId"
       WHERE o."Type" = 'Renewal' AND NOT o."IsClosed"
-        AND o."CloseDate" >= DATE_TRUNC('quarter', (SELECT CAST(MAX(synced_at) AS DATE) FROM "customer360"."sync_run"))
-        AND o."CloseDate" < DATE_TRUNC('quarter', (SELECT CAST(MAX(synced_at) AS DATE) FROM "customer360"."sync_run")) + INTERVAL '3 months'
+        AND o."CloseDate" >= DATE_TRUNC('quarter', (SELECT CAST(MAX(s.synced_at) AS DATE) FROM "customer360"."sync_run" AS s))
+        AND o."CloseDate" < DATE_TRUNC('quarter', (SELECT CAST(MAX(s.synced_at) AS DATE) FROM "customer360"."sync_run" AS s)) + INTERVAL '3 months'
     ) AS r
     JOIN "customer360"."xref" AS x ON x.system = 'salesforce' AND x.system_key = r.account_id
     LEFT JOIN (
@@ -666,7 +666,7 @@ views:
       SELECT l.master_id, COUNT(*) AS overdue, SUM(n.amount_remaining) / 100.0 AS overdue_usd
       FROM "customer360"."invoices" AS n
       JOIN "customer360"."xref" AS l ON l.system = 'stripe' AND l.system_key = n.customer
-      WHERE n.status = 'open' AND CAST(TO_TIMESTAMP(n.due_date) AS DATE) < (SELECT CAST(MAX(synced_at) AS DATE) FROM "customer360"."sync_run") GROUP BY l.master_id
+      WHERE n.status = 'open' AND CAST(TO_TIMESTAMP(n.due_date) AS DATE) < (SELECT CAST(MAX(s.synced_at) AS DATE) FROM "customer360"."sync_run" AS s) GROUP BY l.master_id
     ) AS v ON v.master_id = x.master_id
     WHERE COALESCE(p.open_p1, 0) + COALESCE(b.blocked, 0) + COALESCE(v.overdue, 0) > 0
   columns:
@@ -921,8 +921,8 @@ views:
       FROM "customer360"."opportunities" AS o
       JOIN "customer360"."accounts" AS a ON a."Id" = o."AccountId"
       WHERE o."Type" = 'Renewal' AND NOT o."IsClosed"
-        AND o."CloseDate" >= DATE_TRUNC('quarter', (SELECT CAST(MAX(synced_at) AS DATE) FROM "customer360"."sync_run"))
-        AND o."CloseDate" < DATE_TRUNC('quarter', (SELECT CAST(MAX(synced_at) AS DATE) FROM "customer360"."sync_run")) + INTERVAL '3 months'
+        AND o."CloseDate" >= DATE_TRUNC('quarter', (SELECT CAST(MAX(s.synced_at) AS DATE) FROM "customer360"."sync_run" AS s))
+        AND o."CloseDate" < DATE_TRUNC('quarter', (SELECT CAST(MAX(s.synced_at) AS DATE) FROM "customer360"."sync_run" AS s)) + INTERVAL '3 months'
     ) AS r
     JOIN "customer360"."view_hub_corrected" AS x ON x.system = 'salesforce' AND x.system_key = r.account_id
     LEFT JOIN (
@@ -939,7 +939,7 @@ views:
       SELECT l.master_id, COUNT(*) AS overdue, SUM(n.amount_remaining) / 100.0 AS overdue_usd
       FROM "customer360"."invoices" AS n
       JOIN "customer360"."view_hub_corrected" AS l ON l.system = 'stripe' AND l.system_key = n.customer
-      WHERE n.status = 'open' AND CAST(TO_TIMESTAMP(n.due_date) AS DATE) < (SELECT CAST(MAX(synced_at) AS DATE) FROM "customer360"."sync_run") GROUP BY l.master_id
+      WHERE n.status = 'open' AND CAST(TO_TIMESTAMP(n.due_date) AS DATE) < (SELECT CAST(MAX(s.synced_at) AS DATE) FROM "customer360"."sync_run" AS s) GROUP BY l.master_id
     ) AS v ON v.master_id = x.master_id
     WHERE COALESCE(p.open_p1, 0) + COALESCE(b.blocked, 0) + COALESCE(v.overdue, 0) > 0
   columns:

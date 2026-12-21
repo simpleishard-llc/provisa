@@ -35,11 +35,31 @@
     "graphCaption": "Nós: {{nodes}} · Relações: {{relationships}}",
     "downloadPng": "Baixar PNG",
     "openOnGraphPage": "Abrir na página Grafo",
-    "choiceClosed": "(fechado sem escolher)",
     "attach": "Anexe um arquivo para a Polly ler: um CSV, uma especificação de API, um arquivo de código ou um documento, de até {{limit}} MB",
     "attachTooLarge": "{{name}} tem mais de {{limit}} MB, o tamanho máximo de um arquivo anexado para a Polly.",
     "attachTooMany": "Uma conversa pode ter {{max}} arquivos anexados. Remova um para anexar outro.",
     "removeAttachment": "Remover {{name}}",
-    "download": "Baixar"
+    "download": "Baixar",
+    "choiceClosed": "(fechado sem escolher)",
+    "emoji": "Inserir um emoji",
+    "emojiReplies": "Respostas",
+    "queued": "Na fila",
+    "queuedSend": "Enviar agora",
+    "queuedEdit": "Editar a pergunta na fila",
+    "queuedRemove": "Remover a pergunta da fila",
+    "replyEmoji": {
+      "yes": "sim, concordo",
+      "no": "não, discordo",
+      "done": "feito, aprovado",
+      "cancel": "não, cancelar",
+      "unclear": "não está claro, explique melhor",
+      "question": "tenho uma pergunta",
+      "look": "veja isto",
+      "thanks": "obrigado",
+      "wellDone": "muito bem",
+      "later": "agora não, mais tarde",
+      "change": "altere isto",
+      "delete": "exclua isto"
+    }
   }
 }

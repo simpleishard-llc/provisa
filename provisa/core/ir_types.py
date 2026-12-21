@@ -918,6 +918,23 @@ def measured_type(data_type: str | None, native_type: str | None) -> str | None:
     return data_type
 
 
+def declared_numeric_native(data_type: str | None, prior_native: str | None) -> str | None:
+    """The native type a column records when a person gives it the size ``data_type`` and its
+    source's numeric was recorded as ``prior_native`` (REQ-826, REQ-1961): the declared size
+    itself, as declaring a measured size as it stands records it. An engine that cannot hold the
+    source's numeric then reads it cast to that size at its source, with the same refusal of a
+    value the size does not hold (``exact_numeric``), and the size counts as declared, not
+    measured (:func:`size_measured`). None where ``prior_native`` was no numeric, or
+    ``data_type`` gives no size."""
+    from provisa.core.numeric_type import numeric_size
+
+    if data_type is None or prior_native is None or numeric_size(data_type) is None:
+        return None
+    if numeric_size(prior_native) is None and not unsized_numeric(prior_native):
+        return None
+    return data_type
+
+
 def unsized_numeric_column(data_type: str | None, subtype: str | None, array_depth: int) -> bool:
     """Whether a registered column is one numeric value that declares no precision and scale
     (REQ-826). Money is a sized decimal, and an array of numerics is no one value. A column whose

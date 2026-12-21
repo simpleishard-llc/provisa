@@ -244,7 +244,12 @@ def test_no_trino_catalog_of_the_process_moves_while_a_write_runs(
     monkeypatch.setattr("provisa.core.operator_floor.floor_setting", lambda source: "floored")
     source = types.SimpleNamespace(id="crm")
     calls = {
-        "register_source": lambda: backend.register_source(rt._state, source, ""),  # noqa: SLF001
+        "register_source": lambda: backend.register_source(
+            rt._state,  # noqa: SLF001
+            source,
+            "",
+            made_at=1,
+        ),
         "drop_source": lambda: backend.drop_source(rt._state, "crm"),  # noqa: SLF001
     }
     auth, _ = _governed(writes=True)

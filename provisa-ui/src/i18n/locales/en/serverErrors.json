@@ -22,7 +22,8 @@
     "ai_models": {
       "vector_model_fields_required": "each vector_models entry requires id, provider, and dimensions",
       "embedding_library_missing": "The embedding model {{model}} uses the {{provider}} provider, which needs the {{extra}} extra (module {{module}} is not installed): pip install 'provisa[{{extra}}]'.",
-      "vector_model_batch_invalid": "Vector model {{model}}: {{field}} must be a whole number above zero"
+      "vector_model_batch_invalid": "Vector model {{model}}: {{field}} must be a whole number above zero",
+      "library_setting_invalid": "library.pdf_structure_by_model is true or false"
     },
     "ai": {
       "key_required": "{{vendor}} has no API key. Add one under Admin, AI Models.",
@@ -747,7 +748,8 @@
       "rows_cut_unchecked": "The answer has {{limit}} rows, the row limit that applies to this read ({{kind}}). Whether more rows match could not be checked: {{reason}}",
       "list_at_ceiling": "A list holds the maximum of {{limit}} entries the row limit allows for this read ({{kind}}); it may have more.",
       "approximate_index": "The most similar rows were found through an approximate vector index: a row slightly more similar than the last one returned may be missing.",
-      "path_cut": "A path with no upper bound was cut at the graph depth limit of {{limit}} hops: paths longer than that are missing from the answer."
+      "path_cut": "A path with no upper bound was cut at the graph depth limit of {{limit}} hops: paths longer than that are missing from the answer.",
+      "old_copy_served": "{{table}} was read from its copy current as of {{current_as_of}}: the refresh of that copy failed, and it is being retried."
     },
     "wikipedia": {
       "no_pages": "Name at least one page to start from",
@@ -943,7 +945,10 @@
       },
       "owner_not_eligible": "{{owner}} holds no role with the data_product_owner capability, so cannot be named an owner of data product {{data_product}}. Grant them such a role first.",
       "owner_role_not_eligible": "Role {{role}} does not hold the data_product_owner capability, so cannot be named an owner of data product {{data_product}}. Give the role that capability first.",
-      "owners_change_refused": "Only an org admin or a current owner of data product {{data_product}} may change its owners."
+      "owners_change_refused": "Only an org admin or a current owner of data product {{data_product}} may change its owners.",
+      "offer": {
+        "product_not_live": "An offer is made only on a live data product; {{data_product}} is {{status}}."
+      }
     },
     "erd": {
       "database_unavailable": "The ERD layouts cannot be read: the database is unavailable",

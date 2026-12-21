@@ -35,6 +35,7 @@ import zlib
 from dataclasses import dataclass, field
 from typing import Any
 
+from provisa.compiler.ontology_classes import action_table_id
 from provisa.compiler.rls import rule_text
 from provisa.core.models import queried_name
 
@@ -124,9 +125,10 @@ def relation_name(action_name: str) -> str:
 
 
 def synthetic_table_id(action_name: str) -> int:
-    """A stable negative id for the action's relation, so it can never collide with a registered
-    table's id in the governance context."""
-    return -(zlib.crc32(action_name.encode("utf-8")) & 0x7FFFFFFF) - 1
+    """A stable id for the action's relation in the governance context, in the action range
+    (:func:`provisa.compiler.ontology_classes.action_table_id`): never a registered table's, a
+    Class table's or another synthetic table's."""
+    return action_table_id(zlib.crc32(action_name.encode("utf-8")) & 0x7FFFFFFF)
 
 
 def _off_contract(action_name: str, rows: list[dict], names: list[str]) -> str | None:

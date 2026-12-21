@@ -22,7 +22,8 @@
     "ai_models": {
       "vector_model_fields_required": "כל רשומת vector_models דורשת id, provider ו-dimensions",
       "embedding_library_missing": "מודל ההטמעה {{model}} משתמש בספק {{provider}}, שדורש את התוספת {{extra}} (המודול {{module}} אינו מותקן): pip install 'provisa[{{extra}}]'.",
-      "vector_model_batch_invalid": "מודל וקטורי {{model}}: {{field}} חייב להיות מספר שלם גדול מאפס"
+      "vector_model_batch_invalid": "מודל וקטורי {{model}}: {{field}} חייב להיות מספר שלם גדול מאפס",
+      "library_setting_invalid": "library.pdf_structure_by_model הוא true או false"
     },
     "ai": {
       "key_required": "ל-{{vendor}} אין מפתח. הגדירו מפתח תחת ניהול, מודלי AI.",
@@ -747,7 +748,8 @@
       "rows_cut_unchecked": "בתשובה יש {{limit}} שורות, מגבלת השורות החלה על קריאה זו ({{kind}}). לא ניתן היה לבדוק אם יש שורות תואמות נוספות: {{reason}}",
       "list_at_ceiling": "רשימה מכילה את המקסימום של {{limit}} רשומות שמגבלת השורות מתירה לקריאה זו ({{kind}}); ייתכן שיש בה יותר.",
       "approximate_index": "השורות הדומות ביותר נמצאו באמצעות אינדקס וקטורי מקורב: ייתכן שחסרה שורה דומה מעט יותר מהשורה האחרונה שהוחזרה.",
-      "path_cut": "נתיב ללא גבול עליון נקטע במגבלת עומק הגרף של {{limit}} קפיצות: נתיבים ארוכים יותר חסרים בתשובה."
+      "path_cut": "נתיב ללא גבול עליון נקטע במגבלת עומק הגרף של {{limit}} קפיצות: נתיבים ארוכים יותר חסרים בתשובה.",
+      "old_copy_served": "{{table}} נקראה מהעותק שלה, העדכני נכון ל-{{current_as_of}}: הרענון של עותק זה נכשל, ומתבצע ניסיון חוזר."
     },
     "wikipedia": {
       "no_pages": "יש לציין לפחות דף התחלה אחד",
@@ -943,7 +945,10 @@
       },
       "owner_not_eligible": "ל-{{owner}} אין תפקיד עם היכולת data_product_owner, ולכן לא ניתן למנות אותו לבעלים של מוצר הנתונים {{data_product}}. הקצו לו תפקיד כזה תחילה.",
       "owner_role_not_eligible": "לתפקיד {{role}} אין את היכולת data_product_owner, ולכן לא ניתן למנות אותו לבעלים של מוצר הנתונים {{data_product}}. הוסיפו לתפקיד יכולת זו תחילה.",
-      "owners_change_refused": "רק מנהל הארגון או בעלים נוכחי של מוצר הנתונים {{data_product}} רשאים לשנות את בעליו."
+      "owners_change_refused": "רק מנהל הארגון או בעלים נוכחי של מוצר הנתונים {{data_product}} רשאים לשנות את בעליו.",
+      "offer": {
+        "product_not_live": "הצעה ניתנת רק על מוצר נתונים פעיל; {{data_product}} במצב {{status}}."
+      }
     },
     "erd": {
       "database_unavailable": "לא ניתן לקרוא את פריסות ה-ERD: מסד הנתונים אינו זמין",

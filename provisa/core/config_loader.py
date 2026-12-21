@@ -657,7 +657,11 @@ def resolved_source(source: Source) -> Source:  # REQ-1919
 
 
 def register_sources(  # REQ-012, REQ-1266, REQ-1730, REQ-1919
-    engine: Any, sources: list[Source], catalog_names: dict[str, str] | None = None
+    engine: Any,
+    sources: list[Source],
+    catalog_names: dict[str, str] | None = None,
+    *,
+    made_at: int,
 ) -> list[str]:
     """(Re)issue the engine catalog of each source. Returns the ids whose catalog failed.
 
@@ -665,23 +669,36 @@ def register_sources(  # REQ-012, REQ-1266, REQ-1730, REQ-1919
     boot tolerates it (an unreachable source must not brick startup) but a wake does not,
     because on a wake this IS the catalog the next query reads. The caller decides which it is.
     ``catalog_names`` (REQ-1266) supplies the org-prefixed physical catalog name for a
-    non-default org so the source attaches under its own namespace.
+    non-default org so the source attaches under its own namespace. ``made_at`` (REQ-1914): the
+    ``model`` stamp the sources were read no earlier than.
     """
-    failed: list[str] = []
+    return list(attach_failures(engine, sources, catalog_names, made_at=made_at))
+
+
+def attach_failures(  # REQ-1914
+    engine: Any,
+    sources: list[Source],
+    catalog_names: dict[str, str] | None = None,
+    *,
+    made_at: int,
+) -> dict[str, str]:
+    """:func:`register_sources`, with why each catalog that failed did, by source id."""
+    failed: dict[str, str] = {}
     for src in sources:
         try:
             engine.register_source(
                 src,
                 resolve_secrets(src.password, credential=True),
                 catalog_name=(catalog_names or {}).get(src.id),
+                made_at=made_at,
             )
-        except Exception:
+        except Exception as err:
             log.exception(
                 "registering source %r on the engine catalog %r failed",
                 src.id,
                 (catalog_names or {}).get(src.id) or src.id,
             )
-            failed.append(src.id)
+            failed[src.id] = str(err) or type(err).__name__
     return failed
 
 
@@ -2359,7 +2376,10 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     # 0. Regions and their stores (REQ-1921/1922), before the sources and tables that name them.
     from provisa.core.repositories import region as region_repo
 
-    for store in config.stores:
+    # As written: a store's URL carries its credential, kept the reference the file gave and
+    # resolved where it is used (region_stores.bind_region_stores). Stored resolved, it held the
+    # password of the host that seeded it, and a host given another was refused at every start.
+    for store in config.written.stores:
         await region_repo.upsert_store(conn, store)
     for selected in config.regions:
         await region_repo.upsert_region(conn, selected)
@@ -3502,12 +3522,17 @@ async def store_config(raw: dict, conn: "Connection") -> ProvisaConfig:  # REQ-1
     return parse_store_raw(await store_raw(raw, conn))
 
 
-async def attach_store_sources(  # REQ-1919, REQ-1266, REQ-1448
-    config: ProvisaConfig, engine: Any, catalog_names: dict[str, str] | None = None
+async def attach_store_sources(  # REQ-1919, REQ-1266, REQ-1448, REQ-1914
+    config: ProvisaConfig,
+    engine: Any,
+    catalog_names: dict[str, str] | None = None,
+    *,
+    made_at: int,
 ) -> list[str]:
     """(Re)issue the engine catalog of every source the store holds and prime the engine's
-    statistics. ``config`` is :func:`store_config`'s. Runs at every launch, wake and org build:
-    an engine's catalogs do not outlive it. Returns the ids whose catalog failed."""
-    failed = register_sources(engine, list(config.sources), catalog_names)
+    statistics. ``config`` is :func:`store_config`'s, read after the ``model`` stamp ``made_at``.
+    Runs at every launch, wake and org build: an engine's catalogs do not outlive it. Returns the
+    ids whose catalog failed."""
+    failed = register_sources(engine, list(config.sources), catalog_names, made_at=made_at)
     await _analyze_sources(engine, config, catalog_names)
     return failed

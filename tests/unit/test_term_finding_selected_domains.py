@@ -62,6 +62,7 @@ async def _kept_document(api, domain: str) -> int:
             domains=[domain],
             status=store.KEPT,
             added_by="admin",
+            model_db=api.db,
         )
 
 

@@ -195,7 +195,7 @@ async def test_a_url_document_is_fetched_by_the_job_not_the_request(api, monkeyp
     assert (ready["index_status"], ready["title"]) == ("ready", "Client policy")
 
 
-async def _unreadable(content: library.Content) -> Any:
+async def _unreadable(content: library.Content, model_db: Any) -> Any:
     raise library.LibraryRefused(f"{content.name!r} could not be read")
 
 

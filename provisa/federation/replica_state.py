@@ -312,8 +312,10 @@ class ReplicaRecord:
     #: The rows of the last build that copied the whole table; None: there has been none. It
     #: outlives the start of the next build, whose progress is measured against it.
     completed_rows: int | None = None
-    #: How far a running build that lands a part at a time has got: {"done", "total", "unit"}.
-    #: None for any other build, and once the build has ended.
+    #: How far a build that lands a part at a time has got: {"done", "total", "unit", "first",
+    #: "wrote"}; "wrote" says it has written to the replica in place. None for any other build
+    #: and once a build has completed; a failed build leaves it, so the record still says the
+    #: copy holds parts of a pass that never ended (REQ-860: such a copy may be mixed).
     build_progress: dict | None = None
     #: REQ-2015: the indexes the standing landing asked for and how each stands:
     #: {"for", "wanted": [{"name", "columns", "primary"}], "built": [name], "failed": {name:
@@ -333,6 +335,15 @@ class ReplicaRecord:
             and self.build_progress is not None
             and bool(self.build_progress.get("first"))
         )
+
+    @property
+    def written_in_place(self) -> bool:
+        """Whether a pass that keeps the replica in place a part at a time (``mail_units``) has
+        written to it since its last completed build. A build that copies aside and swaps in, or
+        applies its changes in one transaction, never leaves a copy of two builds; such a pass
+        that did not end does: the copy may hold parts of it beside parts of the build before
+        (REQ-860, amended 2026-12-14: a copy that may be mixed is not served)."""
+        return bool(self.build_progress and self.build_progress.get("wrote"))
 
     @property
     def current_at(self) -> datetime | None:
@@ -901,15 +912,32 @@ async def record_throttled(
 
 
 async def record_parts(
-    conn: "Connection", key: ReplicaKey, *, done: int, total: int, unit: str, first: bool
+    conn: "Connection",
+    key: ReplicaKey,
+    *,
+    done: int,
+    total: int,
+    unit: str,
+    first: bool,
+    wrote: bool,
 ) -> None:
     """How far a running build that lands a part at a time has got: ``done`` of ``total``
     ``unit`` (mailboxes). ``first`` says the replica had no copy before this build, so what it
-    holds until the build ends is only the parts landed so far."""
+    holds until the build ends is only the parts landed so far. ``wrote`` says the build is
+    about to write, or has written, to the replica in place: recorded before its first write,
+    and kept until a build completes (:attr:`ReplicaRecord.written_in_place`)."""
     await conn.execute_core(
         update(replica_state)
         .where(_is(key), _t.build_state == BUILDING)
-        .values(build_progress={"done": done, "total": total, "unit": unit, "first": first})
+        .values(
+            build_progress={
+                "done": done,
+                "total": total,
+                "unit": unit,
+                "first": first,
+                "wrote": wrote,
+            }
+        )
     )
 
 
