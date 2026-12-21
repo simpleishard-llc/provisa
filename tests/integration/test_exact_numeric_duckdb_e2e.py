@@ -34,6 +34,7 @@ pgserver = pytest.importorskip("pixeltable_pgserver")
 psycopg2 = pytest.importorskip("psycopg2")
 
 from provisa.core.pg_error import from_engine  # noqa: E402
+from provisa.core.sync_pool import SOURCE_POOL_MAX  # noqa: E402
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime  # noqa: E402
 from provisa.federation.exact_numeric import WideTable, exact_numeric_reads  # noqa: E402
 from provisa.transpiler.bind_style import PYFORMAT  # noqa: E402
@@ -109,6 +110,7 @@ def _attached(pg, table_name: str, tmp_path):
         table_name=table_name,
         path=None,
         max_live_concurrency=None,
+        pool_max=SOURCE_POOL_MAX,  # REQ-1909: a source's engine pool is its pool_max
     )
     rt = DuckDBFederationRuntime(materialize_dsn=f"duckdb:///{tmp_path / 'store.duckdb'}")
     rt.attach_source(src)
