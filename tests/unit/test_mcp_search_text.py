@@ -331,6 +331,12 @@ def runtime(monkeypatch):
     monkeypatch.setattr(
         column_state_mod, "column_state", lambda gov, tid, col: states.get((tid, col), "plain")
     )
+
+    async def source_kinds(_conn, ids):
+        # The model store's sources in service: "s", the one source every column is in.
+        return {source: ("postgresql", {}) for source in ids}
+
+    monkeypatch.setattr(text_runtime, "source_kinds", source_kinds)
     monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: None)
 
     async def model(_state):

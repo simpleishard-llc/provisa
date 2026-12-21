@@ -1,0 +1,21 @@
+{
+  "pins": {
+    "pinThis": "Aggiungi ai Miei pin",
+    "pinned": "{{label}} aggiunto ai Miei pin",
+    "myPins": "Miei pin",
+    "title": "Miei pin",
+    "empty": "Nessun pin ancora. Fissa una query, una vista, una metrica o un report con il relativo pulsante pin.",
+    "kind": {
+      "query": "Query",
+      "view": "Viste",
+      "metric": "Metriche",
+      "report": "Report"
+    },
+    "unavailable": "Non disponibile",
+    "unavailableHint": "Non puoi più aprire questo elemento: è stato rimosso oppure è fuori dal tuo accesso.",
+    "rename": "Rinomina",
+    "remove": "Rimuovi",
+    "renameTitle": "Rinomina pin",
+    "label": "Etichetta"
+  }
+}

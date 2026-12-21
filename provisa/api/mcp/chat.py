@@ -215,7 +215,7 @@ _TOOLS: list[Any] = [
             "Search the org's reference library (its policies, regulations, contracts, "
             "specifications and standards) for the passages that answer a question. Use it for "
             "what a term means, what a policy or contract says, or what a standard requires. "
-            "Each passage carries document_title, source, section, path (where it sits: "
+            "It answers passages and not_searched. Each passage carries document_title, source, section, path (where it sits: "
             "document > part > chapter > section), page and quote: whenever "
             "your answer uses a passage, cite it by its path, and its page when it has one, and "
             "quote it. Each also carries reached, how it was found: 'nearest the question', or "
@@ -225,8 +225,10 @@ _TOOLS: list[Any] = [
             "glossary term cites, reached over the glossary's relationships ('via <term> -> "
             "<term> (part of)'), with that term and its definition (term, term_definition). A "
             "neighbour or a glossary passage is context that may or may not bear on the "
-            "question: cite only the passages your answer used. An empty result "
-            "means the library holds nothing the user may read on it."
+            "question: cite only the passages your answer used. not_searched names each domain "
+            "left out of the answer and why (its embeddings are not set up yet): tell the user "
+            "the answer may be missing what that domain holds. No passages and nothing "
+            "not_searched means the library holds nothing the user may read on it."
         ),
         "input_schema": {
             "type": "object",
@@ -2306,11 +2308,15 @@ async def _dispatch_tool(
             )
         )
     if name == "search_reference_library":  # REQ-2185
-        return await tool_commands.call(
-            state,
-            role,
-            "search_reference_library",
-            {"question": args["question"], "k": int(args.get("k", 5))},
+        from provisa.reference_library.retrieve import from_rows as library_from_rows
+
+        return library_from_rows(
+            await tool_commands.call(
+                state,
+                role,
+                "search_reference_library",
+                {"question": args["question"], "k": int(args.get("k", 5))},
+            )
         )
     if name == "search_docs":  # REQ-2114
         return docs_tools.search_docs(args["query"], args["language"])

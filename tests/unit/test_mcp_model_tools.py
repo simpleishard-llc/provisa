@@ -968,6 +968,20 @@ def test_propose_fakes_is_no_prerequisite_for_named_columns():
     assert "family" in specs["set_column_fake"] and "family" in specs["get_table_fakes"]
 
 
+def test_a_proposal_question_is_answered_not_asked():
+    """The testdata tour asks Polly "Which fake would you propose for customers.email from its
+    latest profile?" (REQ-2053). The guidance told her to follow every propose_fakes call with
+    present_choice asking which to save, so she asked a person instead of answering, and the
+    bundle build (no one answers there) failed. A question about what she would propose is
+    answered with the proposal, its fake named; she asks which to save only when the user asked
+    for the fakes to be saved."""
+    specs = {s["name"]: s["description"] for s in model_tool_specs.SPECS}
+    for text in (specs["propose_fakes"], model_tool_specs.SYSTEM_SECTION):
+        assert "only asks what you would propose" in text
+        assert "answer with each proposal and its fake" in text
+        assert "only when the user asked to save" in text
+
+
 @pytest.fixture
 def acme(monkeypatch):
     """The request is bound to org acme (no org runtime is built in a unit test)."""

@@ -275,9 +275,11 @@ SPECS: list[dict] = [
         "description": (
             "Propose a fake for each identifying column and a synthetic rule for the rest, from"
             " the table's latest succeeded profile run; refused when it has none "
-            "(fakes.no_profile_run). Saves nothing: ask the user which to save "
-            "(present_choice), then save each with set_column_fake, for which this is not a "
-            "prerequisite. unmatchedPii: pii columns with no confident proposal. columns: only "
+            "(fakes.no_profile_run). Saves nothing. When the user only asks what you would "
+            "propose, answer with each proposal and its fake, and stop. Ask which to save "
+            "(present_choice, mode='multi') only when the user asked to save fakes, then save "
+            "each with set_column_fake, for which this is not a prerequisite. unmatchedPii: pii "
+            "columns with no confident proposal. columns: only "
             "these, even if already declared; omitted, every column declaring neither. "
             + _RIGHT_TABLE
         ),
@@ -657,9 +659,10 @@ SYSTEM_SECTION = (
     "confirm with or ask the user first, ask with present_choice (mode='yes_no'): before "
     "drop_synthetic_dataset, reset_environment_mutations, set_environment_data discarding kept "
     "mutations, generate_environment_model's second call, delete_classification_kind, and before "
-    "set_table_profiler removes a table from its profiler. propose_fakes saves nothing: show its "
-    "proposals, ask which "
-    "to save (present_choice, mode='multi'), then call set_column_fake once per chosen column. "
+    "set_table_profiler removes a table from its profiler. propose_fakes saves nothing. When the "
+    "user only asks what you would propose, answer with each proposal and its fake, and stop: "
+    "no question follows. Ask which to save (present_choice, mode='multi') only when the user "
+    "asked to save fakes, then call set_column_fake once per chosen column. "
     'When the user names the columns to fake ("create fake defs for users.email, ..."), choose '
     "each fake yourself: read the column's family (get_table_fakes) and a kind or method that "
     "fits it (list_fake_kinds), save it with set_column_fake, and report each column saved or "

@@ -3990,6 +3990,24 @@ CREATE TABLE IF NOT EXISTS channel_posts (
     posted_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- REQ-2425: pins, each person's favorites. A pin is a query (its language and text) or a reference
+-- to a view, metric or report (object_id: a view's or report's registered table id, a metric's
+-- name). object_id is no foreign key: a target withdrawn or deleted leaves its pin, shown as
+-- unavailable. A pin grants nothing; it is read, renamed and removed only by its own user_id.
+-- Kind and target are checked by repositories/pin.py, not here: the kinds grow with REQ-2425's
+-- later pieces, and a table created before them keeps its constraints. Mirrors schema_org.pins.
+CREATE TABLE IF NOT EXISTS pins (
+    id          BIGSERIAL PRIMARY KEY,
+    user_id     TEXT NOT NULL,
+    kind        TEXT NOT NULL,          -- query, view, metric, report (repositories/pin.py)
+    label       TEXT NOT NULL,
+    language    TEXT,                   -- a query's
+    text        TEXT,                   -- a query's
+    object_id   TEXT,                   -- a view's, metric's or report's
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS pins_user ON pins (user_id);
+
 -- REQ-2281: entity_exclusions.entity FK must be DEFERRABLE so a deploy can clear then re-insert
 -- entities within one transaction without violating the constraint on the intermediate state.
 -- Exclusions are environment-local (NEVER_RUNTIME) and must survive a deploy unchanged.
