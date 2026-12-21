@@ -144,7 +144,9 @@ def server():
         pg_host=_PG_HOST,
         pg_port=_PG_PORT,
         extra_config=_model(),
-        env={"PROVISA_REDIRECT_ENABLED": "false"},
+        # SPARQL's IRIs start with the deployment's public address (the vocabulary refuses
+        # without one).
+        env={"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_PUBLIC_URL": "http://party.test"},
     )
     boot.create_database()
     own = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
@@ -405,15 +407,21 @@ _READERS = {"steward": "org_admin", "carla": "crm_reader"}
 
 
 def _read(
-    boot, user: str, method: str, path: str, data: bytes | None = None, content_type: str = ""
+    boot,
+    user: str,
+    method: str,
+    path: str,
+    data: bytes | None = None,
+    content_type: str = "application/json",
+    accept: str = "application/sparql-results+json, application/json",
 ) -> dict:
     """``user``'s answer to a data request, under the user's role."""
     req = urllib.request.Request(
         f"http://127.0.0.1:{boot.ports['http']}{path}",
         data=data,
         headers={
-            "Content-Type": content_type or "application/json",
-            "Accept": "application/sparql-results+json, application/json",
+            "Content-Type": content_type,
+            "Accept": accept,
             "Authorization": f"Bearer {_login(boot, user)}",
             "X-Provisa-Role": _READERS[user],
         },
@@ -559,7 +567,11 @@ def test_rest_and_jsonapi_read_each_sources_rows_from_the_hub(party):
         "GOOGLE LLC": (["Google LLC"], [_GOOGLE_LEI]),
     }
     document = _read(
-        party, "steward", "GET", f"/data/jsonapi/entities/party?include={customers},{gleif}"
+        party,
+        "steward",
+        "GET",
+        f"/data/jsonapi/entities/party?include={customers},{gleif}",
+        accept="application/vnd.api+json",
     )
     assert len(document["data"]) == 2
     for row in document["data"]:
