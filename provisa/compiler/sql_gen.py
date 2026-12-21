@@ -46,6 +46,7 @@ from graphql import (
 )
 
 from provisa.compiler import hasura_dialect, names_table
+from provisa.compiler.left_out import leave_out_root
 from provisa.compiler.params import ParamCollector, value_as_given, whole_number
 from provisa.core.source_type_descriptor import types_with
 
@@ -958,6 +959,9 @@ def compile_query(  # REQ-007, REQ-009, REQ-010, REQ-011, REQ-262, REQ-263, REQ-
                 if resolved is None:
                     raise UnknownRootField(field_name)
                 surface, root_table = resolved
+                # REQ-2426: the relationships left out for the reader are compiled out, and each
+                # is recorded on the root it was named under.
+                sel, left_out = leave_out_root(sel, root_table.type_name, ctx)
                 # REQ-194: a Hasura-preset table's fields are read with Hasura's spellings.
                 sel = hasura_dialect.compiled_field(sel, root_table, ctx)
                 if surface == "graphql_by_pk":
@@ -968,7 +972,7 @@ def compile_query(  # REQ-007, REQ-009, REQ-010, REQ-011, REQ-262, REQ-263, REQ-
                         use_catalog,
                         row_ids=row_ids,
                     )
-                    results.append(dataclasses.replace(by_pk, single_row=True))
+                    results.append(dataclasses.replace(by_pk, single_row=True, left_out=left_out))
                     continue
                 with _stage(_tracer, "compiler.compile_query", name="compile") as span:
                     from provisa.compiler.aggregates import (
@@ -1008,7 +1012,9 @@ def compile_query(  # REQ-007, REQ-009, REQ-010, REQ-011, REQ-262, REQ-263, REQ-
                             row_ids=row_ids,
                         )
                     span.set_attribute("db.statement", compiled.sql[:1000])
-                results.append(compiled)
+                results.append(
+                    dataclasses.replace(compiled, left_out=left_out) if left_out else compiled
+                )
 
     if not ctx.exact_decimals:
         return results
