@@ -1038,7 +1038,9 @@ async def test_a_stale_replica_with_no_build_coming_is_asked_for_again_by_its_wa
     shown: list[bool] = []
 
     def known(org_id, key):
-        if len(shown) < 2:  # the read's first look and its look under the replica's lock
+        # The read's look under the replica's lock: its first is at the replica facts, which
+        # hold nothing of it yet (REQ-2404).
+        if len(shown) < 1:
             shown.append(True)
             return True, building
         return real_known(org_id, key)

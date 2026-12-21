@@ -338,14 +338,18 @@ def test_a_replicas_new_generation_moves_the_epoch_and_reading_it_again_does_not
     view = ReplicaStateView()
     key = ("fares-pg", "public", "trips")
     built = datetime(2026, 12, 16, 12, tzinfo=UTC)
-    view.read("default", key, _record(built))  # the first copy: nothing was kept under another
+    view.read(
+        "default", key, _record(built), store="s"
+    )  # the first copy: nothing was kept under another
     at = model_epochs.current()
-    view.read("default", key, _record(built))
+    view.read("default", key, _record(built), store="s")
     assert model_epochs.current() == at
-    view.read("default", key, _record(built + timedelta(minutes=5)))
+    view.read("default", key, _record(built + timedelta(minutes=5)), store="s")
     assert model_epochs.current() != at
     at = model_epochs.current()
-    view.read("default", key, _record(built + timedelta(minutes=5), built + timedelta(hours=1)))
+    view.read(
+        "default", key, _record(built + timedelta(minutes=5), built + timedelta(hours=1)), store="s"
+    )
     assert model_epochs.current() != at  # its probe found it current later: fresh for longer
     at = model_epochs.current()
     view.await_definition("default", key, "e")

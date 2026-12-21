@@ -8,7 +8,7 @@
 [workspace]
 # The operations share this lock, and `cargo test -p ops_<name>` runs here on the versions shipped.
 # The encoders keep the lock of their own; rust/test.sh runs every crate's tests.
-members = ["../ops/token", "../ops/plans", "../ops/bind", "../ops/pgexec", "../ops/audit", "../ops/redis", "../ops/http_graphql", "../ops/listener", "../ops/mysqlexec"]
+members = ["../ops/token", "../ops/plans", "../ops/bind", "../ops/pgexec", "../ops/audit", "../ops/redis", "../ops/http_graphql", "../ops/listener", "../ops/mysqlexec", "../ops/freshness"]
 exclude = ["grpc", "json"]
 
 [package]
@@ -39,6 +39,8 @@ ops_http_graphql = { path = "../ops/http_graphql", features = ["python"] }
 ops_listener = { path = "../ops/listener", features = ["python"] }
 # REQ-2415: the MySQL driver in Rust, provisa._encoders.mysqlexec.
 ops_mysqlexec = { path = "../ops/mysqlexec", features = ["python"] }
+# REQ-2404: the replica facts and the verdict on a read, provisa._encoders.freshness.
+ops_freshness = { path = "../ops/freshness", features = ["python"] }
 
 [profile.release]
 lto = "fat"

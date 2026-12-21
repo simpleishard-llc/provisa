@@ -1,0 +1,555 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 5d0c8e1f-6a27-4b93-9e4d-3f1a7c2b8e60
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2404: one table of replica facts per org environment in each worker
+(``provisa._encoders.freshness``, rust/ops/freshness), in place of the records the process's
+view held. Python's read backstop (``query_residency.ensure_resident``) takes its verdict from
+it first, and the verdict is the one the old rule gave; an old copy is served from it only while
+the permission Python gave lasts, which the background reader extends while the copy's refresh is
+still asked for."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import itertools
+import time
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from provisa._encoders import freshness
+from provisa.core import model_epochs
+from provisa.core.request_context import (
+    current_org,
+    reset_current_env,
+    reset_current_org,
+    set_current_env,
+    set_current_org,
+)
+from provisa.federation import replica_state, replica_state_view
+from provisa.federation.plan import _needs_prep
+from provisa.federation.query_residency import (
+    _freshness_state,
+    _node,
+    is_stale_of,
+    replica_rule,
+)
+from provisa.federation.replica_state import ReplicaRecord
+from provisa.federation.replica_state_view import ReplicaStateView, view_for
+from tests.unit.test_query_residency import (
+    STORE,
+    _Backend,
+    _built,
+    _key,
+    _record,
+    _residency,
+    _source,
+    _state,
+    _Runner,
+    _table,
+)
+
+pytestmark = pytest.mark.unit
+
+
+@pytest.fixture
+def plane(control_plane):
+    return control_plane.org()
+
+
+@pytest.fixture
+def wiring(monkeypatch, plane):
+    """As test_query_residency's: the config is the registry, the store has one identity, and a
+    runner builds what is asked for when kicked."""
+
+    async def _sources(state, conn=None):
+        return list(state.config.sources)
+
+    async def _tables(state, conn=None):
+        return list(state.config.tables)
+
+    monkeypatch.setattr("provisa.federation.registry_view.registered_sources", _sources)
+    monkeypatch.setattr("provisa.federation.registry_view.registered_tables", _tables)
+    monkeypatch.setattr("provisa.federation.replica_builds.store_identity", lambda state: STORE)
+    monkeypatch.setattr("provisa.federation.query_residency._BUILD_POLL_S", 0.01)
+    runner = _Runner(plane)
+    monkeypatch.setattr("provisa.federation.replica_builds.kick", runner.kick)
+    return runner
+
+
+ORG = "org-a"
+NOW = 1_000_000.0
+
+
+def _landed(
+    key,
+    *,
+    age: float | None,
+    store: str = STORE,
+    state: str = replica_state.IDLE,
+    partial: bool = False,
+    definition: str = "d1",
+) -> ReplicaRecord | None:
+    """A record of ``key`` whose copy is ``age`` seconds old at :data:`NOW` (None: never
+    built) in ``store``, its build now in ``state``."""
+    built = None if age is None else datetime.fromtimestamp(NOW - age, UTC)
+    return ReplicaRecord(
+        key=key,
+        build_state=replica_state.BUILDING if partial else state,
+        requested_at=None,
+        requested_reason=None,
+        build_started_at=None,
+        build_holder=None,
+        build_method=None,
+        rows_copied=1,
+        completed_at=built,
+        next_refresh_at=None,
+        content_hash=None,
+        built_store=None if age is None else store,
+        last_error="down" if state == replica_state.FAILED else None,
+        failed_at=None,
+        waiting_on=None,
+        definition_hash=definition,
+        built_columns=None,
+        model_stamp=None,
+        load_kind=None,
+        retired_at=None,
+        build_progress={"first": True, "done": 1, "total": 2} if partial else None,
+    )
+
+
+def _old_rule(source, table, record, *, store, serves, protected, role, now) -> bool:
+    """Whether the read backstop's rule before the replica facts (``_stale``) found the replica
+    fresh for the reader: the staleness oracle (``is_stale_of``) under the residency plan's own
+    decision for a load-protected source (``plan._needs_prep``)."""
+    if source.freshness_gate and record is not None and record.partial:
+        return False
+    state_ = _freshness_state(record, store) if serves else None
+    is_stale = is_stale_of(
+        [source], {source.id: [table]}, {_node(table): state_}, now, reader_role=role
+    )
+    resident = state_ is not None and state_["last_refresh_at"] is not None
+    return not _needs_prep(source, is_stale, None, now, protected, lambda _sid: resident)
+
+
+_SIGNALS = {
+    # name: (source settings, table settings)
+    "ttl": (dict(change_signal="ttl"), dict(cache_ttl=60)),
+    "ttl, no table ttl": (dict(change_signal="ttl", cache_ttl=60), dict(cache_ttl=None)),
+    "ttl 0": (dict(change_signal="ttl"), dict(cache_ttl=0)),
+    "probe": (dict(change_signal="probe"), dict(cache_ttl=60)),
+    "ttl_probe": (dict(change_signal="ttl_probe"), dict(cache_ttl=60)),
+    "native": (dict(change_signal="native"), dict(cache_ttl=None)),
+    "debezium": (dict(change_signal="debezium"), dict(cache_ttl=60)),
+    "signal": (dict(change_signal="signal"), dict(cache_ttl=None)),
+    "never expires": (dict(change_signal="ttl"), dict(cache_ttl=-1)),
+    "gate ttl": (dict(change_signal="ttl", cache_ttl=60, freshness_gate=True), dict(cache_ttl=60)),
+    "gate probe": (
+        dict(change_signal="probe", cache_ttl=60, freshness_gate=True),
+        dict(cache_ttl=60),
+    ),
+}
+_AGES = (None, 0.0, 30.0, 60.0, 61.0, 300.0, 86_400.0 * 30)
+_ROLES = ((None, {}), ("analyst", {"analyst": 600}), ("analyst", {"analyst": 10}))
+_STATES = (replica_state.IDLE, replica_state.REQUESTED, replica_state.FAILED)
+_PROTECTION = ("none", "own", "sibling")
+_STORES = ("this", "another", "unfitting")
+
+
+@pytest.mark.parametrize("signal", list(_SIGNALS))
+def test_the_facts_give_the_old_rules_verdict_over_every_combination(signal):
+    """Signal x age x role TTL x failure x load protection x store x partial first build: the
+    table says fresh exactly where the old rule did, and for a source gated on freshness says
+    nothing (Python's own predicate judges it, as before)."""
+    source_kw, table_kw = _SIGNALS[signal]
+    checked = 0
+    for age, (role, role_ttl), build, protection, where, partial in itertools.product(
+        _AGES, _ROLES, _STATES, _PROTECTION, _STORES, (False, True)
+    ):
+        if partial and age is None:
+            continue
+        source = _source("src", load_protected=protection == "own", **source_kw)
+        table = _table("src", "t", **table_kw)
+        table.role_ttl = role_ttl
+        key = _key(table)
+        record = _landed(
+            key,
+            age=age,
+            store="other-store" if where == "another" else STORE,
+            state=build,
+            partial=partial,
+        )
+        view = ReplicaStateView()
+        if where == "unfitting":
+            view.await_definition(ORG, key, "d2")  # the model wants a definition not built yet
+        view.read(ORG, key, record, store=STORE)
+        # "sibling": the source's read is load-protected by another table the statement reads.
+        protected = protection != "none"
+        rule = replica_rule(source, table, role)
+        verdict, held = view.judge(ORG, key, rule, protected=protected, now=NOW)
+        assert held is record
+        old = _old_rule(
+            source,
+            table,
+            record,
+            store=STORE,
+            serves=view.serves(ORG, key, record),
+            protected=protected,
+            role=role,
+            now=NOW,
+        )
+        case = (signal, age, role, role_ttl, build, protection, where, partial)
+        if source.freshness_gate:
+            assert verdict == freshness.PYTHON, case
+        else:
+            assert (verdict == freshness.FRESH) is old, case
+            assert verdict in (freshness.FRESH, freshness.PYTHON), case
+        checked += 1
+    assert checked > 1000
+
+
+def test_an_unknown_replica_and_a_lapsed_permission_are_pythons():
+    view = ReplicaStateView()
+    key = ("src", "public", "t")
+    rule = freshness.Rule.timed(60.0)
+    assert view.judge(ORG, key, rule, protected=False, now=NOW)[0] == freshness.PYTHON
+    view.read(ORG, key, _landed(key, age=600.0, state=replica_state.REQUESTED), store=STORE)
+    view.grant_old(ORG, key, warn=False, now=NOW)
+    assert view.judge(ORG, key, rule, protected=False, now=NOW + 0.1)[0] == freshness.OLD
+    after = NOW + replica_state_view.OLD_S
+    assert view.judge(ORG, key, rule, protected=False, now=after)[0] == freshness.PYTHON
+    view.grant_old(ORG, key, warn=True, now=NOW)
+    assert view.judge(ORG, key, rule, protected=False, now=NOW)[0] == freshness.OLD_WARNED
+    # A record read again ends the permission: Python gives the next one.
+    view.read(ORG, key, _landed(key, age=600.0, state=replica_state.REQUESTED), store=STORE)
+    assert view.judge(ORG, key, rule, protected=False, now=NOW)[0] == freshness.PYTHON
+
+
+def test_each_org_environment_has_its_own_table():
+    view = ReplicaStateView()
+    key = ("src", "public", "t")
+    view.read(ORG, key, _landed(key, age=1.0), store=STORE)
+    token = set_current_env("staging")
+    try:
+        assert view.known(ORG, key) == (False, None)
+    finally:
+        reset_current_env(token)
+    assert view.known(ORG, key)[0]
+    assert view.known("org-b", key) == (False, None)
+    view.forget(ORG)
+    assert view.known(ORG, key) == (False, None)
+
+
+def test_a_definition_change_on_a_worker_that_only_answers_queries():
+    """Convergence runs only in processes that do background work; there the standing copy that
+    cannot answer the model is not read until its rebuild. A worker that only answers queries
+    never hears of the definition it waits for: there the copy stands, as it did before. In both
+    the facts give the verdict the old rule gave."""
+    key = ("src", "public", "t")
+    source = _source("src")
+    table = _table("src", "t", cache_ttl=60)
+    rule = replica_rule(source, table, None)
+    record = _landed(key, age=1.0, definition="d1")
+    background, answering = ReplicaStateView(), ReplicaStateView()
+    for view in (background, answering):
+        view.read(ORG, key, record, store=STORE)
+    at = model_epochs.current()
+    background.await_definition(ORG, key, "d2")
+    assert model_epochs.current() != at
+    for view, fresh in ((background, False), (answering, True)):
+        if not view.known(ORG, key)[0]:
+            view.read(ORG, key, record, store=STORE)  # the read re-reads the record
+        verdict, _held = view.judge(ORG, key, rule, protected=False, now=NOW)
+        old = _old_rule(
+            source,
+            table,
+            record,
+            store=STORE,
+            serves=view.serves(ORG, key, record),
+            protected=False,
+            role=None,
+            now=NOW,
+        )
+        assert (verdict == freshness.FRESH) is old is fresh
+    # The rebuild of the definition lands: both serve it.
+    rebuilt = dataclasses.replace(record, definition_hash="d2")
+    for view in (background, answering):
+        view.read(ORG, key, rebuilt, store=STORE)
+        assert view.judge(ORG, key, rule, protected=False, now=NOW)[0] == freshness.FRESH
+
+
+# --- what Python's read backstop does with them -------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_replica_is_answered_from_the_facts(wiring, plane):
+    pets = _table("pets-db", "pets")
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    await _built(plane, pets)
+    first = await _residency(state, {"pets-db"})
+    acquires = state.tenant_db.acquires
+    seen: list[int] = []
+    view = view_for(state)
+    real = view.judge
+
+    def judge(*args, **kw):
+        verdict = real(*args, **kw)
+        seen.append(verdict[0])
+        return verdict
+
+    view.judge = judge
+    again = await _residency(state, {"pets-db"})
+    assert seen == [freshness.FRESH]
+    assert again.replicas_read == first.replicas_read
+    assert state.tenant_db.acquires == acquires
+
+
+async def _expired(plane, table, *, seconds: float = 600.0) -> datetime:
+    at = datetime.now(UTC) - timedelta(seconds=seconds)
+    await _built(plane, table, at=at)
+    return at
+
+
+@pytest.mark.asyncio
+async def test_a_burst_at_expiry_asks_once_and_the_rest_are_answered_from_the_facts(
+    wiring, plane, monkeypatch
+):
+    """The first read past the age goes to Python: one record read, one build request; Python
+    answers it from the old copy and lets the reads of the next moment do the same, so they are
+    answered from the facts, never by Python."""
+    wiring.hold = True  # the refresh is still running throughout
+    requests: list[bool] = []
+    real_request = replica_state.request_build
+
+    async def counting(conn, key, reason, **kw):
+        made = await real_request(conn, key, reason, **kw)
+        requests.append(made)
+        return made
+
+    pets = _table("pets-db", "pets", cache_ttl=60)
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    at = await _expired(plane, pets)
+    monkeypatch.setattr("provisa.federation.replica_state.request_build", counting)
+    view = view_for(state)
+    real = view.judge
+    verdicts: list[int] = []
+
+    def judge(*args, **kw):
+        verdict = real(*args, **kw)
+        verdicts.append(verdict[0])
+        return verdict
+
+    view.judge = judge
+    burst = await asyncio.gather(*[_residency(state, {"pets-db"}) for _ in range(16)])
+    assert requests == [True]
+    assert state.tenant_db.acquires == 1  # one record read; the request was made on it
+    for residency in burst:
+        assert abs((residency.replicas_read[_key(pets)] - at).total_seconds()) <= 1e-3
+        assert residency.past_freshness == {} and residency.aged is False
+    # Every read but the first is answered from the facts: at its first look, or at its look
+    # under the lock it waited for while the first read the record.
+    assert verdicts.count(freshness.OLD) == 15 and freshness.FRESH not in verdicts
+    verdicts.clear()
+    await _residency(state, {"pets-db"})
+    assert verdicts == [freshness.OLD] and state.tenant_db.acquires == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failed_refresh_is_answered_from_the_facts_with_its_warning(wiring, plane):
+    from tests.unit.test_query_residency import _failed_rebuild
+
+    pets = _table("pets-db", "pets", cache_ttl=60)
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    await _expired(plane, pets)
+    await _failed_rebuild(plane, pets)
+    first = await _residency(state, {"pets-db"})
+    acquires = state.tenant_db.acquires
+    again = await _residency(state, {"pets-db"})
+    assert again.past_freshness == first.past_freshness != {}
+    assert state.tenant_db.acquires == acquires
+    org = current_org.get(None)  # the org the test binds, if any
+    assert (
+        view_for(state).judge(
+            org,
+            _key(pets),
+            replica_rule(state.config.sources[0], pets, None),
+            protected=False,
+            now=time.time(),
+        )[0]
+        == freshness.OLD_WARNED
+    )
+
+
+async def _run_reader(state):
+    return asyncio.get_running_loop().create_task(replica_state_view.keep(state))
+
+
+@pytest.mark.asyncio
+async def test_while_the_refresh_runs_the_reader_keeps_the_old_copy_served_and_stopped_it_lapses(
+    wiring, plane, monkeypatch
+):
+    monkeypatch.setattr(replica_state_view, "TICK_S", 0.02)
+    monkeypatch.setattr(replica_state_view, "EVERY_TICKS", 5)
+    wiring.hold = True
+    pets = _table("pets-db", "pets", cache_ttl=60)
+    source = _source("pets-db")
+    state = _state([source], [pets], _Backend(), plane)
+    await _expired(plane, pets)
+    await _residency(state, {"pets-db"})  # Python asks for the refresh and gives the permission
+    view = view_for(state)
+    rule = replica_rule(source, pets, None)
+
+    def verdict() -> int:
+        return view.judge(
+            current_org.get(None), _key(pets), rule, protected=False, now=time.time()
+        )[0]
+
+    reader = await _run_reader(state)
+    try:
+        for _ in range(8):  # 0.8 s: four times the permission's own length
+            await asyncio.sleep(0.1)
+            assert verdict() == freshness.OLD
+    finally:
+        reader.cancel()
+    await asyncio.sleep(replica_state_view.OLD_S + 0.05)
+    assert verdict() == freshness.PYTHON  # stopped, the permission lapsed
+
+
+@pytest.mark.asyncio
+async def test_the_reader_follows_a_completed_refresh_and_ends_the_permission(
+    wiring, plane, monkeypatch
+):
+    wiring.hold = True
+    pets = _table("pets-db", "pets", cache_ttl=60)
+    source = _source("pets-db")
+    state = _state([source], [pets], _Backend(), plane)
+    await _expired(plane, pets)
+    await _residency(state, {"pets-db"})
+    await wiring.run()  # the refresh lands
+    landed = (await _record(plane, pets)).completed_at
+    view = view_for(state)
+    await view.reread(state, everything=False)
+    assert view.known(current_org.get(None), _key(pets))[1].completed_at == landed
+    rule = replica_rule(source, pets, None)
+    assert view.judge(current_org.get(None), _key(pets), rule, protected=False, now=time.time())[
+        0
+    ] == (freshness.FRESH)
+    assert view._table(current_org.get(None)).old(_key(pets)) is None
+
+
+@pytest.mark.asyncio
+async def test_every_worker_follows_a_build_another_node_made(wiring, plane):
+    """Two workers read a replica; another node rebuilds it. Each worker's reader re-reads the
+    record within its next pass, and its next read is answered from the new build, with no
+    read of the record of its own."""
+    pets = _table("pets-db", "pets", cache_ttl=3600)
+    workers = [_state([_source("pets-db")], [pets], _Backend(), plane) for _ in range(2)]
+    await _built(plane, pets, at=datetime.now(UTC) - timedelta(seconds=30))
+    for state in workers:
+        await _residency(state, {"pets-db"})
+    await _built(plane, pets)  # another node
+    rebuilt = (await _record(plane, pets)).completed_at
+    for state in workers:
+        await view_for(state).reread(state, everything=True)
+        acquires = state.tenant_db.acquires
+        residency = await _residency(state, {"pets-db"})
+        assert residency.replicas_read[_key(pets)] == rebuilt
+        assert state.tenant_db.acquires == acquires
+
+
+class _Down:
+    """A control plane that cannot be reached."""
+
+    acquires = 0
+
+    def acquire(self):
+        raise ConnectionRefusedError("control plane down")
+
+
+@pytest.mark.asyncio
+async def test_with_the_control_plane_down_standing_copies_answer_and_timed_ones_go_to_python(
+    wiring, plane
+):
+    pushed = _table("feed-db", "orders", cache_ttl=60)
+    timed = _table("pets-db", "pets", cache_ttl=60)
+    feed, pets_source = _source("feed-db", change_signal="native"), _source("pets-db")
+    state = _state([feed, pets_source], [pushed, timed], _Backend(), plane)
+    for t in (pushed, timed):
+        await _built(plane, t, at=datetime.now(UTC) - timedelta(seconds=30))
+    await _residency(state, {"feed-db", "pets-db"})
+    state.tenant_db = _Down()
+    view = view_for(state)
+    await view.reread(state, everything=True)  # logged; the facts stay as they were
+    later = time.time() + 3600
+    assert (
+        view.judge(
+            current_org.get(None),
+            _key(pushed),
+            replica_rule(feed, pushed, None),
+            protected=False,
+            now=later,
+        )[0]
+        == freshness.FRESH
+    )
+    assert (
+        view.judge(
+            current_org.get(None),
+            _key(timed),
+            replica_rule(pets_source, timed, None),
+            protected=False,
+            now=later,
+        )[0]
+        == freshness.PYTHON
+    )
+    # Python's path fails as it does without the reader.
+    with pytest.raises(ConnectionRefusedError):
+        await _check_python_fails(state)
+
+
+async def _check_python_fails(state):
+    """A read an hour later, past the timed replica's TTL."""
+    real = time.time
+    try:
+        time.time = lambda: real() + 3600
+        await _residency(state, {"feed-db", "pets-db"})
+    finally:
+        time.time = real
+
+
+def test_the_reader_binds_each_org_environment_it_reads():
+    seen: list[tuple] = []
+
+    class _Db:
+        def acquire(self):
+            from provisa.core.request_context import current_env, current_org
+
+            seen.append((current_org.get(None), current_env.get()))
+            raise ConnectionRefusedError("down")
+
+    state = type("S", (), {"tenant_db": _Db()})()
+    view = view_for(state)
+    key = ("src", "public", "t")
+    for org, env in (("org-a", None), ("org-b", "staging")):
+        tokens = set_current_org(org), set_current_env(env)
+        try:
+            view.read(org, key, _landed(key, age=1.0), store=STORE)
+        finally:
+            reset_current_env(tokens[1])
+            reset_current_org(tokens[0])
+    import provisa.federation.replica_builds as rb
+
+    real = rb.store_identity
+    rb.store_identity = lambda state: STORE
+    try:
+        asyncio.run(view.reread(state, everything=True))
+    finally:
+        rb.store_identity = real
+    assert sorted(seen, key=str) == sorted([("org-a", None), ("org-b", "staging")], key=str)
