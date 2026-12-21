@@ -135,7 +135,7 @@ const EXPECTED: Record<string, { to: string; state: Record<string, unknown> }> =
   },
   rest: {
     to: "/openapi",
-    state: { openApiUrl: "GET /data/rest/sales/customers?limit=25", autoRun: true },
+    state: { openApiUrl: "GET /data/rest/sales/clients?limit=25", autoRun: true },
   },
   grpc: {
     to: "/grpc",
@@ -143,7 +143,7 @@ const EXPECTED: Record<string, { to: string; state: Record<string, unknown> }> =
   },
   jsonapi: {
     to: "/jsonapi",
-    state: { jsonapiUrl: "/data/jsonapi/sales/customers?page%5Bsize%5D=25", autoRun: true },
+    state: { jsonapiUrl: "/data/jsonapi/sales/clients?page%5Bsize%5D=25", autoRun: true },
   },
   mcp: {
     to: "/explore",
