@@ -119,11 +119,19 @@ def test_an_interval_of_a_longer_unit_is_its_months_days_and_microseconds(chdb, 
     assert _wire(batch, types, 1)[0] == struct.pack("!qii", micros, days, months)
 
 
-@pytest.mark.parametrize("value", [*list(_TIMES)[:1], "toIntervalDay(40)", "toIntervalMonth(14)"])
-def test_the_arrow_terminals_answer_the_same_types(chdb, value):
+@pytest.mark.parametrize(
+    ("value", "typed"),
+    [
+        (list(_TIMES)[0], pa.time64("us")),
+        ("toIntervalDay(40)", pa.month_day_nano_interval()),
+        ("toIntervalMonth(14)", pa.month_day_nano_interval()),
+    ],
+)
+def test_the_arrow_terminals_answer_the_same_types(chdb, value, typed):
     """What Flight reads: the materialized table and the stream, typed as the rows are."""
     sql = _sql(value)
     want = chdb.run_sync(ch(sql)).schema
+    assert want.field("v").type == typed
     table = chdb.run_arrow(ch(sql))
     schema, batches = chdb.run_arrow_stream(ch(sql))
     streamed = pa.Table.from_batches(list(batches), schema=schema)
