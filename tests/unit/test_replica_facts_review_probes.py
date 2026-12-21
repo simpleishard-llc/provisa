@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 12a57355-03ec-489d-b7fd-d1b5297678cb
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -14,6 +15,9 @@ reader must outlive an org environment whose runtime is gone."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
+import time
 
 import pytest
 
@@ -170,3 +174,126 @@ async def _residency_of(state):
     from tests.unit.test_query_residency import _residency
 
     return await _residency(state, {"pets-db"})
+
+
+class _Plane:
+    """A control plane whose connections the test's ``read_many`` answers; counts its acquires."""
+
+    def __init__(self) -> None:
+        self.acquires = 0
+
+    @contextlib.asynccontextmanager
+    async def _conn(self):
+        yield object()
+
+    def acquire(self):
+        self.acquires += 1
+        return self._conn()
+
+
+class _DownPlane(_Plane):
+    def acquire(self):
+        self.acquires += 1
+        raise ConnectionRefusedError("control plane down")
+
+
+def _reader_state(cp: _Plane, monkeypatch):
+    monkeypatch.setattr("provisa.federation.replica_builds.store_identity", lambda state: STORE)
+    return type("S", (), {"tenant_db": cp})()
+
+
+def test_a_permission_is_reckoned_from_when_its_record_was_read():
+    """L2. A read that joins a record another read took moments before gets no longer a
+    permission than that read could have: it ends OLD_S after the record was read."""
+    view = ReplicaStateView()
+    key = ("src", "public", "t")
+    rule = freshness.Rule.timed(60.0)
+    taken = time.monotonic() - 0.15  # read 0.15 s ago
+    view.read(ORG, key, _landed(key, age=600.0, state=replica_state.REQUESTED), read_at=taken)
+    view.grant_old(ORG, key, warn=False, now=NOW)
+    assert view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)[0] == freshness.OLD
+    late = NOW + 0.1  # 0.25 s after the record was read: past OLD_S
+    assert view.judge(ORG, key, rule, protected=False, store=STORE, now=late)[0] == freshness.PYTHON
+
+
+@pytest.mark.asyncio
+async def test_the_reader_leaves_an_entry_a_read_published_after_it_listed_it(monkeypatch):
+    """L1. A read publishes a newer record while the reader's statement runs: the reader's older
+    record does not replace it, and gives it no permission."""
+    cp = _Plane()
+    state = _reader_state(cp, monkeypatch)
+    view = view_for(state)
+    key = ("src", "public", "t")
+    older = _landed(key, age=600.0, state=replica_state.REQUESTED)
+    newer = _landed(key, age=0.0)
+    view.read(None, key, older)
+    view.grant_old(None, key, warn=False, now=time.time())
+
+    async def read_many(conn, keys):
+        view.read(None, key, newer)  # a request's re-read lands while the reader's runs
+        return {key: older}
+
+    monkeypatch.setattr(replica_state, "read_many", read_many)
+    await view.reread(state, everything=False)
+    known, record = view.known(None, key)
+    assert known and record is newer
+    assert view._table(None).old(key) is None
+
+
+@pytest.mark.asyncio
+async def test_the_reader_bounds_each_statement_and_drops_an_idle_org_environment(monkeypatch):
+    """L4. However many replicas were read, one statement names at most READ_BATCH of them; an
+    org environment none of whose replicas was read in RECENT_S is dropped."""
+    cp = _Plane()
+    state = _reader_state(cp, monkeypatch)
+    view = view_for(state)
+    keys = [("src", "public", f"t{i}") for i in range(2 * replica_state_view.READ_BATCH + 50)]
+    for key in keys:
+        view.read(None, key, _landed(key, age=1.0))
+    asked: list[int] = []
+
+    async def read_many(conn, batch):
+        asked.append(len(batch))
+        return {}
+
+    monkeypatch.setattr(replica_state, "read_many", read_many)
+    await view.reread(state, everything=True)
+    assert sum(asked) == len(keys)
+    assert max(asked) <= replica_state_view.READ_BATCH
+    assert view.scopes()
+    monkeypatch.setattr(replica_state_view, "RECENT_S", -1.0)  # nothing read since
+    await view.reread(state, everything=True)
+    assert view.scopes() == []
+
+
+@pytest.mark.asyncio
+async def test_with_the_control_plane_down_the_reader_backs_off_and_says_so_once(
+    monkeypatch, caplog
+):
+    """L3. An unreachable control plane is said once per outage, not every pass, and is not
+    asked again every tick; when it answers again, that is said too."""
+    cp = _DownPlane()
+    state = _reader_state(cp, monkeypatch)
+    view = view_for(state)
+    key = ("src", "public", "t")
+    view.read(None, key, _landed(key, age=1.0))
+    caplog.set_level(logging.INFO, logger=replica_state_view.__name__)
+    for _ in range(5):
+        await view.reread(state, everything=True)
+    assert cp.acquires == 1  # the next try waits DOWN_FIRST_S
+    unreachable = [r for r in caplog.records if "unreachable" in r.getMessage()]
+    assert len(unreachable) == 1
+    monkeypatch.setattr(replica_state_view, "DOWN_FIRST_S", 0.0)
+    view._down.clear()
+    for _ in range(3):
+        await view.reread(state, everything=True)
+    assert len([r for r in caplog.records if "unreachable" in r.getMessage()]) == 2
+    state.tenant_db = _Plane()
+
+    async def read_many(conn, keys):
+        return {}
+
+    monkeypatch.setattr(replica_state, "read_many", read_many)
+    view._down[(None, None)] = (0.0, 0.0)  # the wait is over
+    await view.reread(state, everything=True)
+    assert any("answers" in r.getMessage() for r in caplog.records)
