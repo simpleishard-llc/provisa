@@ -27,8 +27,8 @@ from provisa.federation.pg_clickhouse_session import (
     Stance,
     session_value,
     stance,
-    with_session_value,
 )
+from provisa.federation.pg_runtime import with_session_value
 
 _DEFAULT = "join_use_nulls 1, group_by_use_nulls 1, final 1, transform_null_in 0"
 

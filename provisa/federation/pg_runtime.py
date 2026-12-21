@@ -32,6 +32,7 @@ from datetime import time as time_of_day
 from decimal import Decimal
 from collections.abc import Callable, Coroutine, Generator, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
 import psycopg2
@@ -137,6 +138,25 @@ _WIPE = (
 # psycopg2 reads dates in ISO form only, and sets it as it connects; RESET ALL undoes that.
 # REQ-913: writer, constant session statements; SQLGlot writes no UNLISTEN or DISCARD.
 _WIPE_PSYCOPG2 = f"{_WIPE}; SET DateStyle TO 'ISO'"
+
+
+def with_session_value(dsn: str, value: str) -> str:
+    """``dsn`` with ``pg_clickhouse.session_settings`` at ``value`` in its startup options
+    (REQ-986, ``pg_clickhouse_session``), which ``RESET ALL`` restores."""
+    escaped = value.replace("\\", "\\\\").replace(" ", "\\ ")
+    option = f"-c pg_clickhouse.session_settings={escaped}"
+    if "://" in dsn:
+        parts = urlsplit(dsn)
+        query = parse_qsl(parts.query, keep_blank_values=True)
+        held_options = [v for k, v in query if k == "options"]
+        query = [(k, v) for k, v in query if k != "options"]
+        query.append(("options", " ".join([*held_options, option])))
+        # %20, not +, for a space: libpq decodes a URI's percent escapes and nothing else.
+        return urlunsplit(parts._replace(query=urlencode(query, quote_via=quote)))
+    held_options = psycopg2.extensions.parse_dsn(dsn).get("options")
+    return psycopg2.extensions.make_dsn(
+        dsn, options=option if held_options is None else f"{held_options} {option}"
+    )
 
 
 def _wiped(con: Any) -> bool:
@@ -1702,7 +1722,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         self._clickhouse_stances = stances
         if value is None:
             return
-        dsn = session.with_session_value(self._engine_dsn, value)
+        dsn = with_session_value(self._engine_dsn, value)
         if dsn == self._session_dsn:
             return
         self._session_dsn = dsn

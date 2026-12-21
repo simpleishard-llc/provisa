@@ -17,7 +17,8 @@ can take one lambda for another (``clickhouse_condition_cache``). So the paramet
 ``use_query_condition_cache 0`` once a server attached to the engine has the cache, and only while
 no attached server would refuse the setting: one before 25.3 has no such setting and refuses its
 name, and a user who may not change settings is refused any change. The parameter is given in each
-engine connection's startup options, which is what ``RESET ALL`` restores.
+engine connection's startup options, which is what ``RESET ALL`` restores
+(``pg_runtime.with_session_value``).
 
 Each server is asked through pg_clickhouse itself (``clickhouse_query``), so of the server and user
 the engine reaches, with no settings of the session's sent.
@@ -30,9 +31,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from enum import Enum
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-import psycopg2.extensions
 import sqlglot.expressions as exp
 
 from provisa.federation.clickhouse_condition_cache import SETTING, held, to_send
@@ -113,20 +112,3 @@ def default_value(cur: Any) -> str:  # noqa: ANN401 -- a psycopg2 cursor
     cur.execute("SELECT boot_val FROM pg_settings WHERE name = %s", (GUC,))
     ((value,),) = cur.fetchall()
     return value
-
-
-def with_session_value(dsn: str, value: str) -> str:
-    """``dsn`` with ``pg_clickhouse.session_settings`` at ``value`` in its startup options."""
-    escaped = value.replace("\\", "\\\\").replace(" ", "\\ ")
-    option = f"-c {GUC}={escaped}"
-    if "://" in dsn:
-        parts = urlsplit(dsn)
-        query = parse_qsl(parts.query, keep_blank_values=True)
-        held_options = [v for k, v in query if k == "options"]
-        query = [(k, v) for k, v in query if k != "options"]
-        query.append(("options", " ".join([*held_options, option])))
-        return urlunsplit(parts._replace(query=urlencode(query)))
-    held_options = psycopg2.extensions.parse_dsn(dsn).get("options")
-    return psycopg2.extensions.make_dsn(
-        dsn, options=option if held_options is None else f"{held_options} {option}"
-    )
