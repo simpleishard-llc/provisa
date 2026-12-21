@@ -499,7 +499,7 @@ def unanswered(
             continue
         given = relation_gives(relation, column, columns_of)
         if given is False or (
-            given is None and columns_of is not unregistered and column.table in own
+            given is None and columns_of is not unregistered and goes_by(column.args["table"], own)
         ):
             why = f"{_said(column)!r} names a relation the rule reads that has no such column"
             stored = _stored_answer(column, answers_of)
@@ -594,6 +594,36 @@ def _refuse_row_name_in_subquery(
     )
 
 
+def _whole_row_of_own_table(
+    column: exp.Column,
+    names: Collection[str],
+    row: Mapping[str, str] | None,
+    model_only: Mapping[str, str] | None,
+) -> bool:  # REQ-039, REQ-1676
+    """Whether ``column``, a bare name of the rule outside its subqueries (qualified by now with
+    the row's alias), reads the rule's own table as a whole row: it is one of ``names``, the names
+    the table goes by (:func:`goes_by`), and no column of the row (``row``, ``model_only``)."""
+    if not isinstance(column.this, exp.Identifier) or row is None:
+        return False
+    name = column.this.name
+    if not goes_by(exp.to_identifier(name), names):
+        return False
+    answered = [*row, *(model_only or ())]
+    return name not in answered and name.lower() not in answered
+
+
+def _refuse_whole_row(column: exp.Column) -> None:  # REQ-039, REQ-1676
+    """A relation read as a whole row (``(trips).fare``): PostgreSQL reads a column of that name
+    first, and an engine that does not read a relation as a row (ClickHouse) reads a column of a
+    relation around it, so the rule is refused, naming what to write."""
+    said = _said(column)
+    raise RuleNameUnanswered(
+        f"Row rule: {said!r} reads a relation as a whole row, which an engine may read as a "
+        f"column of another relation. Read its columns by name instead, for example "
+        f"{said}.<column>"
+    )
+
+
 def _refuse_open_names(
     rule: Rule,
     alias: str,
@@ -601,6 +631,7 @@ def _refuse_open_names(
     columns_of: ColumnsOf,
     model_only: Mapping[str, str] | None,
     answers_of: ColumnsOf = unregistered,
+    names: Collection[str] = (),
 ) -> None:  # REQ-039, REQ-1676, REQ-263
     """The last guard of a rule about to stand in a statement, however the rule got in (a save, a
     configuration, a deploy, a table that joined its domain later): refused
@@ -630,7 +661,10 @@ def _refuse_open_names(
     (:func:`_rival`): the rule names ``<alias>.<stored column>`` for the relation's column, or
     the row's physical column qualified with the rule's table name for the row's. A column
     qualified by the row inside a subquery is the row's by its physical name alone
-    (:func:`_refuse_row_name_in_subquery`)."""
+    (:func:`_refuse_row_name_in_subquery`). A bare name a relation of the rule goes by, which no
+    relation around it gives as a column, reads that relation as a whole row, and so does a bare
+    name outside the rule's subqueries that is one of ``names`` (those the rule's table goes by)
+    and no column of the row: each is refused (:func:`_refuse_whole_row`)."""
     for column in rule.find_all(exp.Column):
         if column.table:
             if column.table == alias:
@@ -638,6 +672,8 @@ def _refuse_open_names(
                     column.this, exp.Star
                 ):
                     _refuse_row_name_in_subquery(column, row, model_only)
+                elif _whole_row_of_own_table(column, names, row, model_only):
+                    _refuse_whole_row(column)
                 continue
             if relation_named(column) is not None:
                 continue
@@ -648,7 +684,12 @@ def _refuse_open_names(
             )
         name = _folded_name(column)
         if any(relation_name(item) == name for item in relations_around(column)):
-            continue
+            if any(
+                relation_gives(item, column, columns_of) is True
+                for item in relations_around(column)
+            ):
+                continue
+            _refuse_whole_row(column)
         rival = _rival(column, columns_of, answers_of)
         if rival is not None:
             _refuse_rival(column, rival, answers_of, row)
@@ -960,10 +1001,19 @@ def build_rls_context(rls_rules: list[dict], role_id: str) -> RLSContext:  # REQ
     )
 
 
+def goes_by(said: exp.Expr, names: Collection[str]) -> bool:  # REQ-1676, REQ-039
+    """Whether the name ``said`` (a qualifier, a bare name) is one of ``names``, the names the
+    rule's table goes by: quoted, exactly as written; unquoted, in any letter case -- PostgreSQL
+    folds it, and a table's name is matched without case (``naming.table_id_of``)."""
+    if isinstance(said, exp.Identifier) and said.quoted:
+        return said.name in names
+    return any(name.lower() == said.name.lower() for name in names)
+
+
 def _reads_own_table(column: exp.Column, names: frozenset[str]) -> bool:
-    """Whether ``column`` names the rule's own table by one of its ``names``: no subquery of the
-    rule around it reads a relation by that name."""
-    return column.table in names and relation_named(column) is None
+    """Whether ``column`` names the rule's own table by one of its ``names`` (:func:`goes_by`):
+    no subquery of the rule around it reads a relation by that name."""
+    return goes_by(column.args["table"], names) and relation_named(column) is None
 
 
 def _qualified_predicate(
@@ -1056,7 +1106,8 @@ def qualified_filter(
             "its stored letter case"
         )
         raise RuleNameUnanswered(f"Row rule: {problem}{advice}")
-    _refuse_open_names(pred, alias, row, columns_of, model_only, answers_of)
+    _refuse_listed_tables(pred)
+    _refuse_open_names(pred, alias, row, columns_of, model_only, answers_of, names)
     _qualify_row_names(pred, alias)
     for column in pred.find_all(exp.Column):
         if column.find_ancestor(exp.Query) is not None:
@@ -1064,6 +1115,27 @@ def qualified_filter(
     if column_types:
         cast_session_terms(pred, column_types)
     return pred
+
+
+def _refuse_listed_tables(pred: Rule) -> None:  # REQ-039, REQ-1676
+    """Refuse (:class:`RuleNameUnanswered`) a rule that reads a table through a column alias list
+    (``s.trips AS t(a)``): the list renames the table's columns by their order in the stored
+    relation, which the model does not hold, so no name read through it can be judged. A CTE, a
+    derived table and a VALUES list name their columns in the rule, and keep their lists."""
+    for table in pred.find_all(exp.Table):
+        alias = table.args.get("alias")
+        if (
+            isinstance(alias, exp.TableAlias)
+            and alias.args.get("columns")
+            and isinstance(table.this, exp.Identifier)
+            and not names_a_cte_in_scope(table)
+        ):
+            said = relation_said(table)
+            raise RuleNameUnanswered(
+                f"Row rule: reads {said!r} through a column alias list, which renames the "
+                "table's columns by their stored order, which the model does not hold. Read the "
+                f"table without the list and name its columns, for example {said}.<column>"
+            )
 
 
 def _qualify_row_names(pred: Rule, alias: str) -> None:  # REQ-039, REQ-263, REQ-1942

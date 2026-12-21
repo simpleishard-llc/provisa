@@ -131,15 +131,22 @@ def test_a_rule_whose_relation_has_the_column_is_saved(rule):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "value", ["zones.id", '"Trips".fare', "Trips.fare", "trips.part.id", "(trips).fare"]
-)
+@pytest.mark.parametrize("value", ["zones.id", '"Trips".fare', "trips.part.id", "(trips).fare"])
 async def test_a_rule_still_holding_a_name_nothing_in_it_answers_is_refused_where_it_is_applied(
     monkeypatch, value
 ):
     """The last guard, whatever put the rule in the store."""
     with pytest.raises(RuleNameUnanswered, match="no relation the rule reads"):
         await source._physical(monkeypatch, "SELECT id FROM s.trips", _over("s.zones z", value))
+
+
+@pytest.mark.asyncio
+async def test_the_tables_name_unquoted_in_another_letter_case_is_the_rows(monkeypatch):
+    """REQ-1676: ``Trips`` unquoted is ``trips`` as PostgreSQL folds it, the rule's own table, so
+    ``Trips.fare`` is the row's column, as the save takes it (test_rule_qualifier_forms runs it)."""
+    assert await source._physical(
+        monkeypatch, "SELECT id FROM s.trips", _over("s.zones z", "Trips.fare")
+    )
 
 
 @pytest.mark.asyncio
