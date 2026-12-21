@@ -1732,6 +1732,28 @@ def _reject_physical_source_refs(parsed: Any, state: Any) -> None:
             )
 
 
+def _drop_served_database(parsed: Any, state: Any) -> bool:  # REQ-1235, REQ-1366
+    """Drop the catalog from each table reference that names the served database
+    (``"provisa"."sales"."orders"``), in place; whether any was dropped.
+
+    PostgreSQL takes ``current_database().schema.table`` as ``schema.table``: the database
+    qualifier names the one database the client is connected to, never a source catalog (those are
+    refused, :func:`_reject_physical_source_refs`). Read by its catalog-physical key a qualified
+    name never falls back (REQ-1366), so the reference is given its ``schema.table`` form here,
+    before governance reads it. A catalog naming any other database is left as written."""
+    import sqlglot.expressions as _exp
+
+    from provisa.pgwire.catalog_data import served_database_name
+
+    database = served_database_name(state)
+    dropped = False
+    for tbl in parsed.find_all(_exp.Table):
+        if tbl.db and tbl.catalog == database:
+            tbl.set("catalog", None)
+            dropped = True
+    return dropped
+
+
 def _reject_view_writes(parsed: Any, state: Any, gov: Any) -> None:
     """REQ-1157: a ``view_sql`` / MV-backed relation is DERIVED, not a base table, and is query-only.
 
@@ -3090,6 +3112,10 @@ async def _govern_anew(
             _metric_semantic_sql = normalized_sql
 
     _reject_physical_source_refs(_parsed_input, state)
+    if _drop_served_database(_parsed_input, state):
+        normalized_sql = _parsed_input.sql(dialect="postgres")
+        if _metric_semantic_sql is not None:
+            _metric_semantic_sql = normalized_sql
     # REQ-1157: view/MV-backed relations are query-only
     _reject_view_writes(_parsed_input, state, _governance())
     # REQ-1529: and a branch writes only through a binding whose supplier admits it.
