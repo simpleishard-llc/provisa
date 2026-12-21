@@ -21,10 +21,12 @@ the bug (26.8) and of one with no such cache (24.3), which refuses the setting's
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from contextlib import closing
 from types import SimpleNamespace
+from typing import Any
 
 import clickhouse_connect
 import psycopg2
@@ -191,10 +193,13 @@ def test_trino_reads_a_server_without_the_setting():
 # --- PostgreSQL with pg_clickhouse ---------------------------------------------------------------
 
 
-def _pg_answers(port: int, relations: list[tuple[str, str]]) -> tuple[list[list[tuple]], list[str]]:
+def _pg_answers(
+    port: int, relations: list[tuple[str, str]]
+) -> tuple[dict[str, list[list[tuple]]], list[str]]:
     """What the pg engine, pg_clickhouse attached to the server on ``port``, answers ``SELECT id
-    FROM <relation> [WHERE <filter>] ORDER BY id`` for each (relation, filter), and the SQL
-    pg_clickhouse sends ClickHouse for each (EXPLAIN VERBOSE's Remote SQL)."""
+    FROM <relation> [WHERE <filter>] ORDER BY id`` for each (relation, filter), read through each
+    of its read paths (``_READ_PATHS``), and the SQL pg_clickhouse sends ClickHouse for each
+    (EXPLAIN VERBOSE's Remote SQL)."""
     from provisa.compiler.naming import live_view_schema
     from provisa.federation.pg_backend import PgBackend
     from provisa.federation.pg_runtime import PgFederationRuntime
@@ -209,6 +214,7 @@ def _pg_answers(port: int, relations: list[tuple[str, str]]) -> tuple[list[list[
     runtime = PgFederationRuntime(engine_dsn=pg.dsn())
     try:
         statements = []
+        bounded = []
         for relation, where in relations:
             # The live view of each relation is made by its own attach, as each table of a source.
             runtime.attach_source(
@@ -229,9 +235,13 @@ def _pg_answers(port: int, relations: list[tuple[str, str]]) -> tuple[list[list[
             sql = f"SELECT id FROM {attached}.{relation}"
             if where:
                 sql += f" WHERE {where}"
-            tree = backend.lower_physical(f"{sql} ORDER BY id", generated=False)
-            statements.append(Lowered(tree, "postgres").bound(DIALECT, []))
-        answers = [_rows(runtime.run_sync(statement).rows) for statement in statements]
+            for held, limit in ((statements, ""), (bounded, " LIMIT 100")):
+                tree = backend.lower_physical(f"{sql} ORDER BY id{limit}", generated=False)
+                held.append(Lowered(tree, "postgres").bound(DIALECT, []))
+        answers = {
+            path: [read(runtime, statement) for statement in (bounded if lent else statements)]
+            for path, (read, lent) in _READ_PATHS.items()
+        }
         sent = []
         with closing(psycopg2.connect(pg.dsn())) as con, con.cursor() as cur:
             for statement in statements:
@@ -247,6 +257,31 @@ def _pg_answers(port: int, relations: list[tuple[str, str]]) -> tuple[list[list[
         pg.stop()
 
 
+def _read_lent(runtime: Any, statement: Any) -> list[tuple]:  # noqa: ANN401
+    """The rows of ``statement`` read on a connection the engine's lending pool gives."""
+    assert runtime.lends(statement)
+    stream = runtime.lent_read(statement)
+    try:
+        return _rows(asyncio.run(stream.fetch(1000)))
+    finally:
+        asyncio.run(stream.close())
+
+
+#: Each path the pg engine reads a statement on, its own connections: psycopg2's read pool, ADBC's
+#: (Arrow), and psycopg's lending pool (a statement with a stated bound), and whether it reads the
+#: bounded statement.
+_READ_PATHS = {
+    "rows": (lambda runtime, statement: _rows(runtime.run_sync(statement).rows), False),
+    "arrow": (
+        lambda runtime, statement: [
+            (value,) for value in runtime.run_arrow(statement).column("id").to_pylist()
+        ],
+        False,
+    ),
+    "lent": (_read_lent, True),
+}
+
+
 def _view_reads(named: _Named) -> list[tuple[str, str]]:
     return [(view, "") for view in named.views]
 
@@ -259,7 +294,7 @@ _PUSHED_READS = [(_PG_PUSHED.table, _filter(function)) for function in _FUNCTION
 def test_pg_clickhouse_reads_views_whose_filters_have_lambdas():
     port = int(os.environ["CLICKHOUSE_26_PORT"])
     _seed(port, _PG_VIEWS)
-    assert _pg_answers(port, _view_reads(_PG_VIEWS))[0] == _RIGHT
+    assert _pg_answers(port, _view_reads(_PG_VIEWS))[0] == dict.fromkeys(_READ_PATHS, _RIGHT)
     assert _cache_setting_sent(port, _PG_VIEWS) == {"0"}
 
 
@@ -271,7 +306,7 @@ def test_pg_clickhouse_pushes_no_lambda():
     port = int(os.environ["CLICKHOUSE_26_PORT"])
     _seed(port, _PG_PUSHED)
     answers, sent = _pg_answers(port, _PUSHED_READS)
-    assert answers == _RIGHT
+    assert answers == dict.fromkeys(_READ_PATHS, _RIGHT)
     assert len(sent) == 2
     assert not [remote for remote in sent if "->" in remote]
 
@@ -280,4 +315,4 @@ def test_pg_clickhouse_pushes_no_lambda():
 def test_pg_clickhouse_reads_a_server_without_the_setting():
     port = int(os.environ["CLICKHOUSE_24_PORT"])
     _seed(port, _PG_VIEWS)
-    assert _pg_answers(port, _view_reads(_PG_VIEWS))[0] == _RIGHT
+    assert _pg_answers(port, _view_reads(_PG_VIEWS))[0] == dict.fromkeys(_READ_PATHS, _RIGHT)
