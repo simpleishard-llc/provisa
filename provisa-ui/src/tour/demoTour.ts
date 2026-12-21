@@ -258,10 +258,14 @@ export function demoTourSteps(
     if (def.sql !== undefined) ran.set(def.key, { sql: def.sql, ...context });
     // A relationship step continuing on the Relationships page opens it again with its own search:
     // the route it would inherit searches for the step before's alias, which filters its row away.
-    const own =
-      def.relationship !== undefined && def.route === undefined && onPage === RELATIONSHIPS_PAGE
-        ? { ...def, route: onPage, capability: pageCapability }
-        : def;
+    // A term step continuing on its page opens it again naming its own term (`?open=`), under the
+    // page's capability: a route with none is refused by the itinerary.
+    const reopens =
+      def.route === undefined &&
+      onPage !== undefined &&
+      (def.term !== undefined ||
+        (def.relationship !== undefined && onPage === RELATIONSHIPS_PAGE));
+    const own = reopens ? { ...def, route: onPage, capability: pageCapability } : def;
     const shown = demoTourStep(own, examples, notebook, steps[steps.length - 1], onPage, ran);
     const step = runsAsItsRole(def) ? { ...shown, chooseFirst: rolePicker(def, onPage) } : shown;
     steps.push(def.demo !== undefined ? { ...step, demo: def.demo } : step);
@@ -526,7 +530,7 @@ function demoTourStep(
     const query = new URLSearchParams({ open: def.term });
     return {
       ...page,
-      route: `${def.route ?? onPage ?? ""}?${query.toString()}`,
+      route: `${def.route ?? ""}?${query.toString()}`,
       element: `[data-testid="glossary-detail"][data-glossary-open="${def.term}"]`,
       clearOf: { selector: GRAPH_ON_THE_PAGE, reveal: true },
     };
