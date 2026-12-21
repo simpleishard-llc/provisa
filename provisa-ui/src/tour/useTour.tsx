@@ -886,7 +886,14 @@ export function TourProvider({ children }: { children: ReactNode }) {
               document.body.classList.remove(ACTING_CLASS);
             }
             if (cancelled) return;
-            if (!acted.success) throw new Error(`Tour: ${acted.steps[acted.steps.length - 1]}`);
+            if (!acted.success) {
+              // REQ-2052: a step whose action could not be done stops naming why (the element the
+              // screen never drew), not as a page still loading. A reason the page gave first
+              // (its refusal, its failed read) stands: it is what stopped the action.
+              const why = acted.steps[acted.steps.length - 1];
+              absentReason ??= why;
+              throw new Error(`Tour: ${why}`);
+            }
           }
         }
         // Gate on the destination page's own content, not just `step.element` — that selector
