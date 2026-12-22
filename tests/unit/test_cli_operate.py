@@ -64,7 +64,8 @@ _CONFIG: dict[str, Any] = {
     ],
 }
 
-_APPLIED = json.dumps({"summary": {"domains": 2}}).encode()
+# As ImportApplyResponse answers an apply: its text_proposals are always there (REQ-2282).
+_APPLIED = json.dumps({"summary": {"domains": 2}, "text_proposals": []}).encode()
 
 
 class _Resp:

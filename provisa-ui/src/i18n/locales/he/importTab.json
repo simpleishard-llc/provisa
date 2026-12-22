@@ -47,6 +47,14 @@
     "port": "פורט",
     "database": "מסד נתונים",
     "username": "שם משתמש",
-    "password": "סיסמה"
+    "password": "סיסמה",
+    "textProposalsHeading": "עמודות בשפה טבעית שהוצעו ({{count}})",
+    "textProposalsHelp": "מדגם של כל טבלה שהייבוא הזה רשם לראשונה מציע אילו מעמודות הטקסט שלה נקראות כשפה טבעית. דבר אינו מתויג בכך: תייגו עמודה ב-natural_language בטבלה שלה כדי שהטקסט שלה יוטמע ויהיה ניתן לחיפוש.",
+    "textProposalTable": "טבלה",
+    "textProposalColumns": "עמודות בשפה טבעית",
+    "textProposalFailed": "לא ניתן היה לקרוא את המדגם: {{error}}",
+    "textProposalNotRead": "מקור זה אינו מספק מדגם, ולכן לא מוצע דבר.",
+    "textProposalSourceDeclares": "המקור שלה מצהיר בעצמו על עמודות השפה הטבעית שלה.",
+    "textProposalSuggestsKey": "המדגם מציע את {{column}}."
   }
 }
