@@ -2,8 +2,8 @@
 //
 // A `Stop` belongs to one exchange. Whoever watches the request (Python's watchdog, the compiled
 // listener) calls `cancel` from a thread of its own; the server's cancel request goes out on a
-// socket and a thread of its own, so a server that does not answer holds up neither the watcher
-// nor the statement's caller. The exchange then has `GRACE` to end.
+// socket and a thread of the module's shared pool (REQ-2445), so a server that does not answer
+// holds up neither the watcher nor the statement's caller. The exchange then has `GRACE` to end.
 
 use std::ffi::{c_char, c_int};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -86,7 +86,8 @@ impl Stop {
         state.sending = true;
         drop(state);
         let stop = self.clone();
-        let sent = std::thread::Builder::new().name("provisa-pg-cancel".into()).spawn(move || {
+        // On the module's shared pool (REQ-2445): this crate starts no thread of its own.
+        let sent = ops_runtime::submit(move || {
             key.send();
             stop.sent();
         });
@@ -134,5 +135,48 @@ impl Stop {
                 .0;
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::libpq::unloaded;
+    use std::ffi::c_void;
+    use std::ptr::NonNull;
+
+    static SENT_ON: Mutex<Vec<Option<String>>> = Mutex::new(Vec::new());
+
+    unsafe extern "C" fn cancel(_key: Opaque, _error: *mut c_char, _len: c_int) -> c_int {
+        SENT_ON
+            .lock()
+            .unwrap()
+            .push(std::thread::current().name().map(str::to_owned));
+        1
+    }
+
+    unsafe extern "C" fn free_cancel(_key: Opaque) {}
+
+    #[test]
+    fn the_cancel_request_goes_out_on_the_modules_shared_pool() {
+        let pq: &'static Libpq = Box::leak(Box::new(Libpq {
+            cancel,
+            free_cancel,
+            ..unloaded()
+        }));
+        let key = CancelKey {
+            pq,
+            key: NonNull::<c_void>::dangling().as_ptr(),
+        };
+        let stop = Stop::new();
+        assert!(stop.begin(Some(Arc::new(key))));
+        stop.cancel(Cancelled::Deadline);
+        assert!(stop.over(), "the request was still on its way after the grace");
+        let sent_on = SENT_ON.lock().unwrap().clone();
+        assert_eq!(sent_on.len(), 1, "{sent_on:?}");
+        assert!(
+            sent_on[0].as_deref().is_some_and(|n| n.starts_with("provisa-pool")),
+            "{sent_on:?}"
+        );
     }
 }

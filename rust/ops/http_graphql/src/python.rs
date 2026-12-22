@@ -1210,12 +1210,14 @@ mod here {
                 let lined = Lined { line: line.clone(), reader: Arc::new(py.None()) };
                 let started = lined.start(Vec::new(), Instant::now() + Duration::from_secs(30)).expect("the line is open");
                 let (run, mut parts) = (started.run, started.parts);
-                // Told on the listener's thread while Python holds the GIL here, and never lets it go.
+                // Told on the listener's thread (here one of the module's pool) while Python holds
+                // the GIL here, and never lets it go.
                 let (sent, got) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
+                ops_runtime::submit(move || {
                     let told = run.untaken();
                     sent.send((told, run)).expect("sent");
-                });
+                })
+                .expect("the shared pool takes it");
                 let (told, run) = got.recv_timeout(Duration::from_secs(5)).expect("untaken waited for the GIL");
                 assert!(told, "never taken");
                 assert!(PyLine(line.clone()).take(py, 0.0).expect("take").is_none(), "left in its line");
