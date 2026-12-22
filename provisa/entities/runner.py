@@ -893,6 +893,22 @@ def _store_read(
     return ordered(statement, listed) if listed else statement
 
 
+async def held_sources(store: EntityStore, entity_name: str) -> set[str]:
+    """REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every source a row of
+    ``entity_name``'s hub or values table names (``display_source``, ``source_ref``), retired
+    rows' included: what a reader's view of them is judged by."""
+    out: set[str] = set()
+    for table, column in (
+        (hub_table(entity_name), "display_source"),
+        (values_table(entity_name), "source_ref"),
+    ):
+        if not await store.exists(table):
+            continue
+        rows = await store.read(select([col(column)], _node(store, table), distinct=True))
+        out |= {str(ref) for (ref,) in rows if ref is not None}
+    return out
+
+
 async def read_links(store: EntityStore, entity_name: str, domains: list[str]) -> list[Link]:
     """Every built link of ``entity_name`` in the link tables of ``domains`` that stand in the
     store: what the entity's references are drawn from. Read as the system: what a reader is shown

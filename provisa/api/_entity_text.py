@@ -145,6 +145,8 @@ async def _hub_rows(
                     eq(c("h.excluded"), boolean(False)),
                 ]
             ),
+            # REQ-2281 (amended 2026-12-14): a name is held once per column it was read from.
+            distinct=True,
         )
     )
     return listed, tuple((str(k), str(v)) for k, v in names)

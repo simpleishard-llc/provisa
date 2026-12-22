@@ -294,11 +294,15 @@ async def _require(conn: "Connection", name: str) -> dict:
     return entity
 
 
-async def record_value_sources(conn: "Connection", name: str, tables: list[dict]) -> None:
+async def record_value_sources(
+    conn: "Connection", name: str, tables: list[dict], held: Iterable[str]
+) -> None:
     """REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): add every column entity
-    ``name`` reads values from now to those its builds have read from (``value_sources``), before
-    a build reads them, so a value it keeps is judged by the column it came from after that column
-    stops feeding it. ``tables``: the registered tables, by which an alias list's is named."""
+    ``name`` reads values from now to those its builds have read from (``value_sources``), so a
+    value it keeps is judged by the column it came from after that column stops feeding it; and
+    each source its hub and values rows name (``held``, ``runner.held_sources``) that no column
+    is known for, with none, so its values are withheld. ``tables``: the registered tables, by
+    which an alias list's is named."""
     from provisa.entities.governance import entity_value_sources
     from provisa.entities.groundings import entity_sources
 
@@ -316,6 +320,12 @@ async def record_value_sources(conn: "Connection", name: str, tables: list[dict]
         for ref, columns in sorted(sources.items())
         for table_id, column in sorted(columns)
     ]
+    recorded += [
+        {"ref": ref, "table_id": None, "column_name": None}
+        for ref in sorted(set(held))
+        if not sources.get(ref)
+    ]
+    recorded += [r for r in entity["value_sources"] if r["table_id"] is None and r not in recorded]
     if recorded != entity["value_sources"]:
         await conn.execute_core(
             update(entities).where(entities.c.name == name).values(value_sources=recorded)

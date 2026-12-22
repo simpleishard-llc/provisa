@@ -83,6 +83,12 @@ def _rule(rules: list[dict], role: str, table_id: int) -> str | None:
     return found[0]["filter_expr"].sql(dialect="postgres") if found else None
 
 
+def _withholds(rules: list[dict], role: str, table_id: int, ref: str) -> bool:
+    """Whether ``role`` is given a rule on ``table_id`` that shows no row of source ``ref``."""
+    rule = _rule(rules, role, table_id)
+    return rule is not None and f"'{ref}'" not in rule
+
+
 def _values_read(rule: str | None) -> list[tuple]:
     """The values rows a reader is given under ``rule``."""
     db = duckdb.connect()
@@ -90,7 +96,8 @@ def _values_read(rule: str | None) -> list[tuple]:
     db.execute(
         "INSERT INTO v VALUES ('h1', 'name', 'acme', 'customers.name'), "
         "('h1', 'identifier', 'a@x.com', 'accounts.email'), "
-        "('h1', 'name', 'old', NULL), ('h1', 'broader', 'h9', NULL)"
+        "('h1', 'name', 'old', NULL), ('h1', 'name', 'stranger', 'elsewhere.name'), "
+        "('h1', 'broader', 'h9', NULL)"
     )
     where = "" if rule is None else " WHERE " + sqlglot.transpile(rule, "postgres", "duckdb")[0]
     return sorted(db.execute(f"SELECT value FROM v{where}").fetchall())
@@ -105,28 +112,24 @@ def test_a_value_of_a_column_the_role_is_not_served_is_withheld():
     rules = with_held_rules([], _tables(email_readers=("a",)), _inputs(), _roles("a", "b"), {})
     assert _rule(rules, "a", _VALUES) is None
     values = _rule(rules, "b", _VALUES)
-    assert values == (
-        "(role = 'broader') OR (NOT source_ref IS NULL AND NOT source_ref IN ('accounts.email'))"
-    )
-    # The broader entities' hub rows are no copied value; a value whose source cannot be told is
-    # withheld with the rest.
+    assert values == "(role = 'broader') OR source_ref IN ('customers.name')"
+    # The broader entities' hub rows are no copied value; a value whose source cannot be told,
+    # or of a source no build recorded, is withheld with the rest.
     assert _values_read(values) == [("acme",), ("h9",)]
     assert _rule(rules, "b", _HUB) == (
-        "(display_source IS NULL) OR (NOT display_source IS NULL "
-        "AND NOT display_source IN ('accounts.email'))"
+        "(display_source IS NULL) OR display_source IN ('customers.name')"
     )
 
 
 def test_a_value_of_a_domain_the_role_does_not_reach_is_withheld():
     rules = with_held_rules([], _tables(), _inputs(), _roles("a", reach=("crm",)), {})
-    assert "'accounts.email'" in (_rule(rules, "a", _VALUES) or "")
+    assert _withholds(rules, "a", _VALUES, "accounts.email")
 
 
 def test_a_masked_source_column_withholds_its_values():
     masks = {(_ACCOUNTS, "a"): {"email": (MaskingRule(mask_type=MaskType.constant), "varchar")}}
     rules = with_held_rules([], _tables(), _inputs(), _roles("a"), masks)
-    assert "'accounts.email'" in (_rule(rules, "a", _VALUES) or "")
-    assert "'customers.name'" not in (_rule(rules, "a", _VALUES) or "")
+    assert _rule(rules, "a", _VALUES) == "(role = 'broader') OR source_ref IN ('customers.name')"
 
 
 def test_a_row_rule_on_a_source_table_withholds_its_values():
@@ -135,7 +138,7 @@ def test_a_row_rule_on_a_source_table_withholds_its_values():
          "right": "R"},
     ]  # fmt: skip
     rules = with_held_rules(resolved, _tables(), _inputs(), _roles("a"), {})
-    assert "'customers.name'" in (_rule(rules, "a", _VALUES) or "")
+    assert _withholds(rules, "a", _VALUES, "customers.name")
 
 
 def test_a_rule_already_on_the_hub_still_holds():
@@ -159,11 +162,11 @@ def test_a_source_that_is_a_view_is_judged_by_the_tables_behind_it():
     inputs = held_inputs([_entity()], declared, [], [], _IDS, tables, {view: frozenset({8})})
     masks = {(_ACCOUNTS, "a"): {"id": (MaskingRule(mask_type=MaskType.constant), "varchar")}}
     rules = with_held_rules([], tables, inputs, _roles("a"), masks)
-    assert "'v_customers.name'" in (_rule(rules, "a", _VALUES) or "")
+    assert _withholds(rules, "a", _VALUES, "v_customers.name")
     # A view whose tables cannot be told withholds its values.
     unknown = held_inputs([_entity()], declared, [], [], _IDS, tables, {view: None})
     rules = with_held_rules([], tables, unknown, _roles("a"), {})
-    assert "'v_customers.name'" in (_rule(rules, "a", _VALUES) or "")
+    assert _withholds(rules, "a", _VALUES, "v_customers.name")
 
 
 def test_a_retired_rows_value_is_judged_by_the_column_it_came_from():
@@ -181,15 +184,25 @@ def test_a_retired_rows_value_is_judged_by_the_column_it_came_from():
     }
     rules = with_held_rules([], tables, _inputs(recorded, tables), _roles("a", "b"), {})
     assert _rule(rules, "a", _HUB) is None
-    assert "'legacy.name'" in (_rule(rules, "b", _HUB) or "")
+    assert _withholds(rules, "b", _HUB, "legacy.name")
     asked = value_inputs([recorded], _DECLARED, [], [], _IDS)
     assert 30 in asked[_HUB] and 30 in asked[_VALUES]
+
+
+def test_a_source_no_column_is_known_for_is_withheld():
+    # A row naming a source its build found no column for (one ungrounded before sources were
+    # recorded) is withheld from every role, as none reads it whole.
+    recorded = _entity(value_sources=[{"ref": "old.name", "table_id": None, "column_name": None}])
+    rules = with_held_rules([], _tables(), _inputs(recorded), _roles("a"), {})
+    assert _rule(rules, "a", _VALUES) == (
+        "(role = 'broader') OR source_ref IN ('accounts.email', 'customers.name')"
+    )
 
 
 def test_a_recorded_column_whose_table_is_gone_is_withheld():
     recorded = _entity(value_sources=[{"ref": "gone.name", "table_id": 31, "column_name": "name"}])
     rules = with_held_rules([], _tables(), _inputs(recorded), _roles("a"), {})
-    assert "'gone.name'" in (_rule(rules, "a", _HUB) or "")
+    assert _withholds(rules, "a", _HUB, "gone.name")
 
 
 def test_an_alias_list_and_a_lookup_name_their_columns():
@@ -215,4 +228,4 @@ def test_a_found_name_is_judged_by_every_scanned_text():
     inputs = held_inputs([], [], builtin, texts, ids, _tables(email_readers=("a",)), {})
     rules = with_held_rules([], _tables(email_readers=("a",)), inputs, _roles("a", "b"), {})
     assert _rule(rules, "a", 9201) is None
-    assert "'text:found'" in (_rule(rules, "b", 9201) or "")
+    assert _withholds(rules, "b", 9201, "text:found")

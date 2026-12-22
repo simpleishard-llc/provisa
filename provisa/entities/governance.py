@@ -331,7 +331,10 @@ def entity_value_sources(
     if scanned:
         add(_FOUND, *scanned)
     for r in entity.get("value_sources") or ():
-        add(r["ref"], (int(r["table_id"]), r["column_name"]))
+        if r["table_id"] is None:  # a source its rows name that no column is known for
+            add(r["ref"])
+        else:
+            add(r["ref"], (int(r["table_id"]), r["column_name"]))
     return {ref: frozenset(columns) for ref, columns in out.items()}
 
 
@@ -436,10 +439,12 @@ def with_held_rules(
     roles: list[dict],
     masks: Mapping[Any, Any],
 ) -> list[dict]:
-    """``resolved`` with each hub and values table of ``inputs`` withholding, for each role of
-    ``roles``, its rows of a source the role does not read whole (:func:`_held_whole`) and those
-    of a source that cannot be told, beside any rule already resolved for it. A role reading every
-    source whole gets no rule. ``masks``: ``state.masking_rules``, link masks included."""
+    """``resolved`` with each hub and values table of ``inputs`` showing, for each role of
+    ``roles`` that does not read every source whole, only its rows of a source the role reads whole
+    (:func:`_held_whole`) -- never one of a source that cannot be told -- beside any rule already
+    resolved for it. A role reading every source whole gets no rule: its builds record every
+    source its rows name (``store.record_value_sources``), one no column is known for as none.
+    ``masks``: ``state.masking_rules``, link masks included."""
     served = {t["id"]: t for t in tables}
     reads = {
         (r["role_id"], r["table_id"]): r["filter_expr"]
@@ -450,24 +455,20 @@ def with_held_rules(
     for inp in inputs:
         behind = dict(inp.behind)
         for role in roles:
-            withheld = [
+            whole = [
                 ref
                 for ref, columns in inp.sources
-                if not _held_whole(served, columns, role, reads, masks, behind)
+                if _held_whole(served, columns, role, reads, masks, behind)
             ]
-            if not withheld:
+            if len(whole) == len(inp.sources):
                 continue
-            source = exp.column(inp.source_column)
-            known = exp.and_(
-                exp.Not(this=exp.Is(this=source.copy(), expression=exp.Null())),
-                exp.Not(
-                    this=exp.In(
-                        this=source.copy(),
-                        expressions=[exp.Literal.string(ref) for ref in withheld],
-                    )
-                ),
+            # The rows of a source the role reads whole, and those held whatever their source:
+            # a row of a source no one can tell is never among them.
+            shown = exp.In(
+                this=exp.column(inp.source_column),
+                expressions=[exp.Literal.string(ref) for ref in whole],
             )
-            rule = any_of([inp.keeps(), known])
+            rule = any_of([inp.keeps(), shown]) if whole else inp.keeps()
             key = (role["id"], inp.table_id)
             if key in reads:
                 index = next(

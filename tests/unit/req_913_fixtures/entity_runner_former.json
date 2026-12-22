@@ -25,7 +25,7 @@
  ],
  "hub_rows": [
   "SELECT hub_key, norm_name, display_name FROM \"s\".\"comp'any\" WHERE retired = FALSE AND excluded = FALSE",
-  "SELECT v.hub_key, v.value FROM \"s\".\"comp'any__values\" v JOIN \"s\".\"comp'any\" h ON h.hub_key = v.hub_key WHERE v.role = 'name' AND v.value IS NOT NULL AND h.retired = FALSE AND h.excluded = FALSE"
+  "SELECT DISTINCT v.hub_key, v.value FROM \"s\".\"comp'any__values\" v JOIN \"s\".\"comp'any\" h ON h.hub_key = v.hub_key WHERE v.role = 'name' AND v.value IS NOT NULL AND h.retired = FALSE AND h.excluded = FALSE"
  ],
  "hidden_links": [
   "SELECT COUNT(*) FROM \"s\".\"entity_links\" WHERE hub_key = 'h''1' AND ((entity = 'comp''any' AND role <> 'attribute' AND match IN ('exact', 'name', 'candidate', 'fuzzy')) OR entity = 'text:entity:comp''any')",
