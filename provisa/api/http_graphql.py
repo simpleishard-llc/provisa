@@ -575,12 +575,16 @@ class Observed:
         org_id = require_current_org()
         kept_reads.check_org(state, org_id, decided.role, decided.role_id)
         for answered in self.fields:
-            kept_reads.check_answer(answered.plan, cached=self.hit is not None)
+            if self.hit is None:
+                _check_plan(answered, state)  # its source open, before its rows are counted
+            kept_reads.check_answer(
+                answered.plan,
+                cached=self.hit is not None,
+                most=functools.partial(_most_rows, answered, state),
+            )
             # REQ-2066: judged per field; a field of a windowed view stays Python's, cached or not.
             kept_reads.check_windows(state, answered.compiled.table_ids, answered.plan.table_ids)
         if self.hit is None:
-            for answered in self.fields:
-                _check_plan(answered, state)
             _check_cut(self.fields, state)
             plan = self.fields[0].plan
             if any(
@@ -812,12 +816,18 @@ def _check_cut(fields: list[Any], state: Any) -> None:
     if all(f.plan.row_limit is None for f in fields):
         return
     for f in fields:
-        compiled = f.compiled
-        if compiled.single_row or (compiled.is_aggregate and not compiled.has_nodes):
-            continue
-        most = kept_reads.most_rows(f.plan, state)
+        most = _most_rows(f, state)
         if most is None or most > _STREAM_BATCH_ROWS:
             raise kept_reads.Pythons("a row limit may cut it past one batch")
+
+
+def _most_rows(answered: Any, state: Any) -> int | None:
+    """The most rows the field's statement can return: one for a row by its key or an aggregate of
+    no list; else what its statement states (``kept_reads.most_rows``), or None."""
+    compiled = answered.compiled
+    if compiled.single_row or (compiled.is_aggregate and not compiled.has_nodes):
+        return 1
+    return kept_reads.most_rows(answered.plan, state)
 
 
 # -- which variables a kept read binds ------------------------------------------------------------
