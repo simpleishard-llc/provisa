@@ -64,10 +64,17 @@ def org():
 @pytest.fixture
 def entity_views(monkeypatch, org):
     """A runtime holding entity party's hub and its domain crm's link view, unbuilt. Each build
-    the machinery runs is recorded in built and writes the view's stored table, after a few
-    turns of the loop (a build takes time)."""
+    the machinery runs is recorded in built and in the region's record, and writes the view's
+    stored table, after a few turns of the loop (a build takes time)."""
+    from datetime import UTC, datetime
+
     store = _Store()
     built: list[str] = []
+
+    async def built_at(tenant_db, mv_ids):
+        return {i: datetime.now(UTC) for i in mv_ids if i in built}
+
+    monkeypatch.setattr("provisa.mv.coordination.built_at", built_at)
 
     async def _build(state, kind, key, view, book):
         for _ in range(5):
@@ -107,6 +114,18 @@ async def test_a_run_started_while_another_builds_builds_nothing_again(entity_vi
     assert sorted(entity_views.built) == sorted(set(entity_views.built))
     assert len(entity_views.built) == 2
     assert sorted(one + two) == sorted(entity_views.built)
+
+
+async def test_a_view_whose_table_stands_without_a_recorded_build_is_built(entity_views):
+    """The text scanner writes a link table's mentions into its stored table before the view's
+    first build reaches it: the table stands, but no build of the view is recorded, and a read of
+    it is refused until one is (REQ-1920). The first builds build it."""
+    state = entity_views.state
+    links = served.link_table("crm")
+    entity_views.store.standing.add(links.mv_id)
+    ran = await views.first_builds(state)
+    assert links.mv_id in ran
+    assert sorted(entity_views.built) == sorted([links.mv_id, served.hub_table("party").mv_id])
 
 
 async def test_with_no_entity_view_registered_nothing_is_started(org):
