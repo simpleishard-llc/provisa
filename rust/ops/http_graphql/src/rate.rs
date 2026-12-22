@@ -21,6 +21,10 @@ struct Bucket {
     others: usize,
     /// The oldest request any worker had admitted within the window, as of the last save.
     oldest: Option<f64>,
+    /// When the last save brought them back. Older than the window, they say nothing: what the
+    /// others admitted then is out of it, and this worker limits on its own count until a save
+    /// answers again (REQ-2404: the shared store out of reach).
+    settled: f64,
     /// When it was last asked of.
     used: f64,
 }
@@ -54,8 +58,15 @@ impl Rates {
     pub fn allow(&self, key: &str, limit: u32, window: f64, at: f64) -> Result<f64, f64> {
         let mut buckets = self.held();
         if !buckets.contains_key(key) {
-            let bucket =
-                Bucket { window, own: VecDeque::new(), unsaved: Vec::new(), others: 0, oldest: None, used: at };
+            let bucket = Bucket {
+                window,
+                own: VecDeque::new(),
+                unsaved: Vec::new(),
+                others: 0,
+                oldest: None,
+                settled: at,
+                used: at,
+            };
             buckets.insert(key.into(), bucket);
         }
         let bucket = buckets.get_mut(key).expect("inserted above");
@@ -63,6 +74,9 @@ impl Rates {
         bucket.used = at;
         while bucket.own.front().is_some_and(|&stamp| stamp <= at - window) {
             bucket.own.pop_front();
+        }
+        if at - bucket.settled >= window {
+            (bucket.others, bucket.oldest) = (0, None);
         }
         if bucket.own.len() + bucket.others >= limit as usize {
             let first = match (bucket.own.front(), bucket.oldest) {
@@ -124,6 +138,7 @@ impl Rates {
         let saved = bucket.own.len().saturating_sub(bucket.unsaved.len());
         bucket.others = total.saturating_sub(saved);
         bucket.oldest = oldest;
+        bucket.settled = at;
     }
 }
 
@@ -170,6 +185,17 @@ mod tests {
         assert_eq!(&*taken[0].stamps, &[10.15][..]);
         rates.settle("r", 2, Some(10.0), 10.6);
         assert!(rates.allow("r", 3, 1.0, 10.7).is_ok());
+    }
+
+    #[test]
+    fn what_the_others_admitted_says_nothing_once_no_save_has_answered_for_a_window() {
+        let rates = Rates::default();
+        rates.allow("r", 3, 1.0, 10.0).unwrap();
+        rates.take(10.1);
+        rates.settle("r", 5, Some(9.9), 10.2);
+        assert!(rates.allow("r", 3, 1.0, 10.5).is_err());
+        // No save has answered since: the worker limits on its own count.
+        assert!(rates.allow("r", 3, 1.0, 11.25).is_ok());
     }
 
     #[test]

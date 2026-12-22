@@ -189,12 +189,35 @@ def test_what_the_burst_spent_holds_on_both_paths_until_its_window_ends(server):
     assert _ask(server, _READ, role="limited", **_PYTHONS).status == 200
 
 
+def test_the_requests_of_both_paths_are_saved_to_the_shared_store(server, store):
+    """The worker gives the store, in the background, every request either path admitted: the
+    other workers count them from there."""
+    import redis
+
+    _quiet()
+    _kept(server, _READ, "limited")
+    _quiet()
+    served = _state(server)["served"]
+    assert _ask(server, _READ, role="limited").status == 200
+    assert _ask(server, _READ, role="limited").status == 200
+    assert _ask(server, _READ, role="limited", **_PYTHONS).status == 200
+    assert _state(server)["served"] == served + 2
+    time.sleep(0.5)  # past a save
+    held = redis.Redis.from_url(store.url(), decode_responses=True)
+    (key,) = [k for k in held.scan_iter(match="rl:*") if k.endswith(":limited")]
+    members = held.zrange(key, 0, -1)
+    assert len(members) == 3, members
+    # Each named as the worker's own, apart from every other worker's.
+    assert len({m.split(":")[1] for m in members}) == 1, members
+
+
 @pytest.mark.parametrize("pythons", [False, True], ids=["adapter", "python"])
 def test_the_processors_time_a_limited_roles_read_takes(server, pythons, capsys):
     """The time and the CPU a request of a role that has a limit takes on each path; Python's is
     what every such request took before the adapter counted them."""
     _quiet()
-    _kept(server, _READ, "busy")
+    if not pythons:
+        _kept(server, _READ, "busy")
     body = json.dumps({"query": _READ}).encode()
     worker = psutil.Process(server.worker_pids()[0])
     count = 2000 if not pythons else 500
