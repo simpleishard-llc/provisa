@@ -1,27 +1,32 @@
 #!/bin/bash
-# The Rust crates' own tests (cargo test), for every crate under rust/, or for the ones named:
-#   rust/test.sh [directory under rust/ ...]
-# Each directory in CRATES holds the Cargo.lock its tests run on; encoders is the workspace of the
-# compiled operations (rust/ops), tested with their Python modules on, as the wheels are built.
+# The Rust crates' own tests (cargo test), for every crate of the workspace (rust/encoders, REQ-2445),
+# or for the crates named (Cargo package names, as `cargo test -p` takes them):
+#   rust/test.sh [crate ...]
+# Every crate is tested on the workspace's one lock, with the Python modules on, as the wheels are
+# built. The vendored chrono-tz is tested as upstream tests it (its lib, with serde); the other
+# vendored crates (chrono-tz-build, ryu-pg) run no tests here.
 # The crates are Python extensions (pyo3's extension-module), which leaves libpython unlinked; the
 # test binaries link PYO3_PYTHON's (the venv's python unless it is set).
 set -euo pipefail
-CRATES=(pgwire pgwire/third_party/chrono-tz encoders/grpc encoders/json encoders)
-[ "$#" -eq 0 ] || CRATES=("$@")
 root="$(cd "$(dirname "$0")/.." && pwd)"
 export PYO3_PYTHON="${PYO3_PYTHON:-$root/.venv/bin/python}"
 libdir="$("$PYO3_PYTHON" -c "import sysconfig; print(sysconfig.get_config_var('LIBDIR'))")"
 version="$("$PYO3_PYTHON" -c "import sysconfig; print(sysconfig.get_config_var('LDVERSION'))")"
 export RUSTFLAGS="-L $libdir -l python$version"
 export DYLD_LIBRARY_PATH="$libdir" LD_LIBRARY_PATH="$libdir"
-# One build of the crates they share.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/rust/encoders/target/tests}"
+cd "$root/rust/encoders"
 failed=()
-for crate in "${CRATES[@]}"; do
-  echo "== rust/$crate"
+if [ "$#" -eq 0 ]; then
+  echo "== workspace"
+  cargo test --locked --workspace --no-fail-fast --exclude chrono-tz --exclude chrono-tz-build --exclude ryu-pg || failed+=(workspace)
+  set -- chrono-tz
+fi
+for crate in "$@"; do
+  echo "== $crate"
   features=()
   # Upstream's serde tests are behind its serde feature; the other is the one the encoders build with.
-  [ "$crate" != pgwire/third_party/chrono-tz ] || features=(--lib --features serde,filter-by-regex)
-  (cd "$root/rust/$crate" && cargo test --locked --workspace --no-fail-fast ${features[@]+"${features[@]}"}) || failed+=("$crate")
+  [ "$crate" != chrono-tz ] || features=(--lib --features serde,filter-by-regex)
+  cargo test --locked -p "$crate" --no-fail-fast ${features[@]+"${features[@]}"} || failed+=("$crate")
 done
 [ "${#failed[@]}" -eq 0 ] || { echo "rust tests failed in: ${failed[*]}" >&2; exit 1; }

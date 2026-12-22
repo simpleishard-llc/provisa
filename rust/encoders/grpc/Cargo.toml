@@ -19,7 +19,3 @@ itoa = "1"
 # path) on the same chrono-tz build, so both encoders read one tz database.
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 chrono-tz = { path = "../../pgwire/third_party/chrono-tz", default-features = false, features = ["std", "filter-by-regex"] }
-
-[profile.release]
-lto = "fat"
-codegen-units = 1

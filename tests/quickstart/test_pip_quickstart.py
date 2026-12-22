@@ -27,11 +27,22 @@ from pathlib import Path
 
 import pytest
 
-from tests.quickstart.harness import STARTING, check_starts_the_demo
+from tests.quickstart.harness import (
+    BARE,
+    STARTING_RELEASED,
+    check_bare_install_refuses,
+    check_starts_the_demo,
+)
 
 pytestmark = [pytest.mark.local_platform]
 
 
-@pytest.mark.parametrize("name", list(STARTING))
+@pytest.mark.parametrize("name", list(STARTING_RELEASED))
 def test_quickstart_starts_the_demo(name: str, tmp_path: Path) -> None:
-    check_starts_the_demo(STARTING[name], tmp_path)
+    check_starts_the_demo(STARTING_RELEASED[name], tmp_path)
+
+
+def test_bare_install_refuses_to_start_naming_the_extra(tmp_path: Path) -> None:
+    """The current release: ``pip install provisa`` carries no embedding library; startup names
+    what to install (harness.BARE)."""
+    check_bare_install_refuses(BARE, tmp_path)
