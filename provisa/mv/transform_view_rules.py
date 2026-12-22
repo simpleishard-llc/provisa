@@ -577,7 +577,10 @@ def _type_written(node: exp.DataType) -> str:
     if isinstance(node.this, str):
         # A type sqlglot holds by the name written (``regclass``, ``oid``).
         return node.this.lower()
-    return exp.DataType(this=node.this).sql(dialect="postgres").lower()
+    from sqlglot.dialects.postgres import Postgres  # noqa: PLC0415
+
+    # The PostgreSQL generator's name for the type, else the type's own: no SQL is rendered.
+    return str(Postgres.Generator.TYPE_MAPPING.get(node.this, node.this.value)).lower()
 
 
 def _engine_syntax(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
