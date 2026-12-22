@@ -17,6 +17,7 @@ recorder registers at (REQ-2445)."""
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import subprocess
@@ -152,3 +153,19 @@ def test_the_module_serves_every_crate_as_its_submodule():
         assert f'add_encoder(m, "{name}",' in lib or f'm.add("{name}",' in lib, name
     # The one init Python finds: the crates it links serve no module of their own to Python.
     assert len(re.findall(r"^#\[pymodule\]", lib, re.M)) == 1
+
+
+def test_the_runtime_core_cannot_take_the_gil_and_its_stub_names_what_python_reads():
+    """As each compiled operation: only src/python.rs, behind the `python` feature, names pyo3."""
+    crate = RUST / "ops" / "runtime"
+    cargo = _toml(crate / "Cargo.toml")
+    assert cargo["dependencies"]["pyo3"]["optional"] is True
+    assert cargo["features"] == {"python": ["dep:pyo3"]}
+    for path in (crate / "src").rglob("*.rs"):
+        if path.name != "python.rs":
+            assert "pyo3" not in path.read_text(), path
+    from provisa._encoders import runtime
+
+    served = {n for n in dir(runtime) if not n.startswith("_")}
+    stub = ast.parse((REPO / "provisa" / "_encoders" / "runtime.pyi").read_text())
+    assert served == {n.name for n in stub.body if isinstance(n, ast.FunctionDef)}

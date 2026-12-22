@@ -43,8 +43,6 @@ OPERATIONS = (
     "http_graphql",
     "listener",
     "mysqlexec",
-    # REQ-2445: the module's threads.
-    "runtime",
 )
 
 
