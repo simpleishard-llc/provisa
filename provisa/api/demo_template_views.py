@@ -61,11 +61,15 @@ async def build_views(org_id: str, config: Any) -> list[str]:
     from provisa.api.app import state
     from provisa.api.demo_replicas import built_view_tables
     from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.entities import views as entity_views
     from provisa.reference_library.domain_tables import first_builds, owned_builds
 
     token = set_current_org(org_id)
     try:
         await first_builds(state)
+        # REQ-2281: its entity views (owned reads, checked with the library's tables below) are
+        # the entity machinery's to build, not the library's.
+        await entity_views.first_builds(state)
         unresolved: dict[str, str] = {}
         ids = set(built_view_tables(config))
         for mv_id in _inputs_first(state, ids, unresolved):
