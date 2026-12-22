@@ -862,3 +862,64 @@ def expression_misuse(ast: CypherAST) -> CypherMistake | None:
                         aggregate=call,
                     )
     return None
+
+
+#: The functions a Cypher statement may call by a bare name: Neo4j's built-in functions (its
+#: Cypher manual's function list), and log2(), which Provisa adds. A namespaced name
+#: (apoc.text.join, date.truncate) is no bare name: the translator lowers Cypher's own, and the
+#: role's Cypher command bindings resolve the rest, refusing one they do not hold by name.
+CYPHER_FUNCTIONS = frozenset(
+    {
+        # aggregating
+        "avg", "collect", "count", "max", "min", "percentilecont", "percentiledisc", "stdev",
+        "stdevp", "sum",
+        # predicate
+        "exists", "isempty",
+        # scalar
+        "char_length", "character_length", "coalesce", "elementid", "endnode", "head", "id",
+        "last", "length", "nullif", "properties", "randomuuid", "size", "startnode", "timestamp",
+        "toboolean", "tobooleanornull", "tofloat", "tofloatornull", "tointeger",
+        "tointegerornull", "type", "valuetype",
+        # list
+        "keys", "labels", "nodes", "range", "relationships", "reverse", "tail",
+        "tobooleanlist", "tofloatlist", "tointegerlist", "tostringlist",
+        # mathematical
+        "abs", "ceil", "floor", "isnan", "rand", "round", "sign", "e", "exp", "log", "log10",
+        "log2", "sqrt", "acos", "asin", "atan", "atan2", "cos", "cot", "degrees", "haversin",
+        "pi", "radians", "sin", "tan",
+        # string
+        "btrim", "left", "lower", "ltrim", "normalize", "replace", "right", "rtrim", "split",
+        "substring", "tolower", "tostring", "tostringornull", "toupper", "trim", "upper",
+        # spatial and temporal
+        "point", "date", "datetime", "localdatetime", "localtime", "time", "duration",
+    }
+)  # fmt: skip
+
+
+def _calls(node: object, out: list[FunctionCall]) -> None:
+    """Every function call ``node`` holds, in the order the statement writes them, through every
+    clause and expression under it."""
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            _calls(item, out)
+        return
+    if not dataclasses.is_dataclass(node) or isinstance(node, type):
+        return
+    if isinstance(node, FunctionCall):
+        out.append(node)
+    for f in dataclasses.fields(node):
+        _calls(getattr(node, f.name), out)
+
+
+def unknown_function(ast: CypherAST) -> CypherMistake | None:
+    """The refusal of a call to a function Cypher does not have, in Neo4j's words ("Unknown
+    function 'stats'"): never handed to the engine, whose own function of that name (DuckDB's
+    stats()) would answer it with a value Cypher never gives."""
+    found: list[FunctionCall] = []
+    _calls(ast, found)
+    for call in found:
+        if "." not in call.name and call.name.lower() not in CYPHER_FUNCTIONS:
+            return CypherMistake(
+                "cypher.unknown_function", f"Unknown function '{call.name}'", name=call.name
+            )
+    return None
