@@ -1,0 +1,7 @@
+NAME                           LOCATION       LOCATION_SCOPE  SIZE_GB  TYPE         STATUS
+provisa-saas-control-db        us-central1-a  zone            10       pd-balanced  READY
+provisa-saas-coordinator       us-central1-a  zone            100      pd-standard  READY
+provisa-saas-coordinator-data  us-central1-a  zone            100      pd-standard  READY
+provisa-saas-front-door        us-central1-a  zone            30       pd-standard  READY
+provisa-saas-sandbox           us-central1-a  zone            100      pd-standard  READY
+provisa-dev-runner             us-central1-b  zone            100      pd-balanced  READY
