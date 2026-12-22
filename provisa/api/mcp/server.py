@@ -1023,7 +1023,9 @@ def build_mcp_server(state: Any):
         cypher: str, params: dict | None = None, limit: int | None = None, role: str | None = None
     ) -> dict:
         """Run Cypher under your role; returns rows and the graph's elements (input to
-        render_graph). Get labels and properties from cypher_field_names first."""
+        render_graph). Get labels and properties from cypher_field_names first. It runs in your
+        own graph session, the one the Cypher page and Bolt use for you: a label a CREATE made
+        there is matched too, though cypher_field_names lists only the catalog's."""
         # Elements: nodes [{data: {id, label, tableLabel, properties}}], edges [{data: {id, source,
         # target, label, properties}}], properties as the role sees them.
         return await tools.run_cypher(
