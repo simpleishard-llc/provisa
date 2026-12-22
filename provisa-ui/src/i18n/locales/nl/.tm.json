@@ -12851,5 +12851,7 @@
   "nl/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "nl/yourData.json::yourData.rest": "REST",
   "nl/yourData.json::yourData.sql": "SQL",
-  "nl/yourData.json::yourData.title": "Your data"
+  "nl/yourData.json::yourData.title": "Your data",
+  "nl/queryPage.json::queryPage.roundTripMs": "Round trip {{ms}} ms",
+  "nl/queryPage.json::queryPage.serverPhasesMs": "Server: prep {{prep}} · query {{query}} · audit {{audit}} · stats {{stats}} ms"
 }

@@ -26,6 +26,7 @@ import base64
 import pytest
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from tests.timed_answers import untimed
 
 
 def test_a_websocket_to_the_admin_graphql_api_runs_no_query(monkeypatch):
@@ -247,5 +248,5 @@ def test_a_data_graphql_subscribe_is_resolved_with_the_identity_http_resolves(
         json={"query": "subscription { whoami }"},
         headers={"authorization": _SIGNED_IN},
     )
-    assert over_http.json() == {"data": {"whoami": "su-ws"}}
+    assert untimed(over_http.json()) == {"data": {"whoami": "su-ws"}}
     assert resolved == ["su-ws", "su-ws"]

@@ -34,6 +34,7 @@ from provisa.executor.result import QueryResult
 from provisa.transpiler.router import Route
 from tests.unit.json_encoder.rows import field_answer
 from tests.helpers import stand_in_delivery, stand_in_plan
+from tests.timed_answers import untimed
 
 _HINT = CacheHint(opt_in=True, ttl=30, debug_trace=False)
 
@@ -342,9 +343,10 @@ def test_a_named_threshold_is_a_redirect_the_graphql_request_asks_for(monkeypatc
     monkeypatch.setattr(endpoint, "_execute_one_field", _field)
     monkeypatch.setattr(endpoint, "_streamed_answer", _never)
 
-    assert json.loads(bytes(h.call(**headers).body)) == {
+    assert untimed(json.loads(bytes(h.call(**headers).body))) == {
         "data": {"orders": None},
         "redirect": _HANDLE,
     }
-    assert json.loads(bytes(h.call(**headers).body)) == {"data": {"orders": [{"id": 1}]}}
+    answered = untimed(json.loads(bytes(h.call(**headers).body)))
+    assert answered == {"data": {"orders": [{"id": 1}]}}
     assert [(d.over_threshold, d.config.threshold) for d in asked] == [(True, 25)] * 2
