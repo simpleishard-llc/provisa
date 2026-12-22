@@ -14,43 +14,93 @@ not end, and lines naming each step of a view build's record."""
 from __future__ import annotations
 
 import asyncio
-import faulthandler
 import io
 import logging
 import sys
+import threading
+import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Any
 
 log = logging.getLogger("provisa.diag")
+
+_WATCHES: dict[str, list[threading.Timer]] = {}
 
 
 def say(msg: str, *args: object) -> None:
     log.warning("DIAG " + msg, *args)
 
 
-def _tasks(label: str) -> None:
-    say("%s: still running; every task's stack follows", label)
-    for task in asyncio.all_tasks():
-        buf = io.StringIO()
-        task.print_stack(file=buf)
-        say("task %s:\n%s", task.get_name(), buf.getvalue())
+def _chain(task: "asyncio.Task[Any]") -> str:
+    """The awaits a task is parked in, outermost first, down to the future it waits on."""
+    out = io.StringIO()
+    coro: Any = task.get_coro()
+    while coro is not None:
+        frame = (
+            getattr(coro, "cr_frame", None)
+            or getattr(coro, "gi_frame", None)
+            or getattr(coro, "ag_frame", None)
+        )
+        if frame is not None:
+            out.write(f"  {frame.f_code.co_filename}:{frame.f_lineno} in {frame.f_code.co_name}\n")
+        nxt = (
+            getattr(coro, "cr_await", None)
+            or getattr(coro, "gi_yieldfrom", None)
+            or getattr(coro, "ag_await", None)
+        )
+        if nxt is None or not (
+            hasattr(nxt, "cr_frame") or hasattr(nxt, "gi_frame") or hasattr(nxt, "ag_frame")
+        ):
+            if nxt is not None:
+                out.write(f"  awaits {nxt!r}\n")
+            break
+        coro = nxt
+    return out.getvalue()
+
+
+def _dump(label: str, loop: "asyncio.AbstractEventLoop") -> None:
+    say("%s: still running; every thread's stack follows", label)
+    for ident, frame in sys._current_frames().items():
+        say("thread %s:\n%s", ident, "".join(traceback.format_stack(frame)))
+    try:
+        tasks = asyncio.all_tasks(loop)
+    except RuntimeError as exc:
+        say("tasks of the loop not read: %r", exc)
+        return
+    for task in tasks:
+        say("task %s:\n%s", task.get_name(), _chain(task))
+
+
+def arm(label: str, after_s: float = 60.0) -> None:
+    """Start watching ``label``: past ``after_s`` (and four times it) every thread's stack and every
+    task's chain of awaits on the running loop are logged, from a thread of its own."""
+    say("%s: begins", label)
+    loop = asyncio.get_running_loop()
+    timers = [threading.Timer(after_s * n, _dump, (label, loop)) for n in (1, 4)]
+    for timer in timers:
+        timer.daemon = True
+        timer.start()
+    for old in _WATCHES.pop(label, []):
+        old.cancel()
+    _WATCHES[label] = timers
+
+
+def disarm(label: str, outcome: str = "ends") -> None:
+    for timer in _WATCHES.pop(label, []):
+        timer.cancel()
+    say("%s: %s", label, outcome)
 
 
 @contextmanager
 def watched(label: str, after_s: float = 60.0) -> Iterator[None]:
-    """Log ``label``'s start and end; past ``after_s`` every task's stack, and every thread's
-    (faulthandler, in case the loop's thread is blocked)."""
-    say("%s: begins", label)
-    loop = asyncio.get_running_loop()
-    handles = [loop.call_later(after_s * n, _tasks, label) for n in (1, 4)]
-    faulthandler.dump_traceback_later(after_s * 1.5, repeat=False, file=sys.stderr)
+    """Log ``label``'s start and end, and watch it (:func:`arm`) while it runs."""
+    arm(label, after_s)
+    outcome = "ends"
     try:
         yield
     except BaseException as exc:
-        say("%s: raised %r", label, exc)
+        outcome = f"raised {exc!r}"
         raise
     finally:
-        faulthandler.cancel_dump_traceback_later()
-        for handle in handles:
-            handle.cancel()
-        say("%s: ends", label)
+        disarm(label, outcome)
