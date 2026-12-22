@@ -580,6 +580,11 @@ class _RowBackend:
         del state
         return ReplicaAddress("main", replica_table_name(source_id, schema_name, table_name))
 
+    async def after_replica_swap(self, state):
+        """As EngineBackend.after_replica_swap: this engine reads its store's tables as they are,
+        so a table the row cache makes there needs nothing more (REQ-1914)."""
+        del state
+
 
 class _Loader:
     def __init__(self):
