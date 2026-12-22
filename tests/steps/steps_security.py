@@ -1003,7 +1003,17 @@ def role_specific_masks_applied(shared_data: dict) -> None:
     assert 'AS "salary"' in sql_analyst
 
     assert "PROVISA_REGEX_REPLACE" not in sql_viewer
-    assert 'NULL AS "salary"' in sql_viewer
+    # A constant mask on a non-text column reads as NULL of the column's declared type (#431,
+    # d0be12bd27): a filter on the masked column compares as an integer and matches no row.
+    (viewer_users,) = [
+        s
+        for s in sqlglot.parse_one(sql_viewer, read="postgres").find_all(exp.Subquery)
+        if s.alias == "users"
+    ]
+    (masked,) = viewer_users.this.expressions
+    assert masked.alias == "salary"
+    assert isinstance(masked.this, exp.Cast) and isinstance(masked.this.this, exp.Null)
+    assert masked.this.to.is_type(exp.DataType.Type.INT)
 
     assert len({sql_admin, sql_analyst, sql_viewer}) == 3
 
