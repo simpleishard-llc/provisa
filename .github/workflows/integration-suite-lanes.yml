@@ -375,9 +375,32 @@ jobs:
         with:
           phase: prime
 
+  # The jars tests/maven_jars.py pins are asked of Maven Central once per run at most, here: the
+  # suite's lanes need this job and take a missed cache entry from its artifact
+  # (.github/actions/maven-jars). Run 50990508638: main's entry was evicted, and every test that
+  # loads a jar asked Maven Central at once (HTTP 429 past the waiter's limit).
+  maven-jars:
+    name: Maven jars
+    needs: plan
+    if: github.event_name != 'schedule' && needs.plan.outputs.suite == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - uses: ./.github/actions/maven-jars
+        with:
+          phase: prime
+          script: tests/maven_jars.py
+          path: ~/.cache/provisa-test-jars
+
   suite:
     name: ${{ matrix.lane }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }}
-    needs: [plan, trino-plugins, pgwire-bundles]
+    needs: [plan, trino-plugins, pgwire-bundles, maven-jars]
     if: github.event_name != 'schedule' && needs.plan.outputs.suite == 'true'
     # packages: read: the lane pulls the Splunk CIM add-on from the private image
     # ghcr.io/simpleishard-llc/splunk-cim (scripts/fetch-splunk-cim.sh) with this token.
