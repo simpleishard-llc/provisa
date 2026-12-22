@@ -468,22 +468,37 @@ async def carry_entity_view_builds(template_org: str, org_id: str) -> list[dict]
     if not wanted:
         raise RuntimeError(f"{template_org} registers none of its demo's entities")
     async with _state_db(template_org).acquire() as conn:
-        builds = [
+        rows = [
             dict(r._mapping)
             for r in (
                 await conn.execute_core(
-                    select(mv_build_state).where(
-                        mv_build_state.c.mv_id.in_(wanted), mv_build_state.c.status == "fresh"
-                    )
+                    select(mv_build_state).where(mv_build_state.c.mv_id.in_(wanted))
                 )
             ).fetchall()
         ]
-    missing = sorted(set(wanted) - {b["mv_id"] for b in builds})
-    if missing:
+    unbuilt = not_built(wanted, rows)
+    if unbuilt:
         raise RuntimeError(
-            f"the {template_org} record holds these entity views as not built: {', '.join(missing)}"
+            f"the {template_org} record holds these entity views as not built: {'; '.join(unbuilt)}"
         )
-    return await _carry_records(org_id, builds)
+    return await _carry_records(org_id, [b for b in rows if b["status"] == "fresh"])
+
+
+def not_built(wanted: list[str], rows: list[dict]) -> list[str]:
+    """Each of the views ``wanted`` whose build record (``rows``, ``mv_build_state``) does not hold
+    it built, with what it holds instead: no record, a build under way and until when its claim
+    holds, or the error the last build ended with."""
+    by_id = {row["mv_id"]: row for row in rows}
+    out = []
+    for mv_id in sorted(wanted):
+        row = by_id.get(mv_id)
+        if row is None:
+            out.append(f"{mv_id} (no record)")
+        elif row["status"] == "refreshing":
+            out.append(f"{mv_id} (refreshing, its claim held until {row['lease_until']})")
+        elif row["status"] != "fresh":
+            out.append(f"{mv_id} ({row['status']}: {row['last_error']})")
+    return out
 
 
 async def copy_views_to_sandbox(template_org: str, org_id: str, table_of: dict[str, str]) -> None:

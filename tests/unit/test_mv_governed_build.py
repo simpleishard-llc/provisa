@@ -300,7 +300,7 @@ def test_the_event_loop_wires_only_the_views_this_region_builds(node_in):
         view = _view()
         view.id, view.target_table, view.region = mv_id, f"mv_{mv_id}", region
         reg.register(view)
-    assert sorted(v.id for v in _views_built_here(reg, "acme")) == ["everywhere", "ours"]
+    assert sorted(v.id for v in _views_built_here(reg)) == ["everywhere", "ours"]
 
 
 class _StagingEngine(_Engine):
