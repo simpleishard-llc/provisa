@@ -169,10 +169,10 @@ def test_the_compose_services_carry_their_configurations_environment() -> None:
     assert more["apollo"] == got["apollo"]
 
 
-def test_the_receiver_runs_on_the_systems_core_not_a_candidates() -> None:
-    plan = cs.CpuPlan((0, 8), (1, 9), (2, 10), (3, 11))
+def test_the_receiver_runs_on_the_services_cores_not_a_candidates() -> None:
+    plan = cs.CpuPlan((0, 8), (1, 9), (2, 10), (3, 11), (4, 12))
     service = cs.receiver_service(5000, plan)
-    assert service["cpuset"] == "0,8"
+    assert service["cpuset"] == "4,12"
     assert service["ports"] == ["127.0.0.1:5000:4318"]
 
 

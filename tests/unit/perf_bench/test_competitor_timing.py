@@ -69,6 +69,66 @@ def test_a_split_wanting_more_cores_than_the_host_has_is_refused() -> None:
         cs.cpu_plan(cs.physical_cores(N2_16_SIBLINGS), postgresql=3, product=2, harness=3)
 
 
+def test_the_services_cores_sit_between_the_product_and_the_load_generator() -> None:
+    """Maintainer 2026-12-22: Redis and the OTLP receiver on whole cores of their own, outside
+    every product's cgroup, and the load generator widened on a larger host."""
+    n2_32 = [f"{i % 16},{i % 16 + 16}" for i in range(32)]
+    plan = cs.cpu_plan(cs.physical_cores(n2_32), postgresql=2, product=2, harness=10, services=1)
+    assert plan.system == (0, 16)
+    assert plan.postgresql == (1, 2, 17, 18)
+    assert plan.product == (3, 4, 19, 20)
+    assert plan.services == (5, 21)
+    assert len(plan.harness) == 20
+    parts = [plan.system, plan.postgresql, plan.product, plan.services, plan.harness]
+    every = [cpu for part in parts for cpu in part]
+    assert len(every) == len(set(every)) == 32
+
+
+def test_without_services_cores_redis_and_the_receiver_share_the_systems_core() -> None:
+    plan = cs.cpu_plan(cs.physical_cores(N2_16_SIBLINGS), postgresql=2, product=2, harness=3)
+    assert plan.services == plan.system == (0, 8)
+
+
+def test_a_services_core_counts_against_the_host() -> None:
+    with pytest.raises(ValueError, match="needs 9 physical cores"):
+        cs.cpu_plan(
+            cs.physical_cores(N2_16_SIBLINGS), postgresql=2, product=2, harness=3, services=1
+        )
+
+
+def test_redis_runs_in_its_own_container_on_the_services_cores_with_a_memory_limit() -> None:
+    plan = cs.CpuPlan((0, 8), (1, 9), (2, 10), (3, 11), (4, 12))
+    service = cs.redis_service(5001, plan, "2g")
+    assert service["image"] == cs.REDIS_IMAGE
+    assert service["cpuset"] == "4,12"
+    assert service["mem_limit"] == "2g"
+    assert service["ports"] == ["127.0.0.1:5001:6379"]
+    # a cache, not a store: nothing written to disk
+    assert service["command"] == ["redis-server", "--save", "", "--appendonly", "no"]
+
+
+def test_provisa_uses_the_external_redis_not_the_embedded_one() -> None:
+    assert cs.redis_env(5001) == {
+        "PROVISA_REDIS_EMBEDDED": "0",
+        "REDIS_URL": "redis://127.0.0.1:5001/0",
+    }
+
+
+def test_each_step_meters_redis_and_the_receiver_beside_postgresql() -> None:
+    class _Meters:
+        def cpu_seconds(self, product: str) -> float:
+            return {"provisa": 1.0}[product]
+
+        def postgresql_cpu_seconds(self) -> float:
+            return 2.0
+
+        def service_cpu_seconds(self, name: str) -> float:
+            return {cs.REDIS: 3.0, cs.RECEIVER: 4.0}[name]
+
+    got = {k: read() for k, read in ct.cpu_meters(_Meters(), "provisa").items()}  # type: ignore[arg-type]
+    assert got == {"provisa": 1.0, "postgresql": 2.0, "redis": 3.0, "otlp": 4.0}
+
+
 def test_a_cpuset_is_written_as_docker_and_cgroup_v2_read_it() -> None:
     assert cs.cpuset_text((3, 4, 11, 12)) == "3,4,11,12"
 
@@ -537,6 +597,7 @@ def test_every_competitor_is_pinned_to_the_product_cores_and_postgresql_to_its_o
     ports = {"postgresql": 1, **{p: i + 2 for i, p in enumerate(cc.PRODUCTS)}}
     services = cs.pinned_services(cl.compose_services(ports, "16g"), plan)["services"]
     assert services["postgresql"]["cpuset"] == "1,2,9,10"
+    assert cs.REDIS not in services  # its own cpuset and limit: redis_service
     for p in ("hasura", "postgraphile", "constellation", "apollo"):
         assert services[p]["cpuset"] == "3,4,11,12"
         assert services[p]["mem_limit"] == "16g"

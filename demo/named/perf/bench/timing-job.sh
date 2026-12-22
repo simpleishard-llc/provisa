@@ -84,7 +84,10 @@ bench() {
   PROVISA_SOURCE_PG_PASSWORD=$(openssl rand -hex 24)
   export PROVISA_SOURCE_PG_PASSWORD
   local script=$1 name=$2; shift 2
+  # Provisa's server log, copied beside the step's results when each server stops
+  # (isolated_server._keep_log)
   # shellcheck disable=SC2086
+  PROVISA_TEST_SERVER_LOG_DIR=~/out/"$name"/provisa-log \
   PYTHONPATH=.:demo/named/perf/bench .venv/bin/python "demo/named/perf/bench/$script" run \
     --out ~/out/"$name" --mem-limit "$MEM_LIMIT" --months $MONTHS $PRODUCTS "$@"
 }
