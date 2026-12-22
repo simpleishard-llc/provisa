@@ -1896,19 +1896,28 @@ def otel_spans():
     # ignored and our exporter would never receive spans. So attach the exporter
     # to whichever real provider is active; only install a fresh one if the
     # current provider is still the API default (ProxyTracerProvider).
+    from provisa import otel_compat
+
     exporter = InMemorySpanExporter()
     processor = SimpleSpanProcessor(exporter)
     current = trace.get_tracer_provider()
-    if isinstance(current, TracerProvider):
-        current.add_span_processor(processor)
-        yield exporter
-        processor.shutdown()  # drains + disables; provider keeps running for other tests
-    else:
-        provider = TracerProvider()
-        provider.add_span_processor(processor)
-        trace.set_tracer_provider(provider)
-        yield exporter
-        exporter.shutdown()
+    # REQ-2442: a process that set up OTel records its request spans with the span recorder, which
+    # no SDK processor is given; the spans this fixture reads are the SDK's.
+    recorded = otel_compat._recorded_sample
+    otel_compat.use_span_recorder(None)
+    try:
+        if isinstance(current, TracerProvider):
+            current.add_span_processor(processor)
+            yield exporter
+            processor.shutdown()  # drains + disables; provider keeps running for other tests
+        else:
+            provider = TracerProvider()
+            provider.add_span_processor(processor)
+            trace.set_tracer_provider(provider)
+            yield exporter
+            exporter.shutdown()
+    finally:
+        otel_compat._recorded_sample = recorded
 
 
 @pytest.fixture
