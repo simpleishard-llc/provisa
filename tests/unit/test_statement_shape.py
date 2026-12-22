@@ -130,15 +130,22 @@ class _Engine:
     """The engine a statement of the pipeline runs on, of ``dialect``: what governance and
     ``statement_shape._operand_of`` read of it. ``name`` is its runtime's name and ``kind`` its
     backend's ``engine_kind`` (the product), each the dialect's own by default, as the PostgreSQL,
-    DuckDB and chDB engines' are. Its runtime is not built yet, and its materialization store is
-    an embedded DuckDB file, which the DuckDB engine reads itself."""
+    DuckDB and chDB engines' are. Its runtime is built, as the engine a statement runs on has
+    built it, and runs that product (``engine_kind``); ``built=False`` leaves it to be built. Its
+    materialization store is an embedded DuckDB file, which the DuckDB engine reads itself."""
 
-    def __init__(self, dialect: str, name: str | None = None, kind: str | None = None) -> None:
+    def __init__(
+        self, dialect: str, name: str | None = None, kind: str | None = None, *, built: bool = True
+    ) -> None:
         self.dialect = dialect
         self.name = name or dialect
+        store = "duckdb:///store.duckdb"
+        runtime = SimpleNamespace(engine_kind=kind or dialect, _store_dsn=lambda: store)
         self.engine = SimpleNamespace(
-            backend=SimpleNamespace(engine_kind=kind or dialect, _runtime=None),
-            materialize_store=lambda: "duckdb:///store.duckdb",
+            backend=SimpleNamespace(
+                engine_kind=kind or dialect, _runtime=runtime if built else None
+            ),
+            materialize_store=lambda: store,
         )
 
     def connector_pushdown(self, source):

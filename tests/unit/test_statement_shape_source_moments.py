@@ -167,8 +167,9 @@ def test_a_moment_the_clickhouse_engine_reads_from_postgresql_is_not_lifted(plat
     assert statement_shape._operand_of(registered, platform, _CLICKHOUSE_ENGINE) is None
 
 
-#: The ClickHouse engine, as the statement's engine.
-_CLICKHOUSE_ENGINE = _Engine("clickhouse")
+#: The ClickHouse engine, as the statement's engine, its runtime not built yet: the one it builds
+#: is the one its engine URL names.
+_CLICKHOUSE_ENGINE = _Engine("clickhouse", built=False)
 
 
 def _on(p, platform: str):
@@ -438,9 +439,10 @@ def test_a_moment_on_a_product_no_test_runs_is_not_lifted(
     monkeypatch, dialect, name, kind, platform, native
 ):
     """The product, not its dialect, decides: no test runs the moment forms on these products
-    against their text (REQ-1877, amended 2026-12-21)."""
+    against their text (REQ-1877, amended 2026-12-21). The ClickHouse engine selected as
+    ``clickhouse`` has built no runtime yet: the one it builds is the server its URL names."""
     monkeypatch.setenv("PROVISA_ENGINE_URL", _SERVER_URL)
-    engine = _Engine(dialect, name, kind)
+    engine = _Engine(dialect, name, kind, built=False)
     assert statement_shape._operand_of(_registered(native, platform), platform, engine) is None
 
 
