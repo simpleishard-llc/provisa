@@ -80,6 +80,8 @@ class Variant:
     front: str
     stats: bool
     browser_headers: bool
+    #: Seconds between requests: 0 for back-to-back, or a pause as a person clicking Run leaves.
+    spaced_s: float = 0.0
 
 
 #: In run order. The first is the explorer's default (Vite proxy, Query Stats off), so the run's
@@ -91,6 +93,9 @@ VARIANTS = (
     Variant("direct, stats on", "direct", True, True),
     Variant("direct, bench headers", "direct", False, False),
 )
+#: The explorer's default sent as a person sends it: after the warm rounds, one request a second.
+SPACED = Variant("vite, stats off, 1 s apart", "vite", False, True, spaced_s=1.0)
+SPACED_REQUESTS = 20
 
 
 def headers_of(variant: Variant, ui_url: str) -> dict[str, str]:
@@ -193,34 +198,60 @@ def settle(api_url: str, reader: Phases) -> float:
     return time.monotonic() - t0
 
 
+def _sample(
+    reader: Phases | None,
+    client: httpx.Client,
+    base: str,
+    source: str,
+    variant: Variant,
+    ui_url: str,
+    first: bool,
+) -> Sample:
+    status, body, headers_ms, body_ms = _send(
+        client, f"{base}/data/graphql", QUERIES[source], headers_of(variant, ui_url)
+    )
+    _check(status, body, source)
+    served_by, record = reader.of_last_request() if reader is not None else ("unknown", None)
+    return Sample(first, headers_ms, body_ms, served_by, record)
+
+
 def measure(
     api_url: str, ui_url: str, warm: int, phases: bool
 ) -> tuple[list[Series], float | None]:
     """Every source under every variant, once the server has settled (with ``phases``; the seconds
-    that took are returned beside the series): one first request, then ``warm`` more, each variant on
-    its own client kept alive as a browser tab keeps its connection. The series are interleaved,
+    that took are returned beside the series): one first request, then ``warm`` more, each variant
+    on its own client kept alive as a browser tab keeps its connection. The series are interleaved,
     one request of each in turn, so what the server is doing besides (the boot's background work
-    after /ready, the runner's other load) falls on every series alike and not on the first."""
+    after /ready, the runner's other load) falls on every series alike. Round 0 runs in VARIANTS'
+    order, so the run's first request is the explorer's; each later round starts one series
+    further on, so no series is always the one sent after the others' pause. Then the explorer's
+    default is sent SPACED_REQUESTS times a second apart for each source (:data:`SPACED`)."""
     reader = Phases(api_url) if phases else None
     settled_s = settle(api_url, reader) if reader is not None else None
-    plan = [(source, query, variant) for source, query in QUERIES.items() for variant in VARIANTS]
-    out = [Series(source, variant) for source, _, variant in plan]
+    plan = [(source, variant) for source in QUERIES for variant in VARIANTS]
+    out = [Series(source, variant) for source, variant in plan]
     clients = [httpx.Client(timeout=120) for _ in plan]
     try:
         for n in range(warm + 1):
-            for series, client, (source, query, variant) in zip(out, clients, plan, strict=True):
+            for k in range(len(plan)):
+                at = (k + n) % len(plan)
+                (source, variant), client = plan[at], clients[at]
                 base = ui_url if variant.front == "vite" else api_url
-                status, body, headers_ms, body_ms = _send(
-                    client, f"{base}/data/graphql", query, headers_of(variant, ui_url)
+                out[at].samples.append(
+                    _sample(reader, client, base, source, variant, ui_url, first=n == 0)
                 )
-                _check(status, body, source)
-                served_by, record = (
-                    reader.of_last_request() if reader is not None else ("unknown", None)
-                )
-                series.samples.append(Sample(n == 0, headers_ms, body_ms, served_by, record))
     finally:
         for client in clients:
             client.close()
+    for source in QUERIES:
+        series = Series(source, SPACED)
+        with httpx.Client(timeout=120) as client:
+            for _ in range(SPACED_REQUESTS):
+                time.sleep(SPACED.spaced_s)
+                series.samples.append(
+                    _sample(reader, client, ui_url, source, SPACED, ui_url, first=False)
+                )
+        out.append(series)
     return out, settled_s
 
 
@@ -245,7 +276,10 @@ def _p50_p95(values: list[float]) -> str:
 #: parent's (indented names).
 BREAKDOWN = (
     ("server total (first ASGI call to body end)", "total_ms"),
-    ("  middleware and send (outside the route)", "outside"),
+    ("  to response start (what the toolbar's headers wait for)", "response_start"),
+    ("    outside the route before headers (middleware)", "outside.before"),
+    ("  after response start (body send, after-body work)", "after"),
+    ("  middleware and send (outside the route, to body end)", "outside"),
     ("  observe (adapter's look at the request)", "observe"),
     ("  request body read and JSON parse", "request.body"),
     ("  route handler", "handler"),
@@ -280,6 +314,12 @@ def _phase(record: dict[str, Any], key: str) -> float:
     def ms(name: str) -> float:
         return p[name]["ms"] if name in p else 0.0
 
+    if key == "response_start":
+        return record["response_start_ms"]
+    if key == "after":
+        return record["total_ms"] - record["response_start_ms"]
+    if key == "outside.before":
+        return record["response_start_ms"] - ms("observe") - ms("request.body") - ms("handler")
     if key == "outside":
         inside = ms("observe") + ms("request.body") + ms("handler") + ms("adapter.keep")
         return record["total_ms"] - inside
@@ -296,19 +336,21 @@ def render(results: list[Series], meta: dict[str, str]) -> str:
         "",
         "### Client timings (ms)",
         "",
-        "To headers is what the explorer's toolbar shows. Warm is the requests after the first.",
+        "To headers is what the explorer's toolbar shows. Warm is the requests after the first; a "
+        "series sent a second apart has no first.",
         "",
         "| Source | Variant | First: to headers | First: to body end | First answered by "
         "| Warm to headers p50 / p95 | Warm to body end p50 / p95 | Warm answered by adapter |",
         "|---|---|---|---|---|---|---|---|",
     ]
     for s in results:
-        first = s.samples[0]
-        warm = s.samples[1:]
+        first = s.samples[0] if s.samples[0].first else None
+        warm = [x for x in s.samples if not x.first]
         adapter = sum(1 for x in warm if x.served_by == "adapter")
         lines.append(
-            f"| {s.source} | {s.variant.name} | {_ms(first.headers_ms)} | {_ms(first.body_ms)} "
-            f"| {first.served_by} | {_p50_p95([x.headers_ms for x in warm])} "
+            f"| {s.source} | {s.variant.name} | {_ms(first and first.headers_ms)} "
+            f"| {_ms(first and first.body_ms)} | {first.served_by if first else '-'} "
+            f"| {_p50_p95([x.headers_ms for x in warm])} "
             f"| {_p50_p95([x.body_ms for x in warm])} | {adapter} of {len(warm)} |"
         )
     lines += ["", "### Why a read was not kept for the adapter", ""]
@@ -316,8 +358,8 @@ def render(results: list[Series], meta: dict[str, str]) -> str:
         reasons = sorted({r for x in s.samples if x.record for r in x.record["not_kept"]})
         lines.append(f"- {s.source}, {s.variant.name}: {'; '.join(reasons) or 'none logged'}")
     for s in results:
-        python = [x for x in s.samples[1:] if x.record is not None]
-        first = s.samples[0].record
+        python = [x for x in s.samples if not x.first and x.record is not None]
+        first = s.samples[0].record if s.samples[0].first else None
         if not python and first is None:
             continue
         routes = sorted({r for x in s.samples if x.record for r in x.record["routes"]})

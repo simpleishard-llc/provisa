@@ -154,7 +154,8 @@ def test_the_explorers_query_time_measured(
         with capsys.disabled():  # the tables in the lane's log, beside its artifact
             print("\n" + table, flush=True)
         for series in results:
-            assert len(series.samples) == WARM + 1
+            spaced = series.variant is bench.SPACED
+            assert len(series.samples) == (bench.SPACED_REQUESTS if spaced else WARM + 1)
             for sample in series.samples:
                 assert sample.served_by in ("adapter", "python")
                 if sample.served_by == "python":
