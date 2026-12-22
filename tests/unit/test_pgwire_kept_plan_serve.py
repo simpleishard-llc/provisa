@@ -224,6 +224,7 @@ def _plan(**kw):  # type: ignore[no-untyped-def]
         {"optimizations": ("hot-table inline: x",)},
         {"reads_session": True},
         {"audit_again": None},
+        {"approval_asked": True},
     ],
 )
 def test_only_a_plain_read_is_kept(planning, more):
