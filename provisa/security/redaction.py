@@ -1953,32 +1953,39 @@ def _counts_tokens(text: str, start: int, end: int) -> bool:
     return any(m.end() == end for m in _COUNTED_TOKENS.finditer(text, window, end))
 
 
-#: What ends a URL path's segment, or the path: a slash, the query, the fragment, a space or a
-#: quote.
-_PATH_SEGMENT_END = frozenset("/?#\"'` \t\r\n")
+#: A URL path, written at the start of a word (after a space, a quote or a parenthesis): ``/`` then
+#: what runs to a space, a quote, the query or the fragment, after a scheme and authority or not
+#: (``/admin/orgs/e2e/secrets``, ``https://host/secrets``). Group ``path`` is the path.
+_URL_PATH = re.compile(
+    r"(?i)(?<![^\s\"'`(])(?:[a-z][a-z0-9+.\-]*+://[^/\s\"'`?#]*+)?(?P<path>/[^\s\"'`?#]*+)"
+)
+#: A segment of a URL path: what lies between two of its slashes.
+_PATH_SEGMENT = re.compile(r"[^/]++")
+
+
+@lru_cache(maxsize=8)
+def _url_path_segments(text: str) -> tuple[list[int], list[int]]:
+    """Where each segment of each URL path of ``text`` begins, and where it ends, in order; a
+    segment holding ``=`` is left out. Read once for a text, in one pass."""
+    starts: list[int] = []
+    ends: list[int] = []
+    for path in _URL_PATH.finditer(text):
+        for segment in _PATH_SEGMENT.finditer(text, path.start("path"), path.end("path")):
+            if "=" not in segment.group():
+                starts.append(segment.start())
+                ends.append(segment.end())
+    return starts, ends
 
 
 def _in_url_path(text: str, start: int, end: int) -> bool:
-    """Whether the word from ``start`` to ``end`` lies in a segment of a URL path: a segment written
-    after a ``/``, holding no ``=``, of a path that begins with ``/`` or a scheme's ``://``
-    (``GET /admin/orgs/e2e/secrets HTTP/1.1``). Such a segment names a resource, not a credential's
-    field, so no value follows it (REQ-2087; a uvicorn access line's client address, HTTP version
-    and status are shown whole). A query string's key (``?token=x``) is no segment: it is still
-    read. Reads only the path around the word."""
-    first = start
-    while first > 0 and text[first - 1] not in _PATH_SEGMENT_END:
-        first -= 1
-    if first == 0 or text[first - 1] != "/":
-        return False
-    last = end
-    while last < len(text) and text[last] not in _PATH_SEGMENT_END:
-        last += 1
-    if "=" in text[first:last]:
-        return False
-    head = first - 1
-    while head > 0 and not text[head - 1].isspace() and text[head - 1] not in "\"'`(":
-        head -= 1
-    return text[head] == "/" or "://" in text[head:first]
+    """Whether the word from ``start`` to ``end`` lies in a segment of a URL path
+    (:data:`_URL_PATH`; ``GET /admin/orgs/e2e/secrets HTTP/1.1``). Such a segment names a resource,
+    not a credential's field, so no value follows it (REQ-2087; a uvicorn access line's client
+    address, HTTP version and status are shown whole). A query string's key (``?token=x``) and a
+    segment holding ``=`` are no such segment: each is still read."""
+    starts, ends = _url_path_segments(text)
+    i = bisect_right(starts, start) - 1
+    return i >= 0 and end <= ends[i]
 
 
 def _credential_word_statements(
