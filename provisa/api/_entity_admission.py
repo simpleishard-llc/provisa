@@ -154,8 +154,9 @@ class KeptReads:
 
     def texts(self, scanned: Collection[tuple[int, str]]) -> bool:
         """Whether names and examples found in text may be shown (REQ-2281, amended 2026-12-14):
-        a found name records no text it was found in, so the reader reads every ``scanned`` text
-        column (table id, column) whole; with none scanned there is nothing to show."""
+        a found name records no text it was found in, so the reader reads every text column
+        (table id, column) one may have come from (``found.found_texts``: scanned now or at a
+        build) whole; with none, no source can be told and nothing is shown."""
         by_table: dict[int, set[str]] = {}
         for table_id, column in scanned:
             by_table.setdefault(table_id, set()).add(column)
@@ -179,13 +180,6 @@ class KeptReads:
         if self._asked:
             assert self._gov is not None  # nothing is admitted for a role served no data
             await approved_kept_read(what, self._role_id, self._state, self._gov, self._asked)
-
-
-async def scanned_texts(conn: "Connection") -> list[tuple[int, str]]:
-    """Every scanned text column (table id, column): what a found name may have come from."""
-    from provisa.entities.text.scope import load_targets
-
-    return [(t.table_id, t.column_name) for t in await load_targets(conn)]
 
 
 async def kept_reads(conn: "Connection", role_id: str) -> KeptReads:

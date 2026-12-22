@@ -299,10 +299,20 @@ async def record_value_sources(conn: "Connection", name: str, held: Iterable[str
     ``name`` reads values from now to those its builds have read from (``value_sources``), so a
     value it keeps is judged by the column it came from after that column stops feeding it; and
     each source its hub and values rows name (``held``, ``runner.held_sources``) that no column
-    is known for, with none, so its values are withheld."""
+    is known for, with none, so its values are withheld. A built-in text entity reads its names
+    from the text columns scanned now, recorded as its found names' sources
+    (``found.record_found_sources``)."""
     from provisa.entities.governance import entity_value_sources
     from provisa.entities.groundings import entity_sources
+    from provisa.entities.text.builtin import is_builtin
 
+    if is_builtin(name):
+        from provisa.entities.text.found import record_found_sources
+        from provisa.entities.text.scope import load_targets
+
+        scanned = [(t.table_id, t.column_name) for t in await load_targets(conn)]
+        await record_found_sources(conn, name, scanned)
+        return
     entity = await get_entity(conn, name)
     if entity is None:
         return
@@ -321,7 +331,7 @@ async def record_value_sources(conn: "Connection", name: str, held: Iterable[str
         entity,
         await entity_sources(conn, name),
         tables,
-        (),  # only a built-in text entity holds found names (plans.load_plans)
+        (),  # only a built-in text entity holds found names (plans.load_plans), recorded above
     )
     recorded = [
         {"ref": ref, "table_id": table_id, "column_name": column}

@@ -34,8 +34,9 @@ REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): a hub's and a values
 held to their sources the same way, more strictly: a row whose source column (``display_source``,
 ``source_ref``) the role does not read whole -- not served, its domain not reached, a row rule or a
 mask on its table or column, or on a table behind a view -- is withheld, and so is a row of a
-source no one can tell (:class:`HeldInput`, :func:`with_held_rules`). A role reading every source
-whole gets no rule.
+source no one can tell (:class:`HeldInput`, :func:`with_held_rules`). A row naming no source of its
+own (a hub row with no name, a broader row) is shown only to a role reading at least one of the
+entity's sources whole. Every role gets the rule, one reading every source whole too.
 
 The approval hook is asked for the tables an entity table's values came from, as for a view's
 (:func:`tables_copied`, REQ-203), and so is a person shown what Provisa keeps of them in a table it
@@ -281,8 +282,9 @@ def value_inputs(
     return {table_id: frozenset(tables) for table_id, tables in out.items()}
 
 
-#: REQ-2282: the source a found name records (``build.FOUND_SOURCE``): one of the scanned texts,
-#: which one not told, so it is read from every one of them.
+#: REQ-2282: the source a found name records (``build.FOUND_SOURCE``): one of the texts scanned now
+#: or at any build of its entity (``found.found_sources``), which one not told, so it is read from
+#: every one of them.
 _FOUND = "text:found"
 
 
@@ -295,9 +297,10 @@ def entity_value_sources(
     """REQ-2281 (amended 2026-12-14): the columns each ``source_ref`` a row of ``entity``'s hub or
     values table may name was read from, as (table id, column): its groundings (an attribute read
     through a lookup, the lookup's column and the column referencing it), its alias lists (the
-    alias column and its canonical column), its found names (every scanned text of ``texts``,
-    given for a built-in text entity), and
-    every column its builds recorded (``value_sources``), current or since ungrounded. A reference
+    alias column and its canonical column), its found names (of a built-in text entity: every
+    text scanned now, ``texts``, and every one its builds recorded; with none, no column, so they
+    are withheld), and every column its builds recorded (``value_sources``), current or since
+    ungrounded. A reference
     names no domain, so two tables of one name are each a column it may be. ``entity`` is a
     ``store.list_entities`` row (a built-in text entity's ``served_rows`` row holds no grounding,
     alias list or record), ``declared`` the ``groundings.entity_sources`` rows, ``tables`` the
@@ -327,9 +330,10 @@ def entity_value_sources(
                 (table["id"], a["alias_column"]),
                 (table["id"], a["canonical_column"]),
             )
-    scanned = list(texts)
-    if scanned:
-        add(_FOUND, *scanned)
+    from provisa.entities.text.builtin import is_builtin
+
+    if is_builtin(entity["name"]):
+        add(_FOUND, *texts)
     for r in entity.get("value_sources") or ():
         if r["table_id"] is None:  # a source its rows name that no column is known for
             add(r["ref"])
@@ -341,8 +345,9 @@ def entity_value_sources(
 @dataclass(frozen=True)
 class HeldInput:
     """REQ-2281 (amended 2026-12-14): a hub or values table, the column naming each of its rows'
-    source, the rows held whatever their source (a values table's broader entities' hub rows, a
-    hub row with no name), and the columns each source may be (:func:`entity_value_sources`)."""
+    source, the rows that name no source of their own (a values table's broader entities' hub rows,
+    a hub row with no name: shown to a role reading at least one of the entity's sources whole),
+    and the columns each source may be (:func:`entity_value_sources`)."""
 
     table_id: int
     source_column: str
@@ -351,7 +356,7 @@ class HeldInput:
     behind: tuple[tuple[int, Behind], ...] = ()
 
     def keeps(self) -> exp.Expr:
-        """The rows held whatever their source."""
+        """The rows that name no source of their own."""
         return exp.condition(self.held)
 
 
@@ -365,7 +370,8 @@ def held_inputs(
     behind: Mapping[int, Behind],
 ) -> list[HeldInput]:
     """Each registered hub and values table of ``entities`` and the ``builtin`` text entities
-    with the columns its rows' sources may be. ``texts``: every scanned text column; ``ids``: the
+    (``found.builtin_held_rows``: each with the texts its builds recorded) with the columns its
+    rows' sources may be. ``texts``: every text column scanned now; ``ids``: the
     registered entity views' ids (``served.served_ids``); ``behind``: the tables behind each view
     (:func:`views_behind`)."""
     by_id = {int(t["id"]): t for t in tables}
@@ -440,11 +446,13 @@ def with_held_rules(
     masks: Mapping[Any, Any],
 ) -> list[dict]:
     """``resolved`` with each hub and values table of ``inputs`` showing, for each role of
-    ``roles`` that does not read every source whole, only its rows of a source the role reads whole
-    (:func:`_held_whole`) -- never one of a source that cannot be told -- beside any rule already
-    resolved for it. A role reading every source whole gets no rule: its builds record every
-    source its rows name (``store.record_value_sources``), one no column is known for as none.
-    ``masks``: ``state.masking_rules``, link masks included."""
+    ``roles``, only its rows of a source the role reads whole (:func:`_held_whole`) -- never one
+    of a source that cannot be told, nor one naming none (a NULL ``source_ref``) -- and, where it
+    reads at least one source whole, the rows naming no source of their own (``keeps``), beside
+    any rule already resolved for it. Every role gets the rule, one reading every known source
+    whole too: a row may name a source recorded after this schema build (its next build reads it),
+    which no role reads whole until then. ``masks``: ``state.masking_rules``, link masks
+    included."""
     served = {t["id"]: t for t in tables}
     reads = {
         (r["role_id"], r["table_id"]): r["filter_expr"]
@@ -460,15 +468,13 @@ def with_held_rules(
                 for ref, columns in inp.sources
                 if _held_whole(served, columns, role, reads, masks, behind)
             ]
-            if len(whole) == len(inp.sources):
-                continue
-            # The rows of a source the role reads whole, and those held whatever their source:
-            # a row of a source no one can tell is never among them.
+            # The rows of a source the role reads whole, and those naming no source of their own
+            # where it reads one: a row of a source no one can tell is never among them.
             shown = exp.In(
                 this=exp.column(inp.source_column),
                 expressions=[exp.Literal.string(ref) for ref in whole],
             )
-            rule = any_of([inp.keeps(), shown]) if whole else inp.keeps()
+            rule = any_of([inp.keeps(), shown]) if whole else exp.false()
             key = (role["id"], inp.table_id)
             if key in reads:
                 index = next(

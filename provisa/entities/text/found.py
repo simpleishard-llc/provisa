@@ -22,6 +22,11 @@ the rows the count) or from one section of a library sections table (its mention
 their count) to an entity's hub row, a term, a table or a column. A found edge enters no review
 queue; a steward promotes one to curated or excludes it, and an excluded edge is kept so no scan
 finds it again. Each drills down to its rows in the link table.
+
+FOUND NAMES' TEXTS (``text_entity_sources``). REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S
+VALUES): a found name records no text it was found in, so every text column a built-in text
+entity's builds have read names from (those scanned at each build) is recorded and kept once the
+column is no longer scanned; its found names are judged by every one of them.
 """
 
 # Requirements: REQ-2282
@@ -35,7 +40,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, delete, select, update
 
-from provisa.core.schema_org import entity_text_edges, text_entity_names
+from provisa.core.schema_org import entity_text_edges, text_entity_names, text_entity_sources
 from provisa.entities.text.matcher import Mention
 from provisa.entities.text.mentions import TextRow
 from provisa.entities.text.ner import ADD, Proposal
@@ -145,6 +150,60 @@ async def found_values(conn: "Connection", entity: str | None = None) -> list[di
     if entity is not None:
         stmt = stmt.where(text_entity_names.c.entity == entity)
     return [dict(r._mapping) for r in (await conn.execute_core(stmt)).fetchall()]
+
+
+async def found_sources(conn: "Connection") -> dict[str, set[tuple[int, str]]]:
+    """Each built-in text entity's recorded texts (``text_entity_sources``): (table id, column)."""
+    out: dict[str, set[tuple[int, str]]] = {}
+    for r in (await conn.execute_core(select(text_entity_sources))).fetchall():
+        out.setdefault(r.entity, set()).add((int(r.table_id), r.column_name))
+    return out
+
+
+async def record_found_sources(
+    conn: "Connection", entity: str, texts: Iterable[tuple[int, str]]
+) -> None:
+    """Add ``texts``, the text columns scanned now, to those built-in text entity ``entity``'s
+    found names were read from; a column recorded is never removed."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    held = (await found_sources(conn)).get(entity, set())
+    for table_id, column in sorted(set(texts) - held):
+        await conn.execute_core(
+            pg_insert(text_entity_sources)
+            .values(entity=entity, table_id=table_id, column_name=column)
+            .on_conflict_do_nothing()
+        )
+
+
+async def found_texts(conn: "Connection") -> list[tuple[int, str]]:
+    """Every text column a found name of any built-in text entity may have come from: each
+    scanned now and each recorded by a build (:func:`found_sources`)."""
+    from provisa.entities.text.scope import load_targets
+
+    out = {(t.table_id, t.column_name) for t in await load_targets(conn)}
+    for texts in (await found_sources(conn)).values():
+        out |= texts
+    return sorted(out)
+
+
+async def builtin_held_rows(conn: "Connection") -> list[dict]:
+    """Every built-in text entity as ``governance.held_inputs`` reads it: ``builtin.served_rows``
+    with the texts its builds recorded as its found names' sources (``value_sources``)."""
+    from provisa.entities.build import FOUND_SOURCE
+    from provisa.entities.text.builtin import served_rows
+
+    recorded = await found_sources(conn)
+    return [
+        {
+            **row,
+            "value_sources": [
+                {"ref": FOUND_SOURCE, "table_id": table_id, "column_name": column}
+                for table_id, column in sorted(recorded.get(row["name"], ()))
+            ],
+        }
+        for row in served_rows()
+    ]
 
 
 async def approved_values(conn: "Connection", entity: str) -> list[tuple[str, str]]:

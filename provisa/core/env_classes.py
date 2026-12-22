@@ -329,6 +329,7 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "term_edge_change_sets",
         "entity_text_edges",
         "text_entity_names",
+        "text_entity_sources",
     }
 )
 

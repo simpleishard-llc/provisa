@@ -48,10 +48,10 @@ async def review(request: Request) -> dict:
     suggestions are the stewards' to decide: another reader of the Entities domain is told it
     is not one of them, and no name."""
     from provisa.api import _entity_tables
-    from provisa.api._entity_admission import ALIASED, NAMED, kept_reads, scanned_texts
+    from provisa.api._entity_admission import ALIASED, NAMED, kept_reads
     from provisa.api._entity_text import load_settings
     from provisa.entities.text.builtin import BY_KEY
-    from provisa.entities.text.found import found_values
+    from provisa.entities.text.found import found_texts, found_values
 
     _require_reader(request)
     if not _is_steward(request):
@@ -77,10 +77,10 @@ async def review(request: Request) -> dict:
                 against.setdefault(setting.resolve_against, []).append(BY_KEY[key].entity)
         found = [v for v in await found_values(c) if v["approved"]]
         reads = await kept_reads(c, request.state.role)
-        scanned = await scanned_texts(c)
+        scanned = await found_texts(c)
     # REQ-2281 (amended 2026-12-14): a name found in text records no text it came from, so it is
-    # shown only to a steward reading every scanned text whole; judged, and its texts asked for,
-    # only where such a name would be shown.
+    # shown only to a steward reading every text it may have come from (scanned now or at a build)
+    # whole; judged, and its texts asked for, only where such a name would be shown.
     texts_whole: list[bool] = []
 
     def reads_texts() -> bool:

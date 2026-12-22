@@ -1348,6 +1348,17 @@ text_entity_names = Table(
     CheckConstraint("NOT (approved AND rejected)", name="text_entity_names_one_decision"),
 )
 
+# REQ-2281 (amended 2026-12-14): every text column a built-in text entity's found names were read
+# from (schema.sql).
+text_entity_sources = Table(
+    "text_entity_sources",
+    metadata,
+    Column("entity", Text, primary_key=True),
+    Column("table_id", Integer, primary_key=True),
+    Column("column_name", Text, primary_key=True),
+    Column("tenant_id", Uuid),
+)
+
 # REQ-2282: a found ontology edge from a scanned text column or section (schema.sql).
 entity_text_edges = Table(
     "entity_text_edges",

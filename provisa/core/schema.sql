@@ -1660,6 +1660,18 @@ CREATE TABLE IF NOT EXISTS text_entity_names (
     CONSTRAINT text_entity_names_one_decision CHECK (NOT (approved AND rejected))
 );
 
+-- REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every text column a built-in text
+-- entity's builds have read its found names from (the columns scanned at each build), kept after the
+-- column is no longer scanned: a found name records no text it was found in, so it is judged by every
+-- one of them.
+CREATE TABLE IF NOT EXISTS text_entity_sources (
+    entity      TEXT NOT NULL,
+    table_id    INTEGER NOT NULL,
+    column_name TEXT NOT NULL,
+    tenant_id   UUID,
+    PRIMARY KEY (entity, table_id, column_name)
+);
+
 -- REQ-2282: a found ontology edge, aggregated from the row-level mentions of one scanned text
 -- column (section_id '') or one section of a library sections table: to an entity's hub row, a
 -- term, a table or a column, with a score and a count. 'found' edges enter no review queue; a

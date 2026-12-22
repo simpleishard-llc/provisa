@@ -195,6 +195,7 @@ async def register_entity_tables(
     from provisa.entities.reading import one_reading
     from provisa.entities.served import EDGES, LINKS, served_ids
     from provisa.entities.text.builtin import served_rows
+    from provisa.entities.text.found import builtin_held_rows
     from provisa.entities.text.scope import link_input_rows, load_targets
 
     ids = served_ids(tables)
@@ -204,6 +205,7 @@ async def register_entity_tables(
             conn, relationships, naming_rules, tables
         )
         targets = await load_targets(conn)
+        builtin = await builtin_held_rows(conn)
     relationships.extend(rels)
     org_id, env = bound()
     served.publish(org_id, env, declarations)
@@ -226,11 +228,12 @@ async def register_entity_tables(
     state.entity_value_inputs = value_inputs(
         entities, declared, served_rows(), [t.table_id for t in targets], ids
     )
-    # REQ-2281 (amended 2026-12-14): the columns each hub and values view's rows came from.
+    # REQ-2281 (amended 2026-12-14): the columns each hub and values view's rows came from, a
+    # built-in text entity's found names from every text scanned now or at one of its builds.
     state.entity_held_inputs = held_inputs(
         entities,
         declared,
-        served_rows(),
+        builtin,
         [(t.table_id, t.column_name) for t in targets],
         ids,
         tables,
