@@ -879,6 +879,21 @@ DECLARED: list[Setting] = [
         min=1,
         unit="days",
     ),
+    Setting(
+        key="auth.approval_hook.remember_s",
+        card="security",
+        type="int",
+        effect="live",  # read by the running hook at each query it asks about
+        # REQ-203: how long the approval service's answer to a query is remembered; 0 is off, the
+        # default. Whole seconds, so the range is 0 (off) or 1 to 60, as docs/security.md says.
+        req="REQ-203",
+        env="PROVISA_APPROVAL_HOOK_REMEMBER_S",
+        config_path=("auth", "approval_hook", "remember_s"),
+        default=0,
+        min=0,
+        max=60,
+        unit="seconds",
+    ),
     # --- Network: hostname, listeners, TLS -------------------------------------------------------
     # Ports and TLS files are guarded: a wrong one can leave the operator unable to reach the
     # deployment. 0 turns an optional listener off.

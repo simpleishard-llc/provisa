@@ -162,9 +162,9 @@ def _views(boot) -> dict[str, dict]:
 
 
 def _label(boot, view: str) -> str:
-    """The Cypher node pattern the view is served as."""
+    """The Cypher label the view is served as ("Zoo:Raptors"), written after a variable's colon."""
     [row] = _rows(_sql(boot, _call("cypher_field_names", _DOMAIN, view)))
-    return row["node_pattern"]
+    return row["label"]
 
 
 def _names_over_sql(boot, view: str) -> list[str]:
@@ -173,7 +173,7 @@ def _names_over_sql(boot, view: str) -> list[str]:
 
 
 def _names_over_cypher(boot, view: str) -> list[str]:
-    resp = _cypher(boot, f"MATCH (b{_label(boot, view)}) RETURN b.name AS name ORDER BY b.name")
+    resp = _cypher(boot, f"MATCH (b:{_label(boot, view)}) RETURN b.name AS name ORDER BY b.name")
     assert resp.status_code == 200, resp.text
     body = resp.json()
     columns = body["columns"]
