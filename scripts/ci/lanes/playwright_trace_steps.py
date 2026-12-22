@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Print the steps each failed Playwright test was in when it stopped (lane.yml `after`).
+
+A test that times out is reported only as "Test timeout of N ms exceeded"; the step it waited on
+is in its trace, and an error its cleanup raised after the timeout (a request on the closed
+context) replaces the one the step threw. This reads each failed test's ``trace.zip`` in
+``test-results`` (a failed test is one with an ``error-context.md`` beside it) and prints, from the
+trace's own step record (``test.trace``):
+
+- every step still open when the trace ended, outermost first, with where the spec called it;
+- the last steps that ended, with any error they ended with.
+
+So a failure is read in the log without downloading the report artifact.
+
+    playwright_trace_steps.py <test-results dir>
+
+Exits 0: the listing is a report, not a verdict (the lane's own result stands). A failed test
+with no trace is named as such.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+#: The ended steps printed before the open ones: enough to see what led up to the stop.
+LAST_ENDED = 12
+
+
+def _where(stack: list[dict] | None) -> str:
+    """The first frame in a spec or helper of the e2e suite, as file:line."""
+    for frame in stack or []:
+        file = str(frame.get("file", ""))
+        if "/e2e/" in file and "node_modules" not in file:
+            return f"{file.rsplit('/e2e/', 1)[1]}:{frame.get('line')}"
+    return "?"
+
+
+def _title(step: dict) -> str:
+    return str(step.get("title") or step.get("method") or "?")
+
+
+def steps_of(trace: bytes) -> tuple[list[dict], list[tuple[dict, dict]]]:
+    """The open steps (in start order) and the ended ones (with their end), of one test.trace."""
+    started: dict[str, dict] = {}
+    ended: list[tuple[dict, dict]] = []
+    for line in trace.decode("utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if event.get("type") == "before":
+            started[event["callId"]] = event
+        elif event.get("type") == "after" and event.get("callId") in started:
+            ended.append((started.pop(event["callId"]), event))
+    return list(started.values()), ended
+
+
+def report(test_dir: Path) -> None:
+    print(f"=== steps of {test_dir.name}")
+    trace = test_dir / "trace.zip"
+    if not trace.is_file():
+        print("  no trace.zip")
+        return
+    with zipfile.ZipFile(trace) as archive:
+        if "test.trace" not in archive.namelist():
+            print("  the trace holds no test.trace")
+            return
+        open_steps, ended = steps_of(archive.read("test.trace"))
+    for begun, end in ended[-LAST_ENDED:]:
+        error = (end.get("error") or {}).get("message", "")
+        tail = f"  ERROR: {error.splitlines()[0]}" if error else ""
+        print(f"  ended  {_title(begun)}  @ {_where(begun.get('stack'))}{tail}")
+    for step in open_steps:
+        print(f"  OPEN   {_title(step)}  @ {_where(step.get('stack'))}")
+
+
+def main(argv: list[str]) -> int:
+    results = Path(argv[1] if len(argv) > 1 else "test-results")
+    for context in sorted(results.glob("*/error-context.md")):
+        report(context.parent)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

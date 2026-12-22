@@ -1,0 +1,101 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""The core UI lane prints the steps a failed test was in when it stopped (ui-core-after.sh).
+
+A timed-out test names no step, and an error its cleanup raises on the closed context replaces
+the one its step threw (run 51126095508, syncing-admin.spec.ts:74): the open step is read from
+the test's own trace, in the log.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import zipfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "scripts" / "ci" / "lanes" / "playwright_trace_steps.py"
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location("playwright_trace_steps", SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _frame(line: int) -> list[dict]:
+    return [
+        {"file": "/w/provisa-ui/node_modules/playwright/lib/x.js", "line": 1},
+        {"file": "/w/provisa-ui/e2e/syncing-admin.spec.ts", "line": line},
+    ]
+
+
+def _trace(events: list[dict]) -> str:
+    return "\n".join(json.dumps(e) for e in events) + "\n"
+
+
+def _failed_test(results: Path, name: str, events: list[dict] | None) -> None:
+    test_dir = results / name
+    test_dir.mkdir(parents=True)
+    (test_dir / "error-context.md").write_text("# page snapshot\n")
+    if events is not None:
+        with zipfile.ZipFile(test_dir / "trace.zip", "w") as archive:
+            archive.writestr("test.trace", _trace(events))
+
+
+def test_the_open_step_and_the_ended_ones_are_printed_with_where_the_spec_called_them(
+    tmp_path: Path, capsys
+):
+    events = [
+        {"type": "before", "callId": "1", "title": 'Fill "x"', "stack": _frame(80)},
+        {"type": "after", "callId": "1"},
+        {"type": "before", "callId": "2", "title": "Click option", "stack": _frame(70)},
+        {"type": "after", "callId": "2", "error": {"message": "strict mode violation\nmore"}},
+        {
+            "type": "before",
+            "callId": "3",
+            "title": "Click getByTestId('syncing-provider')",
+            "stack": _frame(66),
+        },
+    ]
+    _failed_test(tmp_path, "syncing-admin-a-data-catal-core", events)
+    # A passed test (no error-context.md) is not read.
+    (tmp_path / "passed-core").mkdir()
+
+    assert _module().main(["x", str(tmp_path)]) == 0
+
+    out = capsys.readouterr().out.splitlines()
+    assert out == [
+        "=== steps of syncing-admin-a-data-catal-core",
+        '  ended  Fill "x"  @ syncing-admin.spec.ts:80',
+        "  ended  Click option  @ syncing-admin.spec.ts:70  ERROR: strict mode violation",
+        "  OPEN   Click getByTestId('syncing-provider')  @ syncing-admin.spec.ts:66",
+    ]
+
+
+def test_a_failed_test_with_no_trace_is_named(tmp_path: Path, capsys):
+    _failed_test(tmp_path, "openapi-core-provisioning", None)
+
+    assert _module().main(["x", str(tmp_path)]) == 0
+
+    assert capsys.readouterr().out.splitlines() == [
+        "=== steps of openapi-core-provisioning",
+        "  no trace.zip",
+    ]
+
+
+def test_the_core_ui_lane_prints_the_steps_after_the_error_contexts():
+    after = (REPO / "scripts" / "ci" / "lanes" / "ui-core-after.sh").read_text()
+    contexts = after.index("error-context.md; do")
+    steps = after.index('playwright_trace_steps.py" test-results')
+    assert contexts < steps

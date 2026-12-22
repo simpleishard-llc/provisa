@@ -43,6 +43,9 @@ for f in test-results/*/error-context.md; do
   echo "=== $f"
   cat "$f"
 done
+# ...and the steps each was in when it stopped, from its trace: a timeout names no step, and an
+# error its cleanup raised on the closed context replaces the one the step threw.
+python3 "$(dirname "$0")/playwright_trace_steps.py" test-results || status=1
 
 python3 "$(dirname "$0")/playwright_not_executed.py" "${1:?the Playwright JSON report}" || status=1
 
