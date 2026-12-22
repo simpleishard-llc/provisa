@@ -95,6 +95,7 @@ export function AddRelationshipForm({
             data={tableOptions}
             value={form.sourceTableId || null}
             onChange={(v) => setForm({ ...form, sourceTableId: v ?? "", sourceColumn: "" })}
+            searchable
             data-testid="rel-form-source-table"
           />
         </FormField>
@@ -162,6 +163,7 @@ export function AddRelationshipForm({
                 data={tableOptions}
                 value={form.targetTableId || null}
                 onChange={(v) => setForm({ ...form, targetTableId: v ?? "", targetColumn: "" })}
+                searchable
                 data-testid="rel-form-target-table"
               />
             </FormField>
@@ -195,6 +197,7 @@ export function AddRelationshipForm({
                 onChange={(v) =>
                   setForm({ ...form, resolver: v ?? "", sourceMatch: "", targetMatch: "" })
                 }
+                searchable
                 data-testid="rel-form-resolver"
               />
             </FormField>
@@ -229,6 +232,7 @@ export function AddRelationshipForm({
                 data={tableOptions}
                 value={form.targetTableId || null}
                 onChange={(v) => setForm({ ...form, targetTableId: v ?? "", targetColumn: "" })}
+                searchable
                 data-testid="rel-form-target-table"
               />
             </FormField>
@@ -256,6 +260,7 @@ export function AddRelationshipForm({
                 data={functionOptions}
                 value={form.targetFunctionName || null}
                 onChange={(v) => setForm({ ...form, targetFunctionName: v ?? "" })}
+                searchable
                 data-testid="rel-form-function"
               />
             </FormField>
