@@ -158,12 +158,12 @@ def _suite_job() -> dict:
 
 def _suite_steps() -> list[dict]:
     """The steps a suite lane runs: the suite's matrix job IS the one lane workflow (lane.yml),
-    called with the Splunk CIM cache, the plugin cache and the image cache switched on."""
+    called with the Splunk CIM cache and the plugin cache switched on."""
     import yaml
 
     suite = _suite_job()
     assert suite["uses"] == LANE
-    for switch in ("trino-plugins", "image-cache", "splunk-cim-cache", "client", "odbc"):
+    for switch in ("trino-plugins", "splunk-cim-cache", "client", "odbc"):
         assert suite["with"][switch] is True, switch
     lane = yaml.safe_load((REPO / ".github" / "workflows" / "lane.yml").read_text())
     return lane["jobs"]["lane"]["steps"]
@@ -619,8 +619,8 @@ def test_every_collecting_job_loads_the_zaychik_image_before_its_lane(job):
     if job == "suite":
         assert _suite_job()["with"]["zaychik-image"] is True
         assert steps[at]["if"] == "inputs.zaychik-image"
-        # After the lane's own image cache, whose zaychik:latest may be from an older zaychik/.
-        assert names.index("Load images") < at
+        # No lane image cache loads a zaychik:latest from an older zaychik/ over it (REQ-1989).
+        assert "Load images" not in names
     else:
         assert "trino-plugins" in _lanes_workflow()["jobs"][job]["needs"]
 
