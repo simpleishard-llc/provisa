@@ -1,0 +1,27 @@
+# ui_query_time.py's configuration: the default demo as the smoke check runs it (its own file is
+# included, never edited), plus the pet store's pets on the smoke check's embedded PostgreSQL
+# source, so the explorer's query { ps__pets { name price species } } has a twin of the same shape
+# read from PostgreSQL. The harness seeds the table (ui_query_time.PG_SEED).
+includes:
+  - ../../../../tests/smoke/smoke.yaml
+
+# The same block the demo's file has: the first-run check (/setup/status) reads this file's own
+# auth and does not follow includes.
+auth:
+  assignments_source: provisa
+  default_assignments:
+  - domain_id: '*'
+    role_id: org_admin
+  provider: none
+
+tables:
+  - source_id: smoke-pg
+    domain_id: pet-store
+    schema: public
+    table: pets_pg
+    governance: pre-approved
+    columns:
+      - {name: id, data_type: bigint, is_primary_key: true, visible_to: [data_steward, pet_analyst]}
+      - {name: name, data_type: varchar, visible_to: [data_steward, pet_analyst]}
+      - {name: species, data_type: varchar, visible_to: [data_steward, pet_analyst]}
+      - {name: price, data_type: double, visible_to: [data_steward, pet_analyst]}
