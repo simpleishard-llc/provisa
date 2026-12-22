@@ -51,6 +51,7 @@ import { SortGroupTable } from "../list/SortGroupTable";
 import type { ListColumn } from "../list/useListSortGroup";
 import { useUrlFilter } from "../list/useUrlFilter";
 import { CountStrip } from "../list/CountStrip";
+import { FilterLine } from "../list/FilterLine";
 import { useStatusFilter } from "../list/statusFilter";
 import { STATUS_COLOUR } from "../../types/lifecycle";
 import { TERM_STATUSES } from "./termListFilters";
@@ -111,28 +112,35 @@ function TermList<T extends TermRef>({
           {rows.length}
         </Badge>
       </Group>
-      <FilterInput
-        value={search}
-        onChange={setSearch}
-        placeholder={t("glossaryTab.stewardshipFilter")}
-        testId={`${testId}-filter`}
-        remember={false}
-      />
-      <CountStrip
-        items={counted}
-        status={
-          statusOf && {
-            of: statusOf,
-            values: TERM_STATUSES.map((st) => ({
-              value: st,
-              label: t(`glossaryTab.status_${st}`),
-              color: STATUS_COLOUR[st],
-            })),
-            active: status,
-            onSelect: setStatus,
-          }
+      {/* REQ-2277 (amended 2026-12-22): the list's counts on its filter's line. */}
+      <FilterLine
+        filter={
+          <FilterInput
+            value={search}
+            onChange={setSearch}
+            placeholder={t("glossaryTab.stewardshipFilter")}
+            testId={`${testId}-filter`}
+            remember={false}
+          />
         }
-        testId={`${testId}-counts`}
+        counts={
+          <CountStrip
+            items={counted}
+            status={
+              statusOf && {
+                of: statusOf,
+                values: TERM_STATUSES.map((st) => ({
+                  value: st,
+                  label: t(`glossaryTab.status_${st}`),
+                  color: STATUS_COLOUR[st],
+                })),
+                active: status,
+                onSelect: setStatus,
+              }
+            }
+            testId={`${testId}-counts`}
+          />
+        }
       />
       <div style={{ height: LIST_HEIGHT, overflowY: "auto" }} data-testid={`${testId}-scroll`}>
         <SortGroupTable
