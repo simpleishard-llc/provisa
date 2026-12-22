@@ -140,14 +140,15 @@ def _meta(instance: Instance) -> dict[str, str]:
     }
 
 
-def test_the_explorers_query_time_measured(instance: Instance):
+def test_the_explorers_query_time_measured(instance: Instance, capsys: pytest.CaptureFixture):
     with _vite(instance) as url:
         results = bench.measure(instance.url, url, WARM, phases=True)
         table = bench.render(results, _meta(instance))
         OUT.mkdir(parents=True, exist_ok=True)
         (OUT / "ui-query-time.md").write_text(table)
         (OUT / "ui-query-time.json").write_text(json.dumps(bench.as_json(results), indent=1))
-        sys.__stderr__.write("\n" + table + "\n")
+        with capsys.disabled():  # the tables in the lane's log, beside its artifact
+            print("\n" + table, flush=True)
         for series in results:
             assert len(series.samples) == WARM + 1
             for sample in series.samples:
