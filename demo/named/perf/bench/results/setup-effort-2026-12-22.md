@@ -4,10 +4,10 @@ A rerun of the admin-UI measure of `setup-effort-2026-12-18.md`, with three chan
 
 ## Headline
 
-Both paths start with no source and end with both tables answering queries. Provisa's admin UI on a fresh install takes 8 console actions. Hasura v2 CE's console, on an engine started with only its metadata database, takes 12. Both counts are measurements. One browser test drives each path in full and fails when the recorded path differs from its manifest by one action (`provisa-ui/e2e/bench-setup-ui.spec.ts`, provisioning specs lane):
+Both paths start with no source and end with both tables answering queries. Provisa's admin UI on a fresh install takes 8 console actions. Hasura v2 CE's console, on an engine started with only its metadata database, takes 12. Both counts are measurements, taken in one run of `provisa-ui/e2e/bench-setup-ui.spec.ts` (e2e run 51181895957, provisioning specs lane, commit 31ba762085: 2 passed in 3.4 minutes). The spec drives each path in full and fails when the recorded path differs from its manifest by one action.
 
-- Provisa: e2e run 51126218377, commit 94b81769a5. The path equalled `setup-effort/provisa-ui/steps.yaml`, and the two tables answered the three forms that need neither the relationship nor the role with PostgreSQL's rows.
-- Hasura: e2e run HASURA_RUN, commit HASURA_SHA. The engine ran from `hasura-ui/steps.yaml`'s own start command, the path equalled that manifest's console steps, and the same three forms gave PostgreSQL's rows from Hasura's API.
+- Provisa's path equalled `setup-effort/provisa-ui/steps.yaml`, as it did in run 51126218377. The two tables answered the three forms that need neither the relationship nor the role with PostgreSQL's rows.
+- Hasura's engine ran from `hasura-ui/steps.yaml`'s own start command, and its path equalled that manifest's console steps. The same three forms gave PostgreSQL's rows from Hasura's API.
 
 ## Side by side: from no source to both tables
 
