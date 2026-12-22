@@ -600,17 +600,20 @@ class RegistryMarking:
                 await record(error=change[1]["error"])
                 return
             built = self._started[mv.id]  # the processor tells each start (MVTableProcessor)
+            # REQ-1920: recorded before the registry is told. A read of the view's stored rows is
+            # answered from the record's completion time; marked fresh first, a reader that saw it
+            # fresh (mvList) read it while its record held none and was refused (ViewAgeUnknown).
             if change is None:
-                registry.mark_unchanged(mv.id, built)
                 await record(definition_version=built.version, unchanged=True)
+                registry.mark_unchanged(mv.id, built)
                 return
             event_type, payload = change
             if event_type == "replace" and "rows" in payload:
-                registry.mark_refreshed(mv.id, payload["rows"], built)
                 await record(row_count=payload["rows"], definition_version=built.version)
+                registry.mark_refreshed(mv.id, payload["rows"], built)
             else:
-                registry.mark_refreshed(mv.id, None, built)
                 await record(definition_version=built.version)
+                registry.mark_refreshed(mv.id, None, built)
             if plan_indexes is not None:
                 await plan_indexes(mv)
             if on_built is not None:
@@ -714,14 +717,27 @@ def _wire_replica_builds(scheduler: Any, state: Any, log: Any) -> None:
         )
 
 
-def _views_built_here(registry: Any) -> list[Any]:
-    """The enabled views this region builds (REQ-1921): every one naming no region, and those
-    naming this one. One naming another region is built and kept only there."""
+def _views_built_here(registry: Any, org_id: str) -> list[Any]:
+    """The enabled views this region builds of org ``org_id`` (REQ-1921): every one naming no
+    region, and those naming this one. One naming another region is built and kept only there.
+
+    REQ-2281: a demo template's entity views are left out: they are built by its preparation alone
+    (demo_templates.build_entities, demo_template_views.build_views). Nobody reads the template, and
+    a build of one by the loop -- which takes no claim, so the template's readiness does not wait
+    for it -- rewrites the tables and the record its sandboxes are copied from
+    (demo_replicas.carry_entity_view_builds)."""
+    from provisa.core.org_ids import is_template_org
+    from provisa.entities.views import view_of_build
     from provisa.federation.replica_converge import builds_here
 
     if registry is None:
         return []
-    return [mv for mv in registry.get_enabled() if builds_here(mv.region)]
+    template = is_template_org(org_id)
+    return [
+        mv
+        for mv in registry.get_enabled()
+        if builds_here(mv.region) and not (template and view_of_build(mv) is not None)
+    ]
 
 
 def _lineage(mvs: list[Any], state: Any, log: Any) -> dict[str, set[str]]:
@@ -762,7 +778,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             log.info("event loop: no materialization store configured — skipping")
             return 0
 
-        mvs = _views_built_here(getattr(state, "mv_registry", None))
+        mvs = _views_built_here(getattr(state, "mv_registry", None), wired_for()[0])
 
         # The fan-out set: each view's inputs resolved against the model (REQ-939), never matched
         # by the spelling its SQL uses. A view whose input does not resolve is refused alone, named
@@ -1221,7 +1237,7 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
 
             return _fetch
 
-        mvs = _views_built_here(getattr(state, "mv_registry", None))
+        mvs = _views_built_here(getattr(state, "mv_registry", None), wired_for()[0])
         graph = _lineage(mvs, state, log)
         try:
             dependents_of = supervisor.dependents_of(graph)

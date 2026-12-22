@@ -453,3 +453,30 @@ async def test_deleting_one_scanned_table_registers_the_link_view_again_without_
     assert after["id"] == link["id"]
     read = {t for _, _, t in table_refs(after["view_sql"])}
     assert read == {"tickets"}
+
+
+def test_a_templates_entity_views_are_left_out_of_its_event_loop():
+    """REQ-2281: a demo template's entity views are built by its preparation alone. The loop
+    takes no claim, so the template was ready while the loop still built one, and the build's end
+    rewrote the record its sandboxes are copied from: a sandbox of hasuramigration (run
+    51051256062) was refused as its template's link view was not built. Every other view of it,
+    and every view of any other org, is wired."""
+    from provisa.core.org_ids import TEMPLATE_PREFIX
+    from provisa.events.app_wiring import _views_built_here
+    from provisa.mv.registry import MVRegistry
+
+    registry = MVRegistry()
+    hub = _entity_mv(entity_view=(served.HUB, "party"))
+    other = MVDefinition(
+        id="mv_other",
+        source_tables=[],
+        target_catalog="store",
+        target_schema="views_store",
+        target_table="mv_other",
+        sql="SELECT 1",
+    )
+    registry.register(hub)
+    registry.register(other)
+    assert sorted(v.id for v in _views_built_here(registry, "acme")) == sorted([hub.id, other.id])
+    template = f"{TEMPLATE_PREFIX}shop"
+    assert [v.id for v in _views_built_here(registry, template)] == [other.id]
