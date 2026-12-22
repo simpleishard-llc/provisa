@@ -815,13 +815,6 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
         input_token,
     )
 
-    import traceback as _dtb
-
-    log.warning(
-        "DIAG refresh_mv %s from %s",
-        mv.id,
-        " < ".join(f"{f.name}" for f in _dtb.extract_stack(limit=8)[:-1]),
-    )
     # REQ-2120: the seal of a build for a business day; None = the wall clock at each append.
     system_ts = await _sealed_stamp(mv, window, store) if window is not None else None
 
