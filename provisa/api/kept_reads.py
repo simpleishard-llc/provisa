@@ -67,8 +67,6 @@ def check_deployment(state: Any) -> None:
 
     if process_mode.is_coordinator():
         raise Pythons("a coordinator serves no data")
-    if state.approval_hook is not None:
-        raise Pythons("the approval hook is asked for every statement")  # REQ-203
     if state.security_high:
         raise Pythons("high security checks each request")
     if otel_compat.process_trace_detail() != "normal":
@@ -144,6 +142,9 @@ MORE_THAN_A_READ = (
     "writes_tables",
     "reads_session",
     "session_hints",
+    # REQ-203, REQ-204: the approval hook is asked for each statement it covers, its cached answer
+    # too; one it does not cover is kept, until a flag, the scope or the hook changes.
+    "approval_asked",
 )
 
 #: Those of them that say only how the statement's rows are read, and so say nothing of an answer
