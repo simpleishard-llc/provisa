@@ -500,14 +500,26 @@ def _other_dialects_calls() -> frozenset[type]:
 
 
 def _built_in_relation(table: exp.Table) -> bool:
-    """Whether the function ``table`` reads as a relation is one of PostgreSQL's own: written by
-    a name pg_catalog has (:func:`_postgres_functions`), unqualified or qualified by pg_catalog.
-    Any other is a function the engine holds, which may read any table (REQ-2131)."""
+    """Whether each function ``table`` reads as a relation (its own, or each of ``ROWS FROM``'s)
+    is one of PostgreSQL's own: written by a name pg_catalog has (:func:`_postgres_functions`),
+    unqualified or qualified by pg_catalog. Any other is a function the engine holds, which may
+    read any table (REQ-2131)."""
+    calls = table.args.get("rows_from") or [table.this]
     return (
         not table.catalog
         and table.db in ("", "pg_catalog")
-        and table.this.meta.get(_WRITTEN) in _postgres_functions()[1]
+        and all(_postgres_own(call, _postgres_functions()[1]) for call in calls)
     )
+
+
+def _postgres_own(call: exp.Expr, names: Collection[str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``call`` is one of PostgreSQL's own functions among ``names``, by the name it is
+    written with. A call with no name written is PostgreSQL's syntax (CAST, CASE, EXTRACT,
+    UNNEST, an operator), unless sqlglot built it for another dialect's function
+    (:func:`_other_dialects_calls`)."""
+    if _WRITTEN not in call.meta:
+        return type(call) not in _other_dialects_calls()
+    return call.meta[_WRITTEN] in names
 
 
 def _transform_called(call: exp.Expr, transforms: Collection[str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -527,19 +539,13 @@ def _returns_set(call: exp.Expr, transforms: Collection[str]) -> bool:  # pyrigh
     is known to return one row: any other -- a user-defined function, a schema-qualified one, a
     name written quoted out of its case (``"Upper"``), a function of another dialect sqlglot reads
     as its own (``split``, ``flatten``, ``struct``, ``max_by``) -- may be a user-defined
-    set-returning function, so it is taken to return a set (REQ-2131: fail closed). A call with no
-    name written is PostgreSQL's syntax (CAST, CASE, EXTRACT, an operator), unless sqlglot built
-    it for another dialect's function (:func:`_other_dialects_calls`). A registered column
-    transform's call returns one result per row (REQ-1924), never a set."""
+    set-returning function, so it is taken to return a set (REQ-2131: fail closed). A registered
+    column transform's call returns one result per row (REQ-1924), never a set."""
     if isinstance(call, (exp.Explode, exp.Unnest, exp.GenerateSeries, exp.ExplodingGenerateSeries)):
         return True
     if not isinstance(call, exp.Func) or _transform_called(call, transforms):
         return False
-    if _WRITTEN not in call.meta:
-        return type(call) in _other_dialects_calls()
-    if isinstance(call.parent, exp.Dot):
-        return True
-    return call.meta[_WRITTEN] not in _postgres_functions()[0]
+    return isinstance(call.parent, exp.Dot) or not _postgres_own(call, _postgres_functions()[0])
 
 
 class _Source:
@@ -1358,7 +1364,7 @@ def table_reads(
             elif unknown is not None and isinstance(table.this, exp.Identifier):
                 unknown.append(table.name)
             elif unknown is not None and not _built_in_relation(table):
-                unknown.append(_function_name(table.this))
+                unknown.append(_alias_of(table))
     return found
 
 

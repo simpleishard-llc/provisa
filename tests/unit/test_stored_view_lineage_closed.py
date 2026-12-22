@@ -263,8 +263,10 @@ def test_what_chooses_the_outer_rows_enters_every_outputs_lineage(definition, ou
     assert items[output] != f'"v"."{output}"'
 
 
-def test_an_order_without_a_limit_chooses_no_rows():
-    assert _lineage("SELECT id FROM emp ORDER BY salary")["id"] == {(1, "id")}
+def test_an_order_without_a_limit_reaches_every_output():
+    """Review 4: a build lands its rows in the definition's own order, which a read of the stored
+    table with no order of its own is given (tests/unit/test_view_masks_review4_probes.py)."""
+    assert _lineage("SELECT id FROM emp ORDER BY salary")["id"] == {(1, "id"), (1, "salary")}
 
 
 # --- MEDIUM 5: a reader whose rules narrow nothing reads the stored rows as they are -----------------
