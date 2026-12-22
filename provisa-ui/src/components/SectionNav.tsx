@@ -12,7 +12,8 @@
 // down the left side, one component for Data, Security, Explore, Context and Admin. The entries, the
 // rights gating them and the commercial/installed filtering are NAV_GROUPS', so no page appears here
 // that the person may not open. The width is the section's (NavGroup.list), never a page's, until
-// the person widens or narrows it, which is kept per section.
+// the person widens or narrows the rail: from then on one remembered width for every section
+// (REQ-1559, ONE WIDTH FOR THE RAIL), saved per control plane and org (REQ-2008).
 
 import type { ReactNode } from "react";
 import { Fragment, useState } from "react";
@@ -36,8 +37,10 @@ import {
 } from "../lib/capabilities";
 import { NAV_GROUPS, activeGroupId, type DropdownItem, type NavGroup } from "./navGroups";
 
-/** The kept states' group the sections' lists are under: whether each is at its full width. */
+/** The kept states' group the rail is under. */
 const SECTION_LISTS = "section-lists";
+/** The rail's one kept state: whether it is at its full width, the same in every section. */
+const RAIL = "rail";
 
 /** The entry behind the gate its rights ask for. */
 function EntryGate({ item, children }: { item: DropdownItem; children: ReactNode }) {
@@ -152,11 +155,12 @@ function SectionList({ group }: { group: NavGroup }) {
   const regionsDeclared = useRegionChoices().connected !== null;
   const shown = useEntryShown();
   const [full, setFull] = useState(
-    () => readCollapsibleStates()[SECTION_LISTS]?.[group.id] ?? group.list === "full",
+    // REQ-1559: the section's own width holds only until the reader has chosen one.
+    () => readCollapsibleStates()[SECTION_LISTS]?.[RAIL] ?? group.list === "full",
   );
   const setWidth = (next: boolean) => {
     setFull(next);
-    writeCollapsibleState(SECTION_LISTS, { [group.id]: next });
+    writeCollapsibleState(SECTION_LISTS, { [RAIL]: next });
   };
   const items = group.items.filter(
     (item) =>

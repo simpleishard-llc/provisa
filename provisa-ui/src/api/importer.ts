@@ -9,6 +9,7 @@
 // permission from the copyright holder.
 
 import { requestFailed } from "../i18n/serverMessage";
+import type { ProseReason, TextProposal } from "./admin";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -107,9 +108,45 @@ export async function previewImport(body: ImportPreviewRequest): Promise<ImportP
   return resp.json();
 }
 
+/** REQ-2282: what a sample of a table the apply registered says of one of its text columns, by the
+ *  server's field names. */
+export interface ImportTextColumnProposal {
+  name: string;
+  prose: boolean;
+  /** Whether a registration through the form would tick it natural_language. */
+  ticked: boolean;
+  reason: ProseReason;
+  values: number;
+  words: number | null;
+  different: number | null;
+  found: string | null;
+}
+
+/** REQ-2282: what registering one table proposes for its text; nothing is tagged by it. */
+export interface ImportTextProposal {
+  source_id: string;
+  schema_name: string;
+  table_name: string;
+  proposal: {
+    status: TextProposal["status"];
+    error: string | null;
+    columns: ImportTextColumnProposal[];
+    key: string[];
+    suggested_key: string | null;
+    updates_followed: boolean;
+    suggested_timestamp: string | null;
+  };
+}
+
+export interface ImportApplied {
+  summary: ImportSummary;
+  /** One for each table the apply registered for the first time (REQ-2282). */
+  text_proposals: ImportTextProposal[];
+}
+
 /** An import is always a merge into what the organization already has (REQ-1919): what the
  *  imported model does not mention is not the import's to remove. */
-export async function applyImport(configYaml: string): Promise<{ summary: ImportSummary }> {
+export async function applyImport(configYaml: string): Promise<ImportApplied> {
   const resp = await fetch(`${API_BASE}/admin/import/hasura/apply`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

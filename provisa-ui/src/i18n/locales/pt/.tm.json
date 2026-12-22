@@ -12851,5 +12851,13 @@
   "pt/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "pt/yourData.json::yourData.rest": "REST",
   "pt/yourData.json::yourData.sql": "SQL",
-  "pt/yourData.json::yourData.title": "Your data"
+  "pt/yourData.json::yourData.title": "Your data",
+  "pt/importTab.json::importTab.textProposalsHeading": "Natural language columns proposed ({{count}})",
+  "pt/importTab.json::importTab.textProposalsHelp": "A sample of each table this import registered for the first time proposes which of its text columns read as natural language. Nothing is tagged by it: tag a column natural_language on its table to have its text embedded and searched.",
+  "pt/importTab.json::importTab.textProposalTable": "Table",
+  "pt/importTab.json::importTab.textProposalColumns": "Natural language columns",
+  "pt/importTab.json::importTab.textProposalFailed": "The sample could not be read: {{error}}",
+  "pt/importTab.json::importTab.textProposalNotRead": "This source gives no sample, so nothing is proposed.",
+  "pt/importTab.json::importTab.textProposalSourceDeclares": "Its source declares its natural language columns.",
+  "pt/importTab.json::importTab.textProposalSuggestsKey": "The sample suggests {{column}}."
 }
