@@ -29309,3 +29309,13 @@ Maintainer 2026-12-22 (relates to [REQ-2176](#REQ-2176)). GRAPH SESSION AS A CYP
 **Code:** —
 
 **Tests:** —
+
+### REQ-2447 · Cypher Mutations {#REQ-2447}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-22 (relates to [REQ-2446](#REQ-2446), [REQ-2176](#REQ-2176)). PROMOTING A GRAPH SESSION INTO THE MODEL: from the session's recorded write statements ([REQ-2446](#REQ-2446)) Provisa generates a semantic SQL script of model commands: CALL provisa.create_view(...) for each session label built by reading registered data (its SELECT over the semantic tables, in a domain the user picks), a view over the literal values for a label made only from literals, and CALL provisa.create_relationship(...) for each relationship between promoted labels. No materialized views: a promoted label is a plain view, computed on read with the same calculation that built it; materializing one later is an ordinary choice on the Views page. Running the script needs the same rights as any model change, and the promoted views are read under each reader's rights (masks follow the lineage). New built-in commands provisa.create_view, provisa.update_view and provisa.remove_view hold the same rules as the Views page.
+
+**Code:** —
+
+**Tests:** —
