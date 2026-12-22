@@ -517,7 +517,6 @@
   "pt/approvalHookTab.json::approvalHookTab.rememberLabel": "Remember approvals for a short time",
   "pt/approvalHookTab.json::approvalHookTab.rememberWarning": "With this on, the approval service no longer sees every query: the same person's same query is answered from its last answer for {{seconds}} seconds, and a change at the service takes up to {{seconds}} seconds to take effect. Commands and writes are still asked every time, and an answer given while the service was down is never remembered.",
   "pt/approvalHookTab.json::approvalHookTab.saved": "Saved.",
-  "pt/approvalHookTab.json::approvalHookTab.savedRestartRequired": "Saved. Restart Provisa for the change to take effect.",
   "pt/approvalHookTab.json::approvalHookTab.secondsLabel": "Seconds to remember",
   "pt/approvalHookTab.json::approvalHookTab.secondsRequired": "Enter the seconds to remember, from 1 to {{max}}.",
   "pt/athenaFields.json::athenaFields.accessKeyHint": "Empty: the AWS credential chain (instance role, environment, profile)",
@@ -12851,5 +12850,7 @@
   "pt/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "pt/yourData.json::yourData.rest": "REST",
   "pt/yourData.json::yourData.sql": "SQL",
-  "pt/yourData.json::yourData.title": "Your data"
+  "pt/yourData.json::yourData.title": "Your data",
+  "pt/settings.json::settings.auth.approval_hook.remember_s.help": "How many seconds the approval service's answer to a query is reused for the same person's same query; 0, the default, asks the service every time. On, the service no longer sees every query, and a change at the service takes up to this long to take effect. Commands and writes are always asked. A change applies on the next query, with no restart.",
+  "pt/settings.json::settings.auth.approval_hook.remember_s.label": "Remember approvals for"
 }
