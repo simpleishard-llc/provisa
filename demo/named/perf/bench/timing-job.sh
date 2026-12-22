@@ -86,10 +86,14 @@ bench() {
   local script=$1 name=$2; shift 2
   # Provisa's server log, copied beside the step's results when each server stops
   # (isolated_server._keep_log)
+  local logs=~/out/"$name"/provisa-log rc=0
   # shellcheck disable=SC2086
-  PROVISA_TEST_SERVER_LOG_DIR=~/out/"$name"/provisa-log \
+  PROVISA_TEST_SERVER_LOG_DIR=$logs \
   PYTHONPATH=.:demo/named/perf/bench .venv/bin/python "demo/named/perf/bench/$script" run \
-    --out ~/out/"$name" --mem-limit "$MEM_LIMIT" --months $MONTHS $PRODUCTS "$@"
+    --out ~/out/"$name" --mem-limit "$MEM_LIMIT" --months $MONTHS $PRODUCTS "$@" || rc=$?
+  # sync.sh fetches no *.stderr: each kept log is renamed .log before the step's rc line
+  for f in "$logs"/*.stderr; do [ -f "$f" ] && mv "$f" "${f%.stderr}.log"; done
+  return "$rc"
 }
 
 engine() {

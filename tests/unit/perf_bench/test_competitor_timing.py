@@ -828,6 +828,42 @@ def _timing_steps(tmp_path: Path, *asked: str) -> list[str]:
     return (home / "steps").read_text().splitlines()
 
 
+def test_the_vm_keeps_provisas_server_log_where_the_fetch_takes_it(tmp_path: Path) -> None:
+    """Maintainer 2026-12-22: Provisa's server log is kept from the run. isolated_server keeps each
+    launch's stderr as ``*.stderr`` under PROVISA_TEST_SERVER_LOG_DIR, and sync.sh fetches no
+    ``*.stderr``: the step renames each one ``.log`` before its rc line is written."""
+    import os
+    import subprocess
+
+    out, home = tmp_path / "out", tmp_path / "home"
+    (home / "src" / ".venv" / "bin").mkdir(parents=True)
+    (home / ".cargo").mkdir()
+    (home / ".cargo" / "env").write_text("")
+    python = home / "src" / ".venv" / "bin" / "python"
+    # the run: one server's stderr kept where the environment names, as _keep_log does
+    python.write_text(
+        '#!/bin/bash\nmkdir -p "$PROVISA_TEST_SERVER_LOG_DIR"\n'
+        'echo started > "$PROVISA_TEST_SERVER_LOG_DIR/isolated-o-isolated-server-x.stderr"\n'
+    )
+    python.chmod(0o755)
+    env = os.environ | {"SPOT_BENCH": "true", "OUT": str(out)}
+    subprocess.run(
+        ["bash", str(BENCH / "timing.sh"), "--ref", "abc", "--stages", "observed"],
+        check=True,
+        env=env,
+    )
+    # each step runs as asked, as remote/step.sh does
+    (home / "step.sh").write_text(
+        'step() { [ "$1" = setup ] && return; shift; "$@"; }; finish() { :; }\n'
+    )
+    job = ["bash", str(out / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    for step in ("smoke-observed", "observed"):
+        kept = home / "out" / step / "provisa-log"
+        assert [f.name for f in kept.iterdir()] == ["isolated-o-isolated-server-x.log"]
+        assert (kept / "isolated-o-isolated-server-x.log").read_text() == "started\n"
+
+
 def test_the_no_index_stage_times_the_nested_forms_on_the_database_without_the_child_index(
     tmp_path: Path,
 ) -> None:
