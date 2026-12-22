@@ -14,9 +14,9 @@ therefore have **platform-specific** wheels (not pure-Python `-any`).
   `...-cp312-cp312-manylinux_2_28_x86_64.whl`, plus `macosx`/`win_amd64` for
   the platforms your operators run).
 - **Lockfile:** [`requirements-embedded.lock`](requirements-embedded.lock) is
-  the hash-pinned resolution of `provisa[embedded]` (base deps + the embedded
-  extra) for Python 3.12, at uv.lock's versions: the set CI tests and the installers ship.
-  Regenerate it after any dependency change and `uv lock` with:
+  uv.lock's resolution of `provisa[embedded]` (base deps + the embedded extra),
+  exported hash-pinned with `uv export --frozen`: its pins are uv.lock's, the set CI tests
+  and the installers ship. Regenerate it after any dependency change and `uv lock` with:
 
   ```bash
   .venv/bin/python scripts/relock_embedded_mirror.py
