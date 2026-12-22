@@ -1184,27 +1184,26 @@ def check_view_calls(table_name: str, view_sql: str) -> None:
     """REQ-2131 (amended 2026-12-22, THE NATIVE SQL IS ALWAYS CORRECTLY EXPRESSED), REQ-2236: a
     view, materialized or plain, whose definition calls what the build engine cannot express is
     refused when it is defined, raising ValueError naming the call: a call that is none of
-    PostgreSQL's own once its polyfills are expanded, nor a registered transform's; or one the
-    build engine's dialect has no form of (``function_macros.FunctionRefused``)."""
+    PostgreSQL's own once Provisa's own are expanded, nor a registered transform's or code
+    command's; or one the build engine's dialect has no form of
+    (``function_macros.FunctionRefused``, raised by its lowering)."""
     import sqlglot
 
     from provisa.api.app import state
     from provisa.mv.transform_view_rules import unexpressed_calls
-    from provisa.transpiler import function_macros
 
-    unexpressed = unexpressed_calls(view_sql, state.column_transforms)
+    unexpressed = unexpressed_calls(view_sql, state.column_transforms, state.tracked_functions)
     if unexpressed:
         raise ValueError(
             f"view {table_name!r} calls {unexpressed[0]}, which is none of PostgreSQL's own "
-            "functions, no polyfill and no registered transform: the build engine cannot "
-            "express it"
+            "functions, no polyfill, and no registered transform or command: the build engine "
+            "cannot express it"
         )
     # REQ-913: admin-rule the view definition an administrator submitted, read where it is
-    # saved; the tree is this check's own, and nothing is written from it.
-    function_macros.inline(
-        sqlglot.parse_one(view_sql, read="postgres"),
-        state.federation_engine.dialect,
-        generated=False,
+    # saved; the tree is this check's own, lowered through the build engine's one seam (its
+    # polyfills and forms, function_macros.inline among them) and never written.
+    state.federation_engine.physical_tree(
+        sqlglot.parse_one(view_sql, read="postgres"), generated=False
     )
 
 

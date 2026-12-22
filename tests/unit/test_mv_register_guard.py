@@ -43,7 +43,8 @@ def fake_state(monkeypatch):
     fed = types.SimpleNamespace(
         materialize_store_target=lambda org: targets.append(org) or ("postgresql", "mv_cache"),
         engine=types.SimpleNamespace(catalog_qualified=True),  # REQ-1730: it names catalogs
-        dialect="duckdb",  # the build engine's: the zero-config default (REQ-989)
+        # The build engine's lowering (EngineRuntime.physical_tree): one with no form to refuse.
+        physical_tree=lambda pg, *, generated: pg,
     )
     state = RoleState(
         mv_registry=registry,
@@ -327,3 +328,37 @@ def test_stored_rows_answer_a_saved_view_only_when_built_for_it(fake_state, sche
     if schema != "sales":  # a view of that name elsewhere: a build of its own, this one kept
         assert fake_state.mv_registry.get("view-sales.totals") is built
         assert built.status == MVStatus.FRESH
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT region, metric('net_revenue') AS n FROM o GROUP BY region",  # REQ-1318
+        "SELECT region, clean(amt) AS c FROM o",  # a registered column transform
+        "SELECT region, upper(region) AS u, coalesce(amt, 0) AS a FROM o",
+    ],
+)
+def test_a_call_provisa_expands_or_postgresql_has_is_not_refused_when_defined(fake_state, sql):
+    """REQ-2131 (amended 2026-12-22): a metric reference, a registered transform's call and
+    PostgreSQL's own functions are each expressed on the build engine, so the view registers."""
+    fake_state.column_transforms = {"clean": {}}
+    schema_common.check_view_calls("ok", sql)
+
+
+def test_a_plain_view_calling_an_unknown_name_is_refused_naming_it(fake_state):
+    """REQ-2131 (amended 2026-12-22): the check a plain view's save runs refuses the call by
+    name, as a materialized view's does."""
+    with pytest.raises(ValueError, match="nosuchfn"):
+        schema_common.check_view_calls("plain", "SELECT nosuchfn(amt) AS x FROM o")
+
+
+def test_a_call_the_build_engine_has_no_form_of_is_refused_when_defined(fake_state):
+    """REQ-2131, REQ-2236: a call the build engine's lowering refuses (to_tsvector on Trino) is
+    refused at save, naming it."""
+    from provisa.transpiler.transpile import lowered
+
+    fake_state.federation_engine.physical_tree = lambda pg, *, generated: lowered(
+        pg, "trino", generated=generated, engine_kind="trino"
+    )
+    with pytest.raises(ValueError, match="to_tsvector"):
+        schema_common.check_view_calls("v", "SELECT to_tsvector(region) AS t FROM o")

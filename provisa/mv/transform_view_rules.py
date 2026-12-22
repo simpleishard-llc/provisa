@@ -1563,21 +1563,28 @@ def _unknown_calls(
     return found
 
 
-def unexpressed_calls(definition: str, transforms: Collection[str]) -> list[str]:
+def unexpressed_calls(
+    definition: str, transforms: Collection[str], commands: Collection[str]
+) -> list[str]:
     """REQ-2131 (amended 2026-12-22, THE NATIVE SQL IS ALWAYS CORRECTLY EXPRESSED): each call in
-    view ``definition`` that resolves to none of PostgreSQL's own functions or operators once its
-    polyfills are expanded (REQ-2236), nor is a registered transform's (``transforms``, by name):
-    a call the build engine cannot express. Read in the definition as written, not through the
-    views it reads: each of those was judged when it was defined."""
+    view ``definition`` that resolves to none of PostgreSQL's own functions or operators once
+    Provisa's own are expanded -- a polyfill (REQ-2236), a ``metric('name')`` reference
+    (REQ-1318) -- nor is a registered transform's or code command's (``transforms``,
+    ``commands``, by name): a call the build engine cannot express. Read in the definition as
+    written, not through the views it reads: each of those was judged when it was defined."""
     from provisa.transpiler import polyfill  # noqa: PLC0415
 
     def expanded(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+        if isinstance(call, exp.Anonymous) and not isinstance(call.parent, exp.Dot):
+            if call.name.lower() == "metric":
+                return True  # REQ-1318: the metric's governed expression replaces it
         # A call of Provisa's own a grid row writes in a form of PostgreSQL's own (REQ-2236):
         # the form is what the build engine runs.
         applied = polyfill.GRID.read(call, "postgres")
         return applied is not None and applied.form is not None
 
-    return _unknown_calls(_named_view(definition), {name.lower() for name in transforms}, expanded)
+    known = {name.lower() for name in (*transforms, *commands)}
+    return _unknown_calls(_named_view(definition), known, expanded)
 
 
 def table_reads(
