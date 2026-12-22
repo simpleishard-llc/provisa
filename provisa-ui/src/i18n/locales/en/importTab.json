@@ -47,6 +47,14 @@
     "port": "Port",
     "database": "Database",
     "username": "Username",
-    "password": "Password"
+    "password": "Password",
+    "textProposalsHeading": "Natural language columns proposed ({{count}})",
+    "textProposalsHelp": "A sample of each table this import registered for the first time proposes which of its text columns read as natural language. Nothing is tagged by it: tag a column natural_language on its table to have its text embedded and searched.",
+    "textProposalTable": "Table",
+    "textProposalColumns": "Natural language columns",
+    "textProposalFailed": "The sample could not be read: {{error}}",
+    "textProposalNotRead": "This source gives no sample, so nothing is proposed.",
+    "textProposalSourceDeclares": "Its source declares its natural language columns.",
+    "textProposalSuggestsKey": "The sample suggests {{column}}."
   }
 }

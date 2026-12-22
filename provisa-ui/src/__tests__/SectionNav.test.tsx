@@ -9,13 +9,14 @@
 // permission from the copyright holder.
 
 // REQ-2277 (THE SECOND LEVEL IS A LEFT LIST): the open section's pages in a list at the left, one
-// component for every section. Explore's is narrow on every page, the others' full width; a person
-// widens or narrows it, kept per section.
+// component for every section. Explore's is narrow on every page, the others' full width, until a
+// person widens or narrows the rail, one remembered state for every section (REQ-1559).
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "../test-utils/render";
 import { SectionNav } from "../components/SectionNav";
 import { NAV_GROUPS } from "../components/navGroups";
+import { Link } from "react-router-dom";
 
 const auth = {
   loading: false,
@@ -219,25 +220,46 @@ describe("the section's list", () => {
     expect(runsOf(list)).toEqual(expected);
   });
 
-  it("keeps a widened or narrowed list for its section alone", () => {
+  // REQ-1559 (amended 2026-12-22, ONE WIDTH FOR THE RAIL, REMEMBERED): one state for every section.
+  it("keeps a narrowed rail narrow on a switch to another section", () => {
+    render(
+      <>
+        <SectionNav />
+        <Link to="/context/health">to Context</Link>
+        <Link to="/graph">to Explore</Link>
+      </>,
+      { initialEntries: ["/tables"] },
+    );
+    expect(screen.getByTestId("section-nav")).toHaveAttribute("data-width", "full");
+    fireEvent.click(screen.getByRole("button", { name: "Narrow the list" }));
+    fireEvent.click(screen.getByRole("link", { name: "to Context" }));
+    const context = screen.getByTestId("section-nav");
+    expect(context).toHaveAttribute("data-section", "context");
+    expect(context).toHaveAttribute("data-width", "narrow");
+    fireEvent.click(screen.getByRole("button", { name: "Widen the list" }));
+    fireEvent.click(screen.getByRole("link", { name: "to Explore" }));
+    const explore = screen.getByTestId("section-nav");
+    expect(explore).toHaveAttribute("data-section", "explore");
+    expect(explore).toHaveAttribute("data-width", "full");
+  });
+
+  it("restores the rail's width on a reload, in every section", () => {
+    const data = listAt("/tables");
+    fireEvent.click(screen.getByRole("button", { name: "Narrow the list" }));
+    data.unmount();
+    for (const path of ["/tables", "/context/health", "/admin/requests", "/graph"]) {
+      const { list, unmount } = listAt(path);
+      expect(list, path).toHaveAttribute("data-width", "narrow");
+      unmount();
+    }
     const explore = listAt("/graph");
     fireEvent.click(screen.getByRole("button", { name: "Widen the list" }));
-    expect(explore.list).toHaveAttribute("data-width", "full");
     explore.unmount();
-
-    const data = listAt("/tables");
-    expect(data.list).toHaveAttribute("data-width", "full");
-    fireEvent.click(screen.getByRole("button", { name: "Narrow the list" }));
-    expect(data.list).toHaveAttribute("data-width", "narrow");
-    data.unmount();
-
-    const again = listAt("/sql");
-    expect(again.list).toHaveAttribute("data-width", "full");
-    again.unmount();
-    const context = listAt("/context/health");
-    expect(context.list).toHaveAttribute("data-width", "full");
-    context.unmount();
-    expect(listAt("/sources").list).toHaveAttribute("data-width", "narrow");
+    for (const path of ["/graph", "/sources"]) {
+      const { list, unmount } = listAt(path);
+      expect(list, path).toHaveAttribute("data-width", "full");
+      unmount();
+    }
   });
 
   it("shows a long name short when narrow, the link still named in full", () => {
@@ -254,6 +276,7 @@ describe("the section's list", () => {
     const sql = listAt("/sql");
     expect(within(sql.list).getByTestId("page-help")).toBeInTheDocument();
     sql.unmount();
-    expect(within(listAt("/tables").list).queryByTestId("page-help")).toBeNull();
+    // /lineage keeps its title, so its help is in the title, not the list (7521ca3f1f).
+    expect(within(listAt("/lineage").list).queryByTestId("page-help")).toBeNull();
   });
 });
