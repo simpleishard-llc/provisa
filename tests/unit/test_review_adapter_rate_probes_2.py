@@ -57,6 +57,9 @@ async def test_probe_two_workers_on_the_real_client_hold_the_limit_within_one_sa
     one, two = RequestRates(store, tag="one"), RequestRates(store, tag="two")  # type: ignore[arg-type]
     assert [one.allow(key, 3, 1.0)[0] for _ in range(3)] == [True, True, True]
     await one.save()
+    # A worker learns a bucket's count only once it counts in it: its first request is admitted
+    # before its first save, the one-interval approximation REQ-2404 allows.
+    assert two.allow(key, 3, 1.0)[0]
     await two.save()
     allowed, retry_after = two.allow(key, 3, 1.0)
     assert not allowed and 0.0 < retry_after <= 1.0
@@ -88,14 +91,16 @@ async def test_probe_a_save_sent_again_after_a_lost_answer_counts_each_request_o
     lossy = _AnswerLost(store, lose=1)
     one = RequestRates(lossy, tag="one")  # type: ignore[arg-type]
     two = RequestRates(store, tag="two")  # type: ignore[arg-type]
-    assert [one.allow(key, 4, 1.0)[0] for _ in range(3)] == [True, True, True]
+    assert [one.allow(key, 5, 1.0)[0] for _ in range(3)] == [True, True, True]
     with pytest.raises(TimeoutError):
         await one.save()
     await one.save()
     assert await store.zcard(key) == 3
+    assert two.allow(key, 5, 1.0)[0]  # its first, before it has learned anything
     await two.save()
-    assert two.allow(key, 4, 1.0)[0]
-    assert not two.allow(key, 4, 1.0)[0]
+    # Three of one's and one of its own: room for the limit's fifth, and no more.
+    assert two.allow(key, 5, 1.0)[0]
+    assert not two.allow(key, 5, 1.0)[0]
 
 
 @pytest.mark.asyncio
