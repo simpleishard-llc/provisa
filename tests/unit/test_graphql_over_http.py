@@ -189,7 +189,8 @@ def test_a_bad_document_is_answered_200_with_its_errors_under_application_json(c
     resp = _post(client, body, accept="application/json")
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("application/json")
-    answer = resp.json()
+    # REQ-2441: the request's time comes with it, as with every answered document.
+    answer = untimed(resp.json())
     assert answer["errors"] and all(e["message"] for e in answer["errors"])
     assert "data" not in answer
 

@@ -234,6 +234,16 @@ describe("a GraphQL run's time in the explorer's toolbar", () => {
     expect(screen.queryByTestId("query-server-timings")).toBeNull();
   });
 
+  it("shows a document's errors and the server's times, as it shows an answer's rows", async () => {
+    answering({
+      errors: [{ message: "Cannot query field 'nope'" }],
+      extensions: { timings: TIMINGS },
+    });
+    await run();
+    expect(screen.getByTestId("graphiql-response")).toHaveTextContent("Cannot query field 'nope'");
+    expect(await screen.findByTestId("query-server-timings")).toHaveTextContent("prep 1.3");
+  });
+
   it("shows the round trip alone for an error the server raised, which carries no times", async () => {
     answering({ detail: "No schema available for role" }, 400);
     await run();

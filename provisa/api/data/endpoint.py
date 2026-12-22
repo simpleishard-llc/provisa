@@ -74,6 +74,7 @@ from provisa.executor.serialize import to_one_truncated
 from graphql.language.ast import OperationDefinitionNode
 from provisa.api.data.graphql_http import (
     GraphQLDocumentError,
+    document_error_response,
     get_parameters,
     negotiated,
     post_parameters,
@@ -397,21 +398,26 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
 
     # The request is governed, planned and recorded on the model that surface was built for, to
     # its end: every statement it lowers to takes its surface in here.
-    with governed_on(state, surface, role_id, request.query or ""):
-        response = await _answer_graphql(
-            raw_request,
-            request,
-            surface,
-            role_id,
-            accept=accept,
-            x_provisa_redirect=x_provisa_redirect,
-            x_provisa_redirect_threshold=x_provisa_redirect_threshold,
-            x_provisa_redirect_format=x_provisa_redirect_format,
-            x_provisa_stats=x_provisa_stats,
-            x_provisa_normalized=x_provisa_normalized,
-            x_provisa_trace=x_provisa_trace,
-            clock=clock,
-        )
+    try:
+        with governed_on(state, surface, role_id, request.query or ""):
+            response = await _answer_graphql(
+                raw_request,
+                request,
+                surface,
+                role_id,
+                accept=accept,
+                x_provisa_redirect=x_provisa_redirect,
+                x_provisa_redirect_threshold=x_provisa_redirect_threshold,
+                x_provisa_redirect_format=x_provisa_redirect_format,
+                x_provisa_stats=x_provisa_stats,
+                x_provisa_normalized=x_provisa_normalized,
+                x_provisa_trace=x_provisa_trace,
+                clock=clock,
+            )
+    except GraphQLDocumentError as exc:
+        # REQ-2167: a document that did not parse, validate or coerce is answered as negotiated
+        # answers one -- here, so that its document carries its time too (REQ-2441).
+        response = document_error_response(exc, accept)
     return _timed(response, clock)
 
 

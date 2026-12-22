@@ -330,7 +330,12 @@ def _inject_timings_into_response(response, timings: dict):
         body.setdefault("extensions", {})["timings"] = timings
         skip = {"content-length", "content-type"}
         extra = {k: v for k, v in response.headers.items() if k.lower() not in skip}
-        return type(response)(content=body, headers=extra, status_code=response.status_code)
+        return type(response)(
+            content=body,
+            headers=extra,
+            status_code=response.status_code,
+            media_type=response.media_type,
+        )
     if isinstance(response, dict):
         response.setdefault("extensions", {})["timings"] = timings
         return response
