@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # own.sh <file>...: whether this ref saves its own copy of a cache entry made from those files, as
-# the step output `save`. main saves what it made. Any other ref saves only when one of the files is
-# not main's, so branches do not fill the 10 GB store with copies of the entry main keeps.
+# the step output `save`. main and release/* save what they made: a release reads no sibling's cache,
+# so once main's entry is evicted it would ask Maven Central on every run (UI e2e run 50922134576).
+# Any other ref saves only when one of the files is not main's, so branches do not fill the 10 GB
+# store with copies of the entry main keeps.
 # Shared by the maven-jars and python-runtime-wheels actions. Needs GH_TOKEN.
 set -euo pipefail
 save=true
-if [ "$GITHUB_REF" != refs/heads/main ]; then
+case "$GITHUB_REF" in
+refs/heads/main | refs/heads/release/*) ;;
+*)
   save=false
   for file in "$@"; do
     ours="$(git rev-parse "HEAD:$file")"
@@ -14,5 +18,6 @@ if [ "$GITHUB_REF" != refs/heads/main ]; then
       --jq ".[] | select(.path == \"$file\") | .sha")"
     if [ "$ours" != "$mains" ]; then save=true; fi
   done
-fi
+  ;;
+esac
 echo "save=$save" | tee -a "$GITHUB_OUTPUT"

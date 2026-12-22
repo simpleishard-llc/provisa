@@ -418,6 +418,7 @@ class TranslationRequest:
             analyse=analyse,
             by_shape=by_shape,
             same=_same_translation,
+            compared=lambda made: made,
         )
         return made if values is None else _ShapedTranslation.of(made, values)
 

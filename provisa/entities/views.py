@@ -31,7 +31,8 @@ domain's link and entity edge table is a registered materialized view.
   observations into its links, the hub and its values, and maps it to its broader entities; a
   values view is written by its hub's build; an edge view rebuilds its domain's edges.
 * :func:`first_builds` -- each registered view whose stored table does not stand yet is built once,
-  after the schema build that registered it.
+  after the schema build that registered it; :func:`start_first_builds` runs them detached from
+  that build's after-answer pass, as ``mv.view_rebuild.rebuild_redefined`` runs its rebuilds.
 * :func:`refresh` -- a steward's refresh, a grounding change's and a text scan's: the named
   entities' views, then the edge views, each refreshed by the materialized view machinery.
 """
@@ -41,7 +42,9 @@ domain's link and entity edge table is a registered materialized view.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import logging
+import threading
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -100,6 +103,11 @@ _BUILT_HERE: ContextVar["set[str] | None"] = ContextVar("entity_view_builds", de
 
 #: How often a refresh whose view another refresh holds the claim to asks whether it has ended.
 CLAIM_POLL_S = 0.25
+
+#: The first builds under way in this process, by the registry (org environment) they build for:
+#: one at a time, so a pass that starts while another's are running builds none of them again.
+_FIRST_BUILDS: dict[int, concurrent.futures.Future[None]] = {}
+_FIRST_BUILDS_LOCK = threading.Lock()
 
 
 def _node(catalog: str, schema: str, table: str) -> exp.Table:
@@ -319,6 +327,53 @@ async def _regrant(conn: "Connection", table_id: int, role_ids: list[str]) -> bo
     return grants_changed or recorded != wanted
 
 
+async def _recorded_tags(conn: "Connection", table_id: int) -> Any:
+    """The tags recorded as supplied for view ``table_id`` (``registered_tables.source_tags``)."""
+    from provisa.core.schema_org import registered_tables as rt
+
+    return (
+        await conn.execute_core(sa_select(rt.c.source_tags).where(rt.c.id == table_id))
+    ).scalar_one()
+
+
+async def _technical(
+    conn: "Connection", table_id: int, view: ServedTable, source_tags: Any
+) -> bool:
+    """REQ-2281 (amended 2026-12-21, ENTITY MACHINERY IS TECHNICAL): technical on each column of
+    view ``table_id`` its record (``source_tags``) does not name it on yet -- a view registered
+    before its columns were technical, or a column a view gained -- applied as its source's tags
+    are (:func:`provisa.core.registration_tags.apply_supplied`), which removes the refs its
+    columns held and the draft terms left grounding nothing, then recorded. A column the record
+    names is not tagged again: a steward who took the tag off keeps it off. True when a tag was
+    applied."""
+    from provisa.core.registration_tags import SuppliedTags, apply_supplied, recorded
+    from provisa.core.repositories import table as table_repo
+    from provisa.entities.served import technical_columns
+
+    held = recorded(source_tags)
+    wanted = technical_columns(view)
+    missing = {
+        column: tags
+        for column, tags in wanted.columns.items()
+        if not set(tags) <= set(held.columns.get(column, ()))
+    }
+    if not missing:
+        return False
+    await apply_supplied(
+        conn, table_id, DERIVED_SOURCE_ID, SuppliedTags(columns=missing), list(wanted.columns)
+    )
+    merged = dict(held.columns)
+    for column, tags in missing.items():
+        kept = merged.get(column, ())
+        merged[column] = (*kept, *(t for t in tags if t not in kept))
+    await table_repo.record_source_tags(
+        conn,
+        table_id,
+        SuppliedTags(table=held.table, columns=merged).recorded_with(SuppliedTags()),
+    )
+    return True
+
+
 def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
     """The registration of ``view``, each column granted to every role of ``role_ids``."""
     from provisa.core.models import Column, Table
@@ -345,8 +400,8 @@ def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
 
 
 async def registered(conn: "Connection") -> dict[str, dict]:
-    """The entity views registered now, by stored name: each row's id, alias, domain, definition
-    and whether it is retired."""
+    """The entity views registered now, by stored name: each row's id, alias, domain, definition,
+    whether it is retired and the tags recorded as supplied for it."""
     from provisa.core.schema_org import registered_tables as rt
 
     rows = (
@@ -360,6 +415,7 @@ async def registered(conn: "Connection") -> dict[str, dict]:
                 rt.c.domain_id,
                 rt.c.view_sql,
                 rt.c.retired,
+                rt.c.source_tags,
             ).where(rt.c.source_id == DERIVED_SOURCE_ID, rt.c.schema_name == VIEW_SCHEMA)
         )
     ).fetchall()
@@ -390,6 +446,7 @@ async def sync(conn: "Connection") -> bool:
             and row["domain_id"] == d.view.domain_id
         ):
             changed = await _regrant(conn, row["id"], role_ids) or changed
+            changed = await _technical(conn, row["id"], d.view, row["source_tags"]) or changed
             continue
         # A role a steward took off every column of the view stays off its new registration.
         removed = await _removed(conn, row["id"]) if row is not None else set()
@@ -399,6 +456,7 @@ async def sync(conn: "Connection") -> bool:
         if table_id is None:
             raise RuntimeError(f"entity view {name} was not registered")
         await table_repo.record_granted_roles(conn, table_id, role_ids)
+        await _technical(conn, table_id, d.view, await _recorded_tags(conn, table_id))
         changed = True
     for name in sorted(set(held) - set(wanted)):
         await table_repo.discard(conn, held[name]["id"])
@@ -539,7 +597,13 @@ async def _plans(state: Any, book: Any, failing: Sequence[str]) -> list["EntityP
 
 async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) -> None:
     from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, signals_read
-    from provisa.entities.runner import map_broader, refresh_observations, refresh_plan
+    from provisa.entities.model import EntityRefused
+    from provisa.entities.runner import (
+        EntityRefreshFailed,
+        map_broader,
+        refresh_observations,
+        refresh_plan,
+    )
 
     store = entity_store(state, f"{kind} {key}")
     assert state.model_db is not None, "an org's entities are its model"
@@ -561,7 +625,11 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
                     await refresh_observations(plan, store, key, book=book, signals=signals)
                 except Exception as exc:
                     _record_failure(book, [name], now, exc)
-                    raise
+                    if isinstance(exc, (EntityRefused, EntityRefreshFailed)):
+                        raise
+                    # REQ-2281: raised by the entity whose observations failed, never by the
+                    # domain the link view is keyed by.
+                    raise EntityRefreshFailed(name, str(exc)) from exc
         return
     await _ensure(store, view)
     if kind == VALUES:
@@ -752,7 +820,30 @@ async def first_builds(state: Any) -> list[str]:
     """Each registered entity view whose stored table does not stand yet, built once through the
     materialized view machinery, links first. Returns the ids of the builds run. With none
     registered the store is not asked: an engine with no store of its own (embedded ClickHouse)
-    has none to answer (r516 B3)."""
+    has none to answer (r516 B3).
+
+    One run at a time per org environment in this process: a run that finds another under way
+    waits for it, then builds only what still does not stand -- a view that run built is not
+    built again."""
+    if not _registered_builds(state):
+        return []
+    key = id(state.mv_registry)
+    while True:
+        with _FIRST_BUILDS_LOCK:
+            running = _FIRST_BUILDS.get(key)
+            if running is None:
+                mine = _FIRST_BUILDS[key] = concurrent.futures.Future()
+                break
+        await asyncio.wrap_future(running)
+    try:
+        return await _first_builds(state)
+    finally:
+        with _FIRST_BUILDS_LOCK:
+            del _FIRST_BUILDS[key]
+        mine.set_result(None)
+
+
+async def _first_builds(state: Any) -> list[str]:
     builds = _registered_builds(state)
     if not builds:
         return []
@@ -764,6 +855,19 @@ async def first_builds(state: Any) -> list[str]:
         await _refresh(state, mv)
         ran.append(mv.id)
     return ran
+
+
+def start_first_builds(state: Any) -> concurrent.futures.Future[None] | None:
+    """REQ-2281 (amended 2026-12-01): :func:`first_builds` on a background worker, detached from
+    the build's after-answer pass that calls it, as ``mv.view_rebuild.rebuild_redefined`` starts
+    its rebuilds: the pass, and a boot's answer to ``/health``, never wait on an entity build. A
+    read of a view before its first build ends answers as a read of any stored view not built
+    yet. The future of the work started; None when no entity view is registered."""
+    from provisa.core.connection_loop import spawn_background  # noqa: PLC0415
+
+    if not _registered_builds(state):
+        return None
+    return spawn_background(first_builds(state), name="entity views: first builds")
 
 
 def _answer(view: ServedTable, mv: "MVDefinition", book: Any) -> None:

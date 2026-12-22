@@ -11,7 +11,7 @@
 """The source types the federation engine reaches that have no package of their own: its
 connectors' types, and the derived source's relations it computes (REQ-2251)."""
 
-# Requirements: REQ-2251, REQ-1946, REQ-1954, REQ-2069
+# Requirements: REQ-2251, REQ-1946, REQ-1954, REQ-2069, REQ-2281
 from __future__ import annotations
 
 from typing import Any
@@ -35,6 +35,15 @@ def _salesforce_tags(table: Any, manifest: Any) -> SuppliedTags:  # a Table; no 
 def _servicenow_tags(table: Any, manifest: Any) -> SuppliedTags:  # no code: manifest is None
     """A ServiceNow table's prose columns are natural language (REQ-1954, REQ-2282)."""
     return on_columns(table, PROSE_TAG, servicenow.prose_columns(table))
+
+
+def _derived_tags(table: Any, manifest: Any) -> SuppliedTags:  # no code: manifest is None
+    """REQ-2281 (amended 2026-12-21, ENTITY MACHINERY IS TECHNICAL): an entity view's columns are
+    technical (``entities.served.supplied_tags``). Imported when a table is registered, so loading
+    the descriptors imports no entity module."""
+    from provisa.entities.served import supplied_tags
+
+    return supplied_tags(table, manifest)
 
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
@@ -136,5 +145,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     # REQ-1328: the derived source's relations (views, entities, facts, metric views) are computed
     # by the federation engine from the relations their definitions read. No connector, driver or
     # dialect of its own: nothing reaches it but the engine.
-    SourceDescriptor("derived", None, seeded=True, computed_by_engine=True),
+    SourceDescriptor(
+        "derived", None, seeded=True, computed_by_engine=True, supplied_tags=_derived_tags
+    ),
 )

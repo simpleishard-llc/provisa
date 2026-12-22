@@ -130,6 +130,7 @@ async def _search(store: Any, read: Any, columns: list[SearchColumn], **how: Any
         model_id="m",
         question_vector=TOWARDS,
         read=read,
+        corrected={},
     )
     return found["hits"]
 
@@ -296,6 +297,7 @@ async def test_one_columns_failure_names_it_and_every_columns_is_the_searchs():
             model_id="m",
             question_vector=TOWARDS,
             read=read,
+            corrected={},
         )
 
     found = await searched([_column(), _column("memos")])

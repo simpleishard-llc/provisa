@@ -54,8 +54,9 @@ runs:
         # A miss is answered below by the run's artifact, never by a rebuild.
         fail-on-cache-miss: false
 
-    # main saves what it built; any other ref saves only when its zaychik/ is not main's, by the
-    # git tree of the directory, which is the build's whole context.
+    # main and release/* save what they built (a release reads no sibling's cache: run
+    # 50922134576); any other ref saves only when its zaychik/ is not main's, by the git tree of
+    # the directory, which is the build's whole context.
     - name: Whether this ref saves its own copy
       id: own
       if: inputs.phase != 'restore' && steps.zaychik-image.outputs.cache-hit != 'true'
@@ -65,11 +66,14 @@ runs:
       run: |
         set -euo pipefail
         save=true
-        if [ "$GITHUB_REF" != refs/heads/main ]; then
+        case "$GITHUB_REF" in
+        refs/heads/main | refs/heads/release/*) ;;
+        *)
           ours="$(git rev-parse HEAD:zaychik)"
           mains="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/main" --jq '.tree[] | select(.path == "zaychik") | .sha')"
           if [ "$ours" = "$mains" ]; then save=false; fi
-        fi
+          ;;
+        esac
         echo "save=$save" | tee -a "$GITHUB_OUTPUT"
 
     - name: Build the zaychik image

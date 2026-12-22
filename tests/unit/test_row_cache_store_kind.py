@@ -63,3 +63,53 @@ async def test_a_duckdb_engine_on_a_duckdb_store_uses_the_broker():
 
 def test_another_engine_never_has_a_duckdb_store():
     assert qr._is_duckdb_store(SimpleNamespace(dialect="postgres"), object()) is False
+
+
+@pytest.mark.asyncio
+async def test_a_row_cache_made_in_a_server_store_is_readable_through_the_engine_attach(
+    monkeypatch,
+):
+    """REQ-1914: the row cache of a source at a new version is a table (and, on a cold store, a
+    schema) the store's own connection makes. A DuckDB engine reads a PostgreSQL store through an
+    ATTACH whose catalog it caches, so the keyed read that follows failed "schema ... does not
+    exist" (bench graphql over neo4j, run 50559333286) unless the engine is told the store
+    changed (``after_replica_swap``) once the table is made and before the read."""
+    from contextlib import asynccontextmanager, contextmanager
+
+    from provisa.core import database, db
+    from provisa.federation import replica_guard, store_writer
+
+    made: list[str] = []
+    store = store_writer.SharedStore(db=SimpleNamespace(engine=object()))
+
+    @asynccontextmanager
+    async def _store_connection(dsn):
+        yield SimpleNamespace(
+            capabilities=SimpleNamespace(schemas=True),
+            execute_core=AsyncMock(side_effect=lambda stmt: made.append("schema")),
+        )
+
+    @contextmanager
+    def _bounded(engine, *, begin=False):
+        yield object()
+
+    monkeypatch.setattr(store_writer, "shared_store", lambda dsn: store)
+    monkeypatch.setattr(store_writer, "shared_store_connection", _store_connection)
+    monkeypatch.setattr(replica_guard, "require_store_replica_table", AsyncMock())
+    monkeypatch.setattr(database, "bounded_connection", _bounded)
+    monkeypatch.setattr(qr, "_drop_resized_cache", lambda *a: None)
+    monkeypatch.setattr(db, "add_missing_columns", lambda *a: made.append("table"))
+
+    async def _seen(state):
+        made.append("seen")
+
+    backend = _backend(False)
+    backend.after_replica_swap = _seen
+    engine = SimpleNamespace(engine=SimpleNamespace(materialize_store=lambda: "postgresql://s"))
+    columns = [("id", "integer")]
+
+    await qr._ensure_row_cache_table(engine, backend, object(), "r", "t__v7", columns)
+    assert made == ["schema", "table", "seen"]
+    # Ensured once: a later read of the same table makes nothing and has nothing to show.
+    await qr._ensure_row_cache_table(engine, backend, object(), "r", "t__v7", columns)
+    assert made == ["schema", "table", "seen"]

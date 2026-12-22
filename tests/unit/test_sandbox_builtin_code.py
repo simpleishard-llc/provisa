@@ -229,7 +229,11 @@ def opening(tier, monkeypatch):
     monkeypatch.setattr(demo_secrets, "seed", _nothing)
     monkeypatch.setattr(redis_location, "redis_url", lambda: "redis://unused:6379/0")
     monkeypatch.setattr(demo_templates, "template_seed", lambda _org: SimpleNamespace())
-    monkeypatch.setattr(demo_sandbox, "carry_landed_data", _nothing)
+
+    async def _no_builds(*_a, **_kw):
+        return []
+
+    monkeypatch.setattr(demo_sandbox, "carry_landed_data", _no_builds)
     monkeypatch.setattr(demo_replicas, "bitemporal_view_builds", lambda _seed: {})
     monkeypatch.setattr(demo_replicas, "built_view_tables", lambda _seed: {})
 

@@ -47,7 +47,7 @@ _TOP_STAGES = (
     "a place",
     "its schema",
     "the template's model",
-    "its uploads, secrets and files",
+    "its uploads, vault entries and files",
     "where its template's landing stopped",
     "the template's store",
     "the template's views",

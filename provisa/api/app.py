@@ -2457,7 +2457,7 @@ async def ensure_org_runtime(
             lambda _key: build_on_its_lane(org_id, env, model_cloned=model_cloned),
         )
     # REQ-2087: the org's redaction rules and the secrets its model reaches, loaded once.
-    with step_clock.step(f"{stepped}: its redaction rules and secrets"):
+    with step_clock.step(f"{stepped}: its redaction rules and vault entries"):
         await ensure_loaded(org_id)
     return runtime
 
@@ -4921,10 +4921,12 @@ def _after_answer_steps(
         from provisa.reference_library.domain_tables import first_builds
 
         await first_builds(state)
-        # REQ-2281: an entity view just registered gets its first build.
-        from provisa.entities.views import first_builds as entity_first_builds
+        # REQ-2281 (amended 2026-12-01): an entity view just registered gets its first build,
+        # on a background worker as the redefined views' rebuilds are: the pass (a boot's
+        # included, which /health waits on) never waits for it.
+        from provisa.entities.views import start_first_builds
 
-        await entity_first_builds(state)
+        start_first_builds(state)
 
     warm_inputs = runtime.role_build_inputs
 

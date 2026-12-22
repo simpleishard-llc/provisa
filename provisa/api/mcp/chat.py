@@ -194,7 +194,8 @@ _TOOLS: list[Any] = [
             "each domain's library sections: every natural_language column you may read, "
             "searched by meaning and by keyword. Each hit carries domain, table, row_key, column, "
             "snippet, score and the entity mentions found in that text; not_searched names the "
-            "columns that could not be searched and why. Use it for what records say; use "
+            "columns that could not be searched and why; corrected names each misspelled word "
+            "also searched as a known name. Use it for what records say; use "
             "search_catalog to find which tables hold data, and search_reference_library for "
             "document passages to cite."
         ),
