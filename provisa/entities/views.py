@@ -85,6 +85,7 @@ from provisa.entities.sql_tree import (
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
+    from provisa.core.repositories.integrity import ObjectRef
     from provisa.entities.plans import EdgePlan, EntityPlan
     from provisa.entities.runner import EntityStore
     from provisa.entities.text.scope import ScanTarget
@@ -301,6 +302,19 @@ async def registered(conn: "Connection") -> dict[str, dict]:
         )
     ).fetchall()
     return {r.table_name: dict(r._mapping) for r in rows}
+
+
+async def generated(conn: "Connection", refs: Iterable["ObjectRef"]) -> set["ObjectRef"]:
+    """Those of ``refs`` that are entity views: a view's registration (a table) or its storage row
+    (a materialized view). They are generated from the model, which no one deletes by hand, so
+    they never block the deletion of a table they read: :func:`sync` registers them again
+    without it (REQ-2281, REQ-2248)."""
+    from provisa.core.view_builds import view_build_id
+
+    held = (await registered(conn)).values()
+    ids = {("table", row["id"]) for row in held}
+    ids |= {("materialized_view", view_build_id(VIEW_SCHEMA, row["table_name"])) for row in held}
+    return {ref for ref in refs if (ref.kind, ref.id) in ids}
 
 
 async def sync(conn: "Connection") -> bool:

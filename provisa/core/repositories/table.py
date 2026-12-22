@@ -51,7 +51,6 @@ from provisa.core.repositories import retirement
 from provisa.core.repositories.consequences import (
     Assessment,
     Change,
-    admit_delete,
     assess,
     settle,
 )
@@ -1834,7 +1833,9 @@ async def delete(  # REQ-014, REQ-1918, REQ-2248
 
     Refused (:class:`TableDeleteRefused`), naming each dependent, while a relationship takes
     part in it — at either end, or through it — a view or materialized view reads it, a metric's
-    expression reads it, or a command or webhook returns it. One transaction.
+    expression reads it, or a command or webhook returns it. An entity view that reads it is
+    generated from the model, not made by anyone, and does not refuse it: the entity views are
+    registered again without it, a view left with no input removed (REQ-2281). One transaction.
 
     Data kept for the table outside the control plane (replica, row-level rows, a view's
     storage relation, cache entries) is not removed here; the caller runs what exists for it.
@@ -1850,14 +1851,21 @@ async def delete(  # REQ-014, REQ-1918, REQ-2248
                 model_uri.named_table_uri, row["domain_id"], row["alias"] or row["table_name"]
             ),
         )
-        await admit_delete(
-            conn, ref, lambda blocking: TableDeleteRefused(table_id, row["table_name"], blocking)
-        )
+        from provisa.entities import views as entity_views  # noqa: PLC0415 — it registers
+        # its views through this module
+
+        dependents = [a.dependent for a in (await assess(conn, Change(ref, deletes=True))).affected]
+        generated = await entity_views.generated(conn, [d.ref for d in dependents])
+        blocking = [d for d in dependents if d.ref not in generated]
+        if blocking:
+            raise TableDeleteRefused(table_id, row["table_name"], blocking)
         await conn.execute_core(
             update(registered_tables)
             .where(registered_tables.c.id == table_id)
             .values(**retirement.values(reason))
         )
+        if generated:
+            await entity_views.sync(conn)
     return True
 
 
