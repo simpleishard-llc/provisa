@@ -5752,16 +5752,29 @@ def _rust_crates_with_tests(rust: Path) -> set[str]:
 
 
 def _rust_crates_tested(rust: Path) -> set[str]:
-    """Each crate rust/test.sh runs when it is given none: its CRATES, and the members of one
-    that is a workspace."""
-    (listed,) = re.findall(r"^CRATES=\((.*)\)$", (rust / "test.sh").read_text(), re.M)
-    tested = set()
-    for crate in listed.split():
-        cargo = tomllib.loads((rust / crate / "Cargo.toml").read_text())
-        tested.add(crate)
-        for member in cargo.get("workspace", {}).get("members", []):
-            tested.add((rust / crate / member).resolve().relative_to(rust.resolve()).as_posix())
-    return tested
+    """Each crate rust/test.sh runs when it is given none (REQ-2445): the workspace it tests with
+    ``cargo test --workspace`` and its members, less the packages it excludes, and the packages it
+    then names (``set --``)."""
+    script = (rust / "test.sh").read_text()
+    (workspace,) = re.findall(r'^cd "\$root/rust/(\S+)"$', script, re.M)
+    (run,) = re.findall(r"cargo test --locked --workspace (.*)$", script, re.M)
+    excluded = set(re.findall(r"--exclude (\S+)", run))
+    (named,) = re.findall(r"^\s*set -- (.*)$", script, re.M)
+    by_package = {
+        tomllib.loads(path.read_text())["package"]["name"]: path.parent.relative_to(rust).as_posix()
+        for path in rust.rglob("Cargo.toml")
+        if "target" not in path.relative_to(rust).parts
+        and "package" in tomllib.loads(path.read_text())
+    }
+    package_of = {crate: name for name, crate in by_package.items()}
+    cargo = tomllib.loads((rust / workspace / "Cargo.toml").read_text())
+    members = {workspace} | {
+        (rust / workspace / member).resolve().relative_to(rust.resolve()).as_posix()
+        for member in cargo["workspace"]["members"]
+    }
+    return {crate for crate in members if package_of[crate] not in excluded} | {
+        by_package[name] for name in named.split()
+    }
 
 
 def test_every_rust_crate_with_tests_runs_them_in_a_job():
@@ -5781,15 +5794,23 @@ def test_a_rust_crate_with_tests_that_is_in_no_job_is_named(tmp_path):
         "a": "#[test]\nfn t() {}\n",
         "a/inner": "    #[tokio::test]\n    async fn t() {}\n",
         "ops/b": "#[test]\nfn t() {}\n",
+        "ops/c": "#[test]\nfn t() {}\n",
         "quiet": "fn f() {}\n",
     }.items():
         (tmp_path / crate / "src").mkdir(parents=True)
-        (tmp_path / crate / "Cargo.toml").write_text("[package]\nname = 'x'\n")
+        name = crate.replace("/", "_")
+        (tmp_path / crate / "Cargo.toml").write_text(f"[package]\nname = '{name}'\n")
         (tmp_path / crate / "src" / "lib.rs").write_text(source)
     (tmp_path / "root").mkdir()
-    (tmp_path / "root" / "Cargo.toml").write_text("[workspace]\nmembers = ['../ops/b']\n")
-    (tmp_path / "test.sh").write_text("CRATES=(a root)\n")
-    assert _rust_crates_with_tests(tmp_path) - _rust_crates_tested(tmp_path) == {"a/inner"}
+    (tmp_path / "root" / "Cargo.toml").write_text(
+        "[workspace]\nmembers = ['../ops/b', '../ops/c']\n\n[package]\nname = 'root'\n"
+    )
+    (tmp_path / "test.sh").write_text(
+        'cd "$root/rust/root"\n'
+        "  cargo test --locked --workspace --no-fail-fast --exclude ops_c || failed+=(workspace)\n"
+        "  set -- a\n"
+    )
+    assert _rust_crates_with_tests(tmp_path) - _rust_crates_tested(tmp_path) == {"a/inner", "ops/c"}
 
 
 def test_the_rust_tests_run_on_the_wheels_toolchain_and_uvs_python():
