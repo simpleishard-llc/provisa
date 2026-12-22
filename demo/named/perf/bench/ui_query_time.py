@@ -75,8 +75,8 @@ class Variant:
     browser_headers: bool
 
 
-#: In run order. The first is the explorer's default (Vite proxy, Query Stats off), so the first
-#: request of the run for each source is the explorer's first.
+#: In run order. The first is the explorer's default (Vite proxy, Query Stats off), so the run's
+#: first request is the explorer's first of the SQLite query.
 VARIANTS = (
     Variant("vite, stats off", "vite", False, True),
     Variant("vite, stats on", "vite", True, True),
@@ -169,26 +169,29 @@ def _check(status: int, body: bytes, source: str) -> None:
 
 
 def measure(api_url: str, ui_url: str, warm: int, phases: bool) -> list[Series]:
-    """Every source under every variant: one first request, then ``warm`` more, each on a client
-    kept alive across the series as a browser tab keeps its connection."""
+    """Every source under every variant: one first request, then ``warm`` more, each variant on
+    its own client kept alive as a browser tab keeps its connection. The series are interleaved,
+    one request of each in turn, so what the server is doing besides (the boot's background work
+    after /ready, the runner's other load) falls on every series alike and not on the first."""
     reader = Phases(api_url) if phases else None
-    out = []
-    for source, query in QUERIES.items():
-        for variant in VARIANTS:
-            series = Series(source, variant)
-            base = ui_url if variant.front == "vite" else api_url
-            headers = headers_of(variant, ui_url)
-            with httpx.Client(timeout=120) as client:
-                for n in range(warm + 1):
-                    status, body, headers_ms, body_ms = _send(
-                        client, f"{base}/data/graphql", query, headers
-                    )
-                    _check(status, body, source)
-                    served_by, record = (
-                        reader.of_last_request() if reader is not None else ("unknown", None)
-                    )
-                    series.samples.append(Sample(n == 0, headers_ms, body_ms, served_by, record))
-            out.append(series)
+    plan = [(source, query, variant) for source, query in QUERIES.items() for variant in VARIANTS]
+    out = [Series(source, variant) for source, _, variant in plan]
+    clients = [httpx.Client(timeout=120) for _ in plan]
+    try:
+        for n in range(warm + 1):
+            for series, client, (source, query, variant) in zip(out, clients, plan, strict=True):
+                base = ui_url if variant.front == "vite" else api_url
+                status, body, headers_ms, body_ms = _send(
+                    client, f"{base}/data/graphql", query, headers_of(variant, ui_url)
+                )
+                _check(status, body, source)
+                served_by, record = (
+                    reader.of_last_request() if reader is not None else ("unknown", None)
+                )
+                series.samples.append(Sample(n == 0, headers_ms, body_ms, served_by, record))
+    finally:
+        for client in clients:
+            client.close()
     return out
 
 
@@ -232,6 +235,7 @@ BREAKDOWN = (
     ("        execute: open cursor", "execute.open"),
     ("        execute: fetch batches", "execute.fetch"),
     ("        encode (Rust field writer)", "encode"),
+    ("        landing itself (land less the three above)", "land.other"),
     ("      audit (per field)", "audit.finalize"),
     ("    audit (request record enqueue)", "audit.request"),
     ("  answer finish (after send)", "answer.finish"),
@@ -250,6 +254,8 @@ def _phase(record: dict[str, Any], key: str) -> float:
     if key == "outside":
         inside = ms("observe") + ms("request.body") + ms("handler") + ms("adapter.keep")
         return record["total_ms"] - inside
+    if key == "land.other":
+        return ms("answer.land") - ms("execute.open") - ms("execute.fetch") - ms("encode")
     if key == "cache.all":
         return ms("cache.parts_store") + ms("cache.keep_key") + ms("cache.lookup")
     return ms(key)
