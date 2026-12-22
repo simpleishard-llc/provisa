@@ -250,3 +250,62 @@ async def test_a_kept_moment_answers_as_its_text_does_on_the_clickhouse_engine(
         sql = MOMENT_FORMS[form].format(*values)
         own = await answered(on_its_own_text(orders, ask, sql))
         assert await answered(ask(orders, sql)) == own, values
+
+
+# -- on the DuckDB engine, reading the PostgreSQL source through its postgres extension ---------
+
+
+@pytest.fixture(scope="module")
+def duck(edges):
+    """The DuckDB engine's connection with the edge database attached as ``pg``, as the engine
+    attaches a PostgreSQL source, in a session zone not on UTC."""
+    from provisa.federation import duckdb_extensions
+
+    db = duckdb_extensions.connect()
+    db.execute("SET TimeZone = 'America/Sao_Paulo'")
+    dsn = (
+        f"host={_PG['host']} port={_PG['port']} dbname={edges}"
+        f" user={_PG['user']} password={_PG['password']}"
+    )
+    db.execute(f"ATTACH '{dsn}' AS pg (TYPE postgres, READ_ONLY)")
+    yield db
+    db.close()
+
+
+def _in_pg(sql: str) -> str:
+    """``sql`` reading its tables of ``sales`` from the attached ``pg``."""
+    import sqlglot
+    from sqlglot import exp
+
+    tree = sqlglot.parse_one(sql, read="postgres")
+    for table in tree.find_all(exp.Table):
+        if table.db == "sales":
+            table.set("catalog", exp.to_identifier("pg"))
+    return tree.sql("duckdb")
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+@pytest.mark.parametrize("form", sorted(MOMENT_FORMS))
+async def test_a_kept_moment_answers_as_its_text_does_on_the_duckdb_engine(
+    orders,  # noqa: F811
+    duck,
+    ask,
+    form,
+):
+    """A PostgreSQL source read by the DuckDB engine through its postgres extension: the rows,
+    or the refusal, of each value's own text, on and beyond the edges of other engines' date
+    types (REQ-1877, amended 2026-12-21)."""
+    orders.state.federation_engine = _Engine("duckdb")
+
+    async def answered(plan):
+        try:
+            made = await plan
+            ran = duck.execute(_in_pg(made.sql), list(made.exec_params or []))
+            return sorted(map(str, ran.fetchall()))
+        except Exception as refused:  # noqa: BLE001 -- compared: a refusal is the text's own too
+            return type(refused).__name__
+
+    for values in (*ASKED_MOMENTS, *EDGE_MOMENTS):
+        sql = MOMENT_FORMS[form].format(*values)
+        own = await answered(on_its_own_text(orders, ask, sql))
+        assert await answered(ask(orders, sql)) == own, values

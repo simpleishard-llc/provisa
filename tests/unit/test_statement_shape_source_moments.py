@@ -67,8 +67,47 @@ def test_a_moment_its_source_reads_otherwise_when_bound_is_not_lifted(platform, 
     ],
 )
 def test_a_moment_its_source_reads_alike_when_bound_is_lifted(platform, native, kind):
-    operand = statement_shape._operand_of(_registered(native, platform), platform, ENGINE)
-    assert operand == statement_shape.Operand(kind)
+    """On the engine of the source's own kind, and DuckDB's on PostgreSQL."""
+    registered = _registered(native, platform)
+    engines = [_Engine("duckdb")] + ([ENGINE] if platform == "postgresql" else [])
+    for engine in engines:
+        operand = statement_shape._operand_of(registered, platform, engine)
+        assert operand == statement_shape.Operand(kind), engine.dialect
+
+
+@pytest.mark.parametrize("dialect", ["trino", "snowflake", "databricks", "bigquery", "tsql"])
+@pytest.mark.parametrize(
+    ("platform", "native"),
+    [
+        ("postgresql", "date"),
+        ("postgresql", "timestamp"),
+        ("duckdb", "DATE"),
+        ("duckdb", "TIMESTAMP"),
+        ("clickhouse", "Date"),
+    ],
+)
+def test_a_moment_an_engine_is_not_proven_to_read_alike_is_not_lifted(dialect, platform, native):
+    """No test runs the moment forms on that engine against their text (REQ-1877, amended
+    2026-12-21)."""
+    registered = _registered(native, platform)
+    assert statement_shape._operand_of(registered, platform, _Engine(dialect)) is None
+
+
+@pytest.mark.parametrize(
+    ("dialect", "platform", "native"),
+    [
+        ("postgres", "duckdb", "DATE"),
+        ("postgres", "clickhouse", "Date"),
+        ("duckdb", "clickhouse", "Date"),
+        ("clickhouse", "duckdb", "DATE"),
+        ("clickhouse", "duckdb", "TIMESTAMP"),
+    ],
+)
+def test_a_moment_of_a_source_an_engine_is_not_proven_on_is_not_lifted(dialect, platform, native):
+    """The ClickHouse engine lands a DuckDB source (``build_clickhouse_engine``: no connector
+    attaches one); no test runs the moment forms of these pairs against their text."""
+    registered = _registered(native, platform)
+    assert statement_shape._operand_of(registered, platform, _Engine(dialect)) is None
 
 
 @pytest.mark.parametrize("native", ["Date", "Date32"])
@@ -115,8 +154,7 @@ def test_a_moment_read_by_no_engine_is_not_lifted():
 
 
 @pytest.mark.parametrize(
-    ("platform", "native"),
-    [("postgresql", "timestamp"), ("postgresql", "timestamp(3)"), ("duckdb", "TIMESTAMP")],
+    ("platform", "native"), [("postgresql", "timestamp"), ("postgresql", "timestamp(3)")]
 )
 def test_a_timestamp_the_clickhouse_engine_reads_is_not_lifted(platform, native):
     """The engine binds it as a ``DateTime64(6)`` in the session's zone, which compares otherwise
@@ -126,7 +164,7 @@ def test_a_timestamp_the_clickhouse_engine_reads_is_not_lifted(platform, native)
     assert statement_shape._operand_of(registered, platform, _CLICKHOUSE_ENGINE) is None
 
 
-@pytest.mark.parametrize(("platform", "native"), [("postgresql", "date"), ("duckdb", "DATE")])
+@pytest.mark.parametrize(("platform", "native"), [("postgresql", "date")])
 def test_a_date_the_clickhouse_engine_reads_is_lifted_on_date32_s_days_alone(platform, native):
     """It mounts as a ``Date32``, which saturates a bound day and a row's day outside 1900-01-01..
     2299-12-31 to an edge: a day strictly between the edges is bound (REQ-1877, amended

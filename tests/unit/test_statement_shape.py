@@ -31,6 +31,8 @@ from tests.statement_forms import (
     ASKED,
     ASKED_MOMENTS,
     FORMS,
+    EDGE_MOMENTS,
+    EDGE_ROWS,
     MOMENT_FORMS,
     NOT_DUCKDB,
     MOMENT_COLUMNS,
@@ -1187,8 +1189,12 @@ def test_a_moment_of_a_column_another_source_type_holds_is_not_bound():
 @pytest.mark.parametrize("ask", [_sql, _built])
 @pytest.mark.parametrize("form", sorted(MOMENT_FORMS))
 async def test_every_moment_form_answers_as_its_text_does(orders, ask, form):
-    """On DuckDB in a session not on UTC: rows, or the refusal, of each value's own text."""
+    """A DuckDB source on the DuckDB engine, in a session not on UTC: rows, or the refusal, of
+    each value's own text, on and beyond the edges of other engines' date types too."""
+    orders.state.source_types["pg"] = "duckdb"
+    orders.state.federation_engine = _Engine("duckdb")
     db = _duck()
+    db.execute(f"INSERT INTO sales.orders VALUES {EDGE_ROWS}")
 
     async def answered(plan):
         try:
@@ -1198,7 +1204,7 @@ async def test_every_moment_form_answers_as_its_text_does(orders, ask, form):
         except Exception as refused:  # noqa: BLE001 -- compared: a refusal is the text's own too
             return type(refused).__name__
 
-    for values in ASKED_MOMENTS:
+    for values in (*ASKED_MOMENTS, *EDGE_MOMENTS):
         sql = MOMENT_FORMS[form].format(*values)
         own = await answered(on_its_own_text(orders, ask, sql))
         assert await answered(ask(orders, sql)) == own, values

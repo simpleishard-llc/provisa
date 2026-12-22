@@ -381,18 +381,6 @@ _INTEGERS = {
 }
 _VARYING = frozenset({"varchar", "character varying", "text"})
 _MOMENTS = {"date": Operand("date"), "timestamp": Operand("timestamp")}
-#: The moments each source kind compares bound as it compares them written in the text, in every
-#: session zone. Every native type a kind registers as one of these is such a type: PostgreSQL's
-#: and DuckDB's date and zone-less timestamp, ClickHouse's Date and Date32 on the days of
-#: :data:`_CLICKHOUSE_DAYS`. Not ClickHouse's timestamp: DateTime('<zone>') registers as it, reads
-#: a literal in the column's zone and a bound DateTime64 in the session's. Not SQL Server's
-#: datetime, which a bound datetime2 compares to at another precision, nor Oracle's, whose literal
-#: its NLS format reads.
-_BOUND_ALIKE: dict[str, frozenset[str]] = {
-    "postgresql": frozenset({"date", "timestamp"}),
-    "duckdb": frozenset({"date", "timestamp"}),
-    "clickhouse": frozenset({"date"}),
-}
 #: The days a ClickHouse date column compares a bound ``Date32`` as it compares the text: the
 #: engine reads the text as the column's own type, ``Date`` or ``Date32``, and binds a ``Date32``,
 #: each saturating a day outside its range, ``Date`` outside 1970-01-01..2149-06-06 and ``Date32``
@@ -401,11 +389,39 @@ _BOUND_ALIKE: dict[str, frozenset[str]] = {
 #: text (REQ-1877, amended 2026-12-21).
 _CLICKHOUSE_DAYS = (datetime.date(1970, 1, 1), datetime.date(2149, 6, 6))
 #: The days the ClickHouse engine compares a bound ``Date32`` as the text on a date of another
-#: source. It mounts the column as a ``Date32`` (tests/integration/test_statement_shape_on_postgres.py),
-#: which holds 1900-01-01..2299-12-31: a bound day outside saturates, and so does a row's day the
-#: engine compares, read as the first or the last day. A day strictly between them compares with a
-#: saturated row as with its own; an edge day does not (REQ-1877, amended 2026-12-21).
+#: source. It mounts the column as a ``Date32``, which holds 1900-01-01..2299-12-31: a bound day
+#: outside saturates, and so does a row's day the engine compares, read as the first or the last
+#: day. A day strictly between them compares with a saturated row as with its own; an edge day
+#: does not (REQ-1877, amended 2026-12-21).
 _DATE32_DAYS = (datetime.date(1900, 1, 2), datetime.date(2299, 12, 30))
+_EVERY_DAY = frozenset({"date", "timestamp"})
+#: The moments an engine (its dialect) compares bound as it compares them written in the text, in
+#: every session zone, by the kind of source the column is read from, and the days it does so on
+#: (None: every day). Each pair is one a test runs every moment form of, on and beyond each edge,
+#: against its text (REQ-1877, amended 2026-12-21); an engine or a source not listed compares a
+#: moment as its text alone:
+#:
+#: - PostgreSQL on PostgreSQL: tests/integration/test_statement_shape_on_postgres.py;
+#: - DuckDB on DuckDB: tests/unit/test_statement_shape.py (``_duck``); DuckDB on PostgreSQL,
+#:   through its postgres extension: tests/integration/test_statement_shape_on_postgres.py;
+#: - ClickHouse on ClickHouse, a date (``Date`` or ``Date32``) on :data:`_CLICKHOUSE_DAYS`:
+#:   tests/unit/test_statement_shape_source_moments.py. Not a timestamp: DateTime('<zone>')
+#:   registers as one, reads a literal in the column's zone and a bound DateTime64 in the session's;
+#: - ClickHouse on PostgreSQL, a date on :data:`_DATE32_DAYS`:
+#:   tests/integration/test_statement_shape_on_postgres.py. Not a timestamp: bound as a
+#:   ``DateTime64(6)`` in the session's zone, it answers otherwise than its text.
+#:
+#: Not SQL Server's datetime, which a bound datetime2 compares to at another precision, nor
+#: Oracle's, whose literal its NLS format reads, on any engine.
+_BOUND_ALIKE: dict[
+    tuple[str, str], tuple[frozenset[str], tuple[datetime.date, datetime.date] | None]
+] = {
+    ("postgres", "postgresql"): (_EVERY_DAY, None),
+    ("duckdb", "duckdb"): (_EVERY_DAY, None),
+    ("duckdb", "postgresql"): (_EVERY_DAY, None),
+    ("clickhouse", "clickhouse"): (frozenset({"date"}), _CLICKHOUSE_DAYS),
+    ("clickhouse", "postgresql"): (frozenset({"date"}), _DATE32_DAYS),
+}
 _COMPARES = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 _HOLDS = (exp.And, exp.Or, exp.Not, exp.Paren)
 
@@ -414,31 +430,23 @@ def _operand_of(registered: Any, platform: str | None, engine: Any) -> Operand |
     """The operand a column registered as ``registered`` (``result_shape.RegisteredType``) on a
     source of kind ``platform`` takes, read by ``engine`` (``state.federation_engine``), or None
     for a type a value's own form does not say (json, char(n)), or one not every engine's driver
-    binds yet (a uuid, a timestamptz). A date or a timestamp is one only on a source that compares
-    it bound as it compares its text (:data:`_BOUND_ALIKE`), where the source's own type, when
-    recorded, is that type too as registration maps it, and where the engine compares it so too:
-    the ClickHouse engine binds a timestamp of another source as a ``DateTime64(6)`` in the
-    session's zone, which compares otherwise than the text, and a date as a ``Date32``."""
+    binds yet (a uuid, a timestamptz). A date or a timestamp is one only where the engine compares
+    it, read from that kind of source, bound as it compares its text (:data:`_BOUND_ALIKE`), and
+    where the source's own type, when recorded, is that type too as registration maps it."""
     native = registered.native
     name = str(registered).strip().lower()
     held = name.split("(", 1)[0].strip()
     if held in _MOMENTS:
         from provisa.core.ir_types import to_ir
 
-        # REQ-1877: a source kind not known, or not listed, compares a moment as its text alone.
-        if platform is None or held not in _BOUND_ALIKE.get(platform, ()):
+        # REQ-1877: a source kind not known, no engine bound, or a pair not listed: a moment is
+        # compared as its text alone.
+        if platform is None or engine is None:
             return None
-        if native is not None and to_ir(native, platform) != held:
+        moments, days = _BOUND_ALIKE.get((engine.dialect, platform), (frozenset(), None))
+        if held not in moments or native is not None and to_ir(native, platform) != held:
             return None
-        # REQ-1877: with no engine bound, no binder is known that compares a moment as its text.
-        if engine is None:
-            return None
-        moment = _MOMENTS[held]
-        if platform == "clickhouse":
-            return dataclasses.replace(moment, days=_CLICKHOUSE_DAYS)
-        if engine.dialect != "clickhouse":
-            return moment
-        return dataclasses.replace(moment, days=_DATE32_DAYS) if held == "date" else None
+        return dataclasses.replace(_MOMENTS[held], days=days)
     if native is not None and native.strip().lower().split("(", 1)[0].strip() not in _VARYING:
         return None
     if held in _VARYING:
