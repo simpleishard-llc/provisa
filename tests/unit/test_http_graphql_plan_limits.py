@@ -207,11 +207,16 @@ def _kept_as_pythons(boot: Any, query: str, variables: Any) -> None:
     assert kept.status == pythons.status
     assert json.loads(kept.body) == json.loads(pythons.body)
     _stays_kept(boot, query, variables)
+    ops = _settled_ops(boot)
+    for _ in range(5):
+        _ask(boot, query, variables, **_PYTHONS)
+    by_python = _settled_ops(boot) - ops
     ops, served = _settled_ops(boot), _state(boot)["served"]
     for _ in range(5):
         _ask(boot, query, variables)
     assert _state(boot)["served"] == served + 5
-    assert _settled_ops(boot) == ops + 5
+    assert by_python > 0
+    assert _settled_ops(boot) - ops == by_python
 
 
 #: The reads the trial's output-row limit (2 rows) never refuses, kept: one row by its key, an
