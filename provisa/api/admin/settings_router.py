@@ -227,13 +227,14 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
             set_current_org,
         )
 
-        # REQ-2282: what the store holds before anything registers, the reload included (a demo's
-        # rebuilds from the file), so the answer names the tables this upload registered first.
-        # The apply names its tables as they are registered: the one config is read once.
-        config = parse_config_dict(read_config_with_includes(path))
+        # REQ-2282: what the store holds of the file's sources before anything registers, the
+        # reload included (a demo's rebuilds from the file), so the answer names the tables this
+        # upload registered first.
         assert state.model_db is not None, "a configuration is applied to the acting org's store"
         async with state.model_db.acquire() as conn:
-            held = await registered_identities(conn, config)
+            held = await registered_identities(
+                conn, parse_config_dict(read_config_with_includes(path))
+            )
         # The reload is the deployment org's own, and binds its stores; the apply is the acting org's.
         org_token = set_current_org(state.org_id)
         env_token = set_current_env(None)
@@ -243,6 +244,8 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
             reset_current_env(env_token)
             reset_current_org(org_token)
         identity = getattr(request.state, "identity", None)
+        # The apply names its tables as they are registered: the answer reads the object applied.
+        config = parse_config_dict(read_config_with_includes(path))
         await apply_configuration(config, applied_by=getattr(identity, "user_id", "anonymous"))
         proposals = await text_proposals_of(first_registered(config, held))
         return {
