@@ -137,3 +137,108 @@ def test_the_root_is_checked_before_anything_is_restored_or_staged():
     ids = [s.get("id") for s in steps]
     assert ids.index("pins") < ids.index("root") < ids.index("restore")
     assert "if" not in steps[ids.index("root")]
+
+
+def _own(tmp_path: Path, script: Path, args: list[str], ref: str, gh_body: str | None, cwd: Path):
+    """Run an own.sh as its action step does; ``gh`` answers every call with ``gh_body``, or refuses
+    every call when it is None: main and release/* ask nobody."""
+    gh = tmp_path / "bin/gh"
+    gh.parent.mkdir(exist_ok=True)
+    if gh_body is None:
+        gh.write_text("#!/usr/bin/env bash\nexit 1\n")
+    else:
+        body = tmp_path / "gh-body"
+        body.write_text(gh_body)
+        gh.write_text(f"#!/usr/bin/env bash\ncat '{body}'\n")
+    gh.chmod(0o755)
+    output = tmp_path / "output"
+    subprocess.run(
+        ["bash", str(script), *args],
+        cwd=cwd,
+        env={
+            "PATH": f"{gh.parent}:{os.environ['PATH']}",
+            "GITHUB_REF": ref,
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_OUTPUT": str(output),
+            "RUNNER_TEMP": str(tmp_path),
+        },
+        check=True,
+        capture_output=True,
+    )
+    return output.read_text()
+
+
+_PINS = REPO / "provisa/runtime_deps/pgwire_bundles.py"
+
+
+def _key(pin_file: str) -> str:
+    out = subprocess.run(
+        ["python3", str(ACTION / "pins.py")],
+        input=pin_file,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    [key] = [line for line in out.splitlines() if line.startswith("key=")]
+    return key
+
+
+@pytest.mark.parametrize(
+    "ref, mains_changed, saved",
+    [
+        ("refs/heads/main", None, "true"),
+        ("refs/heads/release/v0.1.0-alpha.999", None, "true"),
+        ("refs/heads/fix/x", False, "false"),
+        ("refs/heads/fix/x", True, "true"),
+    ],
+    ids=["main", "release", "branch-with-mains-pins", "branch-with-its-own-pins"],
+)
+def test_main_and_a_release_save_the_bundles_a_branch_only_with_pins_of_its_own(
+    tmp_path, ref, mains_changed, saved
+):
+    """UI e2e (core lane) run 50922134576 on release/v0.1.0-alpha.520: main's kept entry had been
+    evicted since its keep run four hours earlier, the release's pins were main's so it saved no
+    copy of its own, and every release lane run asked Maven Central again (HTTP 429). A release,
+    like main, keeps what it staged; a feature or fix branch still saves only pins main lacks."""
+    pins = _PINS.read_text()
+    mains = None if mains_changed is None else pins
+    if mains_changed:
+        tag = re.search(r'^RELEASE_TAG = "([^"]+)"', pins, re.M)
+        assert tag, "pgwire_bundles.py names its RELEASE_TAG"
+        mains = pins.replace(f'"{tag.group(1)}"', f'"{tag.group(1)}-other"', 1)
+    out = _own(
+        tmp_path,
+        ACTION / "own.sh",
+        ["provisa/runtime_deps/pgwire_bundles.py", str(ACTION / "pins.py"), _key(pins)],
+        ref,
+        mains,
+        REPO,
+    )
+    assert out == f"save={saved}\n"
+
+
+@pytest.mark.parametrize(
+    "ref, mains_same, saved",
+    [
+        ("refs/heads/main", None, "true"),
+        ("refs/heads/release/v0.1.0-alpha.999", None, "true"),
+        ("refs/heads/fix/x", True, "false"),
+        ("refs/heads/fix/x", False, "true"),
+    ],
+    ids=["main", "release", "branch-with-mains-file", "branch-with-its-own-file"],
+)
+def test_main_and_a_release_save_the_maven_jars_a_branch_only_with_a_file_of_its_own(
+    tmp_path, ref, mains_same, saved
+):
+    """The same rule for the maven-jars and python-runtime-wheels entries (maven-jars/own.sh): main
+    held none of them at run 50922134576, so a release that saved none asked Maven Central again."""
+    script = "tests/maven_jars.py"
+    ours = subprocess.run(
+        ["git", "-C", str(REPO), "rev-parse", f"HEAD:{script}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    mains = None if mains_same is None else (ours if mains_same else "0" * 40) + "\n"
+    out = _own(tmp_path, REPO / ".github/actions/maven-jars/own.sh", [script], ref, mains, REPO)
+    assert out == f"save={saved}\n"

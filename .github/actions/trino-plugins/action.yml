@@ -71,7 +71,8 @@ runs:
         # by the lane's restore (runs 44942101401, 44940962731).
         fail-on-cache-miss: false
 
-    # main saves what it fetched; any other ref saves only when its pins are not main's (own.sh).
+    # main and release/* save what they fetched; any other ref saves only when its pins are not
+    # main's (own.sh).
     - name: Whether this ref saves its own copy
       id: own
       if: inputs.phase != 'restore' && steps.trino-plugins.outputs.cache-hit != 'true'
