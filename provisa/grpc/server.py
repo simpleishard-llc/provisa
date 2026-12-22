@@ -206,6 +206,12 @@ def _status_for_exception(exc: BaseException) -> grpc.StatusCode:
     return grpc.StatusCode.INTERNAL
 
 
+def _audit_status(exc: BaseException) -> int:
+    """The status a failed stream's audit row records: a stream ended at its tier ceiling is the
+    tier's refusal (402, REQ-1044); any other failure is the server's (500)."""
+    return 402 if getattr(exc, "status_code", None) == 402 else 500
+
+
 def _load_module(path: str, name: str):
     """Dynamically load a Python module from a file path.
 
@@ -1247,10 +1253,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
                     for m in messages:
                         yield m
             except Exception as exc:
-                # REQ-1044: a stream ended at its tier ceiling is the tier's refusal (402).
-                await finalize_audit(
-                    plan, 402 if getattr(exc, "status_code", None) == 402 else 500, state
-                )
+                await finalize_audit(plan, _audit_status(exc), state)
                 await context.abort(_status_for_exception(exc), str(exc))
                 return
             plan.row_count = _delivered
@@ -1282,6 +1285,8 @@ class ProvisaServicer:  # REQ-045, REQ-143
         ):
             from provisa.executor.result import QueryResult
             from provisa.pgwire._pipeline import (
+                _apply_output_cap,
+                _output_capped,
                 finalize_audit,
                 settle_cut_at_stream_end,
                 response_cache_tee,
@@ -1327,11 +1332,18 @@ class ProvisaServicer:  # REQ-045, REQ-143
                     # The copy an opted-in MISS writes back, held only within the cache's own row
                     # bound: a result past it is still streamed, and is not cached.
                     _kept: list[tuple] | None = [] if tee is not None else None
-                    try:
+
+                    async def _fetched():
                         while True:
-                            fetched = await ds.fetch(_STREAM_BATCH_ROWS)
-                            if not fetched:
-                                break
+                            batch = await ds.fetch(_STREAM_BATCH_ROWS)
+                            if not batch:
+                                return
+                            yield batch
+
+                    try:
+                        # REQ-1044: past the plan's output-row ceiling the read ends with the
+                        # tier's refusal, as the ENGINE route's stream does.
+                        async for fetched in _output_capped(plan, _live_permits, ds, _fetched()):
                             _delivered += len(fetched)
                             if _kept is not None and tee is not None:
                                 if _delivered > tee.bound:
@@ -1344,7 +1356,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
                         for m in encoder.finish():
                             yield m
                     except Exception as exc:
-                        await finalize_audit(plan, 500, state)
+                        await finalize_audit(plan, _audit_status(exc), state)
                         await context.abort(_status_for_exception(exc), str(exc))
                         return
                     finally:
@@ -1376,11 +1388,13 @@ class ProvisaServicer:  # REQ-045, REQ-143
                 # REQ-1137/REQ-1350: trailing metadata (notice, warnings) before the row stream.
                 self._emit_trailing_metadata(context, plan.warnings)
                 try:
-                    for _rows, messages in _encoded(_encoder_for(result.column_names), result):
+                    # REQ-1044: a result past the plan's output-row ceiling is the tier's refusal.
+                    capped = _apply_output_cap(plan, result)
+                    for _rows, messages in _encoded(_encoder_for(result.column_names), capped):
                         for m in messages:
                             yield m
                 except Exception as exc:
-                    await finalize_audit(plan, 500, state)
+                    await finalize_audit(plan, _audit_status(exc), state)
                     await context.abort(_status_for_exception(exc), str(exc))
                     return
                 plan.row_count = len(result.rows)
