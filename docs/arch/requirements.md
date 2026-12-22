@@ -29297,3 +29297,25 @@ Maintainer 2026-12-22 (relates to [REQ-2442](#REQ-2442), [REQ-2404](#REQ-2404)).
 **Code:** —
 
 **Tests:** —
+
+## 5. Query Languages, Compilation & Operations
+
+### REQ-2446 · Cypher Mutations {#REQ-2446}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-22 (relates to [REQ-2176](#REQ-2176)). GRAPH SESSION AS A CYPHER SCRIPT: a principal's graph session keeps, with the session, the ordered list of the write statements that built it (CREATE, MERGE, SET, REMOVE, DELETE, with their parameters), each as it was run; the list is cleared with the session and ends with it. On the Cypher page, beside Clear session, a download icon saves that list as one Cypher script file. Running the script, in any session, by any principal, rebuilds the session from its statements under the runner's own rights: a statement that reads registered data (MATCH ... CREATE) reads it again for the runner, so the runner gets only the rows and the values that runner may read, and a literal value is carried as written. A statement the session refused is not in the list.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2447 · Cypher Mutations {#REQ-2447}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-22 (relates to [REQ-2446](#REQ-2446), [REQ-2176](#REQ-2176)). PROMOTING A GRAPH SESSION INTO THE MODEL: from the session's recorded write statements ([REQ-2446](#REQ-2446)) Provisa generates a semantic SQL script of model commands: CALL provisa.create_view(...) for each session label built by reading registered data (its SELECT over the semantic tables, in a domain the user picks), a view over the literal values for a label made only from literals, and CALL provisa.create_relationship(...) for each relationship between promoted labels. No materialized views: a promoted label is a plain view, computed on read with the same calculation that built it; materializing one later is an ordinary choice on the Views page. Running the script needs the same rights as any model change, and the promoted views are read under each reader's rights (masks follow the lineage). New built-in commands provisa.create_view, provisa.update_view and provisa.remove_view hold the same rules as the Views page. (Amended 2026-12-22, maintainer, LABELS ON PROMOTION AND THE LABEL_OF VIEW PROPERTY:) A promoted node's first label becomes its base view in the chosen domain (the domain is put before it: :Shortlist in PetStore is PetStore:Shortlist); each further label becomes an alias view in the same domain over that base view, selecting the nodes that carried it: by the condition of the statement that gave the label when it read data, by the nodes' keys when they were literals. The script comments each label's new name. A view has a property label_of naming its base table or view: such a view is a label of its base, as a session label alias is ([REQ-2176](#REQ-2176)): MATCH on it finds its rows, MATCH on the base returns them too, and labels(n) lists the base label and every label_of view holding the row. A label_of view selects rows of its base only, by a condition on the base's own columns or by its keys. label_of is set on the Views page and by provisa.create_view and provisa.update_view; the label set is never encoded in a view's name.
+
+**Code:** —
+
+**Tests:** —
