@@ -23,7 +23,9 @@ The package comes from one of two places:
   (.github/workflows/pip-quickstart.yml builds it with scripts/build-wheel.sh).
 
 Three requirements are installed: the documented one (commands.REQUIREMENT) and the two shorter
-ones the pages gave before it, so the check records why the documented one is the one.
+ones the pages gave before it. ``provisa[embedded]`` starts the demo too (docs/cli.md gives it for
+``provisa run``); the bare ``provisa`` stops at startup, because the default config's embedding
+model needs the ``embedded`` extra's sentence-transformers, so the check holds that refusal.
 
 Run it on a CI runner or a test machine only, by naming it (tests/quickstart/conftest.py):
 
@@ -53,12 +55,14 @@ _BOOT_SECONDS = 600
 _REQUEST_SECONDS = 120.0
 _WHEEL_ENV = "PROVISA_QUICKSTART_WHEEL"
 
-#: The documented requirement first, then the two the pages gave before it.
-REQUIREMENTS = {
+#: The requirements that start the demo: the documented one first.
+STARTING = {
     "embedded-demo": commands.REQUIREMENT,
     "embedded": "provisa[embedded]",
-    "plain": "provisa",
 }
+#: The bare package: no embedding library, so the default config's model is refused at startup.
+BARE = "provisa"
+REQUIREMENTS = {**STARTING, "plain": BARE}
 
 
 def _requirement(name: str, source: str) -> str:
@@ -183,18 +187,25 @@ def _stop(process: subprocess.Popen) -> None:
             process.wait()
 
 
-@pytest.mark.parametrize("source", ["pypi", "wheel"])
-@pytest.mark.parametrize("name", list(REQUIREMENTS))
-def test_quickstart_starts_the_demo(name: str, source: str, tmp_path: Path) -> None:
+def _installed(name: str, source: str, tmp_path: Path) -> tuple[Path, dict[str, str]]:
     home = tmp_path / "home"
     (home / "tmp").mkdir(parents=True)
     env = _clean_env(home)
-    bin_dir = _install(tmp_path, _requirement(name, source), env)
+    return _install(tmp_path, _requirement(name, source), env), env
+
+
+@pytest.mark.parametrize("source", ["pypi", "wheel"])
+@pytest.mark.parametrize("name", list(STARTING))
+def test_quickstart_starts_the_demo(name: str, source: str, tmp_path: Path) -> None:
+    bin_dir, env = _installed(name, source, tmp_path)
     process, api, ui = _start(tmp_path, bin_dir, env)
     log = tmp_path / "provisa.log"
     try:
         _wait_for_ready(process, api, log)
-        page = httpx.get(f"http://127.0.0.1:{ui}/", timeout=_REQUEST_SECONDS)
+        # What a browser asks for: the UI port answers other clients (Neo4j's discovery) too.
+        page = httpx.get(
+            f"http://127.0.0.1:{ui}/", headers={"Accept": "text/html"}, timeout=_REQUEST_SECONDS
+        )
         assert page.status_code == 200, f"the UI answered {page.status_code}:\n{page.text[:2000]}"
         assert "<html" in page.text.lower(), f"the UI's page is not HTML:\n{page.text[:2000]}"
         # The quick start's curl, as given: no headers but the content type.
@@ -210,3 +221,18 @@ def test_quickstart_starts_the_demo(name: str, source: str, tmp_path: Path) -> N
         assert len(rows) == 5, f"the first query returned {rows!r}"
     finally:
         _stop(process)
+
+
+@pytest.mark.parametrize("source", ["pypi", "wheel"])
+def test_bare_install_refuses_to_start_naming_the_extra(source: str, tmp_path: Path) -> None:
+    """``pip install provisa`` carries no embedding library; startup names what to install."""
+    bin_dir, env = _installed("plain", source, tmp_path)
+    process, _, _ = _start(tmp_path, bin_dir, env)
+    log = tmp_path / "provisa.log"
+    try:
+        code = process.wait(timeout=_BOOT_SECONDS)
+    finally:
+        _stop(process)
+    text = _tail(log, 20000)
+    assert code != 0, f"provisa run --demo exited 0:\n{text}"
+    assert "EmbeddingLibraryMissing" in text and "sentence_transformers" in text, text
