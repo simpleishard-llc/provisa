@@ -113,8 +113,10 @@ def test_the_order_of_a_cte_or_a_nested_derived_table_reaches_its_reader(definit
     assert (1, "ssn") in _lineage(definition)["rk"]
 
 
-def test_the_definitions_own_order_still_chooses_no_rows():
-    assert _lineage("SELECT id FROM emp ORDER BY ssn")["id"] == {(1, "id")}
+def test_the_definitions_own_order_reaches_every_output():
+    """Review 4: a build lands its rows in the definition's own order, which a read of the stored
+    table with no order of its own is given (tests/unit/test_view_masks_review4_probes.py)."""
+    assert _lineage("SELECT id FROM emp ORDER BY ssn")["id"] == {(1, "id"), (1, "ssn")}
 
 
 def test_the_definitions_own_order_reaches_a_window_with_no_order_of_its_own():

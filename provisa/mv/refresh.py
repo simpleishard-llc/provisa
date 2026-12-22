@@ -505,8 +505,29 @@ async def _build_refresh_sql(mv: MVDefinition, engine=None) -> exp.Expr:
     if mv.sql or mv.join_pattern:
         from provisa.mv.governed_build import view_build_sql
 
-        return await view_build_sql(mv, engine)
+        return _unordered(await view_build_sql(mv, engine))
     raise ValueError(f"MV {mv.id} has neither sql nor join_pattern defined")
+
+
+def _unordered(select: exp.Expr) -> exp.Expr:
+    """``select`` without its own ORDER BY where that chooses no rows: a stored view has no row
+    order (REQ-2131). A build lands its rows in the order its statement gives them (CREATE TABLE
+    AS, INSERT ... SELECT), which a read of the stored table with no order of its own is given:
+    a definition ordered by a column a reader's mask hides would land that column's order in
+    every row. Under a LIMIT, an OFFSET, a FETCH or a DISTINCT ON the ORDER BY chooses the rows,
+    and is kept. ``select`` is the plan's tree: one that changes is a copy."""
+    distinct = select.args.get("distinct")
+    if (
+        not isinstance(select, exp.Query)
+        or select.args.get("order") is None
+        or select.args.get("limit") is not None
+        or select.args.get("offset") is not None
+        or (isinstance(distinct, exp.Distinct) and distinct.args.get("on") is not None)
+    ):
+        return select
+    stripped = select.copy()
+    stripped.set("order", None)
+    return stripped
 
 
 async def join_pattern_sql(

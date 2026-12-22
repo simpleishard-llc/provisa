@@ -282,18 +282,19 @@ def _sqlglot_name(function: str) -> str | None:
     parser of its own (``date_part`` as Extract, ``position`` as StrPosition) and keeps no
     position of the name written: what :func:`_figured` names such an output. None when sqlglot
     reads no call of that name as one of its own."""
-    return _sqlglot_names().get(function.lower())
+    call = _parser_calls().get(function.lower())
+    return None if call is None else _figured(call)[0]
 
 
 @functools.lru_cache(maxsize=1)
-def _sqlglot_names() -> dict[str, str]:
-    """Each function name sqlglot's PostgreSQL parser reads by a parser of its own, with the name
-    its node figures (:func:`_figured`)."""
+def _parser_calls() -> dict[str, exp.Func]:
+    """Each function name sqlglot's PostgreSQL parser reads by a parser of its own, keeping no
+    position of the name written, with a call of it as that parser builds it."""
     import sqlglot  # noqa: PLC0415
     from sqlglot.dialects.postgres import Postgres  # noqa: PLC0415
     from sqlglot.errors import ParseError  # noqa: PLC0415
 
-    found: dict[str, str] = {}
+    found: dict[str, exp.Func] = {}
     for name in Postgres.Parser.FUNCTION_PARSERS:
         for arguments in ("a", "a, b", "a, b, c"):
             try:
@@ -302,7 +303,7 @@ def _sqlglot_names() -> dict[str, str]:
             except ParseError:
                 continue  # this parser takes another number of arguments: the next is tried
             if isinstance(call, exp.Func) and "start" not in call.meta:
-                found[name.lower()] = _figured(call)[0]
+                found[name.lower()] = call
             break
     return found
 
@@ -437,44 +438,108 @@ _SCALAR_FUNCTIONS = frozenset(
     }
 )
 
-#: PostgreSQL's set-returning functions, by name: called in a select list, each returns as many
-#: rows for each input row as its arguments make (:func:`_returns_set`).
-_SET_RETURNING = (
-    _SCALAR_FUNCTIONS
-    | frozenset(_FUNCTION_COLUMNS)
-    | frozenset(
-        {
-            "json_to_recordset",
-            "jsonb_to_recordset",
-            "json_populate_recordset",
-            "jsonb_populate_recordset",
-            "ts_stat",
-            "ts_debug",
-            "ts_parse",
-            "ts_token_type",
-        }
-    )
+#: PostgreSQL's functions its grammar writes, not pg_proc (gram.y's func_expr_common_subexpr and
+#: the SQL/JSON aggregates): each returns one value for each row (or group) it is given.
+_GRAMMAR_FUNCTIONS = frozenset(
+    {
+        "coalesce",
+        "nullif",
+        "greatest",
+        "least",
+        "xmlconcat",
+        "xmlelement",
+        "xmlexists",
+        "xmlforest",
+        "xmlparse",
+        "xmlpi",
+        "xmlroot",
+        "xmlserialize",
+        "json",
+        "json_array",
+        "json_arrayagg",
+        "json_exists",
+        "json_object",
+        "json_objectagg",
+        "json_query",
+        "json_scalar",
+        "json_serialize",
+        "json_value",
+        "merge_action",
+        "treat",
+        "trim",
+        "cast",
+    }
 )
 
 
+@functools.lru_cache(maxsize=1)
+def _postgres_functions() -> tuple[frozenset[str], frozenset[str]]:
+    """PostgreSQL's own functions, by name: pg_catalog's as PostgreSQL 17's pg_proc lists them,
+    and its grammar's. First those none of whose overloads returns a set (``proretset``), then
+    every one."""
+    from provisa.pgcatalog_core.pg17_procs import PROCS  # noqa: PLC0415
+    from provisa.pgcatalog_core.types import PG_CATALOG_OID  # noqa: PLC0415
+
+    # pg_proc's columns: proname, pronamespace at 1 and 2, proretset at 12.
+    own = [(row[1], row[12]) for row in PROCS if row[2] == PG_CATALOG_OID]
+    sets = {name for name, retset in own if retset}
+    every = frozenset(name for name, _ in own) | _GRAMMAR_FUNCTIONS
+    return every - sets, every
+
+
+@functools.lru_cache(maxsize=1)
+def _other_dialects_calls() -> frozenset[type]:
+    """The nodes sqlglot's PostgreSQL parser builds, by a parser of its own that keeps no name
+    written, for a call of a name PostgreSQL has no function of (``max_by`` as ArgMax,
+    ``openjson`` as OpenJSON) and for none it has: in a view, such a call is a user-defined
+    function's."""
+    every = _postgres_functions()[1]
+    calls = _parser_calls()
+    theirs = {type(c) for name, c in calls.items() if name not in every}
+    return frozenset(theirs - {type(c) for name, c in calls.items() if name in every})
+
+
+def _built_in_relation(table: exp.Table) -> bool:
+    """Whether the function ``table`` reads as a relation is one of PostgreSQL's own: written by
+    a name pg_catalog has (:func:`_postgres_functions`), unqualified or qualified by pg_catalog.
+    Any other is a function the engine holds, which may read any table (REQ-2131)."""
+    return (
+        not table.catalog
+        and table.db in ("", "pg_catalog")
+        and table.this.meta.get(_WRITTEN) in _postgres_functions()[1]
+    )
+
+
+def _transform_called(call: exp.Expr, transforms: Collection[str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``call`` is a registered column transform's (``transforms``, by name): called by
+    its name alone, as :meth:`_Lineage._item` reads it. ``other.enrich(x)`` is another schema's
+    function, not the transform ``enrich``."""
+    return (
+        isinstance(call, exp.Anonymous)
+        and not isinstance(call.parent, exp.Dot)
+        and call.name.lower() in transforms
+    )
+
+
 def _returns_set(call: exp.Expr, transforms: Collection[str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-    """Whether ``call`` may return a set: by sqlglot's node for it (``unnest`` is read as Explode,
-    ``generate_series`` as GenerateSeries), by its name as written, or because it is no call of a
-    built-in sqlglot knows. A call sqlglot reads as none of its own (Anonymous: a user-defined
-    function, a schema-qualified one) or whose quoted name is not a built-in's (``"Upper"``) can
-    be a user-defined set-returning function: it cannot be proven to return one row, so it is
-    taken to return a set (REQ-2131: fail closed). A registered column transform's call
-    (``transforms``, by name) returns one result per row (REQ-1924), never a set."""
+    """Whether ``call`` may return a set. Only a call of one of PostgreSQL's own functions none of
+    whose overloads returns a set, written by its name unqualified (:func:`_postgres_functions`),
+    is known to return one row: any other -- a user-defined function, a schema-qualified one, a
+    name written quoted out of its case (``"Upper"``), a function of another dialect sqlglot reads
+    as its own (``split``, ``flatten``, ``struct``, ``max_by``) -- may be a user-defined
+    set-returning function, so it is taken to return a set (REQ-2131: fail closed). A call with no
+    name written is PostgreSQL's syntax (CAST, CASE, EXTRACT, an operator), unless sqlglot built
+    it for another dialect's function (:func:`_other_dialects_calls`). A registered column
+    transform's call returns one result per row (REQ-1924), never a set."""
     if isinstance(call, (exp.Explode, exp.Unnest, exp.GenerateSeries, exp.ExplodingGenerateSeries)):
         return True
-    if not isinstance(call, exp.Func):
+    if not isinstance(call, exp.Func) or _transform_called(call, transforms):
         return False
-    if isinstance(call, exp.Anonymous):
-        return call.name.lower() not in transforms
-    written = call.meta.get(_WRITTEN)
-    if isinstance(written, str) and written != written.lower():
+    if _WRITTEN not in call.meta:
+        return type(call) in _other_dialects_calls()
+    if isinstance(call.parent, exp.Dot):
         return True
-    return bool({written, _function_name(call)} & _SET_RETURNING)
+    return call.meta[_WRITTEN] not in _postgres_functions()[0]
 
 
 class _Source:
@@ -621,33 +686,29 @@ class _Lineage:
         query: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
         ctes: Mapping[str, _Rows],
         outer: _Scope | None,
-        *,
-        top: bool = False,
     ) -> Outputs:
         """``query``'s outputs, each computed from what it reads and from what chose its rows
         (:meth:`rows`)."""
-        return self.rows(query, ctes, outer, top=top)[0]
+        return self.rows(query, ctes, outer)[0]
 
     def rows(
         self,
         query: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
         ctes: Mapping[str, _Rows],
         outer: _Scope | None,
-        *,
-        top: bool = False,
     ) -> _Rows:
         """``query``'s outputs, and what chose its rows: every column its predicates read (its
         WHERE, its joins' conditions, USING and NATURAL joins' columns, its HAVING), what it groups
-        by, every output of a DISTINCT and what DISTINCT ON keeps, what it orders by where that
-        chooses rows (under a LIMIT, an OFFSET, a FETCH or a DISTINCT ON) or orders the rows a
-        query reading it is given (any query but the definition's own, ``top``), the arguments of
+        by, every output of a DISTINCT and what DISTINCT ON keeps, what it orders by (it chooses
+        rows under a LIMIT, an OFFSET, a FETCH or a DISTINCT ON, and orders the rows a reader of
+        the query is given, the stored table's included), the arguments of
         each set-returning call of its select list, every output of both sides of a set operation
         that compares rows, and what chose the rows of each relation it reads. The stored rows
         were chosen over clear values, so each output is computed from all of these as well
         (REQ-2131): an output a predicate relates to a masked value, in any form, carries that
         value's lineage, never a list of equality shapes."""
         if isinstance(query, exp.Subquery):
-            return self.rows(query.this, ctes, outer, top=top)
+            return self.rows(query.this, ctes, outer)
         local = dict(ctes)
         with_ = query.args.get("with_")
         recursive = with_ is not None and bool(with_.args.get("recursive"))
@@ -666,7 +727,7 @@ class _Lineage:
                 # INTERSECT, EXCEPT (ALL or not) and UNION without ALL keep or drop a row by
                 # comparing every column of both sides: each output is chosen by all of them.
                 compared = frozenset().union(*(lin for _, lin in left + right))
-            ordered = self._chosen_by_order(query, merged, None, local, top=top)
+            ordered = self._chosen_by_order(query, merged, None, local)
             held = left_chosen | right_chosen | compared | ordered
             return [(n, lin | held) for n, lin in merged], held
         if not isinstance(query, exp.Select):
@@ -690,7 +751,7 @@ class _Lineage:
                     # A set-returning call makes as many rows of each input row as its arguments
                     # say: they choose the rows of every output, as one read in FROM does.
                     chosen |= self._expression(call, scope, local)
-        chosen |= self._chosen_by_order(query, raw, scope, local, top=top)
+        chosen |= self._chosen_by_order(query, raw, scope, local)
         held = frozenset(chosen)
         return [(name, lineage | held) for name, lineage in raw], held
 
@@ -700,17 +761,16 @@ class _Lineage:
         raw: Outputs,
         scope: _Scope | None,
         ctes: Mapping[str, _Rows],
-        *,
-        top: bool,
     ) -> Lineage:
-        """What ``query``'s GROUP BY, DISTINCT ON, and ORDER BY where it chooses rows read, with
-        its LIMIT and OFFSET: each name as PostgreSQL reads it there (:meth:`_clause`). A plain
-        DISTINCT keeps one row of each set of values of every output, so it reads all of them.
-        The ORDER BY of a query another reads (a derived table, a CTE, a view below, a subquery)
-        is the order that reader is given its rows in, which an order-sensitive output of it keeps
-        (``row_number() OVER ()``, ``array_agg`` without ORDER BY): it is read there too. The
-        definition's own (``top``) orders no stored row, unless a window of its select list has
-        no order of its own: PostgreSQL then gives it its rows in that order."""
+        """What ``query``'s GROUP BY, DISTINCT ON and ORDER BY read, with its LIMIT and OFFSET:
+        each name as PostgreSQL reads it there (:meth:`_clause`). A plain DISTINCT keeps one row
+        of each set of values of every output, so it reads all of them. An ORDER BY chooses rows
+        under a bound or a DISTINCT ON; elsewhere it is the order a reader of the query is given
+        its rows in, which an order-sensitive output keeps (``row_number() OVER ()``,
+        ``array_agg`` without ORDER BY). The definition's own is the order its build lands the
+        stored rows in, which a read of the stored table with no order of its own is given
+        (CREATE TABLE AS, INSERT ... SELECT): it is read there too, though a build strips it
+        where it chooses no rows (``refresh._unordered``)."""
         found: set[tuple[int, str]] = set()
         group = query.args.get("group")
         for node in group.expressions if group is not None else []:
@@ -723,12 +783,7 @@ class _Lineage:
             found |= frozenset().union(*(lin for _, lin in raw))
         bounds = [b for b in (query.args.get("limit"), query.args.get("offset")) if b is not None]
         order = query.args.get("order")
-        unordered = any(
-            not w.args.get("order") and w.find_ancestor(exp.Query) is query
-            for item in query.expressions
-            for w in item.find_all(exp.Window)
-        )
-        if order is not None and (bounds or on is not None or not top or unordered):
+        if order is not None:
             for node in order.expressions:
                 found |= self._clause(node, raw, scope, ctes, output_first=True)
         for bound in bounds:
@@ -910,6 +965,10 @@ class _Lineage:
             raise ViewRelationUntraced(self.view, "ROWS FROM", "whose columns are not known")
         if (command := _command_of(relation, self.commands)) is not None:
             return _Source(self._renamed(self._command(relation, command), names, said))
+        if not isinstance(relation.this, exp.Identifier) and not _built_in_relation(relation):
+            # A function of the engine's that is none of PostgreSQL's may read any table: what
+            # its outputs are computed from is not known, as of an unregistered table.
+            raise ViewOutputUntraced(self.view, _function_name(relation.this))
         if not isinstance(relation.this, exp.Identifier):
             # A function read as a relation (generate_series): its rows from its arguments.
             return self._function(relation.this, relation, scope, ctes)
@@ -1114,7 +1173,7 @@ class _Lineage:
     ) -> Outputs:
         from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
 
-        if isinstance(item, exp.Anonymous) and item.name.lower() in self.transforms:
+        if _transform_called(item, self.transforms):
             # REQ-2131: a transform's call stands for its output columns, each computed from all
             # of its inputs.
             inputs = self._expression(item, scope, ctes)
@@ -1207,7 +1266,7 @@ def _traced(
     """:func:`output_lineage` with each code command output still its token
     (:meth:`_Lineage.expand`)."""
     lineage = _Lineage(view, gov, views, transforms, commands)
-    return lineage, lineage.of_query(_named_view(definition), {}, None, top=True)
+    return lineage, lineage.of_query(_named_view(definition), {}, None)
 
 
 def lineage_of(outputs: Outputs, name: str) -> Lineage | None:
@@ -1266,7 +1325,9 @@ def table_reads(
     it reads (each view's own table among them: its rules hold on its rows) and, unless not
     ``given``, as the tables a code command it calls is given (REQ-2249), each counted as often as
     it is read. A view among ``owned`` is its own table alone: what it reads is the system's
-    (REQ-2282). A CTE is none of them, whatever it is named."""
+    (REQ-2282). A CTE is none of them, whatever it is named. Each relation that is no registered
+    table, view or command, nor a function of PostgreSQL's own (:func:`_built_in_relation`), is
+    named in ``unknown``."""
     from provisa.compiler.cte_utils import physical_tables  # noqa: PLC0415
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
     from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
@@ -1279,7 +1340,7 @@ def table_reads(
     found: Counter[int] = Counter()
     pending, seen = [definition], set()
     while pending:
-        tables = physical_tables(parsed_view(pending.pop()))
+        tables = physical_tables(_named_view(pending.pop()))
         while tables:
             table = tables.pop()
             if (command := _command_of(table, lowered)) is not None:
@@ -1296,6 +1357,8 @@ def table_reads(
                 found[table_id] += 1
             elif unknown is not None and isinstance(table.this, exp.Identifier):
                 unknown.append(table.name)
+            elif unknown is not None and not _built_in_relation(table):
+                unknown.append(_function_name(table.this))
     return found
 
 
@@ -1591,7 +1654,7 @@ def reader_rows(
         definition,
         gov,
         views,
-        getattr(state, "column_transforms", None) or {},
+        state.column_transforms,
         commands,
     )
     outputs: Outputs = []
