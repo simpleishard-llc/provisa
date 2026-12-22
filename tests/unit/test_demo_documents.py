@@ -235,7 +235,13 @@ async def test_a_template_is_prepared_with_its_demo_s_documents(monkeypatch, tmp
         loaded.append((current_org.get(), directory))
         return 1
 
+    async def built(*_args):
+        return []
+
     monkeypatch.setattr(demo_context, "load_documents", load)
+    monkeypatch.setattr("provisa.reference_library.domain_tables.first_builds", built)
+    monkeypatch.setattr(demo_templates, "template_seed", lambda _org: None)
+    monkeypatch.setattr(demo_templates, "build_entities", built)
     demo = SimpleNamespace(name="harbor", directory=tmp_path)
     assert await demo_templates.documents_template(demo, "sbxtplharbor") == []
     assert loaded == []
@@ -251,6 +257,52 @@ async def test_a_template_is_prepared_with_its_demo_s_documents(monkeypatch, tmp
     assert await demo_templates.documents_template(demo, "sbxtplharbor") == [
         "notes.md: the glossary has no term 'vessel'"
     ]
+
+
+async def test_a_templates_documents_are_followed_by_its_library_tables_and_entities(
+    monkeypatch, tmp_path
+):
+    """REQ-2281, REQ-2282: once a template's documents load, its library's tables are built and
+    then its entities again, in its own org, so its record holds a build of the link view of each
+    domain the documents reach (a text target the model declares only now). Built by nothing in
+    the template, its sandbox was refused (hasuramigration: entity_links__store with no record,
+    run 51095907360). Entities not built then leave the template not ready, by name."""
+    from provisa.api import demo_templates
+    from provisa.core.request_context import current_org
+    from provisa.reference_library import domain_tables
+
+    steps: list[tuple[str, str | None]] = []
+    seed = object()
+
+    async def load(state, directory):
+        steps.append(("documents", current_org.get()))
+        return 1
+
+    async def library(state):
+        steps.append(("library", current_org.get()))
+        return []
+
+    async def entities(config, org_id):
+        assert config is seed
+        steps.append(("entities", org_id))
+        return unbuilt
+
+    unbuilt: list[str] = []
+    monkeypatch.setattr(demo_context, "load_documents", load)
+    monkeypatch.setattr(domain_tables, "first_builds", library)
+    monkeypatch.setattr(demo_templates, "template_seed", lambda _org: seed)
+    monkeypatch.setattr(demo_templates, "build_entities", entities)
+    (tmp_path / "documents").mkdir()
+    (tmp_path / "documents" / "documents.yaml").write_text("documents: []\n")
+    demo = SimpleNamespace(name="harbor", directory=tmp_path)
+    assert await demo_templates.documents_template(demo, "sbxtplharbor") == []
+    assert steps == [
+        ("documents", "sbxtplharbor"),
+        ("library", "sbxtplharbor"),
+        ("entities", "sbxtplharbor"),
+    ]
+    unbuilt = ["account: never"]
+    assert await demo_templates.documents_template(demo, "sbxtplharbor") == ["account: never"]
 
 
 def test_every_build_that_ships_the_demo_ships_its_documents():

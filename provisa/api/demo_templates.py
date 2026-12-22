@@ -287,13 +287,22 @@ async def documents_template(demo: "PublishedDemo", org_id: str) -> list[str]:
     2026-12-18): each file its documents manifest lists, kept in its domains and cited by the
     terms and tagged objects the manifest names (provisa.api.demo_context.load_documents). The
     files are in the demo's folder and so in its bundle; a sandbox is cloned with its template's
-    library (env_copy.copy_term_scans). Returns what kept them from loading; empty when the demo
-    ships no documents or they loaded."""
+    library (env_copy.copy_term_scans).
+
+    Once they load, the library's tables are built (REQ-2282: domain_tables.first_builds) and the
+    demo's entities built again (:func:`build_entities`, REQ-2281): a domain the documents reach is
+    a text target, whose link view the model declares only now, and it reads the domain's sections
+    table. Built by nothing in the template, the record its sandbox is given held no build of it,
+    and the sandbox was refused (hasuramigration: entity_links__store, run 51095907360).
+
+    Returns what kept them from loading, or the entities then not built; empty when the demo
+    ships no documents or they loaded and every entity view is built."""
     import logging
 
     from provisa.api import demo_context
     from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.reference_library import domain_tables
 
     directory = demo_context.manifest_directory(demo.directory)
     if directory is None:
@@ -306,7 +315,12 @@ async def documents_template(demo: "PublishedDemo", org_id: str) -> list[str]:
     finally:
         reset_current_org(token)
     logging.getLogger(__name__).info("demo template %s: %d documents loaded", demo.name, written)
-    return []
+    token = set_current_org(org_id)
+    try:
+        await domain_tables.first_builds(state)
+    finally:
+        reset_current_org(token)
+    return await build_entities(template_seed(org_id), org_id)
 
 
 def demo_entities(config: Any) -> list[str]:
@@ -2302,7 +2316,11 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
         # REQ-1858 (amended 2026-12-18): and the documents its folder ships, as its scans.
         failed_documents = await documents_template(demo, org_id)
         if failed_documents:
-            log.error("demo template %s: documents not loaded: %s", demo.name, failed_documents)
+            log.error(
+                "demo template %s: documents not loaded or their entities not built: %s",
+                demo.name,
+                failed_documents,
+            )
             return False
     token = set_current_org(org_id)
     try:
