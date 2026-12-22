@@ -128,10 +128,14 @@ _COLUMNS = [
 
 class _Engine:
     """The engine a statement of the pipeline runs on, of ``dialect``: what governance and
-    ``statement_shape._operand_of`` read of it."""
+    ``statement_shape._operand_of`` read of it. ``name`` is its runtime's name and ``kind`` its
+    backend's ``engine_kind`` (the product), each the dialect's own by default, as the PostgreSQL,
+    DuckDB and chDB engines' are."""
 
-    def __init__(self, dialect: str) -> None:
+    def __init__(self, dialect: str, name: str | None = None, kind: str | None = None) -> None:
         self.dialect = dialect
+        self.name = name or dialect
+        self.engine = SimpleNamespace(backend=SimpleNamespace(engine_kind=kind or dialect))
 
     def connector_pushdown(self, source):
         from provisa.federation.connector_base import Capability

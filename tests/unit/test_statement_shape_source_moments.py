@@ -371,3 +371,48 @@ async def test_a_clickhouse_date_on_and_beyond_each_edge_answers_as_its_text(
         assert rows == own, (day, sql)
         if n:
             assert bound == (first <= datetime.date.fromisoformat(day) <= last), (day, sql)
+
+
+#: Engine products that share a tested product's dialect, by (dialect, runtime name, engine kind)
+#: as each is built: the SQLAlchemy engine's kind is its URL's scheme (openGauss, CockroachDB, and
+#: ``postgresql`` for YugabyteDB, Greenplum and any PostgreSQL URL), MotherDuck's runtime runs on a
+#: ``duckdb`` store, and a ClickHouse server's kind is ``clickhouse-server``.
+_UNTESTED_PRODUCTS = [
+    ("postgres", "sqlalchemy", "opengauss"),
+    ("postgres", "sqlalchemy", "cockroachdb"),
+    ("postgres", "sqlalchemy", "postgresql"),
+    ("duckdb", "motherduck", "duckdb"),
+    ("clickhouse", "clickhouse", "clickhouse-server"),
+]
+
+
+@pytest.mark.parametrize(("dialect", "name", "kind"), _UNTESTED_PRODUCTS)
+@pytest.mark.parametrize(
+    ("platform", "native"),
+    [
+        ("postgresql", "date"),
+        ("postgresql", "timestamp"),
+        ("duckdb", "DATE"),
+        ("duckdb", "TIMESTAMP"),
+        ("clickhouse", "Date"),
+    ],
+)
+def test_a_moment_on_a_product_no_test_runs_is_not_lifted(dialect, name, kind, platform, native):
+    """The product, not its dialect, decides: no test runs the moment forms on these products
+    against their text (REQ-1877, amended 2026-12-21)."""
+    engine = _Engine(dialect, name, kind)
+    assert statement_shape._operand_of(_registered(native, platform), platform, engine) is None
+
+
+def test_a_table_of_a_source_of_no_known_kind_is_named():
+    """Every source a published table reads is typed; one that is not breaks that, by name."""
+    from types import SimpleNamespace
+
+    state = SimpleNamespace(
+        tables=[{"id": 1, "source_id": "pg"}, {"id": 7, "source_id": "gone"}],
+        source_types={"pg": "postgresql"},
+    )
+    with pytest.raises(LookupError, match=r"7 \(source 'gone'\)"):
+        statement_shape._platforms(state)
+    state.source_types["gone"] = "duckdb"
+    assert statement_shape._platforms(state) == {1: "postgresql", 7: "duckdb"}
