@@ -182,6 +182,25 @@ async def test_a_view_whose_refresh_failed_is_left_to_its_refresh(entity_views):
     assert await views.first_builds(state) == []
 
 
+async def test_a_view_of_another_definition_whose_refresh_failed_is_left_to_its_refresh(
+    entity_views,
+):
+    """A view whose rows are of another definition and whose rebuild then failed is retried by
+    its entity's refresh, not by every build's pass: the swap lane's Trino engine failed each
+    entity hub's build (a merge into a table with no primary key), and every after-answer pass
+    built all three again until the runner was shut down (runs 51126112072, 51144770815)."""
+    from provisa.mv.models import Definition, MVStatus
+
+    state = entity_views.state
+    await views.first_builds(state)
+    hub = state.mv_registry.get(served.hub_table("party").mv_id)
+    hub.built = Definition(hub.view, "SELECT 0", None)
+    state.mv_registry.mark_refresh_failed(hub.id, "can not perform merge without primary keys")
+    assert hub.built_for_another and hub.status == MVStatus.STALE
+    assert await views.first_builds(state) == []
+    assert entity_views.built.count(hub.id) == 1
+
+
 async def test_with_no_entity_view_registered_nothing_is_started(org):
     state = SimpleNamespace(
         model_db=None, tenant_db=None, mv_registry=MVRegistry(), federation_engine=None
