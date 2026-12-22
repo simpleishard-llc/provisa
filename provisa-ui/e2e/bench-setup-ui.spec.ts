@@ -230,103 +230,111 @@ test("a fresh install's admin UI creates the source and all its tables in the ma
   });
 });
 
-test("Hasura v2 CE's console, started with only its metadata database, connects the source by URL and tracks both tables in the manifest's console steps, and they answer the forms", async ({
-  page,
-}) => {
-  test.setTimeout(900000);
-  // Started as hasura-ui/steps.yaml's start command says: HASURA_GRAPHQL_METADATA_DATABASE_URL only.
-  const hasura = JSON.parse(
-    harness(
-      "hasura-up",
-      "--name",
-      HASURA_NAME,
-      "--pg-name",
-      DB_NAME,
-      "--pg-port",
-      String(DB_PORT),
-      "--port",
-      String(HASURA_PORT),
-    ),
-  ) as { url: string; database_url: string };
-  // What the console shows at each step, in the lane's log: the measure is read from it.
-  const look = async (label: string): Promise<void> => {
-    console.log(
-      `[hasura console] ${label}: ${page.url()}\n${await page.locator("body").ariaSnapshot()}`,
-    );
-  };
-  const ui = new Recorder(page, () => null);
-  const dataTab = page.locator('[data-test="data-tab-link"]');
-  await ui.open(
-    `${hasura.url}/console`,
-    "Open the console at http://localhost:8080/console",
-    '[data-test="data-tab-link"]',
-  );
-  await look("opened");
+test.describe("Hasura v2 CE's console", () => {
+  // The coverage fixture names this worker's Provisa backend on every request (x-e2e-worker), for
+  // the Vite dev server. Hasura's console is not served by it, and the header turns the console's
+  // script loads from Hasura's CDN into cross-origin requests with a custom header, which the CDN
+  // refuses at their preflight (run 51163815827). The console is loaded as a browser loads it.
+  test.use({ extraHTTPHeaders: {} });
 
-  // The source, from its URL: PostgreSQL is the connect page's default driver.
-  await ui.click(dataTab, "Click Data");
-  const connectExisting = page.getByTestId("connect-existing-button");
-  await expect(connectExisting).toBeVisible({ timeout: 60000 });
-  await look("data");
-  await ui.click(connectExisting, "Click Connect Existing Database");
-  const nameField = page.locator('input[name="name"]');
-  await expect(nameField).toBeVisible({ timeout: 60000 });
-  await look("connect form");
-  await ui.click(nameField, "Click the Database name field");
-  await ui.type(nameField, "default", "Type the database name default");
-  await ui.pickOption(
-    page.getByRole("radio", { name: "Database URL", exact: true }),
-    "Pick Database URL under Connect Database via",
-  );
-  const urlField = page.locator('input[name="configuration.connectionInfo.databaseUrl.url"]');
-  await ui.click(urlField, "Click the Database URL field");
-  await ui.type(urlField, hasura.database_url, "Paste the URL");
-  await ui.click(
-    page.getByRole("button", { name: "Connect Database", exact: true }),
-    "Click Connect Database",
-  );
-  await expect(page.getByText("Database added successfully!")).toBeVisible({ timeout: 120000 });
-  await look("connected");
-
-  // Both tables, tracked from the database's page.
-  await ui.click(
-    page
-      .locator('div[role="button"]')
-      .filter({ has: page.getByText("default", { exact: true }) })
-      .first(),
-    "Click the database default in the sidebar",
-  );
-  const untracked = page.getByTestId("trackable-resource-tabs");
-  await expect(untracked.getByText("taxi_trips")).toBeVisible({ timeout: 120000 });
-  await look("database");
-  await ui.click(
-    untracked.locator("thead").getByRole("checkbox").first(),
-    "Tick every untracked table",
-  );
-  await ui.click(
-    page.getByRole("button", { name: "Track Selected (2)", exact: true }),
-    "Click Track Selected (2)",
-  );
-  await expect(page.getByText("2 tables tracked!")).toBeVisible({ timeout: 120000 });
-  await look("tracked");
-
-  // The path taken is the manifest's, step for step.
-  expect(ui.steps).toEqual(JSON.parse(harness("ui-steps", "--product", HASURA_PRODUCT)));
-
-  // Every form the manifest names answers with PostgreSQL's rows.
-  expect(
-    JSON.parse(
+  test("Hasura v2 CE's console, started with only its metadata database, connects the source by URL and tracks both tables in the manifest's console steps, and they answer the forms", async ({
+    page,
+  }) => {
+    test.setTimeout(900000);
+    // Started as hasura-ui/steps.yaml's start command says: HASURA_GRAPHQL_METADATA_DATABASE_URL only.
+    const hasura = JSON.parse(
       harness(
-        "ui-check",
-        "--product",
-        HASURA_PRODUCT,
-        "--base-url",
-        hasura.url,
-        "--port",
+        "hasura-up",
+        "--name",
+        HASURA_NAME,
+        "--pg-name",
+        DB_NAME,
+        "--pg-port",
         String(DB_PORT),
+        "--port",
+        String(HASURA_PORT),
       ),
-    ),
-  ).toEqual({
-    wrong: [],
+    ) as { url: string; database_url: string };
+    // What the console shows at each step, in the lane's log: the measure is read from it.
+    const look = async (label: string): Promise<void> => {
+      console.log(
+        `[hasura console] ${label}: ${page.url()}\n${await page.locator("body").ariaSnapshot()}`,
+      );
+    };
+    const ui = new Recorder(page, () => null);
+    const dataTab = page.locator('[data-test="data-tab-link"]');
+    await ui.open(
+      `${hasura.url}/console`,
+      "Open the console at http://localhost:8080/console",
+      '[data-test="data-tab-link"]',
+    );
+    await look("opened");
+
+    // The source, from its URL: PostgreSQL is the connect page's default driver.
+    await ui.click(dataTab, "Click Data");
+    const connectExisting = page.getByTestId("connect-existing-button");
+    await expect(connectExisting).toBeVisible({ timeout: 60000 });
+    await look("data");
+    await ui.click(connectExisting, "Click Connect Existing Database");
+    const nameField = page.locator('input[name="name"]');
+    await expect(nameField).toBeVisible({ timeout: 60000 });
+    await look("connect form");
+    await ui.click(nameField, "Click the Database name field");
+    await ui.type(nameField, "default", "Type the database name default");
+    await ui.pickOption(
+      page.getByRole("radio", { name: "Database URL", exact: true }),
+      "Pick Database URL under Connect Database via",
+    );
+    const urlField = page.locator('input[name="configuration.connectionInfo.databaseUrl.url"]');
+    await ui.click(urlField, "Click the Database URL field");
+    await ui.type(urlField, hasura.database_url, "Paste the URL");
+    await ui.click(
+      page.getByRole("button", { name: "Connect Database", exact: true }),
+      "Click Connect Database",
+    );
+    await expect(page.getByText("Database added successfully!")).toBeVisible({ timeout: 120000 });
+    await look("connected");
+
+    // Both tables, tracked from the database's page.
+    await ui.click(
+      page
+        .locator('div[role="button"]')
+        .filter({ has: page.getByText("default", { exact: true }) })
+        .first(),
+      "Click the database default in the sidebar",
+    );
+    const untracked = page.getByTestId("trackable-resource-tabs");
+    await expect(untracked.getByText("taxi_trips")).toBeVisible({ timeout: 120000 });
+    await look("database");
+    await ui.click(
+      untracked.locator("thead").getByRole("checkbox").first(),
+      "Tick every untracked table",
+    );
+    await ui.click(
+      page.getByRole("button", { name: "Track Selected (2)", exact: true }),
+      "Click Track Selected (2)",
+    );
+    await expect(page.getByText("2 tables tracked!")).toBeVisible({ timeout: 120000 });
+    await look("tracked");
+
+    // The path taken is the manifest's, step for step.
+    expect(ui.steps).toEqual(JSON.parse(harness("ui-steps", "--product", HASURA_PRODUCT)));
+
+    // Every form the manifest names answers with PostgreSQL's rows.
+    expect(
+      JSON.parse(
+        harness(
+          "ui-check",
+          "--product",
+          HASURA_PRODUCT,
+          "--base-url",
+          hasura.url,
+          "--port",
+          String(DB_PORT),
+        ),
+      ),
+    ).toEqual({
+      wrong: [],
+    });
   });
 });
