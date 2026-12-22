@@ -101,6 +101,12 @@ def _postgres_attaches(con) -> list | None:
         return None
 
 
+def _how(obj, dropped: set[int]) -> str:
+    """Whether ``obj`` was dropped without its close (unreachable, kept only by DEBUG_SAVEALL) or
+    is still held, and by what."""
+    return "dropped without a close" if id(obj) in dropped else f"held by {_holder(obj)}"
+
+
 def _app_frames() -> str:
     """The frames of the current stack in Provisa's own code, with the thread running it."""
     frames = [
@@ -131,19 +137,18 @@ def _held_open(opened: list, origins: dict[int, str]) -> list[str]:
         dropped = {id(o) for o in gc.garbage}
         held = []
         for obj in gc.get_objects():
-            how = "dropped without a close" if id(obj) in dropped else f"held by {_holder(obj)}"
             if isinstance(obj, NativeEngineBackend) and obj._runtime is not None:
-                held.append(f"{type(obj).__name__} still holds its runtime ({how})")
+                held.append(f"{type(obj).__name__} still holds its runtime ({_how(obj, dropped)})")
             elif isinstance(obj, DuckDBFederationRuntime) and not obj._closed:
                 held.append(
-                    f"a DuckDB runtime not closed ({how}), built at:\n"
+                    f"a DuckDB runtime not closed ({_how(obj, dropped)}), built at:\n"
                     f"{vars(obj).get('_test_origin')}"
                 )
             elif isinstance(obj, psycopg.Connection) and not obj.closed:
                 pid = obj.info.backend_pid
                 if pid in origins:
                     held.append(
-                        f"PostgreSQL connection {pid} not closed ({how}), opened at:\n"
+                        f"PostgreSQL connection {pid} not closed ({_how(obj, dropped)}), opened at:\n"
                         f"{origins[pid]}"
                     )
     finally:
