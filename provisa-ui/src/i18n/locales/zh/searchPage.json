@@ -23,6 +23,7 @@
     "columnEntities": "提及",
     "meaning": "语义",
     "keyword": "关键词",
+    "corrected": "还搜索了 {{names}}，即与“{{typed}}”最接近的已知名称。",
     "nothingTagged": "您可读取的列都没有 natural_language 标记，您也没有可读取的文档库文档，因此没有可搜索的内容。请在表的列中标记一个文本列。",
     "openTables": "打开表",
     "nothingInDomains": "导航栏“域”选择器中勾选的域没有您可搜索的文本。",

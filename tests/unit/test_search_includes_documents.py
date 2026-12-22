@@ -117,6 +117,14 @@ def documents(monkeypatch) -> Any:
     monkeypatch.setattr(tools, "enabled_embedding_model", no_model)
     monkeypatch.setattr(_pipeline, "execute_sql_batch", execute_sql_batch)
     monkeypatch.setattr(_pipeline, "admit_read", admit_read)
+    # The names Provisa holds (REQ-2282 KEYWORD SEARCH): none, as one model build read them.
+    from provisa.entities.text import patterns as pl
+    from provisa.vector import name_vocabulary
+
+    async def held(_state: Any) -> name_vocabulary.HeldNames:
+        return name_vocabulary.HeldNames.of(pl.build([], [], []), {})
+
+    monkeypatch.setattr(name_vocabulary, "held", held)
     fn = next(f for f in declared() if f["name"] == "provisa.search_text")
     fn["visible_to"] = ["analyst"]
 

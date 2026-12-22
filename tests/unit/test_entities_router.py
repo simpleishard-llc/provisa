@@ -67,7 +67,7 @@ def serve_as(monkeypatch, tables: dict[str, int], **rules: Any) -> None:
     governance ``rules`` given (``compiler.stage2.GovernanceContext`` fields)."""
     from provisa.compiler.stage2 import GovernanceContext
 
-    places = {"customers": "crm", "accounts": "billing"}
+    places = {"customers": "crm", "accounts": "billing", "party_xref": "crm"}
     monkeypatch.setattr(
         appmod.state,
         "tables",
@@ -2089,3 +2089,214 @@ async def test_a_held_list_is_kept_when_sent_back_as_stored(plane):
             [{**stored, "alias_column": "label", "score_column": None, "cutoff": None}]
         )
     assert refused.value.code == "entity.alias_list_not_held"
+
+
+# -- REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the cross-reference adapter -
+
+
+async def _xref_table() -> int:
+    """crm.party_xref: an MDM hub's cross-reference table, a golden id, a source system and a
+    source key per row (Informatica's ROWID_OBJECT, ROWID_SYSTEM, PKEY_SRC_OBJECT)."""
+    async with appmod.state.model_db.acquire() as conn:
+        table_id = await conn.insert_returning(
+            registered_tables,
+            {
+                "source_id": "pg",
+                "domain_id": "crm",
+                "schema_name": "public",
+                "table_name": "party_xref",
+            },
+            returning="id",
+        )
+        for column in ("rowid_object", "rowid_system", "pkey_src_object"):
+            await conn.execute_core(
+                insert(table_columns).values(
+                    table_id=table_id, domain_id="crm", column_name=column, data_type="varchar"
+                )
+            )
+    return table_id
+
+
+XREF = {
+    "table": "crm.party_xref",
+    "golden_column": "rowid_object",
+    "system_column": "rowid_system",
+    "key_column": "pkey_src_object",
+    "mappings": [{"system": "CRM", "table": "crm.customers"}],
+}
+
+
+async def _set_crosswalks(walks: list, role: str = "entity_steward") -> dict:
+    return await entities_router.update_entity(
+        _request(role, {"crosswalks": walks}),  # type: ignore[arg-type]
+        "party",
+    )
+
+
+async def test_a_steward_declares_a_crosswalk_and_a_reader_of_its_domain_sees_it(plane):
+    term_id, ids = plane
+    await _create(term_id)
+    xref = await _xref_table()
+    await _set_crosswalks([XREF])
+    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    stored = {
+        "table_id": xref,
+        "golden_column": "rowid_object",
+        "system_column": "rowid_system",
+        "source_table_column": None,
+        "key_column": "pkey_src_object",
+    }
+    mapping = {
+        "system": "CRM",
+        "source_table": None,
+        "table_id": ids["customers"],
+        "separator": None,
+        "columns": ["id"],
+    }
+    assert read["crosswalks"] == [
+        {
+            **stored,
+            "hidden": False,
+            "table": "crm.party_xref",
+            "mappings": [{**mapping, "table": "crm.customers"}],
+        }
+    ]
+    # A reader who cannot read crm is shown the adapter in its place, unnamed.
+    [shown] = (await entities_router.get_entity(_request("entity_reader"), "party"))["crosswalks"]  # type: ignore[arg-type]
+    assert shown["hidden"] is True and "table" not in shown
+    # A held adapter sent back as stored is kept; none sent removes it.
+    await _set_crosswalks([{**stored, "mappings": [mapping]}])
+    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert [w["table"] for w in read["crosswalks"]] == ["crm.party_xref"]
+    await _set_crosswalks([])
+    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert read["crosswalks"] == []
+
+
+async def test_an_entity_is_made_with_its_crosswalks(plane):
+    term_id, _ids = plane
+    await _xref_table()
+    await entities_router.create_entity(
+        _request("entity_steward", {"term_id": term_id, "crosswalks": [XREF]})  # type: ignore[arg-type]
+    )
+    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert [w["table"] for w in read["crosswalks"]] == ["crm.party_xref"]
+
+
+_MAPPED = XREF["mappings"][0]
+
+
+@pytest.mark.parametrize(
+    ("walk", "code"),
+    [
+        ({**XREF, "table": "crm.nowhere"}, "entity.crosswalk_table_not_found"),
+        # A table of a domain the steward cannot read does not resolve for it.
+        (
+            {**XREF, "mappings": [{**_MAPPED, "table": "billing.accounts"}]},
+            "entity.crosswalk_table_not_found",
+        ),
+        ({**XREF, "golden_column": "missing"}, "entity.crosswalk_column_not_found"),
+        ({**XREF, "system_column": "rowid_object"}, "entity.crosswalk_columns_repeat"),
+        ({**XREF, "mappings": [_MAPPED, _MAPPED]}, "entity.crosswalk_mapping_repeated"),
+        (
+            {**XREF, "mappings": [{**_MAPPED, "source_table": "C_CUST"}]},
+            "entity.crosswalk_source_table_value",
+        ),
+        ({**XREF, "mappings": [{**_MAPPED, "columns": ["email"]}]}, "entity.crosswalk_key_columns"),
+        ({**XREF, "mappings": [{**_MAPPED, "separator": ""}]}, "entity.crosswalk_bad_separator"),
+        ({**XREF, "mappings": []}, "entity.bad_crosswalks"),
+        ("crm.party_xref", "entity.bad_crosswalks"),
+    ],
+)
+async def test_a_crosswalk_is_refused_by_name(plane, walk, code):
+    term_id, _ids = plane
+    await _create(term_id)
+    await _xref_table()
+    with pytest.raises(ApiError) as refused:
+        await _set_crosswalks([walk])
+    assert refused.value.code == code
+    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert read["crosswalks"] == []
+
+
+async def test_a_crosswalk_given_twice_is_refused(plane):
+    term_id, _ids = plane
+    await _create(term_id)
+    await _xref_table()
+    with pytest.raises(ApiError) as refused:
+        await _set_crosswalks([XREF, XREF])
+    assert refused.value.code == "entity.crosswalk_repeated"
+
+
+@pytest.fixture
+async def refused_rows(plane, monkeypatch):
+    """party with crm.party_xref declared, and one refused row of it read back from the build."""
+    from provisa.api import _entity_tables
+
+    term_id, ids = plane
+    await _create(term_id)
+    xref = await _xref_table()
+    await _set_crosswalks([XREF])
+    asked: list[tuple[str, list[str]]] = []
+
+    async def crosswalk_refusals(name, domains):
+        asked.append((name, domains))
+        return [
+            {
+                "entity": name,
+                "domain_id": "crm",
+                "table_name": "party_xref",
+                "reason": "unmapped_system",
+                "system": "LEGACY",
+                "source_table": None,
+                "key_text": "99",
+                "golden_id": "G4",
+            }
+        ]
+
+    monkeypatch.setattr(_entity_tables, "crosswalk_refusals", crosswalk_refusals)
+    return types.SimpleNamespace(ids={**ids, "party_xref": xref}, asked=asked)
+
+
+async def test_a_steward_is_shown_each_refused_crosswalk_row(refused_rows, monkeypatch):
+    serve_as(monkeypatch, refused_rows.ids)
+    out = await entities_router.crosswalk_refusals(_request("entity_steward"))  # type: ignore[arg-type]
+    assert [(r["reason"], r["system"], r["key_text"]) for r in out["refusals"]] == [
+        ("unmapped_system", "LEGACY", "99")
+    ]
+    assert out["hidden_count"] == 0
+    assert refused_rows.asked == [("party", ["crm"])]
+
+
+async def test_a_refused_row_the_steward_does_not_read_as_it_is_is_counted(
+    refused_rows, monkeypatch
+):
+    xref = refused_rows.ids["party_xref"]
+    serve_as(monkeypatch, refused_rows.ids, visible_columns={xref: frozenset({"rowid_object"})})
+    out = await entities_router.crosswalk_refusals(_request("entity_steward"))  # type: ignore[arg-type]
+    assert out == {"refusals": [], "hidden_count": 1}
+
+
+async def test_a_refused_row_of_a_domain_not_selected_is_not_counted(refused_rows, monkeypatch):
+    serve_as(monkeypatch, refused_rows.ids)
+    out = await entities_router.crosswalk_refusals(
+        _request("entity_steward"),  # type: ignore[arg-type]
+        ["billing"],
+    )
+    assert out == {"refusals": [], "hidden_count": 0}
+
+
+async def test_a_refused_row_of_a_derived_cross_reference_table_is_not_read(
+    refused_rows, monkeypatch
+):
+    """REQ-1387 (amended 2026-12-15): Context Health reads no table of a derived source."""
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(
+            registered_tables.update()
+            .where(registered_tables.c.id == refused_rows.ids["party_xref"])
+            .values(source_id=DERIVED_SOURCE_ID)
+        )
+    serve_as(monkeypatch, refused_rows.ids)
+    out = await entities_router.crosswalk_refusals(_request("entity_steward"))  # type: ignore[arg-type]
+    assert out == {"refusals": [], "hidden_count": 0}
+    assert refused_rows.asked == []

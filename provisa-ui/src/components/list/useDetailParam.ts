@@ -462,9 +462,14 @@ export interface RememberedDetailParam extends DetailParam {
  * `list.shown` holds it: an address (a link, a remembered item) naming one the list leaves out opens
  * no detail, and `outOfList` says which and why, for the page to say once above the list. A filter,
  * the search or the domains in view removing the open item from the list closes its detail and
- * takes it out of the address.
+ * takes it out of the address. With `reopen` false, the page arrives on a link that decides the
+ * visit (a list filter it names) and reopens nothing; the item stays remembered.
  */
-export function useRememberedDetail(page: DetailPage, list: DetailList): RememberedDetailParam {
+export function useRememberedDetail(
+  page: DetailPage,
+  list: DetailList,
+  { reopen = true }: { reopen?: boolean } = {},
+): RememberedDetailParam {
   const detail = useDetailParam(page);
   const { search } = useLocation();
   const named = detail.id !== null || namedIn(page, search) !== null;
@@ -506,11 +511,11 @@ export function useRememberedDetail(page: DetailPage, list: DetailList): Remembe
   useLayoutEffect(() => {
     if (key === arrived.current) return;
     arrived.current = key;
-    if (named) return;
+    if (named || !reopen) return;
     const remembered = getStored(key);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- read as the page arrives, once
     if (remembered !== null) setRestoring({ key, id: remembered });
-  }, [key, named]);
+  }, [key, named, reopen]);
 
   // A named item is remembered; the open item closed on the page is forgotten. Leaving the page is
   // not closing it, and nothing is forgotten while the remembered item waits for the list.

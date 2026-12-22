@@ -385,3 +385,136 @@ async def test_a_seed_is_written_once_the_templates_pass_has_run_and_no_build_wr
     pass_running.set_result(None)
     await asyncio.wait_for(task, 5)
     assert seen == [True], "the seed is copied holding the template's rebuild lock"
+
+
+def _stage_table(entity: str, part: str) -> str:
+    """The table an entity build stages ``part`` in, named as the build's store names it."""
+    from provisa.compiler.naming import entity_stage_name
+    from provisa.entities.runner import EngineStore
+    from provisa.federation.replica_address import ReplicaAddress, replica_table_name
+
+    class _Runtime:
+        def replica_address(self, *, source_id, schema_name, table_name):
+            return ReplicaAddress("s", replica_table_name(source_id, schema_name, table_name))
+
+    store = EngineStore(_Runtime(), catalog=None, reason="test")
+    return store.stage_table(entity_stage_name(entity, part)).name
+
+
+@pytest.mark.asyncio
+async def test_a_sandbox_copy_leaves_out_the_tables_an_entity_build_stages_in(
+    tmp_path, monkeypatch
+):
+    # UI e2e core run 50559335304 (retail tour): a sandbox's copy listed every table of its
+    # template's replicas schema, an entity build's stage tables among them; a build running
+    # meanwhile dropped one and the copy failed "relation ... does not exist". A stage table is
+    # the build's work, not the template's data: the copy leaves it out, one of an entity whose
+    # name is long enough that its stage table's name ends in a digest included.
+    from provisa.api import demo_templates
+
+    long_entity = "beneficial_ownership_registrant"
+    stages = [
+        "__derived____entities__customer__lab2__stage",
+        _stage_table("customer", "pin"),
+        _stage_table(long_entity, "lab2"),
+    ]
+    assert stages[0] == _stage_table("customer", "lab2")
+    assert not stages[2].endswith("__stage")
+    data = ["public__orders", "__derived____entities__customer", "__derived____entities__obs"]
+    replicas = tmp_path / "replicas.duckdb"
+    con = duckdb.connect(str(replicas))
+    con.execute('CREATE SCHEMA "org_tpl__region_us_replicas"')
+    for name in [*data, *stages]:
+        con.execute(f'CREATE TABLE "org_tpl__region_us_replicas"."{name}" AS SELECT 1 AS id')
+    con.close()
+    views = _store(tmp_path / "views.duckdb", "org_tpl__region_us_views", v=1)
+    store = demo_region_seed.RegionStore("us", f"duckdb:///{replicas}", views, "state")
+
+    async def _stores(_org):
+        return [store]
+
+    async def _records(_db):
+        return [], []
+
+    async def _nothing(*_args, **_kwargs):
+        return None
+
+    terms = [
+        SimpleNamespace(name="Customer", entity=object()),
+        SimpleNamespace(name=long_entity, entity=object()),
+        SimpleNamespace(name="region", entity=None),
+    ]
+    monkeypatch.setattr(demo_region_seed, "org_region_stores", _stores)
+    monkeypatch.setattr(
+        demo_region_seed, "replicas_schema", lambda org, r: f"{org}__region_{r}_replicas"
+    )
+    monkeypatch.setattr(demo_region_seed, "views_schema", lambda org, r: f"{org}__region_{r}_views")
+    monkeypatch.setattr(demo_region_seed, "here", lambda: "eu")
+    monkeypatch.setattr(demo_region_seed, "state_db", lambda org, s: org)
+    monkeypatch.setattr(demo_region_seed, "_records", _records)
+    monkeypatch.setattr(demo_region_seed, "lay_out_state", _nothing)
+    monkeypatch.setattr(demo_region_seed, "_write_records", _nothing)
+    monkeypatch.setattr(
+        demo_templates, "template_seed", lambda org: SimpleNamespace(glossary_terms=terms)
+    )
+
+    await demo_region_seed.copy_to_sandbox("org_tpl", "org_sbx")
+
+    held = held_rows(store.replicas_url, "org_sbx__region_us_replicas", [*data, *stages])
+    assert held == dict.fromkeys(data, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_sandbox_copy_and_a_seed_leave_out_the_tables_a_view_build_stages_in(
+    tmp_path, monkeypatch
+):
+    # A view's DIRECT build stages its rows beside the view's table (mv.governed_build
+    # .staged_table); a rebuild replacing that table while the views schema is copied fails the
+    # copy as an entity build's stage table did (UI e2e run 50559335304). The staged table is the
+    # build's: a sandbox's copy and a region's seed leave it out. A view whose own table's name
+    # ends in the suffix (s.direct's) is copied.
+    from provisa.federation.replica_address import STAGED_SUFFIX, view_table_name
+
+    plain = view_table_name("sales", "orders")
+    direct = view_table_name("s", "direct")
+    assert direct.endswith(STAGED_SUFFIX)
+    staged = [f"{plain}{STAGED_SUFFIX}", f"{direct}{STAGED_SUFFIX}"]
+    data = [plain, direct]
+    views = tmp_path / "views.duckdb"
+    con = duckdb.connect(str(views))
+    con.execute('CREATE SCHEMA "org_tpl__region_us_views"')
+    for name in [*data, *staged]:
+        con.execute(f'CREATE TABLE "org_tpl__region_us_views"."{name}" AS SELECT 1 AS id')
+    con.close()
+    replicas = _store(tmp_path / "replicas.duckdb", "org_tpl__region_us_replicas", r=1)
+    store = demo_region_seed.RegionStore("us", replicas, f"duckdb:///{views}", "state")
+
+    async def _stores(_org):
+        return [store]
+
+    async def _records(_db):
+        return [], []
+
+    async def _nothing(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(demo_region_seed, "org_region_stores", _stores)
+    monkeypatch.setattr(
+        demo_region_seed, "replicas_schema", lambda org, r: f"{org}__region_{r}_replicas"
+    )
+    monkeypatch.setattr(demo_region_seed, "views_schema", lambda org, r: f"{org}__region_{r}_views")
+    monkeypatch.setattr(demo_region_seed, "here", lambda: "eu")
+    monkeypatch.setattr(demo_region_seed, "state_db", lambda org, s: org)
+    monkeypatch.setattr(demo_region_seed, "_records", _records)
+    monkeypatch.setattr(demo_region_seed, "lay_out_state", _nothing)
+    monkeypatch.setattr(demo_region_seed, "_write_records", _nothing)
+    monkeypatch.setattr(demo_region_seed, "entity_build_tables", lambda _org: frozenset())
+
+    await demo_region_seed.copy_to_sandbox("org_tpl", "org_sbx")
+
+    held = held_rows(store.views_url, "org_sbx__region_us_views", [*data, *staged])
+    assert held == dict.fromkeys(data, 1)
+
+    seed = f"duckdb:///{tmp_path / 'seed.duckdb'}"
+    copied = copy_tables(store.views_url, "org_tpl__region_us_views", seed, "views", views=True)
+    assert copied == sorted(data)

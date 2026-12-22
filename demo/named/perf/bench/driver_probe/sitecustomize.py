@@ -100,16 +100,6 @@ class _Recorder:
             for key, (_, args, _, _) in self._kept.items()
         }
 
-    def keep(self) -> dict:
-        """Have the pg engine's read pools keep every connection they open, not only their least."""
-        from provisa.federation.pg_runtime import _WaitingThreadedPool
-
-        # A property of the class is read before the pool's own ``minconn``.
-        _WaitingThreadedPool.minconn = property(  # type: ignore[assignment]
-            lambda pool: pool.maxconn, lambda pool, least: None
-        )
-        return {}
-
     def idle(self, seconds: float) -> dict:
         """What the process uses when nothing is asked of it."""
         import time

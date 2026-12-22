@@ -243,6 +243,9 @@ class Library:
             model_id=self._model_id,
             question_vector=query,
             read=self._read,
+            # REQ-2282 KEYWORD SEARCH corrects a question of search_text, the Search page's
+            # search; the library's retrieval cites passages by the question as asked.
+            corrected={},
         )
         self._not_ready.update(
             n["domain"] for n in found["not_searched"] if n["reason"] == NOT_READY

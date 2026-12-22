@@ -124,6 +124,7 @@ async def test_nf_condition_extracted_and_forwarded_as_nf_args(monkeypatch):
             False,
             {SOURCE_ID},
             (),
+            {},
         )
 
     with patch.object(

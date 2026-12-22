@@ -56,11 +56,15 @@ _engines_lock = threading.Lock()
 
 def _engine_for(url: str, *, pool_size: int, max_overflow: int) -> "Engine":
     from provisa.core.database import create_engine_from_url, hold_login
+    from provisa.core.sandbox_pg_budget import plane_idle_s
 
     with _engines_lock:
         engine = _engines.get(url)
         if engine is None:
-            engine = create_engine_from_url(url, pool_size=pool_size, max_overflow=max_overflow)
+            # Sized as the control planes are, and kept as long (a sandbox child's, REQ-2006).
+            engine = create_engine_from_url(
+                url, pool_size=pool_size, max_overflow=max_overflow, idle_s=plane_idle_s()
+            )
             _engines[url] = engine
     hold_login(engine)  # REQ-2087: in the text of each org whose store it is
     return engine

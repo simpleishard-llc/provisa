@@ -61,7 +61,7 @@ impl AsRawFd for Socket {
     }
 }
 
-fn cut_off(why: Cancelled) -> Failure {
+pub(crate) fn cut_off(why: Cancelled) -> Failure {
     match why {
         Cancelled::Deadline => Failure::Deadline,
         Cancelled::ClientGone => Failure::ClientGone,

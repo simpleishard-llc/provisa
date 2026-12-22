@@ -23,6 +23,7 @@
     "columnEntities": "Erwähnt",
     "meaning": "Bedeutung",
     "keyword": "Schlüsselwort",
+    "corrected": "Auch gesucht nach {{names}}, dem bekannten Namen, der „{{typed}}“ am nächsten kommt.",
     "nothingTagged": "Keine Spalte, die Sie lesen dürfen, trägt das Tag natural_language, und Sie dürfen kein Bibliotheksdokument lesen, daher gibt es nichts zu durchsuchen. Taggen Sie eine Textspalte in den Spalten ihrer Tabelle.",
     "openTables": "Tabellen öffnen",
     "nothingInDomains": "Die in der Auswahl „Domänen“ der Navigationsleiste angehakten Domänen enthalten keinen Text, den Sie durchsuchen dürfen.",

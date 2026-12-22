@@ -2169,6 +2169,23 @@ def _key_literal(sql: _Statements, literal: _Literal) -> bool:
     return sql.in_property_list(literal.start)
 
 
+#: A literal's whole text that is one identifier-shaped word (``secret``, ``password_hash``).
+_IDENTIFIER_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*+")
+
+
+def _names_field(sql: _Statements, literal: _Literal) -> bool:
+    """Whether ``literal`` names a credential field: its whole text is one identifier-shaped word
+    holding a credential word (``'secret'`` in ``[V003] Column 'secret' is not visible to this
+    role``). It names the field and stays shown, as an identifier does; every other literal of its
+    statement or line is still hidden (REQ-2087, amended 2026-12-21)."""
+    value = sql.text[literal.opened : literal.closed]
+    return (
+        literal.closed - literal.opened <= 128
+        and _IDENTIFIER_WORD.fullmatch(value) is not None
+        and any(word["marker"] is None for word in _CREDENTIAL_WORD.finditer(value))
+    )
+
+
 def _is_assignment(text: str, at: int) -> bool:
     """Whether the ``=`` at ``at`` stands alone, no part of ``==``, ``=>`` or ``=<``."""
     return not text.startswith(("==", "=>", "=<"), at)
@@ -2323,7 +2340,13 @@ def _sql_credential_positions(
     triggers.sort()
     read_to = 0  # a word inside a value already read is part of that value
     named: set[int] = set()  # the statements that name a credential field, read once each
-    keys = {literal.opened for literal in parts.literals if _key_literal(sql, literal)}
+    # An option's key written as a string, and a literal that only names a credential field, name
+    # the field and stay shown (REQ-2087, amended 2026-12-16 and 2026-12-21).
+    keys = {
+        literal.opened
+        for literal in parts.literals
+        if _key_literal(sql, literal) or _names_field(sql, literal)
+    }
     found += _credential_word_statements(sql, keys, named)
     for start, end, name, first, whole, bare in triggers:
         if start < read_to or (bare and sql.region_at(start) is not None):

@@ -21,6 +21,7 @@ import {
   type DetailList,
 } from "../list/useDetailParam";
 import { getStored, setStored } from "../../lib/browserStorage";
+import { linkedTermFilters } from "./termListFilters";
 import { listGlossaryTerms, type GlossaryTermSummary } from "../../api/glossary";
 import { useNavPayload } from "../../hooks/useNavPayload";
 import { useScreenInputsReader } from "../../mcp/screenState";
@@ -107,10 +108,14 @@ export function useGlossaryPanel(
       readStoredString("glossary.view") === "ontology",
   );
   // REQ-2260: a visit naming no term reopens the term left open (the shared memory of list pages),
-  // once the terms are read; under the graph it waits, as the graph holds the page's place.
+  // once the terms are read; under the graph it waits, as the graph holds the page's place. A link
+  // naming list filters (a Context Health count) decides the visit instead (maintainer
+  // 2026-12-21): it opens with no term, and the term stays remembered for a plain visit.
+  const [filterLink] = useState(() => linkedTermFilters(searchParams) !== null);
   const detail = useRememberedDetail(
     "ontology",
     ontology ? { shown: null, leftOut: list.leftOut } : list,
+    { reopen: !filterLink },
   );
   const { open: openTerm, close: closeTerm, resolve } = detail;
   // The term the address names on arrival, whether or not the list shows it yet (useRememberedDetail

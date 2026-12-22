@@ -15,15 +15,15 @@
 
 import { useMemo, type ReactNode } from "react";
 import { IncludeToggle } from "../provisa-graph/IncludeToggle";
-import { useIncludeViews } from "../provisa-graph/useIncludeViews";
 import { withoutViews, type GraphData } from "./graphModel";
 
 export function useWithoutViews(
   data: GraphData,
   centres: Iterable<string>,
   testId: string,
+  /** Whether they are drawn, and its setter: the graph's own option, kept per surface. */
+  [include, setInclude]: [boolean, (include: boolean) => void],
 ): { graph: GraphData; control: ReactNode } {
-  const [include, setInclude] = useIncludeViews();
   const keep = [...centres].sort().join("\n");
   const kept = useMemo(
     () => (include ? { graph: data, hidden: 0 } : withoutViews(data, new Set(keep.split("\n")))),

@@ -110,7 +110,7 @@ def _attached(pg, table_name: str, tmp_path):
         table_name=table_name,
         path=None,
         max_live_concurrency=None,
-        pool_max=SOURCE_POOL_MAX,  # REQ-1909: a source's engine pool is its pool_max
+        pool_max=SOURCE_POOL_MAX,  # REQ-1909: every Source carries its pool_max (model default)
     )
     rt = DuckDBFederationRuntime(materialize_dsn=f"duckdb:///{tmp_path / 'store.duckdb'}")
     rt.attach_source(src)

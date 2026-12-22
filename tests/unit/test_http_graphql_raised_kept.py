@@ -30,7 +30,7 @@ from typing import Any
 
 import pytest
 
-from provisa.api import http_graphql
+from provisa.api import http_graphql, kept_reads
 from provisa.core import handed_failure
 from provisa.core.json_refusal import NonFiniteNumber
 
@@ -93,12 +93,12 @@ def _handed_back(monkeypatch: pytest.MonkeyPatch, error: BaseException) -> BaseE
 def test_the_error_a_request_waits_for_survives_the_raises_nobody_collects(monkeypatch):
     waited = _Refused("the source refused the statement")
     job = _Job(waited, waits=True)
-    http_graphql._run(job)
+    kept_reads.run(job)
     assert job.error is waited
     # Meanwhile the source fails every other run, each for a request that no longer waits for it
     # (its client left, or its answer had begun): more than any number a table could hold.
     for _ in range(8192):
-        http_graphql._run(_Job(_Refused("nobody waits for this"), waits=False))
+        kept_reads.run(_Job(_Refused("nobody waits for this"), waits=False))
     assert _handed_back(monkeypatch, job.error) is waited
 
 
@@ -106,7 +106,7 @@ def test_an_error_no_request_waits_for_is_not_held():
     """What a run raised holds its frames, and with them the rows it had read."""
     job = _Job(_Refused("nobody waits for this"), waits=False)
     gone = weakref.ref(job.reader.exc)
-    http_graphql._run(job)
+    kept_reads.run(job)
     del job
     gc.collect()
     assert gone() is None
@@ -116,6 +116,6 @@ def test_an_encoders_refusal_is_said_back_not_raised():
     """The request goes to Python unhanded, which answers it as its own path does (422)."""
     refusal = NonFiniteNumber()
     job = _Job(refusal, waits=True)
-    http_graphql._run(job)
+    kept_reads.run(job)
     assert job.said == str(refusal)
     assert job.error is None

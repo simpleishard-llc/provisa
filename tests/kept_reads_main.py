@@ -9,7 +9,8 @@
 # permission from the copyright holder.
 
 """``main:app`` with routes of a test's own (tests/unit/test_http_graphql_adapter.py): what the
-compiled adapter has answered, the signals it left, a setting stored, and the process's GIL held for a while."""
+compiled adapter has answered, the signals it left, a setting stored, the approval hook configured,
+and the process's GIL held for a while."""
 
 from __future__ import annotations
 
@@ -94,6 +95,19 @@ async def _scratch(_request: Request) -> JSONResponse:
     return JSONResponse(held)
 
 
+async def _approval_hook(request: Request) -> JSONResponse:
+    """Write the deployment's approval hook (``auth.approval_hook``: a block, or None for none) in
+    its configuration as read from its file, as a read of a changed file does. The next build
+    makes the configuration from it (REQ-1919) and puts the hook built from that in force on every
+    org (``app_loaders._deploy_approval_hook``)."""
+    from provisa.api.app import state
+
+    raw = state.raw_config
+    assert raw is not None
+    state.raw_config = {**raw, "auth": {**raw["auth"], "approval_hook": await request.json()}}
+    return JSONResponse({})
+
+
 class _Counted:
     """The query instruments, in the place of those a collector is sent: what each was given."""
 
@@ -126,6 +140,7 @@ _OWN = Router(
         Route("/test/scratch", _scratch),
         Route("/test/signals", _signals),
         Route("/test/setting", _setting, methods=["PUT"]),
+        Route("/test/approval-hook", _approval_hook, methods=["PUT"]),
     ]
 )
 
