@@ -294,25 +294,33 @@ async def _require(conn: "Connection", name: str) -> dict:
     return entity
 
 
-async def record_value_sources(
-    conn: "Connection", name: str, tables: list[dict], held: Iterable[str]
-) -> None:
+async def record_value_sources(conn: "Connection", name: str, held: Iterable[str]) -> None:
     """REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): add every column entity
     ``name`` reads values from now to those its builds have read from (``value_sources``), so a
     value it keeps is judged by the column it came from after that column stops feeding it; and
     each source its hub and values rows name (``held``, ``runner.held_sources``) that no column
-    is known for, with none, so its values are withheld. ``tables``: the registered tables, by
-    which an alias list's is named."""
+    is known for, with none, so its values are withheld."""
     from provisa.entities.governance import entity_value_sources
     from provisa.entities.groundings import entity_sources
 
     entity = await get_entity(conn, name)
     if entity is None:
         return
+    listed = [int(a["table_id"]) for a in entity["alias_lists"]]
+    tables = {
+        int(r.id): {"id": int(r.id), "table_name": r.table_name}
+        for r in (
+            await conn.execute_core(
+                select(registered_tables.c.id, registered_tables.c.table_name).where(
+                    registered_tables.c.id.in_(listed)
+                )
+            )
+        ).fetchall()
+    }
     sources = entity_value_sources(
         entity,
         await entity_sources(conn, name),
-        {int(t["id"]): t for t in tables},
+        tables,
         (),  # only a built-in text entity holds found names (plans.load_plans)
     )
     recorded = [

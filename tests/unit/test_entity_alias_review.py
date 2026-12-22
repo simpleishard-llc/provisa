@@ -237,6 +237,13 @@ async def test_a_steward_reads_the_review_of_the_domains_it_reaches(plane, evide
             "columns": [],
         }
     )
+    from provisa.api import _entity_admission
+
+    async def scanned_texts(_conn):
+        # REQ-2281 (amended 2026-12-14): the text Acm was found in, which the steward reads whole.
+        return [(ids["customers"], "name")]
+
+    monkeypatch.setattr(_entity_admission, "scanned_texts", scanned_texts)
     out = await router.review(_request("entity_steward"))  # type: ignore[arg-type]
     assert [s["alias"] for s in out["suggestions"]] == ["Acm", "Acme Inc UK"]
     assert out["hidden_count"] == 1  # Acmee: seen in billing alone, which it does not reach

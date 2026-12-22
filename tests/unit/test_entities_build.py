@@ -188,6 +188,16 @@ def _score(m: float, u: float) -> float:
     return m / (m + u)
 
 
+def _name_sources(con, entity="party"):
+    """Each name of ``entity``'s values table with the column it was read from (REQ-2281,
+    amended 2026-12-14: a name is held once per column it was read from)."""
+    return sorted(
+        con.execute(
+            f"SELECT value, source_ref FROM \"values_{entity}\" WHERE role = 'name'"
+        ).fetchall()
+    )
+
+
 def _values(con, role, entity="party"):
     return con.execute(
         f'SELECT hub_key, key_space, value, reference, reason FROM "values_{entity}" '
@@ -256,7 +266,8 @@ def test_equal_normalized_names_resolve_to_one_hub_row_at_a_lower_score(con):
     score = pytest.approx(_score(DECLARED_M, 1.0))
     assert _links(con, "crm") == [("customers", "name", "Alphabet Inc.", key, score, "name")]
     assert _links(con, "ap") == [("vendors", "vname", "ALPHABET", key, score, "name")]
-    assert _values(con, "name") == [(key, None, "alphabet", False, None)]
+    assert _values(con, "name") == [(key, None, "alphabet", False, None)] * 2
+    assert _name_sources(con) == [("alphabet", "customers.name"), ("alphabet", "vendors.vname")]
 
 
 def test_names_in_other_scripts_resolve_by_their_own_letters(con):
@@ -274,7 +285,11 @@ def test_an_accented_name_resolves_with_its_plain_spelling(con):
     con.execute("INSERT INTO vendors VALUES ('SOCIETE GENERALE')")
     _refresh(con, [_g("crm", "customers", "name", "name"), _g("ap", "vendors", "vname", "name")])
     [(key, *_)] = _hub(con)
-    assert _values(con, "name") == [(key, None, "societe generale", False, None)]
+    assert _values(con, "name") == [(key, None, "societe generale", False, None)] * 2
+    assert _name_sources(con) == [
+        ("societe generale", "customers.name"),
+        ("societe generale", "vendors.vname"),
+    ]
 
 
 def test_a_name_reaching_an_identified_row_scores_below_the_identifier(con):
@@ -1145,7 +1160,8 @@ def test_a_found_value_sharing_a_grounded_name_resolves_into_its_hub_row(con):
     _refresh(con, [_g("crm", "customers", "name", "name")], found=[("alphabet", "ALPHABET")])
     [(key, display, *_)] = _hub(con)
     assert display == "Alphabet Inc."
-    assert _values(con, "name") == [(key, None, "alphabet", False, None)]
+    assert _values(con, "name") == [(key, None, "alphabet", False, None)] * 2
+    assert _name_sources(con) == [("alphabet", "customers.name"), ("alphabet", FOUND_SOURCE)]
     # It has no source domain, so no domain's link table holds it.
     assert (FOUND_SOURCE,) not in _all_links(con, "crm")
 

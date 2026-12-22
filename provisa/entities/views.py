@@ -646,21 +646,21 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
         if plan is None:
             return
         try:
+            signals = await signals_read(state, plan.signalled)
+            plan = await _checked(state, plan, book)
             # REQ-2281 (amended 2026-12-14): the columns it reads values from, recorded before
             # they are read.
             from provisa.entities.store import record_value_sources
 
             async with state.model_db.acquire() as conn:
                 async with conn.transaction():
-                    await record_value_sources(conn, key, state.tables, ())
-            signals = await signals_read(state, plan.signalled)
-            plan = await _checked(state, plan, book)
+                    await record_value_sources(conn, key, ())
             await refresh_plan(plan, store, book=book, now=now, signals=signals)
             # And every source its rows name, a retired row's included, that none of those is.
             named = await held_sources(store, key)
             async with state.model_db.acquire() as conn:
                 async with conn.transaction():
-                    await record_value_sources(conn, key, state.tables, named)
+                    await record_value_sources(conn, key, named)
         except Exception as exc:
             # refresh_plan recorded its own failure; one before it (a watermark that cannot be
             # read, WatermarkReadError, with no domain's observations written) is recorded here,

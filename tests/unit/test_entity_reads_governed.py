@@ -330,8 +330,8 @@ async def steward(plane, monkeypatch):  # noqa: F811
         monkeypatch.setattr(_entity_tables, read.__name__, read)
 
     async def scanned_texts(_conn):
-        # REQ-2281 (amended 2026-12-14): billing's accounts.email is the one scanned text.
-        return [(ids["accounts"], "email")]
+        # REQ-2281 (amended 2026-12-14): billing's accounts.name is the one scanned text.
+        return [(ids["accounts"], "name")]
 
     from provisa.api import _entity_admission
 
@@ -369,7 +369,7 @@ async def steward(plane, monkeypatch):  # noqa: F811
 
     serve()
     return SimpleNamespace(
-        serve=serve, hooked=hooked, hub=hub, customers=ids["customers"], accounts=ids["accounts"]
+        serve=serve, hooked=hooked, hub=hub, customers=ids["customers"], texts=ids["accounts"]
     )
 
 
@@ -426,9 +426,9 @@ async def test_a_review_holds_back_the_names_a_steward_does_not_read(steward, ca
 async def test_a_review_names_no_name_found_in_a_text_the_steward_does_not_read(steward, case):
     # REQ-2281 (amended 2026-12-14): a name found in text records no text it came from, so it is
     # shown only to a steward reading every scanned text whole.
-    steward.serve(**_HELD_BACK[case](steward.accounts))
+    steward.serve(**_HELD_BACK[case](steward.texts))
     out = await _review()
-    assert [s["alias"] for s in out["suggestions"]] == ["A1"] and out["hidden_count"] == 2
+    assert [s["alias"] for s in out["suggestions"]] == ["A1", "A2"] and out["hidden_count"] == 1
 
 
 async def test_a_review_names_no_hub_row_the_steward_is_not_served(steward):
@@ -700,33 +700,37 @@ async def _found(role: str = "entity_steward") -> dict:
     return await entity_text_router.list_found_values(_request(role))
 
 
-async def test_a_steward_reading_every_scanned_text_whole_is_shown_found_names(found_names):
-    hook = found_names.hooked(_Hook())
+async def test_a_steward_reading_every_scanned_text_whole_is_shown_found_names(
+    found_names, monkeypatch
+):
+    hook = _hook_on(monkeypatch, found_names.texts, _Hook())
     out = await _found()
     assert [v["norm_value"] for v in out["values"]] == ["ada"] and out["hidden_count"] == 0
     [asked] = hook.asked
-    assert str(found_names.accounts) in asked.tables
+    assert str(found_names.texts) in asked.tables
 
 
 @pytest.mark.parametrize("answer", [{"approved": False}, {"additional_filter": "id = 1"}])
 async def test_a_denial_or_a_filter_refuses_found_names(found_names, answer, monkeypatch):
     monkeypatch.setattr("provisa.audit.pipeline.write_denial", AsyncMock(return_value=None))
-    _hook_on(monkeypatch, found_names.accounts, _Hook(**answer))
+    _hook_on(monkeypatch, found_names.texts, _Hook(**answer))
     with pytest.raises(ApprovalDenied):
         await _found()
 
 
 @pytest.mark.parametrize("case", list(_HELD_BACK))
-async def test_found_names_of_a_text_the_steward_does_not_read_whole_are_counted(found_names, case):
-    found_names.serve(**_HELD_BACK[case](found_names.accounts))
-    hook = found_names.hooked(_Hook())
+async def test_found_names_of_a_text_the_steward_does_not_read_whole_are_counted(
+    found_names, case, monkeypatch
+):
+    found_names.serve(**_HELD_BACK[case](found_names.texts))
+    hook = _hook_on(monkeypatch, found_names.texts, _Hook())
     out = await _found()
     assert out["values"] == [] and out["hidden_count"] == 1
     assert hook.asked == []
 
 
 async def test_found_names_are_counted_for_a_reader_who_is_no_steward(found_names):
-    out = await _found("analyst")
+    out = await _found("entity_reader")
     assert out == {"can_decide": False, "values": [], "hidden_count": 1}
 
 
@@ -740,14 +744,18 @@ def _exclusion(raw: str | None) -> dict:
         "reversal_reason": None,
         "domain_id": "crm",
         "table_name": "customers",
-        "column_name": "email",
+        "column_name": "name",
         "raw_value": raw,
     }
 
 
 @pytest.fixture
 def excluded(steward, monkeypatch):
+    from provisa.api.mcp import entity_tools
     from provisa.entities import store
+
+    # The MCP tool reads the entity's page as its caller: the caller's schema is not under test.
+    monkeypatch.setattr(entity_tools, "require_role", lambda _role, _state: None)
 
     async def exclusions(_conn, _name):
         return [_exclusion("bob@x.com")]

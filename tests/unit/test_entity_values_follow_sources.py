@@ -20,7 +20,10 @@ source whole is given no rule."""
 from __future__ import annotations
 
 import duckdb
+import pytest
 import sqlglot
+
+import provisa.api.app as appmod
 
 from provisa.entities.governance import (
     HeldInput,
@@ -29,8 +32,10 @@ from provisa.entities.governance import (
     value_inputs,
     with_held_rules,
 )
+from provisa.entities import store
 from provisa.entities.served import HUB, VALUES
 from provisa.security.masking import MaskingRule, MaskType
+from tests.unit.test_entities_router import _create, plane  # noqa: F401
 
 _HUB = 9101
 _VALUES = 9102
@@ -112,12 +117,12 @@ def test_a_value_of_a_column_the_role_is_not_served_is_withheld():
     rules = with_held_rules([], _tables(email_readers=("a",)), _inputs(), _roles("a", "b"), {})
     assert _rule(rules, "a", _VALUES) is None
     values = _rule(rules, "b", _VALUES)
-    assert values == "(role = 'broader') OR source_ref IN ('customers.name')"
+    assert values == "(role = 'broader') OR (source_ref IN ('customers.name'))"
     # The broader entities' hub rows are no copied value; a value whose source cannot be told,
     # or of a source no build recorded, is withheld with the rest.
     assert _values_read(values) == [("acme",), ("h9",)]
     assert _rule(rules, "b", _HUB) == (
-        "(display_source IS NULL) OR display_source IN ('customers.name')"
+        "(display_source IS NULL) OR (display_source IN ('customers.name'))"
     )
 
 
@@ -129,7 +134,7 @@ def test_a_value_of_a_domain_the_role_does_not_reach_is_withheld():
 def test_a_masked_source_column_withholds_its_values():
     masks = {(_ACCOUNTS, "a"): {"email": (MaskingRule(mask_type=MaskType.constant), "varchar")}}
     rules = with_held_rules([], _tables(), _inputs(), _roles("a"), masks)
-    assert _rule(rules, "a", _VALUES) == "(role = 'broader') OR source_ref IN ('customers.name')"
+    assert _rule(rules, "a", _VALUES) == "(role = 'broader') OR (source_ref IN ('customers.name'))"
 
 
 def test_a_row_rule_on_a_source_table_withholds_its_values():
@@ -148,8 +153,9 @@ def test_a_rule_already_on_the_hub_still_holds():
     ]  # fmt: skip
     rules = with_held_rules(resolved, _tables(email_readers=("b",)), _inputs(), _roles("a"), {})
     hub = _rule(rules, "a", _HUB) or ""
-    assert hub.startswith("(retired = FALSE) AND (")
-    assert "'accounts.email'" in hub
+    assert hub == (
+        "(retired = FALSE) AND ((display_source IS NULL) OR (display_source IN ('customers.name')))"
+    )
 
 
 def test_a_source_that_is_a_view_is_judged_by_the_tables_behind_it():
@@ -195,7 +201,7 @@ def test_a_source_no_column_is_known_for_is_withheld():
     recorded = _entity(value_sources=[{"ref": "old.name", "table_id": None, "column_name": None}])
     rules = with_held_rules([], _tables(), _inputs(recorded), _roles("a"), {})
     assert _rule(rules, "a", _VALUES) == (
-        "(role = 'broader') OR source_ref IN ('accounts.email', 'customers.name')"
+        "(role = 'broader') OR (source_ref IN ('accounts.email', 'customers.name'))"
     )
 
 
@@ -229,3 +235,26 @@ def test_a_found_name_is_judged_by_every_scanned_text():
     rules = with_held_rules([], _tables(email_readers=("a",)), inputs, _roles("a", "b"), {})
     assert _rule(rules, "a", 9201) is None
     assert _withholds(rules, "b", 9201, "text:found")
+
+
+@pytest.mark.asyncio
+async def test_a_build_records_each_column_it_reads_and_each_source_its_rows_name(plane):  # noqa: F811
+    # Before a build reads them, every column feeding the entity; after it, every source its hub
+    # and values rows name that no column is known for. Neither is ever dropped, so a retired
+    # row is judged by the column it came from after that column stops feeding the entity.
+    term_id, ids = plane
+    await _create(term_id)
+    feeding = [
+        {"ref": "accounts.email", "table_id": ids["accounts"], "column_name": "email"},
+        {"ref": "customers.email", "table_id": ids["customers"], "column_name": "email"},
+    ]
+    unknown = {"ref": "gone.name", "table_id": None, "column_name": None}
+    async with appmod.state.model_db.acquire() as conn:
+        await store.record_value_sources(conn, "party", ())
+        assert (await store.get_entity(conn, "party"))["value_sources"] == feeding
+        await store.record_value_sources(conn, "party", ["customers.email", "gone.name"])
+        assert (await store.get_entity(conn, "party"))["value_sources"] == [*feeding, unknown]
+        await store.record_value_sources(conn, "party", ())
+        recorded = await store.get_entity(conn, "party")
+    assert recorded["value_sources"] == [*feeding, unknown]
+    assert entity_value_sources(recorded, [], {}, ())["gone.name"] == frozenset()
