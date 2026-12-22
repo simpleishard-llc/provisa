@@ -865,7 +865,7 @@ def expression_misuse(ast: CypherAST) -> CypherMistake | None:
 
 
 #: The functions a Cypher statement may call by a bare name: Neo4j's built-in functions (its
-#: Cypher manual's function list), and log2(), which Provisa adds. A namespaced name
+#: Cypher manual's function list), and log2() and relationship(), which Provisa adds. A namespaced name
 #: (apoc.text.join, date.truncate) is no bare name: the translator lowers Cypher's own, and the
 #: role's Cypher command bindings resolve the rest, refusing one they do not hold by name.
 CYPHER_FUNCTIONS = frozenset(
@@ -881,7 +881,7 @@ CYPHER_FUNCTIONS = frozenset(
         "toboolean", "tobooleanornull", "tofloat", "tofloatornull", "tointeger",
         "tointegerornull", "type", "valuetype",
         # list
-        "keys", "labels", "nodes", "range", "relationships", "reverse", "tail",
+        "keys", "labels", "nodes", "range", "relationship", "relationships", "reverse", "tail",
         "tobooleanlist", "tofloatlist", "tointegerlist", "tostringlist",
         # mathematical
         "abs", "ceil", "floor", "isnan", "rand", "round", "sign", "e", "exp", "log", "log10",
@@ -894,6 +894,35 @@ CYPHER_FUNCTIONS = frozenset(
         "point", "date", "datetime", "localdatetime", "localtime", "time", "duration",
     }
 )  # fmt: skip
+
+#: Cypher's own namespaces: a call in one of them is one of the functions the translator lowers
+#: (temporal's clocks, truncate and epoch readings, duration's), never a command binding.
+CYPHER_NAMESPACED_FUNCTIONS = frozenset(
+    {
+        *(
+            f"{kind}.{member}"
+            for kind in ("date", "datetime", "localdatetime", "localtime", "time")
+            for member in ("transaction", "statement", "realtime", "truncate")
+        ),
+        "datetime.fromepoch",
+        "datetime.fromepochmillis",
+        "duration.between",
+        "duration.inmonths",
+        "duration.indays",
+        "duration.inseconds",
+    }
+)
+_CYPHER_NAMESPACES = frozenset(n.partition(".")[0] for n in CYPHER_NAMESPACED_FUNCTIONS)
+
+
+def _known(name: str) -> bool:
+    """Whether Cypher has the function ``name``, or it is left to the role's Cypher command
+    bindings (a namespaced name outside Cypher's own namespaces)."""
+    lowered = name.lower()
+    namespace, dot, _ = lowered.partition(".")
+    if not dot:
+        return lowered in CYPHER_FUNCTIONS
+    return namespace not in _CYPHER_NAMESPACES or lowered in CYPHER_NAMESPACED_FUNCTIONS
 
 
 def _calls(node: object, out: list[FunctionCall]) -> None:
@@ -918,7 +947,7 @@ def unknown_function(ast: CypherAST) -> CypherMistake | None:
     found: list[FunctionCall] = []
     _calls(ast, found)
     for call in found:
-        if "." not in call.name and call.name.lower() not in CYPHER_FUNCTIONS:
+        if not _known(call.name):
             return CypherMistake(
                 "cypher.unknown_function", f"Unknown function '{call.name}'", name=call.name
             )

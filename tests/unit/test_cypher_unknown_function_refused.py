@@ -39,6 +39,11 @@ _UNKNOWN = [
     ("MATCH (n:Shelter) RETURN n.name AS v ORDER BY stats(n)", "stats"),
     ("MATCH (n:Shelter) RETURN [x IN [1, 2] | nope(x)] AS v", "nope"),
     ("UNWIND [1, 2] AS x RETURN sum(stats(x)) AS v", "stats"),
+    ("RETURN datetime.bogus() AS v", "datetime.bogus"),
+    (
+        "MATCH (n:Shelter) WHERE EXISTS { MATCH (n)-->(m) WHERE stats(m) = 1 } RETURN n.name",
+        "stats",
+    ),
 ]
 
 
@@ -78,6 +83,8 @@ def test_a_write_calling_an_unknown_function_is_refused():
 def test_a_namespaced_name_is_left_to_the_command_bindings():
     parse_cypher("RETURN apoc.text.join(['a', 'b'], ',') AS v")
     parse_cypher("RETURN date.truncate('month', date('2020-05-17')) AS v")
+    parse_cypher("RETURN duration.between(date('2020-05-17'), date.statement()) AS v")
+    parse_cypher("RETURN datetime.fromepochmillis(0) AS v")
 
 
 def test_the_known_graph_functions_still_answer(monkeypatch):
@@ -97,3 +104,8 @@ def test_the_known_aggregates_still_answer(monkeypatch):
     assert s.run("MATCH (n:Shelter)-[]->(m) RETURN count(m) AS c, collect(m.name) AS names") == [
         {"c": 1, "names": ["b"]}
     ]
+
+
+def test_the_path_functions_still_parse():
+    parse_cypher("MATCH p = shortestPath((a:Shelter)-[*..3]-(b:Breed)) RETURN relationship(p) AS r")
+    parse_cypher("MATCH p = allShortestPaths((a:Shelter)-[*..3]-(b:Breed)) RETURN nodes(p) AS n")
