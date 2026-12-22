@@ -15,10 +15,11 @@ EXECUTE expire_snapshots / remove_orphan_files``), and ``compact_otel_signals`` 
 collector's Parquet into those same Iceberg tables. Only an engine that declares the ``otel``
 catalog (``EngineBackend.has_otel_catalog``: Trino) has them. A native engine (DuckDB) keeps its
 telemetry in the dedicated ops store, which has no snapshots or orphan files and prunes its own
-rows (REQ-1910); there both jobs have nothing to do. On DuckDB the reclaim statements failed every
-tick with "Parser Error: syntax error at or near EXECUTE"."""
+rows (REQ-1910); there both jobs send the engine nothing. On DuckDB the reclaim statements failed
+every tick with "Parser Error: syntax error at or near EXECUTE". The native trace lane's folder is
+merged on every engine (REQ-862, REQ-2442): it lands wherever no collector is configured."""
 
-# Requirements: REQ-302, REQ-303
+# Requirements: REQ-302, REQ-303, REQ-862, REQ-2442
 
 from __future__ import annotations
 
@@ -108,10 +109,40 @@ async def test_compaction_compacts_nothing_into_duckdb(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_compaction_compacts_every_signal_on_trino(monkeypatch):
+async def test_compaction_compacts_every_signal_on_trino(monkeypatch, tmp_path):
+    from provisa.observability import native_traces
+
+    monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path))
     runtime = _Runtime("trino")
     _state(monkeypatch, runtime)
     compacted: list[str] = []
+    merged: list[str] = []
     monkeypatch.setattr(jobs, "_compact_signal", lambda signal, *a: compacted.append(signal))
+    monkeypatch.setattr(native_traces, "compact", lambda *a, **kw: merged.append((a, kw)) or 0)
     await jobs.compact_otel_signals()
     assert sorted(compacted) == ["logs", "metrics", "traces"]
+    # REQ-2442: with no collector Trino's process lands its traces in the native lane too, so
+    # every tick merges that folder as well (a folder never landed in is left as it is).
+    assert merged == [((native_traces.traces_dir(),), {})]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["duckdb", "trino"])
+@pytest.mark.parametrize("s3", [True, False])
+async def test_the_native_lane_is_merged_on_every_engine(monkeypatch, tmp_path, kind, s3):
+    """REQ-2442: the native trace lane lands whenever no collector is configured, whatever the
+    engine, so its day folders are merged on every tick on every engine -- with or without the
+    object store the Iceberg compaction reads, and whether or not the engine reads the lane."""
+    from provisa.observability import native_traces
+
+    monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path))
+    runtime = _Runtime(kind)
+    _state(monkeypatch, runtime)
+    if not s3:
+        monkeypatch.delenv("PROVISA_OTEL_S3_ACCESS_KEY")
+        monkeypatch.delenv("PROVISA_OTEL_S3_SECRET_KEY")
+    monkeypatch.setattr(jobs, "_compact_signal", lambda *a: None)
+    merged: list[tuple] = []
+    monkeypatch.setattr(native_traces, "compact", lambda *a, **kw: merged.append((a, kw)) or 0)
+    await jobs.compact_otel_signals()
+    assert merged == [((native_traces.traces_dir(),), {})]

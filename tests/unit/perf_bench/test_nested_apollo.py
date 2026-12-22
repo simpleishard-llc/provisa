@@ -232,7 +232,7 @@ def _stack(tmp_path: Path, workers: int = 4, source: dict[str, Any] | None = Non
     stack = cs.Stack.__new__(cs.Stack)
     stack.workers = workers
     stack.provisa_source = source or {}
-    stack.plan = cs.CpuPlan((0,), (1, 2), (3, 4, 5, 6), (7,))
+    stack.plan = cs.CpuPlan((0,), (1, 2), (3, 4, 5, 6), (7,), (0,))
     stack.out = tmp_path
     stack.urls = {"hasura": "http://127.0.0.1:1"}
     stack.confs = {}
@@ -308,8 +308,9 @@ def test_constellation_s_database_url_holds_provisa_s_whole_pool(
     import yaml
 
     stack = _stack(tmp_path, 4, {"pool_max": 10})
-    names = ["postgresql", cs.RECEIVER, *cc.PRODUCTS]
+    names = ["postgresql", cs.RECEIVER, cs.REDIS, *cc.PRODUCTS]
     stack.ports = {n: 20000 + i for i, n in enumerate(names)}
+    stack.redis_mem_limit = "2g"
     stack.postgresql_settings = ()
     stack.extra_env = {}
     stack._args = argparse.Namespace(mem_limit="8g")  # noqa: SLF001

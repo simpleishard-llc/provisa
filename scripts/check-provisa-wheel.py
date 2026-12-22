@@ -48,6 +48,8 @@ PROBE = (
     "import importlib, provisa._encoders as e, provisa._encoders.pgwire as p; "
     "assert callable(p.encode_batch) and callable(p.encode_stream); "
     f"[importlib.import_module('provisa._encoders.' + name) for name in {OPERATIONS!r}]; "
+    # REQ-2445: the module's threads, served by the same library.
+    "import provisa._encoders.runtime as r; assert r.threads() == 0; "
     "print(e.__file__)"
 )
 

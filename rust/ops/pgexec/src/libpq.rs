@@ -37,6 +37,18 @@ macro_rules! libpq {
             // SAFETY: each symbol is libpq's own, and its type is the one libpq-fe.h declares.
             Ok(Libpq { $($field: unsafe { std::mem::transmute::<*mut c_void, _>(symbol(image, $symbol)?) },)* })
         }
+
+        /// A table no libpq is behind, for a test to set the functions it calls: each of the
+        /// others aborts the test process.
+        #[cfg(test)]
+        pub(crate) fn unloaded() -> Libpq {
+            unsafe extern "C" fn never() {
+                std::process::abort()
+            }
+            // SAFETY: `never` takes no argument and returns nothing, and is only reached by a test
+            // that calls a function it did not set, which aborts.
+            Libpq { $($field: unsafe { std::mem::transmute::<unsafe extern "C" fn(), _>(never as unsafe extern "C" fn()) },)* }
+        }
     };
 }
 

@@ -269,7 +269,7 @@ class _Stack:
 
     def __init__(self) -> None:
         self.did: list[str] = []
-        self.plan = cs.CpuPlan((0,), (1,), (2,), (3,))
+        self.plan = cs.CpuPlan((0,), (1,), (2,), (3,), (0,))
         self.rows = _answers()
 
     def url(self, product: str) -> str:

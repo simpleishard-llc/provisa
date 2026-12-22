@@ -193,7 +193,7 @@ Each is a correction in `oracle.py`: the encoders' answer is the corrected one.
 
 ## Tests and gates
 
-- `rust/test.sh encoders/json`: the crate's own tests (`cargo test`).
+- `rust/test.sh json_encoder`: the crate's own tests (`cargo test`).
 - `pytest tests/unit/json_encoder/` (the differential and the defects).
 - The routers' unit tests, which stub the engine with `QueryResult`s (a row engine's result, made
   Arrow at its fetch boundary) or DuckDB's own Arrow (`test_odata_service.py`).

@@ -20,3 +20,4 @@ python = ["dep:pyo3"]
 pyo3 = { version = "0.25", optional = true }
 # dlopen/dlsym for psycopg's loaded libpq, and poll.
 libc = "0.2"
+ops_runtime = { path = "../runtime" }
