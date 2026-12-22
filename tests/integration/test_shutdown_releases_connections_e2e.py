@@ -230,16 +230,9 @@ async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open(monkeyp
             origins[dbapi_connection.info.backend_pid] = _app_frames()
 
     sa.event.listen(sa.engine.Engine, "connect", _connected)
-    # A long-lived process (a full lane, an hour of tests before this one) collects its oldest
-    # generation rarely: a holder dropped without its close is then not freed by the collector
-    # before the backends are read. Full collections are held off here so a fresh process reads
-    # them as that one does.
-    thresholds = gc.get_threshold()
-    gc.set_threshold(thresholds[0], thresholds[1], 10**9)
     try:
         await _lifespan_and_reapply(_server(), opened, origins)
     finally:
-        gc.set_threshold(*thresholds)
         sa.event.remove(sa.engine.Engine, "connect", _connected)
 
 
