@@ -7778,6 +7778,7 @@
   "zh-HK/searchPage.json::searchPage.columnReason": "Reason",
   "zh-HK/searchPage.json::searchPage.columnText": "Text",
   "zh-HK/searchPage.json::searchPage.copySql": "Copy SQL",
+  "zh-HK/searchPage.json::searchPage.corrected": "Also searched for {{names}}, the closest known name to “{{typed}}”.",
   "zh-HK/searchPage.json::searchPage.ended": "The search's answer ended before every database had answered.",
   "zh-HK/searchPage.json::searchPage.helpFound": "A result is found by meaning, by keyword, or by both. The results and their order are those of provisa.search_text, which Polly, MCP clients and SQL use too.",
   "zh-HK/searchPage.json::searchPage.helpTag": "Columns tagged natural_language and the library documents you may read are searched, only as your role reads them.",

@@ -23,6 +23,7 @@
     "columnEntities": "提及",
     "meaning": "語意",
     "keyword": "關鍵字",
+    "corrected": "亦搜尋了 {{names}}，即與「{{typed}}」最接近的已知名稱。",
     "nothingTagged": "你可讀取的欄都沒有 natural_language 標籤，你亦沒有可讀取的文件庫文件，因此沒有可搜尋的內容。請在資料表的欄中標記一個文字欄。",
     "openTables": "開啟資料表",
     "nothingInDomains": "導覽列「領域」選擇器中勾選的領域沒有你可搜尋的文字。",

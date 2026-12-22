@@ -23,6 +23,7 @@
     "columnEntities": "言及",
     "meaning": "意味",
     "keyword": "キーワード",
+    "corrected": "「{{typed}}」に最も近い既知の名前 {{names}} でも検索しました。",
     "nothingTagged": "閲覧できる列に natural_language タグの付いたものがなく、閲覧できるライブラリのドキュメントもないため、検索対象がありません。テーブルの列でテキスト列にタグを付けてください。",
     "openTables": "テーブルを開く",
     "nothingInDomains": "ナビゲーションバーの「ドメイン」で選択されているドメインには、検索できるテキストがありません。",
