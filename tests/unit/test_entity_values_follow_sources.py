@@ -144,7 +144,10 @@ def test_a_role_reading_every_source_whole_reads_the_hub_and_values_whole():
         {"role_id": "c", "table_id": _HUB, "filter_expr": sqlglot.parse_one("retired = FALSE"),
          "right": "R"},
     ]  # fmt: skip
-    tables = _tables(email_readers=("a", "c"))
+    tables = [
+        _table(_CUSTOMERS, "crm", "customers", "name", ["a", "b", "c"]),
+        _table(_ACCOUNTS, "billing", "accounts", "email", ["a", "c"]),
+    ]
     whole = held_whole(resolved, tables, _inputs(), _roles("a", "b", "c"), {})
     assert whole == frozenset({("a", _HUB), ("a", _VALUES), ("c", _VALUES)})
 
