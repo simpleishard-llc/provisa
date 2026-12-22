@@ -43,6 +43,8 @@ OPERATIONS = (
     "http_graphql",
     "listener",
     "mysqlexec",
+    # REQ-2445: the module's threads.
+    "runtime",
 )
 PROBE = (
     "import importlib, provisa._encoders as e, provisa._encoders.pgwire as p; "

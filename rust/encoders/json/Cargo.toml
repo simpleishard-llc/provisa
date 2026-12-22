@@ -25,7 +25,3 @@ ops_mysqlexec = { path = "../../ops/mysqlexec", features = ["python"] }
 pgwire_encoder = { path = "../../pgwire" }
 # The pgwire crate's chrono-tz (its IANA tables): a zone's canonical name for its repr.
 chrono-tz = { path = "../../pgwire/third_party/chrono-tz", default-features = false, features = ["std", "filter-by-regex"] }
-
-[profile.release]
-lto = "fat"
-codegen-units = 1
