@@ -662,6 +662,7 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
     throughput: list[dict[str, Any]] = []
     streams: list[dict[str, Any]] = []
     mixed: list[dict[str, Any]] = []
+    service_memory: dict[str, Any] = {}
     with (out / "progress.jsonl").open("a") as progress:
 
         def log(row: dict[str, Any]) -> None:
@@ -671,13 +672,7 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
         for name in args.product or cc.PRODUCTS:
             stack.run_alone(name)
             product = Product(
-                name,
-                endpoints,
-                lambda name=name: stack.restart(name),
-                {
-                    name: lambda name=name: stack.cpu_seconds(name),
-                    "postgresql": stack.postgresql_cpu_seconds,
-                },
+                name, endpoints, lambda name=name: stack.restart(name), cpu_meters(stack, name)
             )
             lat, thr, stream = measure_product(
                 product,
@@ -696,6 +691,8 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
             latency += lat
             throughput += thr
             streams.append(stream)
+            # the most PostgreSQL, Redis and the receiver have held, once this product has run
+            service_memory[name] = stack.service_memory()
             if not args.no_mix:
                 mixed.append(
                     mw.measure_mix(
@@ -727,9 +724,21 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
                 "throughput": throughput,
                 "first_compile_stream": streams,
                 "mixed": mixed,
+                "service_memory": service_memory,
             }
             (out / "timing.json").write_text(json.dumps(result, indent=2))
     stack.thaw()
+
+
+def cpu_meters(stack: cs.Stack, product: str) -> dict[str, Callable[[], float]]:
+    """What each step reads the CPU of: the product, PostgreSQL, and apart from them the external
+    Redis and the OTLP receiver on the services cores (maintainer 2026-12-22)."""
+    return {
+        product: lambda: stack.cpu_seconds(product),
+        "postgresql": stack.postgresql_cpu_seconds,
+        cs.REDIS: lambda: stack.service_cpu_seconds(cs.REDIS),
+        cs.RECEIVER: lambda: stack.service_cpu_seconds(cs.RECEIVER),
+    }
 
 
 def prove_cores(
