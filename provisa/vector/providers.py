@@ -120,16 +120,17 @@ def batch_limits(model: VectorModel) -> BatchLimits:  # REQ-2282
 
 
 #: The pyproject extra each local provider's library ships in, and the module the extra installs.
-#: Every native installer carries the vector extra (the default config's embedding model needs it);
-#: an install without it refuses such a model at startup (:func:`require_provider_libraries`).
+#: Every native installer carries the vector extra; a bare ``pip install provisa`` does not, and
+#: still starts (REQ-2443): a model of such a provider is refused when it is used
+#: (:func:`require_provider_library`).
 PROVIDER_LIBRARIES: dict[str, tuple[str, str]] = {
     "huggingface": ("vector", "sentence_transformers"),
 }
 
 
 class EmbeddingLibraryMissing(EmbeddingError):
-    """A configured embedding model's provider library is not installed: refused by name when the
-    configuration is loaded, never left to fail at its first embedding in a background task."""
+    """An embedding model's provider library is not installed: the use of the model is refused by
+    name, naming the extra that installs it. The server starts without it (REQ-2443)."""
 
     code = "ai_models.embedding_library_missing"
 
@@ -154,18 +155,17 @@ class EmbeddingLibraryMissing(EmbeddingError):
         }
 
 
-def require_provider_libraries(models: Any) -> None:
-    """Refuse the first of ``models`` (each with ``id`` and ``provider``) whose provider's library
-    is not installed (:data:`PROVIDER_LIBRARIES`), naming the model and the extra. The module is
-    found, not imported: importing sentence-transformers loads torch."""
+def require_provider_library(model: Any) -> None:  # REQ-2443
+    """Refuse ``model`` (anything with ``id`` and ``provider``) when its provider's library is not
+    installed (:data:`PROVIDER_LIBRARIES`), naming the model and the extra. The module is found,
+    not imported: importing sentence-transformers loads torch."""
     import importlib.util
 
-    for model in models:
-        if model.provider not in PROVIDER_LIBRARIES:
-            continue
-        extra, module = PROVIDER_LIBRARIES[model.provider]
-        if importlib.util.find_spec(module) is None:
-            raise EmbeddingLibraryMissing(model.id, model.provider, extra, module)
+    if model.provider not in PROVIDER_LIBRARIES:
+        return
+    extra, module = PROVIDER_LIBRARIES[model.provider]
+    if importlib.util.find_spec(module) is None:
+        raise EmbeddingLibraryMissing(model.id, model.provider, extra, module)
 
 
 class EmbeddingProvider(ABC):  # REQ-420
@@ -336,14 +336,12 @@ class HuggingFaceLocalProvider(EmbeddingProvider):  # REQ-420
 
     def _loaded(self, model: VectorModel):
         """``model``, loaded once for this process -- fetched into the hub cache first when this
-        host has never had it. Called with ``_in_use`` held."""
-        try:
-            from huggingface_hub import snapshot_download  # pyright: ignore[reportMissingImports]
-            from sentence_transformers import SentenceTransformer  # pyright: ignore[reportMissingImports]
-        except ImportError as exc:
-            raise EmbeddingError(
-                "huggingface provider requires sentence-transformers: pip install provisa[vector]"
-            ) from exc
+        host has never had it. Called with ``_in_use`` held. Refused, naming the vector extra,
+        where sentence-transformers is not installed (REQ-2443)."""
+        require_provider_library(model)
+        from huggingface_hub import snapshot_download  # pyright: ignore[reportMissingImports]
+        from sentence_transformers import SentenceTransformer  # pyright: ignore[reportMissingImports]
+
         st = self._cache.get(model.id)
         if st is None:
             from provisa.core.org_secrets import hub_endpoint, hub_token

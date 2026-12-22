@@ -227,11 +227,11 @@ Provisa 对每种查询语言（GraphQL、SQL、Cypher）和每种传输方式�
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install "provisa[embedded,demo]"
+pip install provisa
 provisa run --demo
 ```
 
-在 Linux 上，安装时加上 `--extra-index-url https://download.pytorch.org/whl/cpu`，以获得仅 CPU 的 torch。`provisa run --demo` 会在 8000 端口启动 API、在 3000 端口启动 UI，部署内置的 pet-store 演示并打开您的浏览器。对它运行第一次查询：
+附加组件会增加功能：`provisa[vector]` 加入本地嵌入模型运行所需的库（目录搜索、参考资料库），`provisa[demo]` 加入演示的数据质量扫描所运行的检查器。在 Linux 上，在带有 `vector` 的安装中加上 `--extra-index-url https://download.pytorch.org/whl/cpu`，以获得仅 CPU 的 torch。`provisa run --demo` 会在 8000 端口启动 API、在 3000 端口启动 UI，部署内置的 pet-store 演示并打开您的浏览器。对它运行第一次查询：
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \
