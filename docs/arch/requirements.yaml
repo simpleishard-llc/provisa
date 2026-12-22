@@ -102070,3 +102070,14 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   value: 'A SQLite source answers as fast as a PostgreSQL one, so the demo''s first query shows the product''s real speed.'
   description: 'Maintainer 2026-12-22 (relates to REQ-2404, REQ-2441). THE COMPILED ADAPTER READS SQLITE: the Rust adapter that keeps PostgreSQL reads gains a SQLite driver (the rusqlite crate with SQLite bundled), so a DIRECT read of a SQLite source that the adapter can keep is answered by it, with the same governance, masks, row rules, metering and audit as the Python path and identical answers. Reads it cannot keep stay on the Python path as today.'
   scenario: 'Given the default demo''s SQLite pets table; When its GraphQL list query is sent repeatedly; Then it is answered by the compiled adapter, not the Python path; And the answer equals the Python path''s for the same request and role; And a masked or row-ruled read gives the same result on both paths.'
+- id: REQ-2445
+  status: proposed
+  target: "2027-Q1"
+  group: 6. Execution, Routing, Caching & Performance
+  category: Performance
+  feature: performance-and-scale-concurrency
+  priority: SHOULD
+  type: structural
+  value: 'Every Rust speedup lands in one place that owns its threads, so adding one is a new crate, not a new module, build and thread pool.'
+  description: 'Maintainer 2026-12-22 (relates to REQ-2442, REQ-2404). ONE RUST EXTENSION MODULE: Provisa loads a single Rust extension module into Python. It is built from a Cargo workspace of separate crates, one per job (encoders, the compiled read path, tracing, audit and later speedups), linked into that one module, so each crate builds and tests on its own. The module owns one shared thread pool and one background thread for recorded work (spans, audit); no crate starts threads of its own. The wheel ships one native library per platform, built once in CI. New Rust speedups are added as crates of this workspace.'
+  scenario: 'Given an installed wheel; When Python imports Provisa; Then exactly one Rust extension library is loaded; And the encoders, the compiled read path and the recorder are reached through it; And one background thread serves every recorded span and audit entry.'

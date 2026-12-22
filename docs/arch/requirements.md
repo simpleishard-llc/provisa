@@ -29287,3 +29287,13 @@ Maintainer 2026-12-22 (relates to [REQ-2404](#REQ-2404), [REQ-2441](#REQ-2441)).
 **Code:** —
 
 **Tests:** —
+
+### REQ-2445 · Performance {#REQ-2445}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** structural
+
+Maintainer 2026-12-22 (relates to [REQ-2442](#REQ-2442), [REQ-2404](#REQ-2404)). ONE RUST EXTENSION MODULE: Provisa loads a single Rust extension module into Python. It is built from a Cargo workspace of separate crates, one per job (encoders, the compiled read path, tracing, audit and later speedups), linked into that one module, so each crate builds and tests on its own. The module owns one shared thread pool and one background thread for recorded work (spans, audit); no crate starts threads of its own. The wheel ships one native library per platform, built once in CI. New Rust speedups are added as crates of this workspace.
+
+**Code:** —
+
+**Tests:** —
