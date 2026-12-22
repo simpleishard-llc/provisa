@@ -33,6 +33,7 @@ from tests import source_login
 from tests.embedded_pg import PASSWORD, ROLE
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.unit.test_http_graphql_adapter import (
+    UNTIMED,
     _connect,
     _send,
     postgres,  # noqa: F401 -- a fixture
@@ -116,7 +117,8 @@ def _read(boot: WorkerBoot) -> None:
             sock, "POST", "/data/graphql", _READ.encode(), {"X-Provisa-Role": "org_admin"}
         )
     assert answer.status == 200, answer.body[:500]
-    assert json.loads(answer.body) == {"data": {"s__trips": [{"id": 1, "fare": 0.01}]}}
+    expected = {"data": {"s__trips": [{"id": 1, "fare": 0.01}]}, "extensions": UNTIMED}
+    assert json.loads(answer.body) == expected
 
 
 def _within_the_pool(held: dict[str, int]) -> None:
