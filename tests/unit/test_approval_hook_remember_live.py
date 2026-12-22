@@ -107,15 +107,54 @@ def test_a_changed_time_drops_what_was_remembered(client, service):
 
 
 def test_the_page_reads_the_stored_time(client):
-    api, _ = client
+    api, path = client
+    before = path.read_text()
     assert api.get("/admin/approval-hook").json()["remember_s"] == 0
     api.put("/admin/approval-hook", json={"remember_s": 7})
+    assert settings_registry.resolve(REMEMBER_SETTING).source == "stored"
+    assert path.read_text() == before
     assert api.get("/admin/approval-hook").json() == {
         "configured": True,
         "remember_s": 7,
         "remember_on_s": 5,
         "remember_max_s": 60,
     }
+
+
+async def test_a_time_saved_on_the_settings_page_holds_on_the_next_query(
+    client, service, monkeypatch
+):
+    """The settings catalog (PUT /admin/settings/catalog) stores the same setting: the running
+    hook remembers from the next query, and the approval hook page reads it."""
+    import types
+
+    import provisa.api.admin.capabilities as capmod
+    from provisa.api.admin import settings_catalog_router as catalog
+
+    api, path = client
+    config = load_approval_hook_config(yaml.safe_load(path.read_text())["auth"]["approval_hook"])
+    assert config is not None
+    hook = create_hook(config)
+    _ask(hook)
+    assert not _ask(hook).remembered
+
+    rights = {"platform_settings", "cross_org"}
+    monkeypatch.setattr(capmod, "_resolved_capabilities", lambda identity, state: rights)
+
+    async def _json():
+        return {"values": {REMEMBER_SETTING: 5}, "confirm": []}
+
+    request = types.SimpleNamespace(
+        state=types.SimpleNamespace(identity=types.SimpleNamespace(user_id="alice", roles=[])),
+        json=_json,
+    )
+    saved = await catalog.put_catalog(request)  # type: ignore[arg-type]
+    assert saved == {"updated": [REMEMBER_SETTING], "pending_restart": []}
+
+    _ask(hook)
+    assert _ask(hook).remembered
+    assert len(service.asked) == 3
+    assert api.get("/admin/approval-hook").json()["remember_s"] == 5
 
 
 def test_the_time_is_listed_with_the_other_security_settings():
