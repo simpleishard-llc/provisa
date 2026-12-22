@@ -43,6 +43,7 @@ def fake_state(monkeypatch):
     fed = types.SimpleNamespace(
         materialize_store_target=lambda org: targets.append(org) or ("postgresql", "mv_cache"),
         engine=types.SimpleNamespace(catalog_qualified=True),  # REQ-1730: it names catalogs
+        dialect="duckdb",  # the build engine's: the zero-config default (REQ-989)
     )
     state = RoleState(
         mv_registry=registry,

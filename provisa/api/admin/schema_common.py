@@ -1177,6 +1177,35 @@ def check_view_mv(
     refuse_writes_in_definition(
         view_sql, getattr(state, "tracked_functions", None) or {}, f"MV {table_name!r}"
     )
+    check_view_calls(table_name, view_sql)
+
+
+def check_view_calls(table_name: str, view_sql: str) -> None:
+    """REQ-2131 (amended 2026-12-22, THE NATIVE SQL IS ALWAYS CORRECTLY EXPRESSED), REQ-2236: a
+    view, materialized or plain, whose definition calls what the build engine cannot express is
+    refused when it is defined, raising ValueError naming the call: a call that is none of
+    PostgreSQL's own once its polyfills are expanded, nor a registered transform's; or one the
+    build engine's dialect has no form of (``function_macros.FunctionRefused``)."""
+    import sqlglot
+
+    from provisa.api.app import state
+    from provisa.mv.transform_view_rules import unexpressed_calls
+    from provisa.transpiler import function_macros
+
+    unexpressed = unexpressed_calls(view_sql, state.column_transforms)
+    if unexpressed:
+        raise ValueError(
+            f"view {table_name!r} calls {unexpressed[0]}, which is none of PostgreSQL's own "
+            "functions, no polyfill and no registered transform: the build engine cannot "
+            "express it"
+        )
+    # REQ-913: admin-rule the view definition an administrator submitted, read where it is
+    # saved; the tree is this check's own, and nothing is written from it.
+    function_macros.inline(
+        sqlglot.parse_one(view_sql, read="postgres"),
+        state.federation_engine.dialect,
+        generated=False,
+    )
 
 
 async def _sync_view_mv(

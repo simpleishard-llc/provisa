@@ -583,6 +583,11 @@ async def _build_columns_for_input(pool, input) -> "tuple[list, MutationResult |
                 getattr(state, "tracked_functions", None) or {},
                 f"view {input.table_name!r}",
             )
+            from provisa.api.admin.schema_common import check_view_calls
+
+            # REQ-2131: a call the build engine cannot express is refused when the view is
+            # defined, materialized or plain.
+            check_view_calls(input.table_name, input.view_sql)
         except ValueError as refused:
             return [], MutationResult(success=False, message=str(refused))
     if input.view_sql and not columns:

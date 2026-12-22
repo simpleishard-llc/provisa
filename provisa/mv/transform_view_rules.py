@@ -1541,6 +1541,45 @@ def tables_read(
     return set(table_reads(definition, table_map, views, commands, owned))
 
 
+def _unknown_calls(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    transforms: Collection[str],
+    expanded: Callable[[exp.Expr], bool],  # pyright: ignore[reportPrivateImportUsage]
+) -> list[str]:
+    """The name of each call in ``tree`` (:func:`_named_view`), outside a relation, that is none
+    of PostgreSQL's own functions (:func:`_postgres_call`), nor a registered transform's (by
+    ``transforms``' lower-cased names), nor ``expanded`` into PostgreSQL's own."""
+    found: list[str] = []
+    for call in tree.walk():
+        relation = call.parent.parent if isinstance(call.parent, exp.Dot) else call.parent
+        if (
+            _is_call(call)
+            and not isinstance(relation, (exp.Table, exp.Lateral))
+            and not _postgres_call(call)
+            and not _transform_called(call, transforms)
+            and not expanded(call)
+        ):
+            found.append(_call_name(call))
+    return found
+
+
+def unexpressed_calls(definition: str, transforms: Collection[str]) -> list[str]:
+    """REQ-2131 (amended 2026-12-22, THE NATIVE SQL IS ALWAYS CORRECTLY EXPRESSED): each call in
+    view ``definition`` that resolves to none of PostgreSQL's own functions or operators once its
+    polyfills are expanded (REQ-2236), nor is a registered transform's (``transforms``, by name):
+    a call the build engine cannot express. Read in the definition as written, not through the
+    views it reads: each of those was judged when it was defined."""
+    from provisa.transpiler import polyfill  # noqa: PLC0415
+
+    def expanded(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+        # A call of Provisa's own a grid row writes in a form of PostgreSQL's own (REQ-2236):
+        # the form is what the build engine runs.
+        applied = polyfill.GRID.read(call, "postgres")
+        return applied is not None and applied.form is not None
+
+    return _unknown_calls(_named_view(definition), {name.lower() for name in transforms}, expanded)
+
+
 def table_reads(
     definition: str,
     table_map: Mapping[str, int],
@@ -1581,16 +1620,8 @@ def table_reads(
             call = inner.expression if isinstance(inner, exp.Dot) else inner
             if unknown is not None and _is_call(call) and not _postgres_call(call):
                 unknown.append(_alias_of(lateral))
-        for call in tree.walk():
-            relation = call.parent.parent if isinstance(call.parent, exp.Dot) else call.parent
-            if (
-                calls is not None
-                and _is_call(call)
-                and not isinstance(relation, (exp.Table, exp.Lateral))
-                and not _postgres_call(call)
-                and not _transform_called(call, transformed)
-            ):
-                calls.append(_call_name(call))
+        if calls is not None:
+            calls += _unknown_calls(tree, transformed, lambda _call: False)
         tables = physical_tables(tree)
         while tables:
             table = tables.pop()
