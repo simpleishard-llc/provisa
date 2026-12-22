@@ -62,17 +62,23 @@ def test_a_scalar_call_in_the_select_list_chooses_no_rows():
 
 
 @pytest.mark.parametrize(
-    "definition",
+    "definition, columns",
     [
-        "SELECT id, sum(salary) OVER () AS total FROM emp",
-        "SELECT id, first_value(name) OVER (ORDER BY salary) AS top FROM emp",
-        "SELECT id FROM emp ORDER BY salary FETCH FIRST 3 ROWS ONLY",
-        "SELECT id FROM emp LIMIT 3",
+        (
+            "SELECT id, percent_rank() OVER (ORDER BY salary) AS pr FROM emp",
+            [("id", "integer"), ("pr", "double")],
+        ),
+        (
+            "SELECT id, row_number() OVER (PARTITION BY name) AS rn FROM emp",
+            [("id", "integer"), ("rn", "bigint")],
+        ),
+        ("SELECT id FROM emp ORDER BY salary FETCH FIRST 3 ROWS ONLY", [("id", "integer")]),
+        ("SELECT id FROM emp LIMIT 3", [("id", "integer")]),
     ],
 )
-def test_a_row_rule_over_a_window_or_a_bound_is_refused(definition):
-    with pytest.raises(PermissionError, match="V003"):
-        _read(definition, [("id", "integer"), ("total", "bigint"), ("top", "varchar")], rule=_EAST)
+def test_a_row_rule_over_a_window_or_a_bound_is_refused(definition, columns):
+    with pytest.raises(PermissionError, match="cannot filter view"):
+        _read(definition, columns, rule=_EAST)
 
 
 @pytest.mark.parametrize(

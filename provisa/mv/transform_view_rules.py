@@ -103,12 +103,16 @@ def rule_columns(rule: exp.Expr) -> set[str]:  # pyright: ignore[reportPrivateIm
 def _projection(select: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     """Whether each row of ``select`` is one row of its inputs: a stored row then carries the
     input values a row rule reads. An aggregate, a DISTINCT or a set operation folds input rows
-    together, so no input value belongs to its output row."""
+    together, so no input value belongs to its output row. A window, a LIMIT, an OFFSET or a FETCH
+    is computed over every input row, those a reader's row rule removes among them, so its stored
+    rows are no projection either: a rule over them is refused, as over an aggregate (REQ-2131)."""
     if not isinstance(select, exp.Select):
         return False
     if select.args.get("group") or select.args.get("having") or select.args.get("distinct"):
         return False
-    return not any(e.find(exp.AggFunc) for e in select.expressions)
+    if select.args.get("limit") is not None or select.args.get("offset") is not None:
+        return False  # a FETCH is held as the limit
+    return not any(e.find(exp.AggFunc, exp.Window) for e in select.expressions)
 
 
 def _relations(select: exp.Select) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
@@ -341,6 +345,8 @@ def _figured(node: exp.Expr) -> tuple[str, int]:  # pyright: ignore[reportPrivat
         # The function's name as the definition writes it (pow, substr, now): PostgreSQL names
         # the output by it, where sqlglot reads the call as one of its own (Pow, Substring).
         return node.meta[_WRITTEN], 2
+    if isinstance(node, exp.Dot) and isinstance(node.expression, exp.Func):
+        return _figured(node.expression)  # a schema-qualified call: named by its function
     if isinstance(node, exp.Binary):
         return "", 0  # an operator, ->> among them (sqlglot reads it as a function)
     if isinstance(node, exp.Func):
@@ -430,6 +436,35 @@ _SCALAR_FUNCTIONS = frozenset(
         "string_to_table",
     }
 )
+
+#: PostgreSQL's set-returning functions, by name: called in a select list, each returns as many
+#: rows for each input row as its arguments make (:func:`_returns_set`).
+_SET_RETURNING = (
+    _SCALAR_FUNCTIONS
+    | frozenset(_FUNCTION_COLUMNS)
+    | frozenset(
+        {
+            "json_to_recordset",
+            "jsonb_to_recordset",
+            "json_populate_recordset",
+            "jsonb_populate_recordset",
+            "ts_stat",
+            "ts_debug",
+            "ts_parse",
+            "ts_token_type",
+        }
+    )
+)
+
+
+def _returns_set(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``call`` is a set-returning function's: by sqlglot's node for it (``unnest`` is
+    read as Explode, ``generate_series`` as GenerateSeries), else by its name as written."""
+    if isinstance(call, (exp.Explode, exp.Unnest, exp.GenerateSeries, exp.ExplodingGenerateSeries)):
+        return True
+    if not isinstance(call, exp.Func):
+        return False
+    return bool({call.meta.get(_WRITTEN), _function_name(call)} & _SET_RETURNING)
 
 
 class _Source:
@@ -576,26 +611,33 @@ class _Lineage:
         query: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
         ctes: Mapping[str, _Rows],
         outer: _Scope | None,
+        *,
+        top: bool = False,
     ) -> Outputs:
         """``query``'s outputs, each computed from what it reads and from what chose its rows
         (:meth:`rows`)."""
-        return self.rows(query, ctes, outer)[0]
+        return self.rows(query, ctes, outer, top=top)[0]
 
     def rows(
         self,
         query: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
         ctes: Mapping[str, _Rows],
         outer: _Scope | None,
+        *,
+        top: bool = False,
     ) -> _Rows:
         """``query``'s outputs, and what chose its rows: every column its predicates read (its
         WHERE, its joins' conditions, USING and NATURAL joins' columns, its HAVING), what it groups
-        by, what DISTINCT ON keeps, what it orders by where that chooses rows (under a LIMIT, an
-        OFFSET, a FETCH or a DISTINCT ON), and what chose the rows of each relation it reads. The
-        stored rows were chosen over clear values, so each output is computed from all of these
-        as well (REQ-2131): an output a predicate relates to a masked value, in any form, carries
-        that value's lineage, never a list of equality shapes."""
+        by, every output of a DISTINCT and what DISTINCT ON keeps, what it orders by where that
+        chooses rows (under a LIMIT, an OFFSET, a FETCH or a DISTINCT ON) or orders the rows a
+        query reading it is given (any query but the definition's own, ``top``), the arguments of
+        each set-returning call of its select list, every output of both sides of a set operation
+        that compares rows, and what chose the rows of each relation it reads. The stored rows
+        were chosen over clear values, so each output is computed from all of these as well
+        (REQ-2131): an output a predicate relates to a masked value, in any form, carries that
+        value's lineage, never a list of equality shapes."""
         if isinstance(query, exp.Subquery):
-            return self.rows(query.this, ctes, outer)
+            return self.rows(query.this, ctes, outer, top=top)
         local = dict(ctes)
         with_ = query.args.get("with_")
         recursive = with_ is not None and bool(with_.args.get("recursive"))
@@ -609,8 +651,14 @@ class _Lineage:
                 (name, lineage | (right[i][1] if i < len(right) else frozenset()))
                 for i, (name, lineage) in enumerate(left)
             ]
-            ordered = self._chosen_by_order(query, merged, None, local)
-            return [(n, lin | ordered) for n, lin in merged], left_chosen | right_chosen | ordered
+            compared: Lineage = frozenset()
+            if not (isinstance(query, exp.Union) and query.args.get("distinct") is False):
+                # INTERSECT, EXCEPT (ALL or not) and UNION without ALL keep or drop a row by
+                # comparing every column of both sides: each output is chosen by all of them.
+                compared = frozenset().union(*(lin for _, lin in left + right))
+            ordered = self._chosen_by_order(query, merged, None, local, top=top)
+            held = left_chosen | right_chosen | compared | ordered
+            return [(n, lin | held) for n, lin in merged], held
         if not isinstance(query, exp.Select):
             raise ViewOutputUntraced(self.view, query.key)
         scope = _Scope(outer)
@@ -627,7 +675,12 @@ class _Lineage:
         raw: Outputs = []
         for item in query.expressions:
             raw += self._item(item, scope, local)
-        chosen |= self._chosen_by_order(query, raw, scope, local)
+            for call in item.find_all(exp.Func):
+                if call.find_ancestor(exp.Query) is query and _returns_set(call):
+                    # A set-returning call makes as many rows of each input row as its arguments
+                    # say: they choose the rows of every output, as one read in FROM does.
+                    chosen |= self._expression(call, scope, local)
+        chosen |= self._chosen_by_order(query, raw, scope, local, top=top)
         held = frozenset(chosen)
         return [(name, lineage | held) for name, lineage in raw], held
 
@@ -637,9 +690,16 @@ class _Lineage:
         raw: Outputs,
         scope: _Scope | None,
         ctes: Mapping[str, _Rows],
+        *,
+        top: bool,
     ) -> Lineage:
         """What ``query``'s GROUP BY, DISTINCT ON, and ORDER BY where it chooses rows read, with
-        its LIMIT and OFFSET: each name as PostgreSQL reads it there (:meth:`_clause`)."""
+        its LIMIT and OFFSET: each name as PostgreSQL reads it there (:meth:`_clause`). A plain
+        DISTINCT keeps one row of each set of values of every output, so it reads all of them.
+        The ORDER BY of a query another reads (a derived table, a CTE, a view below, a subquery)
+        is the order that reader is given its rows in, which an order-sensitive output of it keeps
+        (``row_number() OVER ()``, ``array_agg`` without ORDER BY): it is read there too. Only the
+        definition's own (``top``) orders no stored row."""
         found: set[tuple[int, str]] = set()
         group = query.args.get("group")
         for node in group.expressions if group is not None else []:
@@ -648,9 +708,11 @@ class _Lineage:
         on = distinct.args.get("on") if isinstance(distinct, exp.Distinct) else None
         for node in (on.expressions if isinstance(on, exp.Tuple) else [on]) if on else []:
             found |= self._clause(node, raw, scope, ctes, output_first=True)
+        if isinstance(distinct, exp.Distinct) and on is None:
+            found |= frozenset().union(*(lin for _, lin in raw))
         bounds = [b for b in (query.args.get("limit"), query.args.get("offset")) if b is not None]
         order = query.args.get("order")
-        if order is not None and (bounds or on is not None):
+        if order is not None and (bounds or on is not None or not top):
             for node in order.expressions:
                 found |= self._clause(node, raw, scope, ctes, output_first=True)
         for bound in bounds:
@@ -1129,7 +1191,7 @@ def _traced(
     """:func:`output_lineage` with each code command output still its token
     (:meth:`_Lineage.expand`)."""
     lineage = _Lineage(view, gov, views, transforms, commands)
-    return lineage, lineage.of_query(_named_view(definition), {}, None)
+    return lineage, lineage.of_query(_named_view(definition), {}, None, top=True)
 
 
 def lineage_of(outputs: Outputs, name: str) -> Lineage | None:
