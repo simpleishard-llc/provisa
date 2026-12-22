@@ -563,6 +563,23 @@ _POSTGRES_OPERATORS = frozenset(
 )  # fmt: skip
 
 
+#: The names sqlglot writes PostgreSQL's own types back by that pg_type does not hold: PostgreSQL's
+#: grammar maps each to pg_catalog's type (``int`` to int4, ``double precision`` to float8).
+_GRAMMAR_TYPES = frozenset(
+    {"bigint", "boolean", "decimal", "double precision", "int", "real", "smallint"}
+)
+
+
+def _type_written(node: exp.DataType) -> str:
+    """The name sqlglot writes type ``node`` back by for PostgreSQL, without its length,
+    precision or fields, lower-cased: the name the build engine resolves it by (REQ-2131,
+    amended 2026-12-22)."""
+    if isinstance(node.this, str):
+        # A type sqlglot holds by the name written (``regclass``, ``oid``).
+        return node.this.lower()
+    return exp.DataType(this=node.this).sql(dialect="postgres").lower()
+
+
 def _engine_syntax(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     """Whether ``node`` is PostgreSQL's syntax calling a function the engine holds, which may read
     any table (REQ-2131): an operator that is none of PostgreSQL's own (:data:`_POSTGRES_OPERATORS`)
@@ -572,7 +589,9 @@ def _engine_syntax(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImpo
     whose cast or input function, or domain's CHECK, the value goes through: a type qualified by a
     schema other than pg_catalog (``fx.mytype``), or named by a name pg_type does not hold
     (``mytype``). sqlglot names some of PostgreSQL's own types as a user's (``pg_lsn``,
-    ``tsvector``): pg_type holds those."""
+    ``tsvector``): pg_type holds those. Every other type is judged by the name sqlglot writes it
+    back by (:func:`_type_written`): one pg_type does not hold and PostgreSQL's grammar does not
+    map (``hstore``, ``geometry``, ``vector``) is an extension's or a user's."""
     from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
     from provisa.pgcatalog_core.types import OIDS_BY_NAME  # noqa: PLC0415
 
@@ -587,14 +606,20 @@ def _engine_syntax(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImpo
             if folded_name(exp.to_identifier(schema.strip('"'), quoted=quoted)) != "pg_catalog":
                 return True
         return name.strip() not in _POSTGRES_OPERATORS
-    if isinstance(node, exp.DataType) and node.this == exp.DType.USERDEFINED:
+    if not isinstance(node, exp.DataType):
+        return False
+    if node.this == exp.DType.USERDEFINED:
         kind = node.args.get("kind")
         if isinstance(kind, exp.Dot):
             schema = kind.this
             return not isinstance(schema, exp.Identifier) or folded_name(schema) != "pg_catalog"
         # A type sqlglot keeps as written by its name alone.
         return not isinstance(kind, exp.Identifier) or folded_name(kind) not in OIDS_BY_NAME
-    return False
+    if node.this == exp.DType.ARRAY or isinstance(node.this, exp.Interval):
+        # An array is judged by its element's type, a DataType the walk reaches; an interval
+        # with its fields (``interval day to second``) is PostgreSQL's interval.
+        return False
+    return _type_written(node) not in OIDS_BY_NAME and _type_written(node) not in _GRAMMAR_TYPES
 
 
 def _postgres_call(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -686,8 +711,11 @@ class _Source:
         table_id: int | None = None,
         physical: list[str] | None = None,
         chosen: Lineage = frozenset(),
+        starred: Outputs | None = None,
     ) -> None:
         self.outputs = outputs
+        #: Its outputs as a star or a whole-row reference reads them (:meth:`_Lineage._starred`).
+        self.starred = outputs if starred is None else starred
         self.table_id = table_id
         self.physical = physical or [name for name, _ in outputs]
         #: What chose its rows (:meth:`_Lineage.rows`): it chooses the rows of a SELECT reading it.
@@ -713,8 +741,8 @@ class _Source:
         return None if out is None else self.of(out)
 
     def whole(self) -> Lineage:
-        """The lineage of a whole row of it."""
-        return frozenset().union(*(lin for _, lin in self.outputs))
+        """The lineage of a whole row of it, read as its star is."""
+        return frozenset().union(*(lin for _, lin in self.starred))
 
 
 #: A column of a scope: the index of its relation among the scope's, and the output's name.
@@ -734,8 +762,8 @@ class _Scope:
         return self.sources[index][1].of(out)
 
     def outputs(self, index: int) -> Outputs:
-        """Relation ``index``'s outputs."""
-        return list(self.sources[index][1].outputs)
+        """Relation ``index``'s outputs as a star reads them."""
+        return list(self.sources[index][1].starred)
 
     def whole(self, index: int) -> Lineage:
         return self.sources[index][1].whole()
@@ -747,6 +775,12 @@ _Rows = tuple[Outputs, Lineage]
 #: The table id of a code command's output token (:meth:`_Lineage._command`): no registered
 #: table's, so no mask, rule or visibility is ever found for it before it is expanded.
 _COMMAND_OUTPUT = -1
+
+#: The table id of the mark a star or a whole-row reference leaves on an output computed from a
+#: column of a registered table hidden from the reader (:meth:`_Lineage._starred`): the reader's
+#: star does not reach that column, so the output is withheld from it as NULL (REQ-2131, amended
+#: 2026-12-22). Its column is ``"<table id>.<column>"``.
+_HIDDEN_BY_STAR = -2
 
 
 class _Lineage:
@@ -1089,6 +1123,22 @@ class _Lineage:
             physical.append(name)
         return _Source(outputs, table_id, physical)
 
+    def _starred(self, outputs: Outputs) -> Outputs:
+        """A registered table's ``outputs`` as a star or a whole-row reference reads them for the
+        reader: each one computed from a column hidden from the reader marked
+        (:data:`_HIDDEN_BY_STAR`). A star in a stored view's body reads, for each reader, only the
+        columns that reader may see (REQ-2131, amended 2026-12-22)."""
+        found: Outputs = []
+        for name, lineage in outputs:
+            hidden = {
+                (_HIDDEN_BY_STAR, f"{table_id}.{column}")
+                for table_id, column in lineage
+                if (visible := self.gov.visible_columns.get(table_id)) is not None
+                and column not in visible
+            }
+            found.append((name, lineage | hidden))
+        return found
+
     def _source(
         self,
         relation: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
@@ -1145,7 +1195,12 @@ class _Lineage:
             return _Source(self._renamed(outputs, names, said), chosen=chosen)
         if (table_id := table_id_of(relation, self.table_map)) is not None:
             table = self._table(table_id)
-            return _Source(self._renamed(table.outputs, names, said), table_id, table.physical)
+            return _Source(
+                self._renamed(table.outputs, names, said),
+                table_id,
+                table.physical,
+                starred=self._renamed(self._starred(table.outputs), names, said),
+            )
         raise ViewOutputUntraced(self.view, relation.alias_or_name)
 
     def _function(
@@ -1419,7 +1474,11 @@ def output_lineage(
     column of the tables it is given (REQ-2249). A name that resolves to no column is refused
     (:class:`ViewOutputUntraced`)."""
     lineage, outputs = _traced(view, definition, gov, views, transforms, commands)
-    return [(name, lineage.expand(found)) for name, found in outputs]
+    # A star's mark is the reader's (:data:`_HIDDEN_BY_STAR`), no column an output is computed from.
+    return [
+        (name, frozenset(c for c in lineage.expand(found) if c[0] != _HIDDEN_BY_STAR))
+        for name, found in outputs
+    ]
 
 
 def _traced(
@@ -1735,7 +1794,9 @@ def reader_rows(
     reference in the governed statement, which optimization answers from its stored table): the
     view's own columns, its row rules applied over the kept input columns and each output computed
     from a column masked for it masked with that column's mask, one computed from a column another
-    view hides from it refused, as one a base table hides is by the V-rules. A reader whose rules
+    view hides from it refused, as one a base table hides is by the V-rules where the definition
+    names it, and one a star reads from a column hidden from it withheld as NULL of its type (a
+    star reads, for each reader, only the columns it may see). A reader whose rules
     narrow none of the view's inputs reads the stored rows as they are. The kept input columns are Provisa's
     own, offered to no reader: every read names the view's columns, so a star over the view
     never reaches them, whatever the reader may see (the build that kept them is governed as the
@@ -1759,7 +1820,7 @@ def reader_rows(
     name where no output does; ``stored`` is not read."""
     from provisa.compiler.naming import apply_sql_name  # noqa: PLC0415
     from provisa.compiler.stage2 import view_table_ids  # noqa: PLC0415
-    from provisa.security.masking import MaskType, mask_expression  # noqa: PLC0415
+    from provisa.security.masking import MaskType, mask_expression, null_of  # noqa: PLC0415
 
     held = reference.alias_or_name
     # A history keeps no input column beside the view's own (``history``).
@@ -1903,6 +1964,12 @@ def reader_rows(
         for table_id, column in sorted(derived_from):
             if hidden(table_id, column):
                 raise PermissionError(f"[V003] Column {column!r} is not visible to this role")
+        if any(table_id == _HIDDEN_BY_STAR for table_id, _ in derived_from):
+            # REQ-2131 (amended 2026-12-22, maintainer): the reader's star reads only the columns
+            # it may see, so an output computed from one it may not is withheld from it as NULL.
+            items.append(exp.alias_(null_of(dtype), name, quoted=True))
+            continue
+        for table_id, column in sorted(derived_from):
             members = gov.member_reads.get(table_id)
             if members is not None and column in members.columns:
                 if members.resolved(column) is None:
@@ -1958,8 +2025,8 @@ def _narrows(
     gov: "GovernanceContext",
     commanded: Collection[int],
 ) -> bool:
-    """Whether the reader has a row rule, a mask, members reading differently, or a column a view
-    hides from it, on any of ``tables`` a definition reads: only then is what a stored view's
+    """Whether the reader has a row rule, a mask, members reading differently, or a hidden column,
+    on any of ``tables`` a definition reads: only then is what a stored view's
     outputs are computed from read (REQ-2131). A definition reading a relation that is no
     registered table, view or command (``unknown``) could be reading one of them by another name:
     any such rule of the reader's, on any table, narrows it, and so does a column hidden from the
@@ -1983,8 +2050,10 @@ def _narrows(
         return any(
             narrowed(t) for t in {*gov.rls_rules, *masked, *gov.member_reads, *read_views}
         ) or any(table_narrowed(t, gov) for t in gov.visible_columns)
+    # A column hidden from the reader on any table read narrows it: a star in the definition reads,
+    # for the reader, only the columns it may see (REQ-2131, amended 2026-12-22).
     return any(narrowed(table_id) for table_id in tables) or any(
-        table_narrowed(t, gov) for t in commanded
+        table_narrowed(t, gov) for t in {*tables, *commanded}
     )
 
 
