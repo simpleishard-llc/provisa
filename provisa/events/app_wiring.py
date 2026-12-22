@@ -578,8 +578,10 @@ class RegistryMarking:
 
         async def begin() -> bool:
             from provisa.api.app import state
+            from provisa.mv import _diag
             from provisa.mv.view_rebuild import holds_another
 
+            _diag.say("loop build of %s starts", mv.id)
             self._started[mv.id] = now = started_definition(mv)
             return await holds_another(state, self._build_state, mv, now)
 
@@ -591,10 +593,17 @@ class RegistryMarking:
         registry, on_built, plan_indexes = self._registry, self._on_built, self._plan_indexes
 
         async def record(**outcome: Any) -> None:
-            await ensure_mv_row(self._model_db, self._build_state, mv)
-            await record_build(self._build_state, mv.id, **outcome)
+            from provisa.mv import _diag
+
+            with _diag.watched(f"record of {mv.id} {sorted(outcome)}"):
+                await ensure_mv_row(self._model_db, self._build_state, mv)
+                _diag.say("record of %s: seeded", mv.id)
+                await record_build(self._build_state, mv.id, **outcome)
 
         async def mark(change: tuple[str, dict] | None) -> None:
+            from provisa.mv import _diag
+
+            _diag.say("loop build of %s ends: %s", mv.id, None if change is None else change[0])
             if change is not None and change[0] == "error":
                 registry.mark_refresh_failed(mv.id, change[1]["error"])
                 await record(error=change[1]["error"])

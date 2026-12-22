@@ -424,6 +424,15 @@ async def _register_user_views_in_state(
                         _existing.settled = None
                         if _existing.status == MVStatus.FRESH:
                             _existing.status = MVStatus.STALE
+                        if _entity_key is not None:
+                            from provisa.mv import _diag
+
+                            _diag.say(
+                                "entity view %s: its SQL is not what its rows were built for; "
+                                "status now %s",
+                                _mv_id,
+                                _existing.status,
+                            )
                     _existing.semantic_sql = _semantic_sql  # REQ-1921/1922
                     _existing.sql = _semantic_sql
                     _existing.entity_view = _entity_key  # REQ-2281
@@ -616,6 +625,17 @@ def _restate_definitions(state: Any) -> None:
             # the definition this first model gives it.
             mv.built = mv.settled = mv.definition
         if mv.built != mv.definition:
+            if mv.entity_view is not None:
+                from provisa.mv import _diag
+
+                _diag.say(
+                    "entity view %s: restated stale; through %s -> %s; built %s; now %s",
+                    mv.id,
+                    before,
+                    mv.through,
+                    mv.built,
+                    mv.definition,
+                )
             mv.last_input_token = None
             mv.status = MVStatus.STALE
 
