@@ -314,8 +314,10 @@ def test_rows_are_located_by_their_tables_key_and_a_key_is_never_a_value(con):
         ("customers", "name", "Acme Corp", key)
     ] * 2
     assert {r[1] for r in links} == {"name"}
+    # REQ-2281 (amended 2026-12-14): a name records the column it was read from, as every
+    # other value does, so a reader is shown it only where it reads that column whole.
     stored = con.execute('SELECT DISTINCT role, source_ref FROM "values_party"').fetchall()
-    assert stored == [("name", None)]
+    assert stored == [("name", "customers.name")]
 
 
 def test_an_identity_relationship_merges_the_rows_it_joins(con):

@@ -645,6 +645,13 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
         if plan is None:
             return
         try:
+            # REQ-2281 (amended 2026-12-14): the columns it reads values from, recorded before
+            # they are read.
+            from provisa.entities.store import record_value_sources
+
+            async with state.model_db.acquire() as conn:
+                async with conn.transaction():
+                    await record_value_sources(conn, key, state.tables)
             signals = await signals_read(state, plan.signalled)
             plan = await _checked(state, plan, book)
             await refresh_plan(plan, store, book=book, now=now, signals=signals)

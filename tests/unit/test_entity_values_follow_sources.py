@@ -1,0 +1,218 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 0c7e5a91-2b84-4f63-9d1e-6a3f8b2c4e17
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): a role sees a value of an entity's
+hub or values table only where it reads the column the value came from whole -- served, in a
+domain it reaches, with no mask and no row rule on it, and of a view, nothing narrowed behind it.
+Any other value, and one whose source cannot be told, is withheld. A value of a retired hub row is
+judged by the column it came from after that column stops feeding the entity. A role reading every
+source whole is given no rule."""
+
+# Requirements: REQ-203, REQ-2281
+
+from __future__ import annotations
+
+import duckdb
+import sqlglot
+
+from provisa.entities.governance import (
+    HeldInput,
+    entity_value_sources,
+    held_inputs,
+    value_inputs,
+    with_held_rules,
+)
+from provisa.entities.served import HUB, VALUES
+from provisa.security.masking import MaskingRule, MaskType
+
+_HUB = 9101
+_VALUES = 9102
+_CUSTOMERS = 7
+_ACCOUNTS = 8
+_IDS = {(HUB, "party"): _HUB, (VALUES, "party"): _VALUES}
+
+_DECLARED = [
+    {"entity": "party", "table_id": _CUSTOMERS, "domain_id": "crm", "table_name": "customers",
+     "column_name": "name", "role": "name", "lookup": None},
+    {"entity": "party", "table_id": _ACCOUNTS, "domain_id": "billing", "table_name": "accounts",
+     "column_name": "email", "role": "identifier", "lookup": None},
+]  # fmt: skip
+
+
+def _entity(**extra) -> dict:
+    return {"name": "party", "alias_lists": [], "value_sources": [], **extra}
+
+
+def _table(tid: int, domain: str, name: str, column: str, readers: list[str]) -> dict:
+    return {
+        "id": tid,
+        "domain_id": domain,
+        "table_name": name,
+        "columns": [
+            {"column_name": "id", "visible_to": ["a", "b"]},
+            {"column_name": column, "visible_to": readers},
+        ],
+    }
+
+
+def _tables(email_readers: tuple[str, ...] = ("a", "b")) -> list[dict]:
+    return [
+        _table(_CUSTOMERS, "crm", "customers", "name", ["a", "b"]),
+        _table(_ACCOUNTS, "billing", "accounts", "email", list(email_readers)),
+    ]
+
+
+def _roles(*ids: str, reach: tuple[str, ...] = ("*",)) -> list[dict]:
+    return [{"id": i, "domain_access": list(reach)} for i in ids]
+
+
+def _inputs(entity: dict | None = None, tables: list[dict] | None = None) -> list[HeldInput]:
+    return held_inputs([entity or _entity()], _DECLARED, [], [], _IDS, tables or _tables(), {})
+
+
+def _rule(rules: list[dict], role: str, table_id: int) -> str | None:
+    found = [r for r in rules if r["role_id"] == role and r["table_id"] == table_id]
+    assert len(found) <= 1, found
+    return found[0]["filter_expr"].sql(dialect="postgres") if found else None
+
+
+def _values_read(rule: str | None) -> list[tuple]:
+    """The values rows a reader is given under ``rule``."""
+    db = duckdb.connect()
+    db.execute("CREATE TABLE v (hub_key TEXT, role TEXT, value TEXT, source_ref TEXT)")
+    db.execute(
+        "INSERT INTO v VALUES ('h1', 'name', 'acme', 'customers.name'), "
+        "('h1', 'identifier', 'a@x.com', 'accounts.email'), "
+        "('h1', 'name', 'old', NULL), ('h1', 'broader', 'h9', NULL)"
+    )
+    where = "" if rule is None else " WHERE " + sqlglot.transpile(rule, "postgres", "duckdb")[0]
+    return sorted(db.execute(f"SELECT value FROM v{where}").fetchall())
+
+
+def test_a_role_reading_every_source_whole_is_given_no_rule():
+    rules = with_held_rules([], _tables(), _inputs(), _roles("a"), {})
+    assert rules == []
+
+
+def test_a_value_of_a_column_the_role_is_not_served_is_withheld():
+    rules = with_held_rules([], _tables(email_readers=("a",)), _inputs(), _roles("a", "b"), {})
+    assert _rule(rules, "a", _VALUES) is None
+    values = _rule(rules, "b", _VALUES)
+    assert values == (
+        "(role = 'broader') OR (NOT source_ref IS NULL AND NOT source_ref IN ('accounts.email'))"
+    )
+    # The broader entities' hub rows are no copied value; a value whose source cannot be told is
+    # withheld with the rest.
+    assert _values_read(values) == [("acme",), ("h9",)]
+    assert _rule(rules, "b", _HUB) == (
+        "(display_source IS NULL) OR (NOT display_source IS NULL "
+        "AND NOT display_source IN ('accounts.email'))"
+    )
+
+
+def test_a_value_of_a_domain_the_role_does_not_reach_is_withheld():
+    rules = with_held_rules([], _tables(), _inputs(), _roles("a", reach=("crm",)), {})
+    assert "'accounts.email'" in (_rule(rules, "a", _VALUES) or "")
+
+
+def test_a_masked_source_column_withholds_its_values():
+    masks = {(_ACCOUNTS, "a"): {"email": (MaskingRule(mask_type=MaskType.constant), "varchar")}}
+    rules = with_held_rules([], _tables(), _inputs(), _roles("a"), masks)
+    assert "'accounts.email'" in (_rule(rules, "a", _VALUES) or "")
+    assert "'customers.name'" not in (_rule(rules, "a", _VALUES) or "")
+
+
+def test_a_row_rule_on_a_source_table_withholds_its_values():
+    resolved = [
+        {"role_id": "a", "table_id": _CUSTOMERS, "filter_expr": sqlglot.parse_one("id > 1"),
+         "right": "R"},
+    ]  # fmt: skip
+    rules = with_held_rules(resolved, _tables(), _inputs(), _roles("a"), {})
+    assert "'customers.name'" in (_rule(rules, "a", _VALUES) or "")
+
+
+def test_a_rule_already_on_the_hub_still_holds():
+    resolved = [
+        {"role_id": "a", "table_id": _HUB, "filter_expr": sqlglot.parse_one("retired = FALSE"),
+         "right": "R"},
+    ]  # fmt: skip
+    rules = with_held_rules(resolved, _tables(email_readers=("b",)), _inputs(), _roles("a"), {})
+    hub = _rule(rules, "a", _HUB) or ""
+    assert hub.startswith("(retired = FALSE) AND (")
+    assert "'accounts.email'" in hub
+
+
+def test_a_source_that_is_a_view_is_judged_by_the_tables_behind_it():
+    view = 12
+    tables = [*_tables(), _table(view, "crm", "v_customers", "name", ["a"])]
+    declared = [
+        {"entity": "party", "table_id": view, "domain_id": "crm", "table_name": "v_customers",
+         "column_name": "name", "role": "name", "lookup": None},
+    ]  # fmt: skip
+    inputs = held_inputs([_entity()], declared, [], [], _IDS, tables, {view: frozenset({8})})
+    masks = {(_ACCOUNTS, "a"): {"id": (MaskingRule(mask_type=MaskType.constant), "varchar")}}
+    rules = with_held_rules([], tables, inputs, _roles("a"), masks)
+    assert "'v_customers.name'" in (_rule(rules, "a", _VALUES) or "")
+    # A view whose tables cannot be told withholds its values.
+    unknown = held_inputs([_entity()], declared, [], [], _IDS, tables, {view: None})
+    rules = with_held_rules([], tables, unknown, _roles("a"), {})
+    assert "'v_customers.name'" in (_rule(rules, "a", _VALUES) or "")
+
+
+def test_a_retired_rows_value_is_judged_by_the_column_it_came_from():
+    # The build recorded accounts.name, which feeds the entity no more: a retired hub row's name
+    # from it is still judged by that column, and the approval hook is still asked for its table.
+    recorded = _entity(
+        value_sources=[{"ref": "legacy.name", "table_id": 30, "column_name": "name"}]
+    )
+    legacy = _table(30, "billing", "legacy", "name", ["a"])
+    tables = [*_tables(), legacy]
+    assert entity_value_sources(recorded, _DECLARED, {t["id"]: t for t in tables}, ()) == {
+        "customers.name": frozenset({(_CUSTOMERS, "name")}),
+        "accounts.email": frozenset({(_ACCOUNTS, "email")}),
+        "legacy.name": frozenset({(30, "name")}),
+    }
+    rules = with_held_rules([], tables, _inputs(recorded, tables), _roles("a", "b"), {})
+    assert _rule(rules, "a", _HUB) is None
+    assert "'legacy.name'" in (_rule(rules, "b", _HUB) or "")
+    asked = value_inputs([recorded], _DECLARED, [], [], _IDS)
+    assert 30 in asked[_HUB] and 30 in asked[_VALUES]
+
+
+def test_a_recorded_column_whose_table_is_gone_is_withheld():
+    recorded = _entity(value_sources=[{"ref": "gone.name", "table_id": 31, "column_name": "name"}])
+    rules = with_held_rules([], _tables(), _inputs(recorded), _roles("a"), {})
+    assert "'gone.name'" in (_rule(rules, "a", _HUB) or "")
+
+
+def test_an_alias_list_and_a_lookup_name_their_columns():
+    entity = _entity(
+        alias_lists=[{"table_id": _CUSTOMERS, "canonical_column": "name", "alias_column": "aka"}]
+    )
+    looked_up = [
+        {"entity": "party", "table_id": _ACCOUNTS, "domain_id": "billing", "table_name": "accounts",
+         "column_name": "region_id", "role": "attribute",
+         "lookup": {"table_id": 40, "table_name": "regions", "column_name": "label"}},
+    ]  # fmt: skip
+    sources = entity_value_sources(entity, looked_up, {t["id"]: t for t in _tables()}, ())
+    assert sources == {
+        "customers.aka": frozenset({(_CUSTOMERS, "aka"), (_CUSTOMERS, "name")}),
+        "regions.label": frozenset({(40, "label"), (_ACCOUNTS, "region_id")}),
+    }
+
+
+def test_a_found_name_is_judged_by_every_scanned_text():
+    builtin = [{"name": "text_person"}]
+    ids = {(HUB, "text_person"): 9201, (VALUES, "text_person"): 9202}
+    texts = [(_CUSTOMERS, "name"), (_ACCOUNTS, "email")]
+    inputs = held_inputs([], [], builtin, texts, ids, _tables(email_readers=("a",)), {})
+    rules = with_held_rules([], _tables(email_readers=("a",)), inputs, _roles("a", "b"), {})
+    assert _rule(rules, "a", 9201) is None
+    assert "'text:found'" in (_rule(rules, "b", 9201) or "")

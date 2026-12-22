@@ -1519,6 +1519,10 @@ ALTER TABLE entities ADD COLUMN IF NOT EXISTS alias_lists JSONB NOT NULL DEFAULT
 -- [{table_id, golden_column, system_column, source_table_column, key_column,
 --   mappings: [{system, source_table, table_id, separator, columns}]}].
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS crosswalks JSONB NOT NULL DEFAULT '[]';
+-- REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every column the entity's builds
+-- have read values from, kept after it stops feeding the entity, so a value of a retired hub row is
+-- still judged by the column it came from: [{ref, table_id, column_name}].
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS value_sources JSONB NOT NULL DEFAULT '[]';
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is

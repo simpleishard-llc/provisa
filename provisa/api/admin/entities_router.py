@@ -873,8 +873,33 @@ async def carry_out_request(info: Any, payload: dict) -> Any:
     )
 
 
+def _exclusion_row(e: dict, allowed: frozenset[str] | None, reads: Any) -> dict:
+    """An exclusion as the entity's page shows it: a link's place only to a caller reaching its
+    domain, and its raw value only where the caller reads the column it came from whole
+    (REQ-2281, amended 2026-12-14); otherwise it is counted as hidden."""
+    named = (
+        e["domain_id"] is None
+        or (allowed is None or e["domain_id"] in allowed)
+        and (
+            e["raw_value"] is None
+            or reads.named(e["domain_id"], e["table_name"], [e["column_name"]])
+        )
+    )
+    return {
+        **{k: e[k] for k in ("id", "hub_key", "reason", "excluded_by", "reversed")},
+        "reversal_reason": e["reversal_reason"],
+        **(
+            {k: e[k] for k in ("domain_id", "table_name", "column_name", "raw_value")}
+            if named
+            else {"domain_id": None, "hidden": True}
+        ),
+    }
+
+
 @router.get("/{name}")
 async def get_entity(request: Request, name: str) -> dict:
+    from provisa.api._entity_admission import kept_reads
+
     _require_reader(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
@@ -894,6 +919,9 @@ async def get_entity(request: Request, name: str) -> dict:
         listing = await _term_listing(c, entity["term_id"], allowed)
         alias_lists = await _alias_lists(c, entity, allowed)
         crosswalks = await _crosswalks(c, entity, allowed)
+        reads = await kept_reads(c, request.state.role)
+    excluded = [_exclusion_row(e, allowed, reads) for e in exclusions]
+    await reads.approved("ENTITY EXCLUSIONS")
     return {
         **_public(entity),
         **_feeding(columns, allowed),
@@ -913,19 +941,7 @@ async def get_entity(request: Request, name: str) -> dict:
         ],
         "alias_lists": alias_lists,
         "crosswalks": crosswalks,
-        "exclusions": [
-            {
-                **{k: e[k] for k in ("id", "hub_key", "reason", "excluded_by", "reversed")},
-                "reversal_reason": e["reversal_reason"],
-                # A link's place is named only to a caller reaching its domain.
-                **(
-                    {k: e[k] for k in ("domain_id", "table_name", "column_name", "raw_value")}
-                    if e["domain_id"] is None or allowed is None or e["domain_id"] in allowed
-                    else {"domain_id": None, "hidden": True}
-                ),
-            }
-            for e in exclusions
-        ],
+        "exclusions": excluded,
     }
 
 

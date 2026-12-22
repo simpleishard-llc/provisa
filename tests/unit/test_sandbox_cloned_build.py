@@ -500,6 +500,7 @@ def _run_install_cloned(
         ruled_columns={},  # REQ-2278: the runtime's column rules, copied as masked_columns is
         entity_link_inputs=[],  # REQ-2281
         entity_value_inputs={},  # REQ-203
+        entity_held_inputs=[],  # REQ-2281
         tracked_functions=None,
         tracked_webhooks=None,
         column_transforms=None,
@@ -862,6 +863,7 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         ruled_columns={},  # REQ-2278: the runtime's column rules, copied as masked_columns is
         entity_link_inputs=[],  # REQ-2281
         entity_value_inputs={},  # REQ-203
+        entity_held_inputs=[],  # REQ-2281
         tracked_functions=None,
         tracked_webhooks=None,
         column_transforms=None,

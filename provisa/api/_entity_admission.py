@@ -140,6 +140,27 @@ class KeptReads:
         table's columns."""
         return table_id in self._served and self._whole({table_id: set(named)})
 
+    def named(self, domain_id: str, table_name: str, named: Collection[str]) -> bool:
+        """Whether a value copied from ``named`` columns of ``table_name`` may be shown: of each
+        served table of that name in ``domain_id``, as a kept row names no schema; whether that
+        table feeds an entity still or not (an excluded link's raw value, REQ-2281 amended
+        2026-12-14)."""
+        ids = [
+            table_id
+            for table_id, t in self._served.items()
+            if (t["domain_id"], t["table_name"]) == (domain_id, table_name)
+        ]
+        return bool(ids) and self._whole({table_id: set(named) for table_id in ids})
+
+    def texts(self, scanned: Collection[tuple[int, str]]) -> bool:
+        """Whether names and examples found in text may be shown (REQ-2281, amended 2026-12-14):
+        a found name records no text it was found in, so the reader reads every ``scanned`` text
+        column (table id, column) whole; with none scanned there is nothing to show."""
+        by_table: dict[int, set[str]] = {}
+        for table_id, column in scanned:
+            by_table.setdefault(table_id, set()).add(column)
+        return all(t in self._served for t in by_table) and self._whole(by_table)
+
     def hub_names(self, entity: str) -> bool:
         """Whether the names of ``entity``'s hub may be shown, as a read of it shows them: never
         while its view is not registered (REQ-2281, amended 2026-12-01)."""
@@ -158,6 +179,13 @@ class KeptReads:
         if self._asked:
             assert self._gov is not None  # nothing is admitted for a role served no data
             await approved_kept_read(what, self._role_id, self._state, self._gov, self._asked)
+
+
+async def scanned_texts(conn: "Connection") -> list[tuple[int, str]]:
+    """Every scanned text column (table id, column): what a found name may have come from."""
+    from provisa.entities.text.scope import load_targets
+
+    return [(t.table_id, t.column_name) for t in await load_targets(conn)]
 
 
 async def kept_reads(conn: "Connection", role_id: str) -> KeptReads:

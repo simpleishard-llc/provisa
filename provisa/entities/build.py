@@ -2756,13 +2756,15 @@ class Resolution:
             derived(ranked, "i"),
             where=eq(c("rn"), num(1)),
         )
+        # REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): a name is held once per
+        # column it was read from, so a reader is shown it only where it reads that column whole.
         named = query(
             [
                 c("hub_key"),
                 _as(lit("name"), "role"),
                 _as(null_of("TEXT"), "key_space"),
                 _as(c("norm_value"), "value"),
-                _as(null_of("TEXT"), "source_ref"),
+                c("source_ref"),
                 _as(boolean(False), "reference"),
                 _as(null_of("TEXT"), "reason"),
             ],

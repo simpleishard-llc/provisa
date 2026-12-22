@@ -60,6 +60,7 @@ class RoleState(SimpleNamespace):
         # As the real state of an org serving no entity link table (REQ-2281).
         attrs.setdefault("entity_link_inputs", [])
         attrs.setdefault("entity_value_inputs", {})
+        attrs.setdefault("entity_held_inputs", [])
         # As the real state of an org with no tag- or classification-keyed column rule (REQ-2278).
         attrs.setdefault("ruled_columns", {})
         # As the real state bound to no org: no control plane (AppState.model_db).

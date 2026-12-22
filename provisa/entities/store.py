@@ -260,6 +260,7 @@ def _entity_row(row: Any) -> dict:
     out["attribute_survivorship"] = dict(out["attribute_survivorship"])
     out["alias_lists"] = list(out["alias_lists"])
     out["crosswalks"] = list(out["crosswalks"])
+    out["value_sources"] = list(out["value_sources"])
     return out
 
 
@@ -291,6 +292,34 @@ async def _require(conn: "Connection", name: str) -> dict:
     if entity is None:
         raise EntityRefused(f"No entity {name!r}", "entity.not_found", name=name)
     return entity
+
+
+async def record_value_sources(conn: "Connection", name: str, tables: list[dict]) -> None:
+    """REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): add every column entity
+    ``name`` reads values from now to those its builds have read from (``value_sources``), before
+    a build reads them, so a value it keeps is judged by the column it came from after that column
+    stops feeding it. ``tables``: the registered tables, by which an alias list's is named."""
+    from provisa.entities.governance import entity_value_sources
+    from provisa.entities.groundings import entity_sources
+
+    entity = await get_entity(conn, name)
+    if entity is None:
+        return
+    sources = entity_value_sources(
+        entity,
+        await entity_sources(conn, name),
+        {int(t["id"]): t for t in tables},
+        (),  # only a built-in text entity holds found names (plans.load_plans)
+    )
+    recorded = [
+        {"ref": ref, "table_id": table_id, "column_name": column}
+        for ref, columns in sorted(sources.items())
+        for table_id, column in sorted(columns)
+    ]
+    if recorded != entity["value_sources"]:
+        await conn.execute_core(
+            update(entities).where(entities.c.name == name).values(value_sources=recorded)
+        )
 
 
 async def update_entity(

@@ -48,7 +48,7 @@ async def review(request: Request) -> dict:
     suggestions are the stewards' to decide: another reader of the Entities domain is told it
     is not one of them, and no name."""
     from provisa.api import _entity_tables
-    from provisa.api._entity_admission import ALIASED, NAMED, kept_reads
+    from provisa.api._entity_admission import ALIASED, NAMED, kept_reads, scanned_texts
     from provisa.api._entity_text import load_settings
     from provisa.entities.text.builtin import BY_KEY
     from provisa.entities.text.found import found_values
@@ -77,12 +77,14 @@ async def review(request: Request) -> dict:
                 against.setdefault(setting.resolve_against, []).append(BY_KEY[key].entity)
         found = [v for v in await found_values(c) if v["approved"]]
         reads = await kept_reads(c, request.state.role)
+        # REQ-2281 (amended 2026-12-14): a name found in text records no text it came from.
+        texts_whole = reads.texts(await scanned_texts(c))
 
     def admits(e: alias_review.Evidence, entity: str) -> bool:
         """A conflicting column alias is its table's own two values; any other evidence names a hub
         row, beside the text it was found in or the name a table holds."""
-        if e.domain_id is None:
-            return reads.hub_names(entity)
+        if e.domain_id is None:  # a name found in text, seen in no domain
+            return texts_whole and reads.hub_names(entity)
         if allowed is not None and e.domain_id not in allowed:
             return False
         assert e.table_name is not None  # evidence seen in a domain names its table

@@ -185,7 +185,13 @@ async def register_entity_tables(
     and edge view."""
     from provisa.api.app import state
     from provisa.entities import served
-    from provisa.entities.governance import edge_inputs, link_inputs, value_inputs, views_behind
+    from provisa.entities.governance import (
+        edge_inputs,
+        held_inputs,
+        link_inputs,
+        value_inputs,
+        views_behind,
+    )
     from provisa.entities.reading import one_reading
     from provisa.entities.served import EDGES, LINKS, served_ids
     from provisa.entities.text.builtin import served_rows
@@ -219,6 +225,16 @@ async def register_entity_tables(
     # values view.
     state.entity_value_inputs = value_inputs(
         entities, declared, served_rows(), [t.table_id for t in targets], ids
+    )
+    # REQ-2281 (amended 2026-12-14): the columns each hub and values view's rows came from.
+    state.entity_held_inputs = held_inputs(
+        entities,
+        declared,
+        served_rows(),
+        [(t.table_id, t.column_name) for t in targets],
+        ids,
+        tables,
+        behind,
     )
 
 

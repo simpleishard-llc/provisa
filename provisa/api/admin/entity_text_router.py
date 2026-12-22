@@ -335,13 +335,26 @@ async def edge_rows(request: Request, edge_id: int) -> dict:
 @router.get("/found-values")
 async def list_found_values(request: Request) -> dict:
     """The names the model found for the text entities: approved ones (marked found by the
-    model) and those waiting for review, each with its count and examples."""
+    model) and those waiting for review, each with its count and examples. REQ-2281 (amended
+    2026-12-14): a found name records no text it was found in, so they are shown only to a steward
+    who reads every scanned text column whole, once the approval hook allows it; to anyone else
+    they are counted (``hidden_count``)."""
+    from provisa.api._entity_admission import kept_reads, scanned_texts
+
     _require_reader(request)
+    steward = _is_steward(request)
     pool = await _pool()
     async with pool.acquire() as conn:
-        rows = await found.found_values(cast("Connection", conn))
+        c = cast("Connection", conn)
+        rows = await found.found_values(c)
+        reads = await kept_reads(c, request.state.role)
+        shown = steward and bool(rows) and reads.texts(await scanned_texts(c))
+    if not shown:
+        return {"can_decide": steward, "values": [], "hidden_count": len(rows)}
+    await reads.approved("FOUND VALUES")
     return {
-        "can_decide": _is_steward(request),
+        "can_decide": steward,
+        "hidden_count": 0,
         "values": [
             {
                 **{

@@ -1194,6 +1194,10 @@ entities = Table(
     # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the entity's
     # cross-reference adapters (provisa.entities.crosswalk_store).
     Column("crosswalks", JSON, nullable=False, server_default="[]"),
+    # REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every column the entity's builds
+    # have read values from, kept after it stops feeding the entity, so a value of a retired hub
+    # row is still judged by the column it came from: [{ref, table_id, column_name}].
+    Column("value_sources", JSON, nullable=False, server_default="[]"),
     CheckConstraint("kind IN ('resolved', 'keyed')", name="entities_kind_check"),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(

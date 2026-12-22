@@ -329,6 +329,14 @@ async def steward(plane, monkeypatch):  # noqa: F811
     for read in (vetoes, blocks, column_aliases, alias_evidence, name_weights):
         monkeypatch.setattr(_entity_tables, read.__name__, read)
 
+    async def scanned_texts(_conn):
+        # REQ-2281 (amended 2026-12-14): billing's accounts.email is the one scanned text.
+        return [(ids["accounts"], "email")]
+
+    from provisa.api import _entity_admission
+
+    monkeypatch.setattr(_entity_admission, "scanned_texts", scanned_texts, raising=False)
+
     def serve(**rules: Any) -> int:
         for field, entries in held.items():
             rules[field] = {**entries, **rules.get(field, {})}
@@ -360,7 +368,9 @@ async def steward(plane, monkeypatch):  # noqa: F811
         return installed
 
     serve()
-    return SimpleNamespace(serve=serve, hooked=hooked, hub=hub, customers=ids["customers"])
+    return SimpleNamespace(
+        serve=serve, hooked=hooked, hub=hub, customers=ids["customers"], accounts=ids["accounts"]
+    )
 
 
 @pytest.mark.parametrize("listed", list(_LISTED))
@@ -410,6 +420,15 @@ async def test_a_review_holds_back_the_names_a_steward_does_not_read(steward, ca
     with pytest.raises(ApiError) as refused:
         await _explanation()
     assert refused.value.code == "entity.name_not_weighted"
+
+
+@pytest.mark.parametrize("case", list(_HELD_BACK))
+async def test_a_review_names_no_name_found_in_a_text_the_steward_does_not_read(steward, case):
+    # REQ-2281 (amended 2026-12-14): a name found in text records no text it came from, so it is
+    # shown only to a steward reading every scanned text whole.
+    steward.serve(**_HELD_BACK[case](steward.accounts))
+    out = await _review()
+    assert [s["alias"] for s in out["suggestions"]] == ["A1"] and out["hidden_count"] == 2
 
 
 async def test_a_review_names_no_hub_row_the_steward_is_not_served(steward):
@@ -649,3 +668,115 @@ async def test_refused_crosswalk_rows_a_steward_does_not_read_as_they_are_are_co
     out = await entities_router.crosswalk_refusals(_request("entity_steward"))
     assert out == {"refusals": [], "hidden_count": 1}
     assert hook.asked == []
+
+
+# --- REQ-2281 (amended 2026-12-14): names found in text, and an excluded link's raw value --------
+
+_FOUND = {
+    "entity": "text_person",
+    "norm_value": "ada",
+    "display_value": "Ada",
+    "confidence": 0.9,
+    "mentions": 3,
+    "examples": ["Ada wrote"],
+    "approved": False,
+    "rejected": False,
+    "found_by": "model",
+}
+
+
+@pytest.fixture
+def found_names(steward, monkeypatch):
+    async def found_values(_conn):
+        return [_FOUND]
+
+    monkeypatch.setattr("provisa.entities.text.found.found_values", found_values)
+    return steward
+
+
+async def _found(role: str = "entity_steward") -> dict:
+    from provisa.api.admin import entity_text_router
+
+    return await entity_text_router.list_found_values(_request(role))
+
+
+async def test_a_steward_reading_every_scanned_text_whole_is_shown_found_names(found_names):
+    hook = found_names.hooked(_Hook())
+    out = await _found()
+    assert [v["norm_value"] for v in out["values"]] == ["ada"] and out["hidden_count"] == 0
+    [asked] = hook.asked
+    assert str(found_names.accounts) in asked.tables
+
+
+@pytest.mark.parametrize("answer", [{"approved": False}, {"additional_filter": "id = 1"}])
+async def test_a_denial_or_a_filter_refuses_found_names(found_names, answer, monkeypatch):
+    monkeypatch.setattr("provisa.audit.pipeline.write_denial", AsyncMock(return_value=None))
+    _hook_on(monkeypatch, found_names.accounts, _Hook(**answer))
+    with pytest.raises(ApprovalDenied):
+        await _found()
+
+
+@pytest.mark.parametrize("case", list(_HELD_BACK))
+async def test_found_names_of_a_text_the_steward_does_not_read_whole_are_counted(found_names, case):
+    found_names.serve(**_HELD_BACK[case](found_names.accounts))
+    hook = found_names.hooked(_Hook())
+    out = await _found()
+    assert out["values"] == [] and out["hidden_count"] == 1
+    assert hook.asked == []
+
+
+async def test_found_names_are_counted_for_a_reader_who_is_no_steward(found_names):
+    out = await _found("analyst")
+    assert out == {"can_decide": False, "values": [], "hidden_count": 1}
+
+
+def _exclusion(raw: str | None) -> dict:
+    return {
+        "id": 1,
+        "hub_key": "k1",
+        "reason": "not this one",
+        "excluded_by": "s",
+        "reversed": False,
+        "reversal_reason": None,
+        "domain_id": "crm",
+        "table_name": "customers",
+        "column_name": "email",
+        "raw_value": raw,
+    }
+
+
+@pytest.fixture
+def excluded(steward, monkeypatch):
+    from provisa.entities import store
+
+    async def exclusions(_conn, _name):
+        return [_exclusion("bob@x.com")]
+
+    monkeypatch.setattr(store, "exclusions", exclusions)
+    return steward
+
+
+async def test_an_excluded_links_raw_value_is_shown_where_its_column_is_read_whole(excluded):
+    from provisa.api.mcp import entity_tools
+
+    hook = excluded.hooked(_Hook())
+    page = await entities_router.get_entity(_request("entity_steward"), "party")
+    assert [e.get("raw_value") for e in page["exclusions"]] == ["bob@x.com"]
+    assert str(excluded.customers) in hook.asked[0].tables
+    described = await entity_tools.describe_entity(
+        appmod.state, "entity_steward", _request("entity_steward"), "party"
+    )
+    assert [e.get("raw_value") for e in described["exclusions"]] == ["bob@x.com"]
+
+
+@pytest.mark.parametrize("case", list(_HELD_BACK))
+async def test_an_excluded_links_raw_value_of_a_column_not_read_whole_is_hidden(excluded, case):
+    from provisa.api.mcp import entity_tools
+
+    excluded.serve(**_HELD_BACK[case](excluded.customers))
+    page = await entities_router.get_entity(_request("entity_steward"), "party")
+    assert page["exclusions"][0]["hidden"] and "raw_value" not in page["exclusions"][0]
+    described = await entity_tools.describe_entity(
+        appmod.state, "entity_steward", _request("entity_steward"), "party"
+    )
+    assert "raw_value" not in described["exclusions"][0]

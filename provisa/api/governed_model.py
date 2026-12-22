@@ -98,6 +98,10 @@ class GovernedModel:
     # REQ-203: the further tables each served entity table's values come from, by its id
     # (provisa.entities.governance.value_inputs): what the approval hook is asked for with it.
     entity_value_inputs: dict[int, frozenset[int]] = field(default_factory=dict)
+    # REQ-2281 (amended 2026-12-14): the columns each served hub and values table's rows may come
+    # from (provisa.entities.governance.HeldInput): its rows of a source a role does not read
+    # whole are withheld from it.
+    entity_held_inputs: list[Any] = field(default_factory=list)
     # REQ-1942: why every request into this environment is refused, while it stands -- a Test
     # (fake) environment whose model holds a sensitive column with no fake. None when the
     # environment serves.
