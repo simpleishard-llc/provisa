@@ -287,7 +287,7 @@ def test_every_graphql_answer_is_the_apps_json_response(monkeypatch):
     assert isinstance(answered, AppJSONResponse)
     # A Decimal as the string of its exact digits (REQ-1867, amended 2026-11-02); before, the
     # float jsonable_encoder gave.
-    assert bytes(answered.body) == b'{"data":{"orders":[{"amount":"2.50"}]}}'
+    assert untimed(json.loads(bytes(answered.body))) == {"data": {"orders": [{"amount": "2.50"}]}}
 
     async def _redirected(compiled, *args, **kwargs):
         return compiled.root_field, None, {"redirect_url": "https://x/r", "row_count": 3}, None
@@ -306,7 +306,9 @@ def test_every_graphql_answer_is_the_apps_json_response(monkeypatch):
     monkeypatch.setattr(endpoint, "_handle_mutation", _mutation_body)
     mutated = h.call('mutation { insert_orders(objects: [{region: "eu"}]) { affected_rows } }')
     assert isinstance(mutated, AppJSONResponse)
-    assert bytes(mutated.body) == b'{"data":{"insert_orders":{"affected_rows":1}}}'
+    assert untimed(json.loads(bytes(mutated.body))) == {
+        "data": {"insert_orders": {"affected_rows": 1}}
+    }
 
 
 _HANDLE = {"redirect_url": "https://x/r", "row_count": 30}
