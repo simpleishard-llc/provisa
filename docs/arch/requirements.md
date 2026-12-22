@@ -29275,3 +29275,15 @@ Maintainer 2026-12-22 (relates to [REQ-979](#REQ-979); issue #438). A BARE PIP I
 **Code:** —
 
 **Tests:** —
+
+## 6. Execution, Routing, Caching & Performance
+
+### REQ-2444 · Performance {#REQ-2444}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-22 (relates to [REQ-2404](#REQ-2404), [REQ-2441](#REQ-2441)). THE COMPILED ADAPTER READS SQLITE: the Rust adapter that keeps PostgreSQL reads gains a SQLite driver (the rusqlite crate with SQLite bundled), so a DIRECT read of a SQLite source that the adapter can keep is answered by it, with the same governance, masks, row rules, metering and audit as the Python path and identical answers. Reads it cannot keep stay on the Python path as today.
+
+**Code:** —
+
+**Tests:** —

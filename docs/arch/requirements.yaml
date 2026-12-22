@@ -102059,3 +102059,14 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   value: 'Anyone can try Provisa with one plain install command and query in five minutes.'
   description: 'Maintainer 2026-12-22 (relates to REQ-979; issue #438). A BARE PIP INSTALL STARTS: pip install provisa followed by provisa run --demo starts the server and the default demo, the UI loads and a query returns rows, with no extra named. An optional extra (vector, embedded, demo and the like) adds capability; a feature whose library is missing is refused when it is used, with a message naming the extra that provides it, and never stops the server from starting. The documented quick start is the bare install.'
   scenario: 'Given a fresh Python 3.12 venv; When pip install provisa and provisa run --demo run; Then the server starts and the UI page loads; And the README first query returns rows; And a feature that needs a missing extra, when used, is refused naming that extra.'
+- id: REQ-2444
+  status: proposed
+  target: "2027-Q1"
+  group: 6. Execution, Routing, Caching & Performance
+  category: Performance
+  feature: performance-and-scale-concurrency
+  priority: SHOULD
+  type: behavioral
+  value: 'A SQLite source answers as fast as a PostgreSQL one, so the demo''s first query shows the product''s real speed.'
+  description: 'Maintainer 2026-12-22 (relates to REQ-2404, REQ-2441). THE COMPILED ADAPTER READS SQLITE: the Rust adapter that keeps PostgreSQL reads gains a SQLite driver (the rusqlite crate with SQLite bundled), so a DIRECT read of a SQLite source that the adapter can keep is answered by it, with the same governance, masks, row rules, metering and audit as the Python path and identical answers. Reads it cannot keep stay on the Python path as today.'
+  scenario: 'Given the default demo''s SQLite pets table; When its GraphQL list query is sent repeatedly; Then it is answered by the compiled adapter, not the Python path; And the answer equals the Python path''s for the same request and role; And a masked or row-ruled read gives the same result on both paths.'
