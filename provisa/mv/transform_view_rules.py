@@ -698,8 +698,9 @@ class _Lineage:
         DISTINCT keeps one row of each set of values of every output, so it reads all of them.
         The ORDER BY of a query another reads (a derived table, a CTE, a view below, a subquery)
         is the order that reader is given its rows in, which an order-sensitive output of it keeps
-        (``row_number() OVER ()``, ``array_agg`` without ORDER BY): it is read there too. Only the
-        definition's own (``top``) orders no stored row."""
+        (``row_number() OVER ()``, ``array_agg`` without ORDER BY): it is read there too. The
+        definition's own (``top``) orders no stored row, unless a window of its select list has
+        no order of its own: PostgreSQL then gives it its rows in that order."""
         found: set[tuple[int, str]] = set()
         group = query.args.get("group")
         for node in group.expressions if group is not None else []:
@@ -712,7 +713,12 @@ class _Lineage:
             found |= frozenset().union(*(lin for _, lin in raw))
         bounds = [b for b in (query.args.get("limit"), query.args.get("offset")) if b is not None]
         order = query.args.get("order")
-        if order is not None and (bounds or on is not None or not top):
+        unordered = any(
+            not w.args.get("order") and w.find_ancestor(exp.Query) is query
+            for item in query.expressions
+            for w in item.find_all(exp.Window)
+        )
+        if order is not None and (bounds or on is not None or not top or unordered):
             for node in order.expressions:
                 found |= self._clause(node, raw, scope, ctes, output_first=True)
         for bound in bounds:

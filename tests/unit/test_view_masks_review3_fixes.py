@@ -117,6 +117,12 @@ def test_the_definitions_own_order_still_chooses_no_rows():
     assert _lineage("SELECT id FROM emp ORDER BY ssn")["id"] == {(1, "id")}
 
 
+def test_the_definitions_own_order_reaches_a_window_with_no_order_of_its_own():
+    """PostgreSQL sorts the rows of ``row_number() OVER ()`` by the query's ORDER BY."""
+    lineage = _lineage("SELECT id, row_number() OVER () AS rk FROM emp ORDER BY ssn")
+    assert (1, "ssn") in lineage["rk"]
+
+
 # --- a schema-qualified call's name ----------------------------------------------------------------
 
 
