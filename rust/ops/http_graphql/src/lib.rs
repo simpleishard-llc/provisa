@@ -28,6 +28,8 @@ mod json;
 mod sending;
 #[cfg(unix)]
 mod written;
+// Python's own path counts in it too, wherever it runs.
+pub mod rate;
 
 #[cfg(unix)]
 pub use answer::{Answer, Outcome};
@@ -37,7 +39,10 @@ pub use crate::core::{
     Thrown, Unwritten, Writing,
 };
 #[cfg(unix)]
-pub use front::{Adapter, Cached, CachedTimes, Field, Front, HitHeaders, LogLine, Org, Reads, Secured, Seen, Served, Tracer};
+pub use front::{
+    Adapter, Cached, CachedTimes, Field, Front, HitHeaders, LogLine, Org, Rate, Reads, Secured, Seen, Served, Tracer,
+    RATE_WINDOW_S,
+};
 #[cfg(unix)]
 pub use http::{next, Ask, Next, FAILURE_HEADER};
 

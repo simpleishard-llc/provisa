@@ -7,6 +7,41 @@ use pyo3::prelude::*;
 #[cfg(unix)]
 pub use here::PyAdapter;
 
+/// Where this worker counts each role's requests a second (REQ-369, REQ-2404): Python's middleware
+/// and the adapter in one count. Saved to the shared store by Python in the background.
+#[pyclass(name = "Rates", module = "provisa._encoders.http_graphql", frozen)]
+pub struct PyRates(pub std::sync::Arc<crate::rate::Rates>);
+
+#[pymethods]
+impl PyRates {
+    #[new]
+    fn new() -> Self {
+        Self(std::sync::Arc::default())
+    }
+
+    /// Admits one request of `key` when fewer than `limit` were within `window_s`: whether it was,
+    /// and when it was not the seconds until there is room.
+    fn allow(&self, key: &str, limit: u32, window_s: f64) -> (bool, f64) {
+        match self.0.allow(key, limit, window_s, crate::rate::now()) {
+            Ok(_) => (true, 0.0),
+            Err(wait) => (false, wait),
+        }
+    }
+
+    /// Each bucket asked of lately: its key, its window and the times of the requests admitted
+    /// here that the shared store has not been given.
+    fn take(&self) -> Vec<(String, f64, Vec<f64>)> {
+        let taken = self.0.take(crate::rate::now()).into_iter();
+        taken.map(|unsaved| (unsaved.key, unsaved.window, unsaved.stamps)).collect()
+    }
+
+    /// The shared store holds `total` requests of `key` within its window, the oldest at `oldest`.
+    #[pyo3(signature = (key, total, oldest))]
+    fn settle(&self, key: &str, total: usize, oldest: Option<f64>) {
+        self.0.settle(key, total, oldest, crate::rate::now());
+    }
+}
+
 /// Windows has no listener for an adapter to answer on.
 #[cfg(not(unix))]
 #[pyclass(name = "Adapter", module = "provisa._encoders.http_graphql", frozen)]
@@ -38,9 +73,10 @@ mod here {
     use pyo3::types::{PyBytes, PyList};
     use tokio::sync::mpsc;
 
+    use super::PyRates;
     use crate::{
         json, Adapter, Ask, Cached, Cancel, Connection, Connections, Encoder, Fault, Field, Front, HitHeaders, Org,
-        Part, Pending, Reads, Recorder, Run, Said, Secured, Seen, Served, Started, Statements, Tracer,
+        Part, Pending, Rate, Reads, Recorder, Run, Said, Secured, Seen, Served, Started, Statements, Tracer,
         Unwritten, Writing,
     };
 
@@ -701,6 +737,11 @@ mod here {
         }
     }
 
+    /// The role's requests a second: the bucket it is counted in, and its limit.
+    fn rated(rate: Option<(String, u32)>) -> Option<Rate> {
+        rate.map(|(bucket, limit)| Rate { bucket: bucket.into(), limit })
+    }
+
     /// One org's kept reads.
     #[pyclass(name = "Org", module = "provisa._encoders.http_graphql", frozen)]
     pub struct PyOrg(Arc<Org>);
@@ -728,7 +769,7 @@ mod here {
 
         /// `valid_until`: seconds since the epoch at which the plan is not served any more (the
         /// first replica it reads that its age makes stale for the reader); None: never.
-        #[pyo3(signature = (adapter, headers, body, role, bound, fields, *, epochs, source_id, pool, valid_until, role_limit_ms, record, queue, trace))]
+        #[pyo3(signature = (adapter, headers, body, role, bound, fields, *, epochs, source_id, pool, valid_until, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep(
             &self,
@@ -744,6 +785,7 @@ mod here {
             pool: &str,
             valid_until: Option<f64>,
             role_limit_ms: Option<u64>,
+            rate: Option<(String, u32)>,
             record: Option<Py<PyAny>>,
             queue: &PyQueue,
             trace: Option<Py<PyAny>>,
@@ -784,6 +826,7 @@ mod here {
                 role_limit_ms,
                 served: Served {
                     reads: Reads::Fields(fields),
+                    rate: rated(rate),
                     recorder: recorder(py, queue, record)?,
                     tracer: tracer(adapter, trace),
                 },
@@ -796,7 +839,7 @@ mod here {
 
         /// Keeps a read the response cache answers: from `answers`, under the key `entry`. `names`
         /// and `records` are its root fields'.
-        #[pyo3(signature = (adapter, headers, body, role, answers, entry, names, records, *, epochs, role_limit_ms, record, queue, trace))]
+        #[pyo3(signature = (adapter, headers, body, role, answers, entry, names, records, *, epochs, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep_cached(
             &self,
@@ -811,6 +854,7 @@ mod here {
             records: Vec<Option<Py<PyAny>>>,
             epochs: &PyEpochs,
             role_limit_ms: Option<u64>,
+            rate: Option<(String, u32)>,
             record: Option<Py<PyAny>>,
             queue: &PyQueue,
             trace: Option<Py<PyAny>>,
@@ -834,6 +878,7 @@ mod here {
                             .map(|record| recorder(py, queue, record))
                             .collect::<PyResult<_>>()?,
                     }),
+                    rate: rated(rate),
                     recorder: recorder(py, queue, record)?,
                     tracer: tracer(adapter, trace),
                 },
@@ -866,12 +911,13 @@ mod here {
         origin_headers: (Vec<u8>, Vec<u8>),
         hit_headers: HitParts,
         access_log: bool,
+        rates: Arc<crate::rate::Rates>,
     }
 
     #[pymethods]
     impl PyFront {
         #[new]
-        #[pyo3(signature = (orgs, *, home, secured, anonymous, timeout_s, batch_rows, dated, headers, origin_headers, hit_headers, access_log))]
+        #[pyo3(signature = (orgs, *, home, secured, anonymous, timeout_s, batch_rows, dated, headers, origin_headers, hit_headers, access_log, rates))]
         #[allow(clippy::too_many_arguments)]
         fn new(
             orgs: Vec<(Py<PyOrg>, u64)>,
@@ -885,6 +931,7 @@ mod here {
             origin_headers: (Vec<u8>, Vec<u8>),
             hit_headers: HitParts,
             access_log: bool,
+            rates: &PyRates,
         ) -> PyResult<Self> {
             let timeout = seconds("timeout_s", timeout_s)?;
             let (home, anonymous) = (home.into(), anonymous.into());
@@ -900,6 +947,7 @@ mod here {
                 origin_headers,
                 hit_headers,
                 access_log,
+                rates: rates.0.clone(),
             })
         }
     }
@@ -964,6 +1012,7 @@ mod here {
                     HitHeaders { own: [a.into(), b.into()], to_origin: [c.into(), d.into(), e.into()] }
                 },
                 access_log: front.access_log,
+                rates: front.rates.clone(),
             }));
         }
 
@@ -1261,6 +1310,7 @@ mod here {
 pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>> {
     let m = PyModule::new(py, name)?;
     m.add_class::<PyAdapter>()?;
+    m.add_class::<PyRates>()?;
     #[cfg(unix)]
     {
         m.add_class::<here::PyField>()?;

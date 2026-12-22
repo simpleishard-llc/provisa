@@ -190,6 +190,7 @@ _DECIDES_A_PLAN = frozenset(
         "hot_manager",
         "multitenancy",
         "rate_limiter",
+        "request_rates",
         "schema_boot_id",
         "schema_version",
         "security_high",
@@ -263,6 +264,9 @@ class AppState:
     auth_middleware_active: bool = False  # True only when wire_auth installed AuthMiddleware
     redis_url: str | None = None  # resolved Redis URL (REDIS_URL env or cache.redis_url)
     rate_limiter: Any | None = None  # REQ-369-371: Redis-backed RateLimiter (None until startup)
+    # REQ-369, REQ-2404: each role's requests a second, counted in memory (None until startup).
+    request_rates: Any | None = None
+    _request_rates_task: LongLived | None = None  # REQ-2404: their save to the shared store
     # REQ-1905: server-wide Arrow Flight concurrency ceiling — protects pgwire/Bolt/gRPC/GraphQL
     # (which share the asyncio default executor with Flight) from being starved by a burst of
     # long-running Flight scans. Distinct from max_flight_streams (REQ-369, per-role fairness
@@ -5452,6 +5456,8 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
         await _stop_long_lived(state._term_scan_task)
     if state._temp_keeper_task:
         await _stop_long_lived(state._temp_keeper_task)
+    if state._request_rates_task:
+        await _stop_long_lived(state._request_rates_task)
     if state.hot_manager is not None:
         from provisa.cache.hot_tables import HotTableManager
 

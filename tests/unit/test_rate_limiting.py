@@ -133,6 +133,13 @@ class TestConcurrencyGauge:
         assert r.kv["c"] == 0
 
 
+class _Admits:
+    """Admits every request, as a worker's count does under the limit."""
+
+    def allow(self, key, limit, window_s):
+        return True, 0.0
+
+
 class TestMiddleware:
     @pytest.mark.asyncio
     async def test_returns_429_when_over_limit(self, monkeypatch):
@@ -142,11 +149,11 @@ class TestMiddleware:
         from provisa.api.middleware.rate_limit_middleware import RateLimitMiddleware
 
         class _OverLimiter:
-            async def allow(self, key, limit, window_s):
+            def allow(self, key, limit, window_s):
                 return False, 2.0
 
         fake_state = SimpleNamespace(
-            rate_limiter=_OverLimiter(),
+            request_rates=_OverLimiter(),
             roles={"analyst": {"rate_limit": {"requests_per_second": 1}}},
         )
         monkeypatch.setattr(app_module, "state", fake_state)
@@ -165,7 +172,7 @@ class TestMiddleware:
         import provisa.api.app as app_module
         from provisa.api.middleware.rate_limit_middleware import RateLimitMiddleware
 
-        fake_state = SimpleNamespace(rate_limiter=NoopRateLimiter(), roles={"analyst": {}})
+        fake_state = SimpleNamespace(request_rates=_Admits(), roles={"analyst": {}})
         monkeypatch.setattr(app_module, "state", fake_state)
 
         mw = RateLimitMiddleware(app=lambda *a, **k: None)
@@ -182,7 +189,7 @@ class TestMiddleware:
         import provisa.api.app as app_module
         from provisa.api.middleware.rate_limit_middleware import RateLimitMiddleware
 
-        fake_state = SimpleNamespace(rate_limiter=NoopRateLimiter(), roles={"analyst": {}})
+        fake_state = SimpleNamespace(request_rates=_Admits(), roles={"analyst": {}})
         monkeypatch.setattr(app_module, "state", fake_state)
 
         mw = RateLimitMiddleware(app=lambda *a, **k: None)
@@ -200,7 +207,7 @@ class TestMiddleware:
         import provisa.api.app as app_module
         from provisa.api.middleware.rate_limit_middleware import RateLimitMiddleware
 
-        fake_state = SimpleNamespace(rate_limiter=NoopRateLimiter(), roles={})
+        fake_state = SimpleNamespace(request_rates=_Admits(), roles={})
         monkeypatch.setattr(app_module, "state", fake_state)
 
         mw = RateLimitMiddleware(app=lambda *a, **k: None)
@@ -235,7 +242,7 @@ class _Seen:
     def __init__(self) -> None:
         self.keys: list[str] = []
 
-    async def allow(self, key, limit, window_s):
+    def allow(self, key, limit, window_s):
         self.keys.append(key)
         return True, 0.0
 
@@ -247,7 +254,7 @@ async def test_a_request_acting_in_no_org_is_judged_on_the_platform_plane(two_pl
     tenant registry here refused every such request with a 500."""
     from provisa.api.middleware.rate_limit_middleware import RateLimitMiddleware
 
-    two_planes.rate_limiter = NoopRateLimiter()
+    two_planes.request_rates = _Admits()
     mw = RateLimitMiddleware(app=lambda *a, **k: None)
     ok = {"type": "http", "state": {"role": "platform_admin", "active_org_id": None}}
     assert await mw._process(ok) is None
@@ -263,7 +270,7 @@ async def test_a_request_acting_in_an_org_is_judged_by_that_orgs_roles(two_plane
     from provisa.core.request_context import reset_current_org, set_current_org
 
     seen = _Seen()
-    two_planes.rate_limiter = seen
+    two_planes.request_rates = seen
     mw = RateLimitMiddleware(app=lambda *a, **k: None)
     token = set_current_org("acme")  # as the org-routing middleware binds it
     try:
@@ -288,7 +295,7 @@ class _OnePerBucket:
     def __init__(self) -> None:
         self.spent: set[str] = set()
 
-    async def allow(self, key, limit, window_s):
+    def allow(self, key, limit, window_s):
         if key in self.spent:
             return False, 1.0
         self.spent.add(key)
@@ -311,7 +318,7 @@ async def test_one_orgs_role_cannot_spend_another_orgs_limit(two_planes):
     assert root is not None
     root.roles = {"analyst": {"id": "analyst", "rate_limit": {"requests_per_second": 1}}}
     limiter = _OnePerBucket()
-    two_planes.rate_limiter = limiter
+    two_planes.request_rates = limiter
     mw = RateLimitMiddleware(app=lambda *a, **k: None)
 
     async def _as(org: str | None):
@@ -333,3 +340,39 @@ async def test_one_orgs_role_cannot_spend_another_orgs_limit(two_planes):
         "rl:req:beta:analyst",
         "rl:platform:req:analyst",
     }
+
+
+# --- a role's requests a second, counted in memory (REQ-2404) -------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_workers_count_is_in_memory_and_learns_the_others_from_the_store():
+    """A request is admitted or refused by the worker's own count, with nothing asked of the store;
+    a save gives the store what was admitted and brings back what every worker admitted."""
+    from provisa.api.rate_limit import RequestRates
+
+    store = FakeRedis()
+    one, two = RequestRates(store, tag="one"), RequestRates(store, tag="two")
+    assert one.allow("rl:req:acme:analyst", 3, 1.0) == (True, 0.0)
+    assert one.allow("rl:req:acme:analyst", 3, 1.0) == (True, 0.0)
+    assert store.zsets == {}
+    assert two.allow("rl:req:acme:analyst", 3, 1.0) == (True, 0.0)
+    await one.save()
+    await two.save()
+    assert len(store.zsets["rl:req:acme:analyst"]) == 3
+    # The first saved before the second had: it learns the second's at its next save.
+    await one.save()
+    for worker in (one, two):
+        allowed, retry_after = worker.allow("rl:req:acme:analyst", 3, 1.0)
+        assert not allowed and 0.0 < retry_after <= 1.0
+    # Another org's role has its own.
+    assert two.allow("rl:req:beta:analyst", 3, 1.0) == (True, 0.0)
+
+
+@pytest.mark.asyncio
+async def test_one_workers_count_is_exact():
+    """The middleware and the adapter count in it alike (test_http_graphql_role_rate_limit)."""
+    from provisa.api.rate_limit import RequestRates
+
+    rates = RequestRates(FakeRedis(), tag="w")
+    assert [rates.allow("k", 2, 1.0)[0] for _ in range(3)] == [True, True, False]

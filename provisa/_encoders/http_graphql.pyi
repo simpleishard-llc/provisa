@@ -156,6 +156,7 @@ class Org:
         pool: str,
         valid_until: float | None,
         role_limit_ms: int | None,
+        rate: tuple[str, int] | None,
         record: object | None,
         queue: Queue,
         trace: object | None,
@@ -179,6 +180,7 @@ class Org:
         *,
         epochs: Epochs,
         role_limit_ms: int | None,
+        rate: tuple[str, int] | None,
         record: object | None,
         queue: Queue,
         trace: object | None,
@@ -191,6 +193,21 @@ class Org:
     def __len__(self) -> int: ...
 
 @final
+class Rates:
+    """Where this worker counts each role's requests a second (REQ-369, REQ-2404): Python's
+    middleware and the adapter in one count, saved to the shared store in the background."""
+
+    def __init__(self) -> None: ...
+    def allow(self, key: str, limit: int, window_s: float) -> tuple[bool, float]:
+        """Admits one request of ``key`` when fewer than ``limit`` were within ``window_s``:
+        whether it was, and when it was not the seconds until there is room."""
+    def take(self) -> list[tuple[str, float, list[float]]]:
+        """Each bucket asked of lately: its key, its window, and the times of the requests admitted
+        here that the shared store has not been given."""
+    def settle(self, key: str, total: int, oldest: float | None) -> None:
+        """The shared store holds ``total`` requests of ``key`` within its window, the oldest at
+        ``oldest``."""
+
 class Front:
     """Everything a request is served with, published whole. ``orgs``: each org served here, with
     the model stamp its runtime was loaded at. ``secured``: the kept principals, the access stamps
@@ -215,6 +232,7 @@ class Front:
         origin_headers: tuple[bytes, bytes],
         hit_headers: tuple[tuple[bytes, bytes], tuple[bytes, bytes, bytes]],
         access_log: bool,
+        rates: Rates,
     ) -> Front: ...
 
 @final

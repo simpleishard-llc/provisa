@@ -363,7 +363,7 @@ Every request of these is Python's too:
 | A read that a row limit may cut, when one of its root fields may give more rows than a batch | The warning belongs in the answer's head, which is sent before the last row is read. |
 | A plan that reads a session value, a view within its load window, or a replica whose age alone does not say it is fresh for the reader | More than the plan decides the answer. |
 | A read that asks for the response cache, until the cache holds its answer; every one of them when the cache is off, embedded in the process, or at a URL with options of redis-py's | Python lands an answer and keeps it. The adapter reads a Redis over TCP or TLS, by host, port, login and database. |
-| An org with a role's `requests_per_second`, a person's own entitlement lists, a sandbox, an open debug-trace window | Python counts, narrows or records each request. |
+| An org with a person's own entitlement lists, a sandbox, an open debug-trace window | Python narrows or records each request. |
 | A deployment with an approval hook, high security, or detailed traces | Each request passes a step Python owns. |
 
 ### A read the response cache answers
@@ -430,7 +430,7 @@ Fields run one after another, as they do now.
 | Authentication, `WWW-Authenticate` on 401 | Section 2. Python writes the 401. |
 | Org from the host, environment header, sandbox touch, trace scope | The host is part of the principal's lookup. The environment header goes to Python. A sandbox's requests go to Python, which records the touch. |
 | High security needs `X-Provisa-KMS-Key` | Part of `Epochs.governance`. With high security on, requests go to Python. |
-| Rate limit per org and role, 429 and `Retry-After` | A role with `requests_per_second` goes to Python, which holds the one shared counter. A role without one has no counter to update. |
+| Rate limit per org and role, 429 and `Retry-After` | Python's middleware and the adapter count in one count per worker, held in memory (`rate.rs`). Every 200 ms Python adds the worker's admitted requests to the bucket's Redis sorted set and reads back what every worker admitted in the window. A request over the limit goes to Python, which writes the 429. A request the adapter admitted and then handed to Python is taken out of the count, so Python counts it once. |
 | `X-Provisa-Cache`, `Cache-Control`, `Date`, `Server`, content type with charset | Written as Python writes them. A served answer is `MISS`, as a request with no cache opt-in is now, or `HIT` with its age. |
 | Access log line | The same line, logged in batches by the drain thread. |
 | Server span, request facts | With tracing off nothing is recorded (REQ-2403). With it on, the drain thread emits the same span with the request's own start and end, with the rows it answered, without the times of the pipeline's stages, which it does not run, and counts each statement with its own time. An answer of the response cache has the times of its two stages: finding it (`stage.cache.ms`) and writing it (`stage.encode.ms`). A request in a debug-trace window goes to Python. |

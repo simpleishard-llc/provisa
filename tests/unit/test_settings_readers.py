@@ -899,16 +899,21 @@ def test_the_rate_limiter_is_built_on_the_configured_redis(settings_plane, monke
     monkeypatch.setattr(
         rate_limit, "build_rate_limiter", lambda url: built.append(url) or f"limiter:{url}"
     )
-    state = types.SimpleNamespace(redis_url=None, rate_limiter=None)
+    # REQ-2404: each role's requests a second are saved to the same Redis.
+    monkeypatch.setattr(
+        rate_limit, "build_request_rates", lambda url: built.append(url) or f"rates:{url}"
+    )
+    state = types.SimpleNamespace(redis_url=None, rate_limiter=None, request_rates=None)
     monkeypatch.setenv("REDIS_URL", "redis://env.example:6379")
     _store(settings_plane, cache__redis_url="rediss://stored.example:6380")
     app_loaders.apply_redis_settings(state)
     assert state.redis_url == "rediss://stored.example:6380"
-    assert built == ["rediss://stored.example:6380"]
+    assert built == ["rediss://stored.example:6380"] * 2
     assert state.rate_limiter == "limiter:rediss://stored.example:6380"
+    assert state.request_rates == "rates:rediss://stored.example:6380"
     # A config reload is not a restart: the limiter built at boot stays.
     app_loaders.apply_redis_settings(state)
-    assert built == ["rediss://stored.example:6380"]
+    assert built == ["rediss://stored.example:6380"] * 2
     assert "build_rate_limiter" not in inspect.getsource(app_module.create_app)
 
 

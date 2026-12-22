@@ -174,6 +174,8 @@ def apply_redis_settings(state: "AppState") -> None:
     state.redis_url = redis_url()
     if state.rate_limiter is None:
         state.rate_limiter = rate_limit.build_rate_limiter(state.redis_url)
+    if state.request_rates is None:
+        state.request_rates = rate_limit.build_request_rates(state.redis_url)
 
 
 def _apply_server_and_engine_config(
