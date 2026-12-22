@@ -503,3 +503,15 @@ def test_postgresql_s_cpu_and_buffers_a_request_are_set_side_by_side(tmp_path: P
     assert "zone_trips_1 |" not in table
     for line in CORES_LINES:
         assert line in table
+
+
+def test_a_round_kept_compressed_is_read_like_one_kept_plain(tmp_path: Path) -> None:
+    import lzma
+
+    plain, kept = tmp_path / "plain", tmp_path / "kept"
+    plain.mkdir()
+    kept.mkdir()
+    part = {"rows": [{"form": "two_lists_100"}]}
+    (plain / "nested-lean.json").write_text(json.dumps(part))
+    (kept / "nested-lean.json.xz").write_bytes(lzma.compress(json.dumps(part).encode()))
+    assert nr.read([plain, kept], "lean") == [part | {"run": "lean 1"}, part | {"run": "lean 2"}]

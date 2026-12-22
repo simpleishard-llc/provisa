@@ -46,6 +46,7 @@ import cores
 import margin as mg
 import nested_forms as nf
 from nested_report import table
+from raw_bench import read_result
 from statements import planless
 
 Step = Mapping[str, Any]
@@ -89,9 +90,11 @@ def _number(value: float, limit_s: float) -> str:
 
 
 def read(directories: Iterable[Path], part: str) -> list[dict[str, Any]]:
-    """Part ``part`` of every round that played it, each named in ``run`` by the part and its count."""
-    files = [d / f"nested-{part}.json" for d in directories]
-    held = [json.loads(f.read_text()) for f in files if f.exists()]
+    """Part ``part`` of every round that played it, each named in ``run`` by the part and its count.
+    A results page keeps a round's part as ``.json.xz``: its every request's time makes it tens of
+    megabytes plain."""
+    files = [d / f"nested-{part}.json{xz}" for d in directories for xz in ("", ".xz")]
+    held = [read_result(f) for f in files if f.exists()]
     return [p | {"run": f"{part} {n}"} for n, p in enumerate(held, 1)]
 
 
