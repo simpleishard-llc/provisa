@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Kenneth Stott
+# Canary: bbf73e55-4fb0-4708-997e-2f9e22820005
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -39,20 +40,29 @@ LAST_ENDED = 12
 
 
 def _where(stack: list[dict] | None) -> str:
-    """The first frame in a spec or helper of the e2e suite, as file:line."""
-    for frame in stack or []:
-        file = str(frame.get("file", ""))
-        if "/e2e/" in file and "node_modules" not in file:
-            return f"{file.rsplit('/e2e/', 1)[1]}:{frame.get('line')}"
-    return "?"
+    """Each frame in a spec or helper of the e2e suite as file:line, innermost first: the helper
+    a spec line called, and the spec line that called it."""
+    frames = [
+        f"{str(frame['file']).rsplit('/e2e/', 1)[1]}:{frame.get('line')}"
+        for frame in stack or []
+        if "/e2e/" in str(frame.get("file", "")) and "node_modules" not in str(frame["file"])
+    ]
+    return " < ".join(frames) or "?"
 
 
 def _title(step: dict) -> str:
-    return str(step.get("title") or step.get("method") or "?")
+    """The step's title, its subtitle and its parameters (the locator a click is waiting on)."""
+    parts = [str(step.get("title") or step.get("method") or "?")]
+    if step.get("subtitle"):
+        parts.append(str(step["subtitle"]))
+    if step.get("params"):
+        parts.append(json.dumps(step["params"], sort_keys=True)[:300])
+    return " ".join(parts)
 
 
 def steps_of(trace: bytes) -> tuple[list[dict], list[tuple[dict, dict]]]:
-    """The open steps (in start order) and the ended ones (with their end), of one test.trace."""
+    """The open steps (in start order) and the ended ones that started before the last open one
+    (with their end), of one test.trace: the teardown after a timeout is left out."""
     started: dict[str, dict] = {}
     ended: list[tuple[dict, dict]] = []
     for line in trace.decode("utf-8", errors="replace").splitlines():
@@ -63,7 +73,12 @@ def steps_of(trace: bytes) -> tuple[list[dict], list[tuple[dict, dict]]]:
             started[event["callId"]] = event
         elif event.get("type") == "after" and event.get("callId") in started:
             ended.append((started.pop(event["callId"]), event))
-    return list(started.values()), ended
+    open_steps = list(started.values())
+    if open_steps:
+        last = max(step.get("startTime", 0) for step in open_steps)
+        ended = [(begun, end) for begun, end in ended if begun.get("startTime", 0) <= last]
+        ended.sort(key=lambda pair: pair[0].get("startTime", 0))
+    return open_steps, ended
 
 
 def report(test_dir: Path) -> None:

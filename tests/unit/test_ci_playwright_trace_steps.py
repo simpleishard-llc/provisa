@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: fa01d23c-4f2b-4dc7-8eb5-b5e1c8c2f287
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -33,10 +34,9 @@ def _module():
     return module
 
 
-def _frame(line: int) -> list[dict]:
-    return [
-        {"file": "/w/provisa-ui/node_modules/playwright/lib/x.js", "line": 1},
-        {"file": "/w/provisa-ui/e2e/syncing-admin.spec.ts", "line": line},
+def _frame(*lines: int) -> list[dict]:
+    return [{"file": "/w/provisa-ui/node_modules/playwright/lib/x.js", "line": 1}] + [
+        {"file": "/w/provisa-ui/e2e/syncing-admin.spec.ts", "line": line} for line in lines
     ]
 
 
@@ -53,20 +53,31 @@ def _failed_test(results: Path, name: str, events: list[dict] | None) -> None:
             archive.writestr("test.trace", _trace(events))
 
 
-def test_the_open_step_and_the_ended_ones_are_printed_with_where_the_spec_called_them(
+def test_the_open_step_and_the_ended_ones_before_it_are_printed_with_where_the_spec_called_them(
     tmp_path: Path, capsys
 ):
     events = [
-        {"type": "before", "callId": "1", "title": 'Fill "x"', "stack": _frame(80)},
+        {"type": "before", "callId": "1", "startTime": 1, "title": 'Fill "x"', "stack": _frame(80)},
         {"type": "after", "callId": "1"},
-        {"type": "before", "callId": "2", "title": "Click option", "stack": _frame(70)},
+        {
+            "type": "before",
+            "callId": "2",
+            "startTime": 2,
+            "title": "Click",
+            "stack": _frame(70, 87),
+        },
         {"type": "after", "callId": "2", "error": {"message": "strict mode violation\nmore"}},
         {
             "type": "before",
             "callId": "3",
-            "title": "Click getByTestId('syncing-provider')",
-            "stack": _frame(66),
+            "startTime": 3,
+            "title": "Click",
+            "params": {"selector": "internal:role=option"},
+            "stack": _frame(70, 88),
         },
+        # The teardown after the timeout is not what the test was doing.
+        {"type": "before", "callId": "4", "startTime": 4, "title": "Close context"},
+        {"type": "after", "callId": "4"},
     ]
     _failed_test(tmp_path, "syncing-admin-a-data-catal-core", events)
     # A passed test (no error-context.md) is not read.
@@ -78,8 +89,10 @@ def test_the_open_step_and_the_ended_ones_are_printed_with_where_the_spec_called
     assert out == [
         "=== steps of syncing-admin-a-data-catal-core",
         '  ended  Fill "x"  @ syncing-admin.spec.ts:80',
-        "  ended  Click option  @ syncing-admin.spec.ts:70  ERROR: strict mode violation",
-        "  OPEN   Click getByTestId('syncing-provider')  @ syncing-admin.spec.ts:66",
+        "  ended  Click  @ syncing-admin.spec.ts:70 < syncing-admin.spec.ts:87"
+        "  ERROR: strict mode violation",
+        '  OPEN   Click {"selector": "internal:role=option"}'
+        "  @ syncing-admin.spec.ts:70 < syncing-admin.spec.ts:88",
     ]
 
 
