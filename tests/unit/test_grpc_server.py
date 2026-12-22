@@ -700,3 +700,140 @@ class TestGroupNodes:
         assert msg.status == "open" and not msg.HasField("user")
         msg = _node("Inquiry", {"status": "open", "user": "Ada"})
         assert not msg.HasField("user")
+
+
+class _Ceiling:
+    """The commercial plugin's contract (REQ-1044): the stream re-wrapped, ended with the tier
+    refusal at the row past the ceiling -- never a short result."""
+
+    def __init__(self, ceiling: int) -> None:
+        self.ceiling = ceiling
+
+    def enforce_output_cap(self, result, caps, plan):
+        from provisa.api.errors import ApiError
+        from provisa.executor.result import StreamingQueryResult
+
+        ceiling = self.ceiling
+
+        def _batches():
+            seen = 0
+            for batch in result.batches():
+                seen += len(batch)
+                if seen > ceiling:
+                    raise ApiError(
+                        402,
+                        "billing.tier_cap_exceeded",
+                        f"The {plan} plan answers at most {ceiling} rows",
+                        plan=plan,
+                    )
+                yield batch
+
+        return StreamingQueryResult(
+            _batches(), column_names=list(result.column_names), column_types=result.column_types
+        )
+
+
+def _capped_direct_plan():
+    """A DIRECT plan of a trial org: the tier's output-row ceiling bound to it (REQ-1044)."""
+    from provisa.transpiler.router import Route
+
+    return stand_in_plan(
+        warnings=[],
+        no_rows_yet=False,
+        answer_parts=False,
+        row_limit=None,
+        materialize=None,
+        auto_deliver=None,
+        route=Route.DIRECT,
+        source_id="pg1",
+        sql="SELECT id, amount FROM orders",
+        exec_params=None,
+        bound_statement=lambda pools, values=None: _ORDERS,
+        audit_written=False,
+        audit=MagicMock(),
+        cache_opt_in=False,
+        cache_hit=None,
+        cache_missed=(),
+        cache_ttl=None,
+        response_cacheable=True,
+        role_id="admin",
+        table_ids=(),
+        live_caps=(),
+        live_caps_org=None,
+        tier_caps=object(),
+        tier_plan="trial",
+    )
+
+
+class TestDirectOutputCeiling:
+    """REQ-1044: a DIRECT gRPC read ends at the plan's output-row ceiling with the tier's 402
+    refusal, audited 402, as the ENGINE route's stream does -- never past it, never short."""
+
+    async def _run(self, monkeypatch, ceiling: int, *, streams: bool):
+        monkeypatch.setattr("provisa.core.commerce.load", lambda: _Ceiling(ceiling))
+        pb2, msg_cls = _make_pb2_module("Orders", ["id", "amount"])
+        state = _make_state()
+        state.source_pools = handed(MagicMock())
+        state.source_pools.has.return_value = True
+        state.source_pools.supports_stream.return_value = streams
+        rows = [[i, i] for i in range(7)]
+        fake_stream = AsyncMock()
+        fake_stream.column_names = ["id", "amount"]
+        fake_stream.column_types = None
+        fake_stream.fetch = AsyncMock(side_effect=[rows[0:3], rows[3:6], rows[6:7], []])
+        state.source_pools.open_stream = AsyncMock(return_value=fake_stream)
+        servicer = ProvisaServicer(state, pb2)
+        context = AsyncMock(spec=grpc.aio.ServicerContext)
+        context.invocation_metadata.return_value = [("x-provisa-role", "admin")]
+        request = MagicMock()
+        request.limit = 0
+        plan = _capped_direct_plan()
+        with (
+            patch(
+                "provisa.grpc.query_ir.grpc_table_to_graphql",
+                return_value=("{ orders { id amount } }", {}),
+            ),
+            patch(
+                "provisa.api.generated_plan.compile_generated_graphql",
+                return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
+            ),
+            patch(
+                "provisa.pgwire._pipeline._govern_and_route_compiled",
+                new_callable=AsyncMock,
+                return_value=plan,
+            ),
+            patch(
+                "provisa.pgwire._pipeline.finalize_audit",
+                new_callable=AsyncMock,
+            ) as audit,
+            patch.object(
+                state.federation_engine,
+                "execute_native",
+                new_callable=AsyncMock,
+                return_value=_result(["id", "amount"], rows),
+            ),
+        ):
+            sent = [m async for m in servicer._handle_query(request, context, "Orders")]
+        return _rows(msg_cls, sent), audit, context, fake_stream
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ceiling", [2, 4], ids=["first-batch", "after-first-batch"])
+    @pytest.mark.parametrize("streams", [True, False], ids=["streamed", "buffered"])
+    async def test_a_direct_read_past_the_ceiling_is_refused_402(
+        self, monkeypatch, ceiling, streams
+    ):
+        sent, audit, context, fake_stream = await self._run(monkeypatch, ceiling, streams=streams)
+        assert len(sent) <= ceiling  # never a row past the ceiling
+        assert [c.args[1] for c in audit.await_args_list] == [402]
+        context.abort.assert_awaited_once()
+        assert "at most" in context.abort.await_args.args[1]
+        if streams:
+            fake_stream.close.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("streams", [True, False], ids=["streamed", "buffered"])
+    async def test_a_direct_read_under_the_ceiling_is_whole(self, monkeypatch, streams):
+        sent, audit, context, _ = await self._run(monkeypatch, 7, streams=streams)
+        assert [r.get("id", 0) for r in sent] == list(range(7))  # proto3 omits a zero
+        assert [c.args[1] for c in audit.await_args_list] == [200]
+        context.abort.assert_not_awaited()
