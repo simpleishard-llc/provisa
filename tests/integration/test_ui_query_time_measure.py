@@ -146,13 +146,14 @@ def test_the_explorers_query_time_measured(
         results, settled_s = bench.measure(instance.url, url, WARM, phases=True)
         meta = {**_meta(instance), "settled after /ready and Vite (s)": f"{settled_s:.1f}"}
         table = bench.render(results, meta)
+        with capsys.disabled():  # the tables in the lane's log, beside its artifact
+            print("\n" + table, flush=True)
         # Beside the run's junit file: a lane uploads its own results directory (results/<lane>/),
         # and a directory of results/ that is not a lane's is reported as a lane with no junit.
         out = Path(request.config.option.xmlpath).parent
+        out.mkdir(parents=True, exist_ok=True)  # junit writes its file only as the run ends
         (out / "ui-query-time.md").write_text(table)
         (out / "ui-query-time.json").write_text(json.dumps(bench.as_json(results), indent=1))
-        with capsys.disabled():  # the tables in the lane's log, beside its artifact
-            print("\n" + table, flush=True)
         for series in results:
             spaced = series.variant is bench.SPACED
             assert len(series.samples) == (bench.SPACED_REQUESTS if spaced else WARM + 1)
