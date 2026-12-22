@@ -25,7 +25,7 @@ So a failure is read in the log without downloading the report artifact.
     playwright_trace_steps.py <test-results dir>
 
 Exits 0: the listing is a report, not a verdict (the lane's own result stands). A failed test
-with no trace is named as such.
+with no trace, or one whose trace cannot be read, is named as such.
 """
 
 from __future__ import annotations
@@ -102,7 +102,7 @@ def stuck_calls(trace: bytes) -> list[tuple[dict, list[str]]]:
             stuck.append(call)
         elif kind == "log" and call in started:
             logs.setdefault(call, []).append(str(event.get("message", "")))
-        elif kind == "after" and call in started and not event.get("error"):
+        elif kind == "after" and call in stuck and not event.get("error"):
             stuck.remove(call)
     return [(started[call], logs.get(call, [])) for call in stuck]
 
@@ -139,7 +139,12 @@ def report(test_dir: Path) -> None:
 def main(argv: list[str]) -> int:
     results = Path(argv[1] if len(argv) > 1 else "test-results")
     for context in sorted(results.glob("*/error-context.md")):
-        report(context.parent)
+        # One unreadable trace is named in the listing; it neither stops the others nor fails
+        # the lane's After step, whose verdict is not this listing's.
+        try:
+            report(context.parent)
+        except (zipfile.BadZipFile, json.JSONDecodeError, KeyError, OSError) as error:
+            print(f"  the trace could not be read: {type(error).__name__}: {error}")
     return 0
 
 

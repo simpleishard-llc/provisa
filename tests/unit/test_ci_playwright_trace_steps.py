@@ -144,3 +144,18 @@ def test_the_core_ui_lane_prints_the_steps_after_the_error_contexts():
     contexts = after.index("error-context.md; do")
     steps = after.index('playwright_trace_steps.py" test-results')
     assert contexts < steps
+
+
+def test_an_unreadable_trace_is_named_and_the_next_test_is_still_read(tmp_path: Path, capsys):
+    broken = tmp_path / "a-core"
+    broken.mkdir()
+    (broken / "error-context.md").write_text("# page snapshot\n")
+    (broken / "trace.zip").write_bytes(b"not a zip")
+    _failed_test(tmp_path, "b-core", [{"type": "before", "callId": "1", "title": "Click"}])
+
+    assert _module().main(["x", str(tmp_path)]) == 0
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "=== steps of a-core"
+    assert out[1].startswith("  the trace could not be read: BadZipFile")
+    assert out[2:] == ["=== steps of b-core", "  OPEN   Click  @ ?"]
