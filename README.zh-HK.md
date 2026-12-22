@@ -225,7 +225,9 @@ Provisa 以這種方式管理系統時間，亦即它記錄一個版本的時間
 ### pip（任何作業系統） {: #pip-any-os }
 
 ```bash
-pip install provisa
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install "provisa[embedded,demo]"
 provisa run --demo
 ```
 

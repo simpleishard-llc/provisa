@@ -225,7 +225,9 @@ Un rol con acceso a dominios, RLS y columnas enmascaradas tiene todas las capas 
 ### pip (cualquier sistema operativo)
 
 ```bash
-pip install provisa
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install "provisa[embedded,demo]"
 provisa run --demo
 ```
 

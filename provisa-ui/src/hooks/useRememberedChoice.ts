@@ -8,9 +8,10 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// A list's filter chip, remembered per viewer in browser storage so the list reopens as it was
-// left. A per-viewer convenience, so every storage access is wrapped: a private window or blocked
-// site data must never break the list, it just does not remember. A list's search box remembers
+// A list's filter chip, or a page's view (the Schema Explorer's SDL or ERD), remembered per viewer
+// in browser storage so the page reopens as it was left. A per-viewer convenience, so every storage
+// access is wrapped: a private window or blocked site data must never break the page, it just does
+// not remember. A list's search box remembers
 // itself (components/admin/FilterInput).
 
 import { useCallback, useState } from "react";

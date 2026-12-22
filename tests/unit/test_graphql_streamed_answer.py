@@ -897,3 +897,101 @@ async def test_a_client_gone_before_the_first_byte_leaves_nothing_landed(monkeyp
     assert reads.opened == ["a", "b"]
     assert scratch.dropped() == ["c"]
     assert _keys(store) == []
+
+
+# --------------------------------------------------------------------------- the tier ceiling
+
+
+class _PetCursor:
+    """A DIRECT source's server-side cursor of ``n`` pets, three to a fetch."""
+
+    def __init__(self, n: int) -> None:
+        self.column_names = ["id", "name"]
+        self.column_types = ["integer", "text"]
+        self.libpq_columns = None
+        self._left = [(i, f"p{i}") for i in range(n)]
+        self.closed = False
+
+    async def fetch(self, size: int) -> list[tuple]:
+        batch, self._left = self._left[:3], self._left[3:]
+        return batch
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+async def _direct_answer_past_ceiling(monkeypatch, ceiling: int) -> tuple[Any, Any, list[int]]:
+    """A trial org's GraphQL read of a DIRECT PostgreSQL source over HTTP, its plan bound to an
+    output-row ceiling of ``ceiling`` (REQ-1044); the real terminal (``open_plan_rows``) reads
+    the cursor. Returns the answer (or the refusal raised), the cursor and the audit statuses."""
+    from tests.unit.test_graphql_stream_rows import _DIRECT, _Ceiling, _Pools
+
+    monkeypatch.setattr("provisa.core.commerce.load", lambda: _Ceiling(ceiling))
+    cursor = _PetCursor(7)
+
+    class _PetPools(_Pools):
+        async def open_stream(self, source_id: str, statement: Any) -> Any:
+            return cursor
+
+    audits: list[int] = []
+
+    async def _govern(statement: Any, role_id: str, **kw: Any) -> Any:
+        return stand_in_plan(
+            route=Route.DIRECT,
+            source_id="pg",
+            sources={"pg"},
+            sql="SELECT id, name FROM pets",
+            direct=_DIRECT,
+            answer_parts=True,
+            tier_caps=object(),
+            tier_plan="trial",
+            stamp=P._mint_stamp(),
+        )
+
+    async def _audit(plan: Any, status: int, state: Any = None, **kw: Any) -> None:
+        audits.append(status)
+
+    monkeypatch.setattr(P, "govern_graphql_stream", _govern)
+    monkeypatch.setattr(P, "finalize_audit", _audit)
+    monkeypatch.setattr(P, "graphql_part_keep", lambda plan, state: None)
+    monkeypatch.setattr(P, "_response_cache_org_id", lambda state: "acme")
+    monkeypatch.setattr(E, "_record_per_source_stats", lambda *a, **k: None)
+    state = SimpleNamespace(
+        response_cache_store=_store(), redis_url=None, source_pools=_PetPools(cursor)
+    )
+    with collecting():
+        try:
+            response = await E._streamed_answer(
+                [_compiled("pets", _FLAT)], None, state, "r", _FIELD_ARGS
+            )
+            body = b"".join([chunk async for chunk in response.body_iterator])
+        except HTTPException as exc:
+            return exc, cursor, audits
+    return (response, json.loads(body)), cursor, audits
+
+
+async def test_a_direct_read_past_the_tier_ceiling_before_its_first_row_is_refused_402(
+    monkeypatch,
+):
+    from provisa.api.errors import ApiError
+
+    refused, cursor, audits = await _direct_answer_past_ceiling(monkeypatch, 2)
+    assert isinstance(refused, ApiError)
+    assert (refused.status_code, refused.code) == (402, "billing.tier_cap_exceeded")
+    assert cursor.closed
+    assert audits == [402]
+
+
+async def test_a_direct_read_past_the_tier_ceiling_after_its_first_rows_ends_with_the_refusal(
+    monkeypatch,
+):
+    (response, document), cursor, audits = await _direct_answer_past_ceiling(monkeypatch, 4)
+    assert response.status_code == 200  # the first rows were already answered
+    assert document == {
+        "data": {"pets": [{"id": i, "name": f"p{i}"} for i in range(3)]},
+        # The late frame every streamed root's failure is written as (``cache.parts._guarded``),
+        # as the ENGINE route's refusal past its first rows is.
+        "errors": [{"message": "402: The trial plan answers at most 4 rows", "path": ["pets"]}],
+    }
+    assert cursor.closed
+    assert audits == [402]

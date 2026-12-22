@@ -16,7 +16,7 @@ response passes before it leaves. A response that reaches it after the deadline 
 not sent — the client is told the request timed out, naming the transport and the setting,
 whatever the route had produced (a result, or an error of its own shaped from the same expiry).
 A response already streaming when the deadline passes ends there, a subscription's excepted
-(:func:`outlive_deadline`).
+(:func:`outlive_deadline`), and a document that ends itself excepted (:func:`stream_document`).
 
 The timeout reply is not interrupted by the deadline it reports. The watchdog raises into the
 request thread again every period until the deadline's scope ends (``request_deadline``), so a
@@ -33,6 +33,8 @@ from __future__ import annotations
 import json
 import logging
 import math
+import weakref
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from provisa.api.errors import timeout_error
@@ -40,6 +42,9 @@ from provisa.core import request_deadline
 from provisa.core.request_deadline import Deadline
 
 log = logging.getLogger(__name__)
+
+# The deadlines whose response is a document that ends itself when they pass (stream_document).
+_ending_themselves: weakref.WeakSet[Deadline] = weakref.WeakSet()
 
 
 def outlive_deadline() -> None:
@@ -57,6 +62,25 @@ def outlive_deadline() -> None:
         deadline.stop()
         deadline.expires = math.inf
     request_deadline.unbind()
+
+
+async def stream_document(send_body: Callable[[], Awaitable[None]]) -> None:
+    """Send a streamed GraphQL document (REQ-2399) with ``send_body``. When the request's deadline
+    passes while it streams, the document ends itself, well formed at status 200: the open list
+    closed and the timeout in its errors (REQ-1905, amended 2026-12-22; ``cache.parts``). The
+    connection is never left with an unterminated body.
+
+    So nothing is raised into the body: the thread's shield is held while it is sent, and the
+    watchdog raises nothing there. The deadline still ends the read -- the statement in flight is
+    cancelled through its driver at expiry, and the stream checks it between batches -- where the
+    document can be closed. This boundary does not cut the body it lets through."""
+    deadline = request_deadline.current()
+    shield = request_deadline.shielded()
+    with shield.lock:
+        shield.settle()
+        if deadline is not None:
+            _ending_themselves.add(deadline)
+        await send_body()
 
 
 async def _send_timeout(send: Any, deadline: Deadline) -> None:
@@ -106,7 +130,7 @@ async def serve_within_deadline(
                 return
             started = True
         elif message["type"] == "http.response.body":
-            if streaming and deadline.fired:
+            if streaming and deadline.fired and deadline not in _ending_themselves:
                 raise deadline.expired_error()
             streaming = streaming or bool(message.get("more_body"))
         await send(message)

@@ -153,6 +153,9 @@ def log_record_processor() -> Any:
     return _Redacting()
 
 
+_ACCESS_LOGGER = "uvicorn.access"  # its records carry (client, method, path, version, status)
+
+
 class RedactingFilter(logging.Filter):
     """Redacts a log record's message and exception text before any handler formats it: on
     every handler (stdout, files, the OTel bridge), so container logs carry what the OTel
@@ -160,10 +163,17 @@ class RedactingFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         org = current_org.get()  # a filter runs as the record is written, in the writer's context
-        message = record.getMessage()
-        redacted = redaction.redact(message, org)
-        if redacted != message:
-            record.msg, record.args = redacted, None
+        if record.name == _ACCESS_LOGGER and isinstance(record.args, tuple):
+            # uvicorn's AccessFormatter unpacks the five arguments itself: redact each in place
+            # and keep the tuple's shape.
+            record.args = tuple(
+                redaction.redact(arg, org) if isinstance(arg, str) else arg for arg in record.args
+            )
+        else:
+            message = record.getMessage()
+            redacted = redaction.redact(message, org)
+            if redacted != message:
+                record.msg, record.args = redacted, None
         if record.exc_info and record.exc_text is None:
             record.exc_text = logging.Formatter().formatException(record.exc_info)
         if record.exc_text:
