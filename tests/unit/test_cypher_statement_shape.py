@@ -361,3 +361,17 @@ async def test_a_moment_s_rows_are_its_text_s(pipe, where):
         pipe.state.schema_version += 1  # nothing kept: translated on its own text
         await _bolt(pipe, text, {})
         assert answered(*pipe.governed[-1]) == rows, text
+
+
+@SURFACES
+async def test_a_table_of_an_untyped_source_fails_the_request(pipe, send):
+    """REQ-1877: a published table whose source has no known kind breaks the guarantee the build
+    gives every reader; the request that reads the statement's values fails, naming it, as it does
+    on every surface, and is never planned on its own text in silence."""
+    from provisa.pgwire.statement_shape import UntypedSource
+
+    pipe.state.tables.append({"id": 99, "source_id": "gone"})
+    await send(pipe, _QUERY.format(1), {})  # the first is planned on its own text, unread
+    for value in (2, 3):
+        with pytest.raises(UntypedSource, match=r"99 \(source 'gone'\)"):
+            await send(pipe, _QUERY.format(value), {})

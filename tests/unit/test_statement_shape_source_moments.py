@@ -178,6 +178,9 @@ def _on(p, platform: str):
     p.state.source_types["pg"] = platform
     if platform == "clickhouse":
         p.state.federation_engine = _CLICKHOUSE_ENGINE
+        # As the real state: the active org runs no engine of its own (REQ-1418), so the engine
+        # URL is the deployment's (``configured_engine_url``).
+        p.state.active_engine_url = None
     return p
 
 
@@ -209,6 +212,38 @@ async def test_a_date_of_such_a_source_stays_in_the_text(pipeline, ask, platform
 async def test_a_clickhouse_date_is_lifted(pipeline, ask):  # noqa: F811
     p = _on(pipeline, "clickhouse")
     plans = [await ask(p, _PLACED.format(value)) for value in (1, 2, 3)]
+    assert p.calls["govern"] == 2
+    assert plans[2].exec_params, plans[2].sql
+
+
+#: A ClickHouse server's address: the engine selected as ``clickhouse`` runs the server an engine
+#: URL names (``ClickHouseBackend._new_runtime``), whatever key selected it.
+_SERVER_URL = "clickhouse://default:x@127.0.0.1:1/default"
+
+
+@pytest.mark.parametrize("url", [_SERVER_URL, "clickhouse+native://default:x@127.0.0.1:1/default"])
+@pytest.mark.parametrize("ask", [_sql, _built])
+async def test_a_date_on_a_clickhouse_server_selected_as_clickhouse_stays_in_the_text(
+    pipeline,  # noqa: F811
+    monkeypatch,
+    ask,
+    url,
+):
+    """The product is what runs, not the key that selected it: a ClickHouse server is not chDB, so
+    no request binds a date on it (REQ-1877, amended 2026-12-21)."""
+    monkeypatch.setenv("PROVISA_ENGINE_URL", url)
+    p = _on(pipeline, "clickhouse")
+    for value in (1, 2, 3):
+        plan = await ask(p, _PLACED.format(value))
+        assert not plan.exec_params, plan.sql
+    assert p.calls["govern"] == 3
+
+
+@pytest.mark.parametrize("url", ["chdb://", "chdb:///var/lib/provisa/chdb"])
+async def test_a_date_on_chdb_named_by_its_url_is_lifted(pipeline, monkeypatch, url):  # noqa: F811
+    monkeypatch.setenv("PROVISA_ENGINE_URL", url)
+    p = _on(pipeline, "clickhouse")
+    plans = [await _sql(p, _PLACED.format(value)) for value in (1, 2, 3)]
     assert p.calls["govern"] == 2
     assert plans[2].exec_params, plans[2].sql
 
@@ -376,13 +411,15 @@ async def test_a_clickhouse_date_on_and_beyond_each_edge_answers_as_its_text(
 #: Engine products that share a tested product's dialect, by (dialect, runtime name, engine kind)
 #: as each is built: the SQLAlchemy engine's kind is its URL's scheme (openGauss, CockroachDB, and
 #: ``postgresql`` for YugabyteDB, Greenplum and any PostgreSQL URL), MotherDuck's runtime runs on a
-#: ``duckdb`` store, and a ClickHouse server's kind is ``clickhouse-server``.
+#: ``duckdb`` store, and a ClickHouse server is the one its engine URL names, whatever key
+#: selected it (``clickhouse-server`` or ``clickhouse``).
 _UNTESTED_PRODUCTS = [
     ("postgres", "sqlalchemy", "opengauss"),
     ("postgres", "sqlalchemy", "cockroachdb"),
     ("postgres", "sqlalchemy", "postgresql"),
     ("duckdb", "motherduck", "duckdb"),
     ("clickhouse", "clickhouse", "clickhouse-server"),
+    ("clickhouse", "clickhouse", "clickhouse"),
 ]
 
 
@@ -397,9 +434,12 @@ _UNTESTED_PRODUCTS = [
         ("clickhouse", "Date"),
     ],
 )
-def test_a_moment_on_a_product_no_test_runs_is_not_lifted(dialect, name, kind, platform, native):
+def test_a_moment_on_a_product_no_test_runs_is_not_lifted(
+    monkeypatch, dialect, name, kind, platform, native
+):
     """The product, not its dialect, decides: no test runs the moment forms on these products
     against their text (REQ-1877, amended 2026-12-21)."""
+    monkeypatch.setenv("PROVISA_ENGINE_URL", _SERVER_URL)
     engine = _Engine(dialect, name, kind)
     assert statement_shape._operand_of(_registered(native, platform), platform, engine) is None
 
@@ -430,20 +470,29 @@ def _runtime(build: str, selected: str):
 
 
 @pytest.mark.parametrize(
-    ("build", "selected", "platform", "native", "lifted"),
+    ("build", "selected", "url", "platform", "native", "lifted"),
     [
-        ("build_pg_engine", "pg", "postgresql", "date", True),
-        ("build_duckdb_engine", "duckdb", "duckdb", "DATE", True),
-        ("build_duckdb_engine", "duckdb", "postgresql", "timestamp", True),
-        ("build_clickhouse_engine", "clickhouse", "clickhouse", "Date", True),
-        ("build_motherduck_engine", "motherduck", "duckdb", "DATE", False),
-        ("build_motherduck_engine", "motherduck", "postgresql", "date", False),
-        ("build_clickhouse_engine", "clickhouse-server", "clickhouse", "Date", False),
+        ("build_pg_engine", "pg", None, "postgresql", "date", True),
+        ("build_duckdb_engine", "duckdb", None, "duckdb", "DATE", True),
+        ("build_duckdb_engine", "duckdb", None, "postgresql", "timestamp", True),
+        ("build_clickhouse_engine", "clickhouse", None, "clickhouse", "Date", True),
+        ("build_clickhouse_engine", "clickhouse", "chdb://", "clickhouse", "Date", True),
+        ("build_motherduck_engine", "motherduck", None, "duckdb", "DATE", False),
+        ("build_motherduck_engine", "motherduck", None, "postgresql", "date", False),
+        ("build_clickhouse_engine", "clickhouse-server", _SERVER_URL, "clickhouse", "Date", False),
+        ("build_clickhouse_engine", "clickhouse", _SERVER_URL, "clickhouse", "Date", False),
     ],
 )
-def test_each_built_engine_is_judged_by_its_product(build, selected, platform, native, lifted):
+def test_each_built_engine_is_judged_by_its_product(
+    monkeypatch, build, selected, url, platform, native, lifted
+):
     """The engines as they are built carry the product the moments are keyed by: MotherDuck runs
-    on a ``duckdb`` store and a ClickHouse server shares chDB's builder, and neither is tested."""
+    on a ``duckdb`` store, and the ClickHouse builder runs chDB or the server its engine URL names,
+    whichever key selected it; neither MotherDuck nor a ClickHouse server is tested."""
+    if url is None:
+        monkeypatch.delenv("PROVISA_ENGINE_URL", raising=False)
+    else:
+        monkeypatch.setenv("PROVISA_ENGINE_URL", url)
     operand = statement_shape._operand_of(
         _registered(native, platform), platform, _runtime(build, selected)
     )

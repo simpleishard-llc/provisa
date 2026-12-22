@@ -392,14 +392,17 @@ _EVERY_DAY = frozenset({"date", "timestamp"})
 #: The engine products a moment is bound on, by the engine's runtime name and its backend's
 #: ``engine_kind``: the product, which a dialect does not tell apart. openGauss, CockroachDB,
 #: YugabyteDB and Greenplum speak PostgreSQL's dialect and MotherDuck DuckDB's (its runtime is
-#: ``motherduck`` on a ``duckdb`` store), and a ClickHouse server is not chDB; no test runs the
-#: moment forms on any of them against their text, so each compares a moment as its text alone
-#: (REQ-1877, amended 2026-12-21).
+#: ``motherduck`` on a ``duckdb`` store); no test runs the moment forms on any of them against
+#: their text, so each compares a moment as its text alone (REQ-1877, amended 2026-12-21). The
+#: ClickHouse engine is not keyed here: see :func:`_product`.
 _PRODUCTS: dict[tuple[str, str], str] = {
     ("postgres", "postgres"): "postgresql",
     ("duckdb", "duckdb"): "duckdb",
-    ("clickhouse", "clickhouse"): "chdb",
 }
+#: The ClickHouse engine's runtime name. Its selection key (``clickhouse`` or
+#: ``clickhouse-server``) does not say what it runs: its runtime is built from the engine URL
+#: whichever key selected it (``ClickHouseBackend._new_runtime``).
+_CLICKHOUSE = "clickhouse"
 #: The moments an engine product (:data:`_PRODUCTS`) compares bound as it compares them written in
 #: the text, in every session zone, by the kind of source the column is read from, and the days it
 #: does so on (None: every day). Each pair is one a test runs every moment form of, on and beyond
@@ -450,7 +453,7 @@ def _operand_of(registered: Any, platform: str | None, engine: Any) -> Operand |
         # (:data:`_PRODUCTS`) or a pair not listed: a moment is compared as its text alone.
         if platform is None or engine is None:
             return None
-        product = _PRODUCTS.get((engine.name, engine.engine.backend.engine_kind))
+        product = _product(engine)
         if product is None:
             return None
         moments, days = _BOUND_ALIKE.get((product, platform), (frozenset(), None))
@@ -470,6 +473,29 @@ def _operand_of(registered: Any, platform: str | None, engine: Any) -> Operand |
         size = numeric_size(name.replace("decimal", "numeric", 1))
         return None if size is None else Operand("decimal", size[0] - size[1], size[1])
     return None
+
+
+def _product(engine: Any) -> str | None:
+    """The engine product ``engine`` runs on, of those a moment is bound on, else None.
+
+    The ClickHouse engine runs what its engine URL names, as ``ClickHouseFederationRuntime``
+    (``from_url``, ``engine_kind``) reads it: chDB with no URL or a ``chdb://`` one, else a
+    ClickHouse server, which compares a moment as its text alone (REQ-1877, amended
+    2026-12-21)."""
+    if engine.name != _CLICKHOUSE:
+        return _PRODUCTS.get((engine.name, engine.engine.backend.engine_kind))
+    from urllib.parse import urlparse
+
+    from provisa.federation.engine import configured_engine_url
+
+    url = configured_engine_url()
+    return "chdb" if not url or urlparse(url).scheme == "chdb" else None
+
+
+class UntypedSource(LookupError):
+    """A published table's source has no known kind: the build types every source it reads
+    before any reader of its tables runs (``app._rebuild_schemas_impl``), so this is that
+    guarantee broken, and fails the request on every surface (REQ-1877)."""
 
 
 @dataclass(frozen=True)
@@ -511,14 +537,16 @@ def _platforms(state: Any) -> dict[int, str]:
     """Each published table's source kind. The build types every source it reads, from the
     registered source rows, before any reader of its tables runs (``app._rebuild_schemas_impl``);
     a view's is the typed ``derived`` source (``startup_seed``). A table whose source is not typed
-    breaks that guarantee, and is named."""
+    breaks that guarantee, and is named (:class:`UntypedSource`)."""
     untyped = sorted(
         f"{table['id']} (source {table['source_id']!r})"
         for table in state.tables
         if table["source_id"] not in state.source_types
     )
     if untyped:
-        raise LookupError(f"tables published from a source of no known kind: {', '.join(untyped)}")
+        raise UntypedSource(
+            f"tables published from a source of no known kind: {', '.join(untyped)}"
+        )
     return {table["id"]: state.source_types[table["source_id"]] for table in state.tables}
 
 
@@ -923,6 +951,8 @@ class ShapeRequest:
         try:
             with _proof():
                 found = await analyse()
+        except UntypedSource:
+            raise  # REQ-1877: a broken guarantee fails the request, as it does on every surface
         except Exception as exc:  # allow-ble: REQ-1877, a shape not proven is kept per text; the request is planned on its own text next, where any error of its own is raised
             return self._per_text(f"it is not read with its values bound: {exc}")
         if not found:
