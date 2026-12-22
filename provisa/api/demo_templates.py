@@ -319,15 +319,18 @@ async def build_entities(config: Any, org_id: str) -> list[str]:
     (REQ-2006, REQ-2281): its hubs, links and edges stand in the template's store, which each
     sandbox is given (demo_sandbox.carry_landed_data). Nothing else builds them before the
     entities' first interval has passed, and a sandbox opened meanwhile refused every read of one
-    as no registered table. Returns the entities not built, each with why; empty when every one is
-    or the demo declares none.
+    as no registered table. Every entity is refreshed, then each other entity view not built yet is
+    built once (a link view of a domain only its documents reach). Returns the entities not built,
+    each with why; empty when every one is or the demo declares none.
 
     Each entity is judged once no build of it is under way: the template's event loop builds an
     entity view too (entities.views.generate), under the entity's lock, and a refresh here that
     loses the view's claim to that build returns before it ends. Read then, the entity was
     'running', and the template failed."""
     from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, refresh_all, scan_book
+    from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.entities import views
     from provisa.entities.model import EntityRefused
     from provisa.entities.runner import EntityRefreshFailed
 
@@ -337,6 +340,10 @@ async def build_entities(config: Any, org_id: str) -> list[str]:
     token = set_current_org(org_id)
     try:
         await refresh_all()
+        # Then each other entity view that is not built yet, once: a domain's link view that only
+        # a document reaches (a text target, entities.views.declared) belongs to no entity's
+        # refresh, and its sandbox is given its build (demo_replicas.carry_entity_view_builds).
+        await views.first_builds(state)
         statuses = {}
         for name in names:
             async with held(ENTITY_LOCKS, (*bound(), name)):

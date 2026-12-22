@@ -27,6 +27,7 @@ import pytest
 from provisa.api import _entity_tables, demo_replicas, demo_sandbox, demo_templates
 from provisa.core import org_files
 from provisa.core.request_context import require_current_org, reset_current_org, set_current_org
+from provisa.entities import views
 from provisa.entities.runner import EntityRefreshFailed, ScanStatus
 
 pytestmark = pytest.mark.unit
@@ -46,6 +47,20 @@ def books(monkeypatch) -> dict:
     return held
 
 
+@pytest.fixture(autouse=True)
+def first_builds(monkeypatch) -> list[tuple[str, str]]:
+    """Each first-builds pass, as (the org bound, what the scan book held of 'customer' then)."""
+    ran: list[tuple[str, str]] = []
+
+    async def _first_builds(state) -> list[str]:
+        held = _entity_tables.scan_book().statuses.get("customer")
+        ran.append((require_current_org(), held.state if held else "none"))
+        return []
+
+    monkeypatch.setattr(views, "first_builds", _first_builds)
+    return ran
+
+
 def _refresh(monkeypatch, refresh) -> None:
     monkeypatch.setattr(_entity_tables, "refresh_all", refresh)
 
@@ -61,6 +76,21 @@ async def test_a_templates_entities_are_built_bound_to_it(monkeypatch, books):
     _refresh(monkeypatch, refresh)
     assert await demo_templates.build_entities(_config("Customer", "document"), _TEMPLATE) == []
     assert bound == [_TEMPLATE]
+
+
+async def test_a_templates_other_entity_views_are_built_after_its_entities(
+    monkeypatch, books, first_builds
+):
+    """A domain's link view that only the demo's documents reach (a text target) belongs to no
+    entity's refresh. Built by nothing in the template, its sandbox was refused as the template's
+    record held no build of it (hasuramigration: entity_links__store, run 51074014586)."""
+
+    async def refresh() -> None:
+        _entity_tables.scan_book().statuses["customer"] = ScanStatus("built")
+
+    _refresh(monkeypatch, refresh)
+    assert await demo_templates.build_entities(_config("customer"), _TEMPLATE) == []
+    assert first_builds == [(_TEMPLATE, "built")]
 
 
 async def test_a_demo_that_declares_no_entity_builds_none(monkeypatch, books):
