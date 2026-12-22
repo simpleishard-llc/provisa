@@ -11,12 +11,14 @@
 """What is wrong with a Cypher read Polly would put on the Graph page, before it gets there.
 
 The statement is parsed, translated against the role's own label map and checked as the role, by
-the steps the Cypher endpoint runs before it executes anything -- nothing is executed. An invalid
+the steps the Cypher endpoint runs before it executes anything -- nothing is executed. In the
+user's graph session (REQ-2176) the map is the session's overlay of it, as the endpoint's is: a
+label the session holds is matched as the Cypher page matches it. An invalid
 statement never reaches the page: the chat answers the navigate with the real error, and Polly
 corrects the statement from it.
 """
 
-# Requirements: REQ-1795, REQ-1848, REQ-2376
+# Requirements: REQ-1795, REQ-1848, REQ-2176, REQ-2376
 
 from __future__ import annotations
 
@@ -57,12 +59,15 @@ def _unreturned_relationships(ast: Any, columns: dict[str, str]) -> str | None:
 
 
 async def check_graph_read(state: Any, role_id: str, query: str) -> GraphRead:
-    """``query`` checked for the Graph page as ``role_id``."""
+    """``query`` checked for the Graph page as ``role_id``, in the graph session bound now (the
+    user's, REQ-2176) when one is."""
     from provisa.api.rest.cypher_drawing import graph_columns
     from provisa.api.rest.cypher_exec import _build_label_map
     from provisa.api.role_surface import role_surface
     from provisa.compiler.sql_rewrite import make_semantic_sql
+    from provisa.compiler import temp_tables
     from provisa.compiler.sql_validator import validate_sql
+    from provisa.ephemeral import seam
     from provisa.gql.graph_rewriter import apply_graph_rewrites
     from provisa.cypher.named_references import wildcard_problem
     from provisa.cypher.parser import CypherParseError, parse_cypher
@@ -80,7 +85,10 @@ async def check_graph_read(state: Any, role_id: str, query: str) -> GraphRead:
     surface = role_surface(state, role_id)
     if surface is None:
         return GraphRead(f"the schema of role {role_id!r} is not loaded", {})
-    label_map = _build_label_map(surface.context, role_id, state, query)
+    model_map = _build_label_map(surface.context, role_id, state, query)
+    # REQ-2176: the session's overlay of the role's map, as the Cypher endpoint compiles over it.
+    temp = temp_tables.current()
+    label_map = seam.label_map(model_map, temp)
     try:
         # The role's label map: an unbound name that is a bound variable's property is offered.
         ast = parse_cypher(query, label_map)
@@ -94,6 +102,7 @@ async def check_graph_read(state: Any, role_id: str, query: str) -> GraphRead:
     try:
         sql_ast, _params, graph_vars = cypher_to_sql(ast, label_map, {})
         sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
+        sql_ast = seam.expand(sql_ast, label_map, model_map, temp)
     except (
         CypherTranslateError,
         CypherCrossSourceError,

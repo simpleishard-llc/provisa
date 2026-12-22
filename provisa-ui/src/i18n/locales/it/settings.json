@@ -257,6 +257,12 @@
       "role_grant_notice_days": {
         "label": "Preavviso prima della scadenza di una concessione di ruolo o delle sue voci",
         "help": "Quanti giorni prima che scada una concessione di ruolo, o una sua voce di diritto, o che la concessione venga rimossa per inutilizzo, il titolare e gli amministratori dell'organizzazione ricevono un'email."
+      },
+      "approval_hook": {
+        "remember_s": {
+          "label": "Ricorda le approvazioni per",
+          "help": "Per quanti secondi la risposta del servizio di approvazione a una query viene riutilizzata per la stessa query della stessa persona; 0, il valore predefinito, interroga il servizio ogni volta. Attivo, il servizio non vede più ogni query, e una modifica al servizio impiega fino a questo tempo per avere effetto. Comandi e scritture sono sempre sottoposti. Una modifica vale dalla query successiva, senza riavvio."
+        }
       }
     },
     "server": {
