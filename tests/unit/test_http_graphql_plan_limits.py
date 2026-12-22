@@ -36,6 +36,7 @@ from tests.plan_limits_plugin import PLANS, Plugin
 from tests.served_redis import ServedRedis
 from tests.unit.test_http_graphql_adapter import (
     _PYTHONS,
+    _TRIPS_TABLE,
     _ask,
     _connect,
     _kept,
@@ -126,6 +127,13 @@ _TRIPS = "query($n: Int!) { trips(order_by: {id: asc}, limit: $n) { id zone } }"
 _EVERY_TRIP = "{ trips(order_by: {id: asc}) { id zone } }"
 _BY_KEY = ("query($id: Int!) { trips_by_pk(id: $id) { id zone } }", {"id": 1})
 _COUNTED = ("{ trips_aggregate { aggregate { count } } }", None)
+#: A trip's three stops: a row by its key with its stops is three rows of its statement.
+_STOPS_TABLE = """
+CREATE TABLE public.stops (id integer PRIMARY KEY, trip_id integer);
+INSERT INTO public.stops VALUES (1, 1), (2, 1), (3, 1)
+"""
+_SEEN = ["org_admin", "analyst", "masked"]
+_WITH_STOPS = ("query($id: Int!) { trips_by_pk(id: $id) { id stops { id } } }", {"id": 1})
 #: The row cap the role's reads are governed by unless a test sets another
 #: (``limits.default_row_limit``): it is the bound the statement states at its end.
 _ROW_CAP = 100
@@ -141,7 +149,33 @@ def store():
 @pytest.fixture(scope="module")
 def server(postgres, store):  # noqa: F811
     env = {"PROVISA_REDIS_EMBEDDED": "0", "REDIS_URL": store.url()}
-    with _launched(postgres, "provisa_plan_limits", env=env) as boot:
+    stops = {
+        "source_id": "fares-pg",
+        "domain_id": "sales",
+        "schema": "public",
+        "table": "stops",
+        "columns": [
+            {"name": n, "data_type": "integer", "visible_to": _SEEN, "is_primary_key": n == "id"}
+            for n in ("id", "trip_id")
+        ],
+    }
+    trip_stops = {
+        "id": "trip-stops",
+        "source_table_id": "trips",
+        "target_table_id": "stops",
+        "source_column": "id",
+        "target_column": "trip_id",
+        "cardinality": "one-to-many",
+        "graphql_alias": "stops",
+    }
+    with _launched(
+        postgres,
+        "provisa_plan_limits",
+        env=env,
+        setup=_TRIPS_TABLE + ";" + _STOPS_TABLE,
+        tables=(stops,),
+        relationships=[trip_stops],
+    ) as boot:
         yield boot
 
 
@@ -260,6 +294,29 @@ def test_a_read_the_trials_limit_may_refuse_stays_pythons(
     assert pythons.status == status, pythons
     if status == 402:
         assert json.loads(pythons.body)["code"] == "billing.tier_cap_exceeded", pythons
+
+
+def test_a_row_by_its_key_read_with_a_list_is_answered_as_python_answers_it(server, on_plan):
+    """The output-row limit counts its statement's rows: its list's, more than the limit, are
+    nested in its one row, so Python answers it whole and the read is kept."""
+    on_plan("trial")
+    _kept_as_pythons(server, *_WITH_STOPS)
+    answer = json.loads(_ask(server, *_WITH_STOPS).body)
+    assert len(answer["data"]["trips_by_pk"]["stops"]) == 3, answer
+
+
+def test_a_larger_limit_than_a_kept_reads_is_answered_as_python_answers_it(server, on_plan):
+    """A role of no row cap states the limit it asks for at its statement's end: within the trial's
+    output-row limit, the read is kept; past it, another read, refused by Python."""
+    on_plan("trial")
+    _kept(server, _TRIPS, {"n": 2}, role="org_admin")
+    refused = _ask(server, _TRIPS, {"n": 3}, role="org_admin", **_PYTHONS)
+    assert refused.status == 402, refused
+    served = _state(server)["served"]
+    for _ in range(4):
+        answer = _ask(server, _TRIPS, {"n": 3}, role="org_admin")
+        assert (answer.status, json.loads(answer.body)) == (402, json.loads(refused.body))
+    assert _state(server)["served"] == served
 
 
 def test_a_change_of_plan_ends_what_was_kept_under_the_old_one(server, on_plan):

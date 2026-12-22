@@ -580,7 +580,7 @@ class Observed:
             kept_reads.check_answer(
                 answered.plan,
                 cached=self.hit is not None,
-                most=functools.partial(_most_rows, answered, state),
+                most=functools.partial(_most_rows, answered, state, of_statement=True),
             )
             # REQ-2066: judged per field; a field of a windowed view stays Python's, cached or not.
             kept_reads.check_windows(state, answered.compiled.table_ids, answered.plan.table_ids)
@@ -821,11 +821,16 @@ def _check_cut(fields: list[Any], state: Any) -> None:
             raise kept_reads.Pythons("a row limit may cut it past one batch")
 
 
-def _most_rows(answered: Any, state: Any) -> int | None:
-    """The most rows the field's statement can return: one for a row by its key or an aggregate of
-    no list; else what its statement states (``kept_reads.most_rows``), or None."""
+def _most_rows(answered: Any, state: Any, *, of_statement: bool = False) -> int | None:
+    """The most rows the field answers: one for a row by its key or an aggregate of no list; else
+    what its statement states (``kept_reads.most_rows``), or None. ``of_statement``: the rows the
+    statement returns, which the plan's output-row limit counts: a row by its key with a list
+    nested in it is read as one row for each of the list's (``sql_gen._rows_repeat_a_root``)."""
+    from provisa.compiler.sql_gen import _rows_repeat_a_root
+
     compiled = answered.compiled
-    if compiled.single_row or (compiled.is_aggregate and not compiled.has_nodes):
+    by_key = compiled.single_row and not (of_statement and _rows_repeat_a_root(compiled.columns))
+    if by_key or (compiled.is_aggregate and not compiled.has_nodes):
         return 1
     return kept_reads.most_rows(answered.plan, state)
 
