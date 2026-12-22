@@ -398,9 +398,51 @@ jobs:
           script: tests/maven_jars.py
           path: ~/.cache/provisa-test-jars
 
+  # The Maven repository tests/integration/test_jdbc_driver_e2e.py builds and verifies the JDBC
+  # driver from (its read-only tail, ~/.m2/repository) is filled here, once per change to the
+  # driver's pom, and every core lane restores it. The lanes once restored setup-java's
+  # `cache: maven` entry, which the unit job `mvn test jdbc-driver` saves: it holds no
+  # package- or verify-phase plugin (maven-jar, maven-shade, failsafe's JUnit provider), and a
+  # lane never saves over an exact hit, so every run asked Maven Central for them beside the other
+  # lanes and was refused with HTTP 429 (release 520 run 51126072038, maven-jar-plugin 3.5.0).
+  jdbc-driver-maven:
+    name: JDBC driver Maven repository
+    needs: plan
+    if: github.event_name != 'schedule' && needs.plan.outputs.suite == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Restore the JDBC driver's Maven repository
+        id: restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository
+          key: jdbc-driver-verify-m2-${{ hashFiles('jdbc-driver/pom.xml') }}
+      # `verify` as the test runs it: the unit tests (stubs, seconds) resolve surefire's JUnit
+      # provider, and one IT that skips itself without a server (no -Dprovisa.unheldRole)
+      # resolves failsafe's. A filter that matches no test resolves neither.
+      - name: Resolve what the JDBC driver's verify needs
+        if: steps.restore.outputs.cache-hit != 'true'
+        run: >-
+          mvn -B -f jdbc-driver/pom.xml verify
+          -Dit.test=FlightTransportIT#aRoleTheUserDoesNotHoldIsRefusedWithoutSayingWhetherItExists
+      - name: Cache the JDBC driver's Maven repository
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository
+          key: jdbc-driver-verify-m2-${{ hashFiles('jdbc-driver/pom.xml') }}
+
   suite:
     name: ${{ matrix.lane }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }}
-    needs: [plan, trino-plugins, pgwire-bundles, maven-jars]
+    needs: [plan, trino-plugins, pgwire-bundles, maven-jars, jdbc-driver-maven]
     if: github.event_name != 'schedule' && needs.plan.outputs.suite == 'true'
     # packages: read: the lane pulls the Splunk CIM add-on from the private image
     # ghcr.io/simpleishard-llc/splunk-cim (scripts/fetch-splunk-cim.sh) with this token.
@@ -424,6 +466,7 @@ jobs:
       # tests/integration/test_jdbc_driver_e2e.py (core lane) runs the JDBC driver's Flight IT
       # with Maven against the server it starts; the driver is built for Java 21.
       java: ${{ matrix.lane == 'core' }}
+      jdbc-driver-maven: ${{ matrix.lane == 'core' }}
       trino-plugins: true
       pgwire-bundles: true
       # The jars tests/maven_jars.py pins: a test lands in whichever shard the planner gives it.
