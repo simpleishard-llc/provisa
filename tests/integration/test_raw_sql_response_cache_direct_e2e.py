@@ -17,7 +17,8 @@ cache) over the stack's real Postgres source — a single-source statement takes
 * this deployment runs under uvloop (main.py, REQ-1867), and pgwire's REQ-1863 raw-socket
   passthrough engages there too — so an extended-protocol client (asyncpg) reading binary gets the
   source's raw DataRows, cached undecoded as ``pg_datarows`` and replayed on the HIT;
-* a simple-protocol client (psycopg2) gets the decoded DIRECT stream, cached as ``rows``;
+* a simple-protocol client (psycopg2) gets them too, in text (format 0, which the simple protocol
+  states), cached undecoded as ``pg_datarows`` under that format code;
 * Flight SQL's DIRECT stream is cached as ``rows`` and served through the same rows->Arrow adapter.
 
 A HIT is proven, not inferred: the entry the MISS wrote is located in Redis and trimmed to its
@@ -167,7 +168,7 @@ def test_simple_protocol_direct_stream_miss_then_hit(server):
     before = _entry_keys(server.org_id)
     miss = _psycopg2_rows(server, sql)
     assert len(miss) == 3 and isinstance(miss[0][1], decimal.Decimal)
-    assert _trim_to_second_row(_new_key(server.org_id, before)) == "rows"
+    assert _trim_to_second_row(_new_key(server.org_id, before)) == "pg_datarows"
     assert _psycopg2_rows(server, sql) == miss[1:2]
 
 
