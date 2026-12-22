@@ -20,13 +20,10 @@ from __future__ import annotations
 import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.compiler.naming import relation_key
 from provisa.compiler.stage2 import GovernanceContext
 from tests.sql_text import apply_governance
 from tests.role_state import RoleState
-
-
-def _ref(table: exp.Table) -> str:
-    return f"{table.db}.{table.name}" if table.db else table.name
 
 
 def grants_over(role_id: str, columns: list[str] | tuple[str, ...]) -> dict[str, dict]:
@@ -77,11 +74,16 @@ def write_governance(
 
 
 def target_ref(sql: str) -> str:
-    """``schema.table`` of the table ``sql`` writes."""
+    """The name the governance table map holds the table ``sql`` writes under, as the governance
+    stage reads it (``naming.relation_key``): ``catalog.schema.table`` when the statement names
+    its catalog, else ``schema.table``, else the bare name (REQ-1366: a qualified name never
+    falls back to a shorter one)."""
     tree = sqlglot.parse_one(sql, read="postgres")
     target = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
     assert isinstance(target, exp.Table), sql
-    return _ref(target)
+    key = relation_key(target)
+    assert key is not None, sql
+    return key
 
 
 def admitted(sql: str, gov: GovernanceContext, params: list | None = None) -> str:

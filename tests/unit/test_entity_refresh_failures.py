@@ -98,8 +98,15 @@ def tables(monkeypatch):
         )
     )
     state = SimpleNamespace(
-        model_db=SimpleNamespace(acquire=_acquire), federation_engine=object(), mv_registry=registry
+        model_db=SimpleNamespace(acquire=_acquire),
+        tenant_db=None,
+        federation_engine=object(),
+        mv_registry=registry,
     )
+
+    async def current(**_kwargs) -> bool:
+        # The worker already holds the model as stored: nothing to load.
+        return False
 
     async def refresh_mv(state, mv) -> None:
         # As mv.refresh.refresh_mv runs an entity view's build: its failure is the view's error.
@@ -109,6 +116,7 @@ def tables(monkeypatch):
             state.mv_registry.mark_refresh_failed(mv.id, str(exc))
 
     monkeypatch.setattr(app, "state", state, raising=False)
+    monkeypatch.setattr(app, "_rebuild_schemas", current)
     monkeypatch.setattr(plans, "load_plans", load_plans)
     monkeypatch.setattr(views, "sync", unchanged)
     monkeypatch.setattr(views, "_refresh", refresh_mv)

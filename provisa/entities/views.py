@@ -30,8 +30,8 @@ domain's link and entity edge table is a registered materialized view.
   it grounds, where its inputs moved; a hub view resolves its entity from every feeding domain's
   observations into its links, the hub and its values, and maps it to its broader entities; a
   values view is written by its hub's build; an edge view rebuilds its domain's edges.
-* :func:`first_builds` -- each registered view whose stored table does not stand yet is built once,
-  after the schema build that registered it; :func:`start_first_builds` runs them detached from
+* :func:`first_builds` -- each registered view whose stored table does not stand yet, or whose build
+  is not recorded as completed, is built once, after the schema build that registered it; :func:`start_first_builds` runs them detached from
   that build's after-answer pass, as ``mv.view_rebuild.rebuild_redefined`` runs its rebuilds.
 * :func:`refresh` -- a steward's refresh, a grounding change's and a text scan's: the named
   entities' views, then the edge views, each refreshed by the materialized view machinery.
@@ -627,6 +627,21 @@ def _registered_builds(state: Any) -> list[tuple[ServedTable, "MVDefinition"]]:
     return sorted(out, key=lambda vm: (BUILD_ORDER.index(vm[0].kind), vm[0].table_name))
 
 
+async def seed_builds(state: Any) -> None:
+    """Seed the record of each registered entity view's build (``mv.coordination.ensure_mv_row``)
+    before a refresh builds any. A record seeded is a write to the model: seeded by the refresh of
+    a view, it would leave this worker behind the model it stored, and the next view's refresh
+    refused where its stored rows are of another definition (``mv.refresh``: model_current). The
+    caller brings the worker to the model as stored after it (``_entity_tables``)."""
+    if state.tenant_db is None:
+        return
+    from provisa.mv.coordination import ensure_mv_row
+
+    for _view, mv in _registered_builds(state):
+        if mv.consistency == "shared":
+            await ensure_mv_row(state.model_db, state.tenant_db, mv)
+
+
 async def _refresh(state: Any, mv: "MVDefinition") -> None:
     """``mv`` refreshed by the materialized view machinery, one refresh of it at a time in this
     process: a second (a steward's, while the build a registration started runs) waits for the
@@ -646,8 +661,9 @@ async def _refresh(state: Any, mv: "MVDefinition") -> None:
 
 
 async def first_builds(state: Any) -> list[str]:
-    """Each registered entity view whose stored table does not stand yet, built once through the
-    materialized view machinery, links first. Returns the ids of the builds run. With none
+    """Each registered entity view whose stored table does not stand yet, or whose build no read
+    of its stored rows finds completed (REQ-1920), built once through the materialized view
+    machinery, links first. Returns the ids of the builds run. With none
     registered the store is not asked: an engine with no store of its own (embedded ClickHouse)
     has none to answer (r516 B3).
 
@@ -673,13 +689,19 @@ async def first_builds(state: Any) -> list[str]:
 
 
 async def _first_builds(state: Any) -> list[str]:
+    from provisa.federation.query_residency import builds_completed
+
     builds = _registered_builds(state)
     if not builds:
         return []
     store = entity_store(state, "first builds")
+    # REQ-1920: a view is built once its build completed as a read of its stored rows finds it.
+    # Its stored table standing is not that: the text scanner writes a link table's mentions
+    # into it (``_entity_text``), which a read refuses until the view's build is recorded.
+    completed = await builds_completed(state, [mv for _view, mv in builds])
     ran: list[str] = []
     for view, mv in builds:
-        if await store.exists(view):
+        if mv.id in completed and await store.exists(view):
             continue
         await _refresh(state, mv)
         ran.append(mv.id)
