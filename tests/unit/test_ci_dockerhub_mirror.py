@@ -32,8 +32,6 @@ _STEP = "Docker Hub registry mirror"
 # Steps that load, build or pull an image, or start containers: the mirror restarts the daemon,
 # so it runs before each of them.
 _IMAGE_STEPS = (
-    "Restore images",
-    "Load images",
     "Restore the zaychik image",
     "Prepare",
     "Install minikube and helm",
@@ -111,8 +109,6 @@ def test_lane_runs_the_mirror_before_every_image_load_or_pull():
     steps = _steps("lane.yml", "lane")
     _assert_before_images(steps, "lane.yml:lane")
     for name in (
-        "Restore images",
-        "Load images",
         "Restore the zaychik image",
         "Prepare",
         "Run lane",
