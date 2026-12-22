@@ -45,6 +45,23 @@ test.describe("ChatPanel streaming does not freeze mid-reply", () => {
   test("a real multi-round turn keeps growing until it finishes, not stuck on the first word", async ({
     page,
   }) => {
+    // The bodies of the turn's /admin/mcp/chat responses, read from a clone so the panel still
+    // consumes its own stream as it arrives. A round's text is sent whole when the round ends
+    // (REQ-1823, amended 2026-10-22), so a fast model can finish the turn before any fixed
+    // snapshot: what the panel shows is checked against what the server sent instead.
+    await page.addInitScript(() => {
+      const bodies: Promise<string>[] = [];
+      (window as unknown as { __chatBodies: Promise<string>[] }).__chatBodies = bodies;
+      const original = window.fetch.bind(window);
+      window.fetch = async (...args: Parameters<typeof fetch>) => {
+        const resp = await original(...args);
+        const url = args[0] instanceof Request ? args[0].url : String(args[0]);
+        if (new URL(url, location.href).pathname.endsWith("/admin/mcp/chat")) {
+          bodies.push(resp.clone().text());
+        }
+        return resp;
+      };
+    });
     await page.goto("/sources");
 
     await page.getByTestId("chat-panel-toggle").click();
@@ -63,23 +80,37 @@ test.describe("ChatPanel streaming does not freeze mid-reply", () => {
 
     const lastMessage = panel.locator(".chat-message").last();
 
-    // An early snapshot, well before the model could plausibly have finished — long enough for
-    // at least the first chunk or two to have streamed in, short enough that a real answer
-    // (which takes several seconds of tool calls + generation) can't have completed yet.
-    await page.waitForTimeout(4000);
-    const earlyText = (await lastMessage.textContent()) ?? "";
-
     // Real turns here run tool calls + adaptive thinking + a full explanation — budget generously.
     await expect(sendBtn).toHaveText("Send", { timeout: 120000 });
 
-    const finalText = (await lastMessage.textContent()) ?? "";
+    const finalText = await lastMessage.innerText();
+
+    // The text events of the turn's last response: the reply the last bubble shows.
+    const bodies = await page.evaluate(() =>
+      Promise.all((window as unknown as { __chatBodies: Promise<string>[] }).__chatBodies),
+    );
+    expect(bodies.length).toBeGreaterThan(0);
+    const sentText = bodies[bodies.length - 1]
+      .split("\n\n")
+      .map((block) => block.trim())
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => JSON.parse(line.slice(5).trim()) as { type: string; text: string })
+      .filter((ev) => ev.type === "text")
+      .map((ev) => ev.text)
+      .join("");
 
     // The exact failure mode reported live: frozen at a one- or two-word fragment (e.g. "Let")
     // while the server kept streaming dozens more distinct chunks underneath. A real explanation
     // of multiple schemas is unambiguously longer than that.
     expect(finalText.length).toBeGreaterThan(200);
-    expect(finalText.length).toBeGreaterThan(earlyText.length);
     expect(finalText.trim().split(/\s+/).length).toBeGreaterThan(20);
+    // A frozen bubble stops short of the reply's end: the last words the server sent are on
+    // screen. Words are compared, as markdown renders its marks away (a link shows its label, not
+    // its address).
+    const words = (text: string) => (text.match(/[\p{L}\p{N}]+/gu) ?? []).join(" ");
+    const sentWords = words(sentText.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")).split(" ");
+    expect(sentWords.length).toBeGreaterThan(20);
+    expect(words(finalText)).toContain(sentWords.slice(-8).join(" "));
   });
 
   /**
