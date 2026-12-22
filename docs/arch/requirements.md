@@ -29239,3 +29239,27 @@ Maintainer 2026-12-21 (relates to [REQ-2215](#REQ-2215), [REQ-259](#REQ-259), [R
 **Code:** —
 
 **Tests:** —
+
+## 8. Client Access & Protocols
+
+### REQ-2441 · Observability {#REQ-2441}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-22 (relates to [REQ-1517](#REQ-1517)). THE EXPLORERS SHOW A QUERY'S TIME IN ITS PHASES: beside the run's time, the GraphQL explorer (and every explorer that shows a run's time) shows the server's own timings for that request in four parts: prep (parse, compile or plan lookup, governance), query (execution at the source or engine), audit (the audit record) and stats (collecting the query stats). The server measures each phase and returns it with every response, Query Stats on or off; the browser's round trip stays shown and labelled as such, so the network and proxy time is the difference.
+
+**Code:** —
+
+**Tests:** —
+
+## 6. Execution, Routing, Caching & Performance
+
+### REQ-2442 · Performance {#REQ-2442}
+
+**Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
+
+Maintainer 2026-12-22 (relates to [REQ-2403](#REQ-2403), [REQ-862](#REQ-862), [REQ-1910](#REQ-1910)). OPENTELEMETRY WORK IS OFF THE REQUEST PATH: everything associated with OpenTelemetry (span attributes, redaction, the recent-spans buffer, export to a collector, landing traces) is computed asynchronously, outside the request; a request only records the minimum timing marks it needs and hands them off. AND TRACES ARE ALWAYS LOGGED: with no collector configured, the traces are still recorded in the process's own trace store (the native trace landing of [REQ-862](#REQ-862)), not only held in memory for the live panel.
+
+**Code:** —
+
+**Tests:** —
