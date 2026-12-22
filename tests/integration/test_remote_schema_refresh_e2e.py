@@ -219,39 +219,15 @@ def test_a_grpc_remote_refresh_keeps_its_tables_their_rules_and_its_import_paths
     assert added["success"], added["message"]
 
     # The table's virtual name (its alias when the registration gave it one) is what a rule
-    # names and what SQL reads.
-    tables = _admin_gql(instance, "{ tables { sourceId tableName alias } }")["tables"]
+    # names, and SQL reads it qualified by its domain (REQ-641): the physical schema qualifies
+    # only its stored name, and a qualified name never falls back to the bare one (REQ-1366).
+    tables = _admin_gql(instance, "{ tables { sourceId domainId tableName alias } }")["tables"]
     (row,) = [t for t in tables if t["sourceId"] == source_id]
     virtual = row["alias"] or row["tableName"]
-    # DIAG (temporary): the server's view of the table and its log when SQL refuses it.
-    diag = httpx.post(
-        f"{instance.url}/data/sql",
-        json={"sql": f"SELECT name, species FROM grpc_remote.{virtual}"},
-        headers={"X-Provisa-Role": ADMIN},
-        timeout=_TIMEOUT,
-    )
-    if diag.status_code != 200:
-        full = _admin_gql(
-            instance,
-            "{ tables { id sourceId domainId schemaName tableName alias withdrawn } }",
-        )["tables"]
-        mine = [t for t in full if t["sourceId"] == source_id or "breed" in t["tableName"]]
-        lines = instance.backend_log().splitlines()
-        keep = [
-            ln
-            for ln in lines
-            if any(
-                k in ln.lower()
-                for k in ("grpc", "catalog", "rebuild", "warning", "error", "breed", "traceback")
-            )
-        ]
-        print("DIAG tables:", mine)
-        print("DIAG log:\n" + "\n".join(keep[-300:]))
-        raise AssertionError(f"DIAG {diag.text} tables={mine}")
     _rule_outlives_refresh(
         instance,
         virtual,
-        f"SELECT name, species FROM grpc_remote.{virtual}",
+        f"SELECT name, species FROM {row['domainId']}.{virtual}",
         "species",
         f"/admin/grpc-remote/refresh/{source_id}",
     )
