@@ -182,12 +182,21 @@ def _attach(con: Any, alias: str, dsn: str, *, read_only: bool) -> None:
 
 
 def copy_tables(
-    src: str, src_schema: str, dst: str, dst_schema: str, tables: list[str] | None = None
+    src: str,
+    src_schema: str,
+    dst: str,
+    dst_schema: str,
+    tables: list[str] | None = None,
+    *,
+    leave_out: frozenset[str] = frozenset(),
+    views: bool = False,
 ) -> list[str]:
-    """Copy every table of ``src_schema`` in the store ``src`` -- or those of ``tables`` it holds
-    -- into ``dst_schema`` of the store ``dst``, rows and all, each replacing a table of its name
-    there; the tables copied. Either store is a DuckDB file (a seed) or a PostgreSQL store (a
-    region's); one store may be both, a schema copied within it."""
+    """Copy every table of ``src_schema`` in the store ``src`` but those of ``leave_out`` -- or
+    those of ``tables`` it holds -- into ``dst_schema`` of the store ``dst``, rows and all, each
+    replacing a table of its name there; the tables copied. Either store is a DuckDB file (a seed)
+    or a PostgreSQL store (a region's); one store may be both, a schema copied within it.
+    ``views``: the schema is a views schema, whose views' staged tables
+    (:func:`staged_view_tables`) are left out too."""
     con = _connect()
     try:
         same = src == dst
@@ -202,8 +211,11 @@ def copy_tables(
                 "AND schema_name = ? ORDER BY table_name",
                 [src_schema],
             ).fetchall()
-            if tables is None or r[0] in tables
+            if (r[0] not in leave_out if tables is None else r[0] in tables)
         ]
+        if views:
+            staged = staged_view_tables(names)
+            names = [name for name in names if name not in staged]
         con.execute(f'CREATE SCHEMA IF NOT EXISTS {target}."{dst_schema}"')
         for name in names:
             con.execute(f'DROP TABLE IF EXISTS {target}."{dst_schema}"."{name}"')
@@ -214,6 +226,46 @@ def copy_tables(
         return names
     finally:
         con.close()
+
+
+def staged_view_tables(names: list[str]) -> frozenset[str]:
+    """Of the tables ``names`` of a views schema, those a view's DIRECT build stages its rows in
+    (mv.governed_build.staged_table): the view's table's name and STAGED_SUFFIX, beside it. The
+    build's, not the view's rows: a rebuild replacing one while that schema is copied fails the
+    copy as an entity build's stage table did (entity_build_tables). A view's own table whose
+    name ends in the suffix (``s.direct``'s, ``mv_s__direct``) has no table of the name before
+    it, so it is copied."""
+    from provisa.federation.replica_address import STAGED_SUFFIX
+
+    held = set(names)
+    return frozenset(
+        name
+        for name in names
+        if name.endswith(STAGED_SUFFIX) and name[: -len(STAGED_SUFFIX)] in held
+    )
+
+
+def entity_build_tables(template_org: str) -> frozenset[str]:
+    """The tables a build of each entity of ``template_org``'s demo stages its work in, in its
+    replicas schema (entities.build.Resolution, named by entities.runner): the build's, not the
+    template's data. A build dropping one while that schema is copied failed the copy with
+    "relation ... does not exist" (UI e2e run 50559335304, retail), so a copy leaves them out."""
+    from provisa.api.demo_templates import demo_entities, template_seed
+    from provisa.compiler.naming import entity_stage_name
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.entities.build import Resolution
+    from provisa.entities.served import ENTITY_SCHEMA
+    from provisa.federation.replica_address import replica_table_name
+
+    parts = (*Resolution.STAGES, Resolution.SUGGESTED_STAGE)
+    return frozenset(
+        # The stage table's name as entities.runner's stage_table gives it.
+        replica_table_name(
+            DERIVED_SOURCE_ID, ENTITY_SCHEMA, f"{entity_stage_name(entity, part)}__stage"
+        )
+        for entity in demo_entities(template_seed(template_org))
+        for part in parts
+    )
 
 
 def held_rows(dsn: str, schema: str, tables: list[str]) -> dict[str, int]:
@@ -430,10 +482,20 @@ async def export_seed(template_org: str, demo_directory: Path) -> None:
     seed.unlink(missing_ok=True)
     dsn = f"duckdb:///{seed}"
     replicas = await asyncio.to_thread(
-        copy_tables, store.replicas_url, replicas_schema(template_org, store.region), dsn, _REPLICAS
+        copy_tables,
+        store.replicas_url,
+        replicas_schema(template_org, store.region),
+        dsn,
+        _REPLICAS,
+        leave_out=entity_build_tables(template_org),
     )
     views = await asyncio.to_thread(
-        copy_tables, store.views_url, views_schema(template_org, store.region), dsn, _VIEWS
+        copy_tables,
+        store.views_url,
+        views_schema(template_org, store.region),
+        dsn,
+        _VIEWS,
+        views=True,
     )
     replica_rows, view_rows = await _records(state_db(template_org, store))
     (out / _RECORD).write_text(
@@ -622,6 +684,7 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
     """The template's replicas and views, region by region, into the sandbox's schemas in each
     region's stores, with their record: this node's region's as built for the sandbox's own
     store, another's as that region wrote it."""
+    building = entity_build_tables(template_org)
     for store in await org_region_stores(template_org):
         region = store.region
         await asyncio.to_thread(
@@ -630,6 +693,7 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
             replicas_schema(template_org, region),
             store.replicas_url,
             replicas_schema(org_id, region),
+            leave_out=building,
         )
         await asyncio.to_thread(
             copy_tables,
@@ -637,6 +701,7 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
             views_schema(template_org, region),
             store.views_url,
             views_schema(org_id, region),
+            views=True,
         )
         replicas, builds = await _records(state_db(template_org, store))
         if region == here():

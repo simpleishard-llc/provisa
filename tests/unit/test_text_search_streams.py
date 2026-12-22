@@ -34,7 +34,8 @@ from sqlglot import exp
 
 from provisa.core import request_deadline
 from provisa.pgwire.client_statement import ClientStatement
-from provisa.vector import by_source, text_runtime, text_search
+from provisa.entities.text import patterns as pl
+from provisa.vector import by_source, name_vocabulary, text_runtime, text_search
 from provisa.vector.by_source import Piece, Room, as_sources_finish
 
 QUESTION = "late payment"
@@ -67,6 +68,8 @@ class Databases:
         self.deleted: set[str] = set()
         self.answers_at_once = False
         self.pipeline: Any = None
+        # The names Provisa holds, as one model build read them (REQ-2282 KEYWORD SEARCH): none.
+        self.names = name_vocabulary.HeldNames.of(pl.build([], [], []), {})
 
     def _wait_cancelled(self, source: str) -> None:
         ended = threading.Event()
@@ -175,6 +178,11 @@ def databases(monkeypatch) -> Databases:
     monkeypatch.setattr(_pipeline, "execute_sql_batch", dbs.execute_sql_batch)
     monkeypatch.setattr(_pipeline, "admit_read", dbs.admit_read)
     monkeypatch.setattr(text_runtime, "source_kinds", dbs.source_kinds)
+
+    async def held(_state: Any) -> name_vocabulary.HeldNames:
+        return dbs.names
+
+    monkeypatch.setattr(name_vocabulary, "held", held)
     return dbs
 
 
@@ -306,7 +314,7 @@ async def test_a_read_the_role_is_refused_is_never_named(databases, state):
     alone = await text_runtime.search_as(
         state, "analyst", QUESTION, tables=frozenset({"broken_notes"}), k=3
     )
-    assert alone == {"hits": [], "not_searched": []}
+    assert alone == {"hits": [], "not_searched": [], "corrected": []}
 
 
 def test_the_limit_is_an_operator_setting():
@@ -455,6 +463,39 @@ async def test_a_stream_no_database_answers_ends_in_an_error(databases, app):
     assert SECRET.encode() not in client.raw
 
 
+def _payment_term(databases: Databases, state: Any) -> None:
+    """The glossary term Payment, of the sales domain, and the analyst reading the glossary."""
+    databases.names = name_vocabulary.HeldNames.of(
+        pl.build([], [pl.GlossaryTerm(4, "Payment")], []), {4: {"sales"}}
+    )
+    state.roles["analyst"]["capabilities"].append("glossary_read")
+
+
+async def test_the_stream_says_first_which_words_it_corrected(databases, app, state):
+    """REQ-2282 KEYWORD SEARCH: a word close to a name the reader sees is searched for as that
+    name too, and the start says so before any source answers."""
+    _payment_term(databases, state)
+    client, request = _ask(app, {"question": "late paymnet", "tables": "quick_notes"})
+    await asyncio.wait_for(request, 10)
+    start, quick, done = client.messages
+    (said,) = start["rows"]
+    assert (said["typed"], said["searched_as"]) == ("paymnet", "payment")
+    assert said["row_key"] is None and said["not_searched"] is None
+    assert [r["row_key"] for r in quick["rows"]] == ["1", "2"]
+    assert all(r["typed"] is None for r in quick["rows"])
+    assert done == {"type": "done"}
+
+
+async def test_the_stream_corrects_to_no_term_the_reader_may_not_read(databases, app, state):
+    _payment_term(databases, state)
+    state.roles["analyst"]["capabilities"].remove("glossary_read")
+    client, request = _ask(app, {"question": "late paymnet", "tables": "quick_notes"})
+    await asyncio.wait_for(request, 10)
+    start, *_ = client.messages
+    assert start["rows"] == []
+    assert b'"payment"' not in client.raw
+
+
 async def test_a_source_whose_every_read_is_refused_is_not_named(databases, app):
     """Nothing sent tells of it, the numbering of those alike included."""
     databases.refused = {"broken_notes"}
@@ -579,7 +620,7 @@ async def test_the_mcp_tool_leaves_out_a_source_deleted_since_the_model_was_buil
 async def test_sql_over_deleted_sources_alone_finds_nothing(databases, state):
     databases.deleted = set(databases.kinds)
     found = await text_runtime.search_as(state, "analyst", QUESTION, k=3)
-    assert found == {"hits": [], "not_searched": []}
+    assert found == {"hits": [], "not_searched": [], "corrected": []}
     assert databases.began == []
 
 

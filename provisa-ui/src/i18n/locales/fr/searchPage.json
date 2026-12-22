@@ -23,6 +23,7 @@
     "columnEntities": "Mentions",
     "meaning": "Sens",
     "keyword": "Mot-clé",
+    "corrected": "Recherche également de {{names}}, le nom connu le plus proche de « {{typed}} ».",
     "nothingTagged": "Aucune colonne que vous pouvez lire ne porte l'étiquette natural_language et vous ne pouvez lire aucun document de la bibliothèque : il n'y a rien à rechercher. Étiquetez une colonne de texte dans les colonnes de sa table.",
     "openTables": "Ouvrir Tables",
     "nothingInDomains": "Les domaines cochés dans le sélecteur Domaines de la barre de navigation ne contiennent aucun texte que vous pouvez rechercher.",

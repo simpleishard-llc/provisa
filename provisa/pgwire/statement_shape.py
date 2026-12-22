@@ -553,10 +553,12 @@ def _written(token: str) -> str:
 
 @dataclass(frozen=True)
 class _Seen:
-    """The first plan of a shape, made on its own text: what the proof compares with."""
+    """What the proof compares with of the first plan of a shape, made on its own text. Never the
+    plan's own slot: the shape's slot is in the registry that slot names, which the collector does
+    not see into, so the old model would be held past every rebuild (REQ-2149)."""
 
     tokens: tuple[str, ...]
-    made: Any
+    compared: Any
 
 
 @dataclass(frozen=True)
@@ -625,17 +627,19 @@ class ShapeRequest:
         analyse: Callable[[], Awaitable[dict[int, Operand]]],
         by_shape: Callable[[tuple[int, ...]], Awaitable[Any]],
         same: Callable[[Any, Any, Lifted], bool],
+        compared: Callable[[Any], Any],
     ) -> tuple[Any, Lifted | None]:
         """The request's plan, and the values it binds in it; None: the plan is of its own text.
 
         ``own`` plans the request on its own text and says whether the plan may be kept.
         ``analyse`` gives the positions whose value decides nothing. ``by_shape`` plans, and
         keeps, the statement with the values at those positions bound. ``same``: whether that
-        plan is the first one's statement with the first one's values in it."""
+        plan is the first one's statement with the first one's values in it, given what
+        ``compared`` takes of the first one: what is kept of it until the proof."""
         shape = self._slot("shape", self.text.key())
         known = shape.cached()
         if known is None:
-            return await self._first(shape, own), None
+            return await self._first(shape, own, compared), None
         if known is _PER_TEXT:
             return (await own())[0], None
         first: _Seen | None = None
@@ -661,7 +665,7 @@ class ShapeRequest:
         ):
             proven = first
         if proven is None:
-            return await self._first(proof, own), None
+            return await self._first(proof, own, compared), None
         if isinstance(proven, _Seen):
             made = await self._proven(proven, known, positions, by_shape, same)
             proof.keep(_PER_TEXT if made is None else _PROVEN)
@@ -672,10 +676,15 @@ class ShapeRequest:
             return (await own())[0], None
         return await by_shape(positions), lifted
 
-    async def _first(self, slot: Any, own: Callable[[], Awaitable[tuple[Any, bool]]]) -> Any:
+    async def _first(
+        self,
+        slot: Any,
+        own: Callable[[], Awaitable[tuple[Any, bool]]],
+        compared: Callable[[Any], Any],
+    ) -> Any:
         made, shared = await own()
         if shared:
-            slot.keep(_Seen(self.text.tokens, made))
+            slot.keep(_Seen(self.text.tokens, compared(made)))
         return made
 
     async def _lifts(self, analyse: Callable[[], Awaitable[dict[int, Operand]]]) -> "_Lifts | str":
@@ -707,7 +716,7 @@ class ShapeRequest:
         except Exception as exc:  # allow-ble: REQ-1877, as in _lifts
             self._per_text(f"it is refused with its values bound: {exc}")
             return None
-        if same(made, first.made, theirs):
+        if same(made, first.compared, theirs):
             return made
         self._per_text("a rule or a writer read a value of it")
         return None
