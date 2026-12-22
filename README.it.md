@@ -225,7 +225,9 @@ Un ruolo con accesso ai domini, RLS e colonne mascherate ha tutti i livelli atti
 ### pip (qualsiasi sistema operativo)
 
 ```bash
-pip install provisa
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install "provisa[embedded,demo]"
 provisa run --demo
 ```
 

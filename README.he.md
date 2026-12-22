@@ -225,7 +225,9 @@ Data Vault נכנס באותו אופן, שכבה אחת קודם. Hubs הם מ�
 ### pip (כל מערכת הפעלה)
 
 ```bash
-pip install provisa
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install "provisa[embedded,demo]"
 provisa run --demo
 ```
 

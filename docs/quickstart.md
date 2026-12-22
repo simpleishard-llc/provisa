@@ -2,6 +2,17 @@
 
 To evaluate Provisa without building from source, see the [Quick Start](index.md): download the macOS, Windows or Linux installer and run `provisa start`.
 
+To try the demo from PyPI instead, on Python 3.12:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install "provisa[embedded,demo]"
+provisa run --demo
+```
+
+On Linux, add `--extra-index-url https://download.pytorch.org/whl/cpu` to the install to get the CPU-only torch. The `embedded` extra carries the library the default embedding model runs on, which Provisa needs to start, and `demo` adds the checker the demo's data-quality scan runs. The [CLI reference](cli.md) covers the install in more detail.
+
 This guide is for running Provisa **from the repository**, when you're developing, debugging or contributing.
 
 ---
