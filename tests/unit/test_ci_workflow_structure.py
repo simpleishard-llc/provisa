@@ -5375,9 +5375,9 @@ def test_the_quickstart_harness_passes_the_seed_to_the_clean_install(monkeypatch
     ):
         monkeypatch.setenv(kept, "x")
     monkeypatch.setenv(SEED_ENV, str(tmp_path / "seed"))
-    assert harness._clean_env(tmp_path)[SEED_ENV] == str(tmp_path / "seed")
+    assert harness._clean_env(tmp_path, tmp_path)[SEED_ENV] == str(tmp_path / "seed")
     monkeypatch.delenv(SEED_ENV)
-    assert SEED_ENV not in harness._clean_env(tmp_path)
+    assert SEED_ENV not in harness._clean_env(tmp_path, tmp_path)
 
 
 @pytest.mark.parametrize("workflow", _BUNDLE_STAGING_WORKFLOWS)

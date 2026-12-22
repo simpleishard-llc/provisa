@@ -38,7 +38,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
@@ -74,10 +77,10 @@ def _run_logged(args: list[str], log: Path, env: dict[str, str], timeout: float)
         ).returncode
 
 
-def _clean_env(home: Path) -> dict[str, str]:
-    """A new user's shell: PATH, a locale and a HOME of its own. The licensing sandbox and the
-    session's discarding telemetry receiver (tests/conftest.py) are kept, so the installed Provisa
-    writes no licensing state and exports nowhere outside the test.
+def _clean_env(home: Path, tmp: Path) -> dict[str, str]:
+    """A new user's shell: PATH, a locale, and a HOME and TMPDIR of its own. The licensing sandbox
+    and the session's discarding telemetry receiver (tests/conftest.py) are kept, so the installed
+    Provisa writes no licensing state and exports nowhere outside the test.
 
     The runner's pgwire bundle seed (``SEED_ENV``) is kept when the session names one: the
     quick start workflow restores the bundles its priming job staged and names them, so the
@@ -88,7 +91,7 @@ def _clean_env(home: Path) -> dict[str, str]:
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": str(home),
         "LANG": "C.UTF-8",
-        "TMPDIR": str(home / "tmp"),
+        "TMPDIR": str(tmp),
     }
     for kept in (
         "PROVISA_LICENSING_SANDBOX_DIR",
@@ -179,41 +182,52 @@ def _stop(process: subprocess.Popen) -> None:
             process.wait()
 
 
-def _installed(requirement: str, tmp_path: Path) -> tuple[Path, dict[str, str]]:
+@contextmanager
+def case_env(tmp_path: Path) -> Iterator[dict[str, str]]:
+    """The case's shell: HOME in ``tmp_path``, and a TMPDIR of its own outside it, as short as a
+    login's /tmp. The embedded PostgreSQL opens its unix socket in its data directory under HOME,
+    or in TMPDIR when that path is too long for a socket (107 bytes on Linux). A CI case directory
+    is long enough to rule out both under ``tmp_path`` (pip quick start run 51110256406)."""
     home = tmp_path / "home"
-    (home / "tmp").mkdir(parents=True)
-    env = _clean_env(home)
-    return _install(tmp_path, requirement, env), env
+    home.mkdir()
+    tmp = Path(tempfile.mkdtemp(prefix="pq-"))
+    try:
+        yield _clean_env(home, tmp)
+    finally:
+        shutil.rmtree(tmp)
 
 
 def check_starts_the_demo(requirement: str, tmp_path: Path) -> None:
     """``pip install <requirement>`` starts the demo: the UI's page and the first query answer."""
-    bin_dir, env = _installed(requirement, tmp_path)
-    process, api, ui = _start(tmp_path, bin_dir, env)
-    log = tmp_path / "provisa.log"
-    try:
-        _wait_for_ready(process, api, log)
-        # What a browser asks for: the UI port answers other clients (Neo4j's discovery) too.
-        page = httpx.get(
-            f"http://127.0.0.1:{ui}/", headers={"Accept": "text/html"}, timeout=_REQUEST_SECONDS
-        )
-        assert page.status_code == 200, f"the UI answered {page.status_code}:\n{page.text[:2000]}"
-        assert "<html" in page.text.lower(), f"the UI's page is not HTML:\n{page.text[:2000]}"
-        # The quick start's curl, as given: no headers but the content type.
-        resp = httpx.post(
-            f"http://127.0.0.1:{api}/data/sql",
-            json={"sql": commands.FIRST_QUERY},
-            timeout=_REQUEST_SECONDS,
-        )
-        assert resp.status_code == 200, (
-            f"the first query answered {resp.status_code}: {resp.text[:2000]}\n{_tail(log)}"
-        )
-        rows = resp.json()["data"]["sql"]
-        assert len(rows) == 5, f"the first query returned {rows!r}"
-        if requirement.split(" @ ", 1)[0] in WITHOUT_VECTOR:
-            _check_search_refused_naming_the_extra(api, log)
-    finally:
-        _stop(process)
+    with case_env(tmp_path) as env:
+        bin_dir = _install(tmp_path, requirement, env)
+        process, api, ui = _start(tmp_path, bin_dir, env)
+        log = tmp_path / "provisa.log"
+        try:
+            _wait_for_ready(process, api, log)
+            # What a browser asks for: the UI port answers other clients (Neo4j's discovery) too.
+            page = httpx.get(
+                f"http://127.0.0.1:{ui}/", headers={"Accept": "text/html"}, timeout=_REQUEST_SECONDS
+            )
+            assert page.status_code == 200, (
+                f"the UI answered {page.status_code}:\n{page.text[:2000]}"
+            )
+            assert "<html" in page.text.lower(), f"the UI's page is not HTML:\n{page.text[:2000]}"
+            # The quick start's curl, as given: no headers but the content type.
+            resp = httpx.post(
+                f"http://127.0.0.1:{api}/data/sql",
+                json={"sql": commands.FIRST_QUERY},
+                timeout=_REQUEST_SECONDS,
+            )
+            assert resp.status_code == 200, (
+                f"the first query answered {resp.status_code}: {resp.text[:2000]}\n{_tail(log)}"
+            )
+            rows = resp.json()["data"]["sql"]
+            assert len(rows) == 5, f"the first query returned {rows!r}"
+            if requirement.split(" @ ", 1)[0] in WITHOUT_VECTOR:
+                _check_search_refused_naming_the_extra(api, log)
+        finally:
+            _stop(process)
 
 
 def _check_search_refused_naming_the_extra(api: int, log: Path) -> None:
