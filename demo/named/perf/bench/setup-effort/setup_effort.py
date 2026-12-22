@@ -752,6 +752,36 @@ def _wait_ready(url: str, deadline: float) -> None:
     raise TimeoutError(f"nothing answered at {url}")
 
 
+# The host's IPv6 addresses, one per line: address, interface index, prefix length, scope, flags,
+# interface name (Linux's /proc/net/if_inet6). A link-local address is added tentative when a docker
+# bridge or veth comes up, and leaves that state a second or two later, when duplicate address
+# detection ends; Chromium counts it from then on and aborts every request in flight
+# (ERR_NETWORK_CHANGED, run 51187168331: both bench-setup-ui tests, on every attempt).
+IF_INET6 = Path("/proc/net/if_inet6")
+IFA_F_TENTATIVE = 0x40
+
+
+def tentative_addresses(if_inet6: str) -> list[str]:
+    """The interfaces of the addresses in ``if_inet6`` (the text of /proc/net/if_inet6) that are
+    still tentative."""
+    return [
+        fields[5]
+        for fields in (line.split() for line in if_inet6.splitlines() if line.strip())
+        if int(fields[4], 16) & IFA_F_TENTATIVE
+    ]
+
+
+def wait_addresses_settled(deadline: float) -> None:
+    """Return once no host address is tentative, so the containers just started change the host's
+    addresses no more and a browser started after this sees none change. Without the file the host
+    has no IPv6 address that could be tentative (IPv6 off, or docker's interfaces inside Docker
+    Desktop's VM on macOS)."""
+    while IF_INET6.exists() and (pending := tentative_addresses(IF_INET6.read_text())):
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"addresses still tentative on {sorted(set(pending))}")
+        time.sleep(0.2)
+
+
 def fill_api(api: Any, stack: Stack) -> Any:
     """A console save with the stack's values in its strings (the source's database URL)."""
     if isinstance(api, str):
@@ -989,6 +1019,7 @@ def ui_db_up(name: str, port: int, cache_dir: Path) -> dict[str, Any]:
                 raise
             time.sleep(1.0)
     tlc.load(ui_db_dsn(port), cache_dir, [UI_DB_MONTH], UI_DB_TRIPS)
+    wait_addresses_settled(time.monotonic() + 60)
     return {
         "host": "localhost",
         "port": port,
@@ -1043,6 +1074,7 @@ def hasura_up(name: str, pg_name: str, pg_port: int, port: int) -> dict[str, Any
     _sh(stack.fill(start.raw["run"]), log, shell=True)
     base_url = f"http://localhost:{port}"
     _wait_ready(base_url + start.raw["ready"], time.monotonic() + 300)
+    wait_addresses_settled(time.monotonic() + 60)
     return {"url": base_url, "database_url": stack.database_url_network}
 
 

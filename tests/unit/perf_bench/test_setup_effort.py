@@ -374,3 +374,40 @@ def test_node_commands_run_as_the_host_user_on_the_stacks_network(tmp_path: Path
     assert f"{os.getuid()}:{os.getgid()}" in argv
     assert "127.0.0.1:4000:4000" in argv
     assert argv[-4:] == [se.NODE_IMAGE, "sh", "-c", "npx tsx server.ts"]
+
+
+# /proc/net/if_inet6 on a runner with a docker bridge and a veth just up: their link-local addresses
+# still tentative (flags 0x40 with IFA_F_PERMANENT 0x80: c0), eth0's and lo's settled.
+IF_INET6_WITH_TENTATIVE = """\
+00000000000000000000000000000001 01 80 10 80       lo
+fe80000000000000020d3afffe1b2c3d 02 40 20 80     eth0
+fe8000000000000000420cfffe7a8b9c 05 40 20 c0 br-4f1e2a3b
+fe80000000000000a8c1abfffe010203 07 40 20 c0 veth1a2b3c4
+"""
+
+
+def test_the_tentative_addresses_are_those_whose_duplicate_detection_has_not_ended() -> None:
+    assert se.tentative_addresses(IF_INET6_WITH_TENTATIVE) == ["br-4f1e2a3b", "veth1a2b3c4"]
+    settled = IF_INET6_WITH_TENTATIVE.replace(" c0 ", " 80 ")
+    assert se.tentative_addresses(settled) == []
+
+
+def test_the_harness_returns_only_once_the_hosts_addresses_are_settled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if_inet6 = tmp_path / "if_inet6"
+    if_inet6.write_text(IF_INET6_WITH_TENTATIVE)
+    monkeypatch.setattr(se, "IF_INET6", if_inet6)
+    reads: list[int] = []
+
+    def settle(_seconds: float) -> None:
+        reads.append(1)
+        if len(reads) == 3:
+            if_inet6.write_text(IF_INET6_WITH_TENTATIVE.replace(" c0 ", " 80 "))
+
+    monkeypatch.setattr(se.time, "sleep", settle)
+    se.wait_addresses_settled(se.time.monotonic() + 60)
+    assert len(reads) == 3
+    if_inet6.write_text(IF_INET6_WITH_TENTATIVE)
+    with pytest.raises(TimeoutError, match=r"br-4f1e2a3b"):
+        se.wait_addresses_settled(se.time.monotonic() - 1)

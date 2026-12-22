@@ -166,7 +166,10 @@ test.beforeAll(() => {
   // Hasura, started as hasura-ui/steps.yaml's start command says: its metadata database only, no
   // source. It comes up here, before any page loads: its docker network and container change the
   // host's interfaces, and Chromium aborts a load in flight when they change (ERR_NETWORK_CHANGED,
-  // run 51177595466, when it came up inside the test).
+  // run 51177595466, when it came up inside the test). The link-local addresses its interfaces get
+  // stay tentative a second or two after it answers, and their settling changed the host's
+  // addresses under the first page load (run 51187168331): ui-db-up and hasura-up return only once
+  // no host address is tentative.
   hasura = JSON.parse(
     harness(
       "hasura-up",
