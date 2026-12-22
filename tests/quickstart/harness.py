@@ -44,6 +44,7 @@ from pathlib import Path
 import httpx
 
 from provisa.core.port_lease import lease_ports
+from provisa.runtime_deps.stage_pgwire_bundles import SEED_ENV
 from tests.quickstart import commands
 
 _INSTALL_SECONDS = 1800
@@ -76,7 +77,13 @@ def _run_logged(args: list[str], log: Path, env: dict[str, str], timeout: float)
 def _clean_env(home: Path) -> dict[str, str]:
     """A new user's shell: PATH, a locale and a HOME of its own. The licensing sandbox and the
     session's discarding telemetry receiver (tests/conftest.py) are kept, so the installed Provisa
-    writes no licensing state and exports nowhere outside the test."""
+    writes no licensing state and exports nowhere outside the test.
+
+    The runner's pgwire bundle seed (``SEED_ENV``) is kept when the session names one: the
+    quick start workflow restores the bundles its priming job staged and names them, so the
+    install's real stager copies them and asks Maven Central nothing (run 51115934409: HTTP 429).
+    Without one the stager fetches as a user's install does: the design, as tests/pgwire_bundles.py
+    gives an image build its bundles only when named, not a fallback."""
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": str(home),
@@ -89,6 +96,8 @@ def _clean_env(home: Path) -> dict[str, str]:
         "OTEL_EXPORTER_OTLP_PROTOCOL",
     ):
         env[kept] = os.environ[kept]
+    if SEED_ENV in os.environ:
+        env[SEED_ENV] = os.environ[SEED_ENV]
     return env
 
 

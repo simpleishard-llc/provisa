@@ -5291,10 +5291,12 @@ def _pgwire_step(steps: list[dict], phase: str) -> list[int]:
 
 def _stages_a_bundle(step: dict) -> bool:
     text = f"{step.get('run') or ''}\n{step.get('uses') or ''}"
-    # install-host.sh stages every bundle before it starts the service (stage_assets).
+    # install-host.sh stages every bundle before it starts the service (stage_assets); so does
+    # each clean install's `provisa run --demo` in tests/quickstart (pip-quickstart.yml).
     return (
         "stage_pgwire_bundles" in text
         or "scripts/install-host.sh" in text
+        or "tests/quickstart/" in text
         or _prepare_stages_a_bundle(text)
     )
 
@@ -5328,11 +5330,54 @@ def test_the_bundle_staging_workflows_include_every_lane_that_stages_on_the_runn
         "demo-bundles.yml",
         "integration-suite-lanes.yml",
         "nixos.yml",
+        "pip-quickstart.yml",
         "release-install-host.yml",
         "ui-e2e-core.yml",
         "ui-e2e-trino.yml",
     } <= set(_BUNDLE_STAGING_WORKFLOWS)
     assert "ui-e2e-swap-amd64.yml" not in _BUNDLE_STAGING_WORKFLOWS
+
+
+def test_each_clean_install_is_seeded_with_the_restored_bundles():
+    """REQ-294, REQ-1989: each clean install's ``provisa run --demo`` stages every pgwire bundle
+    (stage_assets). On a shared runner Maven Central refused pgwire-shared-linux-x86_64 with HTTP
+    429 before the demo started (run 51115934409). Each quick start job gives the stager the
+    bundles its pgwire-bundles step restored as its seed, so the real stager copies them and asks
+    Maven nothing; the harness passes the seed through the new user's otherwise clean
+    environment."""
+    from provisa.runtime_deps.stage_pgwire_bundles import SEED_ENV
+
+    jobs = _workflow_jobs("pip-quickstart.yml")
+    quickstarts = [
+        (name, job)
+        for name, job in jobs.items()
+        if any("tests/quickstart/" in (s.get("run") or "") for s in job.get("steps") or [])
+    ]
+    assert {name for name, _ in quickstarts} == {"pypi", "main-wheel"}
+    for name, job in quickstarts:
+        steps = job["steps"]
+        [restored] = _pgwire_step(steps, "restore")
+        [run] = [i for i, s in enumerate(steps) if "tests/quickstart/" in (s.get("run") or "")]
+        assert restored < run, name
+        assert steps[run]["env"][SEED_ENV] == "${{ env.PROVISA_PGWIRE_BUNDLES }}", name
+
+
+def test_the_quickstart_harness_passes_the_seed_to_the_clean_install(monkeypatch, tmp_path):
+    """The new user's environment keeps the runner's seed (above) and nothing else of the
+    session's; without one, as a user's install, it names none."""
+    from provisa.runtime_deps.stage_pgwire_bundles import SEED_ENV
+    from tests.quickstart import harness
+
+    for kept in (
+        "PROVISA_LICENSING_SANDBOX_DIR",
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_PROTOCOL",
+    ):
+        monkeypatch.setenv(kept, "x")
+    monkeypatch.setenv(SEED_ENV, str(tmp_path / "seed"))
+    assert harness._clean_env(tmp_path)[SEED_ENV] == str(tmp_path / "seed")
+    monkeypatch.delenv(SEED_ENV)
+    assert SEED_ENV not in harness._clean_env(tmp_path)
 
 
 @pytest.mark.parametrize("workflow", _BUNDLE_STAGING_WORKFLOWS)
