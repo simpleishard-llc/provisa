@@ -16,6 +16,8 @@ an install that has not been shown to start (``pip install provisa`` stops at st
 config's embedding model needs the ``embedded`` extra's library).
 """
 
+# Requirements: REQ-1126
+
 from __future__ import annotations
 
 import html

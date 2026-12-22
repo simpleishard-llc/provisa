@@ -32,6 +32,8 @@ Run it on a CI runner or a test machine only, by naming it (tests/quickstart/con
     .venv/bin/python -m pytest tests/quickstart/test_pip_quickstart.py --no-cov -v
 """
 
+# Requirements: REQ-1126
+
 from __future__ import annotations
 
 import os

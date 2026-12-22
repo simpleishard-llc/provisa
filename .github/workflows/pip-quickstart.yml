@@ -31,12 +31,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Set up Python (offline docs site, the wheel check)
+        id: python
+        uses: actions/setup-python@v5
         with:
-          node-version-file: .nvmrc
+          python-version: "3.12"
 
-      - name: Install the Rust toolchain
-        run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Set up Node (vite build)
+        uses: ./.github/actions/setup-ui
+
+      # As the release builds it (release-packages.yml build-provisa-ui): `npm run build`'s
+      # prebuild hook renders the offline MkDocs site into the UI's build.
+      - name: Install docs-site build deps (mkdocs)
+        uses: ./.github/actions/docs-site-deps
+
+      - name: Build provisa-ui
+        run: cd provisa-ui && npm run build
 
       # provisa pins provisa-notebook at its own version; a commit no release published has no
       # such notebook on PyPI, so the wheel pins the newest one PyPI has, as a release pins its own.
@@ -48,8 +58,11 @@ jobs:
           grep -q "\"provisa-notebook==${notebook}\"" pyproject.toml
           echo "provisa-notebook==${notebook}" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # Linux: the Dockerfile's provisa-wheel stage, as the release builds every Linux wheel.
       - name: Build the wheel (bundles the UI, config, buenavista and provisa._encoders)
-        run: PYTHON=python3 scripts/build-wheel.sh --wheel
+        env:
+          PY: ${{ steps.python.outputs.python-path }}
+        run: PROVISA_SKIP_UI_BUILD=1 PYTHON="$PY" scripts/build-wheel.sh --wheel
 
       - uses: actions/upload-artifact@v4
         with:
