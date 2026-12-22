@@ -435,7 +435,6 @@ jobs:
       # test_code_source_remote_host.py and test_code_source_attach_trino.py build a Python code
       # source's image, whose CPython is the pinned provisa-python-runtime wheel.
       python-runtime-wheels: true
-      image-cache: true
       splunk-cim-cache: true
       # A code table's server resolves its code host's runtimes from PyPI (tests/code_runtimes_cache.py).
       code-runtimes-cache: true
