@@ -394,15 +394,24 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _physical_node(state: Any) -> Callable[[dict], Awaitable[exp.Table]]:
-    """The node the serving engine reads a registered table by (REQ-913)."""
+def _physical_node(state: Any, conn: "Connection") -> Callable[[dict], Awaitable[exp.Table]]:
+    """The node the serving engine reads a registered table by (REQ-913), the registry read on
+    ``conn``, the control-plane connection the caller holds (REQ-1900): a second checkout taken
+    while one is held waits on a pool its own holder keeps busy, and is refused ``PoolBusy``
+    when the pool is."""
+    from provisa.federation.registry_view import registered_tables
     from provisa.mv.models import TableIdentity
 
     runtime = state.federation_engine
+    registered: list[Any] | None = None
 
     async def table_node(column: dict) -> exp.Table:
+        nonlocal registered
+        if registered is None:
+            registered = await registered_tables(state, conn)
         return await runtime.read_table(
-            TableIdentity(column["source_id"], column["schema_name"], column["table_name"])
+            TableIdentity(column["source_id"], column["schema_name"], column["table_name"]),
+            registered=registered,
         )
 
     return table_node
@@ -472,7 +481,7 @@ async def _plans(state: Any, book: Any, failing: Sequence[str]) -> list["EntityP
 
     async with state.model_db.acquire() as conn:
         try:
-            return await load_plans(conn, _physical_node(state))
+            return await load_plans(conn, _physical_node(state, conn))
         except Exception as exc:
             _record_failure(book, failing, _now(), exc)
             raise
@@ -557,7 +566,7 @@ async def _build_edges(state: Any, domain_id: str, store: "EntityStore", book: A
 
     await _ensure(store, edge_table(domain_id))
     async with state.model_db.acquire() as conn:
-        plan = await load_edge_plan(conn, _physical_node(state))
+        plan = await load_edge_plan(conn, _physical_node(state, conn))
     now = _now()
     async with held(ENTITY_LOCKS, (*bound(), "")):
         try:
