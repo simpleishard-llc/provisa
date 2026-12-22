@@ -225,7 +225,9 @@ Provisa 对每种查询语言（GraphQL、SQL、Cypher）和每种传输方式�
 ### pip（任何操作系统） {: #pip-any-os }
 
 ```bash
-pip install provisa
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install "provisa[embedded,demo]"
 provisa run --demo
 ```
 
