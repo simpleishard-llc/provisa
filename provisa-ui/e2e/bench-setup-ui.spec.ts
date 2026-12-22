@@ -150,6 +150,7 @@ class Recorder {
 }
 
 let db: Db;
+let hasura: { url: string; database_url: string };
 
 // An action whose target never appears fails in half a minute, not at the test's end.
 test.use({ actionTimeout: 30000, screenshot: "only-on-failure" });
@@ -161,6 +162,23 @@ test.beforeAll(() => {
   harness("ui-db-down", "--name", DB_NAME);
   db = JSON.parse(
     harness("ui-db-up", "--name", DB_NAME, "--port", String(DB_PORT), "--cache-dir", TLC_CACHE),
+  );
+  // Hasura, started as hasura-ui/steps.yaml's start command says: its metadata database only, no
+  // source. It comes up here, before any page loads: its docker network and container change the
+  // host's interfaces, and Chromium aborts a load in flight when they change (ERR_NETWORK_CHANGED,
+  // run 51177595466, when it came up inside the test).
+  hasura = JSON.parse(
+    harness(
+      "hasura-up",
+      "--name",
+      HASURA_NAME,
+      "--pg-name",
+      DB_NAME,
+      "--pg-port",
+      String(DB_PORT),
+      "--port",
+      String(HASURA_PORT),
+    ),
   );
 });
 
@@ -246,20 +264,6 @@ test.describe("Hasura v2 CE's console", () => {
     page,
   }) => {
     test.setTimeout(900000);
-    // Started as hasura-ui/steps.yaml's start command says: HASURA_GRAPHQL_METADATA_DATABASE_URL only.
-    const hasura = JSON.parse(
-      harness(
-        "hasura-up",
-        "--name",
-        HASURA_NAME,
-        "--pg-name",
-        DB_NAME,
-        "--pg-port",
-        String(DB_PORT),
-        "--port",
-        String(HASURA_PORT),
-      ),
-    ) as { url: string; database_url: string };
     // What the console shows at each step, in the lane's log: the measure is read from it.
     const look = async (label: string): Promise<void> => {
       console.log(
@@ -275,12 +279,15 @@ test.describe("Hasura v2 CE's console", () => {
       localStorage.setItem("console:showConsoleOnboarding", "false");
       localStorage.setItem("console:versionUpdateCheckLastClosed", "v2.51.9");
     });
+    // Every request the console has refused, as status, method, path and the engine's error.
     const refused: string[] = [];
     page.on("response", async (response) => {
       if (response.status() < 400) return;
-      const request = response.request();
+      const body = await response.text();
+      console.log(`[hasura console] refused: ${response.status()} ${response.url()} ${body}`);
+      const error = (JSON.parse(body) as { error: string }).error;
       refused.push(
-        `${response.status()} ${request.method()} ${response.url()} ${request.postData() ?? ""} -> ${(await response.text()).slice(0, 300)}`,
+        `${response.status()} ${response.request().method()} ${new URL(response.url()).pathname} ${error}`,
       );
     });
     const ui = new Recorder(page, () => null);
@@ -338,8 +345,13 @@ test.describe("Hasura v2 CE's console", () => {
     );
     await expect(page.getByText("2 tables tracked!")).toBeVisible({ timeout: 120000 });
     await look("tracked");
-    // Every request the console had refused on the way.
-    expect(refused).toEqual([]);
+    // The one refusal the console may make on the way (run 51177595466): just after Connect
+    // Database it reads the new source's tables (/v2/query, pg_run_sql) before its own copy of
+    // the metadata holds the source, and the engine answers that the source does not exist yet.
+    // Any other refusal fails here.
+    expect(
+      refused.filter((r) => r !== '400 POST /v2/query source with name "default" does not exist'),
+    ).toEqual([]);
 
     // The path taken is the manifest's, step for step.
     expect(ui.steps).toEqual(JSON.parse(harness("ui-steps", "--product", HASURA_PRODUCT)));
