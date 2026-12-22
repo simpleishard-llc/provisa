@@ -373,6 +373,10 @@ def _function_name(call: exp.Expr) -> str:  # pyright: ignore[reportPrivateImpor
         return "unnest"
     if isinstance(call, (exp.ExplodingGenerateSeries, exp.GenerateSeries)):
         return "generate_series"
+    if isinstance(call, exp.JSONTable):
+        return "json_table"
+    if isinstance(call, exp.XMLTable):
+        return "xmltable"
     if isinstance(call, exp.Anonymous):
         return call.name.lower()
     if isinstance(call, exp.Func):
@@ -442,7 +446,8 @@ _SCALAR_FUNCTIONS = frozenset(
 
 #: PostgreSQL's functions its grammar writes, not pg_proc (gram.y's func_expr_common_subexpr, the
 #: SQL/JSON aggregates, ``ARRAY(subquery)`` and ``ROW(...)``): each returns one value for each row
-#: (or group) it is given.
+#: (or group) it is given. ``json_table`` (PostgreSQL 17's grammar) is read only as a relation,
+#: as ``xmltable`` is.
 _GRAMMAR_FUNCTIONS = frozenset(
     {
         "coalesce",
@@ -467,6 +472,7 @@ _GRAMMAR_FUNCTIONS = frozenset(
         "json_scalar",
         "json_serialize",
         "json_value",
+        "json_table",
         "merge_action",
         "treat",
         "trim",
@@ -531,9 +537,41 @@ def _built_by_name() -> tuple[frozenset[type], frozenset[type]]:
 
 def _is_call(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     """Whether ``node`` is a call: a function, a node sqlglot built for a call by its name as
-    written (:func:`_named_view`), or one it builds for a call of a name PostgreSQL has no
-    function of, keeping no name (:func:`_built_by_name`)."""
-    return isinstance(node, exp.Func) or _WRITTEN in node.meta or type(node) in _built_by_name()[0]
+    written (:func:`_named_view`), one it builds for a call of a name PostgreSQL has no
+    function of, keeping no name (:func:`_built_by_name`), or an operator of the engine's
+    (:func:`_engine_syntax`)."""
+    return (
+        isinstance(node, exp.Func)
+        or _WRITTEN in node.meta
+        or type(node) in _built_by_name()[0]
+        or _engine_syntax(node)
+    )
+
+
+def _engine_syntax(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``node`` is PostgreSQL's syntax calling a function the engine holds, which may read
+    any table (REQ-2131): an operator qualified by a schema other than pg_catalog
+    (``OPERATOR(fx.===)``, the function its CREATE OPERATOR names), or a cast to a type so
+    qualified (``::fx.mytype``: its cast or input function, or its domain's CHECK)."""
+    from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
+
+    if isinstance(node, exp.Operator):
+        # sqlglot holds the operator as written: ``fx.===``, ``"FX".===``. An operator's own
+        # characters hold no dot.
+        written = str(node.args["operator"])
+        if "." not in written:
+            return False
+        schema = written.rsplit(".", 1)[0].strip()
+        quoted = schema.startswith('"')
+        return folded_name(exp.to_identifier(schema.strip('"'), quoted=quoted)) != "pg_catalog"
+    if isinstance(node, (exp.Cast, exp.TryCast)):
+        kind = node.args["to"].args.get("kind")
+        if not isinstance(kind, exp.Dot):
+            # No schema written: a type of PostgreSQL's, or one named by its bare name.
+            return False
+        schema = kind.this
+        return not isinstance(schema, exp.Identifier) or folded_name(schema) != "pg_catalog"
+    return False
 
 
 def _postgres_call(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -542,6 +580,8 @@ def _postgres_call(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImpo
     read any table (REQ-2131)."""
     from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
 
+    if _engine_syntax(call):
+        return False
     holder = call.parent
     if isinstance(holder, exp.Dot) and holder.expression is call:
         schema = holder.this
@@ -551,7 +591,12 @@ def _postgres_call(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImpo
 
 
 def _call_name(call: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsage]
-    """The name ``call`` is written by, else the one sqlglot names it by."""
+    """The name ``call`` is written by, else the one sqlglot names it by. An operator or cast of
+    the engine's (:func:`_engine_syntax`) is named as written."""
+    if isinstance(call, exp.Operator):
+        return f"OPERATOR({call.args['operator']})"
+    if _engine_syntax(call):
+        return f"CAST AS {call.args['to'].sql(dialect='postgres')}"
     return call.meta[_WRITTEN] if _WRITTEN in call.meta else _function_name(call)
 
 
@@ -599,6 +644,9 @@ def _returns_set(call: exp.Expr, transforms: Collection[str]) -> bool:  # pyrigh
     column transform's call returns one result per row (REQ-1924), never a set."""
     if isinstance(call, (exp.Explode, exp.Unnest, exp.GenerateSeries, exp.ExplodingGenerateSeries)):
         return True
+    if isinstance(call, exp.Operator):
+        # An operator's function may return a set (opretset).
+        return _engine_syntax(call)
     if not _is_call(call) or _transform_called(call, transforms):
         return False
     return isinstance(call.parent, exp.Dot) or not _postgres_own(call, _postgres_functions()[0])
@@ -698,7 +746,7 @@ class _Lineage:
         self.commands = {name.lower(): command for name, command in commands.items()}
         #: Each code command output's token: the tables its call is given, and every column of
         #: theirs it is computed from (REQ-2249).
-        self.tokens: list[tuple[frozenset[int], Lineage]] = []
+        self.tokens: list[tuple[frozenset[int], Lineage, str]] = []
         #: The token of each output of each command call, by the call's place (:meth:`_place`)
         #: and the output's name: a call read again (a recursive CTE's next round) is read as the
         #: same outputs.
@@ -745,13 +793,17 @@ class _Lineage:
                 found.add(item)
         return frozenset(found)
 
-    def is_command_output(self, lineage: Lineage, table_id: int) -> bool:
-        """Whether ``lineage`` is one output of a code command given table ``table_id`` and
-        nothing else: no other column, no predicate, nothing that chose its rows."""
+    def is_command_output(self, lineage: Lineage, table_id: int, name: str) -> bool:
+        """Whether ``lineage`` is the output ``name`` of a code command given table ``table_id``
+        and nothing else: no other column, no predicate, nothing that chose its rows. Another
+        output of the command stored under ``name`` is not (REQ-2131, lead decision a)."""
         if len(lineage) != 1:
             return False
         ((owner, token),) = lineage
-        return owner == _COMMAND_OUTPUT and table_id in self.tokens[int(token)][0]
+        if owner != _COMMAND_OUTPUT:
+            return False
+        given, _, output = self.tokens[int(token)]
+        return table_id in given and output == name
 
     def _renamed(self, outputs: Outputs, names: list[exp.Identifier], said: str) -> Outputs:  # pyright: ignore[reportPrivateImportUsage]
         """``outputs`` under an alias column list: its names replace the first outputs' in order.
@@ -1143,7 +1195,7 @@ class _Lineage:
             key = (*place, column["name"])
             if key not in self.token_of:
                 self.token_of[key] = str(len(self.tokens))
-                self.tokens.append((frozenset(given), frozenset(inputs)))
+                self.tokens.append((frozenset(given), frozenset(inputs), column["name"]))
             outputs.append((column["name"], frozenset({(_COMMAND_OUTPUT, self.token_of[key])})))
         return outputs
 
@@ -1793,7 +1845,7 @@ def reader_rows(
         key = [
             (table_id, input_column)
             for table_id, (_, input_column, view_column) in sorted(keys.items())
-            if out == view_column and lineage.is_command_output(found, table_id)
+            if out == view_column and lineage.is_command_output(found, table_id, view_column)
         ]
         outputs.append((out, frozenset(key) if key else lineage.expand(found)))
 
@@ -1873,7 +1925,11 @@ def _narrows(
     hides from it, on any of ``tables`` a definition reads: only then is what a stored view's
     outputs are computed from read (REQ-2131). A definition reading a relation that is no
     registered table, view or command (``unknown``) could be reading one of them by another name:
-    any such rule of the reader's, on any table, narrows it."""
+    any such rule of the reader's, on any table, narrows it, and so does a column hidden from the
+    reader on any table: the V-rules refuse a base table's hidden column only where the definition
+    names it (:func:`view_read.narrowed`)."""
+    from provisa.mv.view_read import narrowed as table_narrowed  # noqa: PLC0415
+
     masked = {table_id for table_id, _ in gov.masking_rules}
 
     def narrowed(table_id: int) -> bool:
@@ -1885,7 +1941,9 @@ def _narrows(
         )
 
     if unknown:
-        return any(narrowed(t) for t in {*gov.rls_rules, *masked, *gov.member_reads, *read_views})
+        return any(
+            narrowed(t) for t in {*gov.rls_rules, *masked, *gov.member_reads, *read_views}
+        ) or any(table_narrowed(t, gov) for t in gov.visible_columns)
     return any(narrowed(table_id) for table_id in tables)
 
 

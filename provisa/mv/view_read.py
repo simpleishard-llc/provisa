@@ -985,10 +985,22 @@ def _narrows_history(
 ) -> bool:
     """REQ-2131 (amended 2026-12-13): whether a rule on any input of bitemporal ``view``, at any
     depth, narrows the reader. Its history was written before any reader's rules on its inputs
-    applied; a reader nothing narrows reads it as it is kept."""
-    from provisa.mv.transform_view_rules import tables_read  # noqa: PLC0415
+    applied; a reader nothing narrows reads it as it is kept. A relation or call that is no
+    registered table, view, command nor PostgreSQL's own may read any table, so any rule of the
+    reader's, on any table, narrows it, as in ``reader_rows``. A registered transform's call is
+    counted so too: ``reader_rows`` then reads it under the reader's rules, knowing the
+    transforms (fail closed)."""
+    from provisa.mv.transform_view_rules import table_reads  # noqa: PLC0415
 
-    inputs = tables_read(definitions[view], gov.table_map, definitions, commands)
+    unknown: list[str] = []
+    calls: list[str] = []
+    inputs = table_reads(
+        definitions[view], gov.table_map, definitions, commands, unknown=unknown, calls=calls
+    )
+    if unknown or calls:
+        masked = {table_id for table_id, _ in gov.masking_rules}
+        every = {*gov.rls_rules, *masked, *gov.member_reads, *gov.visible_columns}
+        return any(narrowed(table_id, gov) for table_id in every)
     return any(narrowed(table_id, gov) for table_id in inputs)
 
 
