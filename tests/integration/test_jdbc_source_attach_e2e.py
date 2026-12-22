@@ -86,6 +86,7 @@ async def test_an_attached_jdbc_postgresql_source_reads_through_the_postgres_att
         schema_name=_SCHEMA,
         table_name="orders",
         max_live_concurrency=None,
+        pool_max=view.pool_max,  # REQ-1909: a source always carries its pool
     )
     rt.attach_source(table)
     sql = f"SELECT id FROM {rt._phys_name(table)} WHERE region = 'east' ORDER BY id"

@@ -12,10 +12,10 @@
 
 The shared ``pgwire_pg_backend`` fixture — a real ProvisaServer (stdlib event loops, so REQ-1863's
 raw-socket passthrough engages) over a REAL Postgres table, DIRECT route — with the stack's Redis
-as the response cache. An extended-protocol client's read forwards the source's raw DataRow bytes;
-the cache keeps them undecoded under the client's result format codes and a HIT replays them
-byte-for-byte on the same undecoded path. A simple-protocol client takes the decoded DIRECT stream
-(``rows``). A HIT is proven by trimming the MISS's Redis entry to its second row and reading back
+as the response cache. A client's read forwards the source's raw DataRow bytes -- an extended-protocol
+client's in the result format codes it binds, a simple-protocol client's in text (format 0, which
+the simple protocol states); the cache keeps them undecoded under those format codes and a HIT
+replays them byte-for-byte on the same undecoded path. A HIT is proven by trimming the MISS's Redis entry to its second row and reading back
 exactly that row. The large-result threshold is 3 rows, so the table's 4-row read writes nothing.
 """
 
@@ -137,9 +137,9 @@ def test_binary_passthrough_miss_then_byte_exact_replay(backend):
 
 
 def test_binary_bytes_are_never_replayed_to_a_client_that_asked_for_other_formats(backend):
-    """psycopg 3 binds with no result format codes (all text), so its read takes the decoded
-    path — a pg_datarows entry written for asyncpg's binary codes is a different key, never served
-    to it; it gets (and then hits) its own decoded entry."""
+    """psycopg 3 with no parameters reads over the simple protocol, all text (format 0), so a
+    pg_datarows entry written for asyncpg's binary codes is a different key, never served to it;
+    it gets (and then hits) its own entry of text DataRows."""
     port, sql = backend["port"], _sql(backend, "id DESC")
     before = _entry_keys(backend["state"].org_id)
     binary = asyncio.run(_asyncpg(port, sql))
@@ -147,7 +147,9 @@ def test_binary_bytes_are_never_replayed_to_a_client_that_asked_for_other_format
     before = _entry_keys(backend["state"].org_id)
     text = _psycopg3(port, sql)
     assert text == binary
-    assert _trim_to_second_row(_new_key(backend["state"].org_id, before)).origin == "rows"
+    entry = _trim_to_second_row(_new_key(backend["state"].org_id, before))
+    assert entry.kind == "pg_datarows"
+    assert all(f == 0 for f in entry.wire_formats)  # its own text entry, not asyncpg's binary one
     assert _psycopg3(port, sql) == text[1:2]
     assert asyncio.run(_asyncpg(port, sql)) == binary  # its own entry, untouched
 
@@ -156,7 +158,9 @@ def test_simple_protocol_read_caches_decoded_rows(backend):
     port, sql = backend["port"], _sql(backend, "amount")
     before = _entry_keys(backend["state"].org_id)
     miss = _psycopg2(port, sql)
-    assert _trim_to_second_row(_new_key(backend["state"].org_id, before)).origin == "rows"
+    entry = _trim_to_second_row(_new_key(backend["state"].org_id, before))
+    assert entry.kind == "pg_datarows"
+    assert all(f == 0 for f in entry.wire_formats)  # the simple protocol's text
     assert _psycopg2(port, sql) == miss[1:2]
 
 
