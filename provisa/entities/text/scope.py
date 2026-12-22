@@ -135,7 +135,8 @@ def targets(assignments: Iterable[dict], tables: dict[int, dict]) -> list[ScanTa
 
 @once
 async def load_targets(conn: "Connection") -> list[ScanTarget]:
-    """Every scan target: each column the model's ``natural_language`` tags name."""
+    """Every scan target: each column of a table in service the model's ``natural_language`` tags
+    name."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import registered_tables, tag_assignments
@@ -169,7 +170,11 @@ async def load_targets(conn: "Connection") -> list[ScanTarget]:
                 registered_tables.c.table_name,
                 registered_tables.c.domain_id,
                 registered_tables.c.view_sql,
-            ).where(registered_tables.c.id.in_(ids))
+            ).where(
+                # REQ-2248: a retired table is served no more, and nothing scans it.
+                registered_tables.c.id.in_(ids),
+                registered_tables.c.retired.is_(False),
+            )
         )
     ).fetchall():
         row = dict(r._mapping)
