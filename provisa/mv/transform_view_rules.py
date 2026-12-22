@@ -594,9 +594,10 @@ def _call_name(call: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsa
     """The name ``call`` is written by, else the one sqlglot names it by. An operator or cast of
     the engine's (:func:`_engine_syntax`) is named as written."""
     if isinstance(call, exp.Operator):
-        return f"OPERATOR({call.args['operator']})"
+        return str(call.args["operator"])
     if _engine_syntax(call):
-        return f"CAST AS {call.args['to'].sql(dialect='postgres')}"
+        # A cast is named by the type it casts to.
+        return call.args["to"].args["kind"].sql(dialect="postgres")
     return call.meta[_WRITTEN] if _WRITTEN in call.meta else _function_name(call)
 
 

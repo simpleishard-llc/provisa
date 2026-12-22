@@ -49,7 +49,7 @@ def test_an_unknown_operator_and_cast_are_named_as_written():
     calls = _reads("SELECT d.label OPERATOR(fx.===) 'x' AS a, d.label::fx.mytype AS b FROM dept d")[
         1
     ]
-    assert sorted(calls) == ["CAST AS fx.mytype", "OPERATOR(fx.===)"]
+    assert sorted(calls) == ["fx.===", "fx.mytype"]
 
 
 def test_a_hidden_column_narrows_no_read_it_knows():
