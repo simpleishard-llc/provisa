@@ -128,6 +128,24 @@ async def test_a_view_whose_table_stands_without_a_recorded_build_is_built(entit
     assert sorted(entity_views.built) == sorted([links.mv_id, served.hub_table("party").mv_id])
 
 
+async def test_a_view_redefined_since_its_rows_were_built_is_built_again(entity_views):
+    """A sandbox's entity views are carried in built from its template (REQ-2006). A later
+    model build that defines one otherwise than its rows were built (``app_rebuild``) marks it
+    stale; the redefined views' rebuilds leave a view the entity machinery owns to it
+    (``view_rebuild._store_alone``), and a build already recorded was not built again: the retail
+    sandbox's hub, values and link views stayed stale (demo bundles run 51065305689)."""
+    from provisa.mv.models import Definition, MVStatus
+
+    state = entity_views.state
+    await views.first_builds(state)
+    hub = state.mv_registry.get(served.hub_table("party").mv_id)
+    hub.built = Definition(hub.view, "SELECT 0", None)
+    hub.status = MVStatus.STALE
+    assert hub.built_for_another
+    assert await views.first_builds(state) == [hub.id]
+    assert entity_views.built.count(hub.id) == 2
+
+
 async def test_with_no_entity_view_registered_nothing_is_started(org):
     state = SimpleNamespace(
         model_db=None, tenant_db=None, mv_registry=MVRegistry(), federation_engine=None

@@ -662,8 +662,9 @@ async def _refresh(state: Any, mv: "MVDefinition") -> None:
 
 async def first_builds(state: Any) -> list[str]:
     """Each registered entity view whose stored table does not stand yet, or whose build no read
-    of its stored rows finds completed (REQ-1920), built once through the materialized view
-    machinery, links first. Returns the ids of the builds run. With none
+    of its stored rows finds completed (REQ-1920), or whose rows are known to be of another
+    definition than the view's now, built once through the materialized view machinery, links
+    first. Returns the ids of the builds run. With none
     registered the store is not asked: an engine with no store of its own (embedded ClickHouse)
     has none to answer (r516 B3).
 
@@ -701,7 +702,10 @@ async def _first_builds(state: Any) -> list[str]:
     completed = await builds_completed(state, [mv for _view, mv in builds])
     ran: list[str] = []
     for view, mv in builds:
-        if mv.id in completed and await store.exists(view):
+        # A view whose rows are known to be of another definition is built again: the redefined
+        # views' rebuilds leave the entity views to this (``mv.view_rebuild._store_alone``), and
+        # a carried build is completed as its record holds it (REQ-2006).
+        if mv.id in completed and await store.exists(view) and not mv.built_for_another:
             continue
         await _refresh(state, mv)
         ran.append(mv.id)
