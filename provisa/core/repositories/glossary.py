@@ -1235,10 +1235,14 @@ async def _sync_refs(
         table_context = None
         if existing:
             held_graph = await _load_graph(conn)
+            # REQ-1387 (THE TECHNICAL TAG EXCLUDES) holds here too: a technical column keeps no
+            # ref, a curated term's included (REQ-2281: an entity view's columns are technical).
             placed = {
                 c
                 for c, t in existing.items()
-                if t in held_graph.terms and _is_curated(held_graph, held_graph.terms[t])
+                if c not in excluded
+                and t in held_graph.terms
+                and _is_curated(held_graph, held_graph.terms[t])
             }
         held_class = await _class_term_of(conn, table_id)
         if (
