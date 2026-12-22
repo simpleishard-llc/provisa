@@ -3,6 +3,8 @@ name = "pgwire_encoder"
 version = "0.1.0"
 edition = "2021"
 publish = false
+# REQ-2445: a crate of rust/encoders' workspace, built and tested on its one lock.
+workspace = "../encoders"
 
 [lib]
 name = "pgwire_encoder"
