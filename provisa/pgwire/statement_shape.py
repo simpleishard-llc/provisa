@@ -389,16 +389,27 @@ _MOMENTS = {"date": Operand("date"), "timestamp": Operand("timestamp")}
 #: text (REQ-1877, amended 2026-12-21).
 _CLICKHOUSE_DAYS = (datetime.date(1970, 1, 1), datetime.date(2149, 6, 6))
 _EVERY_DAY = frozenset({"date", "timestamp"})
-#: The moments an engine (its dialect) compares bound as it compares them written in the text, in
-#: every session zone, by the kind of source the column is read from, and the days it does so on
-#: (None: every day). Each pair is one a test runs every moment form of, on and beyond each edge,
-#: against its text (REQ-1877, amended 2026-12-21); an engine or a source not listed compares a
-#: moment as its text alone:
+#: The engine products a moment is bound on, by the engine's runtime name and its backend's
+#: ``engine_kind``: the product, which a dialect does not tell apart. openGauss, CockroachDB,
+#: YugabyteDB and Greenplum speak PostgreSQL's dialect and MotherDuck DuckDB's (its runtime is
+#: ``motherduck`` on a ``duckdb`` store), and a ClickHouse server is not chDB; no test runs the
+#: moment forms on any of them against their text, so each compares a moment as its text alone
+#: (REQ-1877, amended 2026-12-21).
+_PRODUCTS: dict[tuple[str, str], str] = {
+    ("postgres", "postgres"): "postgresql",
+    ("duckdb", "duckdb"): "duckdb",
+    ("clickhouse", "clickhouse"): "chdb",
+}
+#: The moments an engine product (:data:`_PRODUCTS`) compares bound as it compares them written in
+#: the text, in every session zone, by the kind of source the column is read from, and the days it
+#: does so on (None: every day). Each pair is one a test runs every moment form of, on and beyond
+#: each edge, against its text (REQ-1877, amended 2026-12-21); a product or a source not listed
+#: compares a moment as its text alone:
 #:
 #: - PostgreSQL on PostgreSQL: tests/integration/test_statement_shape_on_postgres.py;
 #: - DuckDB on DuckDB: tests/unit/test_statement_shape.py (``_duck``); DuckDB on PostgreSQL,
 #:   through its postgres extension: tests/integration/test_statement_shape_on_postgres.py;
-#: - ClickHouse on ClickHouse, a date (``Date`` or ``Date32``) on :data:`_CLICKHOUSE_DAYS`:
+#: - chDB on ClickHouse, a date (``Date`` or ``Date32``) on :data:`_CLICKHOUSE_DAYS`:
 #:   tests/unit/test_statement_shape_source_moments.py. Not a timestamp: DateTime('<zone>')
 #:   registers as one, reads a literal in the column's zone and a bound DateTime64 in the session's.
 #:
@@ -411,10 +422,10 @@ _EVERY_DAY = frozenset({"date", "timestamp"})
 _BOUND_ALIKE: dict[
     tuple[str, str], tuple[frozenset[str], tuple[datetime.date, datetime.date] | None]
 ] = {
-    ("postgres", "postgresql"): (_EVERY_DAY, None),
+    ("postgresql", "postgresql"): (_EVERY_DAY, None),
     ("duckdb", "duckdb"): (_EVERY_DAY, None),
     ("duckdb", "postgresql"): (_EVERY_DAY, None),
-    ("clickhouse", "clickhouse"): (frozenset({"date"}), _CLICKHOUSE_DAYS),
+    ("chdb", "clickhouse"): (frozenset({"date"}), _CLICKHOUSE_DAYS),
 }
 _COMPARES = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 _HOLDS = (exp.And, exp.Or, exp.Not, exp.Paren)
@@ -427,21 +438,27 @@ def _operand_of(registered: Any, platform: str | None, engine: Any) -> Operand |
     binds yet (a uuid, a timestamptz). A date or a timestamp is one only where the engine compares
     it, read from that kind of source, bound as it compares its text (:data:`_BOUND_ALIKE`), and
     where the source's own type, when recorded, is that type too as registration maps it."""
+    from provisa.core.ir_types import to_ir, type_name
+
     native = registered.native
     name = str(registered).strip().lower()
-    held = name.split("(", 1)[0].strip()
-    if held in _MOMENTS:
-        from provisa.core.ir_types import to_ir
-
-        # REQ-1877: a source kind not known, no engine bound, or a pair not listed: a moment is
-        # compared as its text alone.
+    # Every spelling of a moment by its type: ``timestamp(3) with time zone`` is an instant, not a
+    # ``timestamp``, and ``timestamp without time zone`` is one.
+    moment = to_ir(name)
+    if moment in _MOMENTS:
+        # REQ-1877: a source kind not known, no engine bound, a product no test runs
+        # (:data:`_PRODUCTS`) or a pair not listed: a moment is compared as its text alone.
         if platform is None or engine is None:
             return None
-        moments, days = _BOUND_ALIKE.get((engine.dialect, platform), (frozenset(), None))
-        if held not in moments or native is not None and to_ir(native, platform) != held:
+        product = _PRODUCTS.get((engine.name, engine.engine.backend.engine_kind))
+        if product is None:
             return None
-        return dataclasses.replace(_MOMENTS[held], days=days)
-    if native is not None and native.strip().lower().split("(", 1)[0].strip() not in _VARYING:
+        moments, days = _BOUND_ALIKE.get((product, platform), (frozenset(), None))
+        if moment not in moments or native is not None and to_ir(native, platform) != moment:
+            return None
+        return dataclasses.replace(_MOMENTS[moment], days=days)
+    held = type_name(name)
+    if native is not None and type_name(native) not in _VARYING:
         return None
     if held in _VARYING:
         return Operand("text")
@@ -477,22 +494,32 @@ class Registered:
         from provisa.pgwire.governed_plan import role_governance
 
         state = view.state
+        platforms = _platforms(state)
         return cls(
             role_governance(state, view.surface, view.role_id, view.statement).table_map,
             view.surface.context,
             state.schema_build_cache["column_types"],
             frozenset(
-                table["id"]
-                for table in state.tables
-                if is_live_only(state.source_types.get(table["source_id"]))
+                table["id"] for table in state.tables if is_live_only(platforms[table["id"]])
             ),
-            {
-                table["id"]: state.source_types[table["source_id"]]
-                for table in state.tables
-                if table["source_id"] in state.source_types
-            },
+            platforms,
             state.federation_engine,
         )
+
+
+def _platforms(state: Any) -> dict[int, str]:
+    """Each published table's source kind. The build types every source it reads, from the
+    registered source rows, before any reader of its tables runs (``app._rebuild_schemas_impl``);
+    a view's is the typed ``derived`` source (``startup_seed``). A table whose source is not typed
+    breaks that guarantee, and is named."""
+    untyped = sorted(
+        f"{table['id']} (source {table['source_id']!r})"
+        for table in state.tables
+        if table["source_id"] not in state.source_types
+    )
+    if untyped:
+        raise LookupError(f"tables published from a source of no known kind: {', '.join(untyped)}")
+    return {table["id"]: state.source_types[table["source_id"]] for table in state.tables}
 
 
 class _Columns:

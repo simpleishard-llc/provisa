@@ -26,6 +26,7 @@ import pytest
 from provisa.compiler import sql_rewrite
 from tests.unit import test_cypher_kept_plan as kept
 from tests.unit.test_cypher_kept_plan import _graph_sessions, _no_rebuild  # noqa: F401
+from tests.unit.test_statement_shape import ENGINE
 
 _QUERY = "MATCH (o:Orders) WHERE o.id = {} RETURN o.amount AS amount"
 
@@ -60,7 +61,7 @@ def pipe(monkeypatch):
     real = sql_rewrite.make_semantic_sql
     state = _state()
     # An engine that compares a bound moment as its source does (REQ-1877).
-    state.federation_engine = SimpleNamespace(dialect="postgres")
+    state.federation_engine = ENGINE
     made = kept._Pipeline(monkeypatch, state)
     monkeypatch.setattr(sql_rewrite, "make_semantic_sql", real)
     monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", MagicMock(return_value=[]))

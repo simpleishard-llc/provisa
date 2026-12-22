@@ -416,3 +416,35 @@ def test_a_table_of_a_source_of_no_known_kind_is_named():
         statement_shape._platforms(state)
     state.source_types["gone"] = "duckdb"
     assert statement_shape._platforms(state) == {1: "postgresql", 7: "duckdb"}
+
+
+def _runtime(build: str, selected: str):
+    """The engine ``build`` (``federation.engine``) builds, as the state holds it, selected as
+    ``selected``."""
+    from provisa.federation import engine as engines
+    from provisa.federation.runtime import EngineRuntime
+
+    built = getattr(engines, build)()
+    built.selected_key = selected
+    return EngineRuntime(built, None)
+
+
+@pytest.mark.parametrize(
+    ("build", "selected", "platform", "native", "lifted"),
+    [
+        ("build_pg_engine", "pg", "postgresql", "date", True),
+        ("build_duckdb_engine", "duckdb", "duckdb", "DATE", True),
+        ("build_duckdb_engine", "duckdb", "postgresql", "timestamp", True),
+        ("build_clickhouse_engine", "clickhouse", "clickhouse", "Date", True),
+        ("build_motherduck_engine", "motherduck", "duckdb", "DATE", False),
+        ("build_motherduck_engine", "motherduck", "postgresql", "date", False),
+        ("build_clickhouse_engine", "clickhouse-server", "clickhouse", "Date", False),
+    ],
+)
+def test_each_built_engine_is_judged_by_its_product(build, selected, platform, native, lifted):
+    """The engines as they are built carry the product the moments are keyed by: MotherDuck runs
+    on a ``duckdb`` store and a ClickHouse server shares chDB's builder, and neither is tested."""
+    operand = statement_shape._operand_of(
+        _registered(native, platform), platform, _runtime(build, selected)
+    )
+    assert (operand is not None) is lifted
