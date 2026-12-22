@@ -87,8 +87,6 @@ def check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str) -> No
         raise Pythons("it is served by another environment than production")
     if is_demo_sandbox(org_id):
         raise Pythons("a sandbox's every request is recorded as its use")  # REQ-2006
-    if (role.get("rate_limit") or {}).get("requests_per_second") is not None:
-        raise Pythons("Python counts the role's requests")  # REQ-1174
     if names_anyone(state, role_id):
         raise Pythons("a person's own lists may narrow the role")  # REQ-2219
     # REQ-1910: an open window traces whatever it covers; unread, it is not known to be closed.
