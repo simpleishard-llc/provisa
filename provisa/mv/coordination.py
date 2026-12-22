@@ -84,12 +84,8 @@ async def ensure_mv_row(model: "Database", state: "Database", mv: "MVDefinition"
 
     # The definition is the model's: its seeding is a model change, whoever runs the first build
     # (a mutation's scope is joined; a withdrawn view's preview or the scheduler opens its own).
-    from provisa.mv import _diag
-
-    async with model_change.scope(f"seed view {mv.id}") as _scope:
+    async with model_change.scope(f"seed view {mv.id}"):
         await _insert_if_absent(model, definition)
-        _diag.say("seed of %s: definition inserted; scope writes %s", mv.id, len(_scope.written))
-    _diag.say("seed of %s: scope ended", mv.id)
     await ensure_build_row(state, mv)
 
 

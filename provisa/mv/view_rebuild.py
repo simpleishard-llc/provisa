@@ -126,20 +126,10 @@ async def _settle_by(
 ) -> list["MVDefinition"]:
     from provisa.mv.coordination import record_copied_definition, recorded_builds  # noqa: PLC0415
 
-    from provisa.mv import _diag
-
     versions = await recorded_builds(store, [mv.id for mv in mvs])
     left: list["MVDefinition"] = []
     for mv in mvs:
         now = mv.definition
-        if mv.entity_view is not None:
-            _diag.say(
-                "settle %s: recorded %r, now %s, status %s",
-                mv.id,
-                versions.get(mv.id, "<no record>"),
-                now.version,
-                mv.status,
-            )
         if mv.id in versions and versions[mv.id] is None:
             # Copied in with their record: of the definition the first model here gives the view.
             if ours:
@@ -276,25 +266,10 @@ async def rebuild_redefined(state: Any) -> list[str]:
     from provisa.core.connection_loop import spawn_background  # noqa: PLC0415
     from provisa.federation.replica_converge import builds_here  # noqa: PLC0415
 
-    from provisa.mv import _diag
-
-    for _mv in state.mv_registry.all():
-        if _mv.entity_view is not None:
-            _diag.say(
-                "rebuild_redefined sees %s: status %s, own %s, another %s, store alone %s",
-                _mv.id,
-                _mv.status,
-                _mv.holds_its_own,
-                _mv.built_for_another,
-                _store_alone(_mv, state),
-            )
     here = [mv for mv in _awaiting(state) if mv.enabled and builds_here(mv.region)]
     if not here:
         return []
     due = [mv for mv in await settle(state, here) if mv.built_for_another]
-    _diag.say(
-        "rebuild_redefined: awaiting %s; due %s", [mv.id for mv in here], [mv.id for mv in due]
-    )
     if not due:
         return []
     ids = [mv.id for mv in _inputs_first(due, state)]
