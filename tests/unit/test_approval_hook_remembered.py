@@ -15,7 +15,8 @@ A remembered answer is one the service gave to the very same question: who asks,
 tables, the columns, the operation and the session values. Its filter comes back with it. A
 fallback (service down, slow, circuit open) is never remembered, and commands, writes and builds
 are asked every time. The store is the hook's, so a hook made for a changed configuration starts
-with none. The audit row says when an approval was a remembered one."""
+with none. The audit row says when an approval was a remembered one. The time is an operator
+setting (auth.approval_hook.remember_s), set here by its environment variable."""
 
 # Requirements: REQ-203, REQ-247
 
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -36,7 +38,6 @@ from provisa.audit.context import audit_identity_scope, note_approval
 from provisa.audit.pipeline import PendingAudit, write_audit, write_denial
 from provisa.auth import approval_hook
 from provisa.auth.approval_hook import (
-    ApprovalHookConfig,
     ApprovalRequest,
     ApprovalResponse,
     RememberedApprovals,
@@ -45,8 +46,23 @@ from provisa.auth.approval_hook import (
     question_bytes,
     question_key,
 )
+from provisa.core import settings_registry
 from tests.unit.test_approval_hook_connection import _on_own_loop, _Service
 from tests.unit.test_audit_pipeline import _audited, _CapturingState, captured  # noqa: F401
+
+
+REMEMBER_ENV = "PROVISA_APPROVAL_HOOK_REMEMBER_S"
+
+
+@pytest.fixture(autouse=True)
+def _remembering_off(monkeypatch):
+    """Off, as shipped, until a test sets the time; whatever a test sets is undone after it."""
+    monkeypatch.setenv(REMEMBER_ENV, "0")
+
+
+def _remember(seconds: int) -> None:
+    """Set the operator's remembering time (undone by :func:`_remembering_off`)."""
+    os.environ[REMEMBER_ENV] = str(seconds)
 
 
 @pytest.fixture(params=[False, True], ids=["webhook", "unix"])
@@ -56,7 +72,9 @@ def service(request):
     served.remove()
 
 
-def _hook(service: _Service, **settings: Any) -> Any:
+def _hook(service: _Service, remember_s: int | None = None, **settings: Any) -> Any:
+    if remember_s is not None:
+        _remember(remember_s)
     config = load_approval_hook_config({**service.where, "timeout_ms": 5000, **settings})
     assert config is not None
     return create_hook(config)
@@ -87,18 +105,20 @@ def _ask(hook: Any, request: ApprovalRequest | None = None) -> ApprovalResponse:
 def test_remembering_is_off_by_default(service):
     hook = _hook(service)
     assert hook.remembered is None
-    assert ApprovalHookConfig().remember_s == 0
+    assert settings_registry.setting("auth.approval_hook.remember_s").default == 0
     for _ in range(3):
         assert _ask(hook).approved
     assert len(service.asked) == 3
 
 
-def test_remember_s_is_seconds_from_off_to_a_minute():
-    assert load_approval_hook_config({"url": "u", "remember_s": 5}).remember_s == 5.0
-    assert load_approval_hook_config({"url": "u", "remember_s": 0}).remember_s == 0.0
-    for refused in (-1, 61, "5", True, None, 0.5):
-        with pytest.raises(ValueError, match="remember_s"):
-            load_approval_hook_config({"url": "u", "remember_s": refused})
+def test_remember_s_is_whole_seconds_from_off_to_a_minute():
+    s = settings_registry.setting("auth.approval_hook.remember_s")
+    assert settings_registry.parse(s, 5, "config") == 5
+    assert settings_registry.parse(s, 0, "config") == 0
+    assert settings_registry.parse(s, 60, "config") == 60
+    for refused in (-1, 61, True, 0.5, 2.5, "five"):
+        with pytest.raises(settings_registry.SettingInvalid, match="remember_s"):
+            settings_registry.parse(s, refused, "config")
 
 
 # --- on: the same question is answered from what is remembered --------------------------------
@@ -317,9 +337,10 @@ def test_a_changed_configuration_drops_what_was_remembered(service):
         _setup_approval_hook(st, hooked, {})
         return st.approval_hook
 
-    first = configure({"1": True}, remember_s=5)
+    _remember(5)
+    first = configure({"1": True})
     _ask(first)
-    assert configure({"1": True, "2": True}, remember_s=5) is first  # flags changed: kept
+    assert configure({"1": True, "2": True}) is first  # flags changed: kept
     assert _ask(first).remembered
 
     def answer(user: str, nth: int) -> dict:
@@ -333,12 +354,13 @@ def test_a_changed_configuration_drops_what_was_remembered(service):
         with ThreadPoolExecutor(1) as running:
             under_way = running.submit(_ask, first, _question(user="slow"))
             assert asked.wait(5)
-            second = configure({"1": True}, remember_s=4)
+            second = configure({"1": True}, timeout_ms=4000)
             assert second is not first
             fresh = _ask(second)
             assert (fresh.remembered, fresh.reason) == (False, "second")
             release.set()
             assert under_way.result().reason == "second"
+        _remember(0)
         off = configure({"1": True})
         assert off.remembered is None
         assert not _ask(off).remembered
