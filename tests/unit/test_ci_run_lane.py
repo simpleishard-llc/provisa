@@ -619,8 +619,8 @@ def test_every_collecting_job_loads_the_zaychik_image_before_its_lane(job):
     if job == "suite":
         assert _suite_job()["with"]["zaychik-image"] is True
         assert steps[at]["if"] == "inputs.zaychik-image"
-        # After the lane's own image cache, whose zaychik:latest may be from an older zaychik/.
-        assert names.index("Load images") < at
+        # No lane image cache loads a zaychik:latest from an older zaychik/ over it (REQ-1989).
+        assert "Load images" not in names
     else:
         assert "trino-plugins" in _lanes_workflow()["jobs"][job]["needs"]
 
