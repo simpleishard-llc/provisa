@@ -1030,16 +1030,6 @@ def run_all(args: argparse.Namespace) -> int:
     return 0
 
 
-def read_result(path: Path) -> dict[str, Any]:
-    """A target's raw.json, or the raw.json.xz a results page keeps (every request's time makes
-    the plain file tens of megabytes)."""
-    if path.suffix == ".xz":
-        import lzma
-
-        return json.loads(lzma.decompress(path.read_bytes()))
-    return json.loads(path.read_text())
-
-
 def main() -> int:
     import competitor_stack as cs
 
@@ -1058,7 +1048,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "run":
         return run_all(args)
-    result = read_result(args.result)
+    result = rb.read_result(args.result)
     print(f"target: {result['settings']['target']}")
     for role in ("unrestricted", "restricted"):
         print(f"\n{role}\n")
