@@ -31,7 +31,7 @@ sys.path.insert(0, str(BENCH / "setup-effort"))
 
 import setup_effort as se  # noqa: E402
 
-REPORT = BENCH / "results" / "setup-effort-2026-12-18.md"
+REPORT = BENCH / "results" / "setup-effort-2026-12-22.md"
 MANIFESTS = {p: se.load_manifest(p) for p in se.PRODUCTS}
 UI_MANIFESTS = {p: se.load_manifest(p) for p in se.UI_PATHS}
 
@@ -81,6 +81,23 @@ def test_a_console_step_without_its_input_kind_is_refused(tmp_path: Path) -> Non
     (tmp_path / "hasura" / "steps.yaml").write_text(yaml.safe_dump(raw))
     with pytest.raises(se.ManifestError, match="input None"):
         se.load_manifest("hasura", root=tmp_path)
+
+
+def test_the_ui_path_is_asked_only_the_forms_of_one_source_and_its_tables() -> None:
+    every = tuple(f.id for f in se.forms())
+    assert all(m.forms == every for m in MANIFESTS.values())
+    # Maintainer 2026-12-22: the admin UI's measure stops at the source and its tables, so the
+    # relationship's form and the restricted role's are not asked of it.
+    assert UI_MANIFESTS["provisa-ui"].forms == ("point_lookup", "filtered_list", "aggregate")
+
+
+def test_a_manifest_naming_a_form_the_bench_has_not_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "provisa-ui").mkdir()
+    raw = yaml.safe_load((UI_MANIFESTS["provisa-ui"].directory / "steps.yaml").read_text())
+    raw["forms"] = ["point_lookup", "no_such_form"]
+    (tmp_path / "provisa-ui" / "steps.yaml").write_text(yaml.safe_dump(raw))
+    with pytest.raises(se.ManifestError, match="no_such_form"):
+        se.load_manifest("provisa-ui", root=tmp_path)
 
 
 def test_a_prefixed_api_is_asked_its_root_field_prefixed_and_read_back_unprefixed() -> None:
