@@ -146,6 +146,19 @@ scaled() {
 # Of the smoke of nested-index: each step at its smallest.
 INDEX_SMOKE="--clients 1 16 --warm-s 1 --window-s 1 --mix-warm-s 2 --gate-draws 1"
 
+round() {
+  # round indexed|no_index N: round N of the lean part; the first also reads every plan and the
+  # SQL of the role that may only read
+  local how=$1 n=$2
+  if [ "$how" = indexed ]; then
+    if [ "$n" = 1 ]; then indexed indexed-1 --parts lean plans reader
+    else indexed "indexed-$n" --parts lean --gate-draws 1; fi
+  else
+    if [ "$n" = 1 ]; then no_index no-index-1 --parts lean plans reader --gate-draws 2
+    else no_index "no-index-$n" --parts lean --gate-draws 1; fi
+  fi
+}
+
 smoke_with() {
   # shellcheck disable=SC2086
   indexed smoke-index --parts lean wide plans reader aggregate pools --largest 100 $INDEX_SMOKE \
@@ -206,22 +219,17 @@ for stage in $STAGES; do
         --window-s 4 ${NESTED_ARGS:-}
     done;;
   nested-index)
-    # The rounds without the indexes are the stage nested-no-index, on a VM of their own, so
-    # that each database has three rounds (nested-bench-rerun, lead decision 2026-12-15).
-    smoke_with
-    indexed indexed-1 --parts lean plans reader
+    # Three rounds with the child keys' indexes, or those of ROUNDS. A VM lives four hours at most,
+    # so the many parents and the table by CPUs are nested-index-wide, and the rounds
+    # without the indexes nested-no-index (nested-bench-rerun, lead decision 2026-12-15).
+    for n in $ROUNDS; do round indexed "$n"; done;;
+  nested-index-wide)
     indexed indexed-wide --parts wide plans aggregate pools
-    indexed indexed-2 --parts lean --gate-draws 1
-    scaled scaling-1
-    indexed indexed-3 --parts lean --gate-draws 1
-    scaled scaling-2
-    scaled scaling-3;;
+    for n in 1 2 3; do scaled "scaling-$n"; done;;
   nested-no-index)
-    smoke_without
-    no_index no-index-1 --parts lean plans reader --gate-draws 2
-    no_index no-index-wide --parts wide plans
-    no_index no-index-2 --parts lean --gate-draws 1
-    no_index no-index-3 --parts lean --gate-draws 1;;
+    for n in $ROUNDS; do round no_index "$n"; done;;
+  nested-no-index-wide)
+    no_index no-index-wide --parts wide plans;;
   engines)
     step smoke-engines engine smoke-engines --scale 0.1 --rounds 1 --clients 1 2 --timeout-s 60
     # The VM ends at HOURS less 10 minutes (spot-bench.sh's guest shutdown): the timed rounds stop

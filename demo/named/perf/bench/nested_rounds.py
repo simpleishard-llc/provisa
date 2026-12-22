@@ -479,12 +479,17 @@ def postgresql_rows(
                 continue
             for product in products:
                 cpu = case.figure(product, "postgresql").said(limit_s)
+                head = [database, form, clients, NAMED[product], cpu]
                 row = planned.get((form, product))
-                read = [plan for _, _, plan in read_plans(row)] if row else []
+                if row is None:
+                    # the rounds of this database read no plan of the form (a run of the many
+                    # parents alone reads theirs)
+                    out.append([*head, *["not planned"] * 4])
+                    continue
+                read = [plan for _, _, plan in read_plans(row)]
                 hit = sum(plan_buffers(p)[0] for p in read)
                 fetched = sum(plan_buffers(p)[1] for p in read)
-                ms = _number(sum(plan_ms(p) for p in read), limit_s) if read else "not planned"
-                head = [database, form, clients, NAMED[product], cpu]
+                ms = _number(sum(plan_ms(p) for p in read), limit_s)
                 out.append([*head, len(read), ms, f"{hit:,}", f"{fetched:,}"])
     return sorted(out, key=lambda r: (DATABASES.index(r[0]), SIDE_BY_SIDE.index(r[1]), r[2]))
 

@@ -279,44 +279,45 @@ def test_before_and_after_has_the_servers_cpu(tmp_path: Path) -> None:
     assert "| 449 | 2 | 365 | 9.00 | 111 | 0.25 | 10.00 | 100 | 1.50 |" in table
 
 
-def _job_steps(tmp_path: Path, stage: str) -> list[str]:
+def _job_steps(tmp_path: Path, stage: str, *more: str) -> list[str]:
     out, home = tmp_path / "out", tmp_path / "home"
     home.mkdir(parents=True)
     asked = ["--ref", "abc", "--stages", stage, "--product", "hasura", "--product", "apollo"]
     env = os.environ | {"SPOT_BENCH": "true", "OUT": str(out)}
-    subprocess.run(["bash", str(BENCH / "timing.sh"), *asked], check=True, env=env)
+    subprocess.run(["bash", str(BENCH / "timing.sh"), *asked, *more], check=True, env=env)
     (home / "step.sh").write_text('step() { echo "$*" >> ~/steps; }; finish() { :; }\n')
     job = ["bash", str(out / "timing-job.sh")]
     subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
     return (home / "steps").read_text().splitlines()
 
 
+def _names(steps: list[str]) -> list[str]:
+    return [s.split()[0] for s in steps]
+
+
 def test_the_rounds_without_the_index_are_a_vm_of_their_own(tmp_path: Path) -> None:
     """Lead decision 2026-12-15 (nested-bench-rerun): the rounds without the child keys' indexes
-    run on a VM of their own, three of them, so no case is left undecided for want of rounds;
-    the stage nested-index keeps the rounds with the indexes."""
+    run on a VM of their own, three of them, so no case is left undecided for want of rounds.
+    cloud.provisa.dev's cost guard stops a VM after 4 hours (2026-12-21), so the many parents and
+    the table by CPUs are VMs of their own too, and --rounds plays some of the rounds."""
     indexed = _job_steps(tmp_path / "a", "nested-index")
+    assert _names(indexed) == ["setup", "indexed-1", "indexed-2", "indexed-3"]
     assert not any("--no-child-index" in s for s in indexed)
-    names = [s.split()[0] for s in indexed]
-    assert [n for n in names if n.startswith("indexed-")] == [
-        "indexed-1",
-        "indexed-wide",
-        "indexed-2",
-        "indexed-3",
-    ]
+    assert "--parts lean plans reader" in indexed[1]
+    assert all("--parts lean --gate-draws 1" in s for s in indexed[2:])
     without = _job_steps(tmp_path / "b", "nested-no-index")
-    names = [s.split()[0] for s in without]
-    assert names == [
-        "setup",
-        "smoke-no-index",
-        "no-index-1",
-        "no-index-wide",
-        "no-index-2",
-        "no-index-3",
-    ]
+    assert _names(without) == ["setup", "no-index-1", "no-index-2", "no-index-3"]
     assert all("--no-child-index" in s for s in without[1:])
-    assert "--parts lean plans reader" in without[2]
-    assert all("--parts lean --gate-draws 1" in s for s in without[4:])
+    assert "--parts lean plans reader --gate-draws 2" in without[1]
+    assert all("--parts lean --gate-draws 1" in s for s in without[2:])
+    some = _job_steps(tmp_path / "c", "nested-no-index", "--rounds", "2 3")
+    assert _names(some) == ["setup", "no-index-2", "no-index-3"]
+    wide = _job_steps(tmp_path / "d", "nested-index-wide")
+    assert _names(wide) == ["setup", "indexed-wide", "scaling-1", "scaling-2", "scaling-3"]
+    assert "--parts wide plans aggregate pools" in wide[1]
+    wide_without = _job_steps(tmp_path / "e", "nested-no-index-wide")
+    assert _names(wide_without) == ["setup", "no-index-wide"]
+    assert "--no-child-index" in wide_without[1] and "--parts wide plans" in wide_without[1]
 
 
 def _git(at: Path, *args: str) -> str:
