@@ -778,6 +778,17 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
             return clickhouse_case_fold.EMBEDDED
         return clickhouse_case_fold.SERVER
 
+    @staticmethod
+    def engine_kind_of(url: str | None) -> str:
+        """The :attr:`engine_kind` of the runtime the ClickHouse engine builds for its engine URL
+        ``url`` (``ClickHouseBackend._new_runtime``): chDB with none or a ``chdb`` one
+        (:meth:`embedded`, :meth:`from_url`), a ClickHouse server otherwise."""
+        from provisa.transpiler import clickhouse_case_fold
+
+        if not url or urlparse(url).scheme == "chdb":
+            return clickhouse_case_fold.EMBEDDED
+        return clickhouse_case_fold.SERVER
+
     # -- source exposure -------------------------------------------------------
 
     def attach_source(self, source: Any, columns: list[tuple[str, str]] | None = None) -> None:

@@ -478,18 +478,49 @@ def _operand_of(registered: Any, platform: str | None, engine: Any) -> Operand |
 def _product(engine: Any) -> str | None:
     """The engine product ``engine`` runs on, of those a moment is bound on, else None.
 
-    The ClickHouse engine runs what its engine URL names, as ``ClickHouseFederationRuntime``
-    (``from_url``, ``engine_kind``) reads it: chDB with no URL or a ``chdb://`` one, else a
-    ClickHouse server, which compares a moment as its text alone (REQ-1877, amended
-    2026-12-21)."""
-    if engine.name != _CLICKHOUSE:
-        return _PRODUCTS.get((engine.name, engine.engine.backend.engine_kind))
-    from urllib.parse import urlparse
+    - The ClickHouse engine runs its runtime (:func:`_clickhouse_kind`): chDB, or a ClickHouse
+      server, which compares a moment as its text alone (REQ-1877, amended 2026-12-21).
+    - The DuckDB engine reads its replicas, landed sources and views where its materialization
+      store is: one on a MotherDuck store reads them in MotherDuck, attached and read in place
+      (``DuckDBFederationRuntime._store_is_file``), which compares a moment as its text alone
+      (REQ-1877, amended 2026-12-22). Which of a statement's tables are read there is decided per
+      read (a busy table is promoted to a replica, a view's read may be answered from its copy),
+      so the engine is MotherDuck for every table it reads."""
+    if engine.name == _CLICKHOUSE:
+        from provisa.transpiler import clickhouse_case_fold
 
+        return "chdb" if _clickhouse_kind(engine) == clickhouse_case_fold.EMBEDDED else None
+    product = _PRODUCTS.get((engine.name, engine.engine.backend.engine_kind))
+    if product == "duckdb" and _store_scheme(engine) == _MOTHERDUCK:
+        return None
+    return product
+
+
+#: The scheme of a MotherDuck database's DSN.
+_MOTHERDUCK = "motherduck"
+
+
+def _clickhouse_kind(engine: Any) -> str:
+    """The ClickHouse product the ClickHouse engine ``engine`` runs: its runtime's ``engine_kind``
+    once built, the statements running on it whatever the engine URL says after; before, the
+    runtime its engine URL builds, which is the one the statement's run builds."""
+    built = engine.engine.backend._runtime
+    if built is not None:
+        return built.engine_kind
+    from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
     from provisa.federation.engine import configured_engine_url
 
-    url = configured_engine_url()
-    return "chdb" if not url or urlparse(url).scheme == "chdb" else None
+    return ClickHouseFederationRuntime.engine_kind_of(configured_engine_url())
+
+
+def _store_scheme(engine: Any) -> str:
+    """The scheme of the materialization store the engine ``engine`` reads its store tables from:
+    its runtime's attached store once built, else the store it attaches (``materialize_store``)."""
+    from sqlalchemy import make_url
+
+    built = engine.engine.backend._runtime
+    dsn = built._store_dsn() if built is not None else engine.engine.materialize_store()
+    return make_url(dsn).get_backend_name()
 
 
 class UntypedSource(LookupError):

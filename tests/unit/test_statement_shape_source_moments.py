@@ -458,42 +458,113 @@ def test_a_table_of_a_source_of_no_known_kind_is_named():
     assert statement_shape._platforms(state) == {1: "postgresql", 7: "duckdb"}
 
 
-def _runtime(build: str, selected: str):
+def _runtime(build: str, selected: str, store: str | None = None):
     """The engine ``build`` (``federation.engine``) builds, as the state holds it, selected as
-    ``selected``."""
+    ``selected``, its materialization store pinned to ``store`` where one is named (as an org's
+    lane pins it, ``pin_materialize_store``)."""
     from provisa.federation import engine as engines
     from provisa.federation.runtime import EngineRuntime
 
     built = getattr(engines, build)()
     built.selected_key = selected
+    if store is not None:
+        built.pin_materialize_store(store)
     return EngineRuntime(built, None)
 
 
+#: An embedded DuckDB file store, read by the DuckDB engine itself.
+_DUCKDB_STORE = "duckdb:///store.duckdb"
+#: A MotherDuck database as the store: attached by the DuckDB engine and read in MotherDuck.
+_MOTHERDUCK_STORE = "motherduck:///analytics?motherduck_token=x"
+
+
 @pytest.mark.parametrize(
-    ("build", "selected", "url", "platform", "native", "lifted"),
+    ("build", "selected", "url", "store", "platform", "native", "lifted"),
     [
-        ("build_pg_engine", "pg", None, "postgresql", "date", True),
-        ("build_duckdb_engine", "duckdb", None, "duckdb", "DATE", True),
-        ("build_duckdb_engine", "duckdb", None, "postgresql", "timestamp", True),
-        ("build_clickhouse_engine", "clickhouse", None, "clickhouse", "Date", True),
-        ("build_clickhouse_engine", "clickhouse", "chdb://", "clickhouse", "Date", True),
-        ("build_motherduck_engine", "motherduck", None, "duckdb", "DATE", False),
-        ("build_motherduck_engine", "motherduck", None, "postgresql", "date", False),
-        ("build_clickhouse_engine", "clickhouse-server", _SERVER_URL, "clickhouse", "Date", False),
-        ("build_clickhouse_engine", "clickhouse", _SERVER_URL, "clickhouse", "Date", False),
+        ("build_pg_engine", "pg", None, None, "postgresql", "date", True),
+        ("build_duckdb_engine", "duckdb", None, _DUCKDB_STORE, "duckdb", "DATE", True),
+        ("build_duckdb_engine", "duckdb", None, _DUCKDB_STORE, "postgresql", "timestamp", True),
+        ("build_duckdb_engine", "duckdb", None, _MOTHERDUCK_STORE, "duckdb", "DATE", False),
+        ("build_duckdb_engine", "duckdb", None, _MOTHERDUCK_STORE, "postgresql", "date", False),
+        (
+            "build_duckdb_engine",
+            "duckdb",
+            None,
+            _MOTHERDUCK_STORE,
+            "postgresql",
+            "timestamp",
+            False,
+        ),
+        ("build_clickhouse_engine", "clickhouse", None, None, "clickhouse", "Date", True),
+        ("build_clickhouse_engine", "clickhouse", "chdb://", None, "clickhouse", "Date", True),
+        ("build_motherduck_engine", "motherduck", None, None, "duckdb", "DATE", False),
+        ("build_motherduck_engine", "motherduck", None, None, "postgresql", "date", False),
+        (
+            "build_clickhouse_engine",
+            "clickhouse-server",
+            _SERVER_URL,
+            None,
+            "clickhouse",
+            "Date",
+            False,
+        ),
+        ("build_clickhouse_engine", "clickhouse", _SERVER_URL, None, "clickhouse", "Date", False),
     ],
 )
 def test_each_built_engine_is_judged_by_its_product(
-    monkeypatch, build, selected, url, platform, native, lifted
+    monkeypatch, build, selected, url, store, platform, native, lifted
 ):
     """The engines as they are built carry the product the moments are keyed by: MotherDuck runs
-    on a ``duckdb`` store, and the ClickHouse builder runs chDB or the server its engine URL names,
+    on a ``duckdb`` store, the DuckDB engine on a MotherDuck store reads its replicas and views in
+    MotherDuck, and the ClickHouse builder runs chDB or the server its engine URL names,
     whichever key selected it; neither MotherDuck nor a ClickHouse server is tested."""
     if url is None:
         monkeypatch.delenv("PROVISA_ENGINE_URL", raising=False)
     else:
         monkeypatch.setenv("PROVISA_ENGINE_URL", url)
     operand = statement_shape._operand_of(
-        _registered(native, platform), platform, _runtime(build, selected)
+        _registered(native, platform), platform, _runtime(build, selected, store)
     )
     assert (operand is not None) is lifted
+
+
+class _ServerStandIn:
+    """A ClickHouse server backend's surface the runtime's constructor touches: no server is
+    reached."""
+
+    def command(self, sql: str, params=None) -> None:
+        del sql, params
+
+
+def test_a_built_chdb_runtime_is_chdb_whatever_the_url_says_after(monkeypatch):
+    """Once the ClickHouse engine has built its runtime, the product is that runtime's
+    (``engine_kind``), not the engine URL read again: the statements run on that runtime."""
+    monkeypatch.delenv("PROVISA_ENGINE_URL", raising=False)
+    runtime = _runtime("build_clickhouse_engine", "clickhouse")
+    built = runtime.engine.backend._store_runtime()
+    try:
+        assert built.engine_kind == "clickhouse"  # chDB
+        monkeypatch.setenv("PROVISA_ENGINE_URL", _SERVER_URL)
+        operand = statement_shape._operand_of(
+            _registered("Date", "clickhouse"), "clickhouse", runtime
+        )
+        assert operand is not None
+    finally:
+        built.close()
+
+
+@pytest.mark.parametrize("now", [None, "chdb://"])
+def test_a_built_server_runtime_is_a_server_whatever_the_url_says_after(monkeypatch, now):
+    """The same, the other way: a server runtime built, the URL then naming chDB or none."""
+    from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
+
+    monkeypatch.setenv("PROVISA_ENGINE_URL", _SERVER_URL)
+    runtime = _runtime("build_clickhouse_engine", "clickhouse")
+    runtime.engine.backend._runtime = ClickHouseFederationRuntime(_ServerStandIn())
+    assert runtime.engine.backend._store_runtime().engine_kind == "clickhouse-server"
+    if now is None:
+        monkeypatch.delenv("PROVISA_ENGINE_URL", raising=False)
+    else:
+        monkeypatch.setenv("PROVISA_ENGINE_URL", now)
+    operand = statement_shape._operand_of(_registered("Date", "clickhouse"), "clickhouse", runtime)
+    assert operand is None
