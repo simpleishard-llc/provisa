@@ -6,6 +6,10 @@ docs:
 graphql_path: /data/graphql
 admin_header: {X-Provisa-Role: org_admin}
 role_header: {X-Provisa-Role: card_analyst}
+# The measure (maintainer 2026-12-22): one data source with all its tables and no relationship
+# discovery, that path alone. The restricted role, the row rule and the relationship are outside it,
+# so the forms that need them are not asked of this path.
+forms: [point_lookup, filtered_list, aggregate]
 steps:
 - kind: command
   phase: install
@@ -20,75 +24,19 @@ steps:
 - kind: console
   input: click
   page: /sources
-  action: Click Security
-- kind: console
-  input: click
-  page: /security
-  action: Click + Role
-- kind: console
-  input: click
-  page: /security
-  action: Click Role
-- kind: console
-  input: type
-  page: /security
-  action: Type the role id card_analyst
-- kind: console
-  input: type
-  page: /security
-  action: Type the description
-- kind: console
-  input: pick
-  page: /security
-  action: Pick All Domains
-- kind: console
-  input: click
-  page: /security
-  action: Click Save
-- kind: console
-  input: pick
-  page: /security
-  action: Pick the capability usage
-- kind: console
-  input: click
-  page: /security
-  action: Click Save
-- kind: console
-  input: click
-  page: /security
-  action: Click Data
-- kind: console
-  input: click
-  page: /sources
   action: Click + Source
 - kind: console
   input: pick
   page: /sources
   action: Pick PostgreSQL
 - kind: console
-  input: type
+  input: click
   page: /sources
-  action: Type the source id tlc-pg
+  action: Click the URI field
 - kind: console
   input: type
   page: /sources
-  action: Type the host
-- kind: console
-  input: type
-  page: /sources
-  action: Type the port
-- kind: console
-  input: type
-  page: /sources
-  action: Type the username
-- kind: console
-  input: type
-  page: /sources
-  action: Type the password
-- kind: console
-  input: type
-  page: /sources
-  action: Type the database
+  action: Paste the URI
 - kind: console
   input: click
   page: /sources
@@ -100,69 +48,5 @@ steps:
 - kind: console
   input: click
   page: /sources
-  action: Click Relationships
-- kind: console
-  input: click
-  page: /relationships
-  action: Click + Relationship
-- kind: console
-  input: type
-  page: /relationships
-  action: Type the id zone-trips
-- kind: console
-  input: pick
-  page: /relationships
-  action: Pick the source table taxi_zones
-- kind: console
-  input: pick
-  page: /relationships
-  action: Pick the source column location_id
-- kind: console
-  input: pick
-  page: /relationships
-  action: Pick the target table taxi_trips
-- kind: console
-  input: pick
-  page: /relationships
-  action: Pick the target column pickup_zone_id
-- kind: console
-  input: pick
-  page: /relationships
-  action: Pick the cardinality one-to-many
-- kind: console
-  input: click
-  page: /relationships
-  action: Click Save
-- kind: console
-  input: click
-  page: /relationships
-  action: Click Security
-- kind: console
-  input: click
-  page: /security
-  action: Click RLS Rules
-- kind: console
-  input: click
-  page: /security
-  action: Click + RLS
-- kind: console
-  input: pick
-  page: /security
-  action: Pick the table taxi_trips
-- kind: console
-  input: pick
-  page: /security
-  action: Pick the role card_analyst
-- kind: console
-  input: type
-  page: /security
-  action: Type the filter payment_type = 1
-- kind: console
-  input: type
-  page: /security
-  action: Type the description
-- kind: console
-  input: click
-  page: /security
-  action: Click Save
+  action: Click Skip step
 generated: []
