@@ -548,29 +548,52 @@ def _is_call(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsag
     )
 
 
+#: The names of PostgreSQL 17's own operators: pg_catalog's pg_operator, ``SELECT DISTINCT oprname
+#: FROM pg_operator``, with ``!=``, which PostgreSQL's lexer reads as ``<>``. Any other operator is
+#: a user's, created by CREATE OPERATOR over a function that may read any table (REQ-2131).
+_POSTGRES_OPERATORS = frozenset(
+    {
+        "!=", "!~", "!~*", "!~~", "!~~*", "#", "##", "#-", "#>", "#>>", "%", "&", "&&", "&<",
+        "&<|", "&>", "*", "*<", "*<=", "*<>", "*=", "*>", "*>=", "+", "-", "->", "->>", "-|-",
+        "/", "<", "<->", "<<", "<<=", "<<|", "<=", "<>", "<@", "<^", "=", ">", ">=", ">>",
+        ">>=", ">^", "?", "?#", "?&", "?-", "?-|", "?|", "?||", "@", "@-@", "@>", "@?", "@@",
+        "@@@", "^", "^@", "|", "|&>", "|/", "|>>", "||", "||/", "~", "~*", "~<=~", "~<~", "~=",
+        "~>=~", "~>~", "~~", "~~*",
+    }
+)  # fmt: skip
+
+
 def _engine_syntax(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     """Whether ``node`` is PostgreSQL's syntax calling a function the engine holds, which may read
-    any table (REQ-2131): an operator qualified by a schema other than pg_catalog
-    (``OPERATOR(fx.===)``, the function its CREATE OPERATOR names), or a cast to a type so
-    qualified (``::fx.mytype``: its cast or input function, or its domain's CHECK)."""
+    any table (REQ-2131): an operator that is none of PostgreSQL's own (:data:`_POSTGRES_OPERATORS`)
+    or is qualified by a schema other than pg_catalog (``OPERATOR(===)``, ``OPERATOR(fx.===)``:
+    the function its CREATE OPERATOR names), or a user's type, wherever a type is written -- a
+    cast to it or to an array of it, a column definition list's or XMLTABLE's column of it --
+    whose cast or input function, or domain's CHECK, the value goes through: a type qualified by a
+    schema other than pg_catalog (``fx.mytype``), or named by a name pg_type does not hold
+    (``mytype``). sqlglot names some of PostgreSQL's own types as a user's (``pg_lsn``,
+    ``tsvector``): pg_type holds those."""
     from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
+    from provisa.pgcatalog_core.types import OIDS_BY_NAME  # noqa: PLC0415
 
     if isinstance(node, exp.Operator):
         # sqlglot holds the operator as written: ``fx.===``, ``"FX".===``. An operator's own
         # characters hold no dot.
-        written = str(node.args["operator"])
-        if "." not in written:
-            return False
-        schema = written.rsplit(".", 1)[0].strip()
-        quoted = schema.startswith('"')
-        return folded_name(exp.to_identifier(schema.strip('"'), quoted=quoted)) != "pg_catalog"
-    if isinstance(node, (exp.Cast, exp.TryCast)):
-        kind = node.args["to"].args.get("kind")
-        if not isinstance(kind, exp.Dot):
-            # No schema written: a type of PostgreSQL's, or one named by its bare name.
-            return False
-        schema = kind.this
-        return not isinstance(schema, exp.Identifier) or folded_name(schema) != "pg_catalog"
+        written = str(node.args["operator"]).strip()
+        schema, _, name = written.rpartition(".")
+        schema = schema.strip()
+        if schema:
+            quoted = schema.startswith('"')
+            if folded_name(exp.to_identifier(schema.strip('"'), quoted=quoted)) != "pg_catalog":
+                return True
+        return name.strip() not in _POSTGRES_OPERATORS
+    if isinstance(node, exp.DataType) and node.this == exp.DType.USERDEFINED:
+        kind = node.args.get("kind")
+        if isinstance(kind, exp.Dot):
+            schema = kind.this
+            return not isinstance(schema, exp.Identifier) or folded_name(schema) != "pg_catalog"
+        # A type sqlglot keeps as written by its name alone.
+        return not isinstance(kind, exp.Identifier) or folded_name(kind) not in OIDS_BY_NAME
     return False
 
 
@@ -596,8 +619,8 @@ def _call_name(call: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsa
     if isinstance(call, exp.Operator):
         return str(call.args["operator"])
     if _engine_syntax(call):
-        # A cast is named by the type it casts to.
-        return call.args["to"].args["kind"].sql(dialect="postgres")
+        # A type is named as written.
+        return call.sql(dialect="postgres")
     return call.meta[_WRITTEN] if _WRITTEN in call.meta else _function_name(call)
 
 
@@ -1815,7 +1838,10 @@ def reader_rows(
         transforms=state.column_transforms,
         calls=calls,
     )
-    if not _narrows(set(read_tables), bool(unknown or calls), read_views, gov):
+    # A table a code command is given (through any view below): the command reads every column
+    # of it (REQ-2249), so a column hidden from the reader there narrows the read.
+    commanded = {t for t, count in read_tables.items() if count > reads[t]}
+    if not _narrows(set(read_tables), bool(unknown or calls), read_views, gov, commanded):
         # REQ-2131: a reader whose rules narrow nothing reads the stored rows as they are; what
         # each output is computed from matters only to a mask, a hidden column or a rule.
         return exp.select(
@@ -1851,10 +1877,16 @@ def reader_rows(
         outputs.append((out, frozenset(key) if key else lineage.expand(found)))
 
     def hidden(table_id: int, column: str) -> bool:
-        """Whether a view the definition reads hides ``column`` from the reader. A base table's
-        hidden column is refused by the V-rules, which read the definition down to its tables."""
+        """Whether a view the definition reads, or a table a code command is given, hides
+        ``column`` from the reader. Any other base table's hidden column is refused by the
+        V-rules, which read the definition down to its tables; they judge a command's read as all
+        of its table the reader is served, so a column it hides is reached only here."""
         visible = gov.visible_columns.get(table_id)
-        return table_id in read_views and visible is not None and column not in visible
+        return (
+            (table_id in read_views or table_id in commanded)
+            and visible is not None
+            and column not in visible
+        )
 
     items: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     for physical, dtype in gov.all_columns.get(view_table_id, []):
@@ -1920,7 +1952,11 @@ def _stored_as(reference: exp.Table, held: str) -> exp.Table:
 
 
 def _narrows(
-    tables: Collection[int], unknown: bool, read_views: Collection[int], gov: "GovernanceContext"
+    tables: Collection[int],
+    unknown: bool,
+    read_views: Collection[int],
+    gov: "GovernanceContext",
+    commanded: Collection[int],
 ) -> bool:
     """Whether the reader has a row rule, a mask, members reading differently, or a column a view
     hides from it, on any of ``tables`` a definition reads: only then is what a stored view's
@@ -1928,7 +1964,9 @@ def _narrows(
     registered table, view or command (``unknown``) could be reading one of them by another name:
     any such rule of the reader's, on any table, narrows it, and so does a column hidden from the
     reader on any table: the V-rules refuse a base table's hidden column only where the definition
-    names it (:func:`view_read.narrowed`)."""
+    names it (:func:`view_read.narrowed`). A table a code command is given (``commanded``) is read
+    whole by the command, whose arguments name no column: a column hidden from the reader on it
+    narrows the read too."""
     from provisa.mv.view_read import narrowed as table_narrowed  # noqa: PLC0415
 
     masked = {table_id for table_id, _ in gov.masking_rules}
@@ -1945,7 +1983,9 @@ def _narrows(
         return any(
             narrowed(t) for t in {*gov.rls_rules, *masked, *gov.member_reads, *read_views}
         ) or any(table_narrowed(t, gov) for t in gov.visible_columns)
-    return any(narrowed(table_id) for table_id in tables)
+    return any(narrowed(table_id) for table_id in tables) or any(
+        table_narrowed(t, gov) for t in commanded
+    )
 
 
 def filters_rows(definition: str, gov: "GovernanceContext") -> bool:
