@@ -42,7 +42,14 @@ def _calls(body: str) -> set[str]:
     return set(re.findall(r"\b[a-z_]+\b", body))
 
 
+def _usage_arms() -> set[str]:
+    """Each target the header's usage lines name."""
+    header = _SCRIPT.read_text().split("set -Eeuo pipefail", 1)[0]
+    return set(re.findall(r"^#   scripts/deploy-cloud\.sh ([\w-]+)", header, re.M))
+
+
 def test_the_dispatch_has_the_arms_the_usage_names():
+    assert set(_arms()) == _usage_arms()
     assert set(_arms()) == {
         "ui",
         "api",
@@ -53,6 +60,8 @@ def test_the_dispatch_has_the_arms_the_usage_names():
         "reset",
         "patch",
         "verify-demos",
+        # REQ-2424: the node's STRIPE_ values replaced, the stack recreated only if one differed.
+        "commerce",
         # REQ-2421: a release blue/green on new instances, its rollback and its finish.
         "release",
         "release-rollback",
@@ -65,7 +74,8 @@ def test_reset_wipes_accounts_and_orgs():
 
 
 @pytest.mark.parametrize(
-    "arm", ["ui", "api", "cfg", "all", "patch", "sandbox", "sandbox-reset", "verify-demos"]
+    "arm",
+    ["ui", "api", "cfg", "all", "patch", "sandbox", "sandbox-reset", "verify-demos", "commerce"],
 )
 def test_no_other_arm_wipes_them(arm):
     calls = _calls(_arms()[arm])

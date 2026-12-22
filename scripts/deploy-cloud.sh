@@ -40,6 +40,9 @@
 #                                          # no reset
 #   scripts/deploy-cloud.sh sandbox-reset  # the sandbox tier alone: its orgs -> none, no build
 #                                          # (the only arm that resets the sandbox tier)
+#   scripts/deploy-cloud.sh commerce       # REQ-2424: the node's STRIPE_ values brought to the
+#                                          # deployment's .env, the stack recreated only if one
+#                                          # differed; no build, no reset
 #   scripts/deploy-cloud.sh verify-demos   # every published demo walked, no build/push/restart
 #   scripts/deploy-cloud.sh release <tag>  # REQ-2421: the release blue/green on new instances, tested
 #                                          # on their private addresses, the front door switched,
