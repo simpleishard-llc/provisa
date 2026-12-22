@@ -136,6 +136,12 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
         super().__init__(self._stream, media_type="application/json", headers=headers)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        from provisa.api.request_timeout import stream_document
+
+        # REQ-1905: a deadline that passes mid-body ends the document, not the connection.
+        await stream_document(lambda: self._send(scope, receive, send))
+
+    async def _send(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
             await super().__call__(scope, receive, send)
         finally:
