@@ -457,19 +457,20 @@ _SET_RETURNING = (
 )
 
 
-def _returns_set(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+def _returns_set(call: exp.Expr, transforms: Collection[str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     """Whether ``call`` may return a set: by sqlglot's node for it (``unnest`` is read as Explode,
     ``generate_series`` as GenerateSeries), by its name as written, or because it is no call of a
     built-in sqlglot knows. A call sqlglot reads as none of its own (Anonymous: a user-defined
     function, a schema-qualified one) or whose quoted name is not a built-in's (``"Upper"``) can
     be a user-defined set-returning function: it cannot be proven to return one row, so it is
-    taken to return a set (REQ-2131: fail closed)."""
+    taken to return a set (REQ-2131: fail closed). A registered column transform's call
+    (``transforms``, by name) returns one result per row (REQ-1924), never a set."""
     if isinstance(call, (exp.Explode, exp.Unnest, exp.GenerateSeries, exp.ExplodingGenerateSeries)):
         return True
     if not isinstance(call, exp.Func):
         return False
     if isinstance(call, exp.Anonymous):
-        return True
+        return call.name.lower() not in transforms
     written = call.meta.get(_WRITTEN)
     if isinstance(written, str) and written != written.lower():
         return True
@@ -685,7 +686,7 @@ class _Lineage:
         for item in query.expressions:
             raw += self._item(item, scope, local)
             for call in item.find_all(exp.Func):
-                if call.find_ancestor(exp.Query) is query and _returns_set(call):
+                if call.find_ancestor(exp.Query) is query and _returns_set(call, self.transforms):
                     # A set-returning call makes as many rows of each input row as its arguments
                     # say: they choose the rows of every output, as one read in FROM does.
                     chosen |= self._expression(call, scope, local)
