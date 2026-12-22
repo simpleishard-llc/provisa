@@ -154,28 +154,17 @@ def test_a_moment_read_by_no_engine_is_not_lifted():
 
 
 @pytest.mark.parametrize(
-    ("platform", "native"), [("postgresql", "timestamp"), ("postgresql", "timestamp(3)")]
+    ("platform", "native"),
+    [("postgresql", "date"), ("postgresql", "timestamp"), ("postgresql", "timestamp(3)")],
 )
-def test_a_timestamp_the_clickhouse_engine_reads_is_not_lifted(platform, native):
-    """The engine binds it as a ``DateTime64(6)`` in the session's zone, which compares otherwise
-    than its text (tests/integration/test_statement_shape_on_postgres.py)."""
+def test_a_moment_the_clickhouse_engine_reads_from_postgresql_is_not_lifted(platform, native):
+    """The engine sends the text to PostgreSQL and compares a bound value itself, on the column it
+    mounts: a timestamp, bound as a ``DateTime64(6)`` in the session's zone, and a date, on rows
+    before 1900-01-02, answered otherwise than their text
+    (tests/integration/test_statement_shape_on_postgres.py)."""
     registered = _registered(native, platform)
     assert statement_shape._operand_of(registered, platform, ENGINE) is not None
     assert statement_shape._operand_of(registered, platform, _CLICKHOUSE_ENGINE) is None
-
-
-@pytest.mark.parametrize(("platform", "native"), [("postgresql", "date")])
-def test_a_date_the_clickhouse_engine_reads_is_lifted_on_date32_s_days_alone(platform, native):
-    """It mounts as a ``Date32``, which saturates a bound day and a row's day outside 1900-01-01..
-    2299-12-31 to an edge: a day strictly between the edges is bound (REQ-1877, amended
-    2026-12-21)."""
-    registered = _registered(native, platform)
-    operand = statement_shape._operand_of(registered, platform, _CLICKHOUSE_ENGINE)
-    assert operand is not None and operand.kind == "date"
-    for day in ("1900-01-02", "1960-01-01", "2200-01-01", "2299-12-30"):
-        assert operand.bound(day) is not None, day
-    for day in ("0001-01-01", "1899-12-31", "1900-01-01", "2299-12-31", "2300-01-01"):
-        assert operand.bound(day) is None, day
 
 
 #: The ClickHouse engine, as the statement's engine.

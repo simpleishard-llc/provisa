@@ -388,12 +388,6 @@ _MOMENTS = {"date": Operand("date"), "timestamp": Operand("timestamp")}
 #: (``column_typing``), so the narrower, ``Date``'s, holds for both; a day outside it stays in the
 #: text (REQ-1877, amended 2026-12-21).
 _CLICKHOUSE_DAYS = (datetime.date(1970, 1, 1), datetime.date(2149, 6, 6))
-#: The days the ClickHouse engine compares a bound ``Date32`` as the text on a date of another
-#: source. It mounts the column as a ``Date32``, which holds 1900-01-01..2299-12-31: a bound day
-#: outside saturates, and so does a row's day the engine compares, read as the first or the last
-#: day. A day strictly between them compares with a saturated row as with its own; an edge day
-#: does not (REQ-1877, amended 2026-12-21).
-_DATE32_DAYS = (datetime.date(1900, 1, 2), datetime.date(2299, 12, 30))
 _EVERY_DAY = frozenset({"date", "timestamp"})
 #: The moments an engine (its dialect) compares bound as it compares them written in the text, in
 #: every session zone, by the kind of source the column is read from, and the days it does so on
@@ -406,11 +400,12 @@ _EVERY_DAY = frozenset({"date", "timestamp"})
 #:   through its postgres extension: tests/integration/test_statement_shape_on_postgres.py;
 #: - ClickHouse on ClickHouse, a date (``Date`` or ``Date32``) on :data:`_CLICKHOUSE_DAYS`:
 #:   tests/unit/test_statement_shape_source_moments.py. Not a timestamp: DateTime('<zone>')
-#:   registers as one, reads a literal in the column's zone and a bound DateTime64 in the session's;
-#: - ClickHouse on PostgreSQL, a date on :data:`_DATE32_DAYS`:
-#:   tests/integration/test_statement_shape_on_postgres.py. Not a timestamp: bound as a
-#:   ``DateTime64(6)`` in the session's zone, it answers otherwise than its text.
+#:   registers as one, reads a literal in the column's zone and a bound DateTime64 in the session's.
 #:
+#: Not ClickHouse on PostgreSQL (tests/integration/test_statement_shape_on_postgres.py): it sends
+#: the text to PostgreSQL and compares a bound value itself, on the column it mounts as a
+#: ``Date32`` and a ``DateTime64(6)``; a timestamp, bound in the session's zone, answered otherwise
+#: than its text on 2024-01-01, and a date did on rows before 1900-01-02, whatever day was bound.
 #: Not SQL Server's datetime, which a bound datetime2 compares to at another precision, nor
 #: Oracle's, whose literal its NLS format reads, on any engine.
 _BOUND_ALIKE: dict[
@@ -420,7 +415,6 @@ _BOUND_ALIKE: dict[
     ("duckdb", "duckdb"): (_EVERY_DAY, None),
     ("duckdb", "postgresql"): (_EVERY_DAY, None),
     ("clickhouse", "clickhouse"): (frozenset({"date"}), _CLICKHOUSE_DAYS),
-    ("clickhouse", "postgresql"): (frozenset({"date"}), _DATE32_DAYS),
 }
 _COMPARES = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 _HOLDS = (exp.And, exp.Or, exp.Not, exp.Paren)

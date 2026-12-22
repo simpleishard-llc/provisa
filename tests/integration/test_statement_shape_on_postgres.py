@@ -232,10 +232,11 @@ async def test_a_kept_moment_answers_as_its_text_does_on_the_clickhouse_engine(
 ):
     """A PostgreSQL source read by the ClickHouse engine, which mounts its date as a ``Date32``
     and its timestamp as a ``DateTime64(6)``: the rows, or the refusal, of each value's own text,
-    on and beyond each edge of ClickHouse's date types (REQ-1877, amended 2026-12-21). Bound by
-    the engine's binder, a timestamp (``DateTime64(6)`` in the session zone) answered otherwise
-    than its text even on 2024-01-01 (run 50917089024), and so did a date outside ``Date32``'s
-    days: those stay in the text."""
+    on and beyond each edge of ClickHouse's date types (REQ-1877, amended 2026-12-21). The engine
+    sends a value in the text to PostgreSQL and compares a bound one itself: a timestamp bound in
+    the session zone answered otherwise than its text on 2024-01-01 (run 50917089024), and a date
+    did on the rows before 1900-01-02 for every day bound (runs 50924554690, 50932777423). Both stay
+    in the text on this engine."""
     orders.state.federation_engine = _Engine("clickhouse")
 
     async def answered(plan):
@@ -262,6 +263,8 @@ def duck(edges):
     from provisa.federation import duckdb_extensions
 
     db = duckdb_extensions.connect()
+    db.execute("INSTALL postgres")
+    db.execute("LOAD postgres")
     db.execute("SET TimeZone = 'America/Sao_Paulo'")
     dsn = (
         f"host={_PG['host']} port={_PG['port']} dbname={edges}"
