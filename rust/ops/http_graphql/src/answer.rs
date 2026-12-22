@@ -11,9 +11,10 @@ use ops_plans::Kept;
 use ops_token::{Moment, Principal, PrincipalKey, Serving};
 
 use crate::core::{bind, pending, record, Client, Limits, Ready, Short, Source};
-use crate::front::{Adapter, CachedTimes, Front, LogLine, Reads, Seen, Served, Tracer};
+use crate::front::{Adapter, CachedTimes, Front, LogLine, Reads, Seen, Served, Tracer, RATE_WINDOW_S};
 use crate::http::{Ask, Headers};
 use crate::json;
+use crate::rate;
 use crate::sending::{Http, Sending};
 
 const BEARER: &str = "bearer ";
@@ -124,6 +125,36 @@ impl Adapter {
         if plan.served.tracer.as_ref().is_some_and(|t| !t.ready()) {
             return Err(Short::Python);
         }
+        // REQ-369, REQ-2404: counted where Python's middleware counts its own requests. One over the
+        // limit is Python's, which refuses it as it refuses its own; one not served here after all
+        // is given back, for the path that serves it counts it. With the clock before 1970 nothing
+        // can be counted: the request is Python's, whose count raises that by name.
+        let admitted = match &plan.served.rate {
+            Some(rate) => {
+                let at = rate::now().map_err(|_| Short::Python)?;
+                let stamp = front.rates.allow(&rate.bucket, rate.limit, RATE_WINDOW_S, at);
+                Some((rate, stamp.map_err(|_| Short::Python)?))
+            }
+            None => None,
+        };
+        let read = self.serve(front, ask, started, limits, sending, caller, &plan).await;
+        if let (Err(_), Some((rate, at))) = (&read, admitted) {
+            front.rates.refund(&rate.bucket, at);
+        }
+        read
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn serve<C: Client>(
+        &self,
+        front: &Front,
+        ask: &Ask<'_>,
+        started: Instant,
+        limits: &mut Limits<'_, C>,
+        sending: &mut Sending<'_>,
+        caller: Caller,
+        plan: &Kept<Served>,
+    ) -> Result<Read, Short> {
         // The role's own, in place of the transport's (REQ-1980).
         if let Some(ms) = plan.role_limit_ms {
             limits.until = started + Duration::from_millis(ms);

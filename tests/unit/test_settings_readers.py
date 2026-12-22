@@ -899,16 +899,36 @@ def test_the_rate_limiter_is_built_on_the_configured_redis(settings_plane, monke
     monkeypatch.setattr(
         rate_limit, "build_rate_limiter", lambda url: built.append(url) or f"limiter:{url}"
     )
-    state = types.SimpleNamespace(redis_url=None, rate_limiter=None)
+    from provisa.core import connection_loop
+
+    # REQ-2404: each role's requests a second are saved to the same Redis, from where they are built
+    # (test_rate_limiting proves the save runs).
+    saving: list[str] = []
+    monkeypatch.setattr(
+        connection_loop,
+        "spawn_long_lived",
+        lambda coro, *, name: saving.append(name) or types.SimpleNamespace(done=lambda: False),
+    )
+    monkeypatch.setattr(
+        rate_limit,
+        "build_request_rates",
+        lambda url: built.append(url) or types.SimpleNamespace(url=url, keep=lambda: "kept"),
+    )
+    state = types.SimpleNamespace(
+        redis_url=None, rate_limiter=None, request_rates=None, _request_rates_task=None
+    )
     monkeypatch.setenv("REDIS_URL", "redis://env.example:6379")
     _store(settings_plane, cache__redis_url="rediss://stored.example:6380")
     app_loaders.apply_redis_settings(state)
     assert state.redis_url == "rediss://stored.example:6380"
-    assert built == ["rediss://stored.example:6380"]
+    assert built == ["rediss://stored.example:6380"] * 2
     assert state.rate_limiter == "limiter:rediss://stored.example:6380"
+    assert state.request_rates.url == "rediss://stored.example:6380"
+    assert saving == ["request-rates"]
     # A config reload is not a restart: the limiter built at boot stays.
     app_loaders.apply_redis_settings(state)
-    assert built == ["rediss://stored.example:6380"]
+    assert built == ["rediss://stored.example:6380"] * 2
+    assert saving == ["request-rates"]
     assert "build_rate_limiter" not in inspect.getsource(app_module.create_app)
 
 

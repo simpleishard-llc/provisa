@@ -161,7 +161,8 @@ def apply_telemetry_settings(state: "AppState") -> None:
 
 
 def apply_redis_settings(state: "AppState") -> None:
-    """Resolve which Redis the deployment uses and build the rate limiter on it.
+    """Resolve which Redis the deployment uses, build the rate limiters on it, and start the save
+    of each role's requests a second.
 
     The URL is resolved whether or not the response cache is enabled, because rate limiting
     (REQ-371) needs it either way. The limiter is built here, once per process — where the config
@@ -174,6 +175,18 @@ def apply_redis_settings(state: "AppState") -> None:
     state.redis_url = redis_url()
     if state.rate_limiter is None:
         state.rate_limiter = rate_limit.build_rate_limiter(state.redis_url)
+    if state.request_rates is None:
+        state.request_rates = rate_limit.build_request_rates(state.redis_url)
+    # REQ-2404: the count is saved from the moment it exists, whichever load built it: the boot's,
+    # or one after it (the setup flow's, a settings upload's) on a worker that booted with no config.
+    # A shutdown stops the save; the next start's load starts it again.
+    task = state._request_rates_task
+    if task is None or task.done():
+        from provisa.core.connection_loop import spawn_long_lived
+
+        state._request_rates_task = spawn_long_lived(
+            state.request_rates.keep(), name="request-rates"
+        )
 
 
 def _apply_server_and_engine_config(
