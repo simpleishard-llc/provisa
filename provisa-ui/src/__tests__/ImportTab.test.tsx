@@ -12,6 +12,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within, waitFor, fireEvent } from "../test-utils/render";
 import { ImportTab } from "../components/admin/ImportTab";
 import type { ImportPreview } from "../api/importer";
+import type { ProseReason } from "../api/admin";
 
 vi.mock("../api/importer", async () => {
   const actual = await vi.importActual<typeof import("../api/importer")>("../api/importer");
@@ -258,7 +259,13 @@ describe("ImportTab — connections and domain picker (REQ-1687)", () => {
   // REQ-2282: an apply is answered what each table it registered first proposes for its text,
   // listed as every list is; nothing is tagged by it.
   it("lists the text proposal of each table the apply registered", async () => {
-    const column = (name: string, ticked: boolean, reason: string, words: number, different: number) => ({
+    const column = (
+      name: string,
+      ticked: boolean,
+      reason: ProseReason,
+      words: number,
+      different: number,
+    ) => ({
       name,
       prose: ticked,
       ticked,
@@ -286,7 +293,10 @@ describe("ImportTab — connections and domain picker (REQ-1687)", () => {
           table_name: "tickets",
           proposal: {
             ...proposal,
-            columns: [column("notes", true, "prose", 12, 0.97), column("status", false, "few_words", 1, 0.1)],
+            columns: [
+              column("notes", true, "prose", 12, 0.97),
+              column("status", false, "few_words", 1, 0.1),
+            ],
           },
         },
         {
