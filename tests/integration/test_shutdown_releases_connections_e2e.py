@@ -151,18 +151,47 @@ def _held_open(opened: list, origins: dict[int, str]) -> list[str]:
                         f"PostgreSQL connection {pid} not closed ({_how(obj, dropped)}), opened at:\n"
                         f"{origins[pid]}"
                     )
+        # Inside the collection kept: a DuckDB database kept alive only by a dropped holder is
+        # still open here, and freed by the collect below.
+        for ref, where in opened:
+            con = ref()
+            if con is None:
+                continue
+            attaches = _postgres_attaches(con)
+            if attaches:
+                held.append(f"a DuckDB database still attached to {attaches}, opened at:\n{where}")
     finally:
         gc.set_debug(0)
         gc.garbage.clear()
         gc.collect()
-    for ref, where in opened:
-        con = ref()
-        if con is None:
-            continue
-        attaches = _postgres_attaches(con)
-        if attaches:
-            held.append(f"a DuckDB database still attached to {attaches}, opened at:\n{where}")
     return held
+
+
+def _socket_holders() -> list[str]:
+    """Every process on this host with a connection to the server open, by pid: this process, one
+    of its children, or another. The server sees every one of them at the same address (the
+    container network's gateway), so only the host names which process holds a backend."""
+    import psutil
+
+    port = int(os.environ.get("PG_PORT", "5432"))
+    me = psutil.Process()
+    children = {c.pid for c in me.children(recursive=True)}
+    counts: dict[int | None, int] = {}
+    for c in psutil.net_connections("inet"):
+        if c.status == psutil.CONN_ESTABLISHED and c.raddr and c.raddr.port == port:
+            counts[c.pid] = counts.get(c.pid, 0) + 1
+    out = []
+    for pid, n in sorted(counts.items(), key=lambda kv: str(kv[0])):
+        if pid == me.pid:
+            who = "this process"
+        elif pid in children:
+            who = f"child {' '.join(psutil.Process(pid).cmdline())[:300]}"
+        elif pid is None:
+            who = "a process this user cannot read"
+        else:
+            who = f"other {' '.join(psutil.Process(pid).cmdline())[:300]}"
+        out.append(f"pid {pid} ({who}): {n} connection(s)")
+    return out
 
 
 async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open(monkeypatch):
@@ -201,9 +230,16 @@ async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open(monkeyp
             origins[dbapi_connection.info.backend_pid] = _app_frames()
 
     sa.event.listen(sa.engine.Engine, "connect", _connected)
+    # A long-lived process (a full lane, an hour of tests before this one) collects its oldest
+    # generation rarely: a holder dropped without its close is then not freed by the collector
+    # before the backends are read. Full collections are held off here so a fresh process reads
+    # them as that one does.
+    thresholds = gc.get_threshold()
+    gc.set_threshold(thresholds[0], thresholds[1], 10**9)
     try:
         await _lifespan_and_reapply(_server(), opened, origins)
     finally:
+        gc.set_threshold(*thresholds)
         sa.event.remove(sa.engine.Engine, "connect", _connected)
 
 
@@ -224,8 +260,10 @@ async def _lifespan_and_reapply(server: sa.Engine, opened: list, origins: dict[i
             await _load_and_build()
     left = _left_after_exit(server, started)
     server.dispose()
+    sockets = _socket_holders() if left else []
     held = _held_open(opened, origins)
     named = {pid: origins[pid] for pid, *_ in left if pid in origins}
     assert left == [] and held == [], (
-        f"backends still connected after shutdown: {left}; opened at: {named}; held open: {held}"
+        f"backends still connected after shutdown: {left}; opened at: {named}; "
+        f"connections to the server by process: {sockets}; held open: {held}"
     )
