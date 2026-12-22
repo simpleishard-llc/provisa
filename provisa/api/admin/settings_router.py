@@ -212,8 +212,14 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
             backup.write_text(path.read_text())
         path.write_bytes(body)
     try:
+        from provisa.api.admin.import_router import text_proposals_of
         from provisa.api.app_loaders import apply_configuration
-        from provisa.core.config_loader import parse_config_dict, read_config_with_includes
+        from provisa.core.config_loader import (
+            first_registered,
+            parse_config_dict,
+            read_config_with_includes,
+            registered_identities,
+        )
         from provisa.core.request_context import (
             reset_current_env,
             reset_current_org,
@@ -221,6 +227,14 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
             set_current_org,
         )
 
+        # REQ-2282: what the store holds of the file's sources before anything registers, the
+        # reload included (a demo's rebuilds from the file), so the answer names the tables this
+        # upload registered first.
+        assert state.model_db is not None, "a configuration is applied to the acting org's store"
+        async with state.model_db.acquire() as conn:
+            held = await registered_identities(
+                conn, parse_config_dict(read_config_with_includes(path))
+            )
         # The reload is the deployment org's own, and binds its stores; the apply is the acting org's.
         org_token = set_current_org(state.org_id)
         env_token = set_current_env(None)
@@ -230,11 +244,16 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
             reset_current_env(env_token)
             reset_current_org(org_token)
         identity = getattr(request.state, "identity", None)
-        await apply_configuration(
-            parse_config_dict(read_config_with_includes(path)),
-            applied_by=getattr(identity, "user_id", "anonymous"),
-        )
-        return {"success": True, "message": "Config uploaded and applied"}
+        # The apply names its tables as they are registered: the answer reads the object applied.
+        config = parse_config_dict(read_config_with_includes(path))
+        await apply_configuration(config, applied_by=getattr(identity, "user_id", "anonymous"))
+        proposals = await text_proposals_of(first_registered(config, held))
+        return {
+            "success": True,
+            "message": "Config uploaded and applied",
+            # REQ-2282: as POST /admin/import/hasura/apply answers it; nothing is tagged by it.
+            "text_proposals": [p.model_dump(mode="json") for p in proposals],
+        }
     except Exception as e:
         return {"success": False, "message": client_text(str(e))}
 

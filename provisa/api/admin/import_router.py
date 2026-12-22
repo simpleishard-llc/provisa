@@ -24,6 +24,7 @@ server-side stash of the preview, so what is applied is exactly what was reviewe
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import dataclasses
@@ -492,38 +493,51 @@ async def _dry_run_report(config: ProvisaConfig) -> ImportDryRunReport:  # REQ-2
     )
 
 
-async def _text_proposals(tables: list[Table]) -> list[ImportTextProposal]:  # REQ-2282
-    """The proposal of each of ``tables``, one read at a time. A sample that cannot be read is
-    answered as failed, with why, beside the others: the tables are registered by now."""
-    from provisa.api.admin._text_proposal import NOT_READ, registered_proposal
+#: REQ-2282: how many tables of one apply are sampled at once. The samples run together, so a
+#: large import is answered after its slowest few rather than the sum of them all; the bound is
+#: below a source's pool size (``SOURCE_POOL_MAX``), since every table of one source reads
+#: through that one pool.
+SAMPLES_AT_ONCE = 8
+
+
+async def text_proposals_of(tables: list[Table]) -> list[ImportTextProposal]:  # REQ-2282
+    """The proposal of each of ``tables``, in their order, read :data:`SAMPLES_AT_ONCE` at a
+    time. A sample that cannot be read is answered as failed, with why, beside the others: the
+    tables are registered by now. The answer of every apply of a configuration: the import's and
+    ``PUT /admin/config``'s."""
+    from provisa.api.admin import _text_proposal
     from provisa.api.admin.types import ColumnInput, TableInput, TextProposalType
+
+    slots = asyncio.Semaphore(SAMPLES_AT_ONCE)
 
     async def _proposal(tbl: Table) -> TextProposalType:
         if tbl.withdrawn:  # REQ-1921: nothing reads a withdrawn table
-            return TextProposalType(status=NOT_READ)
-        return await registered_proposal(
-            TableInput(
-                source_id=tbl.source_id,
-                domain_id=tbl.domain_id,
-                schema_name=tbl.schema_name,
-                table_name=tbl.table_name,
-                columns=[
-                    ColumnInput(
-                        name=c.name, visible_to=c.visible_to, is_primary_key=c.is_primary_key
-                    )
-                    for c in tbl.columns
-                ],
+            return TextProposalType(status=_text_proposal.NOT_READ)
+        async with slots:
+            return await _text_proposal.registered_proposal(
+                TableInput(
+                    source_id=tbl.source_id,
+                    domain_id=tbl.domain_id,
+                    schema_name=tbl.schema_name,
+                    table_name=tbl.table_name,
+                    columns=[
+                        ColumnInput(
+                            name=c.name, visible_to=c.visible_to, is_primary_key=c.is_primary_key
+                        )
+                        for c in tbl.columns
+                    ],
+                )
             )
-        )
 
+    proposals = await asyncio.gather(*(_proposal(tbl) for tbl in tables))
     return [
         ImportTextProposal(
             source_id=tbl.source_id,
             schema_name=tbl.schema_name,
             table_name=tbl.table_name,
-            proposal=dataclasses.asdict(await _proposal(tbl)),
+            proposal=dataclasses.asdict(proposal),
         )
-        for tbl in tables
+        for tbl, proposal in zip(tables, proposals, strict=True)
     ]
 
 
@@ -628,5 +642,5 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
     )
     return ImportApplyResponse(
         summary=_summarize(config),
-        text_proposals=await _text_proposals(first_registered(config, held)),
+        text_proposals=await text_proposals_of(first_registered(config, held)),
     )
