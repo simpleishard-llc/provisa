@@ -29246,7 +29246,7 @@ Maintainer 2026-12-21 (relates to [REQ-2215](#REQ-2215), [REQ-259](#REQ-259), [R
 
 **Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
 
-Maintainer 2026-12-22 (relates to [REQ-1517](#REQ-1517)). THE EXPLORERS SHOW A QUERY'S TIME IN ITS PHASES: beside the run's time, the GraphQL explorer (and every explorer that shows a run's time) shows the server's own timings for that request in four parts: prep (parse, compile or plan lookup, governance), query (execution at the source or engine), audit (the audit record) and stats (collecting the query stats). The server measures each phase and returns it with every response, Query Stats on or off; the browser's round trip stays shown and labelled as such, so the network and proxy time is the difference.
+Maintainer 2026-12-22 (relates to [REQ-1517](#REQ-1517)). THE EXPLORERS SHOW A QUERY'S TIME IN ITS PHASES: beside the run's time, the GraphQL explorer (and every explorer that shows a run's time) shows the server's own timings for that request in four parts: prep (parse, compile or plan lookup, governance), query (execution at the source or engine), audit (the audit record) and stats (collecting the query stats). The server measures each phase and returns it with every response, Query Stats on or off; the browser's round trip stays shown and labelled as such, so the network and proxy time is the difference. (Amended 2026-12-22, maintainer) QUERY STATS NEVER CHANGES THE PATH: turning Query Stats on does not take a read off the compiled adapter; a read the adapter keeps is still answered by it, and its stats and phase timings come from the adapter, so the explorer shows the time of the path the read actually takes.
 
 **Code:** —
 
