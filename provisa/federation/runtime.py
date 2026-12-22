@@ -281,15 +281,20 @@ class EngineRuntime:  # REQ-825, REQ-840
         key = (catalog, schema, table)
         return key if routes is None else read_address(key, routes)
 
-    async def registered_key(self, table: "TableIdentity") -> tuple[str | None, str, str]:
+    async def registered_key(
+        self, table: "TableIdentity", *, registered: "list[Any] | None" = None
+    ) -> tuple[str | None, str, str]:
         """The catalog-physical name the bound engine gives the registered ``table``
         (``replica_routing.registered_table_key``): its registered address, before the address
-        seam. Refused for a table that is not registered."""
+        seam. Refused for a table that is not registered. ``registered``: the registry as the
+        caller read it on the connection it holds."""
         from provisa.federation.replica_routing import registered_table_key
 
-        return await registered_table_key(self.engine, self._state, table)
+        return await registered_table_key(self.engine, self._state, table, registered=registered)
 
-    async def read_key(self, table: "TableIdentity") -> tuple[str | None, str, str]:
+    async def read_key(
+        self, table: "TableIdentity", *, registered: "list[Any] | None" = None
+    ) -> tuple[str | None, str, str]:
         """The engine name ``(catalog | None, schema, table)`` a statement reads the registered
         ``table`` by: its registered address resolved from the registry, then the address seam —
         its replica's address when it is served from its replica (REQ-1912). For a statement
@@ -307,14 +312,16 @@ class EngineRuntime:  # REQ-825, REQ-840
             from provisa.mv.view_read import lowered_view_catalog
 
             return (lowered_view_catalog(self._state), table.schema_name, table.table_name)
-        return self.read_address(*await self.registered_key(table))
+        return self.read_address(*await self.registered_key(table, registered=registered))
 
-    async def read_table(self, table: "TableIdentity") -> exp.Table:
+    async def read_table(
+        self, table: "TableIdentity", *, registered: "list[Any] | None" = None
+    ) -> exp.Table:
         """:meth:`read_key` as a quoted table node, for a statement built as a tree for
         :meth:`engine_physical` (REQ-913)."""
         from sqlglot import exp as sg
 
-        catalog, schema, name = await self.read_key(table)
+        catalog, schema, name = await self.read_key(table, registered=registered)
         return sg.table_(name, db=schema, catalog=catalog, quoted=True)
 
     def engine_physical(self, tree: exp.Expr) -> exp.Expr:

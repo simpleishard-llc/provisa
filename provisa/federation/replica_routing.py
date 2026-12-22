@@ -224,7 +224,9 @@ class UnknownRegisteredTable(LookupError):
         )
 
 
-async def registered_table_key(engine: Any, state: Any, table: "TableIdentity") -> TableKey:
+async def registered_table_key(
+    engine: Any, state: Any, table: "TableIdentity", *, registered: list[Any] | None = None
+) -> TableKey:
     """The catalog-physical name the bound ``engine`` gives the registered ``table`` (its
     identity: source, schema, name) — ``(catalog, schema, table)``, the catalog folded into the
     schema on an engine whose SQL has none — exactly as a lowered statement names it.
@@ -232,12 +234,16 @@ async def registered_table_key(engine: Any, state: Any, table: "TableIdentity") 
     For a caller that holds a registered table rather than a statement (a join-pattern view's
     bound inputs, a Hot candidate): its identity is no engine address, live or replica, so it is
     resolved here first and then read through the address seam (``EngineRuntime.read_address``).
-    Refused when no registered table has that identity. ``engine`` is the ``FederationEngine``."""
+    Refused when no registered table has that identity. ``engine`` is the ``FederationEngine``.
+    ``registered``: the registry as a caller holding a control-plane connection read it on that
+    connection (REQ-1900); unset, it is read here through the pool."""
     from provisa.federation.registry_view import registered_tables
 
+    if registered is None:
+        registered = await registered_tables(state)
     found = [
         t
-        for t in await registered_tables(state)
+        for t in registered
         if (t.source_id, t.schema_name, t.table_name)
         == (table.source_id, table.schema_name, table.table_name)
     ]
