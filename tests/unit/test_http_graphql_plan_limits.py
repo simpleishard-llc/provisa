@@ -8,13 +8,13 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2404, REQ-1044: in a hosted org, whose plan limits each read, the compiled HTTP adapter
-keeps a DIRECT read the plan's limits can never refuse -- a plan that sets no output-row limit, or
-a statement that states a row bound within it -- and leaves every other read to Python, the
-response cache's answers of a plan with an output-row limit included. A change of plan ends what
-was kept under the old one. The plan is a commercial plugin of the test's own
-(tests/plan_limits_plugin.py); the server and the way a request is sent both ways are
-``test_http_graphql_adapter``'s."""
+"""REQ-2404, REQ-1044: on a hosted deployment, whose commercial plugin gives each org a plan, the
+compiled HTTP adapter keeps no read: Python asks the org's plan on every request, as pgwire's kept
+plans do (``served_plan._serves``), so a change of plan applies on the next read, in every worker,
+with no signal of the change. Each read is answered and metered as Python answers and meters it,
+whatever the plan. Without the plugin (self-hosted) a read is kept. The plan is a commercial plugin
+of the test's own (tests/plan_limits_plugin.py); the server and the way a request is sent both ways
+are ``test_http_graphql_adapter``'s."""
 
 # Requirements: REQ-2404, REQ-1044
 
@@ -30,8 +30,6 @@ import pytest
 import redis
 
 from provisa.api import kept_reads
-from provisa.core import model_epochs
-from provisa.transpiler.router import Route
 from tests.plan_limits_plugin import PLANS, Plugin
 from tests.served_redis import ServedRedis
 from tests.unit.test_http_graphql_adapter import (
@@ -39,7 +37,6 @@ from tests.unit.test_http_graphql_adapter import (
     _TRIPS_TABLE,
     _ask,
     _connect,
-    _kept,
     _launched,
     _send,
     _set,
@@ -58,67 +55,28 @@ def plugin(monkeypatch):
     return held
 
 
-def _plan(route: Route, plan: str, **held: Any) -> SimpleNamespace:
-    """A plan of one statement and nothing more, under ``plan``'s limits, with the engine settings
-    they add (``_pipeline._attach_tier_caps``)."""
-    caps = PLANS[plan]
-    hints = Plugin(plan).tier_session_hints(caps) or None
-    return SimpleNamespace(
+@pytest.mark.parametrize("plan", sorted(PLANS))
+def test_no_read_is_kept_while_the_commercial_plugin_is_loaded(plugin, plan):
+    """Whatever the plan, and before the org's plan is asked for: the plan is Python's to ask on
+    every request."""
+    plugin.plan = plan
+    with pytest.raises(kept_reads.Pythons, match="plan is asked for on every request"):
+        kept_reads.check_org(SimpleNamespace(), "an-org", {}, "analyst")
+
+
+def test_a_read_planned_under_an_orgs_plan_limits_stays_pythons():
+    """The plan's limits travel with it (``_pipeline._attach_tier_caps``): such a plan is not one
+    statement and nothing more, its cached answer included."""
+    plan = SimpleNamespace(
         **{
             **dict.fromkeys(kept_reads.MORE_THAN_A_READ, ()),
             "replicas_aged": True,
-            "route": route,
-            "tier_caps": caps,
-            "session_hints": hints,
-            **held,
+            "tier_caps": PLANS["pro"],
         }
     )
-
-
-@pytest.mark.parametrize("bound", [1, 2], ids=["under", "at"])
-def test_a_direct_read_bounded_within_the_output_row_limit_is_kept(plugin, bound):
-    kept_reads.check_answer(_plan(Route.DIRECT, "trial"), cached=False, most=lambda: bound)
-
-
-@pytest.mark.parametrize("bound", [3, None], ids=["over", "unstated"])
-def test_a_direct_read_the_output_row_limit_may_refuse_stays_pythons(plugin, bound):
-    with pytest.raises(kept_reads.Pythons, match="output-row limit may refuse"):
-        kept_reads.check_answer(_plan(Route.DIRECT, "trial"), cached=False, most=lambda: bound)
-    with pytest.raises(kept_reads.Pythons, match="output-row limit may refuse"):
-        kept_reads.check_answer(_plan(Route.DIRECT, "trial"), cached=False)
-
-
-def test_a_direct_read_of_a_plan_of_no_output_row_limit_is_kept_whatever_its_size(plugin):
-    kept_reads.check_answer(_plan(Route.DIRECT, "pro"), cached=False, most=lambda: None)
-
-
-@pytest.mark.parametrize("plan", ["trial", "pro"])
-def test_an_engine_read_under_plan_limits_stays_pythons(plugin, plan):
-    """The engine is handed the scan-side limits, and Python restates its refusal."""
-    with pytest.raises(kept_reads.Pythons, match="engine runs it|its plan has session_hints"):
-        kept_reads.check_answer(_plan(Route.ENGINE, plan), cached=False, most=lambda: 1)
-
-
-def test_engine_settings_other_than_the_plans_keep_a_direct_read_pythons(plugin):
-    hints = {**Plugin("trial").tier_session_hints(PLANS["trial"]), "retry_policy": "NONE"}
-    with pytest.raises(kept_reads.Pythons, match="session_hints"):
-        kept_reads.check_answer(
-            _plan(Route.DIRECT, "trial", session_hints=hints), cached=False, most=lambda: 1
-        )
-
-
-def test_a_cached_answer_is_kept_only_under_a_plan_of_no_output_row_limit(plugin):
-    kept_reads.check_answer(_plan(Route.CACHE, "pro"), cached=True)
-    with pytest.raises(kept_reads.Pythons, match="cached answer"):
-        kept_reads.check_answer(_plan(Route.CACHE, "trial"), cached=True, most=lambda: 1)
-
-
-def test_a_change_of_plan_moves_the_epoch_every_kept_read_is_held_under():
-    from provisa.core import commerce
-
-    before = model_epochs.current()
-    commerce.plan_changed("an-org")
-    assert model_epochs.current() != before
+    for cached in (False, True):
+        with pytest.raises(kept_reads.Pythons, match="its plan has tier_caps"):
+            kept_reads.check_answer(plan, cached=cached)
 
 
 # -- the same requests sent to both paths ---------------------------------------------------------
@@ -207,13 +165,13 @@ def _row_cap(boot: Any, rows: int) -> None:
     _set(boot, limits__default_row_limit=rows)
 
 
-def _never_kept(boot: Any, query: str, variables: Any = None) -> Any:
+def _never_kept(boot: Any, query: str, variables: Any = None, **how: Any) -> Any:
     """Asked again and again, the read is answered by Python each time, as with the header that
     makes a request Python's: what Python answers."""
-    pythons = _ask(boot, query, variables, **_PYTHONS)
+    pythons = _ask(boot, query, variables, **how, **_PYTHONS)
     served = _state(boot)["served"]
     for _ in range(4):
-        answer = _ask(boot, query, variables)
+        answer = _ask(boot, query, variables, **how)
         assert answer.status == pythons.status, answer
         assert json.loads(answer.body) == json.loads(pythons.body)
     assert _state(boot)["served"] == served
@@ -232,15 +190,11 @@ def _settled_ops(boot: Any) -> int:
         seen = now
 
 
-def _kept_as_pythons(boot: Any, query: str, variables: Any) -> None:
-    """The read is kept, answered as Python answers it, and each request of it is metered, as each
-    Python answers is."""
-    pythons = _ask(boot, query, variables, **_PYTHONS)
+def _pythons_and_metered(boot: Any, query: str, variables: Any) -> None:
+    """The read is never kept, answered as Python answers it, and each request of it is metered as
+    each of Python's is."""
+    pythons = _never_kept(boot, query, variables)
     assert pythons.status == 200, pythons
-    kept = _kept(boot, query, variables)
-    assert kept.status == pythons.status
-    assert json.loads(kept.body) == json.loads(pythons.body)
-    _stays_kept(boot, query, variables)
     ops = _settled_ops(boot)
     for _ in range(5):
         _ask(boot, query, variables, **_PYTHONS)
@@ -248,31 +202,33 @@ def _kept_as_pythons(boot: Any, query: str, variables: Any) -> None:
     ops, served = _settled_ops(boot), _state(boot)["served"]
     for _ in range(5):
         _ask(boot, query, variables)
-    assert _state(boot)["served"] == served + 5
+    assert _state(boot)["served"] == served
     assert by_python > 0
     assert _settled_ops(boot) - ops == by_python
 
 
-#: The reads the trial's output-row limit (2 rows) never refuses, kept: one row by its key, an
-#: aggregate, and a list whose row cap is within the limit.
+#: The reads the trial's output-row limit (2 rows) never refuses: one row by its key, an aggregate,
+#: and a list whose row cap is within the limit. Python's, and metered as Python's.
 @pytest.mark.parametrize(
     ("query", "variables", "row_cap"),
     [(*_BY_KEY, _ROW_CAP), (*_COUNTED, _ROW_CAP), (_TRIPS, {"n": 1}, 2)],
     ids=["by-its-key", "an-aggregate", "a-row-cap-within-it"],
 )
-def test_a_read_the_trials_limit_never_refuses_is_kept(server, on_plan, query, variables, row_cap):
+def test_a_read_the_trials_limit_never_refuses_stays_pythons(
+    server, on_plan, query, variables, row_cap
+):
     on_plan("trial")
     _row_cap(server, row_cap)
     try:
-        _kept_as_pythons(server, query, variables)
+        _pythons_and_metered(server, query, variables)
     finally:
         _row_cap(server, _ROW_CAP)
 
 
 @pytest.mark.parametrize("cached", [False, True], ids=["read", "cached"])
-def test_every_row_is_kept_on_a_plan_of_no_output_row_limit(server, on_plan, cached):
+def test_a_read_on_a_plan_of_no_output_row_limit_stays_pythons(server, on_plan, cached):
     on_plan("pro")
-    _kept_as_pythons(server, _cached(_EVERY_TRIP) if cached else _EVERY_TRIP, None)
+    _pythons_and_metered(server, _cached(_EVERY_TRIP) if cached else _EVERY_TRIP, None)
 
 
 @pytest.mark.parametrize(
@@ -298,18 +254,18 @@ def test_a_read_the_trials_limit_may_refuse_stays_pythons(
 
 def test_a_row_by_its_key_read_with_a_list_is_answered_as_python_answers_it(server, on_plan):
     """The output-row limit counts its statement's rows: its list's, more than the limit, are
-    nested in its one row, so Python answers it whole and the read is kept."""
+    nested in its one row, and Python answers it whole."""
     on_plan("trial")
-    _kept_as_pythons(server, *_WITH_STOPS)
+    _pythons_and_metered(server, *_WITH_STOPS)
     answer = json.loads(_ask(server, *_WITH_STOPS).body)
     assert len(answer["data"]["trips_by_pk"]["stops"]) == 3, answer
 
 
-def test_a_larger_limit_than_a_kept_reads_is_answered_as_python_answers_it(server, on_plan):
+def test_a_larger_limit_than_one_within_the_trials_is_refused_as_python_refuses_it(server, on_plan):
     """A role of no row cap states the limit it asks for at its statement's end: within the trial's
-    output-row limit, the read is kept; past it, another read, refused by Python."""
+    output-row limit, answered; past it, refused by Python, each time."""
     on_plan("trial")
-    _kept(server, _TRIPS, {"n": 2}, role="org_admin")
+    _never_kept(server, _TRIPS, {"n": 2}, role="org_admin")
     refused = _ask(server, _TRIPS, {"n": 3}, role="org_admin", **_PYTHONS)
     assert refused.status == 402, refused
     served = _state(server)["served"]
@@ -319,9 +275,9 @@ def test_a_larger_limit_than_a_kept_reads_is_answered_as_python_answers_it(serve
     assert _state(server)["served"] == served
 
 
-def test_a_change_of_plan_ends_what_was_kept_under_the_old_one(server, on_plan):
+def test_a_change_of_plan_applies_on_the_next_read(server, on_plan):
     on_plan("pro")
-    _stays_kept(server, _EVERY_TRIP)
+    assert _never_kept(server, _EVERY_TRIP).status == 200
     served = _state(server)["served"]
     on_plan("trial")
     refused = _ask(server, _EVERY_TRIP)
@@ -330,27 +286,39 @@ def test_a_change_of_plan_ends_what_was_kept_under_the_old_one(server, on_plan):
     assert json.loads(refused.body) == json.loads(_ask(server, _EVERY_TRIP, **_PYTHONS).body)
 
 
+def test_a_read_kept_with_no_plugin_is_pythons_once_one_is_loaded(server, on_plan):
+    """Self-hosted, with no plan, the read is kept; a deployment with the plugin keeps none."""
+    _stays_kept(server, *_BY_KEY)
+    on_plan("pro")
+    _never_kept(server, *_BY_KEY)
+
+
 def test_a_change_of_row_cap_ends_what_was_kept_under_the_old_one(server, on_plan):
-    on_plan("trial")
+    """With no plan, a read kept under one row cap is Python's on the next request after it
+    changes."""
     _row_cap(server, 2)
     try:
         _stays_kept(server, _TRIPS, {"n": 1})
+        served = _state(server)["served"]
+        _row_cap(server, 3)
+        answer = _ask(server, _TRIPS, {"n": 1})
+        assert _state(server)["served"] == served
+        pythons = _ask(server, _TRIPS, {"n": 1}, **_PYTHONS)
+        assert (answer.status, json.loads(answer.body)) == (200, json.loads(pythons.body))
     finally:
         _row_cap(server, _ROW_CAP)
-    _never_kept(server, _TRIPS, {"n": 1})
 
 
-@pytest.mark.parametrize("by", ["python", "adapter"])
+@pytest.mark.parametrize("by", ["header", "plan"])
 def test_the_processors_time_a_read_within_the_trials_limit_takes(server, on_plan, by, capsys):
-    """Requests a second and CPU a request, of a trial org's read within its output-row limit:
-    Python's before REQ-2404 kept it, the adapter's after."""
+    """Requests a second and CPU a request of a trial org's read within its output-row limit, made
+    Python's by the header or by the plan alone: Python answers each."""
     on_plan("trial")
     query, variables = _BY_KEY
-    _stays_kept(server, query, variables)
     body = json.dumps({"query": query, "variables": variables}).encode()
     worker = psutil.Process(server.worker_pids()[0])
-    count = 4000 if by == "adapter" else 400
-    sent = {"X-Provisa-Role": "analyst", **(_PYTHONS if by == "python" else {})}
+    count = 400
+    sent = {"X-Provisa-Role": "analyst", **(_PYTHONS if by == "header" else {})}
 
     def spent() -> float:
         times = worker.cpu_times()
@@ -364,11 +332,10 @@ def test_the_processors_time_a_read_within_the_trials_limit_takes(server, on_pla
         took = time.monotonic() - start
         time.sleep(1.0)  # what is left to settle is the requests' too
         cpu = spent() - before
-    assert _state(server)["served"] == served + (count if by == "adapter" else 0)
+    assert _state(server)["served"] == served
     each = cpu / count * 1000
     with capsys.disabled():
         print(
-            f"\ntrial trips_by_pk by {by}: {count / took:.0f} requests a second, "
+            f"\ntrial trips_by_pk by the {by}: {count / took:.0f} requests a second, "
             f"{each:.3f} ms of CPU and {took / count * 1000:.3f} ms a request"
         )
-    assert by == "python" or each < 1.0

@@ -154,23 +154,6 @@ async def meter_storage(pool: Any, org_id: str, n_bytes: int) -> None:
     await plugin.record_storage(pool, org_id, n_bytes)
 
 
-def output_row_ceiling(caps: Any) -> int | None:
-    """The most rows one statement may answer under ``caps``, or None when they set no such
-    ceiling (REQ-1044): past it :func:`enforce_output_cap` refuses the answer."""
-    return caps.max_output_rows
-
-
-def plan_changed(org_id: str) -> None:
-    """``org_id``'s plan has changed, and its new ceilings are in force here: the plugin's plan
-    cache no longer holds the old one. Every read the compiled adapter keeps is held under the
-    model's epoch, which this moves, so none decided under the old plan is answered from now on
-    (REQ-2404). Called by the plugin wherever it changes a plan."""
-    from provisa.core import model_epochs
-
-    log.info("the plan of org %s changed: the reads kept under it are dropped", org_id)
-    model_epochs.moved()
-
-
 def tier_session_hints(caps: Any) -> dict[str, str]:
     """The engine session properties that enforce ``caps``'s scan-side ceilings."""
     plugin = load()

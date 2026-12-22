@@ -575,16 +575,12 @@ class Observed:
         org_id = require_current_org()
         kept_reads.check_org(state, org_id, decided.role, decided.role_id)
         for answered in self.fields:
-            if self.hit is None:
-                _check_plan(answered, state)  # its source open, before its rows are counted
-            kept_reads.check_answer(
-                answered.plan,
-                cached=self.hit is not None,
-                most=functools.partial(_most_rows, answered, state, of_statement=True),
-            )
+            kept_reads.check_answer(answered.plan, cached=self.hit is not None)
             # REQ-2066: judged per field; a field of a windowed view stays Python's, cached or not.
             kept_reads.check_windows(state, answered.compiled.table_ids, answered.plan.table_ids)
         if self.hit is None:
+            for answered in self.fields:
+                _check_plan(answered, state)
             _check_cut(self.fields, state)
             plan = self.fields[0].plan
             if any(
@@ -816,23 +812,12 @@ def _check_cut(fields: list[Any], state: Any) -> None:
     if all(f.plan.row_limit is None for f in fields):
         return
     for f in fields:
-        most = _most_rows(f, state)
+        compiled = f.compiled
+        if compiled.single_row or (compiled.is_aggregate and not compiled.has_nodes):
+            continue
+        most = kept_reads.most_rows(f.plan, state)
         if most is None or most > _STREAM_BATCH_ROWS:
             raise kept_reads.Pythons("a row limit may cut it past one batch")
-
-
-def _most_rows(answered: Any, state: Any, *, of_statement: bool = False) -> int | None:
-    """The most rows the field answers: one for a row by its key or an aggregate of no list; else
-    what its statement states (``kept_reads.most_rows``), or None. ``of_statement``: the rows the
-    statement returns, which the plan's output-row limit counts: a row by its key with a list
-    nested in it is read as one row for each of the list's (``sql_gen._rows_repeat_a_root``)."""
-    from provisa.compiler.sql_gen import _rows_repeat_a_root
-
-    compiled = answered.compiled
-    by_key = compiled.single_row and not (of_statement and _rows_repeat_a_root(compiled.columns))
-    if by_key or (compiled.is_aggregate and not compiled.has_nodes):
-        return 1
-    return kept_reads.most_rows(answered.plan, state)
 
 
 # -- which variables a kept read binds ------------------------------------------------------------

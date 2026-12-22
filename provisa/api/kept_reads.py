@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Any, Protocol
 
 from provisa._encoders import http_graphql
@@ -77,6 +77,7 @@ def check_deployment(state: Any) -> None:
 
 def check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str) -> None:
     """What decides a request of ``role`` in the org by more than the model."""
+    from provisa.core import commerce
     from provisa.core.environments import PROD
     from provisa.core.org_ids import is_demo_sandbox
     from provisa.core.request_context import active_env
@@ -85,6 +86,10 @@ def check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str) -> No
 
     if active_env() != PROD:
         raise Pythons("it is served by another environment than production")
+    if commerce.load() is not None:
+        # REQ-1044: a hosted org's plan is asked for on every request, as pgwire's kept plans do
+        # (served_plan._serves): a change of plan applies on the next read, in every worker.
+        raise Pythons("the org's plan is asked for on every request")
     if is_demo_sandbox(org_id):
         raise Pythons("a sandbox's every request is recorded as its use")  # REQ-2006
     if names_anyone(state, role_id):
@@ -126,6 +131,7 @@ MORE_THAN_A_READ = (
     "embedded",
     "columns",
     "no_rows_yet",
+    "tier_caps",
     "live_caps",
     "warnings",
     "cache_zone",
@@ -146,7 +152,8 @@ MORE_THAN_A_READ = (
 
 #: Those of them that say only how the statement's rows are read, and so say nothing of an answer
 #: the response cache gives: no statement is run for it, by Python or by the adapter. The rest stay
-#: Python's on a hit too. ``warnings``, ``no_rows_yet``: Python gives no such answer from the cache.
+#: Python's on a hit too. ``tier_caps``: the org's plan is asked for on every request, and may
+#: refuse it. ``warnings``, ``no_rows_yet``: Python gives no such answer from the cache.
 #: ``reads_session``: the answer is the one caller's whose values the statement reads.
 #: ``cache_zone``: part of the cache's key that the session says and the request does not.
 #: ``replicas_read``, ``views_read``, ``answered_in``, ``limit_outcome``: set by running the
@@ -164,10 +171,9 @@ OF_THE_RUN = frozenset(
 )
 
 
-def check_answer(plan: Any, *, cached: bool, most: Callable[[], int | None] | None = None) -> None:
+def check_answer(plan: Any, *, cached: bool) -> None:
     """Whether the field's answer is one statement's and nothing more, or one the response cache
-    keeps (``cached``), and the role's. ``most``: the most rows its statement can return, when the
-    front can say (:func:`check_limits`)."""
+    keeps (``cached``), and the role's."""
     if not cached and not plan.replicas_aged:
         raise Pythons("more than their age says the replicas it reads are fresh")
     for name in MORE_THAN_A_READ:
@@ -177,10 +183,7 @@ def check_answer(plan: Any, *, cached: bool, most: Callable[[], int | None] | No
             # REQ-2404: fresh for its reader by their age alone, the read is kept until the first
             # is not (Observed._compiled), and a new generation of any ends it (replica_state_view).
             continue
-        if name == "session_hints" and _only_tier_hints(plan):
-            continue
         raise Pythons(f"its plan has {name}")
-    check_limits(plan, cached=cached, most=most)
     # A view is read in its tables' place until its refresh time passes, which moves no epoch:
     # from then on the record of a cached answer names the tables' sources, not the view's.
     if any(label.startswith("materialized view: ") for label in plan.optimizations):
@@ -189,46 +192,6 @@ def check_answer(plan: Any, *, cached: bool, most: Callable[[], int | None] | No
 
     if temp_tables.slot_key():
         raise Pythons("its session holds temporary tables")
-
-
-def check_limits(plan: Any, *, cached: bool, most: Callable[[], int | None] | None) -> None:
-    """REQ-1044, REQ-2404: whether the org's plan limits (``plan.tier_caps``) can never refuse the
-    read, so that Python's answer to each request of it is the one kept. The engine is handed the
-    scan-side limits and Python restates its refusal (``_pipeline._translate_tier_error``): such a
-    read stays Python's. A DIRECT read is held only to the output-row limit, which ends the stream
-    past it (``_pipeline._output_capped``): one is kept when the plan sets none, or when its
-    statement states a row bound (``most``) at or under it. No bound is read of the response
-    cache's answer, which is kept only when the plan sets no output-row limit. A change of plan
-    moves the epoch every kept read is held under (``commerce.plan_changed``)."""
-    from provisa.core import commerce
-
-    caps = plan.tier_caps
-    if caps is None:
-        return
-    if not cached and plan.route != Route.DIRECT:
-        raise Pythons("the engine runs it under the plan's limits")
-    ceiling = commerce.output_row_ceiling(caps)
-    if ceiling is None:
-        return
-    if cached:
-        raise Pythons("the plan's output-row limit is not read against the cached answer")
-    bound = None if most is None else most()
-    if bound is None or bound > ceiling:
-        raise Pythons(
-            f"the plan's output-row limit may refuse it: {ceiling} rows, its bound {bound}"
-        )
-
-
-def _only_tier_hints(plan: Any) -> bool:
-    """Whether the engine settings ``plan`` holds are its org's plan limits' and nothing else, on a
-    DIRECT read, which hands no settings to an engine (``_pipeline._direct_plan_rows``)."""
-    from provisa.core import commerce
-
-    return (
-        plan.route == Route.DIRECT
-        and plan.tier_caps is not None
-        and plan.session_hints == commerce.tier_session_hints(plan.tier_caps)
-    )
 
 
 def check_route(plan: Any, libpq_columns: Any, state: Any) -> None:

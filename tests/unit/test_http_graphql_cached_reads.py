@@ -925,16 +925,8 @@ def test_no_answer_leaves_the_table_its_rows_were_landed_in(federated):
 def _plan(**held: Any) -> SimpleNamespace:
     names = kept_reads.MORE_THAN_A_READ
     # As the pipeline's plan (_pipeline._Plan): its replicas are fresh by their age alone until
-    # its residency says otherwise (REQ-2404). No plan limits bind it (REQ-1044).
-    return SimpleNamespace(
-        **{
-            **dict.fromkeys(names, ()),
-            "replicas_aged": True,
-            "tier_caps": None,
-            "route": None,
-            **held,
-        }
-    )
+    # its residency says otherwise (REQ-2404).
+    return SimpleNamespace(**{**dict.fromkeys(names, ()), "replicas_aged": True, **held})
 
 
 @pytest.mark.parametrize("name", kept_reads.MORE_THAN_A_READ)

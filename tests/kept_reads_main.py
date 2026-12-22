@@ -116,9 +116,7 @@ async def _plan(request: Request) -> JSONResponse:
     """Put every org on a plan, as the commercial plugin does (``{"plan": "trial"}``; None: no
     plugin), or say how many ops it has metered."""
     global _plugin
-    from provisa.api.app import state
-    from provisa.auth.wiring import resolve_default_org_id
-    from provisa.core import commerce
+    from provisa.core import commerce, model_epochs
 
     if request.method == "PUT":
         from tests.plan_limits_plugin import Plugin
@@ -126,8 +124,9 @@ async def _plan(request: Request) -> JSONResponse:
         plan = (await request.json())["plan"]
         _plugin = None if plan is None else Plugin(plan)
         commerce._PLUGIN, commerce._LOADED = _plugin, True
-        # As the plugin's update_org_plan: its plan cache dropped, then the change said.
-        commerce.plan_changed(resolve_default_org_id(state.config))
+        # A plugin is loaded at startup, before any read is kept; put in a running process, it
+        # stands in for a restart: what was kept without it is dropped.
+        model_epochs.moved()
     return JSONResponse({"ops": None if _plugin is None else _plugin.ops})
 
 
