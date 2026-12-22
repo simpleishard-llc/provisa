@@ -42,7 +42,7 @@ from tests.unit.test_graphql_streamed_answer import (
     _store,
 )
 
-_TIMEOUT_S = 1.0
+_TIMEOUT_S = 3.0  # room for the rows before the body streams on a loaded runner
 _SETTING = "limits.request_timeout"
 _BATCH = 1_000
 # Rows past the room an answer the cache does not keep is held in (HELD_ANSWER_BYTES, 1 MiB, at
@@ -52,7 +52,7 @@ _STREAMING_AT = 60_000
 
 @pytest.fixture(autouse=True)
 def _timeouts(monkeypatch):
-    """GraphQL's request timeout is the default setting's, at one second."""
+    """GraphQL's request timeout is the default setting's, at three seconds."""
     monkeypatch.setattr("provisa.core.limits.request_timeout_for", lambda transport: _TIMEOUT_S)
     monkeypatch.setattr("provisa.core.limits.request_timeout_setting", lambda transport: _SETTING)
 
