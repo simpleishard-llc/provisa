@@ -29329,3 +29329,15 @@ Maintainer 2026-12-22 (relates to [REQ-2176](#REQ-2176), [REQ-2446](#REQ-2446), 
 **Code:** —
 
 **Tests:** —
+
+## 3. Source Registration & Data Modeling
+
+### REQ-2449 · Business Glossary & Ontology {#REQ-2449}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-22 (relates to [REQ-1387](#REQ-1387), [REQ-2281](#REQ-2281)). DISTANCE FROM HUMAN INTENT: each draft term has a distance to the nearest approved term, the weighted shortest path over confirmed term edges only: SYNONYM_OF 0.5, KIND_OF 1, PART_OF 1.5, ANTONYM_OF 1.5, in either direction. RELATED_TO and every other edge type are not counted, and an edge still proposed is not a path. A draft term with no such path to an approved term is counted apart as having no path, never averaged in. The Context Health page shows the median distance of the draft terms and the count with no path. The draft review queue in the glossary can be sorted by distance, farthest first, those with no path first of all. Distances are computed for the terms the viewer can read.
+
+**Code:** —
+
+**Tests:** —
