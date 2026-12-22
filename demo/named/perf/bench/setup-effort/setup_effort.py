@@ -114,6 +114,9 @@ class Manifest:
     # (naming.domain_prefix with domains on): tlc's taxiTrips is then t__taxiTrips. Every committed
     # path serves it unprefixed; the admin UI's runs on a fresh install, with domains off.
     root_prefix: str
+    # The forms the path's served API is asked: every form unless the manifest names fewer (a path
+    # whose measure stops short of the bench API, as the admin UI's does).
+    forms: tuple[str, ...]
 
 
 class ManifestError(ValueError):
@@ -147,6 +150,11 @@ def load_manifest(product: str, root: Path = HERE) -> Manifest:
     starts = [s for s in steps if s.phase == "start"]
     if len(starts) != 1:
         raise ManifestError(f"{product}: {len(starts)} start steps; exactly one serves the API")
+    every_form = tuple(f.id for f in forms())
+    asked = tuple(raw.get("forms", every_form))
+    unknown = [f for f in asked if f not in every_form]
+    if unknown or not asked:
+        raise ManifestError(f"{product}: forms {unknown or asked!r} are not among {every_form}")
     return Manifest(
         product=product,
         directory=directory,
@@ -160,6 +168,7 @@ def load_manifest(product: str, root: Path = HERE) -> Manifest:
         generated=tuple(raw.get("generated", [])),
         spelling=raw.get("spelling", product),
         root_prefix=raw.get("root_prefix", ""),
+        forms=asked,
     )
 
 
@@ -572,6 +581,8 @@ def ask_all(client: httpx.Client, manifest: Manifest, base_url: str, probe: Prob
     url = base_url.rstrip("/") + manifest.graphql_path
     answers = []
     for form in forms():
+        if form.id not in manifest.forms:
+            continue
         spelling = form.spellings[manifest.spelling]
         query = prefixed_query(spelling.query, manifest.root_prefix)
         headers = dict(manifest.role_header if form.restricted else manifest.admin_header)
@@ -973,7 +984,8 @@ def ui_db_down(name: str) -> None:
 
 def ui_check(product: str, base_url: str, port: int) -> list[str]:
     """Ask every form of the served API at ``base_url``, as ``product``'s manifest says, and return
-    each wrong answer against the rows the database gives (none when all five are right)."""
+    each wrong answer against the rows the database gives (none when every form the manifest names
+    is right)."""
     manifest = load_manifest(product)
     dsn = ui_db_dsn(port)
     probe = choose_probe(dsn)

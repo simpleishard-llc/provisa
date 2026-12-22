@@ -8,16 +8,19 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2396, claim 4 (setup ease): Provisa's admin-UI path to the setup-effort bench's API, counted
-// the way Hasura's console path is, on a fresh install: the UI is routed to the backend
-// playwright.config.ts boots from the install skeleton (domains off, nothing registered). The bench PostgreSQL with the TLC trips comes up in a container
-// of this spec's own; then, in the browser only, the source is registered, the two tables published
-// (aggregates are on by default, REQ-2400), the relationship added, the restricted role and its row
-// rule added. Every click, typed field and pick goes through one recorder, and the recorded path must
-// equal the console steps of demo/named/perf/bench/setup-effort/provisa-ui/steps.yaml, page for page: a UI that takes a
-// step the manifest does not list fails here, and the report's Provisa UI row is that manifest's
-// tally. The five forms are then asked of the backend the UI configured, and each must give the rows
-// PostgreSQL gives (setup_effort.py ui-check, the harness every product is checked with).
+// REQ-2396, claim 4 (setup ease), REQ-2400: Provisa's admin-UI path to one data source with all
+// its tables and no relationship discovery, counted the way Hasura's console path is, on a fresh
+// install: the UI is routed to the backend playwright.config.ts boots from the install skeleton
+// (domains off, nothing registered). The bench PostgreSQL with the TLC trips comes up in a container
+// of this spec's own; then, in the browser only, the source is registered from its connection URI,
+// its two tables published (aggregates are on by default, REQ-2400) and the setup flow's Review
+// samples step skipped. The restricted role, the row rule and the relationship of the bench API are
+// outside this measure (maintainer 2026-12-22). Every click, typed field and pick goes through one
+// recorder, and the recorded path must equal the console steps of
+// demo/named/perf/bench/setup-effort/provisa-ui/steps.yaml, page for page: a UI that takes a step
+// the manifest does not list fails here, and the report's Provisa UI row is that manifest's tally.
+// The forms the manifest names are then asked of the backend the UI configured, and each must give
+// the rows PostgreSQL gives (setup_effort.py ui-check, the harness every product is checked with).
 
 import { execFileSync } from "node:child_process";
 import os from "node:os";
@@ -145,7 +148,7 @@ test.afterAll(() => {
   harness("ui-db-down", "--name", DB_NAME);
 });
 
-test("a fresh install's admin UI sets up the bench API in the manifest's console steps, and it answers every form", async ({
+test("a fresh install's admin UI creates the source and all its tables in the manifest's console steps, and they answer the forms", async ({
   page,
 }) => {
   test.setTimeout(900000);
@@ -153,64 +156,22 @@ test("a fresh install's admin UI sets up the bench API in the manifest's console
   // The fresh-install backend: domains off, nothing registered (playwright.config.ts).
   await routeUiToFreshBackend(page);
   const ui = new Recorder(page);
-  const panel = page.getByRole("complementary");
   await ui.open("/", "Open the admin UI");
-
-  // The restricted role, before the tables: a table's columns are registered visible to the roles
-  // that exist then.
-  await ui.click(page.getByRole("button", { name: "Security" }), "Click Security");
-  await expect(page).toHaveURL(/\/security\/roles/);
-  await ui.click(page.getByTestId("toggle-role-form"), "Click + Role");
-  await ui.click(page.getByRole("menuitem", { name: "Role", exact: true }), "Click Role");
-  await ui.type(page.getByTestId("role-id-input"), "card_analyst", "Type the role id card_analyst");
-  await ui.type(
-    page.getByTestId("role-description-input"),
-    "Reads card-paid trips only.",
-    "Type the description",
-  );
-  // A role reaches one or more domains, or all. With domains off there is one domain of the
-  // user's tables, and All Domains is the one choice that does not name it.
-  await panel.getByRole("combobox", { name: /Domain Access/i }).click();
-  await ui.pickOption(
-    page.getByRole("option", { name: "All Domains", exact: true }).first(),
-    "Pick All Domains",
-  );
-  await page.keyboard.press("Escape");
-  await ui.click(page.getByTestId("save-role"), "Click Save");
-  await expect(page).toHaveURL(/role=card_analyst/, { timeout: 30000 });
-  // The create form has no capabilities: they are set in the role's detail, after the first save.
-  await panel.getByRole("textbox", { name: "Capabilities" }).click();
-  await ui.pickOption(
-    page.getByRole("option", { name: /^usage/ }).first(),
-    "Pick the capability usage",
-  );
-  await page.keyboard.press("Escape");
-  await ui.click(panel.getByRole("button", { name: "Save" }), "Click Save");
-  await expect(page.getByRole("row").filter({ hasText: "card_analyst" }).first()).toContainText(
-    "usage",
-    {
-      timeout: 30000,
-    },
-  );
-
-  // The source, and its two tables from its setup flow.
-  await ui.click(page.getByRole("button", { name: "Data" }), "Click Data");
   await expect(page).toHaveURL(/\/sources/);
+
+  // The source, from its connection URI: the URI field fills the detail fields and proposes the id
+  // when it loses focus (REQ-2400). The port is in the URI because the bench database is not on 5432.
   await ui.click(page.getByTestId("sources-add-toggle"), "Click + Source");
   await ui.pickOption(page.getByTestId("source-type-option-postgresql").first(), "Pick PostgreSQL");
-  await ui.type(page.getByTestId("sources-id-input"), "tlc-pg", "Type the source id tlc-pg");
-  const field = (label: RegExp) =>
-    page.getByLabel(label).and(page.locator("input, select, textarea"));
-  await ui.type(field(/^Host/), db.host, "Type the host");
-  // The port is typed only because the bench database is not on 5432.
-  await ui.type(field(/^Port/), String(db.port), "Type the port");
-  await ui.type(field(/^Username/), db.user, "Type the username");
-  await ui.type(field(/^Password/), db.password, "Type the password");
-  await ui.type(field(/^Database/), db.database, "Type the database");
+  const uri =
+    `postgresql://${encodeURIComponent(db.user)}:${encodeURIComponent(db.password)}` +
+    `@${db.host}:${db.port}/${db.database}`;
+  const uriField = page.getByTestId("source-uri-input");
+  await ui.click(uriField, "Click the URI field");
+  await ui.type(uriField, uri, "Paste the URI");
   await ui.click(page.getByTestId("sources-submit"), "Click Save");
   await expect(page.getByTestId("source-setup-register-step")).toBeVisible({ timeout: 60000 });
-  // Domains off: the Register step asks no domain, and both tables are selected. Until issue #435
-  // is fixed it then refuses both ("Choose the domain the tables are registered in.").
+  // Domains off: the Register step asks no domain, and both tables are selected.
   await expect(page.getByTestId("register-table-domain-select")).toHaveCount(0);
   await ui.click(
     page.getByRole("button", { name: "Register 2 tables" }),
@@ -219,82 +180,18 @@ test("a fresh install's admin UI sets up the bench API in the manifest's console
   await expect(page.getByRole("button", { name: "Reviewed data" })).toBeVisible({
     timeout: 120000,
   });
-
-  // Nothing turns aggregates on: a registered table serves them by default (REQ-2400), and the
-  // aggregate form below is answered without an action here.
-
-  // The zone-to-trips relationship: the tables declare no foreign key, so nothing is discovered.
-  await ui.click(
-    page.getByRole("link", { name: "Relationships", exact: true }),
-    "Click Relationships",
-  );
-  await ui.click(page.getByTestId("rels-add-toggle"), "Click + Relationship");
-  await ui.type(page.getByTestId("rel-form-id"), "zone-trips", "Type the id zone-trips");
-  await ui.pickFrom(
-    page.getByTestId("rel-form-source-table"),
-    "taxi_zones",
-    "Pick the source table taxi_zones",
-  );
-  await ui.pickFrom(
-    page.getByTestId("rel-form-source-column"),
-    "location_id",
-    "Pick the source column location_id",
-  );
-  await ui.pickFrom(
-    page.getByTestId("rel-form-target-table"),
-    "taxi_trips",
-    "Pick the target table taxi_trips",
-  );
-  await ui.pickFrom(
-    page.getByTestId("rel-form-target-column"),
-    "pickup_zone_id",
-    "Pick the target column pickup_zone_id",
-  );
-  await ui.pickFrom(
-    page.getByTestId("rel-form-cardinality"),
-    "one-to-many",
-    "Pick the cardinality one-to-many",
-  );
-  await ui.click(page.getByTestId("rel-form-save"), "Click Save");
-  await expect(page).toHaveURL(/relationship=zone-trips/, { timeout: 30000 });
-
-  // The row rule.
-  await ui.click(page.getByRole("button", { name: "Security" }), "Click Security");
-  await ui.click(page.getByRole("link", { name: "RLS Rules", exact: true }), "Click RLS Rules");
-  await ui.click(page.getByTestId("toggle-rule-form"), "Click + RLS");
-  await ui.pickFrom(
-    panel.getByRole("textbox", { name: "Table" }),
-    "taxi_trips",
-    "Pick the table taxi_trips",
-  );
-  await ui.pickFrom(
-    page.getByTestId("rule-role-select"),
-    "card_analyst",
-    "Pick the role card_analyst",
-  );
-  await ui.type(
-    panel.getByLabel(/Filter expression/i),
-    "payment_type = 1",
-    "Type the filter payment_type = 1",
-  );
-  await ui.type(
-    page.getByTestId("rule-description"),
-    "Card-paid trips only.",
-    "Type the description",
-  );
-  await ui.click(page.getByTestId("save-rule"), "Click Save");
-  await expect(page.getByTestId("save-rule")).toHaveCount(0, { timeout: 30000 });
-  await expect(
-    page
-      .getByRole("row")
-      .filter({ hasText: "card_analyst" })
-      .filter({ hasText: "payment_type = 1" }),
-  ).toHaveCount(1, { timeout: 30000 });
+  // Review samples is skipped; no relationship is discovered: the flow then rests on Discover
+  // relationships, undecided.
+  await ui.click(page.getByTestId("source-setup-skip"), "Click Skip step");
+  await expect(page.getByTestId("source-setup-stepper")).toHaveAttribute("data-active", "3", {
+    timeout: 30000,
+  });
 
   // The path taken is the manifest's, step for step and page for page.
   expect(ui.steps).toEqual(JSON.parse(harness("ui-steps", "--product", PRODUCT)));
 
-  // Every form answers with PostgreSQL's rows (exit 1 and the wrong answers otherwise).
+  // Every form the manifest names answers with PostgreSQL's rows (exit 1 and the wrong answers
+  // otherwise).
   expect(
     JSON.parse(
       harness(
