@@ -509,6 +509,7 @@ async def keep(state: Any) -> None:
     (:meth:`ReplicaStateView.reread`). Runs until the worker stops; cancelling it lets every
     permission to serve an old copy lapse within :data:`OLD_S`."""
     view = view_for(state)
+    shield = request_deadline.shielded()
     tick = 0
     while True:
         await asyncio.sleep(TICK_S)
@@ -517,3 +518,9 @@ async def keep(state: Any) -> None:
             await view.reread(state, everything=tick % EVERY_TICKS == 0)
         except Exception:  # noqa: BLE001 — the reader outlives a pass that failed; it says so
             log.exception("replica-record re-read pass failed; it runs again")
+        finally:
+            # The pass's deadline (READ_S) is over: a raise that landed in the door of its scope's
+            # exit leaves this thread inside none, as a worker thread is left after its job.
+            with shield.lock:
+                shield.settle()
+                shield.quiesce()

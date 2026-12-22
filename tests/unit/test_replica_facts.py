@@ -772,6 +772,61 @@ async def test_the_readers_checkout_waits_no_longer_than_a_permission_lasts(monk
     assert replica_state_view.CHECKOUT_WAIT_S <= replica_state_view.OLD_S
 
 
+def _one_tick(monkeypatch):
+    """A monotonic clock that never moves: every publish lands in one tick, as two publishes
+    within 15.6 ms do on Windows under Python 3.12 (GetTickCount64)."""
+    tick = time.monotonic()
+    clock = type("Clock", (), {"time": staticmethod(time.time), "monotonic": lambda: tick})
+    monkeypatch.setattr(replica_state_view, "time", clock)
+
+
+def test_on_one_tick_a_grant_lands_only_on_the_entry_its_read_judged(monkeypatch):
+    """R2. Read A judged the failed build and grants after read B published the retry in the
+    same tick: the two entries carry one read_at, and A's grant still does not land on B's."""
+    _one_tick(monkeypatch)
+    monkeypatch.setattr(replica_state, "retry_policy", lambda: RetryPolicy(60.0, 60.0))
+    view = ReplicaStateView()
+    table = view._table(ORG)
+    key = ("src", "public", "t")
+    failed = dataclasses.replace(
+        _landed(key, age=600.0, state=replica_state.FAILED), failed_at=datetime.now(UTC)
+    )
+    view.read(ORG, key, failed)
+    judged = table.known(key)
+    view.read(ORG, key, dataclasses.replace(failed, build_state=replica_state.REQUESTED))
+    assert table.known(key)[1] == judged[1]  # one instant
+    ReplicaStateView._grant(table, key, judged, warn=True, now=time.time())
+    assert table.old(key) is None
+    # Onto the entry it judged, the same grant lands: the retry wait has not passed.
+    view.read(ORG, key, failed)
+    ReplicaStateView._grant(table, key, table.known(key), warn=True, now=time.time())
+    assert table.old(key) is not None
+
+
+@pytest.mark.asyncio
+async def test_on_one_tick_the_reader_leaves_an_entry_a_read_published_after_it_listed_it(
+    monkeypatch,
+):
+    """R2, N3. A read publishes a newer record while the reader's statement runs, in the tick
+    the reader listed the entry in: the reader's older record does not replace it."""
+    _one_tick(monkeypatch)
+    state = _reader_state(monkeypatch)
+    view = view_for(state)
+    key = ("src", "public", "t")
+    older = _landed(key, age=600.0, state=replica_state.REQUESTED)
+    newer = _landed(key, age=0.0)
+    view.read(None, key, older)
+
+    async def read_many(conn, keys):
+        view.read(None, key, newer)  # a request's re-read lands while the reader's runs
+        return {key: older}
+
+    monkeypatch.setattr(replica_state, "read_many", read_many)
+    await view.reread(state, everything=True)
+    known, record = view.known(None, key)
+    assert known and record is newer
+
+
 @pytest.mark.asyncio
 async def test_a_stalled_re_read_ends_at_the_readers_deadline(monkeypatch):
     """R3. A control plane that takes the reader's statement and then stalls holds the reader
