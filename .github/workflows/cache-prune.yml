@@ -1,11 +1,10 @@
 # Prunes the GitHub Actions cache (REQ-1989). The repository has a 10 GB cache quota; a Docker
-# image cache (images-*, 4-5 GB) saved on a short-lived branch evicted the pinned Trino plugin jar
-# cache (trino-plugins-*), and the runs after it re-downloaded the jars from Maven Central and were
-# refused with HTTP 429. lane.yml saves image caches only on main and release/*; this workflow
-# removes what is left over:
+# image cache (images-*, about 5.6 GB) evicted main's pinned jar caches (maven-jars-*,
+# pgwire-bundles-*, trino-plugins-*), and the runs after it fetched the jars from Maven Central and
+# were refused with HTTP 429. lane.yml keeps no image cache; this workflow removes what is left over:
 # - on a branch's deletion, every cache saved on that branch;
-# - on the schedule, every cache whose branch no longer exists, and every images-* cache saved on
-#   a ref other than main or release/* (one saved before lane.yml stopped saving them).
+# - on the schedule, every cache whose branch no longer exists, and every images-* cache on any ref
+#   (one saved before lane.yml stopped saving them, or by a release branch cut before that).
 name: Cache prune
 
 on:
@@ -48,7 +47,7 @@ jobs:
           done <<< "$ids"
 
   sweep:
-    name: sweep caches of gone branches and branch image caches
+    name: sweep caches of gone branches and image caches
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -56,7 +55,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
-      - name: Delete caches of gone branches and image caches off main and release/*
+      - name: Delete caches of gone branches and every image cache
         run: |
           set -euo pipefail
           branches="$(gh api --paginate "repos/$REPO/branches?per_page=100" --jq '.[].name')"
@@ -75,12 +74,7 @@ jobs:
             esac
             if [ -z "$reason" ]; then
               case "$key" in
-                images-*)
-                  case "$ref" in
-                    refs/heads/main|refs/heads/release/*) ;;
-                    *) reason="image cache off main and release/*" ;;
-                  esac
-                  ;;
+                images-*) reason="image cache" ;;
               esac
             fi
             if [ -n "$reason" ]; then

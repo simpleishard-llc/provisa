@@ -600,12 +600,14 @@ def test_a_code_command_views_rows_are_filtered_through_its_relationship_to_the_
 
 
 def test_a_key_output_is_masked_only_by_a_mask_on_its_key_column():
-    """id is the view's key to suppliers.id: a mask on another suppliers column masks score,
-    which the command computed from the whole table, and leaves id in clear."""
+    """id is the view's key to suppliers.id, but the command's output stored there is supplier_id,
+    not id: the key exemption holds only for the command output whose own name is the view
+    column (REQ-2131, amended 0b34286e16), so a mask on another suppliers column masks id as well
+    as score, both computed from the whole table."""
     state = _state(MVStatus.FRESH, definition=CALLED_ONLY)
     state.relationships = [SUPPLIER_TO_VIEW]
     items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("region",))))
-    assert items == {"id": '"clean_suppliers"."id"', "score": "CAST(NULL AS DOUBLE PRECISION)"}
+    assert items == {"id": "CAST(NULL AS INT)", "score": "CAST(NULL AS DOUBLE PRECISION)"}
     items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("id",))))
     assert items == {"id": "CAST(NULL AS INT)", "score": "CAST(NULL AS DOUBLE PRECISION)"}
 
