@@ -235,7 +235,12 @@ test.describe("Hasura v2 CE's console", () => {
   // the Vite dev server. Hasura's console is not served by it, and the header turns the console's
   // script loads from Hasura's CDN into cross-origin requests with a custom header, which the CDN
   // refuses at their preflight (run 51163815827). The console is loaded as a browser loads it.
-  test.use({ extraHTTPHeaders: {} });
+  test.use({
+    extraHTTPHeaders: {},
+    // The console's own failed requests are logged by the browser as this generic line; each one is
+    // named and held to the list below (refused), so none passes unread.
+    allowedBrowserErrors: ["the server responded with a status of 400 (Bad Request)"],
+  });
 
   test("Hasura v2 CE's console, started with only its metadata database, connects the source by URL and tracks both tables in the manifest's console steps, and they answer the forms", async ({
     page,
@@ -269,6 +274,14 @@ test.describe("Hasura v2 CE's console", () => {
     await page.addInitScript(() => {
       localStorage.setItem("console:showConsoleOnboarding", "false");
       localStorage.setItem("console:versionUpdateCheckLastClosed", "v2.51.9");
+    });
+    const refused: string[] = [];
+    page.on("response", async (response) => {
+      if (response.status() < 400) return;
+      const request = response.request();
+      refused.push(
+        `${response.status()} ${request.method()} ${response.url()} ${request.postData() ?? ""} -> ${(await response.text()).slice(0, 300)}`,
+      );
     });
     const ui = new Recorder(page, () => null);
     const dataTab = page.locator('[data-test="data-tab-link"]');
@@ -325,6 +338,8 @@ test.describe("Hasura v2 CE's console", () => {
     );
     await expect(page.getByText("2 tables tracked!")).toBeVisible({ timeout: 120000 });
     await look("tracked");
+    // Every request the console had refused on the way.
+    expect(refused).toEqual([]);
 
     // The path taken is the manifest's, step for step.
     expect(ui.steps).toEqual(JSON.parse(harness("ui-steps", "--product", HASURA_PRODUCT)));
