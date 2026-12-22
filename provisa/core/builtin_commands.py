@@ -51,6 +51,18 @@ _REGISTRY: dict[str, str] = {
     "provisa.shortest_path": "provisa.api.path_commands:shortest_path",
     "provisa.neighbors": "provisa.api.path_commands:neighbors",
     "provisa.paths": "provisa.api.path_commands:paths",
+    # REQ-2448: the Graph Data Science catalog and algorithms, each read as the caller in its
+    # graph session.
+    "gds.graph.project": "provisa.graph_analytics.procedures:graph_project",
+    "gds.graph.project.cypher": "provisa.graph_analytics.procedures:graph_project_cypher",
+    "gds.graph.list": "provisa.graph_analytics.procedures:graph_list",
+    "gds.graph.drop": "provisa.graph_analytics.procedures:graph_drop",
+    "gds.pageRank.stream": "provisa.graph_analytics.procedures:page_rank_stream",
+    "gds.pageRank.stats": "provisa.graph_analytics.procedures:page_rank_stats",
+    "gds.pageRank.mutate": "provisa.graph_analytics.procedures:page_rank_mutate",
+    "gds.wcc.stream": "provisa.graph_analytics.procedures:wcc_stream",
+    "gds.wcc.stats": "provisa.graph_analytics.procedures:wcc_stats",
+    "gds.wcc.mutate": "provisa.graph_analytics.procedures:wcc_mutate",
     # REQ-2090: statistics over a SQL result, its reads run as the caller.
     "provisa.describe": "provisa.api.stats_commands:describe",
     "provisa.correlate": "provisa.api.stats_commands:correlate",
