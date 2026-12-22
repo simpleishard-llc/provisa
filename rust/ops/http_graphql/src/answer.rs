@@ -127,11 +127,13 @@ impl Adapter {
         }
         // REQ-369, REQ-2404: counted where Python's middleware counts its own requests. One over the
         // limit is Python's, which refuses it as it refuses its own; one not served here after all
-        // is given back, for the path that serves it counts it.
+        // is given back, for the path that serves it counts it. With the clock before 1970 nothing
+        // can be counted: the request is Python's, whose count raises that by name.
         let admitted = match &plan.served.rate {
             Some(rate) => {
-                let at = front.rates.allow(&rate.bucket, rate.limit, RATE_WINDOW_S, rate::now());
-                Some((rate, at.map_err(|_| Short::Python)?))
+                let at = rate::now().map_err(|_| Short::Python)?;
+                let stamp = front.rates.allow(&rate.bucket, rate.limit, RATE_WINDOW_S, at);
+                Some((rate, stamp.map_err(|_| Short::Python)?))
             }
             None => None,
         };

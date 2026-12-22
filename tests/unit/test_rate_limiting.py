@@ -58,6 +58,22 @@ class FakeRedis:
         self.kv[key] = int(value)
         return True
 
+    async def zrem(self, key, *members):
+        z = self.zsets.get(key, {})
+        return sum(z.pop(m, None) is not None for m in members)
+
+    async def pipelined(self, commands):
+        """Each command in turn, as one round trip gives them: its answer, or the error it raised."""
+        answers = []
+        for name, args, kwargs in commands:
+            try:
+                answers.append(await getattr(self, name)(*args, **kwargs))
+            except (
+                Exception
+            ) as refused:  # the server's error for that command, as redis-py gives it
+                answers.append(refused)
+        return answers
+
 
 class _Clock:
     def __init__(self, t=1000.0):
@@ -376,3 +392,179 @@ async def test_one_workers_count_is_exact():
 
     rates = RequestRates(FakeRedis(), tag="w")
     assert [rates.allow("k", 2, 1.0)[0] for _ in range(3)] == [True, True, False]
+
+
+# --- review of perf/adapter-role-rate-limit (REQ-2404) ---------------------------------------------
+
+
+class _Trips(FakeRedis):
+    """Counts the round trips the store is asked for: a command sent on its own is one."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.trips = 0
+        self._inside = False
+
+    async def pipelined(self, commands):
+        self.trips += 1
+        self._inside = True
+        try:
+            return await super().pipelined(commands)
+        finally:
+            self._inside = False
+
+
+def _counted(name: str):
+    async def command(self, *args, **kwargs):
+        if not self._inside:
+            self.trips += 1
+        return await getattr(FakeRedis, name)(self, *args, **kwargs)
+
+    return command
+
+
+for _name in ("zadd", "zrem", "zcard", "zrange", "zremrangebyscore", "expire"):
+    setattr(_Trips, _name, _counted(_name))
+
+
+@pytest.mark.asyncio
+async def test_a_save_is_one_round_trip_for_every_bucket():
+    from provisa.api.rate_limit import RequestRates
+
+    store = _Trips()
+    rates = RequestRates(store, tag="w")
+    for org in ("acme", "beta", "gamma"):
+        assert rates.allow(f"rl:req:{org}:analyst", 3, 1.0)[0]
+    store.trips = 0
+    await rates.save()
+    assert store.trips == 1
+    assert sorted(store.zsets) == [
+        "rl:req:acme:analyst",
+        "rl:req:beta:analyst",
+        "rl:req:gamma:analyst",
+    ]
+
+
+class _OneKeyRefused(FakeRedis):
+    """The store refuses every command on one key (a key of another type, say)."""
+
+    def __init__(self, refused: str) -> None:
+        super().__init__()
+        self.refused = refused
+
+    async def zadd(self, key, mapping):
+        if key == self.refused:
+            raise RuntimeError("WRONGTYPE Operation against a key holding the wrong kind of value")
+        return await super().zadd(key, mapping)
+
+
+@pytest.mark.asyncio
+async def test_one_buckets_refused_save_leaves_the_others_saved_and_loses_none_of_its_own():
+    from provisa.api.rate_limit import RatesNotSaved, RequestRates
+
+    store = _OneKeyRefused("rl:req:acme:analyst")
+    rates = RequestRates(store, tag="w")
+    for key in ("rl:req:acme:analyst", "rl:req:beta:analyst"):
+        assert rates.allow(key, 3, 1.0)[0]
+    with pytest.raises(RatesNotSaved, match="rl:req:acme:analyst"):
+        await rates.save()
+    assert list(store.zsets) == ["rl:req:beta:analyst"]
+    # The store takes the key again: what it refused is given to it at the next save.
+    store.refused = ""
+    await rates.save()
+    assert len(store.zsets["rl:req:acme:analyst"]) == 1
+    assert len(store.zsets["rl:req:beta:analyst"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_store_out_of_reach_is_said_once_for_each_time_it_is_lost(caplog):
+    import asyncio
+    import logging
+
+    from provisa.api import rate_limit
+    from provisa.api.rate_limit import RequestRates
+
+    class _Out(FakeRedis):
+        out = True
+
+        async def pipelined(self, commands):
+            if self.out:
+                raise ConnectionError("the shared store is out of reach")
+            return await super().pipelined(commands)
+
+    store = _Out()
+    rates = RequestRates(store, tag="w")
+    rates.allow("k", 2, 1.0)
+    caplog.set_level(logging.WARNING, logger=rate_limit.__name__)
+    keep = asyncio.create_task(rates.keep())
+    try:
+        await asyncio.sleep(rate_limit.SAVE_S * 5.5)  # five saves failed
+        lost = [r for r in caplog.records if "not saved to the shared store" in r.getMessage()]
+        assert len(lost) == 1
+        store.out = False
+        # The first request is out of its window by now: the store has nothing of it to hold.
+        rates.allow("k", 2, 1.0)
+        await asyncio.sleep(rate_limit.SAVE_S * 2.5)
+        assert "saved to the shared store again" in caplog.text
+        assert "k" in store.zsets
+    finally:
+        keep.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await keep
+
+
+def test_the_save_waits_on_a_silent_store_no_longer_than_its_timeout_and_stops_at_shutdown():
+    """A Redis that takes the connection and never answers holds the save no longer than
+    SAVE_TIMEOUT_S, so the shutdown's cancel stops the save's thread."""
+    import socket
+    import time
+
+    from provisa.api import rate_limit
+    from provisa.core.connection_loop import spawn_long_lived
+
+    silent = socket.socket()
+    silent.bind(("127.0.0.1", 0))
+    silent.listen(16)  # connections are taken by the kernel and never read or answered
+    try:
+        rates = rate_limit.build_request_rates(f"redis://127.0.0.1:{silent.getsockname()[1]}")
+        rates.allow("k", 2, 1.0)
+        handle = spawn_long_lived(rates.keep(), name="request-rates-test")
+        time.sleep(rate_limit.SAVE_S * 2)  # the first save is waiting on the store
+        handle.cancel()
+        assert handle.join(rate_limit.SAVE_TIMEOUT_S + 3)
+    finally:
+        silent.close()
+
+
+def test_a_count_built_after_boot_is_saved_as_the_boots_is(monkeypatch):
+    """A worker that booted with no config builds its count on the first load after boot (the
+    setup flow's, a settings upload's: both load through app_loaders.apply_redis_settings), and
+    that count is saved to the shared store from then on."""
+    import time
+    from types import SimpleNamespace
+
+    from provisa.api import app_loaders, rate_limit
+    from provisa.api.rate_limit import RequestRates
+    from provisa.core import redis_location
+
+    store = FakeRedis()
+    monkeypatch.setattr(redis_location, "redis_url", lambda: None)
+    monkeypatch.setattr(rate_limit, "build_request_rates", lambda url: RequestRates(store, tag="w"))
+    state = SimpleNamespace(
+        redis_url=None, rate_limiter=None, request_rates=None, _request_rates_task=None
+    )
+    app_loaders.apply_redis_settings(state)
+    try:
+        assert state.request_rates.allow("rl:req:acme:analyst", 3, 1.0)[0]
+        deadline = time.monotonic() + 3
+        while "rl:req:acme:analyst" not in store.zsets and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert "rl:req:acme:analyst" in store.zsets
+        # A second load is not a second save.
+        task = state._request_rates_task
+        app_loaders.apply_redis_settings(state)
+        assert state._request_rates_task is task
+    finally:
+        if state._request_rates_task is not None:
+            state._request_rates_task.cancel()
+            assert state._request_rates_task.join(5)

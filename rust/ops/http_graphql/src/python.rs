@@ -21,25 +21,36 @@ impl PyRates {
 
     /// Admits one request of `key` when fewer than `limit` were within `window_s`: whether it was,
     /// and when it was not the seconds until there is room.
-    fn allow(&self, key: &str, limit: u32, window_s: f64) -> (bool, f64) {
-        match self.0.allow(key, limit, window_s, crate::rate::now()) {
+    fn allow(&self, key: &str, limit: u32, window_s: f64) -> PyResult<(bool, f64)> {
+        Ok(match self.0.allow(key, limit, window_s, clock()?) {
             Ok(_) => (true, 0.0),
             Err(wait) => (false, wait),
-        }
+        })
     }
 
-    /// Each bucket asked of lately: its key, its window and the times of the requests admitted
-    /// here that the shared store has not been given.
-    fn take(&self) -> Vec<(String, f64, Vec<f64>)> {
-        let taken = self.0.take(crate::rate::now()).into_iter();
-        taken.map(|unsaved| (unsaved.key, unsaved.window, unsaved.stamps)).collect()
+    /// The time it was taken at, and each bucket asked of lately: its key, its window, the
+    /// requests admitted here that the shared store has not confirmed, and those it is to let go,
+    /// each as its time and its number.
+    #[allow(clippy::type_complexity)]
+    fn take(&self) -> PyResult<(f64, Vec<(String, f64, Vec<(f64, u64)>, Vec<(f64, u64)>)>)> {
+        let at = clock()?;
+        let pairs = |stamps: Vec<crate::rate::Stamp>| stamps.into_iter().map(|s| (s.at, s.id)).collect();
+        let taken = self.0.take(at).into_iter();
+        Ok((at, taken.map(|u| (u.key, u.window, pairs(u.stamps), pairs(u.withdrawn))).collect()))
     }
 
-    /// The shared store holds `total` requests of `key` within its window, the oldest at `oldest`.
-    #[pyo3(signature = (key, total, oldest))]
-    fn settle(&self, key: &str, total: usize, oldest: Option<f64>) {
-        self.0.settle(key, total, oldest, crate::rate::now());
+    /// The shared store was given the requests numbered `saved`, let go those numbered `removed`,
+    /// and then held `total` requests of `key` within its window, the oldest at `oldest`.
+    #[pyo3(signature = (key, saved, removed, total, oldest))]
+    fn settle(&self, key: &str, saved: Vec<u64>, removed: Vec<u64>, total: usize, oldest: Option<f64>) -> PyResult<()> {
+        self.0.settle(key, &saved, &removed, total, oldest, clock()?);
+        Ok(())
     }
+}
+
+/// The time requests are counted at; a system clock before 1970 is raised by name.
+fn clock() -> PyResult<f64> {
+    crate::rate::now().map_err(|error| pyo3::exceptions::PyRuntimeError::new_err(error.to_string()))
 }
 
 /// Windows has no listener for an adapter to answer on.

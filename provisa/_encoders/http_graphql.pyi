@@ -200,12 +200,19 @@ class Rates:
     def __init__(self) -> None: ...
     def allow(self, key: str, limit: int, window_s: float) -> tuple[bool, float]:
         """Admits one request of ``key`` when fewer than ``limit`` were within ``window_s``:
-        whether it was, and when it was not the seconds until there is room."""
-    def take(self) -> list[tuple[str, float, list[float]]]:
-        """Each bucket asked of lately: its key, its window, and the times of the requests admitted
-        here that the shared store has not been given."""
-    def settle(self, key: str, total: int, oldest: float | None) -> None:
-        """The shared store holds ``total`` requests of ``key`` within its window, the oldest at
+        whether it was, and when it was not the seconds until there is room. Raises RuntimeError
+        when the system clock reads before 1970."""
+    def take(
+        self,
+    ) -> tuple[float, list[tuple[str, float, list[tuple[float, int]], list[tuple[float, int]]]]]:
+        """The time it was taken at, and each bucket asked of lately: its key, its window, the
+        requests admitted here that the shared store has not confirmed, and those it is to let
+        go (refunded), each as its time and its number. Nothing is given up until ``settle``."""
+    def settle(
+        self, key: str, saved: list[int], removed: list[int], total: int, oldest: float | None
+    ) -> None:
+        """The shared store was given the requests numbered ``saved``, let go those numbered
+        ``removed``, and then held ``total`` requests of ``key`` within its window, the oldest at
         ``oldest``."""
 
 class Front:
