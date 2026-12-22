@@ -29297,3 +29297,15 @@ Maintainer 2026-12-22 (relates to [REQ-2442](#REQ-2442), [REQ-2404](#REQ-2404)).
 **Code:** —
 
 **Tests:** —
+
+## 5. Query Languages, Compilation & Operations
+
+### REQ-2446 · Cypher Mutations {#REQ-2446}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-22 (relates to [REQ-2176](#REQ-2176)). GRAPH SESSION AS A CYPHER SCRIPT: a principal's graph session keeps, with the session, the ordered list of the write statements that built it (CREATE, MERGE, SET, REMOVE, DELETE, with their parameters), each as it was run; the list is cleared with the session and ends with it. On the Cypher page, beside Clear session, a download icon saves that list as one Cypher script file. Running the script, in any session, by any principal, rebuilds the session from its statements under the runner's own rights: a statement that reads registered data (MATCH ... CREATE) reads it again for the runner, so the runner gets only the rows and the values that runner may read, and a literal value is carried as written. A statement the session refused is not in the list.
+
+**Code:** —
+
+**Tests:** —
