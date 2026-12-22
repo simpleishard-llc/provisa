@@ -25,7 +25,8 @@ and writes the tables::
     .venv/bin/python demo/named/perf/bench/ui_query_time.py --api http://127.0.0.1:API \
         --ui http://127.0.0.1:UI --warm 50 --out results.md
 
-``--no-phases`` times a backend started as ``main:app`` (no phase records), client side only."""
+``--no-phases`` times a backend started as ``main:app`` (no phase records), client side only; it
+cannot tell when the server has settled after /ready (:func:`settle`), so start it after that."""
 
 from __future__ import annotations
 
@@ -59,6 +60,12 @@ INSERT INTO pets_pg VALUES
 """
 #: What both answer: name, price, species of the seven pets.
 EXPECTED_ROWS = 7
+
+#: A read of the PostgreSQL table that is not one of the measured ones: sent until the adapter
+#: answers it, which it does only once the boot's background work after /ready has stopped
+#: rebuilding the model ("a GraphQL read is not kept: the model is being rebuilt").
+SETTLE_QUERY = "{ ps__petsPg { id } }"
+_SETTLE_DEADLINE_S = 600
 
 ROLE = "org_admin"
 PHASES_PATH = "/__bench/phases"
@@ -168,12 +175,34 @@ def _check(status: int, body: bytes, source: str) -> None:
         raise AssertionError(f"{source}: {status} {body[:500]!r}")
 
 
-def measure(api_url: str, ui_url: str, warm: int, phases: bool) -> list[Series]:
-    """Every source under every variant: one first request, then ``warm`` more, each variant on
+def settle(api_url: str, reader: Phases) -> float:
+    """Seconds until the adapter answers :data:`SETTLE_QUERY` three times running: the server
+    has stopped rebuilding its model after /ready, so the measured reads meet a settled one."""
+    t0 = time.monotonic()
+    running = 0
+    headers = {"Content-Type": "application/json", "X-Provisa-Role": ROLE}
+    with httpx.Client(timeout=120) as client:
+        while running < 3:
+            assert time.monotonic() - t0 < _SETTLE_DEADLINE_S, "the model never settled"
+            r = client.post(
+                f"{api_url}/data/graphql", json={"query": SETTLE_QUERY}, headers=headers
+            )
+            assert r.status_code == 200 and "errors" not in r.json(), r.text
+            running = running + 1 if reader.of_last_request()[0] == "adapter" else 0
+            time.sleep(0.2)
+    return time.monotonic() - t0
+
+
+def measure(
+    api_url: str, ui_url: str, warm: int, phases: bool
+) -> tuple[list[Series], float | None]:
+    """Every source under every variant, once the server has settled (with ``phases``; the seconds
+    that took are returned beside the series): one first request, then ``warm`` more, each variant on
     its own client kept alive as a browser tab keeps its connection. The series are interleaved,
     one request of each in turn, so what the server is doing besides (the boot's background work
     after /ready, the runner's other load) falls on every series alike and not on the first."""
     reader = Phases(api_url) if phases else None
+    settled_s = settle(api_url, reader) if reader is not None else None
     plan = [(source, query, variant) for source, query in QUERIES.items() for variant in VARIANTS]
     out = [Series(source, variant) for source, _, variant in plan]
     clients = [httpx.Client(timeout=120) for _ in plan]
@@ -192,7 +221,7 @@ def measure(api_url: str, ui_url: str, warm: int, phases: bool) -> list[Series]:
     finally:
         for client in clients:
             client.close()
-    return out
+    return out, settled_s
 
 
 # -- the tables -----------------------------------------------------------------------------------
@@ -339,8 +368,9 @@ def main() -> None:
         "--no-phases", action="store_true", help="the backend is main:app, not the timed one"
     )
     args = parser.parse_args()
-    results = measure(args.api, args.ui, args.warm, phases=not args.no_phases)
-    args.out.write_text(render(results, {"api": args.api, "ui": args.ui}))
+    results, settled_s = measure(args.api, args.ui, args.warm, phases=not args.no_phases)
+    meta = {"api": args.api, "ui": args.ui, "settled after (s)": f"{settled_s}"}
+    args.out.write_text(render(results, meta))
     args.out.with_suffix(".json").write_text(json.dumps(as_json(results), indent=1))
 
 
