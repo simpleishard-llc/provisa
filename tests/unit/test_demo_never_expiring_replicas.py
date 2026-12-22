@@ -118,7 +118,11 @@ async def test_a_sandbox_is_given_its_templates_never_expiring_replicas(monkeypa
     async def copy_to_sandbox(template_org, org_id):
         copied.append((template_org, org_id))
 
+    async def carry_entity_view_builds(template_org, org_id):
+        return []
+
     monkeypatch.setattr(demo_replicas, "copy_to_sandbox", copy_to_sandbox)
+    monkeypatch.setattr(demo_replicas, "carry_entity_view_builds", carry_entity_view_builds)
     monkeypatch.setattr("provisa.api.demo_region_seed.regional", lambda: False)
     config = _insider_config(monkeypatch)
     await demo_sandbox.carry_landed_data("sbxtplinsider", "sbx1234", config, "insider")

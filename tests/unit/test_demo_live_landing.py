@@ -72,6 +72,7 @@ def _config(feeds=None):
             _table("feeds", "prices", "prices_ns"),
             _table("warehouse", "products", None),
         ],
+        glossary_terms=[],
     )
 
 

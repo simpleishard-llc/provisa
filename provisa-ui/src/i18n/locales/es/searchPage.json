@@ -23,6 +23,7 @@
     "columnEntities": "Menciones",
     "meaning": "Significado",
     "keyword": "Palabra clave",
+    "corrected": "También se buscó {{names}}, el nombre conocido más cercano a «{{typed}}».",
     "nothingTagged": "Ninguna columna que pueda leer está etiquetada con natural_language y no puede leer ningún documento de la biblioteca, así que no hay nada que buscar. Etiquete una columna de texto en las columnas de su tabla.",
     "openTables": "Abrir Tablas",
     "nothingInDomains": "Los dominios marcados en el selector Dominios de la barra de navegación no contienen ningún texto que pueda buscar.",

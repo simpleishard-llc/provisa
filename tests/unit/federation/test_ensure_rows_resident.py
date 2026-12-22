@@ -55,6 +55,11 @@ class _FakeBackend:
         del state
         return ReplicaAddress("main", replica_table_name(source_id, schema_name, table_name))
 
+    async def after_replica_swap(self, state):
+        """As EngineBackend.after_replica_swap: nothing for an engine that reads its store's
+        tables as they are (the row cache's ensure calls it once the table is made, REQ-1914)."""
+        del state
+
 
 class _FakeEngineEngine:
     def __init__(self, dsn: str):

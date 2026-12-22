@@ -576,7 +576,8 @@ KEY_UNREADABLE = "your role does not read the table's key plainly, so its rows c
 MASKED = "your role reads this column masked: it is not ranked by meaning and takes no condition"
 
 #: The columns of search_text's rows, in order. A hit fills the first eight; a column not
-#: searched fills domain, table, column and not_searched (the reason).
+#: searched fills domain, table, column and not_searched (the reason); a word of the question
+#: corrected to a name fills typed (the word) and searched_as (the name), REQ-2282 KEYWORD SEARCH.
 ROW_COLUMNS = (
     "domain",
     "table",
@@ -587,6 +588,8 @@ ROW_COLUMNS = (
     "ranked_by",
     "mentions",
     "not_searched",
+    "typed",
+    "searched_as",
 )
 
 
@@ -882,8 +885,8 @@ async def _in_service(state: Any, columns: Sequence["SearchColumn"]) -> list["Se
 @dataclass(frozen=True)
 class _Search:
     """One question as ``role`` asks it: the columns it is searched in, those not searched with
-    why, the hits asked for, the vector model set (None for none) and the library sections
-    columns among those searched."""
+    why, the hits asked for, the vector model set (None for none), the library sections
+    columns among those searched, and each word corrected to the names ``role`` sees."""
 
     state: Any
     role: str
@@ -893,6 +896,7 @@ class _Search:
     skipped: list["NotSearched"]
     model: Any
     sections: list[Searched]
+    corrected: dict[str, tuple[str, ...]]
 
     async def inputs(self, seconds: float) -> dict[str, Any]:
         """What ``text_search`` searches with, the question embedded within ``seconds``. With no
@@ -926,6 +930,7 @@ class _Search:
             "model_id": model_id,
             "question_vector": vector,
             "read": caller_read(self.state, self.role),
+            "corrected": self.corrected,
         }
 
 
@@ -1071,15 +1076,21 @@ async def _asked(
     tables: frozenset[str] | None,
     k: int,
 ) -> _Search:
+    import asyncio
+
     from provisa.api.mcp.tools import enabled_embedding_model
-    from provisa.vector.text_search import read_forms
+    from provisa.vector.name_vocabulary import names_for
+    from provisa.vector.text_search import corrections, read_forms
 
     if not question or not question.strip():
         raise ValueError("search_text needs a question")
     if k <= 0:
         raise ValueError("k must be a positive integer")
     columns, skipped = await searchable(state, role, domains=domains, tables=tables)
-    await read_forms(question)
+    # REQ-2282 KEYWORD SEARCH: a word close to a name the role sees is searched for as that name
+    # too. Off the loop: it reads the dictionary and compares the word with the names.
+    corrected = await asyncio.to_thread(corrections, question, await names_for(state, role))
+    await read_forms(question, corrected)
     return _Search(
         state,
         role,
@@ -1089,6 +1100,7 @@ async def _asked(
         skipped,
         await enabled_embedding_model(state),
         [c for c in columns if c.target.sections],
+        corrected,
     )
 
 
@@ -1174,8 +1186,8 @@ async def search_scope(state: Any, role: str) -> dict:  # REQ-2282
 
 def as_rows(found: dict) -> list[dict]:
     """:func:`search_as`'s answer as search_text's rows (:data:`ROW_COLUMNS`): each hit, then
-    each column not searched. A hit's mentions are a JSON array, its ranking ``meaning+keyword``
-    or ``keyword``."""
+    each column not searched, then each word corrected with a name it was searched for as well.
+    A hit's mentions are a JSON array, its ranking ``meaning+keyword`` or ``keyword``."""
     import json
 
     rows = []
@@ -1191,6 +1203,8 @@ def as_rows(found: dict) -> list[dict]:
                 "ranked_by": "+".join(h["ranked_by"]),
                 "mentions": json.dumps(h["mentions"]),
                 "not_searched": None,
+                "typed": None,
+                "searched_as": None,
             }
         )
     for n in found["not_searched"]:
@@ -1203,15 +1217,23 @@ def as_rows(found: dict) -> list[dict]:
                 "not_searched": n["reason"],
             }
         )
+    for fix in found["corrected"]:
+        rows.append(
+            {**{c: None for c in ROW_COLUMNS}, "typed": fix["typed"], "searched_as": fix["name"]}
+        )
     return rows
 
 
 def from_rows(rows: list[dict]) -> dict:
-    """search_text's rows back as hits (mentions a list) and the columns not searched."""
+    """search_text's rows back as hits (mentions a list), the columns not searched and the words
+    corrected."""
     import json
 
-    hits, skipped = [], []
+    hits, skipped, corrected = [], [], []
     for r in rows:
+        if r["typed"] is not None:
+            corrected.append({"typed": r["typed"], "name": r["searched_as"]})
+            continue
         if r["not_searched"] is not None:
             skipped.append(
                 {
@@ -1234,7 +1256,7 @@ def from_rows(rows: list[dict]) -> dict:
                 "mentions": json.loads(r["mentions"]),
             }
         )
-    return {"hits": hits, "not_searched": skipped}
+    return {"hits": hits, "not_searched": skipped, "corrected": corrected}
 
 
 async def search_text_command(args: dict, state: Any, role_id: str) -> list[dict]:  # REQ-2282
@@ -1275,12 +1297,14 @@ async def search_text_stream(  # REQ-2282
     the call would be."""
     from provisa.api.data.action_exec import admitted_call, answered_rows
     from provisa.core import request_deadline
-    from provisa.vector.text_search import ANSWER_SHARE, admitted, stream
+    from provisa.vector.text_search import ANSWER_SHARE, admitted, corrected_list, stream
 
     command, args = await admitted_call(SEARCH_TEXT, given, state, role_id)
 
     async def rows(found: dict) -> list[dict]:
-        return await answered_rows(as_rows({"hits": [], **found}), command, role_id, state)
+        return await answered_rows(
+            as_rows({"hits": [], "corrected": [], **found}), command, role_id, state
+        )
 
     asked = await _asked(
         state,
@@ -1290,7 +1314,13 @@ async def search_text_stream(  # REQ-2282
         tables=names_list(args["tables"]),
         k=int(args["k"]),
     )
-    columns = await admitted(asked.columns, asked.question, asked.k, caller_admit(state, role_id))
+    columns = await admitted(
+        asked.columns,
+        asked.question,
+        asked.k,
+        caller_admit(state, role_id),
+        corrected=asked.corrected,
+    )
     names = await _names_of(state, columns)
     documents = await _document_names(state, role_id, asked.sections)
     read = caller_read(state, role_id)
@@ -1299,7 +1329,13 @@ async def search_text_stream(  # REQ-2282
     yield {
         "type": "start",
         "sources": list(remaining),
-        "rows": await rows({"not_searched": [n.as_dict() for n in asked.skipped]}),
+        # REQ-2282 KEYWORD SEARCH: the words corrected are told before any source answers.
+        "rows": await rows(
+            {
+                "not_searched": [n.as_dict() for n in asked.skipped],
+                "corrected": corrected_list(asked.corrected),
+            }
+        ),
     }
 
     def seconds() -> float:

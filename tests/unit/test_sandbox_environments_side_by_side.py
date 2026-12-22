@@ -538,7 +538,7 @@ def test_every_part_of_the_environments_stage_is_timed(monkeypatch, tmp_path, ca
     names = [env["name"] for env in WANTED]
     expected = {
         "its environments' list",
-        "its redaction rules and secrets",
+        "its redaction rules and vault entries",
         "its environments",
         *(f"its environment {name}" for name in names),
         *(f"its environment {name}'s runtime" for name in names),

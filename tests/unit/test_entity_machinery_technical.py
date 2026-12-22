@@ -170,13 +170,20 @@ async def test_the_entity_views_columns_are_technical_and_derive_no_term(
         assert await _refs_on(conn, [model["pets"]]) == [(model["pets"], "pet_name", "pet")]
 
 
-async def test_a_draft_derived_before_is_removed(control_plane):
+async def test_a_draft_derived_before_is_removed(control_plane, monkeypatch):
     async with _conn(control_plane) as conn:
         await _pets(conn)
         await views.sync(conn)
         registered = await _views(conn)
-        # A store whose entity views were registered before they were technical: their columns
-        # untagged, nothing recorded, and the drafts their columns derived.
+        # A store whose entity views were registered before they were technical, and before
+        # REQ-2281 made them system tables for term generation (glossary.library_table): their
+        # columns untagged, nothing recorded, and the drafts their columns derived.
+        system_table = glossary_repo.library_table
+
+        async def before_the_rule(conn, table_id: int) -> bool:
+            return table_id not in registered and await system_table(conn, table_id)
+
+        monkeypatch.setattr(glossary_repo, "library_table", before_the_rule)
         await conn.execute_core(
             delete(tag_assignments).where(tag_assignments.c.table_id.in_(list(registered)))
         )
@@ -189,6 +196,7 @@ async def test_a_draft_derived_before_is_removed(control_plane):
             await glossary_repo.resync_table_refs(conn, table_id)
         assert await _refs_on(conn, registered)
         assert {"score", "raw value", "norm value"} <= await _machinery_terms(conn)
+        monkeypatch.undo()
 
         await views.sync(conn)
         assert await _technical(conn, registered) == _columns(registered)
