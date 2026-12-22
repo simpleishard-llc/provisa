@@ -96,7 +96,7 @@ dependencies = [
     "lxml",
     # REQ-2185, REQ-2179: the reference library reads a PDF document by its pages and a Word
     # document by its headings. pypdf: BSD-3-Clause, pure Python. python-docx: MIT, over lxml.
-    "pypdf>=6,<7",
+    "pypdf>=7.2.0,<8",
     "python-docx>=1.2,<2",
     # REQ-2389 (amended 2026-12-19): the library and its Crawler read a PowerPoint deck by its
     # slides. python-pptx: MIT, over lxml; already locked (it was a dev dependency).
@@ -437,6 +437,11 @@ cache-keys = [
     { file = "rust/ops/*/Cargo.toml" },
     { file = "rust/ops/*/src/**/*.rs" },
 ]
+# CVE-2026-150312 (GHSA-vxwm-8m4v-3m2w): pypdf below 7.2.0 spends unbounded memory on crafted
+# CMap entries. neo4j-graphrag (every release to 1.24.0), pulled in by the dev extra's
+# langchain-neo4j, caps pypdf at <7; this lifts that cap so the one universal lock takes the fixed
+# pypdf. neo4j-graphrag uses only pypdf.PdfReader in its PDF loader, which pypdf 7 keeps.
+override-dependencies = ["pypdf>=7.2.0,<8"]
 
 [tool.setuptools.packages.find]
 # The provisa tree plus the vendored buenavista fork, discovered from two roots so both
