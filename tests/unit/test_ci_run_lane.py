@@ -158,12 +158,12 @@ def _suite_job() -> dict:
 
 def _suite_steps() -> list[dict]:
     """The steps a suite lane runs: the suite's matrix job IS the one lane workflow (lane.yml),
-    called with the Splunk CIM cache, the plugin cache and the image cache switched on."""
+    called with the Splunk CIM cache and the plugin cache switched on."""
     import yaml
 
     suite = _suite_job()
     assert suite["uses"] == LANE
-    for switch in ("trino-plugins", "image-cache", "splunk-cim-cache", "client", "odbc"):
+    for switch in ("trino-plugins", "splunk-cim-cache", "client", "odbc"):
         assert suite["with"][switch] is True, switch
     lane = yaml.safe_load((REPO / ".github" / "workflows" / "lane.yml").read_text())
     return lane["jobs"]["lane"]["steps"]
