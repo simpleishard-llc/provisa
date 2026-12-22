@@ -193,6 +193,16 @@ jobs:
           else
             echo "$DEMO was not walked"
           fi
+      # A failed walk's server log, in the job log: what the template's preparation and the open
+      # did is read where the failure is, with no artifact moved off GitHub.
+      - name: Print the walk's server log
+        if: failure()
+        run: |
+          find results/walk -type f ! -name 'visitor-walk-*.txt' 2>/dev/null | sort | while read -r f; do
+            echo "::group::$f"
+            cat "$f"
+            echo "::endgroup::"
+          done
       # On a failure; and on a dispatch naming its tests, whose measurements are kept there too.
       - name: Upload the walk's server log
         if: failure() || inputs.tests != ''

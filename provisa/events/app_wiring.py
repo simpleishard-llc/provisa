@@ -600,17 +600,20 @@ class RegistryMarking:
                 await record(error=change[1]["error"])
                 return
             built = self._started[mv.id]  # the processor tells each start (MVTableProcessor)
+            # REQ-1920: recorded before the registry is told. A read of the view's stored rows is
+            # answered from the record's completion time; marked fresh first, a reader that saw it
+            # fresh (mvList) read it while its record held none and was refused (ViewAgeUnknown).
             if change is None:
-                registry.mark_unchanged(mv.id, built)
                 await record(definition_version=built.version, unchanged=True)
+                registry.mark_unchanged(mv.id, built)
                 return
             event_type, payload = change
             if event_type == "replace" and "rows" in payload:
-                registry.mark_refreshed(mv.id, payload["rows"], built)
                 await record(row_count=payload["rows"], definition_version=built.version)
+                registry.mark_refreshed(mv.id, payload["rows"], built)
             else:
-                registry.mark_refreshed(mv.id, None, built)
                 await record(definition_version=built.version)
+                registry.mark_refreshed(mv.id, None, built)
             if plan_indexes is not None:
                 await plan_indexes(mv)
             if on_built is not None:
@@ -676,7 +679,12 @@ def _wire_views_reading(scheduler: Any, state: Any, log: Any, org_id: str) -> An
                 reset_current_org(token)
 
         scheduler.add_job(
-            _wire_again, id=f"events:wire-awaiting:org_{org_id}", replace_existing=True
+            _wire_again,
+            id=f"events:wire-awaiting:org_{org_id}",
+            replace_existing=True,
+            # Late is fine: a one-shot a busy background pool starts after its due time is run
+            # then, never dropped as missed -- its views would wait for a wiring nothing asks again.
+            misfire_grace_time=None,
         )
 
     state.on_input_landed = _landed

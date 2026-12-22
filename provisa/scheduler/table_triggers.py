@@ -32,6 +32,7 @@ schedules run. No trigger is installed in any source database.
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime
 from typing import Any
 
@@ -57,7 +58,47 @@ def table_changed(state: Any, key: ReplicaKey, *, changes: list[dict] | None = N
         name=f"triggers:change:{table}",
     )
     # REQ-2281: and the entities its columns feed are refreshed, as a view over it is.
-    spawn_background(_refresh_entities((key[0], key[1], key[2])), name=f"entities:changed:{table}")
+    _ask_entity_refresh((key[0], key[1], key[2]))
+
+
+#: The entity refreshes a table's change started in this process, by (org, environment, table):
+#: True when another change came during the run, so exactly one more run follows it. A table a
+#: feed changes once a batch would otherwise start a refresh a batch, and fill every background
+#: worker while the scheduled jobs wait. A thread lock: changes come from several event loops.
+_REFRESHING: dict[tuple[str, str, str], bool] = {}
+_REFRESHING_LOCK = threading.Lock()
+
+
+def _ask_entity_refresh(key: TableKey) -> None:
+    """Refresh the entities ``key``'s table feeds, one run at a time per org, environment and
+    table: a change during a run is read by the one run that follows it."""
+    from provisa.core.request_context import active_env, require_current_org
+
+    table = ".".join(key)
+    run = (require_current_org(), active_env(), table)
+    with _REFRESHING_LOCK:
+        if run in _REFRESHING:
+            _REFRESHING[run] = True
+            return
+        _REFRESHING[run] = False
+    spawn_background(_refresh_until_quiet(run, key), name=f"entities:changed:{table}")
+
+
+async def _refresh_until_quiet(run: tuple[str, str, str], key: TableKey) -> None:
+    try:
+        while True:
+            await _refresh_entities(key)
+            with _REFRESHING_LOCK:
+                if not _REFRESHING[run]:
+                    del _REFRESHING[run]
+                    return
+                _REFRESHING[run] = False  # the changes during that run: the next run reads them
+    except BaseException:
+        with _REFRESHING_LOCK:
+            again = _REFRESHING.pop(run)
+        if again:  # the changes that came during the failed run are still refreshed
+            _ask_entity_refresh(key)
+        raise
 
 
 async def _refresh_entities(key: TableKey) -> None:

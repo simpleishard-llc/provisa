@@ -27,6 +27,7 @@ import pytest
 from provisa.api import _entity_tables, demo_replicas, demo_sandbox, demo_templates
 from provisa.core import org_files
 from provisa.core.request_context import require_current_org, reset_current_org, set_current_org
+from provisa.entities import views
 from provisa.entities.runner import EntityRefreshFailed, ScanStatus
 
 pytestmark = pytest.mark.unit
@@ -46,6 +47,20 @@ def books(monkeypatch) -> dict:
     return held
 
 
+@pytest.fixture(autouse=True)
+def first_builds(monkeypatch) -> list[tuple[str, str]]:
+    """Each first-builds pass, as (the org bound, what the scan book held of 'customer' then)."""
+    ran: list[tuple[str, str]] = []
+
+    async def _first_builds(state) -> list[str]:
+        held = _entity_tables.scan_book().statuses.get("customer")
+        ran.append((require_current_org(), held.state if held else "none"))
+        return []
+
+    monkeypatch.setattr(views, "first_builds", _first_builds)
+    return ran
+
+
 def _refresh(monkeypatch, refresh) -> None:
     monkeypatch.setattr(_entity_tables, "refresh_all", refresh)
 
@@ -61,6 +76,21 @@ async def test_a_templates_entities_are_built_bound_to_it(monkeypatch, books):
     _refresh(monkeypatch, refresh)
     assert await demo_templates.build_entities(_config("Customer", "document"), _TEMPLATE) == []
     assert bound == [_TEMPLATE]
+
+
+async def test_a_templates_other_entity_views_are_built_after_its_entities(
+    monkeypatch, books, first_builds
+):
+    """A domain's link view that only the demo's documents reach (a text target) belongs to no
+    entity's refresh. Built by nothing in the template, its sandbox was refused as the template's
+    record held no build of it (hasuramigration: entity_links__store, run 51074014586)."""
+
+    async def refresh() -> None:
+        _entity_tables.scan_book().statuses["customer"] = ScanStatus("built")
+
+    _refresh(monkeypatch, refresh)
+    assert await demo_templates.build_entities(_config("customer"), _TEMPLATE) == []
+    assert first_builds == [(_TEMPLATE, "built")]
 
 
 async def test_a_demo_that_declares_no_entity_builds_none(monkeypatch, books):
@@ -185,3 +215,24 @@ async def test_an_entity_another_build_is_running_is_judged_once_that_build_ends
     other = asyncio.create_task(other_build())
     assert await demo_templates.build_entities(_config("customer"), _TEMPLATE) == []
     await other
+
+
+def test_a_view_the_template_holds_unbuilt_is_named_with_what_its_record_holds():
+    """A sandbox was refused naming its template's link view as not built (hasuramigration, run
+    51051256062) and nothing of why: no record, a build under way, or a build that failed. Each is
+    named with what the record holds; a view built is not named."""
+    from datetime import UTC, datetime
+
+    from provisa.api.demo_replicas import not_built
+
+    until = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+    rows = [
+        {"mv_id": "built", "status": "fresh", "lease_until": None, "last_error": None},
+        {"mv_id": "building", "status": "refreshing", "lease_until": until, "last_error": None},
+        {"mv_id": "failed", "status": "stale", "lease_until": None, "last_error": "boom"},
+    ]
+    assert not_built(["built", "building", "failed", "absent"], rows) == [
+        "absent (no record)",
+        f"building (refreshing, its claim held until {until})",
+        "failed (stale: boom)",
+    ]

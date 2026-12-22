@@ -22,7 +22,12 @@ import asyncio
 import pytest
 
 from provisa.api import _entity_tables
-from provisa.core.request_context import active_env, require_current_org
+from provisa.core.request_context import (
+    active_env,
+    require_current_org,
+    reset_current_org,
+    set_current_org,
+)
 from provisa.entities.schedule import entities_fed_by, register_refresh_job
 
 _DECLARED = [
@@ -172,10 +177,46 @@ async def test_a_change_to_a_tagged_table_refreshes_the_entities_it_feeds(monkey
     monkeypatch.setattr(_entity_tables, "_declared", declared)
     monkeypatch.setattr(_entity_tables, "_declarations", declarations)
     monkeypatch.setattr(_entity_tables, "refresh_entities", refresh)
-    await _entity_tables.refresh_fed_by(("pg", "public", "customers"))
-    await _entity_tables.refresh_fed_by(("pg", "public", "orders"))
-    await _entity_tables.refresh_fed_by(("pg", "gleif", "level2"))
+    token = set_current_org("acme")
+    try:
+        await _entity_tables.refresh_fed_by(("pg", "public", "customers"))
+        await _entity_tables.refresh_fed_by(("pg", "public", "orders"))
+        await _entity_tables.refresh_fed_by(("pg", "gleif", "level2"))
+    finally:
+        reset_current_org(token)
     assert refreshed == [({"party", "product"}, False), (set(), True)]
+
+
+async def test_a_change_to_a_demo_templates_table_refreshes_none_of_its_entities(monkeypatch):
+    """A demo template's entities are built by its preparation alone (demo_templates.
+    build_entities), as its refresh job is never registered (app_wiring._register_entity_refresh).
+    Demo bundles run 51082948472 (provisioning): its live landing changed a grounded table of the
+    template, the refresh it started held the product hub's claim, and the sandbox opened then
+    was refused as the template's record held the hub 'refreshing'. Run 51082965638
+    (hasuramigration): such a refresh registered the store domain's link view, which the demo's
+    documents declare after the template's entities were built, and the sandbox was refused as
+    the template's record held no build of it."""
+    refreshed: list[set[str] | None] = []
+
+    async def declared() -> list[dict]:
+        return _DECLARED
+
+    async def declarations() -> list[dict]:
+        return []
+
+    async def refresh(names=None, *, edges=None) -> bool:
+        refreshed.append(names)
+        return False
+
+    monkeypatch.setattr(_entity_tables, "_declared", declared)
+    monkeypatch.setattr(_entity_tables, "_declarations", declarations)
+    monkeypatch.setattr(_entity_tables, "refresh_entities", refresh)
+    token = set_current_org("sbxtplprovisioning")
+    try:
+        await _entity_tables.refresh_fed_by(("pg", "public", "customers"))
+    finally:
+        reset_current_org(token)
+    assert refreshed == []
 
 
 def test_a_reported_table_change_asks_for_the_entity_refresh(monkeypatch):
@@ -188,8 +229,138 @@ def test_a_reported_table_change_asks_for_the_entity_refresh(monkeypatch):
         coro.close()
 
     monkeypatch.setattr(table_triggers, "spawn_background", spawn)
-    table_triggers.table_changed(object(), ("pg", "public", "customers"))
+    monkeypatch.setattr(table_triggers, "_REFRESHING", {})  # the run it closed is not left open
+    token = set_current_org("acme")
+    try:
+        table_triggers.table_changed(object(), ("pg", "public", "customers"))
+    finally:
+        reset_current_org(token)
     assert "entities:changed:pg.public.customers" in spawned
+
+
+def _on_this_loop(monkeypatch, refresh):
+    """table_triggers with its background runs on this test's loop, its triggers not fired, and
+    ``refresh`` as the entity refresh a change asks for. Returns the runs started."""
+    from provisa.scheduler import table_triggers
+
+    started: list[asyncio.Future] = []
+
+    def spawn(coro, *, name=None):
+        if not name.startswith("entities:"):
+            coro.close()
+            return
+        started.append(asyncio.ensure_future(coro))
+
+    monkeypatch.setattr(table_triggers, "spawn_background", spawn)
+    monkeypatch.setattr(table_triggers, "_refresh_entities", refresh)
+    monkeypatch.setattr(table_triggers, "_REFRESHING", {})
+    return started
+
+
+async def _all_ended(started: list[asyncio.Future]) -> None:
+    while not all(run.done() for run in started):
+        await asyncio.gather(*started, return_exceptions=True)
+
+
+async def test_changes_during_a_running_entity_refresh_give_exactly_one_more(monkeypatch):
+    """REQ-2281: a table's change refreshes the entities it feeds one run at a time per org,
+    environment and table; the changes that come during a run collapse into exactly one more run
+    after it, which reads the last of them. The provisioning demo's feed changed its product table
+    once a batch, each change started its own refresh, and they filled every background worker
+    while the scheduled jobs (the order margins' poll, the event loop's tick) waited behind them."""
+    from provisa.scheduler import table_triggers
+
+    table = {"version": 0}
+    read: list[int] = []
+    first_running, release = asyncio.Event(), asyncio.Event()
+
+    async def refresh(key):
+        read.append(table["version"])
+        if len(read) == 1:
+            first_running.set()
+            await release.wait()
+
+    started = _on_this_loop(monkeypatch, refresh)
+    token = set_current_org("acme")
+    try:
+        table["version"] = 1
+        table_triggers.table_changed(object(), ("pg", "public", "customers"))
+        await first_running.wait()
+        for version in range(2, 7):  # five changes while the first refresh runs
+            table["version"] = version
+            table_triggers.table_changed(object(), ("pg", "public", "customers"))
+        release.set()
+        await _all_ended(started)
+        assert read == [1, 6]
+        table["version"] = 7  # a change after the table's refreshes ended starts its own
+        table_triggers.table_changed(object(), ("pg", "public", "customers"))
+        await _all_ended(started)
+    finally:
+        reset_current_org(token)
+    assert read == [1, 6, 7]
+
+
+async def test_one_tables_running_entity_refresh_holds_back_no_other(monkeypatch):
+    """The one-at-a-time is per org, environment and table: another table's change, or the same
+    table's in another org, is refreshed beside it."""
+    from provisa.scheduler import table_triggers
+
+    read: list[tuple[str, tuple[str, str, str]]] = []
+    release = asyncio.Event()
+
+    async def refresh(key):
+        read.append((require_current_org(), key))
+        await release.wait()
+
+    started = _on_this_loop(monkeypatch, refresh)
+    for org, table in (("acme", "customers"), ("acme", "orders"), ("globex", "customers")):
+        token = set_current_org(org)
+        try:
+            table_triggers.table_changed(object(), ("pg", "public", table))
+        finally:
+            reset_current_org(token)
+    await asyncio.sleep(0)
+    release.set()
+    await _all_ended(started)
+    assert sorted(read) == [
+        ("acme", ("pg", "public", "customers")),
+        ("acme", ("pg", "public", "orders")),
+        ("globex", ("pg", "public", "customers")),
+    ]
+
+
+async def test_a_failed_entity_refresh_still_runs_the_changes_that_came_during_it(monkeypatch):
+    """A refresh that fails ends its run; the changes that came during it are refreshed after it,
+    and a later change starts a run of its own -- none waits on a run that is gone."""
+    from provisa.scheduler import table_triggers
+
+    read: list[int] = []
+    table = {"version": 0}
+    first_running, release = asyncio.Event(), asyncio.Event()
+
+    async def refresh(key):
+        read.append(table["version"])
+        if len(read) == 1:
+            first_running.set()
+            await release.wait()
+            raise RuntimeError("the store refused the hub")
+
+    started = _on_this_loop(monkeypatch, refresh)
+    token = set_current_org("acme")
+    try:
+        table["version"] = 1
+        table_triggers.table_changed(object(), ("pg", "public", "customers"))
+        await first_running.wait()
+        table["version"] = 2
+        table_triggers.table_changed(object(), ("pg", "public", "customers"))
+        release.set()
+        await _all_ended(started)
+        table["version"] = 3
+        table_triggers.table_changed(object(), ("pg", "public", "customers"))
+        await _all_ended(started)
+    finally:
+        reset_current_org(token)
+    assert read == [1, 2, 3]
 
 
 def test_a_first_build_held_by_the_start_is_added_once_the_worker_reports_ready():

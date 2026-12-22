@@ -84,6 +84,7 @@ def entity_views(monkeypatch, org):
 
     async def refresh_mv(engine, mv, registry, **kw):
         await views.build(state, *mv.entity_view)
+        registry.mark_refreshed(mv.id, None, mv.definition)
 
     monkeypatch.setattr(views, "entity_store", lambda state, reason: store)
     monkeypatch.setattr(views, "_build", _build)
@@ -126,6 +127,59 @@ async def test_a_view_whose_table_stands_without_a_recorded_build_is_built(entit
     ran = await views.first_builds(state)
     assert links.mv_id in ran
     assert sorted(entity_views.built) == sorted([links.mv_id, served.hub_table("party").mv_id])
+
+
+async def test_a_view_redefined_since_its_rows_were_built_is_built_again(entity_views):
+    """A sandbox's entity views are carried in built from its template (REQ-2006). A later
+    model build that defines one otherwise than its rows were built (``app_rebuild``) marks it
+    stale; the redefined views' rebuilds leave a view the entity machinery owns to it
+    (``view_rebuild._store_alone``), and a build already recorded was not built again: the retail
+    sandbox's hub, values and link views stayed stale (demo bundles run 51065305689)."""
+    from provisa.mv.models import Definition, MVStatus
+
+    state = entity_views.state
+    await views.first_builds(state)
+    hub = state.mv_registry.get(served.hub_table("party").mv_id)
+    hub.built = Definition(hub.view, "SELECT 0", None)
+    hub.status = MVStatus.STALE
+    assert hub.built_for_another
+    assert await views.first_builds(state) == [hub.id]
+    assert entity_views.built.count(hub.id) == 2
+
+
+async def test_a_view_left_stale_with_its_own_rows_is_built_again(entity_views):
+    """A sandbox's entity views are carried in fresh with the template's record (REQ-2006). A
+    later model build of the sandbox that gives one SQL other than its first model's marks it
+    stale (``app_rebuild``: not what its rows were built for); the record, which holds the
+    template's build of the view as it is defined now, then settles its rows as the view's own
+    (``view_rebuild.settle``). Not built for another, a completed build was not built again, and
+    nothing else builds a stale entity view: the retail sandbox's hub, values and link views stayed
+    'stale' with no error (demo bundles run 51095894163)."""
+    from provisa.mv.models import MVStatus
+
+    state = entity_views.state
+    await views.first_builds(state)
+    hub = state.mv_registry.get(served.hub_table("party").mv_id)
+    assert hub.status == MVStatus.FRESH
+    hub.status = MVStatus.STALE
+    hub.built = hub.settled = hub.definition
+    assert hub.holds_its_own and not hub.built_for_another
+    assert await views.first_builds(state) == [hub.id]
+    assert entity_views.built.count(hub.id) == 2
+    assert hub.status == MVStatus.FRESH
+
+
+async def test_a_view_whose_refresh_failed_is_left_to_its_refresh(entity_views):
+    """A stale view whose last build failed is named with its error and retried by its entity's
+    refresh, not by every build's pass."""
+    from provisa.mv.models import MVStatus
+
+    state = entity_views.state
+    await views.first_builds(state)
+    hub = state.mv_registry.get(served.hub_table("party").mv_id)
+    state.mv_registry.mark_refresh_failed(hub.id, "no such table: parties")
+    assert hub.status == MVStatus.STALE
+    assert await views.first_builds(state) == []
 
 
 async def test_with_no_entity_view_registered_nothing_is_started(org):

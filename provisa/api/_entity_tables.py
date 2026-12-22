@@ -333,9 +333,16 @@ async def _declarations() -> list[dict]:
 
 async def refresh_fed_by(key: tuple[str, str, str]) -> None:
     """REQ-2281: the table ``key`` (source, schema, table) changed, as its change signal reported:
-    refresh each entity one of its grounded columns feeds, and the edges when it states some."""
+    refresh each entity one of its grounded columns feeds, and the edges when it states some. A
+    demo template's entities are built by its preparation alone (demo_templates.build_entities),
+    as no refresh job is registered for them (app_wiring._register_entity_refresh): a refresh of
+    one held its views' claims while a sandbox copied their records, and registered the views its
+    documents declare after they were built."""
+    from provisa.core.org_ids import is_template_org
     from provisa.entities.schedule import entities_fed_by
 
+    if is_template_org(bound()[0]):
+        return
     names = entities_fed_by(await _declared(), key)
     stated = bool(entities_fed_by(_as_fed(await _declarations()), key))
     if names or stated:
