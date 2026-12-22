@@ -392,7 +392,8 @@ df = provisa_client.query(<span class="c-str">"""</span>
             <div class="term-bar"><span></span><span></span><span></span></div>
             <pre><code><span class="c-comment"># The whole system in one wheel (Python 3.12)</span>
 <span class="c-cmd">python3.12</span> -m venv .venv <span class="c-comment">&& source .venv/bin/activate</span>
-<span class="c-cmd">pip</span> install <span class="c-str">"provisa[embedded]"</span>
+<span class="c-cmd">pip</span> install <span class="c-str">"provisa[embedded,demo]"</span>
+<span class="c-comment"># on Linux, add --extra-index-url https://download.pytorch.org/whl/cpu</span>
 
 <span class="c-cmd">provisa</span> run          <span class="c-comment"># your data</span>
 <span class="c-cmd">provisa</span> run --demo   <span class="c-comment"># a guided tour on a sample stack</span></code></pre>

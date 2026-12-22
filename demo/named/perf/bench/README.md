@@ -67,6 +67,8 @@ The 2026-11-23 baseline is round 2 of two at `282097af2d`, on an n2-standard-8 S
 
 Hasura v2 Community Edition has no OpenTelemetry export, so that part of its `observed` row is NA. Every result file and table names its configuration.
 
+Every Hasura the bench starts runs the Community Edition image, tag `v2.51.9-ce`: the compose file, the setup-effort steps and the limits probe, which records the image of the container it reads. Runs up to and including 2026-12-18 used the non-CE `v2.51.9` image; their result files under `results/` name the image they ran and are left as recorded.
+
 `timing.sh --ref SHA --stages features` runs `feature_cost.py`. It starts each product afresh with one feature on at a time and reports the added CPU and p50 per request over `lean`. It then compares a restricted role with the unrestricted one on the same setup, which gives the cost of governance. The restricted role sees card-paid trips and no fares. Provisa and Apollo return the fare as null. Hasura and PostGraphile refuse the column, so their requests leave it out for both roles.
 
 `lean` runs twice, first and near the end. A cost no larger than the difference between those two runs is marked `~`. These figures come from the mixed workload and are internal.

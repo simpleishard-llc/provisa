@@ -38,9 +38,13 @@ then the batch in hand, then the rest of the cursor and every later root straigh
 the store's room above. Its first byte does not wait for its cursor, and an embedded Redis (in
 this process) never holds it, so memory stays at one batch whatever the row count; a root that
 fails later is named in the answer's errors.
+
+A request deadline that passes while such a body streams ends the document, not the connection
+(REQ-1905, amended 2026-12-22): the open list is closed, a list root not reached yet is null,
+and the answer's errors name the timeout -- the transport and its setting.
 """
 
-# Requirements: REQ-2399
+# Requirements: REQ-2399, REQ-1905
 
 from __future__ import annotations
 
@@ -52,9 +56,12 @@ from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Sequen
 from dataclasses import dataclass, field
 from typing import Any
 
+from provisa.api.engine_error_names import client_text, client_value
+from provisa.api.errors import ApiError
 from provisa.api.json_response import dumps
 from provisa.cache import room
 from provisa.cache.store import reading_s
+from provisa.core import request_deadline
 from provisa.core.cache_ttl import NEVER_EXPIRES
 
 log = logging.getLogger(__name__)
@@ -154,12 +161,28 @@ def _name(name: str) -> bytes:
     return dumps(name) + b":"
 
 
+def _deadline_passed(exc: Exception) -> bool:
+    """Whether ``exc`` is the request's own deadline passing: the request's failure, not a
+    field's."""
+    dl = request_deadline.current()
+    return isinstance(exc, TimeoutError) and dl is not None and dl.fired
+
+
+class _Cut(Exception):  # noqa: N818 -- where a streamed body stopped, not a fault
+    """The request's deadline passed while the list of root ``name`` was streamed."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.name = name
+
+
 async def _guarded(
     name: str, rows: AsyncIterable[bytes], errors: list[dict], *, landing: bool
 ) -> AsyncGenerator[bytes, None]:
     """``rows`` as they come; a cursor that fails part way ends the list there and its error is
     the answer's, naming the field (the GraphQL response carries errors after data). A root that
-    fails before its first row (:class:`Unanswered`) fails the request while it lands."""
+    fails before its first row (:class:`Unanswered`) fails the request while it lands. The
+    request's deadline passing is the request's, never the field's: it goes up."""
     try:
         async for row in rows:
             yield row
@@ -167,10 +190,25 @@ async def _guarded(
         if landing:
             raise
         log.warning("GraphQL root %r failed: %s", name, exc.error)
-        errors.append({"message": str(exc.error), "path": [name]})
+        errors.append(_root_error(name, exc.error))
     except Exception as exc:  # noqa: BLE001 -- reported in the answer's errors, by field
+        if _deadline_passed(exc):
+            raise
         log.warning("GraphQL root %r failed part way: %s", name, exc, exc_info=True)
-        errors.append({"message": str(exc), "path": [name]})
+        errors.append(_root_error(name, exc))
+
+
+def _root_error(name: str, exc: BaseException) -> dict:
+    """A streamed root's failure in the answer's errors, naming the field. An :class:`ApiError`
+    is written as a refused root field is (``api.data.endpoint._field_error``): its message, and
+    its code and params under ``extensions``, told as a client is told them (REQ-2087)."""
+    if isinstance(exc, ApiError):
+        return {
+            "message": client_text(str(exc.detail)),
+            "path": [name],
+            "extensions": {"code": exc.code, "params": client_value(exc.params)},
+        }
+    return {"message": str(exc), "path": [name]}
 
 
 @dataclass
@@ -182,6 +220,36 @@ class _Overflow:
     in_hand: list[bytes]
     rest: AsyncGenerator[bytes, None]
     later: list[Root]
+
+
+async def _list_rest(
+    name: str, rows: AsyncIterable[bytes], *, first: bool
+) -> AsyncGenerator[bytes, None]:
+    """The rest of an open list: ``rows`` as list content, then its close. The request's
+    deadline passing while they are read is :class:`_Cut`, naming the root."""
+    try:
+        async for row in rows:
+            yield row if first else b"," + row
+            first = False
+    except Exception as exc:
+        if not _deadline_passed(exc):
+            raise
+        raise _Cut(name) from exc
+    yield b"]"
+
+
+def _timed_out() -> str:
+    """End the request's deadline, which a streamed document has answered, and say what it was:
+    stopped inside the thread's shield, as the timeout reply's is (``api.request_timeout``), so
+    nothing is raised into the close of the document once it is being written."""
+    dl = request_deadline.current()
+    if dl is None:
+        raise RuntimeError("a streamed answer was cut by a deadline that is not bound")
+    shield = request_deadline.shielded()
+    with shield.lock:
+        shield.settle()
+        dl.stop()
+    return str(dl.expired_error())
 
 
 @dataclass
@@ -243,21 +311,28 @@ class Landing:
         for row in o.in_hand:
             yield row if first else b"," + row
             first = False
-        async for row in o.rest:
-            yield row if first else b"," + row
-            first = False
-        yield b"]"
-        for root in o.later:
-            yield b"," + _name(root.name)
-            if isinstance(root, ValueRoot):
-                yield root.value
-                continue
-            yield b"["
-            first = True
-            async for row in _guarded(root.name, root.rows, self.errors, landing=False):
-                yield row if first else b"," + row
-                first = False
+        later = iter(o.later)
+        try:
+            async for chunk in _list_rest(self.names[-1], o.rest, first=first):
+                yield chunk
+            for root in later:
+                yield b"," + _name(root.name)
+                if isinstance(root, ValueRoot):
+                    yield root.value
+                    continue
+                yield b"["
+                rows = _guarded(root.name, root.rows, self.errors, landing=False)
+                async for chunk in _list_rest(root.name, rows, first=True):
+                    yield chunk
+        except _Cut as cut:
+            # REQ-1905 (amended 2026-12-22): the deadline ends the document, not the connection.
+            # The list it cut is closed; a list root not reached is null (its rows are not read,
+            # the deadline being over); the timeout is the answer's error.
             yield b"]"
+            for root in later:
+                value = root.value if isinstance(root, ValueRoot) else b"null"
+                yield b"," + _name(root.name) + value
+            self.errors.append({"message": _timed_out(), "path": [cut.name]})
 
     async def finish(self, keep: Keep | None) -> bool:
         """After the body: keep the answer under ``keep`` when it was sent whole, landed whole

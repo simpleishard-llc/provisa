@@ -15,18 +15,18 @@ role_header: {x-hasura-role: card_analyst}
 steps:
 - kind: command
   phase: install
-  text: docker pull hasura/graphql-engine:v2.51.9
-  run: docker pull hasura/graphql-engine:v2.51.9
+  text: docker pull hasura/graphql-engine:v2.51.9-ce
+  run: docker pull hasura/graphql-engine:v2.51.9-ce
 - kind: command
   phase: start
   text: >-
     docker run -d -p 8080:8080
     -e HASURA_GRAPHQL_DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/DATABASE
-    -e HASURA_GRAPHQL_ENABLE_CONSOLE=true hasura/graphql-engine:v2.51.9
+    -e HASURA_GRAPHQL_ENABLE_CONSOLE=true hasura/graphql-engine:v2.51.9-ce
   run: >-
     docker run -d --name {name} --network {network} -p 127.0.0.1:{port}:8080
     -e HASURA_GRAPHQL_DATABASE_URL={database_url_network}
-    -e HASURA_GRAPHQL_ENABLE_CONSOLE=true hasura/graphql-engine:v2.51.9
+    -e HASURA_GRAPHQL_ENABLE_CONSOLE=true hasura/graphql-engine:v2.51.9-ce
   ready: /healthz
 - kind: console
   action: Open the console at http://localhost:8080/console

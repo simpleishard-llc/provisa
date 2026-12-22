@@ -290,11 +290,13 @@ def _asked_for_all() -> bytes:
 
 
 def _reading(watch: psycopg.Connection) -> list[str | None]:
-    """What each statement reading ``lengthy`` waits for at the source."""
+    """What each client statement reading ``lengthy`` waits for at the source. The server's own
+    autovacuum of the freshly loaded table also names ``lengthy`` and is no statement of a client."""
     return [
         waits
         for (waits,) in watch.execute(
             "SELECT wait_event FROM pg_stat_activity WHERE state = 'active' "
+            "AND backend_type = 'client backend' "
             "AND datname = current_database() AND query LIKE '%lengthy%' "
             "AND pid <> pg_backend_pid()"
         )

@@ -77,6 +77,7 @@ def check_deployment(state: Any) -> None:
 
 def check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str) -> None:
     """What decides a request of ``role`` in the org by more than the model."""
+    from provisa.core import commerce
     from provisa.core.environments import PROD
     from provisa.core.org_ids import is_demo_sandbox
     from provisa.core.request_context import active_env
@@ -85,6 +86,10 @@ def check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str) -> No
 
     if active_env() != PROD:
         raise Pythons("it is served by another environment than production")
+    if commerce.load() is not None:
+        # REQ-1044: a hosted org's plan is asked for on every request, as pgwire's kept plans do
+        # (served_plan._serves): a change of plan applies on the next read, in every worker.
+        raise Pythons("the org's plan is asked for on every request")
     if is_demo_sandbox(org_id):
         raise Pythons("a sandbox's every request is recorded as its use")  # REQ-2006
     if names_anyone(state, role_id):
