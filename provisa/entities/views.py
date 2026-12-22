@@ -663,8 +663,8 @@ async def _refresh(state: Any, mv: "MVDefinition") -> None:
 async def first_builds(state: Any) -> list[str]:
     """Each registered entity view whose stored table does not stand yet, or whose build no read
     of its stored rows finds completed (REQ-1920), or whose rows are known to be of another
-    definition than the view's now, built once through the materialized view machinery, links
-    first. Returns the ids of the builds run. With none
+    definition than the view's now, or which stands stale with no failure, built once through the
+    materialized view machinery, links first. Returns the ids of the builds run. With none
     registered the store is not asked: an engine with no store of its own (embedded ClickHouse)
     has none to answer (r516 B3).
 
@@ -691,6 +691,7 @@ async def first_builds(state: Any) -> list[str]:
 
 async def _first_builds(state: Any) -> list[str]:
     from provisa.federation.query_residency import builds_completed
+    from provisa.mv.models import MVStatus
 
     builds = _registered_builds(state)
     if not builds:
@@ -704,8 +705,17 @@ async def _first_builds(state: Any) -> list[str]:
     for view, mv in builds:
         # A view whose rows are known to be of another definition is built again: the redefined
         # views' rebuilds leave the entity views to this (``mv.view_rebuild._store_alone``), and
-        # a carried build is completed as its record holds it (REQ-2006).
-        if mv.id in completed and await store.exists(view) and not mv.built_for_another:
+        # a carried build is completed as its record holds it (REQ-2006). So is one a model build
+        # left stale with no failure (``app_rebuild``: not what its rows were built for) whose
+        # rows the record then settled as its own (``view_rebuild.settle``): nothing else builds
+        # it. One whose build failed is retried by its entity's refresh.
+        stale = mv.status == MVStatus.STALE and mv.last_error is None
+        if (
+            mv.id in completed
+            and await store.exists(view)
+            and not mv.built_for_another
+            and not stale
+        ):
             continue
         await _refresh(state, mv)
         ran.append(mv.id)

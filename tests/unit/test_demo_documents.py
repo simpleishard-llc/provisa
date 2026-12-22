@@ -242,6 +242,7 @@ async def test_a_template_is_prepared_with_its_demo_s_documents(monkeypatch, tmp
     monkeypatch.setattr("provisa.reference_library.domain_tables.first_builds", built)
     monkeypatch.setattr(demo_templates, "template_seed", lambda _org: None)
     monkeypatch.setattr(demo_templates, "build_entities", built)
+    monkeypatch.setattr(demo_templates, "entity_views_unbuilt", lambda _org: built())
     demo = SimpleNamespace(name="harbor", directory=tmp_path)
     assert await demo_templates.documents_template(demo, "sbxtplharbor") == []
     assert loaded == []
@@ -287,11 +288,17 @@ async def test_a_templates_documents_are_followed_by_its_library_tables_and_enti
         steps.append(("entities", org_id))
         return unbuilt
 
+    async def views_unbuilt(org_id):
+        steps.append(("entity views", org_id))
+        return held_unbuilt
+
     unbuilt: list[str] = []
+    held_unbuilt: list[str] = []
     monkeypatch.setattr(demo_context, "load_documents", load)
     monkeypatch.setattr(domain_tables, "first_builds", library)
     monkeypatch.setattr(demo_templates, "template_seed", lambda _org: seed)
     monkeypatch.setattr(demo_templates, "build_entities", entities)
+    monkeypatch.setattr(demo_templates, "entity_views_unbuilt", views_unbuilt)
     (tmp_path / "documents").mkdir()
     (tmp_path / "documents" / "documents.yaml").write_text("documents: []\n")
     demo = SimpleNamespace(name="harbor", directory=tmp_path)
@@ -300,9 +307,52 @@ async def test_a_templates_documents_are_followed_by_its_library_tables_and_enti
         ("documents", "sbxtplharbor"),
         ("library", "sbxtplharbor"),
         ("entities", "sbxtplharbor"),
+        ("entity views", "sbxtplharbor"),
     ]
+    held_unbuilt = ["view-entity_views.entity_links__store_824d80d7: no such table: sections"]
+    assert await demo_templates.documents_template(demo, "sbxtplharbor") == held_unbuilt
     unbuilt = ["account: never"]
     assert await demo_templates.documents_template(demo, "sbxtplharbor") == ["account: never"]
+
+
+async def test_a_templates_entity_views_not_built_are_named(monkeypatch):
+    """REQ-2281: each entity view registered in the template, and only those, is judged by its
+    record, in the template's org: a failed build is recorded on the view, not raised."""
+    from provisa.api import app, demo_template_views, demo_templates
+    from provisa.core.request_context import current_org
+    from provisa.entities import served
+    from provisa.mv.models import MVDefinition
+    from provisa.mv.registry import MVRegistry
+
+    registry = MVRegistry()
+    link = served.link_table("store")
+    for mv_id, view, entity in (
+        (link.mv_id, link, (link.kind, link.key)),
+        ("view-views.view_orders", None, None),
+    ):
+        registry.register(
+            MVDefinition(
+                id=mv_id,
+                source_tables=[],
+                target_catalog="mat_store",
+                target_schema="views_store",
+                target_table="t",
+                sql="SELECT 1",
+                view_schema=view.schema_name if view else "views",
+                view_table=view.table_name if view else "view_orders",
+                entity_view=entity,
+            )
+        )
+    judged: list[tuple[set[str], str | None]] = []
+
+    async def unbuilt(state, ids, unresolved):
+        judged.append((ids, current_org.get()))
+        return [f"{i}: stale" for i in sorted(ids)]
+
+    monkeypatch.setattr(app, "state", SimpleNamespace(mv_registry=registry))
+    monkeypatch.setattr(demo_template_views, "_unbuilt", unbuilt)
+    assert await demo_templates.entity_views_unbuilt("sbxtplharbor") == [f"{link.mv_id}: stale"]
+    assert judged == [({link.mv_id}, "sbxtplharbor")]
 
 
 def test_every_build_that_ships_the_demo_ships_its_documents():

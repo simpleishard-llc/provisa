@@ -295,8 +295,9 @@ async def documents_template(demo: "PublishedDemo", org_id: str) -> list[str]:
     table. Built by nothing in the template, the record its sandbox is given held no build of it,
     and the sandbox was refused (hasuramigration: entity_links__store, run 51095907360).
 
-    Returns what kept them from loading, or the entities then not built; empty when the demo
-    ships no documents or they loaded and every entity view is built."""
+    Returns what kept them from loading, or the entities or entity views then not built, each
+    with why; empty when the demo ships no documents or they loaded and every entity view is
+    built."""
     import logging
 
     from provisa.api import demo_context
@@ -320,7 +321,27 @@ async def documents_template(demo: "PublishedDemo", org_id: str) -> list[str]:
         await domain_tables.first_builds(state)
     finally:
         reset_current_org(token)
-    return await build_entities(template_seed(org_id), org_id)
+    failed = await build_entities(template_seed(org_id), org_id)
+    if failed:
+        return failed
+    return await entity_views_unbuilt(org_id)
+
+
+async def entity_views_unbuilt(org_id: str) -> list[str]:
+    """Each entity view registered in template ``org_id`` its record does not hold as built, with
+    why (REQ-2281): a failed build of one is recorded on the view, not raised, and its sandbox is
+    refused it (demo_replicas.carry_entity_view_builds). Named here, the template is not ready."""
+    from provisa.api.app import state
+    from provisa.api.demo_template_views import _unbuilt
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.entities.views import view_of_build
+
+    token = set_current_org(org_id)
+    try:
+        ids = {mv.id for mv in state.mv_registry.all() if view_of_build(mv) is not None}
+        return await _unbuilt(state, ids, {})
+    finally:
+        reset_current_org(token)
 
 
 def demo_entities(config: Any) -> list[str]:
