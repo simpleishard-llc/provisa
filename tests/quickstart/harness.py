@@ -23,13 +23,13 @@ The package comes from one of two places, each with its own test file:
   PROVISA_QUICKSTART_WHEEL (.github/workflows/pip-quickstart.yml builds it with
   scripts/build-wheel.sh). It runs only in that workflow, the one place the wheel is built.
 
-Three requirements are installed: the documented one (commands.REQUIREMENT) and the two shorter
-ones the pages gave before it. ``provisa[embedded]`` starts the demo too (docs/cli.md gives it for
-``provisa run``); the bare ``provisa`` stops at startup, because the default config's embedding
-model needs the ``embedded`` extra's sentence-transformers, so the check holds that refusal.
+Three requirements are installed, and each starts the demo: the documented bare ``provisa``
+(commands.REQUIREMENT, REQ-2443) and the two with extras the pages gave before it. The bare install
+has no embedding library (the vector extra's sentence-transformers), so on it a use of the default
+config's embedding model, a catalog search, is refused naming the extra.
 """
 
-# Requirements: REQ-1126
+# Requirements: REQ-1126, REQ-2443
 
 from __future__ import annotations
 
@@ -52,11 +52,12 @@ _REQUEST_SECONDS = 120.0
 
 #: The requirements that start the demo: the documented one first.
 STARTING = {
-    "embedded-demo": commands.REQUIREMENT,
+    "bare": commands.REQUIREMENT,
+    "embedded-demo": "provisa[embedded,demo]",
     "embedded": "provisa[embedded]",
 }
-#: The bare package: no embedding library, so the default config's model is refused at startup.
-BARE = "provisa"
+#: The requirements without the vector extra: a catalog search is refused naming it.
+WITHOUT_VECTOR = {commands.REQUIREMENT}
 
 
 def _tail(path: Path, chars: int = 6000) -> str:
@@ -200,19 +201,24 @@ def check_starts_the_demo(requirement: str, tmp_path: Path) -> None:
         )
         rows = resp.json()["data"]["sql"]
         assert len(rows) == 5, f"the first query returned {rows!r}"
+        if requirement.split(" @ ", 1)[0] in WITHOUT_VECTOR:
+            _check_search_refused_naming_the_extra(api, log)
     finally:
         _stop(process)
 
 
-def check_bare_install_refuses(requirement: str, tmp_path: Path) -> None:
-    """``pip install provisa`` carries no embedding library; startup names what to install."""
-    bin_dir, env = _installed(requirement, tmp_path)
-    process, _, _ = _start(tmp_path, bin_dir, env)
-    log = tmp_path / "provisa.log"
-    try:
-        code = process.wait(timeout=_BOOT_SECONDS)
-    finally:
-        _stop(process)
-    text = _tail(log, 20000)
-    assert code != 0, f"provisa run --demo exited 0:\n{text}"
-    assert "EmbeddingLibraryMissing" in text and "sentence_transformers" in text, text
+def _check_search_refused_naming_the_extra(api: int, log: Path) -> None:
+    """A catalog search embeds with the default config's local model; without the vector extra
+    it is refused by name, naming the extra that installs the library (REQ-2443)."""
+    resp = httpx.post(
+        f"http://127.0.0.1:{api}/admin/mcp/search-catalog",
+        json={"query": "pet inquiries", "k": 3},
+        timeout=_REQUEST_SECONDS,
+    )
+    assert resp.status_code == 422, (
+        f"the catalog search answered {resp.status_code}: {resp.text[:2000]}\n{_tail(log)}"
+    )
+    body = resp.json()
+    assert body["code"] == "ai_models.embedding_library_missing", body
+    assert body["params"]["extra"] == "vector", body
+    assert "pip install 'provisa[vector]'" in body["detail"], body
