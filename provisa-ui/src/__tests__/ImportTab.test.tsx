@@ -71,7 +71,7 @@ describe("ImportTab", () => {
     mockPreview.mockReset();
     mockApply.mockReset();
     mockPreview.mockResolvedValue(preview());
-    mockApply.mockResolvedValue({ summary: preview().summary });
+    mockApply.mockResolvedValue({ summary: preview().summary, text_proposals: [] });
   });
 
   // REQ-1483: the conversion is a guess in places, so what it produced is shown before anything
@@ -253,5 +253,68 @@ describe("ImportTab — connections and domain picker (REQ-1687)", () => {
     fireEvent.click(screen.getByTestId("import-reconvert"));
     await waitFor(() => expect(mockPreview).toHaveBeenCalledTimes(2));
     expect(mockPreview.mock.calls[1][0].domain_map).toEqual({ public: "music" });
+  });
+
+  // REQ-2282: an apply is answered what each table it registered first proposes for its text,
+  // listed as every list is; nothing is tagged by it.
+  it("lists the text proposal of each table the apply registered", async () => {
+    const column = (name: string, ticked: boolean, reason: string, words: number, different: number) => ({
+      name,
+      prose: ticked,
+      ticked,
+      reason,
+      values: 30,
+      words,
+      different,
+      found: null,
+    });
+    const proposal = {
+      status: "sampled" as const,
+      error: null,
+      columns: [],
+      key: ["id"],
+      suggested_key: null,
+      updates_followed: false,
+      suggested_timestamp: null,
+    };
+    mockApply.mockResolvedValue({
+      summary: preview().summary,
+      text_proposals: [
+        {
+          source_id: "pg1",
+          schema_name: "public",
+          table_name: "tickets",
+          proposal: {
+            ...proposal,
+            columns: [column("notes", true, "prose", 12, 0.97), column("status", false, "few_words", 1, 0.1)],
+          },
+        },
+        {
+          source_id: "mongo",
+          schema_name: "d",
+          table_name: "calls",
+          proposal: { ...proposal, status: "failed" as const, error: "the server is gone" },
+        },
+      ],
+    });
+    render(<ImportTab />);
+    pickFile();
+    fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
+    await waitFor(() => expect(screen.getByText("Tables")).toBeInTheDocument());
+    expect(screen.queryByTestId("import-text-proposals")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Apply to this organization" }));
+
+    const list = await screen.findByTestId("import-text-proposals-list");
+    expect(list.closest("[data-list-table]")).not.toBeNull();
+    const tickets = within(list).getByTestId("import-text-proposal-pg1.public.tickets");
+    expect(within(tickets).getByText("notes")).toBeInTheDocument();
+    expect(
+      within(tickets).getByText("12 words on average, 97% of its values differ"),
+    ).toBeInTheDocument();
+    expect(within(tickets).queryByText("status")).toBeNull();
+    const calls = within(list).getByTestId("import-text-proposal-mongo.d.calls");
+    expect(
+      within(calls).getByText("The sample could not be read: the server is gone"),
+    ).toBeInTheDocument();
   });
 });

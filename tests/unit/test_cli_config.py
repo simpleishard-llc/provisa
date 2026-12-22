@@ -335,9 +335,119 @@ _APPLIED = json.dumps(
             "source_ids": ["pg"],
             "domain_ids": ["sales"],
             "role_ids": ["analyst"],
-        }
+        },
+        "text_proposals": [],
     }
 ).encode()
+
+
+def _column(name: str, ticked: bool, reason: str, words: float, different: float) -> dict:
+    return {
+        "name": name,
+        "prose": ticked,
+        "ticked": ticked,
+        "reason": reason,
+        "values": 30,
+        "words": words,
+        "different": different,
+        "found": None,
+    }
+
+
+def _proposal(status: str, **said) -> dict:
+    return {
+        "status": status,
+        "error": None,
+        "columns": [],
+        "key": ["id"],
+        "suggested_key": None,
+        "updates_followed": False,
+        "suggested_timestamp": None,
+        **said,
+    }
+
+
+_PROPOSED = json.dumps(
+    {
+        **json.loads(_APPLIED),
+        "text_proposals": [
+            {
+                "source_id": "pg",
+                "schema_name": "public",
+                "table_name": "tickets",
+                "proposal": _proposal(
+                    "sampled",
+                    columns=[
+                        _column("notes", True, "prose", 12, 0.97),
+                        _column("status", False, "few_words", 1, 0.1),
+                    ],
+                ),
+            },
+            {
+                "source_id": "pg",
+                "schema_name": "public",
+                "table_name": "codes",
+                "proposal": _proposal(
+                    "sampled", columns=[_column("label", False, "few_words", 2, 0.5)]
+                ),
+            },
+            {
+                "source_id": "pg",
+                "schema_name": "public",
+                "table_name": "log",
+                "proposal": _proposal(
+                    "sampled",
+                    key=[],
+                    suggested_key="line",
+                    columns=[
+                        _column("text", False, "prose", 9, 1.0),
+                    ],
+                ),
+            },
+            {
+                "source_id": "mongo",
+                "schema_name": "d",
+                "table_name": "calls",
+                "proposal": _proposal("failed", error="the server is gone"),
+            },
+            {
+                "source_id": "jira",
+                "schema_name": "jira",
+                "table_name": "issues",
+                "proposal": _proposal("source_declares"),
+            },
+            {
+                "source_id": "rest",
+                "schema_name": "api",
+                "table_name": "pets",
+                "proposal": _proposal("not_read"),
+            },
+        ],
+    }
+).encode()
+
+
+def test_apply_prints_the_text_proposal_of_each_table_it_registered(monkeypatch, capsys, tmp_path):
+    """REQ-2282: what `--json` answers is printed without it, one line a table."""
+    _stub(monkeypatch, _PROPOSED)
+    assert cli.main(["apply", _write(tmp_path, _config()), "--org", "acme"]) == 0
+    out = capsys.readouterr().out
+    assert "  prose pg/public/tickets: notes (12 words on average, 97% of its values differ)" in out
+    assert "  prose pg/public/codes: no natural language column" in out
+    assert (
+        "  prose pg/public/log: no primary key, so nothing is ticked; the sample suggests line"
+        in out
+    )
+    assert "  prose mongo/d/calls: the sample could not be read: the server is gone" in out
+    assert "  prose jira/jira/issues: its source declares its natural language columns" in out
+    assert "  prose rest/api/pets: this source gives no sample" in out
+    assert "Nothing is tagged by these" in out
+
+
+def test_apply_of_no_new_table_prints_no_proposal(monkeypatch, capsys, tmp_path):
+    _stub(monkeypatch, _APPLIED)
+    assert cli.main(["apply", _write(tmp_path, _config()), "--org", "acme"]) == 0
+    assert "prose" not in capsys.readouterr().out
 
 
 def test_apply_posts_the_file_to_the_org(monkeypatch, capsys, tmp_path):
