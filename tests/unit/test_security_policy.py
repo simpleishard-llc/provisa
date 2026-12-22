@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: f22c535c-d660-4762-8ab5-243e63ab76a2
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """The repository's security policy (soft-launch prerequisite, maintainer 2026-11-02).
 
 GitHub's community profile reads SECURITY.md at the repository root. Reports go only through
