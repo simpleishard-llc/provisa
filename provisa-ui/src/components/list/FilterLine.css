@@ -7,8 +7,11 @@
   flex: 1 1 auto;
   min-width: var(--page-filter-min, 8rem);
 }
+/* The strip keeps its full width where the line has room; in a narrow column (a list's own filter,
+ * StewardshipSummary) its pills wrap within it, beside the box, rather than overflow. */
 .search-wrap.filter-line > .count-strip {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 /* In a page header the line takes the filter's middle track. The box keeps the width the header

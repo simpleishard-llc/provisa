@@ -84,7 +84,7 @@ export function CountStrip<T>({ items, status, trend, testId }: CountStripProps<
   return (
     <Group
       gap="xs"
-      wrap="nowrap"
+      wrap="wrap"
       className="count-strip"
       role="group"
       aria-label={t("countStrip.label")}
