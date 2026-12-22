@@ -800,6 +800,7 @@ dependencies = [
  "ops_pgexec",
  "ops_plans",
  "ops_redis",
+ "ops_runtime",
  "ops_token",
  "pyo3",
  "tokio",
@@ -830,6 +831,7 @@ name = "ops_pgexec"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "ops_runtime",
  "pyo3",
 ]
 
@@ -854,6 +856,7 @@ dependencies = [
 name = "ops_runtime"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "pyo3",
 ]
 

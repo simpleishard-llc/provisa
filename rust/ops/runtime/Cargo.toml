@@ -19,3 +19,6 @@ python = ["dep:pyo3"]
 
 [dependencies]
 pyo3 = { version = "0.25", optional = true }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

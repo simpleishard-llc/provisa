@@ -47,7 +47,12 @@ impl Workers {
         let pid = std::process::id();
         let mut started = self.started.lock().expect("a pool's lock is never held across a job");
         if started.as_ref().is_none_or(|s| s.pid != pid) {
-            *started = Some(self.start(pid)?);
+            if let Some(forked) = started.replace(self.start(pid)?) {
+                // A pool the parent started before it forked. Its threads are not in this process,
+                // and dropping its queue would wake them: on macOS through a semaphore the fork
+                // left behind, which traps. It is never dropped.
+                std::mem::forget(forked);
+            }
         }
         let started = started.as_ref().expect("started above");
         started
@@ -199,6 +204,56 @@ mod tests {
         let (done, ran) = sync_channel(1);
         ONE.run(Box::new(move || done.send(()).unwrap())).unwrap();
         ran.recv_timeout(WAIT).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pool_started_before_a_fork_starts_again_in_the_child() {
+        static FORKED: Workers = Workers::new("forked", || Ok(2));
+        let (done, ran) = sync_channel(1);
+        FORKED.run(Box::new(move || done.send(()).unwrap())).unwrap();
+        ran.recv_timeout(WAIT).unwrap();
+        assert_eq!(FORKED.threads(), 2);
+        // SAFETY: the child touches only this test's own pool, then ends with _exit, never
+        // returning into the test harness.
+        let child = unsafe { libc::fork() };
+        assert!(child >= 0, "fork: {}", io::Error::last_os_error());
+        if child == 0 {
+            let restarted = catch_unwind(|| {
+                // The parent's threads are not in the child: its pool has started none here.
+                assert_eq!(FORKED.threads(), 0);
+                let (done, ran) = sync_channel(1);
+                FORKED
+                    .run(Box::new(move || done.send(std::process::id()).unwrap()))
+                    .unwrap();
+                // Polled: on macOS the forking thread cannot park in the child (its parker's
+                // semaphore is a Mach port, which a fork does not carry over).
+                let until = std::time::Instant::now() + WAIT;
+                let pid = loop {
+                    match ran.try_recv() {
+                        Ok(pid) => break pid,
+                        Err(_) if std::time::Instant::now() < until => thread::sleep(Duration::from_millis(5)),
+                        Err(e) => panic!("the child's pool ran nothing: {e}"),
+                    }
+                };
+                assert_eq!(pid, std::process::id());
+                assert_eq!(FORKED.threads(), 2);
+            });
+            // SAFETY: ends the child without running the parent's exit handlers.
+            unsafe { libc::_exit(if restarted.is_ok() { 0 } else { 1 }) };
+        }
+        let mut status = 0;
+        // SAFETY: waits on the child this test forked.
+        assert_eq!(unsafe { libc::waitpid(child, &mut status, 0) }, child);
+        assert!(
+            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+            "the child's pool did not start again: {status}"
+        );
+        // The parent's pool is the one it started.
+        let (done, ran) = sync_channel(1);
+        FORKED.run(Box::new(move || done.send(()).unwrap())).unwrap();
+        ran.recv_timeout(WAIT).unwrap();
+        assert_eq!(FORKED.threads(), 2);
     }
 
     struct Spans(Mutex<Vec<(u32, Option<String>)>>);
