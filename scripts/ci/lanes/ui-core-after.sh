@@ -16,6 +16,8 @@
 # steps 2 and 3 do nothing there (maintainer 2026-10-29), and by the nightly warehouse UI job
 # (integration-suite-lanes.yml warehouse-ui), which is.
 #
+# 0. Prints each failed test's error-context.md (its page snapshot at the failure), so the log
+#    says what the page showed without the report artifact being downloaded.
 # 1. Names every test that did not execute (never counted as passed).
 # 2. Deletes this run's Fabric workspace (its warehouse with it), then its capacity (the prepare
 #    script made them; maintainer 2026-11-10, "Paid cloud resources", and 2026-11-21, per-run
@@ -35,6 +37,13 @@ set -euo pipefail
 set +x
 
 status=0
+
+for ctx in test-results/*/error-context.md; do
+  [ -f "$ctx" ] || continue
+  echo "::group::$ctx"
+  cat "$ctx"
+  echo "::endgroup::"
+done
 
 python3 "$(dirname "$0")/playwright_not_executed.py" "${1:?the Playwright JSON report}" || status=1
 
