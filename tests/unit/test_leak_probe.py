@@ -412,6 +412,32 @@ def test_a_count_answers_each_types_objects_with_no_walk_to_their_holders(monkey
     assert not walked
 
 
+def test_a_count_answers_a_type_however_many_types_outnumber_it(monkeypatch):
+    """Run 50792426391: in the whole unit suite's process more than 60 types each held more than
+    5000 objects, so a count of only the most numerous left the grown type out (StopIteration)."""
+    from provisa.core import held_sizes
+
+    class Entry:
+        pass
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    client = TestClient(_app())
+    many = [type(f"Numerous{i}", (), {}) for i in range(80)]
+    monkeypatch.setitem(
+        held_sizes.__dict__, "_numerous_of_test", [[t() for _ in range(6000)] for t in many]
+    )
+    before = client.get("/debug/leak-probe?objects=count").json()["types"]
+    monkeypatch.setitem(held_sizes.__dict__, "_entries_of_test", [Entry() for _ in range(5000)])
+    after = client.get("/debug/leak-probe?objects=count").json()["types"]
+    named = [
+        t
+        for t in after
+        if t.endswith("test_a_count_answers_a_type_however_many_types_outnumber_it.<locals>.Entry")
+    ]
+    assert len(named) == 1, sorted(after, key=after.get)[:5]
+    assert after[named[0]] - before.get(named[0], 0) == 5000
+
+
 def test_what_grew_of_one_type_is_traced_from_that_type_alone(monkeypatch):
     """The lists a rebuild left were outnumbered by the new model's own objects, so an even sample
     of everything new seldom reached one."""

@@ -2966,7 +2966,7 @@ async def _by_statement_shape(  # REQ-1877
 
     request = statement_shape.ShapeRequest(text, functools.partial(view.slot, "sql", key))
     return await request.answer(
-        own=_own, analyse=_analyse, by_shape=_by_shape, same=_same_statement
+        own=_own, analyse=_analyse, by_shape=_by_shape, same=_same_statement, compared=_governed_of
     )
 
 
@@ -3021,17 +3021,25 @@ async def _by_tree_shape(  # REQ-1877
 
     made, lifted = await statement_shape.ShapeRequest(
         text, functools.partial(view.slot, "compiled", key)
-    ).answer(own=_own, analyse=_analyse, by_shape=_bound, same=_same_compiled)
+    ).answer(
+        own=_own, analyse=_analyse, by_shape=_bound, same=_same_compiled, compared=_governed_of
+    )
     if lifted is None:
         return made, statement
     return made, _entry(lifted.values, lifted.numbered())
+
+
+def _governed_of(made: Any) -> Any:  # REQ-1877, REQ-2149
+    """What a shape's proof compares of its first statement: the governed statement, never its
+    plan slot (``statement_shape._Seen``)."""
+    return made[1]
 
 
 def _same_compiled(made: Any, first: Any, theirs: "Lifted") -> bool:  # REQ-1877
     """:func:`_same_statement` of two statements governed on the compiled stage."""
     from provisa.compiler.params import spelled
 
-    (_, one, kept), (_, other, _kept) = made, first
+    (_, one, kept), other = made, first
     return (
         kept
         and spelled(one.governed_sql, theirs.numbered()) == other.governed_sql
@@ -3040,11 +3048,11 @@ def _same_compiled(made: Any, first: Any, theirs: "Lifted") -> bool:  # REQ-1877
 
 
 def _same_statement(made: Any, first: Any, theirs: "Lifted") -> bool:  # REQ-1877
-    """Whether a statement governed with its values bound is the one ``first`` governed with them
-    written in it, given ``first``'s values back."""
+    """Whether a statement governed with its values bound is ``first``, governed with them written
+    in it, given ``first``'s values back."""
     from provisa.compiler.params import spelled
 
-    (_, one, kept), (_, other, _kept) = made, first
+    (_, one, kept), other = made, first
     return (
         kept
         and spelled(one.governed_semantic, theirs.numbered()) == other.governed_semantic
