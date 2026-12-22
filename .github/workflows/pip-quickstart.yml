@@ -1,6 +1,6 @@
 # The pip quick start on a clean runner (README.md, docs/quickstart.md, site/index.html): a fresh
 # python3.12 venv, one `pip install`, `provisa run --demo`, then the UI's page and the quick start's
-# first query (tests/quickstart/test_pip_quickstart.py). tests/unit/test_pip_quickstart_docs.py
+# first query (tests/quickstart/test_pip_quickstart.py, and test_pip_quickstart_wheel.py for the wheel). tests/unit/test_pip_quickstart_docs.py
 # holds every page to the requirement this installs, so the pages cannot drift from what starts.
 #
 # Two legs: the current PyPI release, as a user gets it, and the wheel built from this commit with
@@ -83,7 +83,7 @@ jobs:
 
       - name: Install the three requirements and start the demo with each
         run: >-
-          uv run --no-sync pytest tests/quickstart/test_pip_quickstart.py -k pypi
+          uv run --no-sync pytest tests/quickstart/test_pip_quickstart.py
           --no-cov -v -n 3 --basetemp="$RUNNER_TEMP/quickstart" -o faulthandler_timeout=2400
 
       - name: Upload the install and server logs
@@ -116,7 +116,7 @@ jobs:
           wheels=("$RUNNER_TEMP"/wheel/provisa-*.whl)
           [ "${#wheels[@]}" -eq 1 ] && [ -f "${wheels[0]}" ]
           PROVISA_QUICKSTART_WHEEL="${wheels[0]}" uv run --no-sync pytest \
-            tests/quickstart/test_pip_quickstart.py -k wheel \
+            tests/quickstart/test_pip_quickstart_wheel.py \
             --no-cov -v -n 3 --basetemp="$RUNNER_TEMP/quickstart" -o faulthandler_timeout=2400
 
       - name: Upload the install and server logs
