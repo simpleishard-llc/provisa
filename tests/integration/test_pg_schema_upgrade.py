@@ -689,6 +689,7 @@ _CREATE_ONLY = {
         "entity norm_value display_value confidence mentions examples approved rejected "
         "found_by decided_by decided_at first_found tenant_id"
     ),
+    "text_entity_sources": "entity table_id column_name tenant_id",
     "user_role_assignments": "id user_id role_id domain_id created_at",
 }
 _NOT_A_COLUMN = {"PRIMARY", "UNIQUE", "CONSTRAINT", "FOREIGN", "CHECK", "EXCLUDE", "LIKE"}
