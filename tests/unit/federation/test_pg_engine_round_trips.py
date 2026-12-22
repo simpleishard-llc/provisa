@@ -74,7 +74,6 @@ class _Relay:
         started = False
         try:
             while data := client.recv(65536):
-                server.sendall(data)
                 held += data
                 while True:
                     if not started:
@@ -99,6 +98,9 @@ class _Relay:
                     elif kind == b"S":
                         with self._lock:
                             self.queries.append(b"<sync>")
+                # Counted before it is sent: the server answers only what it was sent, so the
+                # runtime cannot have its answer, and a test count, before the message is here.
+                server.sendall(data)
         except OSError:
             pass
         finally:
