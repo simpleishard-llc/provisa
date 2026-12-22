@@ -23614,7 +23614,7 @@ A working surface is not modal: an editor or a form an operator works in is part
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** ui
 
-The explorers are outside the form and detail-panel rules: the pages at /query, /graph, /sql, /jsonapi, /openapi, /explore and /lineage are a different experience and keep their own layout. The Schema Explorer's fonts and colours follow the application's styles.
+The explorers are outside the form and detail-panel rules: the pages at /query, /graph, /sql, /jsonapi, /openapi, /explore and /lineage are a different experience and keep their own layout. The Schema Explorer's fonts and colours follow the application's styles. (Amended 2026-12-22, maintainer) THE SCHEMA EXPLORER OPENS ON THE ERD: its SDL/ERD control defaults to ERD, and the user's last choice of SDL or ERD is remembered and restored when they return to the page.
 
 **Use case:** An analyst working in the SQL or graph explorer keeps a workspace built for exploration; the rules for list pages and forms are not imposed on it.
 
