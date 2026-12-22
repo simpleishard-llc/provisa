@@ -22,6 +22,7 @@ import { ErdLayoutMenu } from "../components/erd/ErdLayoutMenu";
 import { ErdNewTray } from "../components/erd/ErdNewTray";
 import { useErdSavedLayouts } from "../components/erd/useErdSavedLayouts";
 import { useErdView } from "../components/erd/useErdView";
+import { useRememberedChoice } from "../hooks/useRememberedChoice";
 import { resolveErdFocus } from "../components/erd/erd-focus";
 import type { ListedTable } from "../types/admin";
 import { VOYAGER_THEME_CSS, VOYAGER_VARS_ID, voyagerThemeVars } from "./schemaExplorerTheme";
@@ -36,6 +37,9 @@ import { VOYAGER_THEME_CSS, VOYAGER_VARS_ID, voyagerThemeVars } from "./schemaEx
  */
 /** The schema ERD has no filter of its own: every table placed is drawn. */
 const ALL_PLACED = (placed: ListedTable[]) => placed;
+/** REQ-1976 (amended 2026-12-22): the page opens on the ERD; the viewer's last choice is kept. */
+const VIEWS = ["sdl", "erd"] as const;
+type SchemaView = (typeof VIEWS)[number];
 
 export function SchemaExplorer() {
   const { t } = useTranslation();
@@ -44,7 +48,11 @@ export function SchemaExplorer() {
   // REQ-1620: under "Role: All" the schema shown is the active set's (their meta-role's).
   const roleHeader = actingRoles;
   const { domains, checkedDomains } = useDomainFilter();
-  const [view, setView] = useState<"sdl" | "erd">("sdl");
+  const [view, setView] = useRememberedChoice<SchemaView>(
+    "graph.schema-explorer.view",
+    VIEWS,
+    "erd",
+  );
   const [srcDoc, setSrcDoc] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -183,7 +191,7 @@ setTimeout(function() {
         <SegmentedControl
           size="xs"
           value={view}
-          onChange={(v) => setView(v as "sdl" | "erd")}
+          onChange={(v) => setView(v as SchemaView)}
           data={[
             { label: t("schemaExplorer.sdlTab"), value: "sdl" },
             { label: t("schemaExplorer.erdTab"), value: "erd" },
