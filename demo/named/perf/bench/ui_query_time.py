@@ -42,9 +42,9 @@ import httpx
 #: The explorer's query, and the same shape read from PostgreSQL (ui_query_time.yaml).
 QUERIES = {
     "sqlite": "{ ps__pets { name price species } }",
-    "postgresql": "{ ps__pets_pg { name price species } }",
+    "postgresql": "{ ps__petsPg { name price species } }",
 }
-ROOTS = {"sqlite": "ps__pets", "postgresql": "ps__pets_pg"}
+ROOTS = {"sqlite": "ps__pets", "postgresql": "ps__petsPg"}
 
 #: The pet store's pets (demo/files/create_demo_files.py), in the smoke check's PostgreSQL source
 #: database, applied as that database's owner.
