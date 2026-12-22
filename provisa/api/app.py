@@ -1933,12 +1933,8 @@ async def _load_and_build(
     # REQ-2095: a ${secret:NAME} its demo declares, before the org's vault is bound.
     with resolving(launched_directory(_launch_config), state.org_id):
         config = parse_config_dict(raw_config)
-    # A configured embedding model whose provider library is not installed stops the start here,
-    # naming the model and the extra, rather than failing at its first embedding in a background
-    # task (the glossary's term embeddings, catalog search, the reference library).
-    from provisa.vector.providers import require_provider_libraries
-
-    require_provider_libraries(config.vector_models)
+    # REQ-2443: an embedding model whose provider library is not installed does not stop the
+    # start; its use is refused naming the extra (vector.providers.require_provider_library).
     state.config = config
     state.multitenancy = config.multitenancy
     # REQ-1337: org_admin holds the platform_settings right only in a single-tenant deployment.
@@ -5748,6 +5744,17 @@ def create_app() -> FastAPI:
     async def _function_refused_handler(_req: _Request, exc: _FunctionRefused):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
         """REQ-2167: a function the routed dialect neither has nor has a form of: refused by name,
         never an engine's error."""
+        return _JSONResponse(
+            status_code=422,
+            content={"detail": str(exc), "code": exc.code, "params": exc.params},
+        )
+
+    from provisa.vector.providers import EmbeddingLibraryMissing as _EmbeddingLibraryMissing
+
+    @app.exception_handler(_EmbeddingLibraryMissing)
+    async def _embedding_library_missing_handler(_req: _Request, exc: _EmbeddingLibraryMissing):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
+        """REQ-2443: a use of an embedding model whose provider library is not installed (a bare
+        pip install has no vector extra): refused by name, naming the extra that installs it."""
         return _JSONResponse(
             status_code=422,
             content={"detail": str(exc), "code": exc.code, "params": exc.params},

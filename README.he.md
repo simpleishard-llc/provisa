@@ -227,11 +227,11 @@ Data Vault נכנס באותו אופן, שכבה אחת קודם. Hubs הם מ�
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install "provisa[embedded,demo]"
+pip install provisa
 provisa run --demo
 ```
 
-ב-Linux, הוסיפו להתקנה את `--extra-index-url https://download.pytorch.org/whl/cpu` כדי לקבל את torch ל-CPU בלבד. `provisa run --demo` מפעיל את ה-API בפורט 8000 ואת הממשק בפורט 3000, פורס את דמו חנות חיות המחמד המצורף ופותח את הדפדפן. הריצו מולו שאילתה ראשונה:
+תוספות מוסיפות יכולות: `provisa[vector]` מוסיפה את הספרייה שעליה רצים מודלי הטמעה מקומיים (חיפוש בקטלוג, ספריית העיון), ו-`provisa[demo]` את הבודק שסריקת איכות הנתונים של הדמו מריצה. ב-Linux, הוסיפו `--extra-index-url https://download.pytorch.org/whl/cpu` להתקנה עם `vector` כדי לקבל את torch ל-CPU בלבד. `provisa run --demo` מפעיל את ה-API בפורט 8000 ואת הממשק בפורט 3000, פורס את דמו חנות חיות המחמד המצורף ופותח את הדפדפן. הריצו מולו שאילתה ראשונה:
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \
