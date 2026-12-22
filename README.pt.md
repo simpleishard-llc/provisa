@@ -225,7 +225,9 @@ Um papel com acesso de domínio, RLS e colunas mascaradas tem toda camada ativa 
 ### pip (qualquer SO) {: #pip-any-os }
 
 ```bash
-pip install provisa
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install "provisa[embedded,demo]"
 provisa run --demo
 ```
 

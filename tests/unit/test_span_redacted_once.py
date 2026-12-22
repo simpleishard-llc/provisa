@@ -10,12 +10,12 @@
 
 """A span is redacted once however many places it goes (REQ-2087, REQ-2403).
 
-Redaction runs on the thread that ends the span: for a GraphQL request span, the request's own,
-about 300 µs (the competitor rerun's observed stage, reproduced 2026-12-18). The recent-spans view
-and the export channels each redacted a copy of their own, so a traced request paid it twice: the
-bulk of what telemetry cost a request (0.48 ms of 0.51). One redacted copy goes everywhere."""
+Redaction of a GraphQL request span took about 300 µs (the competitor rerun's observed stage,
+reproduced 2026-12-18). The recent-spans view and the export channels each redacted a copy of their
+own, so a traced request paid it twice: the bulk of what telemetry cost a request (0.48 ms of 0.51).
+One redacted copy goes everywhere, and since REQ-2442 it is made off the request path."""
 
-# Requirements: REQ-2087, REQ-2403
+# Requirements: REQ-2087, REQ-2403, REQ-2442
 
 from __future__ import annotations
 
@@ -60,6 +60,7 @@ def test_an_ended_span_is_redacted_once_for_the_view_and_every_channel(monkeypat
         # Straight to the provider's processors: a span the sampler of an earlier test's provider
         # drops would end in none of them.
         provider._active_span_processor.on_end(ReadableSpan(name="POST /data/graphql"))
+        assert otel_setup.spans_handed_on()  # REQ-2442: handed on off the request path
     finally:
         exports.set("test-once-a", None)
         exports.set("test-once-b", None)

@@ -225,7 +225,9 @@ Un rôle avec accès aux domaines, RLS et colonnes masquées a toutes les couche
 ### pip (tout système)
 
 ```bash
-pip install provisa
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install "provisa[embedded,demo]"
 provisa run --demo
 ```
 

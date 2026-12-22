@@ -1,0 +1,128 @@
+# The pip quick start on a clean runner (README.md, docs/quickstart.md, site/index.html): a fresh
+# python3.12 venv, one `pip install`, `provisa run --demo`, then the UI's page and the quick start's
+# first query (tests/quickstart/test_pip_quickstart.py, and test_pip_quickstart_wheel.py for the wheel). tests/unit/test_pip_quickstart_docs.py
+# holds every page to the requirement this installs, so the pages cannot drift from what starts.
+#
+# Two legs: the current PyPI release, as a user gets it, and the wheel built from this commit with
+# the release recipe (scripts/build-wheel.sh), so a change on main that breaks the quick start
+# shows up before it is released. Each leg installs the documented requirement and the two shorter
+# ones the pages gave before it.
+
+name: "Pip quick start"
+
+on:
+  schedule:
+    # Nightly, after "Nightly: main" (05:00 UTC) has pinned the night's commit.
+    - cron: "30 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  wheel:
+    name: Build the provisa wheel (linux-x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python (offline docs site, the wheel check)
+        id: python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node (vite build)
+        uses: ./.github/actions/setup-ui
+
+      # As the release builds it (release-packages.yml build-provisa-ui): `npm run build`'s
+      # prebuild hook renders the offline MkDocs site into the UI's build.
+      - name: Install docs-site build deps (mkdocs)
+        uses: ./.github/actions/docs-site-deps
+
+      - name: Build provisa-ui
+        run: cd provisa-ui && npm run build
+
+      # provisa pins provisa-notebook at its own version; a commit no release published has no
+      # such notebook on PyPI, so the wheel pins the newest one PyPI has, as a release pins its own.
+      - name: Pin the published provisa-notebook
+        run: |
+          set -euo pipefail
+          notebook=$(curl -fsSL https://pypi.org/pypi/provisa-notebook/json | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')
+          sed -i "s/\"provisa-notebook==[^\"]*\"/\"provisa-notebook==${notebook}\"/" pyproject.toml
+          grep -q "\"provisa-notebook==${notebook}\"" pyproject.toml
+          echo "provisa-notebook==${notebook}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Linux: the Dockerfile's provisa-wheel stage, as the release builds every Linux wheel.
+      - name: Build the wheel (bundles the UI, config, buenavista and provisa._encoders)
+        env:
+          PY: ${{ steps.python.outputs.python-path }}
+        run: PROVISA_SKIP_UI_BUILD=1 PYTHON="$PY" scripts/build-wheel.sh --wheel
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: provisa-quickstart-wheel
+          path: dist/provisa-*.whl
+          retention-days: 3
+          if-no-files-found: error
+
+  pypi:
+    name: Quick start from PyPI
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Install the three requirements and start the demo with each
+        run: >-
+          uv run --no-sync pytest tests/quickstart/test_pip_quickstart.py
+          --no-cov -v -n 3 --basetemp="$RUNNER_TEMP/quickstart" -o faulthandler_timeout=2400
+
+      - name: Upload the install and server logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quickstart-pypi-logs
+          path: ${{ runner.temp }}/quickstart/**/*.log
+          retention-days: 7
+
+  main-wheel:
+    name: Quick start from this commit's wheel
+    needs: wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: provisa-quickstart-wheel
+          path: ${{ runner.temp }}/wheel
+
+      - name: Install the three requirements and start the demo with each
+        run: |
+          set -euo pipefail
+          wheels=("$RUNNER_TEMP"/wheel/provisa-*.whl)
+          [ "${#wheels[@]}" -eq 1 ] && [ -f "${wheels[0]}" ]
+          PROVISA_QUICKSTART_WHEEL="${wheels[0]}" uv run --no-sync pytest \
+            tests/quickstart/test_pip_quickstart_wheel.py \
+            --no-cov -v -n 3 --basetemp="$RUNNER_TEMP/quickstart" -o faulthandler_timeout=2400
+
+      - name: Upload the install and server logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quickstart-wheel-logs
+          path: ${{ runner.temp }}/quickstart/**/*.log
+          retention-days: 7

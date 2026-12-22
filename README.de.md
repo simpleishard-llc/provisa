@@ -225,7 +225,9 @@ Eine Rolle mit Domänenzugriff, RLS und maskierten Spalten hat alle Schichten zu
 ### pip (jedes Betriebssystem) {: #pip-any-os }
 
 ```bash
-pip install provisa
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install "provisa[embedded,demo]"
 provisa run --demo
 ```
 
