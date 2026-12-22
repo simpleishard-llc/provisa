@@ -161,8 +161,9 @@ def readable_terms(state: Any, role: str, held: HeldNames) -> frozenset[str]:
     )
 
 
-#: Each org environment's names, with the schema version they were read at.
-_HELD: dict[tuple[str, str], tuple[int, HeldNames]] = {}
+#: Each org environment's names, with the model they were read under: the process start
+#: (``schema_boot_id``) and its schema version (REQ-1877).
+_HELD: dict[tuple[str, str], tuple[tuple[str, int], HeldNames]] = {}
 _GUARD = threading.Lock()
 
 
@@ -173,11 +174,11 @@ def _bound() -> tuple[str, str]:
 
 
 async def held(state: Any) -> HeldNames:
-    """The bound org environment's names, read once for each schema version."""
+    """The bound org environment's names, read once for each model in force."""
     from provisa.api._entity_text import load_patterns
     from provisa.core.repositories.glossary import term_domains
 
-    key, version = _bound(), state.schema_version
+    key, version = _bound(), (state.schema_boot_id, state.schema_version)
     with _GUARD:
         found = _HELD.get(key)
     if found is not None and found[0] == version:

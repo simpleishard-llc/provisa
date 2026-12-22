@@ -316,14 +316,19 @@ async def test_the_names_are_read_once_per_model_build(monkeypatch):
     monkeypatch.setattr(_entity_text, "load_patterns", load_patterns)
     monkeypatch.setattr(glossary, "term_domains", term_domains)
     monkeypatch.setattr(name_vocabulary, "_HELD", {})
-    state = SimpleNamespace(model_db=Pool(), schema_version=4)
+    state = SimpleNamespace(model_db=Pool(), schema_boot_id="start-1", schema_version=4)
     token = current_org.set("acme")
     try:
         first = await name_vocabulary.held(state)
         assert await name_vocabulary.held(state) is first
         assert loads == [1]
         state.schema_version = 5
-        assert await name_vocabulary.held(state) is not first
+        second = await name_vocabulary.held(state)
+        assert second is not first
         assert loads == [1, 1]
+        # A new start of the process counts its versions again: the same number is another model.
+        state.schema_boot_id = "start-2"
+        assert await name_vocabulary.held(state) is not second
+        assert loads == [1, 1, 1]
     finally:
         current_org.reset(token)
