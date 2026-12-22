@@ -29309,3 +29309,23 @@ Maintainer 2026-12-22 (relates to [REQ-2176](#REQ-2176)). GRAPH SESSION AS A CYP
 **Code:** —
 
 **Tests:** —
+
+### REQ-2447 · Cypher Mutations {#REQ-2447}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-22 (relates to [REQ-2446](#REQ-2446), [REQ-2176](#REQ-2176)). PROMOTING A GRAPH SESSION INTO THE MODEL: from the session's recorded write statements ([REQ-2446](#REQ-2446)) Provisa generates a semantic SQL script of model commands: CALL provisa.create_view(...) for each session label built by reading registered data (its SELECT over the semantic tables, in a domain the user picks), a view over the literal values for a label made only from literals, and CALL provisa.create_relationship(...) for each relationship between promoted labels. No materialized views: a promoted label is a plain view, computed on read with the same calculation that built it; materializing one later is an ordinary choice on the Views page. Running the script needs the same rights as any model change, and the promoted views are read under each reader's rights (masks follow the lineage). New built-in commands provisa.create_view, provisa.update_view and provisa.remove_view hold the same rules as the Views page. (Amended 2026-12-22, maintainer, LABELS ON PROMOTION AND THE LABEL_OF VIEW PROPERTY:) A promoted node's first label becomes its base view in the chosen domain (the domain is put before it: :Shortlist in PetStore is PetStore:Shortlist); each further label becomes an alias view in the same domain over that base view, selecting the nodes that carried it: by the condition of the statement that gave the label when it read data, by the nodes' keys when they were literals. The script comments each label's new name. A view has a property label_of naming its base table or view: such a view is a label of its base, as a session label alias is ([REQ-2176](#REQ-2176)): MATCH on it finds its rows, MATCH on the base returns them too, and labels(n) lists the base label and every label_of view holding the row. A label_of view selects rows of its base only, by a condition on the base's own columns or by its keys. label_of is set on the Views page and by provisa.create_view and provisa.update_view; the label set is never encoded in a view's name.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2448 · Graph Analytics {#REQ-2448}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-22 (relates to [REQ-2176](#REQ-2176), [REQ-2446](#REQ-2446), [REQ-2447](#REQ-2447), [REQ-642](#REQ-642)). APOC AND GDS NETWORK ANALYSIS: Provisa answers the network-analysis procedures of APOC and the Neo4j Graph Data Science library under their own names and signatures, called with CALL over Cypher and Bolt like the other built-in commands: centrality (gds.pageRank, gds.articleRank, gds.betweenness, gds.closeness, gds.degree, gds.eigenvector, gds.harmonic), community (gds.louvain, gds.leiden, gds.labelPropagation, gds.wcc, gds.scc, gds.triangleCount, gds.localClusteringCoefficient, gds.kCore), similarity (gds.nodeSimilarity, gds.knn), path finding (gds.shortestPath.dijkstra, gds.allShortestPaths, gds.bfs, gds.dfs, gds.spanningTree) and the APOC path and graph procedures (apoc.path.expand, apoc.path.subgraphNodes, apoc.path.spanningTree, apoc.algo.dijkstra, apoc.algo.allSimplePaths). The graph an algorithm runs over is projected from Cypher (gds.graph.project and gds.graph.project.cypher) over the model and the caller's session, read under the caller's rights, so it holds only what the caller may read. Each algorithm runs in its stream mode (rows) and its write and mutate modes; write sets its result as a property on the caller's session nodes, recorded as a session write ([REQ-2446](#REQ-2446)) so an analysis replays from the session script and can be promoted ([REQ-2447](#REQ-2447)). The work is done by existing BSL-compatible Python libraries where one exists (networkx, scipy, already dependencies), coded where none does.
+
+**Code:** —
+
+**Tests:** —
