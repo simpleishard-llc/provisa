@@ -7192,9 +7192,50 @@ async def _direct_plan_rows(plan: _Plan, state: Any) -> PlanRows:
     return PlanRows(
         list(cursor.column_names),
         cursor.column_types,
-        _drained(plan, state, _fetched(), _close),
+        _drained(plan, state, _output_capped(plan, permits, cursor, _fetched()), _close),
         cursor.libpq_columns,
     )
+
+
+async def _output_capped(
+    plan: _Plan, permits: Any, cursor: Any, batches: AsyncIterator[list[tuple]]
+) -> AsyncIterator[list[tuple]]:
+    """``batches`` past the plan's output-row tier ceiling (REQ-1044), as every terminal that
+    streams a plan is: through its permits' ``wrap_stream``, whose commercial plugin ends the
+    stream with the tier refusal at the row past the ceiling. The cursor's batches are async, the
+    wrapped stream's synchronous: each batch is handed to the wrapper as it is fetched and taken
+    back from it before the next is fetched."""
+    if plan.tier_caps is None or plan.tier_plan is None:
+        async for batch in batches:
+            yield batch
+        return
+    from provisa.executor.result import StreamingQueryResult
+
+    handed: list[list[tuple] | None] = []
+
+    def _handed() -> Iterator[list[tuple]]:
+        while True:
+            if not handed:
+                raise RuntimeError("the output ceiling pulled a batch before it was fetched")
+            batch = handed.pop()
+            if batch is None:
+                return
+            yield batch
+
+    capped = permits.wrap_stream(
+        StreamingQueryResult(
+            _handed(), column_names=list(cursor.column_names), column_types=cursor.column_types
+        )
+    ).batches()
+    try:
+        async for batch in batches:
+            handed.append(batch)
+            yield next(capped)
+        handed.append(None)
+        for extra in capped:
+            raise RuntimeError(f"the output ceiling answered {len(extra)} rows never fetched")
+    finally:
+        capped.close()
 
 
 async def _drained(
