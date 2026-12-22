@@ -503,6 +503,19 @@ async def test_a_keyless_table_is_ticked_once_its_registration_declares_the_key(
     assert [c.name for c in again.columns if c.ticked] == ["notes"]
 
 
+async def test_a_source_whose_listing_leaves_out_lengths_reads_them_through_its_driver(
+    org, monkeypatch
+):
+    """MySQL, SQL Server and Oracle list a text type without its length: the proposal reads the
+    declared lengths through the source's driver, as the source stands, before the sample."""
+    from provisa.api.admin._text_proposal import text_proposal
+
+    monkeypatch.setattr(appmod.state, "source_types", {"src": "mysql"})
+    got = await text_proposal("src", "main", "tickets", ["id"])
+    assert got.status == "sampled"
+    assert [c.name for c in got.columns if c.ticked] == ["notes"]
+
+
 async def test_a_registration_is_answered_the_proposal_and_tagged_only_as_it_states(org):
     plain = await schema_mutation_ops.register_table(_info(), _input())
     assert plain.success, plain.message

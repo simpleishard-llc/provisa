@@ -131,7 +131,13 @@ async def text_proposal(
     columns = _sampled(
         await resolve_available_columns_metadata(source_id, schema_name, table_name),
         key,
-        await catalog_lengths(state.source_pools, source_type, source_id, schema_name, table_name),
+        await catalog_lengths(
+            state.source_pools.now("registration reads declared lengths"),
+            source_type,
+            source_id,
+            schema_name,
+            table_name,
+        ),
     )
     async with bound_to_request_org():  # REQ-1695: its password resolves in the org's vault
         sample = await read_sample(
