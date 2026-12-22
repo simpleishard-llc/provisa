@@ -22,7 +22,12 @@ import asyncio
 import pytest
 
 from provisa.api import _entity_tables
-from provisa.core.request_context import active_env, require_current_org
+from provisa.core.request_context import (
+    active_env,
+    require_current_org,
+    reset_current_org,
+    set_current_org,
+)
 from provisa.entities.schedule import entities_fed_by, register_refresh_job
 
 _DECLARED = [
@@ -172,10 +177,46 @@ async def test_a_change_to_a_tagged_table_refreshes_the_entities_it_feeds(monkey
     monkeypatch.setattr(_entity_tables, "_declared", declared)
     monkeypatch.setattr(_entity_tables, "_declarations", declarations)
     monkeypatch.setattr(_entity_tables, "refresh_entities", refresh)
-    await _entity_tables.refresh_fed_by(("pg", "public", "customers"))
-    await _entity_tables.refresh_fed_by(("pg", "public", "orders"))
-    await _entity_tables.refresh_fed_by(("pg", "gleif", "level2"))
+    token = set_current_org("acme")
+    try:
+        await _entity_tables.refresh_fed_by(("pg", "public", "customers"))
+        await _entity_tables.refresh_fed_by(("pg", "public", "orders"))
+        await _entity_tables.refresh_fed_by(("pg", "gleif", "level2"))
+    finally:
+        reset_current_org(token)
     assert refreshed == [({"party", "product"}, False), (set(), True)]
+
+
+async def test_a_change_to_a_demo_templates_table_refreshes_none_of_its_entities(monkeypatch):
+    """A demo template's entities are built by its preparation alone (demo_templates.
+    build_entities), as its refresh job is never registered (app_wiring._register_entity_refresh).
+    Demo bundles run 51082948472 (provisioning): its live landing changed a grounded table of the
+    template, the refresh it started held the product hub's claim, and the sandbox opened then
+    was refused as the template's record held the hub 'refreshing'. Run 51082965638
+    (hasuramigration): such a refresh registered the store domain's link view, which the demo's
+    documents declare after the template's entities were built, and the sandbox was refused as
+    the template's record held no build of it."""
+    refreshed: list[set[str] | None] = []
+
+    async def declared() -> list[dict]:
+        return _DECLARED
+
+    async def declarations() -> list[dict]:
+        return []
+
+    async def refresh(names=None, *, edges=None) -> bool:
+        refreshed.append(names)
+        return False
+
+    monkeypatch.setattr(_entity_tables, "_declared", declared)
+    monkeypatch.setattr(_entity_tables, "_declarations", declarations)
+    monkeypatch.setattr(_entity_tables, "refresh_entities", refresh)
+    token = set_current_org("sbxtplprovisioning")
+    try:
+        await _entity_tables.refresh_fed_by(("pg", "public", "customers"))
+    finally:
+        reset_current_org(token)
+    assert refreshed == []
 
 
 def test_a_reported_table_change_asks_for_the_entity_refresh(monkeypatch):
