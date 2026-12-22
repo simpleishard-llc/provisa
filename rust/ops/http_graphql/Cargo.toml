@@ -30,3 +30,6 @@ ops_token = { path = "../token" }
 # As the listener, whose thread it runs on (Windows has none).
 [target.'cfg(unix)'.dependencies]
 tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
+
+[dev-dependencies]
+ops_runtime = { path = "../runtime" }
