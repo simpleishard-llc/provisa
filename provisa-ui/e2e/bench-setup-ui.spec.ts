@@ -21,6 +21,13 @@
 // the manifest does not list fails here, and the report's Provisa UI row is that manifest's tally.
 // The forms the manifest names are then asked of the backend the UI configured, and each must give
 // the rows PostgreSQL gives (setup_effort.py ui-check, the harness every product is checked with).
+//
+// Hasura v2 CE's console is measured the same way, to the same place (maintainer 2026-12-22): the
+// engine starts with only its metadata database and no source (setup_effort.py hasura-up runs
+// hasura-ui/steps.yaml's own start command), then, in the browser only, the same bench database is
+// connected by its URL and both tables tracked. Its recorded path must equal the console steps of
+// demo/named/perf/bench/setup-effort/hasura-ui/steps.yaml, and the same forms must give PostgreSQL's
+// rows from it.
 
 import { execFileSync } from "node:child_process";
 import os from "node:os";
@@ -44,6 +51,10 @@ const HARNESS = path.join(
 const PRODUCT = "provisa-ui";
 const DB_NAME = "provisa-e2e-bench-setup-pg";
 const DB_PORT = 35891;
+const HASURA_PRODUCT = "hasura-ui";
+// The Hasura engine's container and the docker network it shares with the database.
+const HASURA_NAME = "provisa-e2e-bench-setup-hasura";
+const HASURA_PORT = 35892;
 // The TLC downloads, kept between runs (checksums are verified on every load).
 const TLC_CACHE = path.join(os.homedir(), ".cache", "provisa-bench", "tlc");
 
@@ -72,20 +83,28 @@ function harness(...args: string[]): string {
   }
 }
 
-/** Every action a user takes in the browser, with the page it is taken on. */
+/** The admin UI's page: the first segment of the address (/sources). */
+function firstSegment(url: URL): string {
+  return `/${url.pathname.split("/")[1] ?? ""}`;
+}
+
+/** Every action a user takes in the browser, with the page it is taken on. A UI whose pages the
+ * manifest does not count records none (Hasura's console: every address is under /console). */
 class Recorder {
   readonly steps: ConsoleStep[] = [];
-  constructor(private readonly page: Page) {}
+  constructor(
+    private readonly page: Page,
+    private readonly pageOf: (url: URL) => string | null = firstSegment,
+  ) {}
 
   private record(action: string, input: ConsoleStep["input"]): void {
-    const first = new URL(this.page.url()).pathname.split("/")[1] ?? "";
-    this.steps.push({ action, input, page: `/${first}` });
+    this.steps.push({ action, input, page: this.pageOf(new URL(this.page.url())) });
   }
 
-  /** Opening the UI's address: recorded on the page it lands on. */
-  async open(url: string, action: string): Promise<void> {
+  /** Opening the UI's address: recorded on the page it lands on, once ``ready`` shows. */
+  async open(url: string, action: string, ready = ".page-header"): Promise<void> {
     await this.page.goto(url);
-    await this.page.waitForSelector(".page-header", { timeout: 60000 });
+    await this.page.waitForSelector(ready, { timeout: 60000 });
     this.record(action, "click");
   }
 
@@ -138,6 +157,7 @@ test.use({ actionTimeout: 30000, screenshot: "only-on-failure" });
 test.beforeAll(() => {
   test.setTimeout(600000);
   // docker rm -f: a container left by an interrupted run is removed, and no container is no error.
+  harness("hasura-down", "--name", HASURA_NAME, "--pg-name", DB_NAME);
   harness("ui-db-down", "--name", DB_NAME);
   db = JSON.parse(
     harness("ui-db-up", "--name", DB_NAME, "--port", String(DB_PORT), "--cache-dir", TLC_CACHE),
@@ -145,6 +165,7 @@ test.beforeAll(() => {
 });
 
 test.afterAll(() => {
+  harness("hasura-down", "--name", HASURA_NAME, "--pg-name", DB_NAME);
   harness("ui-db-down", "--name", DB_NAME);
 });
 
@@ -200,6 +221,107 @@ test("a fresh install's admin UI creates the source and all its tables in the ma
         PRODUCT,
         "--base-url",
         FRESH_BACKEND_URL,
+        "--port",
+        String(DB_PORT),
+      ),
+    ),
+  ).toEqual({
+    wrong: [],
+  });
+});
+
+test("Hasura v2 CE's console, started with only its metadata database, connects the source by URL and tracks both tables in the manifest's console steps, and they answer the forms", async ({
+  page,
+}) => {
+  test.setTimeout(900000);
+  // Started as hasura-ui/steps.yaml's start command says: HASURA_GRAPHQL_METADATA_DATABASE_URL only.
+  const hasura = JSON.parse(
+    harness(
+      "hasura-up",
+      "--name",
+      HASURA_NAME,
+      "--pg-name",
+      DB_NAME,
+      "--pg-port",
+      String(DB_PORT),
+      "--port",
+      String(HASURA_PORT),
+    ),
+  ) as { url: string; database_url: string };
+  // What the console shows at each step, in the lane's log: the measure is read from it.
+  const look = async (label: string): Promise<void> => {
+    console.log(
+      `[hasura console] ${label}: ${page.url()}\n${await page.locator("body").ariaSnapshot()}`,
+    );
+  };
+  const ui = new Recorder(page, () => null);
+  const dataTab = page.locator('[data-test="data-tab-link"]');
+  await ui.open(
+    `${hasura.url}/console`,
+    "Open the console at http://localhost:8080/console",
+    '[data-test="data-tab-link"]',
+  );
+  await look("opened");
+
+  // The source, from its URL: PostgreSQL is the connect page's default driver.
+  await ui.click(dataTab, "Click Data");
+  const connectExisting = page.getByTestId("connect-existing-button");
+  await expect(connectExisting).toBeVisible({ timeout: 60000 });
+  await look("data");
+  await ui.click(connectExisting, "Click Connect Existing Database");
+  const nameField = page.locator('input[name="name"]');
+  await expect(nameField).toBeVisible({ timeout: 60000 });
+  await look("connect form");
+  await ui.click(nameField, "Click the Database name field");
+  await ui.type(nameField, "default", "Type the database name default");
+  await ui.pickOption(
+    page.getByRole("radio", { name: "Database URL", exact: true }),
+    "Pick Database URL under Connect Database via",
+  );
+  const urlField = page.locator('input[name="configuration.connectionInfo.databaseUrl.url"]');
+  await ui.click(urlField, "Click the Database URL field");
+  await ui.type(urlField, hasura.database_url, "Paste the URL");
+  await ui.click(
+    page.getByRole("button", { name: "Connect Database", exact: true }),
+    "Click Connect Database",
+  );
+  await expect(page.getByText("Database added successfully!")).toBeVisible({ timeout: 120000 });
+  await look("connected");
+
+  // Both tables, tracked from the database's page.
+  await ui.click(
+    page
+      .locator('div[role="button"]')
+      .filter({ has: page.getByText("default", { exact: true }) })
+      .first(),
+    "Click the database default in the sidebar",
+  );
+  const untracked = page.getByTestId("trackable-resource-tabs");
+  await expect(untracked.getByText("taxi_trips")).toBeVisible({ timeout: 120000 });
+  await look("database");
+  await ui.click(
+    untracked.locator("thead").getByRole("checkbox").first(),
+    "Tick every untracked table",
+  );
+  await ui.click(
+    page.getByRole("button", { name: "Track Selected (2)", exact: true }),
+    "Click Track Selected (2)",
+  );
+  await expect(page.getByText("2 tables tracked!")).toBeVisible({ timeout: 120000 });
+  await look("tracked");
+
+  // The path taken is the manifest's, step for step.
+  expect(ui.steps).toEqual(JSON.parse(harness("ui-steps", "--product", HASURA_PRODUCT)));
+
+  // Every form the manifest names answers with PostgreSQL's rows.
+  expect(
+    JSON.parse(
+      harness(
+        "ui-check",
+        "--product",
+        HASURA_PRODUCT,
+        "--base-url",
+        hasura.url,
         "--port",
         String(DB_PORT),
       ),

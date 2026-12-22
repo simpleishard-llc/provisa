@@ -56,10 +56,10 @@ def test_the_committed_report_states_the_tally_of_the_committed_manifests() -> N
 
 def test_the_ui_path_is_counted_by_input_and_page_beside_hasuras_console() -> None:
     hasura = se.tally(MANIFESTS["hasura"])
-    assert (hasura.clicks, hasura.typed, hasura.picks) == (16, 3, 5)
+    assert (hasura.clicks, hasura.typed, hasura.picks) == (19, 5, 6)
     assert hasura.clicks + hasura.typed + hasura.picks == hasura.console_actions
     assert hasura.pages is None  # its pages were not measured
-    [ui] = UI_MANIFESTS.values()
+    ui = UI_MANIFESTS["provisa-ui"]
     assert ui.spelling == "provisa"  # it serves the API the config-file path serves
     assert ui.root_prefix == ""  # a fresh install has domains off: no domain prefix
     assert all(m.root_prefix == "" for m in MANIFESTS.values())
@@ -87,8 +87,66 @@ def test_the_ui_path_is_asked_only_the_forms_of_one_source_and_its_tables() -> N
     every = tuple(f.id for f in se.forms())
     assert all(m.forms == every for m in MANIFESTS.values())
     # Maintainer 2026-12-22: the admin UI's measure stops at the source and its tables, so the
-    # relationship's form and the restricted role's are not asked of it.
-    assert UI_MANIFESTS["provisa-ui"].forms == ("point_lookup", "filtered_list", "aggregate")
+    # relationship's form and the restricted role's are not asked of it, nor of Hasura's console
+    # path to the same place.
+    for ui in UI_MANIFESTS.values():
+        assert ui.forms == ("point_lookup", "filtered_list", "aggregate"), ui.product
+
+
+def test_hasura_starts_with_only_its_metadata_database_and_no_source() -> None:
+    """Maintainer 2026-12-22: Provisa's start names no database, so Hasura's names none either; the
+    source is connected in the console, by its URL, as Provisa's admin UI connects it."""
+    for manifest in (MANIFESTS["hasura"], UI_MANIFESTS["hasura-ui"]):
+        [start] = [s for s in manifest.steps if s.phase == "start"]
+        for command in (start.raw["text"], start.raw["run"]):
+            assert "HASURA_GRAPHQL_METADATA_DATABASE_URL=" in command
+            assert "HASURA_GRAPHQL_DATABASE_URL" not in command
+        assert "{metadata_url_network}" in start.raw["run"]
+        assert "{database_url_network}" not in start.raw["run"]
+
+
+def test_hasuras_console_path_is_the_hasura_manifests_through_the_tracking() -> None:
+    """The measured console path (hasura-ui) is the timed manifest's, command for command and step
+    for step, up to the save that tracks both tables; only the relationship and the permission
+    follow it there."""
+    full, ui = MANIFESTS["hasura"], UI_MANIFESTS["hasura-ui"]
+    assert ui.spelling == "hasura"
+    assert ui.graphql_path == full.graphql_path
+    assert [s.raw for s in ui.steps] == [s.raw for s in full.steps[: len(ui.steps)]]
+    *_, last = ui.steps
+    assert last.raw["api"]["type"] == "bulk"
+    assert {a["args"]["table"] for a in last.raw["api"]["args"]} == {"taxi_zones", "taxi_trips"}
+    saves = [s.raw["api"]["type"] for s in ui.steps if "api" in s.raw]
+    assert saves == ["pg_add_source", "bulk"]
+
+
+def test_the_side_by_side_puts_the_two_console_paths_action_by_action() -> None:
+    table = se.side_by_side_table("provisa-ui", "hasura-ui")
+    left = [s["action"] for s in se.console_steps("provisa-ui")]
+    right = [s["action"] for s in se.console_steps("hasura-ui")]
+    assert table.splitlines()[-1] == f"| **{len(left)} actions** | **{len(right)} actions** |"
+    assert len(table.splitlines()) == 2 + max(len(left), len(right)) + 1
+    assert table in REPORT.read_text(), (
+        "the report's side-by-side is not the manifests' (run count)"
+    )
+
+
+def test_a_replayed_save_is_filled_from_the_stack(tmp_path: Path) -> None:
+    stack = se.Stack(tmp_path, "net", "pg", 1, "db", "u", "p", 2, "x")
+    [api] = [
+        s.raw["api"]
+        for s in UI_MANIFESTS["hasura-ui"].steps
+        if s.raw.get("api", {}).get("type") == "pg_add_source"
+    ]
+    filled = se.fill_api(api, stack)
+    assert filled["type"] == "pg_add_source"
+    assert filled["args"]["configuration"]["connection_info"] == {
+        "database_url": "postgres://u:p@pg:5432/db"
+    }
+    assert api["args"]["configuration"]["connection_info"]["database_url"] == (
+        "{database_url_network}"
+    )
+    assert stack.metadata_url_network == "postgres://u:p@pg:5432/postgres"
 
 
 def test_a_manifest_naming_a_form_the_bench_has_not_is_refused(tmp_path: Path) -> None:
@@ -127,7 +185,7 @@ def test_a_file_with_no_comment_rule_is_refused(tmp_path: Path) -> None:
 def test_the_tally_counts_written_lines_edits_commands_and_console_actions() -> None:
     tallies = {p: se.tally(MANIFESTS[p]) for p in se.PRODUCTS}
     hasura = tallies["hasura"]
-    assert hasura.console_actions == 24
+    assert hasura.console_actions == 30
     assert hasura.hand_lines == 0
     assert hasura.commands == 2
     apollo = tallies["apollo"]
@@ -142,13 +200,17 @@ def test_the_tally_counts_written_lines_edits_commands_and_console_actions() -> 
 def test_every_hasura_save_is_replayed_as_a_metadata_call() -> None:
     saves = [s.raw["api"] for s in MANIFESTS["hasura"].steps if "api" in s.raw]
     assert [a["type"] for a in saves] == [
+        "pg_add_source",
         "bulk",
         "pg_create_array_relationship",
         "pg_create_select_permission",
     ]
-    relationship = saves[1]["args"]["using"]["manual_configuration"]
+    assert saves[0]["args"]["configuration"]["connection_info"] == {
+        "database_url": "{database_url_network}"
+    }
+    relationship = saves[2]["args"]["using"]["manual_configuration"]
     assert relationship["column_mapping"] == {"location_id": "pickup_zone_id"}
-    permission = saves[2]["args"]
+    permission = saves[3]["args"]
     assert permission["role"] == se.RESTRICTED_ROLE
     assert permission["permission"]["filter"] == {"payment_type": {"_eq": 1}}
 
