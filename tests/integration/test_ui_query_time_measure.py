@@ -18,7 +18,7 @@ pets as a PostgreSQL table, its source database is seeded with them, and the bac
 ui_query_time_server.py, the same application with timing marks. The UI's Vite dev server is
 started on the instance's UI port in front of it, as start-ui-install.sh starts it.
 
-The tables go to results/ui-query-time/ (the lane's artifact) and to the log. The test holds that
+The tables go beside the run's junit file (the lane's artifact) and to the log. The test holds that
 every request answered the seven pets and that each was accounted for, by the compiled adapter or
 by a phase record."""
 
@@ -46,7 +46,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.isolated]
 
 CONFIG = "demo/named/perf/bench/ui_query_time.yaml"
 SERVER = ("ui_query_time_server:app", "--app-dir", "demo/named/perf/bench")
-OUT = REPO / "results" / "ui-query-time"
 WARM = 50
 #: Vite 8's own floor (its package.json engines).
 _NODE = ((20, 19), (22, 12))
@@ -140,14 +139,18 @@ def _meta(instance: Instance) -> dict[str, str]:
     }
 
 
-def test_the_explorers_query_time_measured(instance: Instance, capsys: pytest.CaptureFixture):
+def test_the_explorers_query_time_measured(
+    instance: Instance, capsys: pytest.CaptureFixture, request: pytest.FixtureRequest
+):
     with _vite(instance) as url:
         results, settled_s = bench.measure(instance.url, url, WARM, phases=True)
         meta = {**_meta(instance), "settled after /ready and Vite (s)": f"{settled_s:.1f}"}
         table = bench.render(results, meta)
-        OUT.mkdir(parents=True, exist_ok=True)
-        (OUT / "ui-query-time.md").write_text(table)
-        (OUT / "ui-query-time.json").write_text(json.dumps(bench.as_json(results), indent=1))
+        # Beside the run's junit file: a lane uploads its own results directory (results/<lane>/),
+        # and a directory of results/ that is not a lane's is reported as a lane with no junit.
+        out = Path(request.config.option.xmlpath).parent
+        (out / "ui-query-time.md").write_text(table)
+        (out / "ui-query-time.json").write_text(json.dumps(bench.as_json(results), indent=1))
         with capsys.disabled():  # the tables in the lane's log, beside its artifact
             print("\n" + table, flush=True)
         for series in results:
