@@ -609,10 +609,53 @@ Upload a revised config YAML. The server writes a `.bak` backup, saves the new f
 **Response:**
 
 ```json
-{"success": true, "message": "Config uploaded and applied"}
+{
+  "success": true,
+  "message": "Config uploaded and applied",
+  "text_proposals": [
+    {
+      "source_id": "pg",
+      "schema_name": "public",
+      "table_name": "tickets",
+      "proposal": {
+        "status": "sampled",
+        "error": null,
+        "columns": [
+          {"name": "notes", "prose": true, "ticked": true, "reason": "prose",
+           "values": 100, "words": 12.0, "different": 0.97, "found": null}
+        ],
+        "key": ["id"],
+        "suggested_key": null,
+        "updates_followed": false,
+        "suggested_timestamp": null
+      }
+    }
+  ]
+}
 ```
 
+`text_proposals` is described under [Text proposals of an apply](#text-proposals-of-an-apply).
+
 On reload failure: `{"success": false, "message": "<error>"}`.
+
+#### Text proposals of an apply
+
+`PUT /admin/config` and `POST /admin/import/hasura/apply` answer `text_proposals`: one entry for each table the apply registered for the first time, in the order the config declares them. A table the org already held gets no entry, so applying the same file again answers an empty list. A dry run registers nothing and answers none.
+
+Each entry names the table (`source_id`, `schema_name`, `table_name`) and holds the `proposal` the registration form shows for it, read from a sample of the table's text columns:
+
+| Field | Meaning |
+|---|---|
+| `status` | `sampled`; `failed` (the table is registered, the sample could not be read, `error` says why); `not_read` (nothing samples the source, or the table is withdrawn); `source_declares` (an application source, whose connector tags its own natural language columns) |
+| `columns` | One per text column judged: `ticked` is what the form would tick `natural_language`, `reason` why, with `values`, `words` (median words) and `different` (share of distinct values) |
+| `key` | The table's primary key. Empty: nothing is ticked, and `suggested_key` is the column the sample suggests |
+| `updates_followed` | Whether the source feeds its own changes; when false, `suggested_timestamp` is the column the sample suggests as the row's last-modified time |
+
+A proposal tags nothing. The config's `tag_assignments` state what is tagged.
+
+The samples of one apply are read together, at most 8 tables at a time, so the answer waits for the slowest samples rather than for every sample in turn. A failed sample is answered beside the others and the apply stands.
+
+`provisa apply` prints one line per proposal after the counts; `--json` prints the answer as it is.
 
 #### `GET /admin/config/live`
 
@@ -1061,7 +1104,7 @@ Load a previously previewed config into the acting org.
 
 An import is an explicit one-time seed of the acting org's model store, the same apply as `PUT /admin/config`: it adds and updates what the imported config declares through the model store, guards and versions included, and removes nothing it does not mention. There is no `replace` field. The engine catalogs of the sources it declares, the org's pools and its schemas are rebuilt before the response returns.
 
-**Response.** `{"summary": {...}}` holds the counts of what the imported config declares.
+**Response.** `{"summary": {...}, "text_proposals": [...]}`. `summary` holds the counts of what the imported config declares. `text_proposals` is described under [Text proposals of an apply](#text-proposals-of-an-apply); the import page lists them after an apply.
 
 ---
 
