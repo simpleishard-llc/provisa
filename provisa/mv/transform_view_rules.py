@@ -264,11 +264,13 @@ _WRITTEN = "written_name"
 
 def _named_view(definition: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """``definition`` parsed (:func:`parsed_view`), each function call holding the name it is
-    written by, read from the definition at the position sqlglot keeps for the call's name."""
+    written by, read from the definition at the position sqlglot keeps for the call's name: a
+    function's, and a call sqlglot builds as no function (``glob(a, b)`` as Glob)."""
     from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
 
     tree = parsed_view(definition)
-    for call in tree.find_all(exp.Func):
+    named = _built_by_name()[1]
+    for call in tree.find_all(exp.Func, *named):
         start, end = call.meta.get("start"), call.meta.get("end")
         if isinstance(start, int) and isinstance(end, int):
             written = definition[start : end + 1]
@@ -342,9 +344,9 @@ def _figured(node: exp.Expr) -> tuple[str, int]:  # pyright: ignore[reportPrivat
         return "array", 2
     if isinstance(node, exp.Anonymous):
         return node.name.lower(), 2
-    if isinstance(node, exp.Func) and _WRITTEN in node.meta:
-        # The function's name as the definition writes it (pow, substr, now): PostgreSQL names
-        # the output by it, where sqlglot reads the call as one of its own (Pow, Substring).
+    if _WRITTEN in node.meta:
+        # The function's name as the definition writes it (pow, substr, now, glob): PostgreSQL
+        # names the output by it, where sqlglot reads the call as one of its own (Pow, Glob).
         return node.meta[_WRITTEN], 2
     if isinstance(node, exp.Dot) and isinstance(node.expression, exp.Func):
         return _figured(node.expression)  # a schema-qualified call: named by its function
@@ -438,8 +440,9 @@ _SCALAR_FUNCTIONS = frozenset(
     }
 )
 
-#: PostgreSQL's functions its grammar writes, not pg_proc (gram.y's func_expr_common_subexpr and
-#: the SQL/JSON aggregates): each returns one value for each row (or group) it is given.
+#: PostgreSQL's functions its grammar writes, not pg_proc (gram.y's func_expr_common_subexpr, the
+#: SQL/JSON aggregates, ``ARRAY(subquery)`` and ``ROW(...)``): each returns one value for each row
+#: (or group) it is given.
 _GRAMMAR_FUNCTIONS = frozenset(
     {
         "coalesce",
@@ -468,6 +471,8 @@ _GRAMMAR_FUNCTIONS = frozenset(
         "treat",
         "trim",
         "cast",
+        "array",
+        "row",
     }
 )
 
@@ -488,15 +493,66 @@ def _postgres_functions() -> tuple[frozenset[str], frozenset[str]]:
 
 
 @functools.lru_cache(maxsize=1)
-def _other_dialects_calls() -> frozenset[type]:
-    """The nodes sqlglot's PostgreSQL parser builds, by a parser of its own that keeps no name
-    written, for a call of a name PostgreSQL has no function of (``max_by`` as ArgMax,
-    ``openjson`` as OpenJSON) and for none it has: in a view, such a call is a user-defined
-    function's."""
+def _built_by_name() -> tuple[frozenset[type], frozenset[type]]:
+    """What sqlglot's PostgreSQL parser builds for a call by name, swept over every name it has a
+    builder or a parser of its own for. First the nodes it builds keeping no position of the name
+    written for a name PostgreSQL has no function of (``if`` as If, ``max_by`` as ArgMax,
+    ``openjson`` as OpenJSON): in a view, such a call is a user-defined function's. A node built
+    so for one of PostgreSQL's names too is not (none is, with the sqlglot this is locked to): it
+    is that function's, read as PostgreSQL reads it. Then the nodes
+    other than a function it builds for a call, keeping the position of the name (``glob`` as
+    Glob, ``like`` as Like): such a node is a call, judged by the name written."""
+    import sqlglot  # noqa: PLC0415
+    from sqlglot.dialects.postgres import Postgres  # noqa: PLC0415
+    from sqlglot.errors import ParseError  # noqa: PLC0415
+
     every = _postgres_functions()[1]
-    calls = _parser_calls()
-    theirs = {type(c) for name, c in calls.items() if name not in every}
-    return frozenset(theirs - {type(c) for name, c in calls.items() if name in every})
+    theirs: set[type] = set()
+    ours: set[type] = set()
+    named: set[type] = set()
+    for name in {*Postgres.Parser.FUNCTIONS, *Postgres.Parser.FUNCTION_PARSERS}:
+        for arguments in ("a", "a, b", "a, b, c"):
+            try:
+                # REQ-913: template a call of a function sqlglot itself names, parsed once.
+                select = sqlglot.parse_one(f"SELECT {name}({arguments})", read="postgres")
+            except (ParseError, IndexError):
+                # This builder takes another number of arguments (a key-value builder, MAP,
+                # indexes past the arguments it is given): the next number is tried.
+                continue
+            call = select.expressions[0] if isinstance(select, exp.Select) else select
+            if "start" in call.meta:
+                if not isinstance(call, exp.Func):
+                    named.add(type(call))
+            else:
+                (ours if name.lower() in every else theirs).add(type(call))
+            break
+    return frozenset(theirs - ours), frozenset(named)
+
+
+def _is_call(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``node`` is a call: a function, a node sqlglot built for a call by its name as
+    written (:func:`_named_view`), or one it builds for a call of a name PostgreSQL has no
+    function of, keeping no name (:func:`_built_by_name`)."""
+    return isinstance(node, exp.Func) or _WRITTEN in node.meta or type(node) in _built_by_name()[0]
+
+
+def _postgres_call(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``call`` is one of PostgreSQL's own functions (:func:`_postgres_functions`),
+    unqualified or qualified by pg_catalog. Any other is a function the engine holds, which may
+    read any table (REQ-2131)."""
+    from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
+
+    holder = call.parent
+    if isinstance(holder, exp.Dot) and holder.expression is call:
+        schema = holder.this
+        if not isinstance(schema, exp.Identifier) or folded_name(schema) != "pg_catalog":
+            return False
+    return _postgres_own(call, _postgres_functions()[1])
+
+
+def _call_name(call: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsage]
+    """The name ``call`` is written by, else the one sqlglot names it by."""
+    return call.meta[_WRITTEN] if _WRITTEN in call.meta else _function_name(call)
 
 
 def _built_in_relation(table: exp.Table) -> bool:
@@ -515,10 +571,10 @@ def _built_in_relation(table: exp.Table) -> bool:
 def _postgres_own(call: exp.Expr, names: Collection[str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     """Whether ``call`` is one of PostgreSQL's own functions among ``names``, by the name it is
     written with. A call with no name written is PostgreSQL's syntax (CAST, CASE, EXTRACT,
-    UNNEST, an operator), unless sqlglot built it for another dialect's function
-    (:func:`_other_dialects_calls`)."""
+    UNNEST, an operator), unless sqlglot built it for a name PostgreSQL has no function of
+    (:func:`_built_by_name`)."""
     if _WRITTEN not in call.meta:
-        return type(call) not in _other_dialects_calls()
+        return type(call) not in _built_by_name()[0]
     return call.meta[_WRITTEN] in names
 
 
@@ -543,7 +599,7 @@ def _returns_set(call: exp.Expr, transforms: Collection[str]) -> bool:  # pyrigh
     column transform's call returns one result per row (REQ-1924), never a set."""
     if isinstance(call, (exp.Explode, exp.Unnest, exp.GenerateSeries, exp.ExplodingGenerateSeries)):
         return True
-    if not isinstance(call, exp.Func) or _transform_called(call, transforms):
+    if not _is_call(call) or _transform_called(call, transforms):
         return False
     return isinstance(call.parent, exp.Dot) or not _postgres_own(call, _postgres_functions()[0])
 
@@ -643,11 +699,35 @@ class _Lineage:
         #: Each code command output's token: the tables its call is given, and every column of
         #: theirs it is computed from (REQ-2249).
         self.tokens: list[tuple[frozenset[int], Lineage]] = []
-        #: The token of each output of each command call, by the call and the output's name: a
-        #: call read again (a recursive CTE's next round) is read as the same outputs.
-        self.token_of: dict[tuple[int, str], str] = {}
+        #: The token of each output of each command call, by the call's place (:meth:`_place`)
+        #: and the output's name: a call read again (a recursive CTE's next round) is read as the
+        #: same outputs.
+        self.token_of: dict[tuple[int, tuple[tuple[str | None, int | None], ...], str], str] = {}
+        #: Each tree parsed for the trace (:meth:`parsed`), held for as long as the trace: a call
+        #: is told by its tree's place here and its path in it (:meth:`_place`).
+        self.trees: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
         #: Each view below, read once (:meth:`_of_view`).
         self.of_views: dict[str, _Rows] = {}
+
+    def parsed(self, definition: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+        """``definition`` parsed (:func:`_named_view`), held in :attr:`trees`."""
+        tree = _named_view(definition)
+        self.trees.append(tree)
+        return tree
+
+    def _place(self, node: exp.Expr) -> tuple[int, tuple[tuple[str | None, int | None], ...]]:  # pyright: ignore[reportPrivateImportUsage]
+        """Where ``node`` is: its tree's index in :attr:`trees`, and the path to it from that
+        tree's root, each step an argument's name and the index in it of a list's item. Unlike
+        the address of a node, no other node of any tree the trace reads has it."""
+        path: list[tuple[str | None, int | None]] = []
+        while node.parent is not None:
+            path.append((node.arg_key, node.index))
+            node = node.parent
+        held = [i for i, tree in enumerate(self.trees) if tree is node]
+        if len(held) != 1:
+            # Every node the trace reads is of a tree it parsed (parsed): a design guarantee.
+            raise RuntimeError(f"[V003] View {self.view!r}: a call read outside its parsed trees")
+        return held[0], tuple(reversed(path))
 
     def columns_of(self, table_id: int) -> list[str]:
         return [name for name, _ in self.gov.all_columns.get(table_id, [])]
@@ -752,7 +832,7 @@ class _Lineage:
         raw: Outputs = []
         for item in query.expressions:
             raw += self._item(item, scope, local)
-            for call in item.find_all(exp.Func):
+            for call in item.walk():
                 if call.find_ancestor(exp.Query) is query and _returns_set(call, self.transforms):
                     # A set-returning call makes as many rows of each input row as its arguments
                     # say: they choose the rows of every output, as one read in FROM does.
@@ -895,7 +975,7 @@ class _Lineage:
 
         if view in self.of_views:
             return self.of_views[view]
-        outputs, chosen = self.rows(_named_view(self.views[view]), {}, None)
+        outputs, chosen = self.rows(self.parsed(self.views[view]), {}, None)
         table_id = view_table_id(view, self.table_map)
         if table_id is None:
             self.of_views[view] = (outputs, chosen)
@@ -954,7 +1034,11 @@ class _Lineage:
             if isinstance(inner, exp.Subquery):
                 outputs, chosen = self.rows(inner.this, ctes, scope)
                 return _Source(self._renamed(outputs, names, said), chosen=chosen)
-            return self._function(inner, relation, scope, ctes)
+            call = inner.expression if isinstance(inner, exp.Dot) else inner
+            if not _postgres_call(call):
+                # As read in FROM: a function of the engine's may read any table.
+                raise ViewOutputUntraced(self.view, _call_name(call))
+            return self._function(call, relation, scope, ctes)
         if isinstance(relation, exp.Subquery) and isinstance(relation.this, exp.Values):
             return self._function(relation.this, relation, scope.parent or _Scope(None), ctes)
         if isinstance(relation, exp.Subquery) and not isinstance(relation.this, exp.Query):
@@ -1054,8 +1138,9 @@ class _Lineage:
             if table_id is not None:
                 given.add(table_id)
         outputs: Outputs = []
+        place = self._place(call)
         for column in command.get("output_columns") or []:
-            key = (id(call), column["name"])
+            key = (*place, column["name"])
             if key not in self.token_of:
                 self.token_of[key] = str(len(self.tokens))
                 self.tokens.append((frozenset(given), frozenset(inputs)))
@@ -1272,7 +1357,7 @@ def _traced(
     """:func:`output_lineage` with each code command output still its token
     (:meth:`_Lineage.expand`)."""
     lineage = _Lineage(view, gov, views, transforms, commands)
-    return lineage, lineage.of_query(_named_view(definition), {}, None)
+    return lineage, lineage.of_query(lineage.parsed(definition), {}, None)
 
 
 def lineage_of(outputs: Outputs, name: str) -> Lineage | None:
@@ -1326,14 +1411,19 @@ def table_reads(
     owned: Collection[str] = (),
     given: bool = True,
     unknown: list[str] | None = None,
+    transforms: Collection[str] = (),
+    calls: list[str] | None = None,
 ) -> Counter[int]:
     """Every registered table ``definition`` reads, anywhere in it, through the other ``views``
     it reads (each view's own table among them: its rules hold on its rows) and, unless not
     ``given``, as the tables a code command it calls is given (REQ-2249), each counted as often as
     it is read. A view among ``owned`` is its own table alone: what it reads is the system's
     (REQ-2282). A CTE is none of them, whatever it is named. Each relation that is no registered
-    table, view or command, nor a function of PostgreSQL's own (:func:`_built_in_relation`), is
-    named in ``unknown``."""
+    table, view or command, nor a function of PostgreSQL's own (:func:`_built_in_relation`, read
+    in FROM or through LATERAL), is named in ``unknown``. Each other call that is none of
+    PostgreSQL's own functions (:func:`_postgres_call`) nor a registered transform's (by
+    ``transforms``' names) is named in ``calls``: like such a function read as a relation, it may
+    read any table (REQ-2131)."""
     from provisa.compiler.cte_utils import physical_tables  # noqa: PLC0415
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
     from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
@@ -1342,11 +1432,28 @@ def table_reads(
     from provisa.mv.view_read import view_names  # noqa: PLC0415
 
     lowered = {name.lower(): command for name, command in commands.items()}
+    transformed = {name.lower() for name in transforms}
     names = view_names(views, table_map)
     found: Counter[int] = Counter()
     pending, seen = [definition], set()
     while pending:
-        tables = physical_tables(_named_view(pending.pop()))
+        tree = _named_view(pending.pop())
+        for lateral in tree.find_all(exp.Lateral):
+            inner = lateral.this
+            call = inner.expression if isinstance(inner, exp.Dot) else inner
+            if unknown is not None and _is_call(call) and not _postgres_call(call):
+                unknown.append(_alias_of(lateral))
+        for call in tree.walk():
+            relation = call.parent.parent if isinstance(call.parent, exp.Dot) else call.parent
+            if (
+                calls is not None
+                and _is_call(call)
+                and not isinstance(relation, (exp.Table, exp.Lateral))
+                and not _postgres_call(call)
+                and not _transform_called(call, transformed)
+            ):
+                calls.append(_call_name(call))
+        tables = physical_tables(tree)
         while tables:
             table = tables.pop()
             if (command := _command_of(table, lowered)) is not None:
@@ -1645,8 +1752,17 @@ def reader_rows(
 
     read_views = set(view_table_ids(gov.table_map, views).values())
     unknown: list[str] = []
-    read_tables = table_reads(definition, gov.table_map, views, commands, unknown=unknown)
-    if not _narrows(set(read_tables), bool(unknown), read_views, gov):
+    calls: list[str] = []
+    read_tables = table_reads(
+        definition,
+        gov.table_map,
+        views,
+        commands,
+        unknown=unknown,
+        transforms=state.column_transforms,
+        calls=calls,
+    )
+    if not _narrows(set(read_tables), bool(unknown or calls), read_views, gov):
         # REQ-2131: a reader whose rules narrow nothing reads the stored rows as they are; what
         # each output is computed from matters only to a mask, a hidden column or a rule.
         return exp.select(
@@ -1655,6 +1771,13 @@ def reader_rows(
                 for name in (apply_sql_name(p) for p, _ in gov.all_columns.get(view_table_id, []))
             )
         ).from_(_stored_as(reference, held))
+    if calls:
+        # REQ-2131 (lead decision, fail closed): a function that is none of PostgreSQL's nor a
+        # registered transform may read any table, so what its result is computed from is not
+        # known: a read the reader's rules narrow is refused, as of such a function in FROM.
+        raise ViewRelationUntraced(
+            view, calls[0], "a function that is none of PostgreSQL's nor a registered transform"
+        )
     lineage, traced = _traced(
         view,
         definition,

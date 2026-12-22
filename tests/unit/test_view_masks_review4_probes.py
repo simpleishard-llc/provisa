@@ -75,11 +75,15 @@ def test_a_call_sqlglot_types_but_postgresql_lacks_is_taken_to_return_a_set(call
 
 
 def test_a_user_split_of_a_masked_value_masks_the_rows_it_makes():
-    items = _read(
-        "SELECT id, split(ssn, ',') AS p FROM emp",
-        [("id", "integer"), ("p", "varchar")],
-        ("ssn",),
-    )
+    """Masked, or refused: a user function may also read any table (review 5, lead decision)."""
+    try:
+        items = _read(
+            "SELECT id, split(ssn, ',') AS p FROM emp",
+            [("id", "integer"), ("p", "varchar")],
+            ("ssn",),
+        )
+    except PermissionError:
+        return
     assert items["id"] != '"v"."id"'
 
 
