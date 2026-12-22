@@ -261,6 +261,15 @@ test.describe("Hasura v2 CE's console", () => {
         `[hasura console] ${label}: ${page.url()}\n${await page.locator("body").ariaSnapshot()}`,
       );
     };
+    // The first-run notices, set aside as the Provisa test sets aside its tour offer: the
+    // getting-started guide, fixed at the bottom right, and the version banner along the bottom
+    // both lie over the Connect Database button at the lane's 1280x720 (run 51168180942). Each is
+    // set aside by the key the console itself writes when the user closes it (Hasura's own e2e
+    // specs hide the guide the same way).
+    await page.addInitScript(() => {
+      localStorage.setItem("console:showConsoleOnboarding", "false");
+      localStorage.setItem("console:versionUpdateCheckLastClosed", "v2.51.9");
+    });
     const ui = new Recorder(page, () => null);
     const dataTab = page.locator('[data-test="data-tab-link"]');
     await ui.open(
