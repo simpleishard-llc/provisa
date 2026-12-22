@@ -311,3 +311,62 @@ def test_a_reader_with_no_mask_reads_a_parenthesized_join_as_stored():
     assert _read(definition, [("id", "integer")], ()) == {"id": '"v"."id"'}
     with pytest.raises(PermissionError, match="V003.*a parenthesized join"):
         _read(definition, [("id", "integer")], ("ssn",))
+
+
+def test_a_reader_with_rules_only_on_tables_the_view_does_not_read_reads_it_as_stored():
+    """Every role holds a rule on the signals tables (compiler.rls.org_scoped_signals): a rule
+    or mask on a table the definition does not read narrows nothing of it."""
+    from provisa.compiler.rls import read_rule
+    from provisa.mv.transform_view_rules import reader_rows
+    from provisa.security.masking import MaskingRule, MaskType
+
+    definition = "SELECT id, substr(name, 1, 3), date_part('year', now()) FROM fx.emp AS e"
+    gov = _gov([("id", "integer"), ("substr", "text"), ("date_part", "double")])
+    gov.table_map["signals"] = 9
+    gov.rls_rules = {9: read_rule("org_id = 'o'")}
+    gov.masking_rules[(9, "body")] = (MaskingRule(MaskType.constant, value="***"), "varchar")
+    read = reader_rows(
+        "fx.v", 2, exp.to_table("fx.v"), definition, gov, _state(), {}, {}, frozenset()
+    )
+    items = {e.alias_or_name: e.this.sql(dialect="postgres") for e in read.expressions}
+    assert items == {c: f'"v"."{c}"' for c in ("id", "substr", "date_part")}
+
+
+def test_a_definition_reading_an_unregistered_relation_is_traced_for_any_narrowed_reader():
+    definition = "SELECT o.id FROM fx.offices AS o"
+    assert _read(definition, [("id", "integer")], ()) == {"id": '"v"."id"'}
+    with pytest.raises(PermissionError, match="V003.*'o'"):
+        _read(definition, [("id", "integer")], ("ssn",))
+
+
+# --- a set-returning function chooses how many rows each row before it makes ----------------------
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "SELECT e.id FROM fx.emp AS e CROSS JOIN LATERAL generate_series(1, e.salary) AS g",
+        "SELECT e.id FROM fx.emp AS e, generate_series(1, e.salary)",
+        "SELECT e.id FROM fx.emp AS e CROSS JOIN LATERAL (SELECT g FROM generate_series(1, "
+        "e.salary) AS g) AS l",
+    ],
+)
+def test_a_set_returning_functions_row_count_is_in_every_outputs_lineage(definition):
+    """``SELECT id, count(*) FROM v GROUP BY id`` would give each salary in clear."""
+    assert (1, "salary") in _lineage(definition)["id"]
+    assert _read(definition, [("id", "integer")], ("salary",))["id"] != '"v"."id"'
+
+
+# --- a code command read again ----------------------------------------------------------------------
+
+
+def test_a_recursive_cte_over_a_code_command_is_traced():
+    definition = (
+        "WITH RECURSIVE r(emp_id, score, n) AS ("
+        "SELECT c.emp_id, c.score, 1 FROM pairup('fx.emp') AS c "
+        "UNION ALL SELECT c.emp_id, c.score, r.n + 1 FROM r JOIN pairup('fx.emp') AS c "
+        "ON c.emp_id = r.emp_id WHERE r.n < 3) "
+        "SELECT emp_id, score FROM r"
+    )
+    found = _lineage(definition)
+    assert (1, "ssn") in found["emp_id"] and (1, "ssn") in found["score"]

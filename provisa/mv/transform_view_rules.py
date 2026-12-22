@@ -527,6 +527,11 @@ class _Lineage:
         #: Each code command output's token: the tables its call is given, and every column of
         #: theirs it is computed from (REQ-2249).
         self.tokens: list[tuple[frozenset[int], Lineage]] = []
+        #: The token of each output of each command call, by the call and the output's name: a
+        #: call read again (a recursive CTE's next round) is read as the same outputs.
+        self.token_of: dict[tuple[int, str], str] = {}
+        #: Each view below, read once (:meth:`_of_view`).
+        self.of_views: dict[str, _Rows] = {}
 
     def columns_of(self, table_id: int) -> list[str]:
         return [name for name, _ in self.gov.all_columns.get(table_id, [])]
@@ -749,9 +754,12 @@ class _Lineage:
         visibility for the reader hold on it as an input's do; and what chose its rows."""
         from provisa.compiler.stage2 import view_table_id  # noqa: PLC0415
 
+        if view in self.of_views:
+            return self.of_views[view]
         outputs, chosen = self.rows(_named_view(self.views[view]), {}, None)
         table_id = view_table_id(view, self.table_map)
         if table_id is None:
+            self.of_views[view] = (outputs, chosen)
             return outputs, chosen
         table = self._table(table_id)
         found: Outputs = []
@@ -761,6 +769,7 @@ class _Lineage:
             if own is None:
                 raise ViewOutputUntraced(self.view, name)
             found.append((name, lineage | own))
+        self.of_views[view] = (found, chosen)
         return found, chosen
 
     def _table(self, table_id: int) -> _Source:
@@ -865,7 +874,7 @@ class _Lineage:
         ):
             raise ViewRelationUntraced(self.view, name, "read WITH ORDINALITY")
         if _defines_columns(relation):
-            return _Source([(folded_name(n), lineage) for n in names])
+            return _Source([(folded_name(n), lineage) for n in names], chosen=lineage)
         if name in _FUNCTION_COLUMNS:
             own = list(_FUNCTION_COLUMNS[name])
         elif name in _SCALAR_FUNCTIONS and not (
@@ -876,7 +885,9 @@ class _Lineage:
             own = [_alias_of(relation) if named else name]
         else:
             raise ViewRelationUntraced(self.view, name, "a function whose columns are not known")
-        return _Source(self._renamed([(c, lineage) for c in own], names, name))
+        # How many rows it returns for each row before it is computed from its arguments too:
+        # it chooses the rows of the SELECT reading it (VALUES has as many as it lists).
+        return _Source(self._renamed([(c, lineage) for c in own], names, name), chosen=lineage)
 
     def _command(self, call: exp.Table, command: dict) -> Outputs:
         """REQ-2249: a code command's rows are computed from the whole of each table it is
@@ -901,9 +912,11 @@ class _Lineage:
                 given.add(table_id)
         outputs: Outputs = []
         for column in command.get("output_columns") or []:
-            token = (_COMMAND_OUTPUT, str(len(self.tokens)))
-            self.tokens.append((frozenset(given), frozenset(inputs)))
-            outputs.append((column["name"], frozenset({token})))
+            key = (id(call), column["name"])
+            if key not in self.token_of:
+                self.token_of[key] = str(len(self.tokens))
+                self.tokens.append((frozenset(given), frozenset(inputs)))
+            outputs.append((column["name"], frozenset({(_COMMAND_OUTPUT, self.token_of[key])})))
         return outputs
 
     def _find(self, column: exp.Column, scope: _Scope) -> Lineage | None:
@@ -1169,6 +1182,7 @@ def table_reads(
     commands: Mapping[str, dict],
     owned: Collection[str] = (),
     given: bool = True,
+    unknown: list[str] | None = None,
 ) -> Counter[int]:
     """Every registered table ``definition`` reads, anywhere in it, through the other ``views``
     it reads (each view's own table among them: its rules hold on its rows) and, unless not
@@ -1202,6 +1216,8 @@ def table_reads(
                         found[own] += 1
             elif (table_id := table_id_of(table, table_map)) is not None:
                 found[table_id] += 1
+            elif unknown is not None and isinstance(table.this, exp.Identifier):
+                unknown.append(table.name)
     return found
 
 
@@ -1481,7 +1497,9 @@ def reader_rows(
             )
 
     read_views = set(view_table_ids(gov.table_map, views).values())
-    if not _narrows(read_views, gov):
+    unknown: list[str] = []
+    read_tables = table_reads(definition, gov.table_map, views, commands, unknown=unknown)
+    if not _narrows(set(read_tables), bool(unknown), read_views, gov):
         # REQ-2131: a reader whose rules narrow nothing reads the stored rows as they are; what
         # each output is computed from matters only to a mask, a hidden column or a rule.
         return exp.select(
@@ -1578,14 +1596,27 @@ def _stored_as(reference: exp.Table, held: str) -> exp.Table:
     return stored_table
 
 
-def _narrows(read_views: Collection[int], gov: "GovernanceContext") -> bool:
+def _narrows(
+    tables: Collection[int], unknown: bool, read_views: Collection[int], gov: "GovernanceContext"
+) -> bool:
     """Whether the reader has a row rule, a mask, members reading differently, or a column a view
-    hides from it, on any table: only then is what a stored view's outputs are computed from read
-    (REQ-2131). Any table, not only those the definition is read to name: a relation the trace
-    cannot resolve could be one of them, so such a reader is refused by name, never served."""
-    return bool(gov.rls_rules or gov.masking_rules or gov.member_reads) or any(
-        gov.visible_columns.get(table_id) is not None for table_id in read_views
-    )
+    hides from it, on any of ``tables`` a definition reads: only then is what a stored view's
+    outputs are computed from read (REQ-2131). A definition reading a relation that is no
+    registered table, view or command (``unknown``) could be reading one of them by another name:
+    any such rule of the reader's, on any table, narrows it."""
+    masked = {table_id for table_id, _ in gov.masking_rules}
+
+    def narrowed(table_id: int) -> bool:
+        return (
+            table_id in gov.rls_rules
+            or table_id in masked
+            or table_id in gov.member_reads
+            or (table_id in read_views and gov.visible_columns.get(table_id) is not None)
+        )
+
+    if unknown:
+        return any(narrowed(t) for t in {*gov.rls_rules, *masked, *gov.member_reads, *read_views})
+    return any(narrowed(table_id) for table_id in tables)
 
 
 def filters_rows(definition: str, gov: "GovernanceContext") -> bool:

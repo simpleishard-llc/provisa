@@ -395,11 +395,15 @@ def _with_outer_names(gov):
 
 @pytest.mark.parametrize("form", list(_FUNCTION_FORMS))
 def test_a_set_returning_functions_column_is_read_before_an_outer_one(form):
+    """Read in a LATERAL item, json_each_text's row count for each supplier is computed from its
+    raw_address: it chose the stored rows, so id is masked with it as well. Read in a subquery
+    of the select list, the function chooses no row of the view, and id stays in clear."""
     gov = _with_outer_names(_reader(masked=("raw_address",)))
     state = _state(MVStatus.FRESH, definition=_FUNCTION_FORMS[form])
     items = _items(_answered(_STATEMENT, state, gov))
     assert {items[c] for c in ("street", "city", "country")} == {_MASKED}
-    assert items["id"] == _STORED_ID
+    chosen = form == "a LATERAL derived table"
+    assert (items["id"] == _STORED_ID) is not chosen
 
 
 @pytest.mark.parametrize(
