@@ -595,6 +595,14 @@ class RegistryMarking:
             await record_build(self._build_state, mv.id, **outcome)
 
         async def mark(change: tuple[str, dict] | None) -> None:
+            import logging as _dl
+
+            _dl.getLogger("provisa.diag").warning(
+                "DIAG mark %s change=%s on_built=%s",
+                mv.id,
+                None if change is None else (change[0], sorted(change[1])),
+                on_built is not None,
+            )
             if change is not None and change[0] == "error":
                 registry.mark_refresh_failed(mv.id, change[1]["error"])
                 await record(error=change[1]["error"])
@@ -652,12 +660,23 @@ def _wire_views_reading(scheduler: Any, state: Any, log: Any, org_id: str) -> An
 
     def _landed(built: str) -> None:
         waiting = [node for node, inputs in state.views_awaiting_input.items() if built in inputs]
+        import logging as _dl
+
+        _dl.getLogger("provisa.diag").warning(
+            "DIAG landed %s awaiting=%s waiting=%s",
+            built,
+            dict(state.views_awaiting_input),
+            waiting,
+        )
         if not waiting:
             return
         for node in waiting:
             woken[node] = built
 
         async def _wire_again() -> None:
+            import logging as _dl
+
+            _dl.getLogger("provisa.diag").warning("DIAG wire_again start woken=%s", dict(woken))
             from provisa.core.request_context import reset_current_org, set_current_org
             from provisa.events import queue
 
@@ -936,6 +955,11 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         # learn its columns from: it is wired when that input's first build lands, not left off the
         # loop for the process's life.
         state.views_awaiting_input = _views_awaiting_an_input(mvs, _mv_cols, graph)
+        import logging as _dl
+
+        _dl.getLogger("provisa.diag").warning(
+            "DIAG wire_event_loop seed=%s awaiting=%s", seed, dict(state.views_awaiting_input)
+        )
         from provisa.core.request_context import require_current_org as _org_bound
 
         from provisa.mv.view_indexes import plan_view_indexes

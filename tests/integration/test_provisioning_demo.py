@@ -159,7 +159,7 @@ def server(stack, tmp_path_factory):
         config=str(_DEMO / "config.yaml"),
         control_plane="own",
         materialize_store_url=f"duckdb:///{home / 'store.duckdb'}",
-        env={**stack.env, "PROVISA_DATA_DIR": str(home / "provisa")},
+        env={**stack.env, "PROVISA_DATA_DIR": str(home / "provisa"), "PROVISA_TASK_DUMP_S": "420"},
         await_flight=True,
     )
     srv.start(timeout=400)
