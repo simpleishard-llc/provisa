@@ -193,7 +193,7 @@ def test_the_lane_runs_the_provisioning_project_alone_with_one_worker():
     names = {body["with"]["artifact-name"] for body in jobs.values()}
     assert names == {
         "playwright-report-core-${{ matrix.shard }}of2",
-        "playwright-report-core-provisioning",
+        "playwright-report-core-provisioning-${{ matrix.shard }}of2",
     }
     # The provisioning job is the one that starts SQL Server's primer.
     assert jobs["provisioning"]["with"]["odbc"] is True
