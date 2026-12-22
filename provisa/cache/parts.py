@@ -56,6 +56,8 @@ from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Sequen
 from dataclasses import dataclass, field
 from typing import Any
 
+from provisa.api.engine_error_names import client_text, client_value
+from provisa.api.errors import ApiError
 from provisa.api.json_response import dumps
 from provisa.cache import room
 from provisa.cache.store import reading_s
@@ -188,12 +190,25 @@ async def _guarded(
         if landing:
             raise
         log.warning("GraphQL root %r failed: %s", name, exc.error)
-        errors.append({"message": str(exc.error), "path": [name]})
+        errors.append(_root_error(name, exc.error))
     except Exception as exc:  # noqa: BLE001 -- reported in the answer's errors, by field
         if _deadline_passed(exc):
             raise
         log.warning("GraphQL root %r failed part way: %s", name, exc, exc_info=True)
-        errors.append({"message": str(exc), "path": [name]})
+        errors.append(_root_error(name, exc))
+
+
+def _root_error(name: str, exc: BaseException) -> dict:
+    """A streamed root's failure in the answer's errors, naming the field. An :class:`ApiError`
+    is written as a refused root field is (``api.data.endpoint._field_error``): its message, and
+    its code and params under ``extensions``, told as a client is told them (REQ-2087)."""
+    if isinstance(exc, ApiError):
+        return {
+            "message": client_text(str(exc.detail)),
+            "path": [name],
+            "extensions": {"code": exc.code, "params": client_value(exc.params)},
+        }
+    return {"message": str(exc), "path": [name]}
 
 
 @dataclass
