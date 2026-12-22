@@ -688,7 +688,15 @@ export default defineConfig({
           // A single-worker run measured a cold boot of 18-30 s on this code (infra: flight/minio/results
           // alone is 12-16 s), which sat on the 30 s line and timed out; the floor keeps a local
           // one-worker run inside the budget a four-worker CI run always had.
-          timeout: Math.max(90000, 30000 * CORE_BACKENDS.length),
+          // That 18-30 s figure is out of date. Across 84 single-worker CI boots of the core lane on
+          // 2026-12-21, the lifespan alone (begin to "prod-baseline") took 30-77 s, median 57 s. The
+          // runner adds about 14 s of import before the lifespan begins and about 3 s of listeners
+          // after it. Run 50819214983 (shard 1/2) needed about 94 s from launch to /health and
+          // missed the old 90 s floor by 4 s. Runs 50812837388, 50798599752, 50732798876 and
+          // 50730801980 failed the same way. Their phases were uniformly about 1.5x slower than a
+          // passing run's, so the cause was a slower runner, not a regression in any one phase.
+          // A 180 s floor is about twice the worst launch-to-ready time observed.
+          timeout: Math.max(180000, 30000 * CORE_BACKENDS.length),
         })),
         // The fresh-install backend (E2E_FRESH_API_PORT above): the core backends' environment, on
         // its own ports, data dir, config, org and control plane.
