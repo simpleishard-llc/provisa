@@ -784,7 +784,11 @@ def _prose_values(text: str) -> list[tuple[int, int]]:
         after_word = (
             not parted
             and not _counts_tokens(text, start, end)
-            and any(m["marker"] is None for m in _CREDENTIAL_WORD.finditer(word))
+            and any(
+                m["marker"] is None
+                and not _in_url_path(text, token.start() + m.start(), token.start() + m.end())
+                for m in _CREDENTIAL_WORD.finditer(word)
+            )
         )
         bare = text[start:end].lower()
         after_mark = bare in _PROSE_VALUE_MARKS or (in_clause and bare.endswith("="))
@@ -1949,6 +1953,34 @@ def _counts_tokens(text: str, start: int, end: int) -> bool:
     return any(m.end() == end for m in _COUNTED_TOKENS.finditer(text, window, end))
 
 
+#: What ends a URL path's segment, or the path: a slash, the query, the fragment, a space or a
+#: quote.
+_PATH_SEGMENT_END = frozenset("/?#\"'` \t\r\n")
+
+
+def _in_url_path(text: str, start: int, end: int) -> bool:
+    """Whether the word from ``start`` to ``end`` lies in a segment of a URL path: a segment written
+    after a ``/``, holding no ``=``, of a path that begins with ``/`` or a scheme's ``://``
+    (``GET /admin/orgs/e2e/secrets HTTP/1.1``). Such a segment names a resource, not a credential's
+    field, so no value follows it (REQ-2087; a uvicorn access line's client address, HTTP version
+    and status are shown whole). A query string's key (``?token=x``) is no segment: it is still
+    read. Reads only the path around the word."""
+    first = start
+    while first > 0 and text[first - 1] not in _PATH_SEGMENT_END:
+        first -= 1
+    if first == 0 or text[first - 1] != "/":
+        return False
+    last = end
+    while last < len(text) and text[last] not in _PATH_SEGMENT_END:
+        last += 1
+    if "=" in text[first:last]:
+        return False
+    head = first - 1
+    while head > 0 and not text[head - 1].isspace() and text[head - 1] not in "\"'`(":
+        head -= 1
+    return text[head] == "/" or "://" in text[head:first]
+
+
 def _credential_word_statements(
     sql: _Statements, keys: set[int], named: set[int]
 ) -> list[tuple[int, int]]:
@@ -1987,7 +2019,7 @@ def _credential_word_statements(
     at = sql.begin
     while (word := _CREDENTIAL_WORD.search(text, at, sql.stop)) is not None:
         at = word.end()
-        if word["marker"] is not None:
+        if word["marker"] is not None or _in_url_path(text, word.start(), word.end()):
             continue
         region = sql.region_at(word.start())
         if region is not None:
