@@ -342,12 +342,12 @@ jobs:
       - name: Every bundle is staged, none fetched
         run: uv run --no-sync python -m provisa.runtime_deps.pgwire_bundles
 
-  # The real key of the tests' own jars, kept (a hit asks Maven Central for nothing; a miss fetches
-  # each once), then a lane's restore on a runner without them: what comes back is every jar, each
-  # the pinned one. A branch with main's pins saves none, so when main's entry is gone as well the
-  # restore brings back nothing, and says so.
+  # The real key of the tests' own jars, primed (a hit asks Maven Central for nothing; a miss
+  # fetches each once and uploads them as the run's artifact), then a lane's restore on a runner
+  # without them: what comes back, from the cache or from the run's artifact, is every jar, each
+  # the pinned one, and none is fetched.
   maven-jars:
-    name: action / maven-jars (keep, then a restore that brings every jar back)
+    name: action / maven-jars (prime, then a restore that brings every jar back)
     needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -356,10 +356,10 @@ jobs:
       - uses: ./.github/actions/setup-python
         with:
           cache: "true"
-      - name: Keep
+      - name: Prime
         uses: ./.github/actions/maven-jars
         with:
-          phase: keep
+          phase: prime
           script: tests/maven_jars.py
           path: ~/.cache/provisa-test-jars
       - name: Remove the local jars
@@ -372,14 +372,7 @@ jobs:
           script: tests/maven_jars.py
           path: ~/.cache/provisa-test-jars
       - name: Every jar is back, each the pinned one, none fetched
-        env:
-          HIT: ${{ steps.restore.outputs.cache-hit }}
         run: |
-          if [ "$HIT" != true ]; then
-            [ ! -e ~/.cache/provisa-test-jars ]
-            echo "::warning::main keeps no entry and this branch has main's pins: nothing restored"
-            exit 0
-          fi
           uv run --no-sync python - <<'EOF'
           import urllib.request
 
