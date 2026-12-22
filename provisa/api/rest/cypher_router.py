@@ -773,6 +773,10 @@ async def _session_write(
             503, "data.no_schema_for_role", f"No schema for role '{role_id}'", role_id=role_id
         )
 
+    #: The columns and drawn columns (graph_columns) of the last read made for the statement:
+    #: a write followed by reads answers with its rest's, the last read made (ephemeral.then).
+    read_shape: list[tuple[list[str], dict[str, str]]] = []
+
     async def run(statement: str, values: dict) -> dict:
         answer = await _answer(
             CypherRequest(query=statement, params=values),
@@ -790,6 +794,7 @@ async def _session_write(
 
     async def run_read(statement: str, values: dict) -> list[dict]:
         content = await run(statement, values)
+        read_shape.append((list(content["columns"]), dict(content["graph_columns"])))
         return [
             dict(zip(content["columns"], r)) if not isinstance(r, dict) else r
             for r in content["rows"]
@@ -823,16 +828,31 @@ async def _session_write(
         held = graph_session.bound()
         assert held is not None, "an ephemeral write is made in the principal's graph session"
         held.wrote = True
-    # A write followed by reads answers with the rest's rows (REQ-2176).
+    # A write followed by reads answers with the rest's rows (REQ-2176), as a read answers them:
+    # each row keyed by the names returned, and the columns drawn as the rest's read draws them.
     columns, rows = seam.rows_of(made, temp)
     return JSONResponse(
         content={
             "type": "cypher",
             "columns": columns,
-            "rows": rows,
+            "rows": [dict(zip(columns, row, strict=True)) for row in rows],
+            "graph_columns": _drawn_of(columns, read_shape),
             **_counters(counted, body.query),
         }
     )
+
+
+def _drawn_of(
+    columns: list[str], read_shape: list[tuple[list[str], dict[str, str]]]
+) -> dict[str, str]:
+    """The drawn columns of a session write's answer of ``columns``: none for a write that answers
+    no columns; else its rest's, which is the last read the write made (ephemeral.then)."""
+    if not columns:
+        return {}
+    assert read_shape, "a session write answering columns answers its rest's read"
+    read_columns, drawn = read_shape[-1]
+    assert read_columns == columns, (read_columns, columns)
+    return drawn
 
 
 def _counters(counted: Any, statement: str) -> dict[str, Any]:
