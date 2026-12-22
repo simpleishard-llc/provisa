@@ -408,7 +408,9 @@ export async function registerGrpcRemote(page: Page, port: number): Promise<Regi
 
   // REQ-322: adding the source registers nothing; the table is registered on its own.
   // The offered (registered) name keeps the proto's names; SQL addresses it by its snake case alias
-  // <namespace>__animal_catalog__list_breeds (REQ-325).
+  // <namespace>__animal_catalog__list_breeds (REQ-325), qualified by its domain (REQ-641): the physical
+  // schema qualifies only its stored name, and a qualified name never falls back to the bare one
+  // (REQ-1366). registerOfferedTable registers it in domain pet-store.
   await registerOfferedTable(page, sourceId, "grpc_remote", "ListBreeds", [
     "name",
     "species",
@@ -418,7 +420,7 @@ export async function registerGrpcRemote(page: Page, port: number): Promise<Regi
   return {
     label: "grpc_remote",
     sourceId,
-    sql: `SELECT name, species FROM grpc_remote.${namespace}__animal_catalog__list_breeds ORDER BY name`,
+    sql: `SELECT name, species FROM pet_store.${namespace}__animal_catalog__list_breeds ORDER BY name`,
     assertRows: (rows) => {
       expect(rows).toHaveLength(3);
       expect(rows.map((r) => r[0])).toEqual(["Holland Lop", "Labrador Retriever", "Siamese"]);
