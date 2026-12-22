@@ -245,7 +245,9 @@ def test_the_span_switch_gives_every_channel_the_redacted_copy():
     exports = otel_setup._SpanExports()
     exports.set("a", _Channel())
     exports.set("b", _Channel())
-    otel_setup._span_switch(exports).on_end(_span())
+    switch = otel_setup._span_switch(exports)
+    switch.on_end(_span())
+    assert switch.handed_on(5.0)  # REQ-2442: handed on off the thread that ended it
     assert seen == ["query [REDACTED:auto:pw]"] * 2
 
 
