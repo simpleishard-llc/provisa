@@ -44,13 +44,17 @@ def _trace(events: list[dict]) -> str:
     return "\n".join(json.dumps(e) for e in events) + "\n"
 
 
-def _failed_test(results: Path, name: str, events: list[dict] | None) -> None:
+def _failed_test(
+    results: Path, name: str, events: list[dict] | None, browser: list[dict] | None = None
+) -> None:
     test_dir = results / name
     test_dir.mkdir(parents=True)
     (test_dir / "error-context.md").write_text("# page snapshot\n")
     if events is not None:
         with zipfile.ZipFile(test_dir / "trace.zip", "w") as archive:
             archive.writestr("test.trace", _trace(events))
+            if browser is not None:
+                archive.writestr("0-trace.trace", _trace(browser))
 
 
 def test_the_open_step_and_the_ended_ones_before_it_are_printed_with_where_the_spec_called_them(
@@ -93,6 +97,34 @@ def test_the_open_step_and_the_ended_ones_before_it_are_printed_with_where_the_s
         "  ERROR: strict mode violation",
         '  OPEN   Click {"selector": "internal:role=option"}'
         "  @ syncing-admin.spec.ts:70 < syncing-admin.spec.ts:88",
+    ]
+
+
+def test_the_call_log_of_each_browser_call_that_did_not_end_well_is_printed(tmp_path: Path, capsys):
+    step = {"type": "before", "callId": "s1", "startTime": 1, "title": "Click", "stack": _frame(70)}
+    browser = [
+        {"type": "before", "callId": "c1", "title": "Fill", "method": "fill"},
+        {"type": "log", "callId": "c1", "message": "filled"},
+        {"type": "after", "callId": "c1"},
+        {"type": "before", "callId": "c2", "title": "Click", "method": "click"},
+        *[{"type": "log", "callId": "c2", "message": f"attempt #{n}"} for n in range(1, 11)],
+        {"type": "log", "callId": "c2", "message": "<div> intercepts pointer events"},
+        {"type": "after", "callId": "c2", "error": {"message": "Target closed"}},
+    ]
+    _failed_test(tmp_path, "t-core", [step], browser)
+
+    assert _module().main(["x", str(tmp_path)]) == 0
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[:3] == [
+        "=== steps of t-core",
+        "  OPEN   Click  @ syncing-admin.spec.ts:70",
+        "  call   Click",
+    ]
+    # The last lines of the stuck call's log only; the call that ended well is not printed.
+    assert [line.strip() for line in out[3:]] == [
+        *[f"attempt #{n}" for n in range(4, 11)],
+        "<div> intercepts pointer events",
     ]
 
 

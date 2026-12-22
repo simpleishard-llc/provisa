@@ -37,6 +37,11 @@ from pathlib import Path
 
 #: The ended steps printed before the open ones: enough to see what led up to the stop.
 LAST_ENDED = 12
+#: The browser calls that did not end well whose own log is printed, latest last, and the log
+#: lines of each (Playwright's call log: what an action waited on, such as an element that
+#: intercepts its pointer events).
+LAST_STUCK_CALLS = 3
+LAST_LOG_LINES = 8
 
 
 def _where(stack: list[dict] | None) -> str:
@@ -81,6 +86,27 @@ def steps_of(trace: bytes) -> tuple[list[dict], list[tuple[dict, dict]]]:
     return open_steps, ended
 
 
+def stuck_calls(trace: bytes) -> list[tuple[dict, list[str]]]:
+    """The browser calls of one context trace that never ended or ended in an error, in start
+    order, each with its call log."""
+    started: dict[str, dict] = {}
+    logs: dict[str, list[str]] = {}
+    stuck: list[str] = []
+    for line in trace.decode("utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        kind, call = event.get("type"), event.get("callId")
+        if kind == "before":
+            started[call] = event
+            stuck.append(call)
+        elif kind == "log" and call in started:
+            logs.setdefault(call, []).append(str(event.get("message", "")))
+        elif kind == "after" and call in started and not event.get("error"):
+            stuck.remove(call)
+    return [(started[call], logs.get(call, [])) for call in stuck]
+
+
 def report(test_dir: Path) -> None:
     print(f"=== steps of {test_dir.name}")
     trace = test_dir / "trace.zip"
@@ -92,12 +118,22 @@ def report(test_dir: Path) -> None:
             print("  the trace holds no test.trace")
             return
         open_steps, ended = steps_of(archive.read("test.trace"))
+        calls = [
+            call
+            for name in archive.namelist()
+            if name.endswith(".trace") and name != "test.trace"
+            for call in stuck_calls(archive.read(name))
+        ]
     for begun, end in ended[-LAST_ENDED:]:
         error = (end.get("error") or {}).get("message", "")
         tail = f"  ERROR: {error.splitlines()[0]}" if error else ""
         print(f"  ended  {_title(begun)}  @ {_where(begun.get('stack'))}{tail}")
     for step in open_steps:
         print(f"  OPEN   {_title(step)}  @ {_where(step.get('stack'))}")
+    for call, log in calls[-LAST_STUCK_CALLS:]:
+        print(f"  call   {_title(call)}")
+        for message in log[-LAST_LOG_LINES:]:
+            print(f"           {message}")
 
 
 def main(argv: list[str]) -> int:
