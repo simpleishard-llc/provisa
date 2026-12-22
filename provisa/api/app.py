@@ -3938,6 +3938,21 @@ async def _rebuild_schemas_impl(
         from provisa.entitlements.store import write_role_rows
 
         await write_role_rows(cast("Connection", _names_conn))
+        # REQ-2282: each domain a kept library document relates to owns its documents and
+        # sections tables -- registered here, so a domain created or reached by a whole-org
+        # document is served as the library now stands. A domain whose last document left keeps
+        # its tables, empty, with its stewards' rules.
+        from provisa.reference_library.domain_tables import sync as _sync_library_tables
+
+        await _sync_library_tables(cast("Connection", _names_conn))
+        # REQ-2281 (amended 2026-12-01): each entity's hub and values view, and each domain's link
+        # and edge view, registered as the model now declares them. Before the stamp read for the
+        # same reason: a registration advances it, and a build loaded at the stamp before its own
+        # registrations leaves this worker behind the model it stored, refusing to replace the
+        # rows of a view the registration redefined (mv.refresh: model_current).
+        from provisa.entities.views import sync as _sync_entity_views
+
+        await _sync_entity_views(cast("Connection", _names_conn))
 
     _build.phase(rebuild_trace.STAMP_READ)
     _stamped_runtime = state._active_runtime()
@@ -4002,18 +4017,6 @@ async def _rebuild_schemas_impl(
     _build.phase(rebuild_trace.TABLES)
     async with state.model_db.acquire() as conn:
         _pg = cast("Connection", conn)
-        # REQ-2282: each domain a kept library document relates to owns its documents and
-        # sections tables -- registered here, so a domain created or reached by a whole-org
-        # document is served as the library now stands. A domain whose last document left keeps
-        # its tables, empty, with its stewards' rules.
-        from provisa.reference_library.domain_tables import sync as _sync_library_tables
-
-        await _sync_library_tables(_pg)
-        # REQ-2281 (amended 2026-12-01): each entity's hub and values view, and each domain's link
-        # and edge view, registered as the model now declares them, before the tables are read.
-        from provisa.entities.views import sync as _sync_entity_views
-
-        await _sync_entity_views(_pg)
         tables = await _fetch_tables(_pg)
         # REQ-1942: a table generated into a synthetic store is read as an ordinary table.
         from provisa.synthetic.datasets import as_generated, synthetic_sources
