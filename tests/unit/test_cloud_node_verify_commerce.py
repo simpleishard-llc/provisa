@@ -80,9 +80,13 @@ def test_the_assertion_runs_after_the_restart_in_both_deploy_scripts():
         # The arms: each runs its steps as one ;-separated line.
         if "; verify_commerce" in line
     ]
-    assert len(arms) >= 4
+    assert len(arms) >= 5
     for arm in arms:
-        assert "restart;" in arm and arm.index("restart;") < arm.index("verify_commerce"), arm
+        # The commerce arm (REQ-2424) restarts through commerce_recreate, and only when a value
+        # changed; with none changed the running stack already holds the values it checks. It is
+        # named by its push_commerce_replace step.
+        step = "commerce_recreate;" if "push_commerce_replace;" in arm else "restart;"
+        assert step in arm and arm.index(step) < arm.index("verify_commerce"), arm
     release = [
         line.strip() for line in (scripts / "deploy-cloud-release.sh").read_text().splitlines()
     ]
