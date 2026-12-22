@@ -1430,6 +1430,14 @@ class AppState:
         self._active_runtime().entity_held_inputs = value
 
     @property
+    def entity_held_whole(self) -> frozenset[tuple[str, int]]:  # REQ-2281
+        return self._active_runtime().entity_held_whole
+
+    @entity_held_whole.setter
+    def entity_held_whole(self, value: frozenset[tuple[str, int]]) -> None:
+        self._active_runtime().entity_held_whole = value
+
+    @property
     def masked_columns(self) -> list[tuple[int, str, list[dict], str]]:
         return self._active_runtime().masked_columns
 
@@ -3705,6 +3713,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.entity_link_inputs = model.entity_link_inputs  # REQ-2281
     _rt.entity_value_inputs = model.entity_value_inputs  # REQ-203
     _rt.entity_held_inputs = model.entity_held_inputs  # REQ-2281
+    _rt.entity_held_whole = model.entity_held_whole  # REQ-2281
     if _rt.data_mode == TEST_FAKE:
         async with state.model_db.acquire() as conn:
             await _load_masking_rules(
@@ -4496,8 +4505,11 @@ async def _rebuild_schemas_impl(
 
         rls_rules = with_link_rules(rls_rules, tables, state.entity_link_inputs, roles)
         # REQ-2281 (amended 2026-12-14): each hub and values table's rows held to their sources.
-        from provisa.entities.governance import with_held_rules
+        from provisa.entities.governance import held_whole, with_held_rules
 
+        state.entity_held_whole = held_whole(
+            rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
+        )
         rls_rules = with_held_rules(
             rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
         )

@@ -88,13 +88,16 @@ class KeptReads:
                 )
         return out
 
-    def _whole(self, columns: dict[int, set[str]]) -> bool:
+    def _whole(self, columns: dict[int, set[str]], held: Collection[int] = ()) -> bool:
+        """``held``: tables of ``columns`` whose row rule is a hub or values table's held rule of
+        a role reading every source of its rows whole (``governance.held_whole``)."""
         from provisa.entities.governance import reads_whole
 
+        gov = self._gov
         if (
             not columns
-            or self._gov is None
-            or not all(reads_whole(t, named, self._gov) for t, named in columns.items())
+            or gov is None
+            or not all(reads_whole(t, named, gov, held=t in held) for t, named in columns.items())
             or not all(self._whole_behind(t) for t in columns)
         ):
             return False
@@ -170,7 +173,11 @@ class KeptReads:
         hub_id = served_ids(self._served.values()).get((HUB, entity))
         if hub_id is None:
             return False
-        return self._whole({hub_id: set(_HUB_NAMES)})
+        # REQ-2281 (amended 2026-12-14): every role's read of a hub is held to its sources; the
+        # names are shown to one whose rule withholds no row of a known source.
+        if (self._role_id, hub_id) not in self._state.entity_held_whole:
+            return False
+        return self._whole({hub_id: set(_HUB_NAMES)}, held={hub_id})
 
     async def approved(self, what: str) -> None:
         """Ask the approval hook for every table a value admitted here was copied from; none

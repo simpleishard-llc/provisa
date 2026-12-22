@@ -102,6 +102,9 @@ class GovernedModel:
     # from (provisa.entities.governance.HeldInput): its rows of a source a role does not read
     # whole are withheld from it.
     entity_held_inputs: list[Any] = field(default_factory=list)
+    # REQ-2281 (amended 2026-12-14): (role id, table id) of each hub and values table whose rule a
+    # role is given withholds no row of a known source (provisa.entities.governance.held_whole).
+    entity_held_whole: frozenset[tuple[str, int]] = field(default_factory=frozenset)
     # REQ-1942: why every request into this environment is refused, while it stands -- a Test
     # (fake) environment whose model holds a sensitive column with no fake. None when the
     # environment serves.

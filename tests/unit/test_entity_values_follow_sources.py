@@ -12,8 +12,10 @@
 hub or values table only where it reads the column the value came from whole -- served, in a
 domain it reaches, with no mask and no row rule on it, and of a view, nothing narrowed behind it.
 Any other value, and one whose source cannot be told, is withheld. A value of a retired hub row is
-judged by the column it came from after that column stops feeding the entity. A role reading every
-source whole is given no rule."""
+judged by the column it came from after that column stops feeding the entity. Every role is given
+the rule, one reading every source whole too, so a row of a source the rules do not know is
+withheld; a row naming no source of its own is shown only to a role reading one of the entity's
+sources whole."""
 
 # Requirements: REQ-203, REQ-2281
 
@@ -29,6 +31,7 @@ from provisa.entities.governance import (
     HeldInput,
     entity_value_sources,
     held_inputs,
+    held_whole,
     value_inputs,
     with_held_rules,
 )
@@ -94,6 +97,12 @@ def _withholds(rules: list[dict], role: str, table_id: int, ref: str) -> bool:
     return rule is not None and f"'{ref}'" not in rule
 
 
+def _shows(rules: list[dict], role: str, table_id: int, ref: str) -> bool:
+    """Whether ``role``'s rule on ``table_id`` shows the rows of source ``ref``."""
+    rule = _rule(rules, role, table_id)
+    return rule is not None and f"'{ref}'" in rule
+
+
 def _values_read(rule: str | None) -> list[tuple]:
     """The values rows a reader is given under ``rule``."""
     db = duckdb.connect()
@@ -108,14 +117,41 @@ def _values_read(rule: str | None) -> list[tuple]:
     return sorted(db.execute(f"SELECT value FROM v{where}").fetchall())
 
 
-def test_a_role_reading_every_source_whole_is_given_no_rule():
+def test_a_role_reading_every_source_whole_is_given_the_rule_of_every_known_source():
+    # A row naming a source the rules do not know (recorded by a build after this schema build),
+    # or none (a NULL source_ref, written before sources were recorded), is withheld from it too.
     rules = with_held_rules([], _tables(), _inputs(), _roles("a"), {})
-    assert rules == []
+    values = _rule(rules, "a", _VALUES)
+    assert values == "(role = 'broader') OR (source_ref IN ('accounts.email', 'customers.name'))"
+    assert _values_read(values) == [("a@x.com",), ("acme",), ("h9",)]
+    assert _rule(rules, "a", _HUB) == (
+        "(display_source IS NULL) OR (display_source IN ('accounts.email', 'customers.name'))"
+    )
+
+
+def test_a_role_reading_no_source_whole_is_shown_no_row():
+    # A hub row with no name and a broader row name no source of their own: shown only to a role
+    # reading at least one of the entity's sources whole.
+    rules = with_held_rules([], _tables(), _inputs(), _roles("a", reach=("hr",)), {})
+    assert _rule(rules, "a", _VALUES) == "FALSE"
+    assert _rule(rules, "a", _HUB) == "FALSE"
+
+
+def test_a_role_reading_every_source_whole_reads_the_hub_and_values_whole():
+    # What a read of their values (an alias review's hub names) judges them by in place of the
+    # rule: every source read whole, and no rule resolved for the table before.
+    resolved = [
+        {"role_id": "c", "table_id": _HUB, "filter_expr": sqlglot.parse_one("retired = FALSE"),
+         "right": "R"},
+    ]  # fmt: skip
+    tables = _tables(email_readers=("a", "c"))
+    whole = held_whole(resolved, tables, _inputs(), _roles("a", "b", "c"), {})
+    assert whole == frozenset({("a", _HUB), ("a", _VALUES), ("c", _VALUES)})
 
 
 def test_a_value_of_a_column_the_role_is_not_served_is_withheld():
     rules = with_held_rules([], _tables(email_readers=("a",)), _inputs(), _roles("a", "b"), {})
-    assert _rule(rules, "a", _VALUES) is None
+    assert _shows(rules, "a", _VALUES, "accounts.email")
     values = _rule(rules, "b", _VALUES)
     assert values == "(role = 'broader') OR (source_ref IN ('customers.name'))"
     # The broader entities' hub rows are no copied value; a value whose source cannot be told,
@@ -189,7 +225,7 @@ def test_a_retired_rows_value_is_judged_by_the_column_it_came_from():
         "legacy.name": frozenset({(30, "name")}),
     }
     rules = with_held_rules([], tables, _inputs(recorded, tables), _roles("a", "b"), {})
-    assert _rule(rules, "a", _HUB) is None
+    assert _shows(rules, "a", _HUB, "legacy.name")
     assert _withholds(rules, "b", _HUB, "legacy.name")
     asked = value_inputs([recorded], _DECLARED, [], [], _IDS)
     assert 30 in asked[_HUB] and 30 in asked[_VALUES]
@@ -233,8 +269,52 @@ def test_a_found_name_is_judged_by_every_scanned_text():
     texts = [(_CUSTOMERS, "name"), (_ACCOUNTS, "email")]
     inputs = held_inputs([], [], builtin, texts, ids, _tables(email_readers=("a",)), {})
     rules = with_held_rules([], _tables(email_readers=("a",)), inputs, _roles("a", "b"), {})
-    assert _rule(rules, "a", 9201) is None
+    assert _shows(rules, "a", 9201, "text:found")
     assert _withholds(rules, "b", 9201, "text:found")
+
+
+def test_a_found_name_is_judged_by_every_text_its_builds_recorded():
+    # REQ-2281 (amended 2026-12-14): accounts.email is scanned no more; its found names are still
+    # judged by it. With no text scanned or recorded, they are withheld from every role.
+    recorded = [{"ref": "text:found", "table_id": _ACCOUNTS, "column_name": "email"}]
+    builtin = [{"name": "text_person", "value_sources": recorded}]
+    ids = {(HUB, "text_person"): 9201, (VALUES, "text_person"): 9202}
+    tables = _tables(email_readers=("a",))
+    inputs = held_inputs([], [], builtin, [(_CUSTOMERS, "name")], ids, tables, {})
+    rules = with_held_rules([], tables, inputs, _roles("a", "b"), {})
+    assert _shows(rules, "a", 9201, "text:found")
+    assert _withholds(rules, "b", 9201, "text:found")
+    none = held_inputs([], [], [{"name": "text_person"}], [], ids, tables, {})
+    rules = with_held_rules([], tables, none, _roles("a"), {})
+    assert _withholds(rules, "a", 9201, "text:found")
+
+
+@pytest.mark.asyncio
+async def test_a_text_entitys_build_records_the_texts_scanned_and_keeps_them(
+    plane,  # noqa: F811
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from provisa.entities.text import found
+
+    term_id, ids = plane
+    scanned = [SimpleNamespace(table_id=ids["accounts"], column_name="email")]
+
+    async def load_targets(_conn):
+        return scanned
+
+    monkeypatch.setattr("provisa.entities.text.scope.load_targets", load_targets)
+    async with appmod.state.model_db.acquire() as conn:
+        await store.record_value_sources(conn, "text_person", ())
+        scanned = []  # the column is untagged
+        await store.record_value_sources(conn, "text_person", ())
+        assert await found.found_texts(conn) == [(ids["accounts"], "email")]
+        rows = {r["name"]: r for r in await found.builtin_held_rows(conn)}
+    assert rows["text_person"]["value_sources"] == [
+        {"ref": "text:found", "table_id": ids["accounts"], "column_name": "email"}
+    ]
+    assert rows["text_organization"]["value_sources"] == []
 
 
 @pytest.mark.asyncio

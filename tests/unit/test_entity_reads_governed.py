@@ -301,9 +301,11 @@ async def steward(plane, monkeypatch):  # noqa: F811
     await _create(term_id)
     await ground_name(ids["customers"])
     # REQ-2281 (amended 2026-12-01): the party hub, a registered view of the build's tables.
-    hub, held = 9001, {"all_columns": {}, "visible_columns": {}}
+    hub, held = 9001, {"all_columns": {}, "visible_columns": {}, "rls_rules": {}}
     held["all_columns"][hub] = []
     held["visible_columns"][hub] = None
+    # REQ-2281 (amended 2026-12-14): every role's read of a hub is held to its sources.
+    held["rls_rules"][hub] = "display_source IN ('customers.name')"
 
     async def vetoes(_name, _domains):
         return [_veto("crm")]
@@ -329,18 +331,25 @@ async def steward(plane, monkeypatch):  # noqa: F811
     for read in (vetoes, blocks, column_aliases, alias_evidence, name_weights):
         monkeypatch.setattr(_entity_tables, read.__name__, read)
 
-    async def scanned_texts(_conn):
-        # REQ-2281 (amended 2026-12-14): billing's accounts.name is the one scanned text.
+    async def found_texts(_conn):
+        # REQ-2281 (amended 2026-12-14): billing's accounts.name is the one text a found name may
+        # have come from.
         return [(ids["accounts"], "name")]
 
-    from provisa.api import _entity_admission
+    monkeypatch.setattr("provisa.entities.text.found.found_texts", found_texts)
 
-    monkeypatch.setattr(_entity_admission, "scanned_texts", scanned_texts, raising=False)
-
-    def serve(**rules: Any) -> int:
+    def serve(whole: bool = True, **rules: Any) -> int:
+        """``whole``: the steward reads every source of the hub's rows whole, so its rule on the
+        hub withholds no row of a known source (``governance.held_whole``)."""
         for field, entries in held.items():
             rules[field] = {**entries, **rules.get(field, {})}
         serve_as(monkeypatch, ids, **rules)
+        monkeypatch.setattr(
+            appmod.state,
+            "entity_held_whole",
+            frozenset({("entity_steward", hub)}) if whole else frozenset(),
+            raising=False,
+        )
         view = hub_table("party")
         appmod.state.tables.append(
             {
@@ -425,7 +434,7 @@ async def test_a_review_holds_back_the_names_a_steward_does_not_read(steward, ca
 @pytest.mark.parametrize("case", list(_HELD_BACK))
 async def test_a_review_names_no_name_found_in_a_text_the_steward_does_not_read(steward, case):
     # REQ-2281 (amended 2026-12-14): a name found in text records no text it came from, so it is
-    # shown only to a steward reading every scanned text whole.
+    # shown only to a steward reading every text it may have come from whole.
     steward.serve(**_HELD_BACK[case](steward.texts))
     out = await _review()
     assert [s["alias"] for s in out["suggestions"]] == ["A1", "A2"] and out["hidden_count"] == 1
@@ -433,6 +442,14 @@ async def test_a_review_names_no_name_found_in_a_text_the_steward_does_not_read(
 
 async def test_a_review_names_no_hub_row_the_steward_is_not_served(steward):
     steward.serve(visible_columns={steward.hub: frozenset()})
+    out = await _review()
+    assert [s["alias"] for s in out["suggestions"]] == ["A1"] and out["hidden_count"] == 2
+
+
+async def test_a_review_names_no_hub_row_of_a_source_the_steward_does_not_read_whole(steward):
+    # REQ-2281 (amended 2026-12-14): the steward's rule on the hub withholds rows of a source it
+    # does not read whole, so the hub's names are not shown as a whole read of it.
+    steward.serve(whole=False)
     out = await _review()
     assert [s["alias"] for s in out["suggestions"]] == ["A1"] and out["hidden_count"] == 2
 

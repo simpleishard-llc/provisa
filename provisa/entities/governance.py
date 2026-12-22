@@ -438,6 +438,55 @@ def _held_whole(
     return True
 
 
+def _read_rules(resolved: list[dict]) -> dict[tuple[str, int], Any]:
+    """Each read rule of ``resolved`` by (role id, table id)."""
+    return {
+        (r["role_id"], r["table_id"]): r["filter_expr"]
+        for r in resolved
+        if r.get("right", "R") == "R" and r.get("table_id") is not None
+    }
+
+
+def _whole_refs(
+    inp: HeldInput,
+    role: dict,
+    served: Mapping[int, dict],
+    reads: Mapping[Any, Any],
+    masks: Mapping[Any, Any],
+) -> list[str]:
+    """The sources of ``inp``'s rows ``role`` reads whole (:func:`_held_whole`)."""
+    behind = dict(inp.behind)
+    return [
+        ref
+        for ref, columns in inp.sources
+        if _held_whole(served, columns, role, reads, masks, behind)
+    ]
+
+
+def held_whole(
+    resolved: list[dict],
+    tables: Iterable[dict],
+    inputs: Iterable[HeldInput],
+    roles: list[dict],
+    masks: Mapping[Any, Any],
+) -> frozenset[tuple[str, int]]:
+    """REQ-2281 (amended 2026-12-14): (role id, table id) of each hub and values table of
+    ``inputs`` whose rule :func:`with_held_rules` gives a role of ``roles`` withholds only a row of
+    a source no build had recorded at this schema build: the role reads every source whole and no
+    rule was resolved for the table before (``resolved``, as :func:`with_held_rules` is given it).
+    What a read of the table's values judges it by in place of its row rule (:func:`reads_whole`)."""
+    served = {t["id"]: t for t in tables}
+    reads = _read_rules(resolved)
+    return frozenset(
+        (role["id"], inp.table_id)
+        for inp in inputs
+        for role in roles
+        if inp.sources
+        and (role["id"], inp.table_id) not in reads
+        and len(_whole_refs(inp, role, served, reads, masks)) == len(inp.sources)
+    )
+
+
 def with_held_rules(
     resolved: list[dict],
     tables: Iterable[dict],
@@ -454,20 +503,11 @@ def with_held_rules(
     which no role reads whole until then. ``masks``: ``state.masking_rules``, link masks
     included."""
     served = {t["id"]: t for t in tables}
-    reads = {
-        (r["role_id"], r["table_id"]): r["filter_expr"]
-        for r in resolved
-        if r.get("right", "R") == "R" and r.get("table_id") is not None
-    }
+    reads = _read_rules(resolved)
     out = list(resolved)
     for inp in inputs:
-        behind = dict(inp.behind)
         for role in roles:
-            whole = [
-                ref
-                for ref, columns in inp.sources
-                if _held_whole(served, columns, role, reads, masks, behind)
-            ]
+            whole = _whole_refs(inp, role, served, reads, masks)
             # The rows of a source the role reads whole, and those naming no source of their own
             # where it reads one: a row of a source no one can tell is never among them.
             shown = exp.In(
@@ -513,10 +553,14 @@ def tables_copied(table_ids: Collection[int], state: Any) -> set[int]:  # REQ-20
     return copied
 
 
-def reads_whole(table_id: int, columns: Collection[str], gov: "GovernanceContext") -> bool:
+def reads_whole(
+    table_id: int, columns: Collection[str], gov: "GovernanceContext", *, held: bool = False
+) -> bool:
     """Whether the role reads every value ``columns`` of ``table_id`` hold, each as it is: the
-    table is served to it, none of its rows is withheld, and each column is served and unmasked."""
-    if table_id not in gov.all_columns or table_id in gov.rls_rules:
+    table is served to it, none of its rows is withheld, and each column is served and unmasked.
+    ``held``: the table's row rule is the one a hub or values table is given a role reading every
+    source of its rows whole (:func:`held_whole`), which withholds no row of a known source."""
+    if table_id not in gov.all_columns or (table_id in gov.rls_rules and not held):
         return False
     if any((table_id, column) in gov.masking_rules for column in columns):
         return False
