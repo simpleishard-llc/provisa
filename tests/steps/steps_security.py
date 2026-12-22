@@ -871,16 +871,26 @@ def validation_rejects_incompatible(shared_data: dict) -> None:
 @given("various constant mask values (null, boolean, numeric, string with apostrophe)")
 def various_constant_mask_values(shared_data: dict) -> None:
     shared_data["constant_cases"] = [
-        (MaskingRule(mask_type=MaskType.constant, value=None), "varchar", "NULL"),
+        # A NULL mask is NULL of its column's declared type (#431, d0be12bd27): the unquoted
+        # keyword, cast so a filter or join on the masked column compares as the column's type.
+        (MaskingRule(mask_type=MaskType.constant, value=None), "varchar", "CAST(NULL AS VARCHAR)"),
         (MaskingRule(mask_type=MaskType.constant, value="O'Brien"), "varchar", "'O''Brien'"),
         (MaskingRule(mask_type=MaskType.constant, value="REDACTED"), "varchar", "'REDACTED'"),
         (MaskingRule(mask_type=MaskType.constant, value=42), "varchar", "'42'"),
         # REQ-2131 (amended 2026-11-20): a masked value keeps its column's type, so a constant on
         # a non-text column (numeric, boolean, MAX/MIN on an integer) reads as NULL.
-        (MaskingRule(mask_type=MaskType.constant, value=42), "integer", "NULL"),
-        (MaskingRule(mask_type=MaskType.constant, value=3.14), "double", "NULL"),
-        (MaskingRule(mask_type=MaskType.constant, value="MAX"), "smallint", "NULL"),
-        (MaskingRule(mask_type=MaskType.constant, value="MIN"), "integer", "NULL"),
+        (MaskingRule(mask_type=MaskType.constant, value=42), "integer", "CAST(NULL AS INT)"),
+        (
+            MaskingRule(mask_type=MaskType.constant, value=3.14),
+            "double",
+            "CAST(NULL AS DOUBLE PRECISION)",
+        ),
+        (
+            MaskingRule(mask_type=MaskType.constant, value="MAX"),
+            "smallint",
+            "CAST(NULL AS SMALLINT)",
+        ),
+        (MaskingRule(mask_type=MaskType.constant, value="MIN"), "integer", "CAST(NULL AS INT)"),
     ]
 
 
@@ -900,7 +910,7 @@ def constant_output_valid(shared_data: dict) -> None:
         assert actual == expected, f"expected {expected!r}, got {actual!r}"
 
     outputs = {a for a, _ in shared_data["constant_outputs"]}
-    assert "NULL" in outputs and "'NULL'" not in outputs
+    assert "CAST(NULL AS VARCHAR)" in outputs and not any("'NULL'" in a for a in outputs)
     assert "'O''Brien'" in outputs and "'42'" in outputs
     assert not outputs & {"42", "3.14", "32767", "-2147483648"}
 
