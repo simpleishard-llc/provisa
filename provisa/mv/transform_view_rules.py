@@ -458,13 +458,22 @@ _SET_RETURNING = (
 
 
 def _returns_set(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-    """Whether ``call`` is a set-returning function's: by sqlglot's node for it (``unnest`` is
-    read as Explode, ``generate_series`` as GenerateSeries), else by its name as written."""
+    """Whether ``call`` may return a set: by sqlglot's node for it (``unnest`` is read as Explode,
+    ``generate_series`` as GenerateSeries), by its name as written, or because it is no call of a
+    built-in sqlglot knows. A call sqlglot reads as none of its own (Anonymous: a user-defined
+    function, a schema-qualified one) or whose quoted name is not a built-in's (``"Upper"``) can
+    be a user-defined set-returning function: it cannot be proven to return one row, so it is
+    taken to return a set (REQ-2131: fail closed)."""
     if isinstance(call, (exp.Explode, exp.Unnest, exp.GenerateSeries, exp.ExplodingGenerateSeries)):
         return True
     if not isinstance(call, exp.Func):
         return False
-    return bool({call.meta.get(_WRITTEN), _function_name(call)} & _SET_RETURNING)
+    if isinstance(call, exp.Anonymous):
+        return True
+    written = call.meta.get(_WRITTEN)
+    if isinstance(written, str) and written != written.lower():
+        return True
+    return bool({written, _function_name(call)} & _SET_RETURNING)
 
 
 class _Source:

@@ -131,3 +131,33 @@ def test_a_schema_qualified_call_is_named_by_its_function():
         "lower",
         "length",
     }
+
+
+# --- a function the parser does not know ----------------------------------------------------------
+
+_MASKED_ITEMS = [("id", "integer"), ("part", "varchar")]
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "explode_ssn(ssn) AS part",
+        "util.explode_ssn(ssn) AS part",
+        '"Upper"(ssn) AS part',
+    ],
+)
+def test_a_function_not_known_as_a_scalar_built_in_chooses_every_outputs_rows(item):
+    """A user-defined function may return a set: called in the select list, its arguments choose
+    the rows of every output, so a reader with ssn masked reads every output masked."""
+    items = _read(f"SELECT id, {item} FROM emp", _MASKED_ITEMS, ("ssn",))
+    assert items["id"] != '"v"."id"'
+    assert items["part"] != '"v"."part"'
+
+
+def test_a_known_scalar_built_in_chooses_no_rows():
+    columns = [("id", "integer"), ("u", "varchar"), ("c", "varchar")]
+    definition = "SELECT id, upper(ssn) AS u, coalesce(name, ssn) AS c FROM emp"
+    items = _read(definition, columns, ("ssn",))
+    assert items["id"] == '"v"."id"'
+    assert items["u"] != '"v"."u"'
+    assert items["c"] != '"v"."c"'
