@@ -29263,3 +29263,15 @@ Maintainer 2026-12-22 (relates to [REQ-2403](#REQ-2403), [REQ-862](#REQ-862), [R
 **Code:** —
 
 **Tests:** —
+
+## 11. Platform, Infrastructure & Delivery
+
+### REQ-2443 · Desktop Installation {#REQ-2443}
+
+**Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
+
+Maintainer 2026-12-22 (relates to [REQ-979](#REQ-979); issue #438). A BARE PIP INSTALL STARTS: pip install provisa followed by provisa run --demo starts the server and the default demo, the UI loads and a query returns rows, with no extra named. An optional extra (vector, embedded, demo and the like) adds capability; a feature whose library is missing is refused when it is used, with a message naming the extra that provides it, and never stops the server from starting. The documented quick start is the bare install.
+
+**Code:** —
+
+**Tests:** —
