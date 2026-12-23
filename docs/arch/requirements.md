@@ -29421,3 +29421,15 @@ Maintainer 2026-12-23 (relates to [REQ-2451](#REQ-2451), [REQ-2452](#REQ-2452)).
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2457 · Chat UI {#REQ-2457}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-23 (relates to [REQ-2114](#REQ-2114)). POLLY ASKS FOR CREDENTIALS AND NEVER SEES THEM: Polly has a tool, request_credentials, that opens a form in the chat for the secret fields a source type or another feature needs, taken from that type's own descriptor. (1) THE VALUES GO FROM THE BROWSER TO THE VAULT: the user's own session sends them to the secrets endpoint the secrets page uses. They are never part of the conversation, a tool call, a tool result, the chat history, a log or a trace. Polly is told only that each was saved, with its reference (${secret:NAME}, or ${user:NAME} for a personal one), or that the user cancelled. (2) NO READING BACK: Polly can learn that a secret of a name exists, where the user may, and never its value. (3) NO SILENT OVERWRITE: replacing an existing secret is a separate confirmation that names it. (4) THE DESTINATION IS SHOWN: the form is drawn by Provisa and not from Polly's text; it states what the credential is for, the host and source it will be sent to, where it is stored and its name, so text planted in a document cannot disguise where a credential goes. A secret saved through the form for one host is not used for another host without a confirmation that names both. (5) RIGHTS AND CHOICE: it needs the right the secrets page needs, and the user chooses between a secret of the organization and a personal one where both are allowed. (6) SAFE ERRORS: Polly then creates the source with the reference, tests the connection and reports the result; no error shown to the user or given to the model carries a credential, whatever the driver's message holds. (7) A source that signs in by OAuth shows its sign-in button in place of the form. (8) A credential typed into the chat itself is still refused, and the form is opened instead.
+
+**Code:** —
+
+**Tests:** —
