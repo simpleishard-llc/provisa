@@ -27,6 +27,7 @@ on it as on any statement."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -60,6 +61,7 @@ async def govern_own_statement(
     params: list | None = None,
     session_vars: dict[str, str] | None = None,
     approved: bool = False,
+    approval_rules: Mapping[int, Any] | None = None,
     answer: bool = False,
     deliver: "Delivery | None" = None,
     hints: str | None = None,
@@ -68,7 +70,8 @@ async def govern_own_statement(
     ``tree`` is read, never changed. Its plan is kept apart from that of a client's statement of
     the same words, which is judged by its own names. ``approved`` (REQ-203): it is a step of a
     statement the approval hook was asked for (``_pipeline._route_bounded``); any other is asked
-    for as a statement of its own. ``answer``: the statement's rows are a request's answer, buffered
+    for as a statement of its own. ``approval_rules``: the row rules the hook's filter gave that
+    statement, which its step is governed with; None where it added none. ``answer``: the statement's rows are a request's answer, buffered
     and served as the raw-SQL chokepoint serves one (``_pipeline._run_statements``, REQ-1897);
     ``deliver`` is the delivery that request forced, or None (REQ-1194). ``hints``: the
     ``-- @provisa`` lines the statement was shown with (:func:`hint_lines`), read ahead of it as
@@ -82,6 +85,8 @@ async def govern_own_statement(
         given["params"] = params
     if session_vars is not None:
         given["session_vars"] = session_vars
+    if approval_rules is not None:
+        given["approval_rules"] = approval_rules
     if answer:
         given |= {"deliver": deliver, "buffered": True, "serve_cached": True}
     token = OWN_STATEMENT.set(True)
