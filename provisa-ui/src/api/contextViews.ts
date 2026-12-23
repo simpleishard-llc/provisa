@@ -161,13 +161,20 @@ export interface UncoveredPair {
   relationships: string[];
 }
 
+/** A table relationship whose tables' class terms include a draft, waiting on its approval:
+ * listed when the caller reads both its tables, with the draft terms the caller reads. */
+export interface WaitingRelationship {
+  id: string;
+  terms: { id: number; name: string }[];
+}
+
 /** REQ-2281 rules 7 and 8 (Context Health): the consistency counts between table relationships,
  * the meaning graph and the instance graph. */
 export interface RelationshipConsistency {
   uncovered: { count: number; pairs: UncoveredPair[] };
   unstated: ConsistencyTermEdge[];
   no_entity_edges: ConsistencyTermEdge[];
-  waiting: { count: number; relationships: string[] };
+  waiting: { count: number; relationships: WaitingRelationship[] };
   proposed: ConsistencyTermEdge[];
   keyed: string[];
 }
