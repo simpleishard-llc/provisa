@@ -9,11 +9,10 @@
 // permission from the copyright holder.
 
 // REQ-2277 (amended 2026-12-20, A LIST'S STATUS COUNTS): the Ontology page's term list status
-// strip. It counts the terms under every filter but Status, and a chip is the Status filter
+// strip, drawn on the page's filter line (FilterLine, amended 2026-12-22). It counts the terms under every filter but Status, and a chip is the Status filter
 // (termListFilters), which the URL and the remembered filters hold. Several statuses picked in the
 // Status filter check no chip.
 
-import { Box } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { GlossaryTermSummary, TermStatus } from "../../api/glossary";
 import { STATUS_COLOUR } from "../../types/lifecycle";
@@ -32,21 +31,19 @@ export function TermStatusStrip({
 }) {
   const { t } = useTranslation();
   return (
-    <Box px="xs">
-      <CountStrip
-        items={terms.filter((term) => matchesTermFilters(term, { ...filters, status: [] }))}
-        status={{
-          of: (term) => term.status,
-          values: TERM_STATUSES.map((st) => ({
-            value: st,
-            label: t(`glossaryTab.status_${st}`),
-            color: STATUS_COLOUR[st],
-          })),
-          active: filters.status.join(","),
-          onSelect: (status) => onSelect(status ? [status as TermStatus] : []),
-        }}
-        testId="glossary-counts"
-      />
-    </Box>
+    <CountStrip
+      items={terms.filter((term) => matchesTermFilters(term, { ...filters, status: [] }))}
+      status={{
+        of: (term) => term.status,
+        values: TERM_STATUSES.map((st) => ({
+          value: st,
+          label: t(`glossaryTab.status_${st}`),
+          color: STATUS_COLOUR[st],
+        })),
+        active: filters.status.join(","),
+        onSelect: (status) => onSelect(status ? [status as TermStatus] : []),
+      }}
+      testId="glossary-counts"
+    />
   );
 }
