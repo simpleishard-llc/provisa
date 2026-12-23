@@ -112,6 +112,7 @@ test("REQ-1323: row click opens detail panel with source fact; edit lives inside
 test("REQ-1324: builder composes AGG(fact.column); delete lives inside detail", async ({
   page,
 }) => {
+  test.setTimeout(180_000); // a save and a delete, each a rebuild of the model
   await page.goto("/metrics");
   await expect(page.getByTestId(`metrics-row-${FACT_METRIC}`)).toBeVisible({ timeout: 15000 });
 
@@ -150,7 +151,9 @@ test("REQ-1324: builder composes AGG(fact.column); delete lives inside detail", 
   // PanelDelete's (REQ-2198): its confirm button is the dialog's test id with -confirm.
   await expect(page.getByTestId("metric-delete-modal-confirm")).toBeVisible();
   await page.getByTestId("metric-delete-modal-confirm").click();
+  // Deleting rebuilds the model before it answers, as saving does: 12s before the list was asked
+  // again in run 51326300816.
   await expect(page.getByTestId(`metrics-row-${BUILT_METRIC}`)).toHaveCount(0, {
-    timeout: 15000,
+    timeout: 60000,
   });
 });
