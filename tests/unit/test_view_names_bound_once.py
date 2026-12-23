@@ -36,7 +36,7 @@ from provisa.compiler.parser import parse_query
 from provisa.compiler.rls import PLAIN, MemberReads, RLSContext, as_rule
 from provisa.compiler.schema_gen import SchemaInput, build_table_path_map, generate_schema
 from provisa.compiler.sql_gen import compile_query
-from provisa.compiler.sql_rewrite import make_semantic_sql
+from provisa.compiler.sql_rewrite import lowered_to_physical, make_semantic_sql
 from provisa.compiler.sql_validator import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.compiler.view_expand import VIEW_MARK
@@ -46,6 +46,7 @@ from provisa.fakes import digest
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
 from provisa.grpc.query_ir import grpc_table_to_graphql
+from provisa.pgwire import _pipeline
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.sparql_query.compiler import compile_sparql
 from provisa.sparql_query.vocabulary import (
@@ -171,6 +172,24 @@ _ANSWERS = [
         [("D-title",), ("E-region",)],
     ),
     ("SELECT title FROM s.emp e FULL JOIN s.dept x USING (region)", [("D-title",), (None,)]),
+    # the row of the item of that name, not the column of an item it does not see
+    (
+        "SELECT q.a FROM s.dept x, (SELECT title::text LIKE '%E-label%' AS a FROM s.emp title "
+        "WHERE EXISTS (SELECT 1 FROM s.dept y WHERE y.id = title.id)) q",
+        [(True,)],
+    ),
+    (
+        "WITH c AS (SELECT title::text LIKE '%E-label%' AS a FROM s.emp title "
+        "WHERE EXISTS (SELECT 1 FROM s.dept y WHERE y.id = title.id)) "
+        "SELECT c.a FROM s.dept x, c",
+        [(True,)],
+    ),
+    # the one column of a function goes by its alias
+    (
+        "SELECT region FROM generate_series(1, 1) region "
+        "WHERE EXISTS (SELECT 1 FROM s.emp y WHERE y.id = region.region)",
+        [(1,)],
+    ),
 ]
 
 _FIELDS = [
@@ -200,6 +219,19 @@ def test_each_name_answers_the_column_it_names(rows, sql, expected, in_a_view):
     said = f'SELECT * FROM ({sql}) AS "{VIEW_MARK}v"' if in_a_view else sql
     governed = stage2.apply_governance(sqlglot.parse_one(said, read="postgres"), _gov())
     assert sorted(rows(governed), key=repr) == sorted(expected, key=repr)
+
+
+@pytest.mark.parametrize("in_a_view", [False, True], ids=["statement", "view body"])
+def test_a_whole_row_holds_the_served_columns(rows, in_a_view):
+    """``title`` is the row of ``emp``, whose ``region`` is not served, and a column of ``dept``."""
+    gov = _gov()
+    gov.visible_columns = {1: frozenset({"id", "label", "addr"}), 2: None}
+    said = "WITH c AS (SELECT title::text AS l FROM s.emp title) SELECT c.l AS a FROM s.dept d, c"
+    if in_a_view:
+        said = f'SELECT * FROM ({said}) AS "{VIEW_MARK}v"'
+    governed = stage2.apply_governance(sqlglot.parse_one(said, read="postgres"), gov)
+    ((found,),) = rows(governed)
+    assert "E-label" in found and "E-region" not in found
 
 
 def _faked(gov: GovernanceContext) -> None:
@@ -744,11 +776,17 @@ def model(monkeypatch):
         ("SELECT p.home_city AS a FROM s.person p", [("P-city",)]),
     ],
 )
-async def test_a_registered_view_answers_the_column_its_body_names(model, body, expected):
+async def test_a_registered_view_answers_the_column_its_body_names(
+    model, on_postgres, body, expected
+):
     from provisa.transpiler import transpile as T
 
     model.view_sql_map = {"s.said": body}
-    tree = await _routed("SELECT v.a FROM s.said AS v")
+    read = "SELECT v.a FROM s.said AS v"
+    governed = await _pipeline.govern_statement(read, "analyst")
+    lowered = lowered_to_physical(governed.tree.copy(), governed.ctx)
+    assert on_postgres(lowered.sql(dialect="postgres")) == expected
+    tree = await _routed(read)
     con = duckdb.connect()
     con.execute("ATTACH ':memory:' AS pg")
     con.execute("USE pg")

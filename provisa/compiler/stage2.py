@@ -2526,6 +2526,16 @@ def _resolve(col: exp.Column, gov_ctx: GovernanceContext) -> _Found | None:  # R
     return None
 
 
+def _names_a_row(col: exp.Column, found: _Found) -> bool:
+    """Whether ``col``, which ``found`` reads of an item it only stands beside, is the whole row of
+    an item it does see: the unqualified name of one."""
+    return (
+        not col.args.get("table")
+        and any(found.item is i for i in found.scope.beside)
+        and any(_alias_of(i) == _folded(col.this) for s in _scopes(col) for i in s.seen)
+    )
+
+
 def _named(
     col: exp.Column,
     name: str,
@@ -2911,6 +2921,8 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
         if found is None:
             _refuse_unserved(col, gov_ctx)
             continue
+        if _names_a_row(col, found):
+            continue
         col.meta[_BOUND] = (found.relation, found.out)
         bound.append((col, found))
     alone = [(c, f) for c, f in bound if c.args.get("table") is None and _needs_qualifier(c, f)]
@@ -2972,8 +2984,10 @@ def _govern_whole_rows(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # p
         relation = _relation(item)
         if relation is None or not _private_columns(relation):
             continue
-        if not isinstance(col.this, exp.Star) and _resolve(col, gov_ctx) is not None:
-            continue  # a column of that name, not the row
+        if not isinstance(col.this, exp.Star):
+            found = _resolve(col, gov_ctx)
+            if found is not None and not _names_a_row(col, found):
+                continue  # a column of that name, not the row
         replacement = _whole_row(relation)
         replacement.meta[_GOVERNED] = True
         if in_list:
