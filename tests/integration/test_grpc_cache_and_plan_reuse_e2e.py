@@ -228,12 +228,6 @@ class _Server:
 
     def sqlglot_calls(self, seen: int) -> Counter:
         """``op at`` → count of the SQL tokenizations and tree copies since ``seen``."""
-        for k, n in Counter(
-            (r["thread"], tuple(r["stack"]))
-            for r in self.records()[seen:]
-            if r["terminal"] == "sqlglot"
-        ).most_common(12):
-            print("DIAG", n, k)
         return Counter(
             f"{r['op']} {r['at']}" for r in self.records()[seen:] if r["terminal"] == "sqlglot"
         )
@@ -251,6 +245,9 @@ def server(tmp_path_factory):
         _ORG,
         engine="duckdb",
         await_grpc=True,
+        # Ready, not merely healthy: the boot has built every role's surface by then, work whose
+        # SQL calls the tap would count beside a repeated request's.
+        health="/ready",
         config=str(_config(work)),
         control_plane="postgres",
         app="tests.integration.driver_sql_tap_app:app",
@@ -261,10 +258,6 @@ def server(tmp_path_factory):
         srv.start(timeout=240)
         server = _Server(srv, tap)
         yield server
-        total = Counter(
-            (r["thread"], r["stack"][-1]) for r in server.records() if r["terminal"] == "sqlglot"
-        )
-        print("DIAG total", total.most_common(20))
     finally:
         if server is not None:
             server.channel.close()

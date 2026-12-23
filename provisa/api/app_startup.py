@@ -337,6 +337,7 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
     never open the browser). It logs loudly and still flips ready; the same operation re-runs and
     surfaces any genuine error on the real query.
     """
+    from provisa.api import build_after_answer
     from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
     from provisa.audit.pipeline import unlogged_reports
     from provisa.federation.engine_wake import defer_to_engine
@@ -381,6 +382,11 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
     # when its work ends, failed or not (spawn_background logs a failure by name).
     while _READY_AFTER:
         await asyncio.wrap_future(_READY_AFTER.pop(0))
+    # REQ-2403: and so do the after-answer passes of the boot's builds, whose last phase builds
+    # every role's surface. It ran on beside the first requests after ready, and held them up.
+    passes = build_after_answer.draining(state.org_id)
+    if passes is not None:
+        await asyncio.wrap_future(passes)
     # REQ-2403: every part's resources are ready before the worker reports ready, and before its
     # heap is frozen (what they build lives as long as the worker).
     await _run_ready_hooks(_log)

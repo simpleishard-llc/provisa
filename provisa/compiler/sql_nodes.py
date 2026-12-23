@@ -54,10 +54,16 @@ def table_alias(name: str) -> exp.TableAlias:
     return exp.TableAlias(this=ident(name))
 
 
+def bare_type(kind: exp.DType) -> exp.DataType:
+    """The type ``kind`` as the reader reads its bare name. Built directly: ``exp.DataType.build``
+    given a name tokenizes and parses it, once for every value of every role's context."""
+    return exp.DataType(this=kind, nested=False)
+
+
 def str_value(value: str) -> exp.Expr:
     """A string value as the compiler writes it (``sql_rewrite._sql_str_literal``'s
     ``VARCHAR '...'``, which the reader reads as a cast of the literal)."""
-    return exp.Cast(this=exp.Literal.string(value), to=exp.DataType.build("VARCHAR"))
+    return exp.Cast(this=exp.Literal.string(value), to=bare_type(exp.DType.VARCHAR))
 
 
 def param(
@@ -103,7 +109,7 @@ def key_value(key: str, value: exp.Expr) -> exp.JSONKeyValue:
 
 def empty_json_list() -> exp.Cast:
     """``CAST('[]' AS JSON)`` (:data:`EMPTY_JSON_LIST`)."""
-    return exp.Cast(this=exp.Literal.string("[]"), to=exp.DataType.build("JSON"))
+    return exp.Cast(this=exp.Literal.string("[]"), to=bare_type(exp.DType.JSON))
 
 
 def select(
@@ -240,7 +246,7 @@ def _source_side(
         )
     if join_meta.source_json_key:
         as_json = exp.Cast(
-            this=col(join_meta.source_column, parent_alias), to=exp.DataType.build("JSON")
+            this=col(join_meta.source_column, parent_alias), to=bare_type(exp.DType.JSON)
         )
         return json_key(as_json, join_meta.source_json_key, scalar=True)
     return join_column(

@@ -577,3 +577,39 @@ async def test_the_warm_up_leaves_requests_three_quarters_of_the_loop(monkeypatc
     assert len(waits) == 2
     for took, pause in zip(held, waits):
         assert pause >= 3 * took * 0.99, (took, pause)
+
+
+@pytest.mark.asyncio
+async def test_before_the_worker_is_ready_the_warm_up_takes_only_the_least_pause(
+    monkeypatch,
+) -> None:
+    """REQ-2403: readiness waits for the boot's warm-up, so it leaves the loop to requests only
+    once the worker serves them; until then its pauses would only make the start longer."""
+    import asyncio
+    import time
+
+    from provisa.api import app_loaders
+
+    pauses: list[float] = []
+    ready = False
+
+    def _build() -> object:
+        time.sleep(0.04)
+        return object()
+
+    async def _pause(seconds: float) -> None:
+        nonlocal ready
+        pauses.append(seconds)
+        ready = ready or seconds > 0  # ready after the first pause; a loop's sleep(0) is none
+
+    inputs = {"tables": []}
+    runtime = SimpleNamespace(
+        org_id="default",
+        role_build_inputs=inputs,
+        surfaces={role: LazySurface(role, _build) for role in ("analyst", "steward")},
+    )
+    monkeypatch.setattr(asyncio, "sleep", _pause)
+    await app_loaders.warm_role_surfaces(runtime, inputs, build=None, serving=lambda: ready)
+    waits = [p for p in pauses if p > 0]
+    assert waits[0] == app_loaders._WARM_PAUSE_S
+    assert waits[1] >= 3 * 0.04 * 0.99

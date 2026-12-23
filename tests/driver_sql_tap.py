@@ -61,17 +61,6 @@ def _provisa_caller() -> str:
     return "?"
 
 
-def _diag_stack() -> list:
-    out, frame = [], sys._getframe(3)
-    while frame is not None:
-        if frame.f_code.co_filename.startswith(_PACKAGE + os.sep):
-            out.append(
-                f"{os.path.relpath(frame.f_code.co_filename, _PACKAGE)}:{frame.f_code.co_name}"
-            )
-        frame = frame.f_back
-    return out
-
-
 def _write_sqlglot(op: str) -> None:
     assert _out_fd is not None
     record = {
@@ -79,7 +68,6 @@ def _write_sqlglot(op: str) -> None:
         "op": op,
         "at": _provisa_caller(),
         "thread": threading.current_thread().name,
-        "stack": _diag_stack(),
     }
     os.write(_out_fd, (json.dumps(record) + "\n").encode())
 

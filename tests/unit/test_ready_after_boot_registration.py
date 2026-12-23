@@ -100,3 +100,26 @@ async def test_a_failed_registration_still_ends_the_wait(warmup, ready_after):
     ready_after.append(registration)
     await app_startup._warmup_readiness(logging.getLogger("test"))
     assert state.is_warm
+
+
+@pytest.mark.asyncio
+async def test_the_worker_is_not_ready_until_the_boots_after_answer_pass_has_ended(
+    warmup, ready_after, monkeypatch
+):
+    """REQ-2403: the pass's last phase builds every role's surface. It ran from 2.5 s before
+    /ready to 3.6 s after it (run 51381828668), beside the first requests, and one of them took
+    84.8 ms where a later one took 19.6."""
+    from provisa.api import build_after_answer
+
+    boot_pass: concurrent.futures.Future[None] = concurrent.futures.Future()
+    draining = {state.org_id: boot_pass}
+    monkeypatch.setattr(build_after_answer, "_draining", draining)
+    warming = asyncio.ensure_future(app_startup._warmup_readiness(logging.getLogger("test")))
+    done, _ = await asyncio.wait({warming}, timeout=1)
+    assert not done
+    assert not state.is_warm, "/ready answered while the boot was building the roles' surfaces"
+
+    draining.clear()
+    boot_pass.set_result(None)
+    await asyncio.wait_for(warming, timeout=5)
+    assert state.is_warm
