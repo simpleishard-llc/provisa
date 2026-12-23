@@ -21,7 +21,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.context import _domain_table, query_name_case
-from provisa.compiler.sql_nodes import str_value
+from provisa.compiler.sql_nodes import empty_json_list, str_value
 from provisa.compiler.sql_types import (
     fill_alias,
     hole_column,
@@ -75,3 +75,19 @@ def test_each_hole_gets_its_own_identifier_and_the_side_is_untouched():
 def test_a_side_reading_no_column_is_a_constant():
     assert not reads_alias(exp.Tuple(expressions=[str_value("d"), str_value("t")]))
     assert reads_alias(hole_column("x"))
+
+
+def test_a_string_value_is_built_without_the_tokenizer(monkeypatch):
+    """REQ-1877: every role's context names every table as a string value, so a type read from its
+    name was tokenized once per table, twice per context, while requests were served."""
+    from sqlglot.tokens import Tokenizer
+
+    read = (_read("VARCHAR 'sales'"), _read("CAST('[]' AS JSON)"))
+
+    def refused(self, sql):  # type: ignore[no-untyped-def]
+        raise AssertionError(f"tokenized {sql!r}")
+
+    monkeypatch.setattr(Tokenizer, "tokenize", refused)
+    assert (str_value("sales"), empty_json_list()) == read
+    query_name_case({1: "sales.orders", 2: "sales.returns"})
+    query_name_case({})

@@ -33,7 +33,7 @@ from provisa.compiler.schema_types import physical_table_name
 import sqlglot.expressions as exp
 from graphql import GraphQLEnumType
 
-from provisa.compiler.sql_nodes import str_value
+from provisa.compiler.sql_nodes import bare_type, str_value
 from provisa.compiler.sql_rewrite import semantic_table_name
 from provisa.compiler.sql_where import META_QUERY_NAME
 from provisa.core.ir_types import Subtype
@@ -603,7 +603,7 @@ def query_name_case(names: dict[int, str]) -> exp.Expr:
     registration's table_query_name, from the names this compilation gives the tables it holds
     (NULL for a registration of a table it does not hold)."""
     if not names:
-        return exp.Cast(this=exp.Null(), to=exp.DataType.build("VARCHAR"))
+        return exp.Cast(this=exp.Null(), to=bare_type(exp.DType.VARCHAR))
     return exp.Case(
         this=hole_column("id"),
         ifs=[

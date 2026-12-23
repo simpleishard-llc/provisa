@@ -245,6 +245,9 @@ def server(tmp_path_factory):
         _ORG,
         engine="duckdb",
         await_grpc=True,
+        # Ready, not merely healthy: the boot has built every role's surface by then, work whose
+        # SQL calls the tap would count beside a repeated request's.
+        health="/ready",
         config=str(_config(work)),
         control_plane="postgres",
         app="tests.integration.driver_sql_tap_app:app",
