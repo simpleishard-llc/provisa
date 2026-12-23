@@ -426,11 +426,13 @@ def build_audit_record(
         # REQ-886: a row written under a UDF's minted session joins back to its trace.
         trace_id=current_udf_correlation_id(),
         encryption=encryption_service(),
-        # REQ-1454: the org's clock hour is marked active for this statement. No control
+        # The control plane holds the environment's stage and position, which the row records.
+        # REQ-1454: the org's clock hour is marked active there for this statement. No control
         # plane (single-tenant / desktop) = no org registry, no subscription, nothing to meter;
         # no commercial plugin = metering is not configured (commerce.meter_op does nothing), so
         # the record owes no meter (REQ-2403: a feature not configured adds no per-request work).
-        meter_pool=state.admin_db if commerce.enabled() else None,
+        meter_pool=state.admin_db,
+        metered=commerce.enabled(),
         meter_org=org_id,
         model_env=active_env(),
         # REQ-826: the statement's tables count toward Hot replication in this org environment.

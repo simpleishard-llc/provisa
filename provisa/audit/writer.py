@@ -184,10 +184,12 @@ class AuditRecord:
     # named by (query_audit_log.table_names), so a table renamed or deleted later still reads as
     # what was accessed.
     tables: "Sequence[dict]" = field(kw_only=True)
-    # REQ-1454: the control-plane pool and org the statement is metered against; no pool = a
-    # deployment without a control plane, which has nothing to meter.
+    # The control plane and org that hold the environment the statement ran in (its stage, and
+    # the commit its model equals); no pool = a deployment without a control plane.
     meter_pool: Any = None  # Any: the control-plane Database handle
     meter_org: str = ""
+    # REQ-1454: whether the statement is metered there. Off without the commercial plugin.
+    metered: bool = True
     # REQ-826: where this statement's tables are counted toward Hot replication — the
     # deployment's count store and the org environment the table ids belong to
     # (federation/replica_hot.py). No store = a caller that counts nothing (a denial).
@@ -222,6 +224,11 @@ class AuditRecord:
         )
 
     @property
+    def owes_meter(self) -> bool:
+        """Whether the statement is metered (REQ-1454)."""
+        return self.metered and self.meter_pool is not None
+
+    @property
     def appends_row(self) -> bool:
         """Whether this record lands in ``query_audit_log``: always for a denial (403), which the
         policy_denials report reads; otherwise only while the query audit log is on."""
@@ -236,7 +243,7 @@ class AuditRecord:
 
         return (
             self.appends_row
-            or self.meter_pool is not None
+            or self.owes_meter
             or (self.usage_db is not None and self.used_roles is not None)
             or (
                 self.hot_counts is not None
@@ -758,10 +765,10 @@ class AuditWriter:
         self._held_rows = held
         settled = 0
         for rec in records:
-            if rec.meter_pool is None:
-                settled += 1
-            else:
+            if rec.owes_meter:
                 self._hold_meter(rec.meter_pool, rec.meter_org, 1, pending=True)
+            else:
+                settled += 1
         self._landed += settled
 
     def _hold_usage(self, group: list[AuditRecord]) -> None:

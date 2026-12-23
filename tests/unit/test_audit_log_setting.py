@@ -307,6 +307,43 @@ def test_off_a_served_read_queues_nothing_with_a_model_store(monkeypatch, audit_
     assert _queued_per_read(monkeypatch, _Deployed(model_db=object())) == 0
 
 
+def test_a_row_names_its_stage_and_commit_without_the_commercial_plugin(monkeypatch, audit_on):
+    """REQ-2261, REQ-1386: what the control plane says of the environment is in the row whether
+    or not the statement is metered."""
+    from provisa.core import commerce
+
+    assert not commerce.enabled()
+    landed: list[dict] = []
+    metered: list[str] = []
+
+    async def insert(_db: object, batch: list[dict]) -> None:
+        landed.extend(batch)
+
+    async def meter(_pool: object, org_id: str) -> None:
+        metered.append(org_id)
+
+    async def commit(_pool: object, _org: str, _env: str, stamp: int) -> str:
+        return f"commit-at-{stamp}"
+
+    async def stage(_pool: object, _org: str, _env: str) -> str:
+        return "production"
+
+    writer = AuditWriter(
+        interval_s=0.0, insert=insert, meter=meter, deployed_commit=commit, env_stage=stage
+    ).start()
+    monkeypatch.setattr("provisa.audit.writer.audit_writer", lambda: writer)
+    monkeypatch.setattr("provisa.encryption.runtime.encryption_service", NullEncryption)
+    try:
+        asyncio.run(write_audit(_pending(), 200, _Deployed(model_db=None)))
+        assert writer.flush(5.0)
+    finally:
+        writer.close(5.0)
+    (row,) = landed
+    assert row["stage"] == "production"
+    assert row["model_commit"] == f"commit-at-{row['model_stamp']}"
+    assert metered == []
+
+
 def _marked_per_read(monkeypatch, state: _State) -> list[tuple[object, str, list[str]]]:
     """The grants one served read by alice acting as analyst marks used, through the writer."""
     marked: list[tuple[object, str, list[str]]] = []

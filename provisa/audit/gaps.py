@@ -138,7 +138,7 @@ class Drops:
                     last=max(gap.last, last),
                     latest=now,
                 )
-            if record.meter_pool is not None:
+            if record.owes_meter:
                 tally.pools[id(record.meter_pool)] = record.meter_pool
                 tally.meters[(id(record.meter_pool), record.meter_org)] += count
             for role_id in used:

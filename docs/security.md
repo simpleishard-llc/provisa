@@ -461,6 +461,8 @@ The setting `audit.failure_level` says what a statement does when its audit reco
 
 Both levels cover reads, writes, each statement of a request that holds several, and answers given from the cache, on every protocol.
 
+Guaranteed adds the time of one commit to every statement. Statements that arrive together share a commit. When the store hangs instead of failing, the first statements wait up to 5 seconds before they are refused, and later ones are refused at once.
+
 Saved means committed in the database that holds the org's audit log. A committed record is as durable as that database is set up to be: a PostgreSQL server with `synchronous_commit` off, or a replica promoted before it had the commit, can lose it.
 
 At Guaranteed the log holds a statement in two rows that share an id: its start in `query_audit_start`, and its outcome in `query_audit_log`. Neither row is ever changed, so the log stays append-only. The ops tables `query_audit_log` and `queries` join them for you. Their `outcome` column says `recorded`, or `unknown` for a statement whose outcome is not in the log: it is still running, or its process ended first. Gap entries are in the ops table `query_audit_gap`.
