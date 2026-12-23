@@ -10,7 +10,10 @@
 
 """REQ-2404 (amended 2026-12-16): a read on the PostgreSQL federation engine that runs as one
 statement is kept for the compiled HTTP adapter and served as a direct PostgreSQL read is, on
-connections lent from the engine's read pool; a replica's new generation ends it.
+connections lent from the engine's read pool. Each request's replicas are judged by the worker's
+replica facts (amended 2026-12-14): fresh, or an old copy whose refresh has been asked for, with
+the warning when it failed, the adapter answers; anything else is Python's. A refresh ends no kept
+read: the next request reads the new copy, and its records say when that one was built.
 
 A server of its own on the PostgreSQL engine (control plane, source and engine on one embedded
 server with the product's FDW set), whose table is read from its replica in the engine. Each
@@ -21,7 +24,8 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -42,11 +46,13 @@ from tests.unit.test_http_graphql_adapter import (
     _PYTHONS,
     _TRIPS_COLUMNS,
     _TRIPS_TABLE,
+    Answer,
     Records,
     _ask,
     _connect,
     _query_log,
     _send,
+    _set,
     _state,
 )
 
@@ -57,9 +63,19 @@ _BRIEF_TTL = 4
 _BRIEF_TABLE = "CREATE TABLE public.brief_trips AS SELECT * FROM public.trips"
 #: A table whose replica a test drops, so the engine refuses the statement that reads it.
 _DOOMED_TABLE = "CREATE TABLE public.doomed_trips AS SELECT * FROM public.trips"
+#: The tables of one kind of freshness each, copies of ``trips`` as well.
+_KINDS = {
+    "held_trips": {"cache_ttl": _BRIEF_TTL},  # its refresh is held up by a lock
+    "broken_trips": {"cache_ttl": _BRIEF_TTL},  # its refresh fails
+    "fixed_trips": {"cache_ttl": -1},  # it never expires (REQ-2031)
+    "guarded_trips": {"cache_ttl": _BRIEF_TTL, "load_protected": True},  # REQ-1141
+    # REQ-1907: the masked role takes a copy an hour old, any other one of the brief TTL.
+    "patient_trips": {"cache_ttl": _BRIEF_TTL, "role_ttl": {"masked": 3600}},
+    "gated_trips": {"cache_ttl": 3600, "source_id": "gated-pg"},  # REQ-860
+}
 
 
-def _trips(table: str, ttl: int) -> dict[str, Any]:
+def _trips(table: str, ttl: int, **more: Any) -> dict[str, Any]:
     distance_masks = [
         {"to": ["org_admin", "analyst"], "mask": None},
         {"mask": {"type": "constant", "value": None}},
@@ -81,6 +97,7 @@ def _trips(table: str, ttl: int) -> dict[str, Any]:
             }
             for name, data_type in _TRIPS_COLUMNS.items()
         ],
+        **more,
     }
 
 
@@ -89,6 +106,7 @@ def _launched(postgres: Any, database: str) -> Iterator[WorkerBoot]:
     config = _config("127.0.0.1", postgres.port, database)
     sales = config["sources"][0]
     fares = {**sales, "id": "fares-pg", "gql_naming_convention": "hasura-default"}
+    gated = {**fares, "id": "gated-pg", "freshness_gate": True}
     orders = config["tables"][0]
     boot = WorkerBoot(
         1,
@@ -101,12 +119,13 @@ def _launched(postgres: Any, database: str) -> Iterator[WorkerBoot]:
         engine="pg",
         extra_config={
             "federation_engine": "pg",
-            "sources": [sales, fares],
+            "sources": [sales, fares, gated],
             "tables": [
                 orders,
                 _trips("trips", 3600),
                 _trips("brief_trips", _BRIEF_TTL),
                 _trips("doomed_trips", 3600),
+                *(_trips(table, ttl=0, **kind) for table, kind in _KINDS.items()),
             ],
             "roles": [
                 {
@@ -123,7 +142,7 @@ def _launched(postgres: Any, database: str) -> Iterator[WorkerBoot]:
                     "role_id": "masked",
                     "filter": "id <> 3",
                 }
-                for table in ("trips", "brief_trips")
+                for table in ("trips", "brief_trips", *_KINDS)
             ],
         },
         env={
@@ -137,6 +156,9 @@ def _launched(postgres: Any, database: str) -> Iterator[WorkerBoot]:
         conn.execute(_TRIPS_TABLE)
         conn.execute(_BRIEF_TABLE)
         conn.execute(_DOOMED_TABLE)
+        for table in _KINDS:
+            copy = sql.SQL("CREATE TABLE public.{} AS SELECT * FROM public.trips")
+            conn.execute(copy.format(sql.Identifier(table)))
         for statement in source_login.grant_statements("public"):
             conn.execute(statement)
     try:
@@ -234,24 +256,162 @@ def test_an_engine_read_is_served_by_the_adapter_as_python_answers_it(
         assert records.rest() == []
 
 
-def test_a_kept_engine_read_ends_when_its_replica_is_stale_and_its_new_generation_is_read(
-    server,
-):
-    """Kept until the replica is past its reader's TTL; the next request is Python's, which has
-    the replica built again, and the new generation it then reads moves the epoch."""
+def _until(what: Callable[[], bool], boot: WorkerBoot, seconds: float = 60) -> None:
+    deadline = time.monotonic() + seconds
+    while not what():
+        assert time.monotonic() < deadline, _state(boot)
+        time.sleep(0.05)
+
+
+def _replicas(record: dict[str, Any]) -> list[dict[str, Any]]:
+    """The replicas a record says its rows were read from."""
+    return record["data_age"]["replicas"]
+
+
+def _alike(boot: WorkerBoot, records: Records, *asked: Any, **how: Any) -> Answer:
+    """The adapter's answer to ``asked``, which is Python's to the byte, and leaves the records
+    Python's own leaves."""
+    records.settled()
+    for _ in range(20):
+        served = _state(boot)["served"]
+        answer = _ask(boot, *asked, **how)
+        kept = records.take(2)
+        pythons = _ask(boot, *asked, **how, **_PYTHONS)
+        its = records.take(2)
+        # A refresh that lands between the two is read by the second alone.
+        if _state(boot)["served"] == served + 1 and _replicas(kept[0]) == _replicas(its[0]):
+            assert answer == pythons
+            assert kept == its
+            return answer
+    raise AssertionError(f"the adapter never answered beside Python: {_state(boot)}")
+
+
+@pytest.mark.parametrize("role", ["analyst", "masked"])
+def test_a_kept_engine_read_outlives_the_refreshes_of_its_replica(server, records, role):
+    """A refresh changes what the facts say of the replica, and no plan: the read goes on being
+    served, of each new copy, whose build its records name (REQ-2404, amended 2026-12-14)."""
     query, variables = _read("brief_trips")
-    _until_kept(server, query, variables)
+    _query_log(server, True)
+    _until_kept(server, query, variables, role=role)
     generation = _state(server)["generation"]
-    expected = _ask(server, query, variables, **_PYTHONS)
-    time.sleep(_BRIEF_TTL + 0.5)
-    assert _served_after(server, query, variables) == 0
-    deadline = time.monotonic() + 60
-    while (
-        _state(server)["generation"] == generation or _served_after(server, query, variables) == 0
-    ):
-        assert time.monotonic() < deadline, _state(server)
-        time.sleep(0.2)
-    assert _ask(server, query, variables) == expected
+    built = set()
+    for _ in range(3):
+        _alike(server, records, query, variables, role=role)
+        _ask(server, query, variables, role=role)
+        kept = records.take(2)
+        assert _replicas(kept[0]) == _replicas(kept[1])
+        built.add(_replicas(kept[0])[0]["built_at"])
+        time.sleep(_BRIEF_TTL + 0.5)
+        _until(lambda: _served_after(server, query, variables, role=role) == 1, server)
+        records.settled()
+    assert len(built) == 3, built
+    assert _state(server)["generation"] == generation
+
+
+@pytest.mark.parametrize("role", ["analyst", "masked"])
+def test_an_old_copy_answers_while_its_refresh_runs(server, records, postgres, role):
+    """REQ-860: past its freshness, and its refresh asked for and held up: the adapter answers
+    from the copy there is, as Python does, and says nothing of it."""
+    query, variables = _read("held_trips")
+    _query_log(server, True)
+    _until_kept(server, query, variables, role=role)
+    with psycopg.connect(postgres.dsn(server.database)) as conn:
+        # Held for as long as the test asks, though nothing more is said on it.
+        conn.execute("SET LOCAL idle_in_transaction_session_timeout = 0")
+        conn.execute("LOCK TABLE public.held_trips IN ACCESS EXCLUSIVE MODE")
+        time.sleep(_BRIEF_TTL + 1)
+        _until(lambda: _served_after(server, query, variables, role=role) == 1, server)
+        answer = _alike(server, records, query, variables, role=role)
+        assert "warnings" not in json.loads(answer.body)["extensions"]
+        # A burst past the copy's freshness is the adapter's, all but what asks Python again.
+        served = _state(server)["served"]
+        with ThreadPoolExecutor(8) as many:
+            burst = list(many.map(lambda _: _ask(server, query, variables, role=role), range(200)))
+        assert set(map(lambda a: a.body, burst)) == {answer.body}
+        assert _state(server)["served"] - served >= 190
+    _until(lambda: _served_after(server, query, variables, role=role) == 1, server)
+
+
+def test_an_old_copy_whose_refresh_failed_is_answered_with_its_warning(server, records, postgres):
+    """REQ-860, REQ-1350: the adapter says what Python says, in the document and in the header a
+    page of another origin is sent too, and its records say the copy was past its freshness. The
+    build's own error is in neither. The read recovers with the source."""
+    query, variables = _read("broken_trips")
+    first_seen = "{ broken_trips(order_by: {id: asc}) { id zone } }"
+    _query_log(server, True)
+    _set(server, replication__retry_interval=600, replication__retry_interval_max=600)
+    for role in ("analyst", "masked"):
+        _until_kept(server, query, variables, role=role)
+
+    def warned(role: str = "analyst") -> bool:
+        said = json.loads(_ask(server, query, variables, role=role, **_PYTHONS).body)
+        return "warnings" in said["extensions"]
+
+    with psycopg.connect(postgres.dsn(server.database), autocommit=True) as conn:
+        conn.execute("ALTER TABLE public.broken_trips RENAME TO gone_trips")
+        try:
+            _until(warned, server)
+            page = {"Origin": "https://app.example"}
+            for role in ("analyst", "masked"):
+                # The second read is asked for the first time in the outage, and kept in it.
+                for asked in ((query, variables), (first_seen, None)):
+                    for sent in ({}, page):
+                        for _ in range(3):
+                            _ask(server, *asked, role=role, **sent)
+                        answer = _alike(server, records, *asked, role=role, **sent)
+                        [told] = json.loads(answer.body)["extensions"]["warnings"]
+                        assert told["code"] == "statement.old_copy_served"
+                        assert told["params"]["table"] == "fares-pg.public.broken_trips"
+                        assert json.loads(dict(answer.headers)["x-provisa-warnings"]) == [told]
+                        assert b"does not exist" not in answer.body
+            _ask(server, query, variables)
+            for record in records.take(2):
+                [replica] = _replicas(record)
+                assert replica["past_freshness"] is True
+        finally:
+            conn.execute("ALTER TABLE public.gone_trips RENAME TO broken_trips")
+            _set(server, replication__retry_interval=1, replication__retry_interval_max=1)
+    _until(lambda: not warned(), server)
+    _until(lambda: _served_after(server, query, variables) == 1, server)
+    answer = _ask(server, query, variables)
+    assert "warnings" not in json.loads(answer.body)["extensions"]
+    assert "x-provisa-warnings" not in dict(answer.headers)
+
+
+@pytest.mark.parametrize("role", ["analyst", "masked"])
+@pytest.mark.parametrize("table", ["fixed_trips", "guarded_trips"])
+def test_a_copy_that_no_age_makes_stale_is_always_the_adapters(server, records, table, role):
+    """A table that never expires (REQ-2031), and one whose source is protected from the reads'
+    load (REQ-1141): past any age, every read is the adapter's."""
+    query, variables = _read(table)
+    _query_log(server, True)
+    _until_kept(server, query, variables, role=role)
+    until = time.monotonic() + _BRIEF_TTL + 1.5
+    while time.monotonic() < until:
+        assert _served_after(server, query, variables, role=role) == 1
+        time.sleep(0.1)
+    _alike(server, records, query, variables, role=role)
+
+
+@pytest.mark.parametrize("role", ["analyst", "masked"])
+def test_a_read_of_a_source_gated_on_freshness_stays_pythons(server, role):
+    """REQ-860: its predicate is asked on every read."""
+    query, variables = _read("gated_trips")
+    assert _ask(server, query, variables, role=role).status == 200
+    time.sleep(2)
+    assert [_served_after(server, query, variables, role=role) for _ in range(5)] == [0] * 5
+
+
+def test_one_copy_is_judged_by_each_roles_own_tolerance(server, postgres):
+    """REQ-1907: past the analyst's freshness and within the masked role's, whose reads neither
+    ask for a refresh nor wait for one."""
+    query, variables = _read("patient_trips")
+    for role in ("analyst", "masked"):
+        _until_kept(server, query, variables, role=role)
+    time.sleep(_BRIEF_TTL + 1)
+    for _ in range(10):
+        assert _served_after(server, query, variables, role="masked") == 1
+    assert _served_after(server, query, variables, role="analyst") == 0
 
 
 def test_a_statement_the_engine_refuses_is_answered_as_python_answers_it(server, postgres):
@@ -277,35 +437,61 @@ def test_a_statement_the_engine_refuses_is_answered_as_python_answers_it(server,
     assert _ask(server, query, variables, **_PYTHONS) == pythons
 
 
-def test_the_processors_time_a_kept_engine_read_takes(server, capsys):
-    query, variables = _read("trips")
-    _query_log(server, False)
-    _until_kept(server, query, variables)
+def _measured(boot: WorkerBoot, *asked: Any, seconds: float) -> tuple[float, float, float]:
+    """``asked`` again and again on one connection for ``seconds``: the worker's CPU in ms and the
+    requests a second, and the share of them the adapter answered."""
+    query, variables = asked
     body = json.dumps({"query": query, "variables": variables}).encode()
-    worker = psutil.Process(server.worker_pids()[0])
-    count = 4000
+    worker = psutil.Process(boot.worker_pids()[0])
 
     def spent() -> float:
         times = worker.cpu_times()
         return times.user + times.system
 
-    with _connect(server) as sock:
+    with _connect(boot) as sock:
         sent = {"X-Provisa-Role": "analyst"}
         _send(sock, "POST", "/data/graphql", body, sent)
-        served, before, start = _state(server)["served"], spent(), time.monotonic()
-        for _ in range(count):
+        served, before, start = _state(boot)["served"], spent(), time.monotonic()
+        count = 0
+        while time.monotonic() - start < seconds:
             _send(sock, "POST", "/data/graphql", body, sent)
+            count += 1
         took = time.monotonic() - start
         time.sleep(1.0)
         cpu = spent() - before
-    assert _state(server)["served"] == served + count
-    each = cpu / count * 1000
+    return cpu / count * 1000, count / took, (_state(boot)["served"] - served) / count
+
+
+def test_the_processors_time_a_kept_engine_read_takes(server, postgres, capsys):
+    """By the kind of its replica's freshness: fresh, refreshed every few seconds under the reads,
+    and an old copy whose refresh failed."""
+    _query_log(server, False)
+    _set(server, replication__retry_interval=600, replication__retry_interval_max=600)
+    said = {}
+    for kind, table in (("fresh", "trips"), ("refreshed", "brief_trips")):
+        asked = _read(table)
+        _until_kept(server, *asked)
+        said[kind] = _measured(server, *asked, seconds=10)
+    asked = _read("broken_trips")
+    _until_kept(server, *asked)
+    with psycopg.connect(postgres.dsn(server.database), autocommit=True) as conn:
+        conn.execute("ALTER TABLE public.broken_trips RENAME TO gone_trips")
+        try:
+            _until(lambda: b"old_copy_served" in _ask(server, *asked, **_PYTHONS).body, server)
+            for _ in range(3):
+                _ask(server, *asked)
+            said["old, warned"] = _measured(server, *asked, seconds=10)
+        finally:
+            conn.execute("ALTER TABLE public.gone_trips RENAME TO broken_trips")
+            _set(server, replication__retry_interval=1, replication__retry_interval_max=1)
     with capsys.disabled():
-        print(
-            f"\nkept engine trips_1, query log off: {each:.3f} ms of CPU and "
-            f"{took / count * 1000:.3f} ms a request"
-        )
-    assert each < 1.0
+        for kind, (each, rate, share) in said.items():
+            print(
+                f"\nkept engine read, {kind}, query log off: {each:.3f} ms of CPU a request, "
+                f"{rate:.0f} requests a second, {share:.1%} the adapter's"
+            )
+    for kind, (each, _rate, share) in said.items():
+        assert each < 1.0 and share > 0.98, (kind, said)
 
 
 def _record(completed: datetime, verified: datetime | None = None) -> ReplicaRecord:
@@ -334,50 +520,23 @@ def _record(completed: datetime, verified: datetime | None = None) -> ReplicaRec
     )
 
 
-def test_a_replicas_new_generation_moves_the_epoch_and_reading_it_again_does_not():
+def test_a_replicas_new_generation_moves_no_epoch():
+    """A build that completed, or a probe that found the source unchanged, changes the facts each
+    request is judged by, whoever read the record; only the copy ceasing to fit the model ends the
+    kept reads of it (REQ-2404, amended 2026-12-14)."""
     view = ReplicaStateView()
     key = ("fares-pg", "public", "trips")
     built = datetime(2026, 12, 16, 12, tzinfo=UTC)
-    view.read("default", key, _record(built))  # the first copy: nothing was kept under another
-    at = model_epochs.current()
     view.read("default", key, _record(built))
+    at = model_epochs.current()
+    later = built + timedelta(minutes=5)
+    for record in (_record(built), _record(later), _record(later, built + timedelta(hours=1))):
+        for by_read in (True, False):
+            view.read("default", key, record, by_read=by_read)
+            assert view.known("default", key) == (True, record)
     assert model_epochs.current() == at
-    view.read("default", key, _record(built + timedelta(minutes=5)))
-    assert model_epochs.current() != at
-    at = model_epochs.current()
-    view.read("default", key, _record(built + timedelta(minutes=5), built + timedelta(hours=1)))
-    assert model_epochs.current() != at  # its probe found it current later: fresh for longer
-    at = model_epochs.current()
     view.await_definition("default", key, "e")
     assert model_epochs.current() != at
     at = model_epochs.current()
     view.await_definition("default", key, "e")
-    assert model_epochs.current() == at
-
-
-def test_the_background_readers_new_generation_moves_no_epoch_until_a_read_answers_from_it():
-    """The background reader's publish of a replica's new generation keeps the facts current and
-    moves no epoch: a replica rebuilt while nothing reads it ends no kept read of another table.
-    The first read that answers from the new generation moves it, as a read that re-read the
-    record itself does, and the next read from it does not (REQ-2404)."""
-    view = ReplicaStateView()
-    key = ("fares-pg", "public", "brief_trips")
-    built = datetime(2026, 12, 16, 12, tzinfo=UTC)
-    view.read("default", key, _record(built))
-    view.answered_from("default", key, _record(built))
-    at = model_epochs.current()
-    view.read("default", key, _record(built + timedelta(seconds=6)), by_read=False)
-    assert model_epochs.current() == at
-    view.answered_from("default", key, _record(built + timedelta(seconds=6)))
-    assert model_epochs.current() != at
-    at = model_epochs.current()
-    view.answered_from("default", key, _record(built + timedelta(seconds=6)))
-    assert model_epochs.current() == at
-    # A read that re-reads the record the reader already published still moves it.
-    view.read("default", key, _record(built + timedelta(seconds=12)), by_read=False)
-    assert model_epochs.current() == at
-    view.read("default", key, _record(built + timedelta(seconds=12)))
-    assert model_epochs.current() != at
-    at = model_epochs.current()
-    view.answered_from("default", key, _record(built + timedelta(seconds=12)))
     assert model_epochs.current() == at
