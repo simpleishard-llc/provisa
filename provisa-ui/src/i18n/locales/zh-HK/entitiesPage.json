@@ -154,7 +154,7 @@
     "edgesTitle": "邊",
     "edgesIntro": "宣告此實體之邊的已登記關係。邊由關係類型決定；請在關係頁面上更改。",
     "noEdges": "沒有關係宣告此實體的邊。",
-    "hiddenEdges": "在您無法讀取的領域中：{{count}}",
+    "hiddenEdges": "您無法讀取的邊：{{count}}",
     "saved": "已儲存。",
     "savedRequested_one": "已儲存。{{count}} 項角色更改已傳送給其領域的資料管理員。",
     "savedRequested_other": "已儲存。{{count}} 項角色更改已傳送給各自領域的資料管理員。",

@@ -24,7 +24,14 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import cytoscape from "cytoscape";
-import { laneDiagram, drawnCrossings, LANES, type At, type Lane } from "../../graph3d/laneDiagram";
+import {
+  laneDiagram,
+  drawnCrossings,
+  LANES,
+  type At,
+  type EntityLink,
+  type Lane,
+} from "../../graph3d/laneDiagram";
 import { laneGraph } from "../../graph3d/laneGraph";
 import {
   petHealthOntology,
@@ -48,6 +55,7 @@ import {
   besideRoutes,
   placeLanes,
   runLanes,
+  sideLoops,
   LANE_GAP,
   LANE_PAD,
   NODE_GAP,
@@ -69,13 +77,17 @@ const headlessCanvas: CyCanvas = {
   },
 };
 
-/** ``data`` laid out as LaneStage lays it out, headless. */
-async function laidOut(data: GraphData) {
-  const d = laneDiagram(data, data, new Set());
-  const graph = laneGraph(d, (n) => `+${n} columns`, (k) => k);
+/** ``data`` laid out as LaneStage lays it out, headless; with ``links``, as the entity map. */
+async function laidOut(data: GraphData, links: EntityLink[] | null = null) {
+  const d = laneDiagram(data, data, new Set(), links);
+  const graph = laneGraph(
+    d,
+    (n) => `+${n} columns`,
+    (k) => k,
+  );
   const opts: LanesOptions = {
-    lanes: LANES.map((l) => ({ id: l, title: l })),
-    beside: "term",
+    lanes: d.lanes.map((l) => ({ id: l, title: l })),
+    beside: d.beside,
   };
   const elements = graphElements(graph);
   const cy = cytoscape({
@@ -97,7 +109,7 @@ async function laidOut(data: GraphData) {
   );
   const at = (id: string): At => cy.getElementById(id).position();
   /** Each line as drawn: the lines inside the term lane by the route beside it, the rest straight. */
-  const routes = besideRoutes(cy, "term");
+  const routes = besideRoutes(cy, d.beside);
   const overlay = new Set(graph.edges.filter((e) => e.overlay).map((e) => e.id));
   return { d, cy, at, route: (id: string) => routes.get(id), overlay };
 }
@@ -985,5 +997,68 @@ describe("the room between two lanes for the labels of the lines across them", (
     const laneRight = (at.get("z") as At).x + 100;
     const bLeft = (at.get("b") as At).x - 50;
     expect(bLeft - laneRight).toBeGreaterThanOrEqual(textWidth(label, SIZE.edgeLabel) + boxes);
+  });
+});
+
+// REQ-2281 (amended 2026-12-23, TABLE RELATIONSHIPS ARE THE ENTITY EDGES): the entity map, whose
+// beside lane is its first: an entity's relationships with itself loop on the free side, each name
+// clear of the others and of every node; two between one pair of entities run on two tracks.
+describe("the entity map's lines", () => {
+  const entity = (id: string) => ({
+    id,
+    type: "term" as const,
+    label: id,
+    entity: "resolved" as const,
+  });
+  const link = (name: string, from: string, to: string): EntityLink => ({
+    name,
+    from,
+    to,
+    hierarchical: false,
+  });
+  const data: GraphData = { nodes: ["vet", "pet", "customer"].map(entity), edges: [] };
+  it("loops an entity's own relationships apart, left of every node", async () => {
+    const names = ["BONDED_PAIR", "LITTERMATE", "SHARES_ENCLOSURE"];
+    const { cy } = await laidOut(data, [
+      ...names.map((n) => link(n, "pet", "pet")),
+      link("TREATED_BY", "pet", "vet"),
+    ]);
+    const pet = cy.getElementById("pet");
+    const items = [{ id: "pet", w: pet.data("w") as number, h: pet.data("h") as number }];
+    const lines = names.map((label) => ({ id: label, source: "pet", target: "pet", label }));
+    const reach = sideLoops(items, lines);
+    const spans = names.map((n) => {
+      const mid = -(reach.get(n) as number);
+      const half = textWidth(n, SIZE.edgeLabel) / 2;
+      return [mid - half, mid + half];
+    });
+    expect(spans[0][1]).toBeLessThan(-items[0].w / 2);
+    expect(spans[1][1]).toBeLessThan(spans[0][0]);
+    expect(spans[2][1]).toBeLessThan(spans[1][0]);
+    const box = cy.getElementById("lane:entity");
+    const left = box.position().x - (box.data("w") as number) / 2;
+    expect(left).toBeLessThanOrEqual(pet.position().x + spans[2][0]);
+    cy.destroy();
+  });
+
+  it("runs a relationship into an entity and one out of it on two tracks", async () => {
+    const { cy } = await laidOut(data, [
+      link("TREATED_BY", "pet", "vet"),
+      link("ASKED_ABOUT", "customer", "pet"),
+    ]);
+    const tracks = [...besideRoutes(cy, "entity").values()].map((p) => p[1].x);
+    expect(new Set(tracks).size).toBe(2);
+    cy.destroy();
+  });
+
+  it("runs two relationships between one pair of entities on two tracks", async () => {
+    const { cy } = await laidOut(data, [
+      link("TREATED_BY", "pet", "vet"),
+      link("REFERRED_TO", "pet", "vet"),
+    ]);
+    const tracks = [...besideRoutes(cy, "entity").values()].map((p) => p[1].x);
+    expect(tracks).toHaveLength(2);
+    expect(new Set(tracks).size).toBe(2);
+    cy.destroy();
   });
 });
