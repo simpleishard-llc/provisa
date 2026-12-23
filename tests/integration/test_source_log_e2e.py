@@ -237,6 +237,7 @@ def test_a_registered_source_holds_its_own_log(server, orders, logs):
     _run(orders, "third")
     time.sleep(5)
     assert _marks(server, name) == ["first", "second"]
+    server.restart()  # its check now starts with the log switched off, and follows it on again
     assert _save(server, "updateSource", _pg("orders-pg", orders, {**off, "on": True}))["success"]
     _wait(
         lambda: _marks(server, name) == ["first", "second", "third"],

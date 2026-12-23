@@ -461,7 +461,7 @@ sources:
 | `postgresql` | PostgreSQL's own log files: `.csv`, `.json` or plain `.log`, told by the file name in the glob, or by `format` | `glob`, `format`, `line_prefix` |
 | `snowflake` | `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY` | `credential` |
 
-The table is registered in the `ops` domain as `<source>_query_log`, with every character of the source's id that is not a letter, digit or underscore written as an underscore: `orders-pg` gives `orders_pg_query_log`. It describes its source without being told. Its files or history are checked for new records every 5 minutes for PostgreSQL and every hour for Snowflake; set the table's Cache TTL to change that. What you set on the table stays when the log's settings change.
+The table is registered in the `ops` domain as `<source>_query_log`, with the hyphens of the source's id written as underscores: `orders-pg` gives `orders_pg_query_log`. It describes its source without being told. Its files or history are checked for new records every 5 minutes for PostgreSQL and every hour for Snowflake; set the table's Cache TTL to change that, which takes effect when the server next starts. What you set on the table stays when the log's settings change.
 
 Switched off, the log is not read, and the table keeps the rows it has. Switched on again, it is read on from where it stopped. The table cannot be deleted on its own; it goes when its source is deleted.
 
@@ -505,7 +505,7 @@ A `logs` source holds one log. A list of logs (`logs`) and a log read by way of 
       describes: billing        # the id the database would be registered under
 ```
 
-When a source is registered under that id, its Settings tab offers to attach the log. **Attach the log** makes it that source's own: the table keeps its name, its settings and its rows, the log is read on from where it had reached, and the `logs` source is deleted.
+When a source is registered under that id, its panel offers, above its tabs, to attach the log. **Attach the log** makes it that source's own: the table keeps its name, its settings and its rows, the log is read on from where it had reached, and the `logs` source is deleted.
 
 **A log that already lies in a table.** `kind`, `describes` and the column mapping belong to the table, so a table of any source can carry them, under `log` in the configuration file:
 

@@ -227,6 +227,12 @@ async def state(control_plane, snowflake, monkeypatch):
     await db.close()
 
 
+def _register(state: Any, *sources: Source) -> None:
+    """``sources`` as they are registered now, each in place of the one of its id."""
+    ids = {s.id for s in sources}
+    state.registered[:] = [s for s in state.registered if s.id not in ids] + list(sources)
+
+
 def _columns(source: Any) -> list[tuple[str, str]]:
     return logs_preview.columns(source_settings(source))
 
@@ -408,6 +414,7 @@ async def test_a_log_that_cannot_be_read_holds_back_no_other(root, state, monkey
     monkeypatch.delenv("LOGS_MANY_UNSET", raising=False)
     gone = _source("app", {"glob": "${env:LOGS_MANY_UNSET}/x.log", "format": "rfc3164"})
     _app, web_log = _two(root)
+    _register(state, gone, web_log)
     loader = make_logs_loader(state)
     _append(root / "web.log", SYSLOG.format(at=2))
     assert await _pass(loader, web_log, "web", {}) == 1
@@ -418,12 +425,33 @@ async def test_a_log_that_cannot_be_read_holds_back_no_other(root, state, monkey
 
 async def test_a_log_s_probe_moves_with_its_own_files_only(root, state):
     (app_log, web_log), loader = _two(root), make_logs_loader(state)
+    _register(state, app_log, web_log)
     _append(root / "app.log", SYSLOG.format(at=1))
     _append(root / "web.log", SYSLOG.format(at=2))
     before = await _token(loader, app_log, "app"), await _token(loader, web_log, "web")
     _append(root / "app.log", SYSLOG.format(at=3))
     assert await _token(loader, app_log, "app") != before[0]
     assert await _token(loader, web_log, "web") == before[1]
+
+
+async def test_a_log_s_check_follows_what_its_source_says_of_it_now(root, state):
+    """The check is made once, when the table is first watched: a log switched on, or given other
+    files, after that is watched as it is now."""
+    off = _postgres(log={"on": False, "glob": f"{root}/pg.csv"})
+    source, table = _log_of(off)
+    check = make_logs_loader(state).freshness_probe(source, SimpleNamespace(table_name=table))
+    _register(state, off)
+    was_off = await check()
+    _append(root / "pg.csv", _pg_csv(NOW, "statement: SELECT 1"))
+    _append(root / "moved.csv", _pg_csv(NOW, "statement: SELECT 2"))
+    _register(state, _postgres(log={**ON, "glob": f"{root}/pg.csv"}))
+    on = await check()
+    assert on != was_off
+    _register(state, _postgres(log={**ON, "glob": f"{root}/moved.csv"}))
+    moved = await check()
+    assert moved != on
+    _append(root / "moved.csv", _pg_csv(NOW, "statement: SELECT 3"))
+    assert await check() != moved
 
 
 async def test_a_log_switched_off_is_not_read_and_reads_on_when_it_is_on_again(root, state):
@@ -437,6 +465,7 @@ async def test_a_log_switched_off_is_not_read_and_reads_on_when_it_is_on_again(r
     _append(root / "pg.csv", _pg_csv(NOW, "statement: SELECT 2"))
     assert await _pass(loader, off, table, {}) == 0
     assert loader.replica_key_columns(bare, table) == loader.replica_key_columns(on, table)
+    _register(state, _postgres(log={"on": False, **glob}))
     token = await _token(loader, off, table)
     _append(root / "pg.csv", _pg_csv(NOW, "statement: SELECT 3"))
     assert token is not None and await _token(loader, off, table) == token
@@ -544,6 +573,7 @@ async def test_a_column_the_history_no_longer_has_is_named_never_read_as_empty(s
 
 
 async def test_looking_at_the_history_is_no_change_in_it(state, snowflake):
+    _register(state, _warehouse(ON))
     source, table = _log_of(_warehouse(ON))
     loader = make_logs_loader(state)
     snowflake.ran("q1", "SELECT 1", NOW)
@@ -581,6 +611,7 @@ async def test_a_log_with_its_own_login_is_read_with_it_and_nothing_else_is(
     }
     snowflake.ran("q1", "SELECT 1", NOW)
     loader = make_logs_loader(state)
+    _register(state, _warehouse({**ON, "credential": credential}))
     source, table = _log_of(_warehouse({**ON, "credential": credential}))
     assert await _pass(loader, source, table, {}) == 1
     await _token(loader, source, table)

@@ -82,6 +82,11 @@ def reading(source: Source, table: Any) -> Source:
     kind = held_kind(table)
     if kind is None or _type_of(source) == SOURCE_TYPE:
         return source
+    return read_as(source, kind)
+
+
+def read_as(source: Source, kind: str) -> Source:
+    """The registered ``source`` as the log of ``kind`` it holds (:func:`reading`)."""
     from provisa.core.models import Source as SourceModel
     from provisa.core.models import SourceType
 

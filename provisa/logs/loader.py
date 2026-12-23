@@ -86,12 +86,17 @@ async def _kept(state: Any, source: Any, settings: logs_settings.LogsSettings) -
     """The log, where its source keeps it as a table; None for a log of files."""
     if settings.of_files:
         return None
+    return KeptLog(state, await _registered(state, source.id), settings)
+
+
+async def _registered(state: Any, source_id: str) -> Any:
+    """The source as it is registered now."""
     from provisa.federation.registry_view import registered_sources
 
-    holder = next((s for s in await registered_sources(state) if s.id == source.id), None)
+    holder = next((s for s in await registered_sources(state) if s.id == source_id), None)
     if holder is None:
-        raise LogUnreadable(f"source {source.id} is not registered")
-    return KeptLog(state, holder, settings)
+        raise LogUnreadable(f"source {source_id} is not registered")
+    return holder
 
 
 class Positions:
@@ -310,8 +315,13 @@ def make_logs_loader(state: Any) -> Any:
         return (table.table_name,)
 
     def _freshness_probe(source: Any, _table: Any) -> Any:
+        own_log = held.of(source)
+
         async def token() -> str | None:
-            settings = source_settings(source)
+            # A table's check is made once and asked for as long as the server runs, so what the
+            # log is -- switched on, its files -- is read as it is registered when it is asked.
+            now = await _registered(state, source.id)
+            settings = source_settings(now if own_log is None else held.read_as(now, own_log.kind))
             if not settings.on:
                 return _OFF
             own = await _kept(state, source, settings)

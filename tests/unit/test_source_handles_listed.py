@@ -160,7 +160,7 @@ _REGISTRY_READ = {
     ("federation/runtime.py", "reconcile_landed_tables"): _ATTACHES,
     ("logs/attach.py", "attach"): _ADMIN,
     ("logs/attach.py", "offers"): _ADMIN,
-    ("logs/loader.py", "_kept"): _SYSTEM,
+    ("logs/loader.py", "_registered"): _SYSTEM,
     ("mv/readable_inputs.py", "_request_cache_schemas"): _SAYS,
     ("mv/readable_inputs.py", "require_row_level_switch_allowed"): _SAYS,
     ("pgwire/_pipeline.py", "_engine_physical"): _SAYS,
