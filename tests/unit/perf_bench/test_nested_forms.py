@@ -244,9 +244,14 @@ def test_postgraphile_is_told_every_relationship_the_forms_walk() -> None:
 
 
 def test_postgraphile_offers_the_same_order_and_filter_without_the_child_keys_indexes() -> None:
-    # bench_zone_time alone holds pickup_datetime, and it is dropped with the child keys' indexes
+    # bench_zone_time alone holds pickup_datetime, and it is dropped with the child keys' indexes;
+    # the mix's filter on the pickup zone (mixed_workload.filter_form) is the condition on the
+    # child key whose index the database without them has dropped
     tagged = _tags()["config"]["class"]["taxi_trips"]["attribute"]
-    assert tagged == {nf.PICKED_UP_AT: {"tags": {"isIndexed": True}}}
+    assert tagged == {
+        nf.PICKED_UP_AT: {"tags": {"isIndexed": True}},
+        "pickup_zone_id": {"tags": {"isIndexed": True}},
+    }
 
 
 def test_postgraphile_filters_with_the_pinned_connection_filter_plugin() -> None:
