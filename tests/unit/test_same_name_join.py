@@ -62,7 +62,7 @@ def _gov(ctx: CompilationContext) -> GovernanceContext:
     return gov
 
 
-def _run(physical: str, schemas: dict[str, str]) -> list[tuple]:
+def _db(schemas: dict[str, str]) -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
     for domain, rows in {
         "sales": "(1, 's1'), (2, 's2')",
@@ -73,8 +73,14 @@ def _run(physical: str, schemas: dict[str, str]) -> list[tuple]:
         con.execute(f"INSERT INTO {schemas[domain]}.customer VALUES {rows}")
     con.execute(f"CREATE TABLE {schemas['hr']}.badge (id INTEGER, code VARCHAR)")
     con.execute(f"INSERT INTO {schemas['hr']}.badge VALUES (1, 'b1'), (2, 'b2')")
+    return con
+
+
+def _run(
+    physical: str, schemas: dict[str, str], con: duckdb.DuckDBPyConnection | None = None
+) -> list[tuple]:
     sql = sqlglot.transpile(physical, read="postgres", write="duckdb")[0]
-    return con.execute(sql).fetchall()
+    return (con or _db(schemas)).execute(sql).fetchall()
 
 
 _ANSWERS = [
@@ -334,3 +340,143 @@ def test_a_quoted_schema_names_only_the_table_written_so():
         "customer.name",
         "sales.customer.name",
     ]
+
+
+#: An inner table of the name of an outer one, in each spelling that is that name unquoted or
+#: quoted, and what the inner query's reference to it is written as.
+_SAME_NAME = [
+    ("Customer", "customer"),
+    ('"customer"', "customer"),
+    ("customer", "CUSTOMER"),
+    ("Customer", '"customer"'),
+]
+
+
+def _nested_read(inner: str, said: str) -> str:
+    return (
+        f"SELECT sales.customer.id {_JOIN} WHERE EXISTS (SELECT 1 FROM sales.{inner} "
+        f"WHERE {inner}.id = sales.{said}.id AND sales.{said}.name = 's1')"
+    )
+
+
+def _nested_delete(inner: str, said: str) -> str:
+    return (
+        "DELETE FROM sales.customer USING hr.customer WHERE sales.customer.id = hr.customer.id "
+        f"AND NOT EXISTS (SELECT 1 FROM hr.{inner} WHERE hr.{said}.name = 'h3')"
+    )
+
+
+def _deleting(ctx: CompilationContext) -> GovernanceContext:
+    gov = _gov(ctx)
+    gov.can_write = True
+    gov.pk_columns = {i: ["id"] for i in gov.all_columns}
+    for i in gov.all_columns:
+        gov.write_grants[i] = {
+            "delete": {
+                "role": "reader",
+                "operation": "delete",
+                "columns": [],
+                "rows": None,
+                "check": None,
+                "presets": [],
+            }
+        }
+        gov.write_ops[i] = frozenset({"delete"})
+        gov.write_returns_rows[i] = True
+        gov.write_refused_forms[i] = frozenset()
+    return gov
+
+
+@pytest.mark.parametrize("schemas", _SCHEMAS, ids=["domain_schemas", "other_schemas"])
+@pytest.mark.parametrize(("inner", "said"), _SAME_NAME)
+def test_a_nested_read_reads_its_own_table_in_any_spelling(inner, said, schemas):
+    ctx = _related(_ctx(schemas))
+    sql = _nested_read(inner, said)
+    assert _refused(sql, ctx, _gov(ctx)) == []
+    assert _run(rewrite_semantic_to_physical(sql, ctx), schemas) == [(2,)]
+    governed = apply_governance(sql, _gov(ctx))
+    assert _run(rewrite_semantic_to_physical(governed, ctx), schemas) == [(2,)]
+
+
+@pytest.mark.parametrize("schemas", _SCHEMAS, ids=["domain_schemas", "other_schemas"])
+@pytest.mark.parametrize(("inner", "said"), _SAME_NAME)
+def test_a_delete_reads_its_nested_table_in_any_spelling(inner, said, schemas):
+    ctx = _related(_ctx(schemas))
+    sql = _nested_delete(inner, said)
+    assert _refused(sql, ctx, _deleting(ctx)) == []
+    con = _db(schemas)
+    governed = apply_governance(sql, _deleting(ctx))
+    _run(rewrite_semantic_to_physical(governed, ctx), schemas, con)
+    left = con.execute(f"SELECT id FROM {schemas['sales']}.customer ORDER BY id").fetchall()
+    assert left == [(1,), (2,)]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        _nested_read('"Customer"', "customer"),
+        _nested_delete('"Customer"', "customer"),
+        "SELECT sales.customer.id FROM sales.customer WHERE EXISTS "
+        "(SELECT 1 FROM hr.\"Customer\" WHERE sales.customer.name = 's1')",
+    ],
+)
+def test_a_name_that_differs_by_quoted_letter_case_is_refused(sql):
+    """PostgreSQL reads two names there and DuckDB one, so neither table is read for it."""
+    ctx = _related(_ctx(_SCHEMAS[0]))
+    governed = apply_governance(sql, _deleting(ctx))
+    con = _db(_SCHEMAS[0])
+    with pytest.raises(duckdb.BinderException, match="customer"):
+        _run(rewrite_semantic_to_physical(governed, ctx), _SCHEMAS[0], con)
+    assert con.execute("SELECT count(*) FROM sales.customer").fetchall() == [(2,)]
+
+
+@pytest.mark.parametrize("governed", [False, True], ids=["lowered", "governed"])
+@pytest.mark.parametrize(
+    ("inner", "said"),
+    [
+        ("sales.Customer", "sales.customer"),
+        ("sales.Customer", "customer"),
+        ("sales.customer", "sales.Customer"),
+        ("sales.customer", "Customer"),
+        ("hr.badge Customer", "customer"),
+        ("(SELECT 1 AS id) Customer", "customer"),
+    ],
+)
+def test_a_reference_is_spelled_as_the_table_it_reads(inner, said, governed):
+    """PostgreSQL reads two quoted spellings as two names, so rows on DuckDB do not show this."""
+    ctx = _ctx(_SCHEMAS[0])
+    sql = (
+        "SELECT sales.customer.id FROM sales.customer "
+        f"WHERE EXISTS (SELECT 1 FROM {inner} WHERE {said}.id = 1)"
+    )
+    if governed:
+        sql = apply_governance(sql, _gov(ctx))
+    tree = sqlglot.parse_one(rewrite_semantic_to_physical(sql, ctx), read="postgres")
+    exists = tree.find(exp.Exists)
+    assert exists is not None
+    read = exists.this.args["from_"].this.args["alias"].this
+    assert exists.this.args["where"].this.this.args["table"] == read
+
+
+def test_a_reference_to_a_cte_is_left_as_written():
+    sql = "WITH Customer AS (SELECT 1 AS id) SELECT customer.id FROM Customer"
+    assert _bound(sql).sql(dialect="postgres") == sql
+
+
+@pytest.mark.parametrize("said", ["hr.Customer", "HR.customer", 'hr."customer"'])
+@pytest.mark.parametrize("table", ["hr.customer", "hr.Customer"])
+def test_a_hidden_column_is_refused_in_any_spelling_of_its_table(said, table):
+    ctx = _ctx(_SCHEMAS[0])
+    gov = _gov(ctx)
+    gov.visible_columns = {1: None, 2: frozenset({"id"}), 3: None}
+    sql = f"SELECT {said}.name FROM {table}"
+    assert "V003" in [code for code, _ in _refused(sql, ctx, gov)]
+    with pytest.raises(PermissionError, match="name"):
+        apply_governance(sql, gov)
+    assert _refused(f"SELECT {said}.id FROM {table}", ctx, gov) == []
+
+
+@pytest.mark.parametrize("said", ["customer", "CUSTOMER"])
+def test_a_name_no_outer_query_has_is_left_as_written(said):
+    sql = f"SELECT {said}.id FROM sales.Customer"
+    assert _bound(sql).sql(dialect="postgres") == sql

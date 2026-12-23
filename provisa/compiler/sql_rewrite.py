@@ -471,21 +471,45 @@ def _from_entries(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPr
     return [e for e in entries if isinstance(e, (exp.Table, exp.Subquery))]
 
 
-def _entries_named(col: exp.Column, *, any_case: bool = False) -> list[exp.Expr]:  # REQ-2204
-    """The relations ``col``'s table name names: those of that name in the nearest scope with one,
-    compared as written, or without letter case (``any_case``)."""
+def _scopes_naming(col: exp.Column) -> Iterator[list[exp.Expr]]:  # REQ-2204
+    """The relations of ``col``'s table name in each scope with one, nearest first, compared
+    without letter case: DuckDB reads every name so, quoted or not, hence a reference is never
+    bound past a scope an engine could read it at. Which of them the reference names, by the
+    statement's own rule, is :func:`_names`'s to say."""
+    said = col.table.lower()
     scope = col.find_ancestor(exp.Select, exp.Update, exp.Delete)
     while scope is not None:
-        named = [
-            e
-            for e in _from_entries(scope)
-            if e.alias_or_name == col.table
-            or (any_case and e.alias_or_name.lower() == col.table.lower())
-        ]
+        named = [e for e in _from_entries(scope) if e.alias_or_name.lower() == said]
         if named:
-            return named
+            yield named
         scope = scope.find_ancestor(exp.Select, exp.Update, exp.Delete)
-    return []
+
+
+def _entries_named(col: exp.Column) -> list[exp.Expr]:  # REQ-2204
+    """The relations of ``col``'s table name in the nearest scope with one."""
+    return next(_scopes_naming(col), [])
+
+
+def _exposed_ident(entry: exp.Expr) -> exp.Identifier | None:
+    """The identifier a FROM entry is read by: its alias, or an unaliased table's own name."""
+    alias = entry.args.get("alias")
+    ident = alias.this if isinstance(alias, exp.TableAlias) else entry.this
+    return ident if isinstance(ident, exp.Identifier) else None
+
+
+def _names(col: exp.Column, entry: exp.Expr) -> bool:  # REQ-2204
+    """Whether ``col``'s table name is ``entry``'s as PostgreSQL compares them
+    (:func:`_ident_name`): unquoted without letter case, quoted as written."""
+    name = _ident_name(_exposed_ident(entry))
+    return name is not None and name == _ident_name(col.args.get("table"))
+
+
+def _spell_as(col: exp.Column, entry: exp.Expr) -> None:  # REQ-2204
+    """``col``'s table name spelled as ``entry``'s: a later step quotes each as it is spelled
+    (:func:`normalized_tables`), and quoted, two spellings of one name are two names."""
+    ident = _exposed_ident(entry)
+    if ident is not None and ident.name != col.table:
+        col.set("table", ident.copy())
 
 
 def _same_named_tables(  # REQ-2204
@@ -529,7 +553,7 @@ def _same_named_tables(  # REQ-2204
         id(entry)
         for col in columns
         if col.table and col.args.get("db") is None
-        for entry in _entries_named(col, any_case=True)
+        for entry in _entries_named(col)
     }
     taken = {identifier.name.lower() for identifier in tree.find_all(exp.Identifier)}
     names: dict[int, str] = {}
@@ -559,18 +583,41 @@ def bind_schema_qualified_columns(tree: exp.Expr) -> None:  # REQ-2204
 
     The nearest scope with a relation of the reference's table name decides: an unaliased table
     of that schema (and catalog, when the reference names one) binds it; anything else -- an
-    alias, another schema's table, a derived relation -- leaves it as written."""
+    alias, another schema's table, a derived relation, a name that differs from it by quoted
+    letter case -- leaves it as written.
+
+    A reference bound so takes its relation's spelling of the name (``FROM s.Orders WHERE
+    s.orders.id = 1`` reads ``Orders.id``: :func:`_spell_as`). So does one with no schema where an
+    outer query has a relation of that name too, which it would be read at once each is quoted;
+    with none, it is left as written, for the validator to judge (REQ-039)."""
     columns: list[exp.Column] = []
     tables: list[exp.Table] = []
-    for node in tree.find_all(exp.Column, exp.Table):
+    folded: set[str] = set()  # the names relations are read by that are unquoted, not lower case
+    for node in tree.find_all(exp.Column, exp.Table, exp.Subquery):
         if isinstance(node, exp.Column):
             columns.append(node)
-        else:
+            continue
+        if isinstance(node, exp.Table):
             tables.append(node)
+        ident = _exposed_ident(node)
+        if ident is not None and _ident_name(ident) != ident.name:
+            folded.add(ident.name.lower())
     names = _same_named_tables(tree, columns, tables)
     for col in columns:
         db = col.args.get("db")
         if db is None:
+            said = col.args.get("table")
+            if said is None or not (col.table.lower() in folded or _ident_name(said) != said.name):
+                continue  # spelled as its relation is
+            named, *outer = [*_scopes_naming(col)] or [[]]
+            # A CTE's name is left as written, so a reference to it is too.
+            if (
+                outer
+                and len(named) == 1
+                and _names(col, named[0])
+                and not (isinstance(named[0], exp.Table) and names_a_cte_in_scope(named[0]))
+            ):
+                _spell_as(col, named[0])
             continue
         catalog = col.args.get("catalog")
         named = _entries_named(col)
@@ -579,14 +626,17 @@ def bind_schema_qualified_columns(tree: exp.Expr) -> None:  # REQ-2204
             for e in named
             if isinstance(e, exp.Table)
             and not e.alias
-            and e.db == db.name
-            and (catalog is None or e.catalog == catalog.name)
+            and _names(col, e)
+            and _ident_name(e.args.get("db")) == _ident_name(db)
+            and (catalog is None or _ident_name(e.args.get("catalog")) == _ident_name(catalog))
         ]
         if len(read) != 1 or (len(named) > 1 and id(read[0]) not in names):
             continue
-        name = names.get(id(read[0]), col.table)
-        if name != col.table:
+        name = names.get(id(read[0]))
+        if name is not None and name != read[0].name:
             col.set("table", exp.to_identifier(name, quoted=True))
+        else:
+            _spell_as(col, read[0])
         col.set("db", None)
         col.set("catalog", None)
     for table in tables:
