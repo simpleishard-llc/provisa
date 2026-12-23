@@ -628,7 +628,7 @@ async def test_a_regions_tiers_finished_template_is_recorded_and_not_replaced_at
     async def _all_landed(_rt):
         return 1, [], 1, ""
 
-    async def _no_failed_runs(_demo, _org_id):
+    async def _no_failed_runs(*_args):
         return []
 
     monkeypatch.setattr("provisa.api.demo_region_seed.regional", lambda: True)
@@ -641,6 +641,7 @@ async def test_a_regions_tiers_finished_template_is_recorded_and_not_replaced_at
     monkeypatch.setattr(demo_templates, "profile_template", _no_failed_runs)
     monkeypatch.setattr(demo_templates, "template_seed", lambda _org: object())
     monkeypatch.setattr(demo_templates, "build_entities", _no_failed_runs)
+    monkeypatch.setattr(demo_templates, "entity_views_unbuilt", _no_failed_runs)
     monkeypatch.setattr(demo_templates, "_ready_hooks", [])
     monkeypatch.setattr("provisa.api.demo_synthetic.prepare", _nothing)
     monkeypatch.setattr("provisa.api.demo_synthetic.synthetic_envs", lambda _envs: [])
