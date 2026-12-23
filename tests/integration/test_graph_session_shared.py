@@ -251,3 +251,32 @@ def test_a_sessions_own_node_is_projected_and_found_by_its_id(server):
         assert row["n"] == 7
     finally:
         assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
+def test_a_node_id_is_the_id_a_neo4j_driver_reads_on_the_node(server):
+    """REQ-2448: nodeId, gds.util.asNode(nodeId) and the node a MATCH answers are one id over Bolt,
+    for a model node and for a node of the graph session."""
+    from neo4j import GraphDatabase
+
+    with GraphDatabase.driver(
+        f"bolt://127.0.0.1:{server.ports['bolt']}", auth=(_ROLE, "")
+    ) as driver:
+        with driver.session() as session:
+            try:
+                session.run("CREATE (:Scratch {n: 7})").consume()
+                for name, label in (("people", "People"), ("notes", "Scratch")):
+                    session.run(
+                        f"CALL gds.graph.project.cypher('{name}', "
+                        f"'MATCH (p:{label}) RETURN id(p) AS id', "
+                        f"'MATCH (p:{label}) WHERE false RETURN id(p) AS source, id(p) AS target')"
+                    ).consume()
+                    (row,) = session.run(
+                        f"CALL gds.pageRank.stream('{name}') YIELD nodeId "
+                        "RETURN nodeId, gds.util.asNode(nodeId) AS n"
+                    )
+                    (read,) = session.run(f"MATCH (p:{label}) RETURN p")
+                    assert row["nodeId"] == row["n"].id == read["p"].id
+                    assert row["n"].labels == read["p"].labels
+                    assert dict(row["n"]) == dict(read["p"])
+            finally:
+                assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})

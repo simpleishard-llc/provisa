@@ -26,15 +26,10 @@ from typing import Any
 from sqlalchemy import select
 
 from provisa.core.schema_org import node_ids
-from provisa.ephemeral.store import NODE_ID_PREFIX, is_session_node_key
+from provisa.ephemeral.store import NODE_ID_PREFIX, is_session_node_key, session_node_number
 
 #: Ids read per statement, under every store's bound-parameter limit.
 _BATCH = 500
-
-
-def session_id(key: str) -> int:
-    """The id of the graph session's node ``key`` (``e:7``)."""
-    return -int(key.partition(":")[2])
 
 
 def identity(label: str, compound: bool, key: Any) -> str:
@@ -53,7 +48,7 @@ async def ids_of(state: Any, identities: Iterable[str]) -> dict[str, int]:
     model: list[str] = []
     for i in dict.fromkeys(identities):
         if is_session_node_key(i):
-            out[i] = session_id(i)
+            out[i] = session_node_number(i)
         else:
             model.append(i)
     registered: list[dict] = [
@@ -65,19 +60,32 @@ async def ids_of(state: Any, identities: Iterable[str]) -> dict[str, int]:
 
 
 async def _read_nodes(
-    state: Any, role: str, pattern: str, keys: dict[str, int]
+    state: Any, role: str, pattern: str, keys: dict[str, tuple[int, str | None]]
 ) -> dict[int, dict[str, Any]]:
-    """The nodes of ``pattern`` whose ``_id`` is one of ``keys`` (each to its id), as ``role``
-    reads them."""
+    """The nodes of ``pattern`` whose ``_id`` is one of ``keys`` (each to its id and its graph
+    identity), as ``role`` reads them. Each carries its identity, as a node a statement reads
+    does, which the answer registers as it does every node's; a session's node, which has none
+    (None), the one it was read with. No read asks for more nodes than
+    the role's row cap answers, so none is cut."""
+    from provisa.compiler.stage2 import resolve_row_cap
     from provisa.graph_analytics.projection import read
 
-    rows = await read(
-        state,
-        role,
-        f"MATCH ({pattern}) WHERE toString(n._id) IN $keys RETURN toString(n._id) AS key, n",
-        {"keys": list(keys)},
-    )
-    return {keys[row["key"]]: {**row["n"], "id": keys[row["key"]]} for row in rows}
+    held = state.roles[role]
+    cap = resolve_row_cap(held, held.get("max_rows"))
+    size = _BATCH if cap is None else min(_BATCH, cap)
+    asked = list(keys)
+    out: dict[int, dict[str, Any]] = {}
+    for at in range(0, len(asked), size):
+        rows = await read(
+            state,
+            role,
+            f"MATCH ({pattern}) WHERE toString(n._id) IN $keys RETURN toString(n._id) AS key, n",
+            {"keys": asked[at : at + size]},
+        )
+        for row in rows:
+            node_id, known_by = keys[row["key"]]
+            out[node_id] = row["n"] if known_by is None else {**row["n"], "id": known_by}
+    return out
 
 
 async def nodes_of(state: Any, role: str, ids: set[int]) -> dict[int, dict[str, Any]]:
@@ -90,7 +98,7 @@ async def nodes_of(state: Any, role: str, ids: set[int]) -> dict[int, dict[str, 
     out: dict[int, dict[str, Any]] = {}
     by_label = {n.label: n for n in caller_graph(state, role).nodes.values()}
     model = sorted(i for i in ids if i > 0)
-    keys: dict[str, dict[str, int]] = {}
+    keys: dict[str, dict[str, tuple[int, str | None]]] = {}
     async with state.model_db.acquire() as conn:
         for at in range(0, len(model), _BATCH):
             held = await conn.execute_core(
@@ -104,18 +112,18 @@ async def nodes_of(state: Any, role: str, ids: set[int]) -> dict[int, dict[str, 
                     continue  # a label the role is not served
                 compound = len(node.key_columns) > 1
                 key = row.composite_id if compound else row.composite_id[len(row.label) + 1 :]
-                keys.setdefault(row.label, {})[key] = row.id
+                keys.setdefault(row.label, {})[key] = (row.id, row.composite_id)
     for label, wanted in keys.items():
         out |= await _read_nodes(state, role, f"n:{quoted(label)}", wanted)
     session = graph_session.bound()
     if session is not None:
         labels = store.graph(session.session).node_keys
-        own: dict[str, dict[str, int]] = {}
+        own: dict[str, dict[str, tuple[int, str | None]]] = {}
         for i in ids:
             key = f"{NODE_ID_PREFIX}:{-i}"
             if i < 0 and key in labels:
                 named = [label for label in labels[key] if label]
-                own.setdefault(f"n:{quoted(named[0])}" if named else "n", {})[key] = i
+                own.setdefault(f"n:{quoted(named[0])}" if named else "n", {})[key] = (i, None)
         for pattern, wanted in own.items():
             out |= await _read_nodes(state, role, pattern, wanted)
     return out

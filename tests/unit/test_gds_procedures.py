@@ -593,8 +593,26 @@ class TestAsNode:
         known = await _known(state)
         assert len(rows) == 6
         for node_id, node in rows:
-            assert int(node["id"]) == node_id
+            assert node["id"] == node_id
             assert f"{node['label']}|{node['properties']['id']}" == known[node_id]
+
+    async def test_it_is_the_node_a_match_answers(self, run):
+        (found,) = await run(
+            "CALL gds.pageRank.stream('g') YIELD nodeId WITH gds.util.asNode(nodeId) AS n "
+            "WHERE n.name = 'rex' RETURN n"
+        )
+        assert found == (await run("MATCH (p:Pet) WHERE p.name = 'rex' RETURN p"))[0]
+
+    async def test_no_node_is_lost_to_the_roles_row_cap(self, run, state, cypher):
+        """A role is answered at most its cap of rows a read, so its nodes are read by as many."""
+        state.roles["analyst"]["max_rows"] = 6
+        await run("RETURN 1 AS one")
+        state.roles["analyst"]["max_rows"] = 2
+        ids = [i for i, known in (await _known(state)).items() if known.startswith("Pet|")]
+        cypher.sent.clear()
+        rows = await run("UNWIND $ids AS i RETURN gds.util.asNode(i).name AS name", ids=ids)
+        assert sorted(r[0] for r in rows) == ["fido", "kit", "rex", "tom"]
+        assert len([q for q, _ in cypher.sent if q.startswith("MATCH")]) == 2
 
     async def test_a_property_a_node_has_not_is_null(self, run):
         rows = await run(
@@ -667,7 +685,7 @@ class TestCompoundKeys:
             )
         assert made["nodeCount"] == 3
         assert len({r[0] for r in rows}) == 3
-        assert all(int(r[1]["id"]) == r[0] for r in rows)
+        assert all(r[1]["id"] == r[0] for r in rows)
         assert {(r[1]["properties"]["pet"], r[1]["properties"]["day"]) for r in rows} == {
             (1, 1),
             (1, 2),
