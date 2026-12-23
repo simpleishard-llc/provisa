@@ -163,8 +163,6 @@ impl Adapter {
             Reads::Fields(fields) => fields,
             Reads::Cached(cached) => return self.hit(cached, &plan.served, caller, started, limits, sending).await,
         };
-        // Its source is in use, and keeps what is known of its indexes (REQ-2404).
-        self.asked(&caller.org.id, &plan.destination.source_id);
         // Every field's, before any of the answer may be sent.
         let variables = Variables(&ask.body);
         let statements = fields

@@ -1,7 +1,7 @@
 // What Python publishes for the adapter to serve with, and what the adapter holds for Python.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::mem;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -228,9 +228,6 @@ pub struct Adapter {
     /// The root fields whose rows failed part way, and why, for Python's log.
     cut: Mutex<Vec<(String, String)>>,
     egress: Meter,
-    /// Each org's sources a kept read's statement was sent to since Python last took them: each
-    /// counts as answered (REQ-2404, amended 2026-12-23), as a read Python compiles does.
-    answered: Mutex<HashSet<(Arc<str>, Arc<str>)>>,
     pub(crate) stopping: Notify,
 }
 
@@ -246,7 +243,6 @@ impl Adapter {
             log: Mutex::default(),
             cut: Mutex::default(),
             egress: Meter::default(),
-            answered: Mutex::default(),
             stopping: Notify::new(),
         }
     }
@@ -332,20 +328,6 @@ impl Adapter {
     pub fn take_egress(&self) -> HashMap<Arc<str>, u64> {
         self.egress.take()
     }
-
-    /// `org`'s source `source_id` was sent a kept read's statement. The engine's own reads name no
-    /// source: Python's own path counts none of them either.
-    pub(crate) fn asked(&self, org: &Arc<str>, source_id: &Arc<str>) {
-        if source_id.is_empty() {
-            return;
-        }
-        locked(&self.answered).insert((org.clone(), source_id.clone()));
-    }
-
-    /// Each org's sources sent a kept read's statement since the last call, as (org, source).
-    pub fn take_answered(&self) -> Vec<(Arc<str>, Arc<str>)> {
-        mem::take(&mut *locked(&self.answered)).into_iter().collect()
-    }
 }
 
 #[cfg(test)]
@@ -418,21 +400,6 @@ mod tests {
         assert!(with(&by_id("5"), |ask| org.keep(ask, "r", vec![], plan())));
         assert!(with(&by_id("5"), |ask| org.find(ask, "r")).is_some());
         assert!(with(&by_id("7"), |ask| org.find(ask, "r")).is_none());
-    }
-
-    #[test]
-    fn each_source_a_statement_was_sent_to_is_taken_once() {
-        let adapter = Adapter::new("s");
-        let (org, other): (Arc<str>, Arc<str>) = ("o".into(), "p".into());
-        for (at, source) in [(&org, "a"), (&org, "a"), (&org, "b"), (&other, "a"), (&org, "")] {
-            adapter.asked(at, &source.into());
-        }
-        let mut taken = adapter.take_answered();
-        taken.sort();
-        let expected: Vec<(Arc<str>, Arc<str>)> =
-            vec![(org.clone(), "a".into()), (org.clone(), "b".into()), (other.clone(), "a".into())];
-        assert_eq!(taken, expected);
-        assert!(adapter.take_answered().is_empty());
     }
 
     #[test]
