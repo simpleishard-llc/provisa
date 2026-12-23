@@ -101,9 +101,8 @@
         {
           "name": "log.query.glob",
           "at": "mappingJson",
-          "required": true,
           "when": "log.query.on",
-          "note": "the files the server writes it to"
+          "note": "the files the server writes it to; needed while on"
         },
         {
           "name": "log.query.format",

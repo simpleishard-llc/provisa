@@ -920,7 +920,7 @@ def _with_held_logs(name: str, fields: tuple[Field, ...]) -> tuple[Field, ...]: 
             ]
             continue
         out += [
-            _map(f"{at}.glob", when=on, required=True, note="the files the server writes it to"),
+            _map(f"{at}.glob", when=on, note="the files the server writes it to; needed while on"),
             _map(f"{at}.format", when=on, choices=preset.formats, note="by the file's name"),
             _map(f"{at}.line_prefix", when=on, note="its log_line_prefix, for plain files"),
         ]
