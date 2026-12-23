@@ -193,6 +193,13 @@ def used_roles(role_id: str, table_ids: Iterable[int], state: Any) -> tuple[str,
     )
 
 
+def inactivity_rule(role_rows: Iterable[dict[str, Any]]) -> bool:
+    """Whether a role of ``role_rows`` (the model's roles, each with its ``inactivity_days``) sets
+    inactivity_days: the one reader of a grant's use. With the query audit log off, a grant's use
+    is recorded only while one does (REQ-2077, amended 2026-12-21)."""
+    return any(r["inactivity_days"] is not None for r in role_rows)
+
+
 def used_roles_of(
     role_id: str, table_ids: "list[int] | Callable[[], tuple[int, ...]]", state: Any
 ) -> Callable[[], tuple[str, ...]]:
