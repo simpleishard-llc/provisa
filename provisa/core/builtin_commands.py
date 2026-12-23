@@ -107,6 +107,10 @@ _REGISTRY: dict[str, str] = {
     "provisa.create_relationship": "provisa.api.relationship_commands:create_relationship",
     "provisa.update_relationship": "provisa.api.relationship_commands:update_relationship",
     "provisa.remove_relationship": "provisa.api.relationship_commands:remove_relationship",
+    # REQ-2447: views, each the admin mutation the Views page's save sends, run as the caller.
+    "provisa.create_view": "provisa.api.view_commands:create_view",
+    "provisa.update_view": "provisa.api.view_commands:update_view",
+    "provisa.remove_view": "provisa.api.view_commands:remove_view",
 }
 
 # The files the shipped commands are declared in, beside this module.
