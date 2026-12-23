@@ -10,8 +10,11 @@
 
 // REQ-1976 (amended 2026-12-22): the Schema Explorer opens on the ERD, and the viewer's last choice
 // of SDL or ERD is remembered and restored when they return to the page.
+// REQ-2187: a table or a line clicked in its ERD opens that item's detail panel, on the Tables or
+// the Relationships page.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { fireEvent, render, screen } from "../../test-utils/render";
 
 const auth = vi.hoisted(() => ({
@@ -35,7 +38,21 @@ vi.mock("../../hooks/useAdminQueries", () => ({
   useDomains: () => ({ domains: [], loading: false, refetch: vi.fn() }),
 }));
 vi.mock("../../components/erd/ErdPanel", () => ({
-  ErdPanel: () => <div data-testid="erd" />,
+  ErdPanel: ({
+    onTableClick,
+    onRelationshipClick,
+  }: {
+    onTableClick: (id: number, name: string) => void;
+    onRelationshipClick?: (id: string) => void;
+  }) => (
+    <div data-testid="erd">
+      <button data-testid="click-table" onClick={() => onTableClick(7, "orders")} />
+      <button
+        data-testid="click-line"
+        onClick={() => onRelationshipClick?.("orders to/customers")}
+      />
+    </div>
+  ),
 }));
 
 import { SchemaExplorer } from "../SchemaExplorer";
@@ -77,5 +94,53 @@ describe("the Schema Explorer's SDL/ERD choice", () => {
 
     render(<SchemaExplorer />);
     expect(screen.getByTestId("erd")).toBeInTheDocument();
+  });
+});
+
+describe("a click in the Schema Explorer's ERD", () => {
+  function Where() {
+    const { pathname, search } = useLocation();
+    return <output data-testid="where">{pathname + search}</output>;
+  }
+  const open = (entry: string) =>
+    render(
+      <>
+        <Routes>
+          <Route path="/schema" element={<SchemaExplorer />} />
+          <Route path="*" element={null} />
+        </Routes>
+        <Where />
+      </>,
+      { initialEntries: [entry] },
+    );
+  const where = () => new URL(screen.getByTestId("where").textContent as string, "http://x");
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {})),
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // The ERD view of the target page: its list's search and filters leave nothing out there. A
+  // focus of this page is not carried, as there it hides every domain it does not name.
+  it("on a relationship opens that relationship's panel on the Relationships page", () => {
+    open("/schema?domains=hr");
+    fireEvent.click(screen.getByTestId("click-line"));
+    expect(where().pathname).toBe("/relationships");
+    expect(Object.fromEntries(where().searchParams)).toEqual({
+      view: "erd",
+      relationship: "orders to/customers",
+    });
+  });
+
+  it("on a table opens that table's panel on the Tables page, by its id", () => {
+    open("/schema?domains=hr");
+    fireEvent.click(screen.getByTestId("click-table"));
+    expect(where().pathname).toBe("/tables");
+    expect(Object.fromEntries(where().searchParams)).toEqual({ view: "erd", table: "7" });
   });
 });

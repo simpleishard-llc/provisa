@@ -3183,6 +3183,7 @@
   "zh-HK/erdLayouts.json::erdLayouts.unsaved": "Unsaved",
   "zh-HK/erdLayouts.json::erdLayouts.unsavedHint": "The diagram has changed since this layout was saved",
   "zh-HK/erdModal.json::erdModal.addToFocus": "Add to focus",
+  "zh-HK/erdModal.json::erdModal.cardJoin": "Join",
   "zh-HK/erdModal.json::erdModal.collapseAll": "Collapse all",
   "zh-HK/erdModal.json::erdModal.columnDetailAll": "All cols",
   "zh-HK/erdModal.json::erdModal.columnDetailKey": "Keys only",

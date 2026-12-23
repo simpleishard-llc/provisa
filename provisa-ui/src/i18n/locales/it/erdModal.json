@@ -39,6 +39,7 @@
     "filterPlaceholder": "Filtra le tabelle per nome, dominio, origine o tag",
     "overCap": "La selezione contiene {{tables}} tabelle, oltre le {{cap}} che il diagramma disegna. Seleziona meno domini o filtra le tabelle.",
     "overCapDomains": "Seleziona domini",
-    "overCapFilter": "Filtra tabelle"
+    "overCapFilter": "Filtra tabelle",
+    "cardJoin": "Join"
   }
 }

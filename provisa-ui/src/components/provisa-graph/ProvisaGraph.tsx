@@ -64,7 +64,7 @@ import { GROUPED_ELK_LAYOUT } from "./presets";
 import { graphStylesheet } from "./stylesheet";
 import { bendPairs } from "./pairs";
 import { applyTaxiLanes, clearTaxiLanes } from "./taxi";
-import { tipPlacement, type DrawnGraph } from "./tipPlacement";
+import { lineTipPlacement, tipPlacement, type At, type DrawnGraph } from "./tipPlacement";
 import { graphTokens, type NodeType } from "./tokens";
 import {
   FIT_PADDING,
@@ -142,7 +142,7 @@ export interface ProvisaGraphProps {
   neighbourhood?: (id: string) => Neighbourhood;
   /** Whether hovering a line shows a card (a fold node's line has none). */
   edgeHasCard?: (id: string) => boolean;
-  /** A hovered thing's card; the node's name and description if not given. */
+  /** A hovered thing's card, null for none; undefined, or not given, its name and description. */
   hoverCard?: (h: GraphHover) => ReactNode;
   /** The node the graph is about (a term's graph's term): the graph opens, and Reset view comes
    * back, with it in view (showFocus), the zoom the opening fit's. Null: it opens as fitted. */
@@ -211,6 +211,33 @@ function drawnGraph(cy: Core, stage: DOMRect): DrawnGraph {
     }
   });
   return drawn;
+}
+
+/** How many straight pieces a curve of a line is measured by. */
+const CURVE_STEPS = 12;
+
+/** The line ``edge`` as it is drawn, on the page: its ends and its turns, a curve in short pieces. */
+function linePath(edge: EdgeSingular, stage: DOMRect): At[] {
+  const from = edge.renderedSourceEndpoint();
+  const to = edge.renderedTargetEndpoint();
+  // Cytoscape answers undefined (its types do not say so) for a line of the other kind.
+  const turns = (edge.renderedSegmentPoints() as At[] | undefined) ?? [];
+  const controls = (edge.renderedControlPoints() as At[] | undefined) ?? [];
+  const path: At[] = [from, ...turns];
+  // Quadratic curves, one a control point, meeting halfway between two controls.
+  controls.forEach((c, i) => {
+    const a = path[path.length - 1];
+    const next = controls[i + 1];
+    const b = next ? { x: (c.x + next.x) / 2, y: (c.y + next.y) / 2 } : to;
+    for (let k = 1; k <= CURVE_STEPS; k++) {
+      const u = k / CURVE_STEPS;
+      const mix = (p: number, q: number, r: number) =>
+        (1 - u) * (1 - u) * p + 2 * (1 - u) * u * q + u * u * r;
+      path.push({ x: mix(a.x, c.x, b.x), y: mix(a.y, c.y, b.y) });
+    }
+  });
+  if (controls.length === 0) path.push(to);
+  return path.map((p) => ({ x: stage.left + p.x, y: stage.top + p.y }));
 }
 
 const NO_IDS: string[] = [];
@@ -356,6 +383,8 @@ function GraphCanvas({
   const [tip, setTip] = useState<TipAt | null>(null);
   const [tipEl, setTipEl] = useState<HTMLDivElement | null>(null);
   const [tipSide, setTipSide] = useState<FloatingPosition>("right-start");
+  /** Where on its line a line's card is attached, on the stage; null, where it was hovered. */
+  const [tipOn, setTipOn] = useState<At | null>(null);
   const linger = useRef<ReturnType<typeof setTimeout> | null>(null);
   const keepTip = useCallback(() => {
     if (linger.current !== null) clearTimeout(linger.current);
@@ -840,6 +869,39 @@ function GraphCanvas({
     const box = boxRef.current;
     if (!tip || !tipEl || !cy || !box) return;
     const stage = box.getBoundingClientRect();
+    const size = {
+      width: Math.max(tipEl.offsetWidth, TIP_MAX_WIDTH),
+      height: tipEl.offsetHeight + TIP_FRAME,
+    };
+    // An ERD line's card stays inside the canvas and off its line. A graph with no container
+    // (headless) draws no line to stay off.
+    const line = cy.getElementById(tip.h.id);
+    if (
+      preset === "layered" &&
+      tip.h.kind === "edge" &&
+      line.nonempty() &&
+      cy.container() !== null
+    ) {
+      const found = lineTipPlacement(
+        { x: stage.left + tip.x, y: stage.top + tip.y },
+        linePath(line as unknown as EdgeSingular, stage),
+        size,
+        drawnGraph(cy, stage),
+        {
+          left: Math.max(stage.left, 0),
+          top: Math.max(stage.top, 0),
+          right: Math.min(stage.right, window.innerWidth),
+          bottom: Math.min(stage.bottom, window.innerHeight),
+        },
+      );
+      // A canvas too small to hold the card off the line has none: placed as any card is, below.
+      if (found !== null) {
+        setTipOn({ x: found.at.x - stage.left, y: found.at.y - stage.top });
+        setTipSide(found.place);
+        return;
+      }
+    }
+    setTipOn(null);
     setTipSide(
       tipPlacement(
         {
@@ -848,22 +910,20 @@ function GraphCanvas({
           right: stage.left + tip.x + tip.width,
           bottom: stage.top + tip.y + tip.height,
         },
-        {
-          width: Math.max(tipEl.offsetWidth, TIP_MAX_WIDTH),
-          height: tipEl.offsetHeight + TIP_FRAME,
-        },
+        size,
         drawnGraph(cy, stage),
         { width: window.innerWidth, height: window.innerHeight },
       ),
     );
-  }, [tip, tipEl]);
+  }, [tip, tipEl, preset]);
 
   const groupIds = useMemo(() => (graph.groups ?? []).map((g) => g.id), [graph]);
   /** A group's card is always its name: a view's card is for nodes and lines. */
   const isGroup = (id: string) => groupIds.includes(id);
   const drawnTypes = useMemo(() => typesDrawn(graph), [graph]);
-  const body = !tip ? null : hoverCard && !isGroup(tip.h.id) ? (
-    hoverCard(tip.h)
+  const own = tip && hoverCard && !isGroup(tip.h.id) ? hoverCard(tip.h) : undefined;
+  const body = !tip ? null : own !== undefined ? (
+    own
   ) : tip.name ? (
     <>
       <b>{tip.name}</b>
@@ -975,7 +1035,12 @@ function GraphCanvas({
           >
             <span
               className="pg-tip-anchor"
-              style={{ left: tip.x, top: tip.y, width: tip.width, height: tip.height }}
+              style={{
+                left: (tipOn ?? tip).x,
+                top: (tipOn ?? tip).y,
+                width: tip.width,
+                height: tip.height,
+              }}
             />
           </TipSurface>
         )}

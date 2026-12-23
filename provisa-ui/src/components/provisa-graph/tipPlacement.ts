@@ -74,7 +74,11 @@ function clipped(a: At, b: At, r: Box): number {
 }
 
 /** A card of ``size`` beside the ``target`` box covers this box in ``place``. */
-function placeBox(place: FloatingPosition, target: Box, size: { width: number; height: number }): Box {
+function placeBox(
+  place: FloatingPosition,
+  target: Box,
+  size: { width: number; height: number },
+): Box {
   const [side, align] = place.split("-") as [string, string | undefined];
   const across = (lo: number, hi: number, length: number) =>
     align === "start" ? lo : align === "end" ? hi - length : (lo + hi - length) / 2;
@@ -93,6 +97,81 @@ function placeBox(place: FloatingPosition, target: Box, size: { width: number; h
   return { left, top, right: left + size.width, bottom: top + size.height };
 }
 
+/** How much of the drawn graph ``r`` covers. */
+function covered(r: Box, drawn: DrawnGraph): number {
+  let sum = 0;
+  for (const b of drawn.boxes) {
+    const w = Math.min(r.right, b.right) - Math.max(r.left, b.left);
+    const h = Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top);
+    if (w > 0 && h > 0) sum += w * h;
+  }
+  for (const [a, b] of drawn.lines) sum += clipped(a, b, r) * LINE_BAND;
+  return sum;
+}
+
+const within = (r: Box, bounds: Box) =>
+  r.left >= bounds.left + TIP_MARGIN &&
+  r.top >= bounds.top + TIP_MARGIN &&
+  r.right <= bounds.right - TIP_MARGIN &&
+  r.bottom <= bounds.bottom - TIP_MARGIN;
+
+/** The first of TIP_PLACES covering least of the drawn graph, among those ``allowed``; null when
+ * none is. */
+function leastCovering(
+  target: Box,
+  size: { width: number; height: number },
+  drawn: DrawnGraph,
+  allowed: (r: Box) => boolean,
+): FloatingPosition | null {
+  let best: FloatingPosition | null = null;
+  let least = Infinity;
+  for (const p of TIP_PLACES) {
+    const r = placeBox(p, target, size);
+    if (!allowed(r)) continue;
+    const c = covered(r, drawn);
+    if (c < least) {
+      least = c;
+      best = p;
+    }
+  }
+  return best;
+}
+
+/** Points along ``path``, a card's gap apart at most. */
+function along(path: At[]): At[] {
+  return path.flatMap((b, i) => {
+    if (i === 0) return [b];
+    const a = path[i - 1];
+    const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / TIP_GAP));
+    return Array.from({ length: steps }, (_, k) => ({
+      x: a.x + ((b.x - a.x) * (k + 1)) / steps,
+      y: a.y + ((b.y - a.y) * (k + 1)) / steps,
+    }));
+  });
+}
+
+/** Where the card of the line drawn along ``path`` goes, hovered at ``pointer``: beside the pointer
+ * or, where no place there will do, the nearest point of the line that has one -- inside ``canvas``
+ * and off the line itself. Null when no point of the line has such a place. */
+export function lineTipPlacement(
+  pointer: At,
+  path: At[],
+  size: { width: number; height: number },
+  drawn: DrawnGraph,
+  canvas: Box,
+): { at: At; place: FloatingPosition } | null {
+  const away = (p: At) => Math.hypot(p.x - pointer.x, p.y - pointer.y);
+  const offLine = (r: Box) => path.every((b, i) => i === 0 || clipped(path[i - 1], b, r) === 0);
+  const points = [pointer, ...along(path).sort((a, b) => away(a) - away(b))];
+  for (const at of points) {
+    const target = { left: at.x, top: at.y, right: at.x, bottom: at.y };
+    if (!within(target, canvas)) continue;
+    const place = leastCovering(target, size, drawn, (r) => within(r, canvas) && offLine(r));
+    if (place !== null) return { at, place };
+  }
+  return null;
+}
+
 /** Where beside ``target`` (the node or the point hovered) a card of ``size`` covers least of the
  * drawn graph: the first of TIP_PLACES, among those inside the window, covering fewest nodes and
  * lines. */
@@ -102,31 +181,6 @@ export function tipPlacement(
   drawn: DrawnGraph,
   win: { width: number; height: number },
 ): FloatingPosition {
-  const cover = (r: Box) => {
-    let sum = 0;
-    for (const b of drawn.boxes) {
-      const w = Math.min(r.right, b.right) - Math.max(r.left, b.left);
-      const h = Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top);
-      if (w > 0 && h > 0) sum += w * h;
-    }
-    for (const [a, b] of drawn.lines) sum += clipped(a, b, r) * LINE_BAND;
-    return sum;
-  };
-  const inWindow = (r: Box) =>
-    r.left >= TIP_MARGIN &&
-    r.top >= TIP_MARGIN &&
-    r.right <= win.width - TIP_MARGIN &&
-    r.bottom <= win.height - TIP_MARGIN;
-  let best: FloatingPosition = TIP_PLACES[0];
-  let least = Infinity;
-  for (const p of TIP_PLACES) {
-    const r = placeBox(p, target, size);
-    if (!inWindow(r)) continue;
-    const c = cover(r);
-    if (c < least) {
-      least = c;
-      best = p;
-    }
-  }
-  return best;
+  const window = { left: 0, top: 0, right: win.width, bottom: win.height };
+  return leastCovering(target, size, drawn, (r) => within(r, window)) ?? TIP_PLACES[0];
 }
