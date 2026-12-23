@@ -586,15 +586,23 @@ def test_rest_and_jsonapi_read_each_sources_rows_from_the_hub(party):
     assert len(document["included"]) == 4, document["included"]
 
 
+def _reached_names(rows: list[dict], field: str) -> list[str]:
+    """The names of the rows ``field`` reaches from each hub row, all together."""
+    return sorted(r["name"] for row in rows for r in row[field])
+
+
 def test_a_reader_of_the_crm_alone_reaches_the_customers_and_not_gleif(party):
     # REQ-2426: a source the reader cannot read is left out, and the query from the hub runs.
     hub, reached = _hub_fields(party, "carla")
     assert set(reached) == {"customers"}, reached
     customers = reached["customers"]
-    # REQ-2281 (amended 2026-12-14): each party's name is GLEIF's, so its hub row is withheld.
+    # REQ-2281 (amended 2026-12-23): each party's name is GLEIF's, so its hub row is served
+    # without it, with the customers it reaches.
     query = f"{{ {hub} {{ display_name {customers} {{ name }} }} }}"
-    assert _graphql(party, "carla", query)[hub] == []
-    assert {r["display_name"] for r in _graphql(party, "steward", query)[hub]} == {
+    seen, whole = _graphql(party, "carla", query)[hub], _graphql(party, "steward", query)[hub]
+    assert [r["display_name"] for r in seen] == [None, None]
+    assert _reached_names(seen, customers) == _reached_names(whole, customers) != []
+    assert {r["display_name"] for r in whole} == {
         "ALPHABET INC",
         "GOOGLE LLC",
     }

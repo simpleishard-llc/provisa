@@ -474,7 +474,7 @@ def held_inputs(
         )
         ordered = tuple(sorted(sources.items()))
         for kind, source_column, held in (
-            (HUB, NAMED_BY, f"{NAMED_BY} IS NULL"),
+            (HUB, NAMED_BY, "display_source IS NULL"),
             (VALUES, "source_ref", "role = 'broader'"),
         ):
             table_id = ids.get((kind, e["name"]))

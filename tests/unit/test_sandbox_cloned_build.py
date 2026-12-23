@@ -29,6 +29,7 @@ import pytest
 from provisa.api import startup_seed
 from provisa.api.org_runtime import OrgRuntime
 from provisa.executor.pool import RemoteEntries
+from provisa.security.masking import MaskingRule, MaskType
 
 
 def _holds_registrations(runtime: SimpleNamespace) -> None:
@@ -1079,6 +1080,11 @@ def test_cloned_env_schema_copies_source_catalogs_from_prod(monkeypatch):
     )
 
 
+def _masked(mask_type: MaskType) -> dict:
+    """An analyst's masks, one of ``mask_type``."""
+    return {(1, "analyst"): {"id": (MaskingRule(mask_type=mask_type), "integer")}}
+
+
 def _prod_rt_for_clone_test():
     """Return a minimal prod_rt for _install_cloned_env_schema unit tests.
 
@@ -1092,7 +1098,7 @@ def _prod_rt_for_clone_test():
     prod_rt.source_types = {}
     prod_rt.source_dialects = {}
     prod_rt.surfaces = {}
-    prod_rt.masking_rules = {"prod_rule": "no_fakes"}  # PROD built with faking=False
+    prod_rt.masking_rules = _masked(MaskType.constant)  # PROD built with faking=False
     prod_rt.masked_columns = []
     prod_rt.roles = {}
     prod_rt.role_chains = {}
@@ -1200,7 +1206,7 @@ def test_cloned_env_test_fake_reloads_masking_rules(monkeypatch):
         del conn, col_types, roles, role_chains
         masking_rules_calls.append(True)
         # simulate _load_masking_rules writing fake-aware rules (non-PROD value)
-        cloned_rt.masking_rules = {"fake_rule": "has_fakes"}
+        cloned_rt.masking_rules = _masked(MaskType.fake)
         cloned_rt.masked_columns = []
 
     monkeypatch.setattr(app, "_load_masking_rules", _mock_load_masking_rules)
@@ -1247,7 +1253,7 @@ def test_cloned_env_test_fake_reloads_masking_rules(monkeypatch):
         "test_fake cloned env must call measure_model after _load_masking_rules "
         "to populate measured values fake generators need (REQ-1494)"
     )
-    assert cloned_rt.masking_rules != {"prod_rule": "no_fakes"}, (
+    assert cloned_rt.masking_rules == _masked(MaskType.fake), (
         "test_fake env must NOT use PROD masking_rules; they have no fake generators"
     )
 
