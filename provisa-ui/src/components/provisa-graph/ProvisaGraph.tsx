@@ -64,6 +64,7 @@ import { GROUPED_ELK_LAYOUT } from "./presets";
 import { graphStylesheet } from "./stylesheet";
 import { bendPairs } from "./pairs";
 import { applyTaxiLanes, clearTaxiLanes } from "./taxi";
+import { linePath } from "./linePath";
 import { lineTipPlacement, tipPlacement, type At, type DrawnGraph } from "./tipPlacement";
 import { graphTokens, type NodeType } from "./tokens";
 import {
@@ -211,33 +212,6 @@ function drawnGraph(cy: Core, stage: DOMRect): DrawnGraph {
     }
   });
   return drawn;
-}
-
-/** How many straight pieces a curve of a line is measured by. */
-const CURVE_STEPS = 12;
-
-/** The line ``edge`` as it is drawn, on the page: its ends and its turns, a curve in short pieces. */
-function linePath(edge: EdgeSingular, stage: DOMRect): At[] {
-  const from = edge.renderedSourceEndpoint();
-  const to = edge.renderedTargetEndpoint();
-  // Cytoscape answers undefined (its types do not say so) for a line of the other kind.
-  const turns = (edge.renderedSegmentPoints() as At[] | undefined) ?? [];
-  const controls = (edge.renderedControlPoints() as At[] | undefined) ?? [];
-  const path: At[] = [from, ...turns];
-  // Quadratic curves, one a control point, meeting halfway between two controls.
-  controls.forEach((c, i) => {
-    const a = path[path.length - 1];
-    const next = controls[i + 1];
-    const b = next ? { x: (c.x + next.x) / 2, y: (c.y + next.y) / 2 } : to;
-    for (let k = 1; k <= CURVE_STEPS; k++) {
-      const u = k / CURVE_STEPS;
-      const mix = (p: number, q: number, r: number) =>
-        (1 - u) * (1 - u) * p + 2 * (1 - u) * u * q + u * u * r;
-      path.push({ x: mix(a.x, c.x, b.x), y: mix(a.y, c.y, b.y) });
-    }
-  });
-  if (controls.length === 0) path.push(to);
-  return path.map((p) => ({ x: stage.left + p.x, y: stage.top + p.y }));
 }
 
 const NO_IDS: string[] = [];
@@ -884,7 +858,7 @@ function GraphCanvas({
     ) {
       const found = lineTipPlacement(
         { x: stage.left + tip.x, y: stage.top + tip.y },
-        linePath(line as unknown as EdgeSingular, stage),
+        linePath(line as unknown as EdgeSingular, { zoom: cy.zoom(), pan: cy.pan(), stage }),
         size,
         drawnGraph(cy, stage),
         {

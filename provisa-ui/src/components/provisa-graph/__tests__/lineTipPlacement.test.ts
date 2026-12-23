@@ -18,12 +18,14 @@ const CANVAS: Box = { left: 200, top: 100, right: 1000, bottom: 700 };
 const SIZE = { width: 340, height: 220 };
 const NOTHING = { boxes: [], lines: [] };
 const GAP = 8;
+/** The arrow points at the anchor from this far in from the card's corner, as the page draws it. */
+const ARROW = 10;
 
 /** The box a card covers in `place` beside `at`, worked out here on its own. */
 function cardBox(at: At, place: string): Box {
   const [side, align] = place.split("-");
   const start = (p: number, length: number) =>
-    align === "start" ? p : align === "end" ? p - length : p - length / 2;
+    align === "start" ? p - ARROW : align === "end" ? p + ARROW - length : p - length / 2;
   const beside = side === "left" || side === "right";
   const left = beside
     ? side === "right"
@@ -61,6 +63,10 @@ const LINES: Record<string, At[]> = {
   "diagonal, corner to corner": [
     { x: 210, y: 110 },
     { x: 990, y: 690 },
+  ],
+  "45 degree": [
+    { x: 330, y: 690 },
+    { x: 900, y: 120 },
   ],
   "right-angled": [
     { x: 230, y: 130 },

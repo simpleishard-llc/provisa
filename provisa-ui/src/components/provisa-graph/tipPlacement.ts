@@ -50,6 +50,18 @@ const TIP_PLACES: FloatingPosition[] = [
 /** The card's distance from the pointer (Tip's offset and arrow) and from the window's edge. */
 const TIP_GAP = 8;
 const TIP_MARGIN = 4;
+/** How far a card aligned with its target's edge reaches past the target's middle at least: its
+ * arrow, which points there, stands this far in from its corner. */
+const ARROW_INSET = 10;
+/** Where a line's card may be attached beside a point of the line: on it, else just off it, so that
+ * the corner past the arrow clears a slanted line. */
+const NUDGES: At[] = [
+  { x: 0, y: 0 },
+  { x: 6, y: 6 },
+  { x: -6, y: 6 },
+  { x: 6, y: -6 },
+  { x: -6, y: -6 },
+];
 /** How much of a line counts as drawn beneath the card: a band this wide, as a node's area. */
 const LINE_BAND = 10;
 
@@ -81,7 +93,11 @@ function placeBox(
 ): Box {
   const [side, align] = place.split("-") as [string, string | undefined];
   const across = (lo: number, hi: number, length: number) =>
-    align === "start" ? lo : align === "end" ? hi - length : (lo + hi - length) / 2;
+    align === "start"
+      ? Math.min(lo, (lo + hi) / 2 - ARROW_INSET)
+      : align === "end"
+        ? Math.max(hi, (lo + hi) / 2 + ARROW_INSET) - length
+        : (lo + hi - length) / 2;
   const left =
     side === "right"
       ? target.right + TIP_GAP
@@ -162,7 +178,9 @@ export function lineTipPlacement(
 ): { at: At; place: FloatingPosition } | null {
   const away = (p: At) => Math.hypot(p.x - pointer.x, p.y - pointer.y);
   const offLine = (r: Box) => path.every((b, i) => i === 0 || clipped(path[i - 1], b, r) === 0);
-  const points = [pointer, ...along(path).sort((a, b) => away(a) - away(b))];
+  const points = [pointer, ...along(path).sort((a, b) => away(a) - away(b))].flatMap((p) =>
+    NUDGES.map((n) => ({ x: p.x + n.x, y: p.y + n.y })),
+  );
   for (const at of points) {
     const target = { left: at.x, top: at.y, right: at.x, bottom: at.y };
     if (!within(target, canvas)) continue;
