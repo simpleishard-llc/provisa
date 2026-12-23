@@ -79,17 +79,21 @@ def parse_redis_info(text: str) -> dict[str, int]:
     }
 
 
-def redis_info(host: str, port: int) -> dict[str, Any]:
+def redis_info_text(host: str, port: int) -> str:
     """Redis's ``INFO``, read over one connection (an inline command; the reply is one bulk
     string, ``$<length>\\r\\n<text>\\r\\n``)."""
+    with socket.create_connection((host, port), timeout=5) as conn:
+        conn.sendall(b"INFO\r\n")
+        reader = conn.makefile("rb")
+        header = reader.readline()
+        if not header.startswith(b"$"):
+            raise ValueError(f"Redis answered {header!r}")
+        return reader.read(int(header[1:])).decode()
+
+
+def redis_info(host: str, port: int) -> dict[str, Any]:
+    """``parse_redis_info`` of a Redis server's ``INFO``, or the error met reading it."""
     try:
-        with socket.create_connection((host, port), timeout=5) as conn:
-            conn.sendall(b"INFO\r\n")
-            reader = conn.makefile("rb")
-            header = reader.readline()
-            if not header.startswith(b"$"):
-                raise ValueError(f"Redis answered {header!r}")
-            text = reader.read(int(header[1:]))
-        return parse_redis_info(text.decode())
+        return parse_redis_info(redis_info_text(host, port))
     except (OSError, ValueError) as exc:
         return {"error": f"{type(exc).__name__}: {exc}"}

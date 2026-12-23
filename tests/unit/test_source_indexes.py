@@ -27,13 +27,13 @@ import psycopg
 import pytest
 import sqlglot
 from psycopg.rows import dict_row
-from sqlalchemy import insert
+from sqlalchemy import insert, select, update
 
 from provisa.api import model_reload
 from provisa.api.org_runtime import OrgRuntime
 from provisa.core import config_stamp, config_watch, source_indexes
 from provisa.core.schema_org import mv_build_state
-from provisa.federation import replica_state
+from provisa.federation import replica_indexes, replica_state
 from provisa.federation.engine import build_duckdb_engine, build_pg_engine
 from provisa.federation.replica_indexes import IndexSpec
 from provisa.federation.replica_address import ReplicaRoutes
@@ -727,6 +727,194 @@ async def test_a_nested_list_over_a_view_before_and_after_its_index_is_built(
         assert [(i, len(rows)) for i, rows in read] == [(1, 40), (2, 40), (3, 40)]
         con.execute(f"DROP SCHEMA {schema} CASCADE")  # pyright: ignore[reportArgumentType]
         con.execute("DROP SCHEMA shop CASCADE")
+
+
+# --- The types a copy's index is looked up by (REQ-2404) ------------------------------------------
+
+_TYPED = """
+SELECT "t0"."id" AS "id", COALESCE("t1_read"."_value", JSON_ARRAY()) AS "lines"
+FROM {parent} AS "t0" LEFT JOIN (
+  SELECT "t1"."k" AS "_key0", JSON_AGG(JSON_OBJECT('n': "t1"."n")) AS "_value"
+  FROM {child} AS "t1" GROUP BY "t1"."k"
+) AS "t1_read" ON "t1_read"."_key0" = "t0"."a"
+WHERE "t0"."id" <= 3
+"""
+
+
+class _Copies:
+    """The tables ``p(id, a)`` and ``c(k, n)`` as an org's copies in the PostgreSQL engine's store:
+    two replicas or two stored views, landed and indexed as the product does it."""
+
+    def __init__(self, kind: str, org: str, ledger: Any, dsn: str) -> None:
+        self.kind, self.ledger, self.dsn = kind, ledger, dsn
+        self.runtime = OrgRuntime(org_id=org)
+        self.runtime.tenant_db = ledger
+        self.state = SimpleNamespace(
+            _active_runtime=lambda: self.runtime,
+            replica_routes=None,
+        )
+        self.state.source_pools = handed(SimpleNamespace(has=lambda _sid: False))
+        self.engine = EngineRuntime(build_pg_engine(), self.state)
+        self.state.federation_engine = self.engine
+        self.at = {name: self._address(name) for name in ("p", "c")}
+
+    def _address(self, name: str) -> tuple[str, str]:
+        if self.kind == "view":
+            return f"mv_{self.runtime.org_id}", name
+        found = self.engine.engine.backend.replica_address(
+            self.state, source_id="shop", schema_name="public", table_name=name
+        )
+        return found.schema, found.table
+
+    def named(self, name: str) -> str:
+        return ".".join(f'"{part}"' for part in self.at[name])
+
+    async def land(self, name: str, column: str) -> None:
+        """A landing of the copy ``name`` that asks for an index on ``column``."""
+        landed, address = datetime.now(UTC), self.at[name]
+        specs = [IndexSpec(f"ix_{name}_{self.runtime.org_id}", (column,))]
+        async with self.ledger.acquire() as conn:
+            if self.kind == "view":
+                held = select(mv_build_state.c.mv_id).where(mv_build_state.c.mv_id == name)
+                if (await conn.execute_core(held)).first() is None:
+                    await conn.execute_core(
+                        insert(mv_build_state).values(mv_id=name, region="default")
+                    )
+                await replica_indexes.record_view_plan(conn, name, landed, specs, address)
+                return
+            key = ("shop", "public", name)
+            await replica_state.request_build(conn, key, replica_state.REASON_MODEL)
+            await replica_state.record_completed(
+                conn,
+                key,
+                rows_copied=1,
+                method="stream_batches",
+                content_hash=None,
+                store="store-a",
+                next_refresh_at=None,
+                now=landed,
+                kept_for_good=False,
+            )
+            await replica_indexes.record_plan(conn, key, landed, specs)
+
+    async def index(self) -> None:
+        """The runner's pass over what is due."""
+        async with self.ledger.acquire() as conn:
+            due = await replica_indexes.due(conn)
+        for item in due:
+            schema, table = item.address or self.at[item.key[2]]
+            indexer = PostgresIndexer(self.dsn, schema=schema, table=table)
+            await replica_indexes.build_due(self.ledger, item, indexer)
+        await source_indexes.read_copies(self.state)
+
+    def read(self, con: Any) -> tuple[str, list, list[dict]]:
+        """The nested read as the engine is sent it, its rows and its plan's nodes."""
+        self.state.source_indexes = self.runtime.source_indexes
+        written = _TYPED.format(parent=self.named("p"), child=self.named("c"))
+        sql = self.engine.physical_tree(sqlglot.parse_one(written, "postgres"), generated=True).sql(
+            "postgres"
+        )
+        rows = [
+            (i, sorted(r["n"] for r in (json.loads(v) if isinstance(v, str) else v)))
+            for i, v in con.execute(sql).fetchall()
+        ]
+        ((plan,),) = con.execute(f"EXPLAIN (FORMAT JSON) {sql}").fetchall()
+        return sql, sorted(rows), _plan_nodes(plan[0]["Plan"])
+
+
+@pytest.fixture(params=["replica", "view"])
+def copies(request, control_plane, embedded_postgres, monkeypatch):
+    """The copies, and a connection to their store; the tables are the test's to fill."""
+    org = f"acme{uuid.uuid4().hex[:8]}"  # its replicas' schema is this test's own
+    monkeypatch.setattr("provisa.federation.replica_address.active_org_id", lambda _state: org)
+    held = _Copies(request.param, org, control_plane.org(holds="state"), embedded_postgres.dsn())
+    schema = held.at["p"][0]
+    with psycopg.connect(held.dsn, autocommit=True) as con:
+        con.execute(f'CREATE SCHEMA "{schema}"')  # pyright: ignore[reportArgumentType]
+        yield held, con
+        con.execute(f'DROP SCHEMA "{schema}" CASCADE')  # pyright: ignore[reportArgumentType]
+
+
+def _fill(held: _Copies, con: Any, key: str, parent: str) -> None:
+    con.execute(f"CREATE TABLE {held.named('p')} (id int, a {parent})")
+    con.execute(f"CREATE TABLE {held.named('c')} (k {key}, n int)")
+    con.execute(f"INSERT INTO {held.named('p')} SELECT g, g FROM generate_series(1, 2000) g")
+    con.execute(f"INSERT INTO {held.named('c')} SELECT g % 1990, g FROM generate_series(1, 6000) g")
+    con.execute("ANALYZE")
+
+
+_LINES = [(i, [i, i + 1990, i + 3980, i + 5970]) for i in (1, 2, 3)]
+
+
+@pytest.mark.parametrize(
+    "key, parent, per_row",
+    [
+        ("bigint", "bigint", True),
+        ("numeric", "bigint", True),
+        ("bigint", "numeric", False),
+        ("text", 'text COLLATE "C"', False),
+    ],
+)
+async def test_a_copy_is_read_per_row_where_its_index_is_looked_up_by_the_parent_s_type(
+    copies, key, parent, per_row
+):
+    """As its source is (``test_nested_read_by_index``): PostgreSQL finds no numeric in an index of
+    bigints, and would scan the copy for each parent."""
+    held, con = copies
+    _fill(held, con, key, parent)
+    await held.land("p", "a")
+    await held.land("c", "k")
+    await held.index()
+    sql, rows, nodes = held.read(con)
+    assert rows == _LINES
+    assert ("LATERAL" in sql) is per_row, sql
+    child = [n for n in nodes if n.get("Relation Name") == held.at["c"][1]]
+    assert child and any("Index Cond" in n for n in nodes) is per_row, nodes
+    if not per_row:  # one pass over the copy, not one for each parent
+        assert [n["Node Type"] for n in child] == ["Seq Scan"] and "_provisa_rows_t0" in sql
+
+    # What is recorded is what the store's catalog tells, whole; read again, nothing has changed.
+    async def fetch(statement):
+        return con.cursor(row_factory=dict_row).execute(statement).fetchall()
+
+    told = await source_indexes.read_catalog(SimpleNamespace(fetch=fetch))
+    known = held.runtime.source_indexes.copies
+    assert known == {address: told[address] for address in held.at.values()}
+    turn = held.runtime.source_indexes.turns
+    await source_indexes.read_copies(held.state)
+    assert held.runtime.source_indexes.turns == turn
+
+
+async def test_a_landing_that_keeps_the_table_records_its_index_s_types_again(copies):
+    """The index is found standing, not built: what it is looked up by is recorded all the same."""
+    held, con = copies
+    _fill(held, con, "bigint", "numeric")
+    for _ in range(2):
+        await held.land("p", "a")
+        await held.land("c", "k")
+        await held.index()
+        sql, rows, _nodes = held.read(con)
+        assert "LATERAL" not in sql and rows == _LINES
+
+
+async def test_a_record_made_before_the_types_were_kept_tells_the_columns_alone(copies):
+    """Its types are not known, so its read stays per row until its next build records them."""
+    held, con = copies
+    _fill(held, con, "bigint", "numeric")
+    await held.land("p", "a")
+    await held.land("c", "k")
+    await held.index()
+    table = mv_build_state if held.kind == "view" else replica_state.replica_state
+    async with held.ledger.acquire() as conn:
+        for state in (await conn.execute_core(select(table.c.index_state))).scalars().all():
+            older = {k: v for k, v in state.items() if k != "told"}
+            name = state["wanted"][0]["name"].split("_")[1]
+            row = table.c.mv_id if held.kind == "view" else table.c.table_name
+            await conn.execute_core(update(table).where(row == name).values(index_state=older))
+    await source_indexes.read_copies(held.state)
+    assert held.runtime.source_indexes.copies == {held.at["p"]: (("a",),), held.at["c"]: (("k",),)}
+    sql, rows, _nodes = held.read(con)
+    assert "LATERAL" in sql and rows == _LINES
 
 
 def _copies_target(runtime: OrgRuntime, state: Any) -> config_watch.Target:

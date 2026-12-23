@@ -3051,201 +3051,201 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         def cache_run(coro):  # REQ-1897: cache reads/writes on this connection's loop and org
             return cl.run(_run_with_org(self, coro), timeout=30)
 
-        with _stage(_tracer, "pgwire.execute", name="execute"):  # REQ-1910
-            try:
-                if delivery is not None and not isinstance(governed, _Plan):
-                    raise RuntimeError(_COMMAND_NOT_REDIRECTED)
-                if isinstance(governed, _Plan) and governed.materialize is not None:
-                    # REQ-1194: the result is landed in the results store by the one materialize
-                    # terminal; the statement answers one row naming where.
-                    delivered = cl.run(
-                        _run_with_org(self, _execute_plan(governed)),
-                        timeout=request_timeout_for("pgwire"),
-                    )
-                    result = _redirect_row(delivered.redirect, governed.materialize)
-                elif isinstance(governed, _Plan) and (
-                    governed.writes_tables
-                    or governed.temp is not None
-                    # REQ-2002: rows embedded after read. REQ-2131: column transforms are applied as
-                    # the rows stream, by serve_stream_through_cache, which every stream below takes.
-                    or not streams_from_terminal(governed, applies_columns=True)
-                ):
-                    # A data write executes once, through the one terminal every surface's write
-                    # passes (its after-write step and audit), and answers its count. It never
-                    # streams: a server-side cursor cannot be declared over a write. A statement
-                    # that writes a temporary table of the session (REQ-615) is done there too.
-                    result = cl.run(
-                        _run_with_org(self, _execute_plan(governed)),
-                        timeout=request_timeout_for("pgwire"),
-                    )
-                    if getattr(result, "generated_key", None) is not None:
-                        self.last_generated = result.generated_key  # REQ-2167
-                elif isinstance(governed, _Plan) and governed.route == Route.ENGINE:
-                    # REQ-1176: this streaming sink runs physical_sql on the engine directly (like
-                    # Flight SQL), so it MUST verify the governed-provenance stamp before the engine
-                    # executes — the single-chokepoint guarantee is not satisfied by _execute_plan alone.
-                    require_governed_plan(governed)
-                    if governed.physical_sql is None:
-                        raise RuntimeError("ENGINE plan missing physical_sql")
-                    # REQ-1661: this streaming sink bypasses _execute_plan_in_org entirely (that's the
-                    # whole point — the pgwire worker thread drains the engine terminal itself so a
-                    # large result never materializes on the loop), so its own ensure_resident call is
-                    # the ONLY place a MATERIALIZED source this plan reads gets landed before the
-                    # engine executes. Confirmed live: a cross-engine federated_join touching a never-
-                    # yet-landed ClickHouse table failed "Binder Error: Catalog ... does not exist" on
-                    # its first run of a fresh boot — _attach_registered's own attach attempt for a LAND
-                    # source is caught and logged, never raised, so nothing else would have surfaced it.
-                    #
-                    # REQ-1865: this streaming sink also never called ensure_rows_resident (it bypasses
-                    # _execute_plan_in_org entirely, same reason ensure_resident is duplicated above) --
-                    # a row_materialize table this plan's predicate DIRECTLY binds (e.g.
-                    # bench_customer_node's own customer_id) was never keyed-fetched for this transport
-                    # at all. Must run BEFORE the key-pushdown probe below: a join where every table is
-                    # row_materialize needs the directly-bound ones populated first, or the probe's
-                    # LEFT-preserved "known" side is itself still empty and resolves zero keys.
-                    # REQ-1865 key pushdown: same reason this streaming sink needs its own
-                    # ensure_resident call applies to pushdown_row_materialize -- it must run here too,
-                    # not just in _execute_plan_in_org, or a JOIN-reached row_materialize table (e.g.
-                    # cypher_cross_engine's bench_contains_edge) never gets landed for this transport at
-                    # all (confirmed live: 0 rows, no [DIAG] trace, for every SQL-transport query here).
-                    # REQ-1887: folded into one connection-loop run — see
-                    # prepare_residency_and_check_cache (provisa/pgwire/_pipeline.py), shared with
-                    # Flight SQL's identical ENGINE-route fold.
-                    # REQ-1897: this streaming sink bypasses _execute_plan_in_org entirely, so it needs
-                    # its own cache-HIT check too — folded into this SAME dispatch (not a second hop)
-                    # via prepare_residency_and_check_cache, which checks the cache FIRST and skips
-                    # residency prep entirely on a HIT (nothing to land if the engine is never dialled).
-                    # A HIT is served as ordinary decoded rows -- the COPY-binary encoder downstream
-                    # consumes any QueryResult-shaped `result` identically whether it came from the
-                    # engine or the cache -- skipping BOTH the raw-wire-forwarding passthrough below
-                    # and execute_engine_sync. check_response_cache itself audits/egress-accounts a HIT.
-                    from provisa.pgwire._pipeline import prepare_residency_and_check_cache
+        # REQ-1910: no execute stage here. Each terminal below opens the read's one execute stage,
+        # carrying db.system and its statement; one opened around them counted the read twice.
+        try:
+            if delivery is not None and not isinstance(governed, _Plan):
+                raise RuntimeError(_COMMAND_NOT_REDIRECTED)
+            if isinstance(governed, _Plan) and governed.materialize is not None:
+                # REQ-1194: the result is landed in the results store by the one materialize
+                # terminal; the statement answers one row naming where.
+                delivered = cl.run(
+                    _run_with_org(self, _execute_plan(governed)),
+                    timeout=request_timeout_for("pgwire"),
+                )
+                result = _redirect_row(delivered.redirect, governed.materialize)
+            elif isinstance(governed, _Plan) and (
+                governed.writes_tables
+                or governed.temp is not None
+                # REQ-2002: rows embedded after read. REQ-2131: column transforms are applied as
+                # the rows stream, by serve_stream_through_cache, which every stream below takes.
+                or not streams_from_terminal(governed, applies_columns=True)
+            ):
+                # A data write executes once, through the one terminal every surface's write
+                # passes (its after-write step and audit), and answers its count. It never
+                # streams: a server-side cursor cannot be declared over a write. A statement
+                # that writes a temporary table of the session (REQ-615) is done there too.
+                result = cl.run(
+                    _run_with_org(self, _execute_plan(governed)),
+                    timeout=request_timeout_for("pgwire"),
+                )
+                if getattr(result, "generated_key", None) is not None:
+                    self.last_generated = result.generated_key  # REQ-2167
+            elif isinstance(governed, _Plan) and governed.route == Route.ENGINE:
+                # REQ-1176: this streaming sink runs physical_sql on the engine directly (like
+                # Flight SQL), so it MUST verify the governed-provenance stamp before the engine
+                # executes — the single-chokepoint guarantee is not satisfied by _execute_plan alone.
+                require_governed_plan(governed)
+                if governed.physical_sql is None:
+                    raise RuntimeError("ENGINE plan missing physical_sql")
+                # REQ-1661: this streaming sink bypasses _execute_plan_in_org entirely (that's the
+                # whole point — the pgwire worker thread drains the engine terminal itself so a
+                # large result never materializes on the loop), so its own ensure_resident call is
+                # the ONLY place a MATERIALIZED source this plan reads gets landed before the
+                # engine executes. Confirmed live: a cross-engine federated_join touching a never-
+                # yet-landed ClickHouse table failed "Binder Error: Catalog ... does not exist" on
+                # its first run of a fresh boot — _attach_registered's own attach attempt for a LAND
+                # source is caught and logged, never raised, so nothing else would have surfaced it.
+                #
+                # REQ-1865: this streaming sink also never called ensure_rows_resident (it bypasses
+                # _execute_plan_in_org entirely, same reason ensure_resident is duplicated above) --
+                # a row_materialize table this plan's predicate DIRECTLY binds (e.g.
+                # bench_customer_node's own customer_id) was never keyed-fetched for this transport
+                # at all. Must run BEFORE the key-pushdown probe below: a join where every table is
+                # row_materialize needs the directly-bound ones populated first, or the probe's
+                # LEFT-preserved "known" side is itself still empty and resolves zero keys.
+                # REQ-1865 key pushdown: same reason this streaming sink needs its own
+                # ensure_resident call applies to pushdown_row_materialize -- it must run here too,
+                # not just in _execute_plan_in_org, or a JOIN-reached row_materialize table (e.g.
+                # cypher_cross_engine's bench_contains_edge) never gets landed for this transport at
+                # all (confirmed live: 0 rows, no [DIAG] trace, for every SQL-transport query here).
+                # REQ-1887: folded into one connection-loop run — see
+                # prepare_residency_and_check_cache (provisa/pgwire/_pipeline.py), shared with
+                # Flight SQL's identical ENGINE-route fold.
+                # REQ-1897: this streaming sink bypasses _execute_plan_in_org entirely, so it needs
+                # its own cache-HIT check too — folded into this SAME dispatch (not a second hop)
+                # via prepare_residency_and_check_cache, which checks the cache FIRST and skips
+                # residency prep entirely on a HIT (nothing to land if the engine is never dialled).
+                # A HIT is served as ordinary decoded rows -- the COPY-binary encoder downstream
+                # consumes any QueryResult-shaped `result` identically whether it came from the
+                # engine or the cache -- skipping BOTH the raw-wire-forwarding passthrough below
+                # and execute_engine_sync. check_response_cache itself audits/egress-accounts a HIT.
+                from provisa.pgwire._pipeline import prepare_residency_and_check_cache
 
-                    result = cl.run(
-                        prepare_residency_and_check_cache(governed, state),
-                        timeout=request_timeout_for("pgwire"),
-                    )
-                    if result is None:
-                        engine_plan = governed
-                        # REQ-1897: the one read/write-through for this streaming sink — a raw
-                        # DataRow (pg_datarows) HIT when the passthrough applies, else the decoded
-                        # stream teed into the raw-SQL cache (the decoded HIT was checked above).
-                        result = serve_stream_through_cache(
-                            engine_plan,
-                            state,
-                            run=cache_run,
-                            check_rows=False,
-                            # REQ-1863 counterpart: when the bound federation ENGINE is itself
-                            # Postgres (PROVISA_ENGINE=pg), pgwire and the engine both speak real
-                            # Postgres wire protocol end to end — raw DataRows are forwarded; a
-                            # PassthroughError falls through to execute_engine_sync below.
-                            passthrough=(
-                                (
-                                    result_fmt,
-                                    lambda: state.federation_engine.execute_pg_engine_passthrough(
-                                        engine_plan.physical_sql,
-                                        engine_plan.exec_params,
-                                        result_fmt,
-                                        described_oids=described_oids,
-                                        authorization=plan_authorization(engine_plan),
-                                    ),
-                                )
-                                if result_fmt
-                                and on_utc(self.zone.current)  # REQ-2171: its own zone's bytes
-                                and state.federation_engine.dialect in ("postgres", "postgresql")
-                                else None
-                            ),
-                            open_rows=lambda: state.federation_engine.execute_engine_sync(
-                                engine_statement(engine_plan, state.federation_engine),
-                                session_hints=engine_plan.session_hints,
-                                authorization=plan_authorization(engine_plan),
-                            ),
-                        )
-                elif (
-                    isinstance(governed, _Plan)
-                    and governed.route == Route.DIRECT
-                    and governed.source_id
-                    and state.source_pools.has(governed.source_id)
-                    and state.source_pools.supports_stream(governed.source_id)
-                    and result_fmt
-                    and on_utc(self.zone.current)  # REQ-2171: a c::text is the source's zone's
-                    and state.source_pools.dialect_for(governed.source_id)
-                    in ("postgres", "postgresql")
-                ):
-                    # REQ-1863: the DIRECT source is itself Postgres and the downstream client's own
-                    # requested result_format is known (result_fmt is only populated for an
-                    # Execute/Bind dispatch, never a bare Describe) — forward its DataRow bytes
-                    # unmodified rather than decoding into asyncpg.Record and re-encoding. Masking/RLS
-                    # need no separate check here: already baked into governed.sql's text regardless
-                    # of route. Falls back to the decode/re-encode path below on ANY PassthroughError
-                    # (never a correctness risk, purely a fast path).
-                    require_governed_plan(governed)
-                    direct_plan = governed
-                    # REQ-1897: pg_datarows HIT replayed undecoded, else the passthrough teed; a
-                    # PassthroughError falls back to the decoded DIRECT stream (rows HIT / teed).
+                result = cl.run(
+                    prepare_residency_and_check_cache(governed, state),
+                    timeout=request_timeout_for("pgwire"),
+                )
+                if result is None:
+                    engine_plan = governed
+                    # REQ-1897: the one read/write-through for this streaming sink — a raw
+                    # DataRow (pg_datarows) HIT when the passthrough applies, else the decoded
+                    # stream teed into the raw-SQL cache (the decoded HIT was checked above).
                     result = serve_stream_through_cache(
-                        direct_plan,
+                        engine_plan,
                         state,
                         run=cache_run,
-                        check_rows=True,
+                        check_rows=False,
+                        # REQ-1863 counterpart: when the bound federation ENGINE is itself
+                        # Postgres (PROVISA_ENGINE=pg), pgwire and the engine both speak real
+                        # Postgres wire protocol end to end — raw DataRows are forwarded; a
+                        # PassthroughError falls through to execute_engine_sync below.
                         passthrough=(
-                            result_fmt,
-                            lambda: state.federation_engine.execute_pg_passthrough(
-                                direct_plan.handles(state),
-                                direct_plan.source_id,
-                                direct_plan.sql,
-                                direct_plan.exec_params,
+                            (
                                 result_fmt,
-                                described_oids=described_oids,
-                            ),
+                                lambda: state.federation_engine.execute_pg_engine_passthrough(
+                                    engine_plan.physical_sql,
+                                    engine_plan.exec_params,
+                                    result_fmt,
+                                    described_oids=described_oids,
+                                    authorization=plan_authorization(engine_plan),
+                                ),
+                            )
+                            if result_fmt
+                            and on_utc(self.zone.current)  # REQ-2171: its own zone's bytes
+                            and state.federation_engine.dialect in ("postgres", "postgresql")
+                            else None
                         ),
-                        open_rows=lambda: state.federation_engine.execute_native_stream(
+                        open_rows=lambda: state.federation_engine.execute_engine_sync(
+                            engine_statement(engine_plan, state.federation_engine),
+                            session_hints=engine_plan.session_hints,
+                            authorization=plan_authorization(engine_plan),
+                        ),
+                    )
+            elif (
+                isinstance(governed, _Plan)
+                and governed.route == Route.DIRECT
+                and governed.source_id
+                and state.source_pools.has(governed.source_id)
+                and state.source_pools.supports_stream(governed.source_id)
+                and result_fmt
+                and on_utc(self.zone.current)  # REQ-2171: a c::text is the source's zone's
+                and state.source_pools.dialect_for(governed.source_id) in ("postgres", "postgresql")
+            ):
+                # REQ-1863: the DIRECT source is itself Postgres and the downstream client's own
+                # requested result_format is known (result_fmt is only populated for an
+                # Execute/Bind dispatch, never a bare Describe) — forward its DataRow bytes
+                # unmodified rather than decoding into asyncpg.Record and re-encoding. Masking/RLS
+                # need no separate check here: already baked into governed.sql's text regardless
+                # of route. Falls back to the decode/re-encode path below on ANY PassthroughError
+                # (never a correctness risk, purely a fast path).
+                require_governed_plan(governed)
+                direct_plan = governed
+                # REQ-1897: pg_datarows HIT replayed undecoded, else the passthrough teed; a
+                # PassthroughError falls back to the decoded DIRECT stream (rows HIT / teed).
+                result = serve_stream_through_cache(
+                    direct_plan,
+                    state,
+                    run=cache_run,
+                    check_rows=True,
+                    passthrough=(
+                        result_fmt,
+                        lambda: state.federation_engine.execute_pg_passthrough(
                             direct_plan.handles(state),
                             direct_plan.source_id,
-                            direct_plan.bound_statement(state.source_pools),
-                            run=cl.run,
+                            direct_plan.sql,
+                            direct_plan.exec_params,
+                            result_fmt,
+                            described_oids=described_oids,
                         ),
-                    )
-                elif (
-                    isinstance(governed, _Plan)
-                    and governed.route == Route.DIRECT
-                    and governed.source_id
-                    and state.source_pools.has(governed.source_id)
-                    and state.source_pools.supports_stream(governed.source_id)
-                ):
-                    # REQ-1190: a single-reachable-source scan STREAMS via the source's server-side cursor,
-                    # drained on this worker thread just like the ENGINE terminal — never materialized on the
-                    # loop (streaming-uniformity Defect 1). REQ-1176: verify the stamp before the source runs.
-                    require_governed_plan(governed)
-                    direct_plan = governed
-                    # REQ-1897: a decoded HIT served, else the source's stream teed into the cache.
-                    result = serve_stream_through_cache(
-                        direct_plan,
-                        state,
-                        run=cache_run,
-                        check_rows=True,
-                        passthrough=None,
-                        open_rows=lambda: state.federation_engine.execute_native_stream(
-                            direct_plan.handles(state),
-                            direct_plan.source_id,
-                            direct_plan.bound_statement(state.source_pools),
-                            run=cl.run,
-                        ),
-                    )
-                elif isinstance(governed, _Plan):
-                    result = cl.run(
-                        _run_with_org(self, _execute_plan(governed)),
-                        timeout=request_timeout_for("pgwire"),
-                    )
-                else:
-                    result = governed  # registered-function call: bounded, already materialized
-            except PermissionError as exc:
-                self._finalize_audit(governed, 500)
-                raise PermissionError(str(exc)) from exc
-            except Exception as exc:
-                self._finalize_audit(governed, 500)
-                _log_statement_failure("statement", said, exc)
-                raise RuntimeError(str(exc)) from exc
+                    ),
+                    open_rows=lambda: state.federation_engine.execute_native_stream(
+                        direct_plan.handles(state),
+                        direct_plan.source_id,
+                        direct_plan.bound_statement(state.source_pools),
+                        run=cl.run,
+                    ),
+                )
+            elif (
+                isinstance(governed, _Plan)
+                and governed.route == Route.DIRECT
+                and governed.source_id
+                and state.source_pools.has(governed.source_id)
+                and state.source_pools.supports_stream(governed.source_id)
+            ):
+                # REQ-1190: a single-reachable-source scan STREAMS via the source's server-side cursor,
+                # drained on this worker thread just like the ENGINE terminal — never materialized on the
+                # loop (streaming-uniformity Defect 1). REQ-1176: verify the stamp before the source runs.
+                require_governed_plan(governed)
+                direct_plan = governed
+                # REQ-1897: a decoded HIT served, else the source's stream teed into the cache.
+                result = serve_stream_through_cache(
+                    direct_plan,
+                    state,
+                    run=cache_run,
+                    check_rows=True,
+                    passthrough=None,
+                    open_rows=lambda: state.federation_engine.execute_native_stream(
+                        direct_plan.handles(state),
+                        direct_plan.source_id,
+                        direct_plan.bound_statement(state.source_pools),
+                        run=cl.run,
+                    ),
+                )
+            elif isinstance(governed, _Plan):
+                result = cl.run(
+                    _run_with_org(self, _execute_plan(governed)),
+                    timeout=request_timeout_for("pgwire"),
+                )
+            else:
+                result = governed  # registered-function call: bounded, already materialized
+        except PermissionError as exc:
+            self._finalize_audit(governed, 500)
+            raise PermissionError(str(exc)) from exc
+        except Exception as exc:
+            self._finalize_audit(governed, 500)
+            _log_statement_failure("statement", said, exc)
+            raise RuntimeError(str(exc)) from exc
         _t_execute1 = time.perf_counter()
         log.debug(
             "[PGWIRE TIMING] govern=%.1fms execute=%.1fms sql=%r",

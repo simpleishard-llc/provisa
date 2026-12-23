@@ -5,8 +5,10 @@
 // PostGraphile drops the order and the filter of a column no index leads from its schema. The nested
 // comparison sends the same requests to a database with the child keys' indexes and to one without
 // them (nested_index.py), so the one column of a form's order and filter that only a dropped index
-// holds, taxi_trips.pickup_datetime, is tagged isIndexed: the schema is the same on both. The tag
-// decides what the schema offers, not the SQL PostGraphile writes. The body below is plain JSON.
+// holds, taxi_trips.pickup_datetime, is tagged isIndexed: the schema is the same on both. So is
+// taxi_trips.pickup_zone_id, the child key whose index the database without them drops, which the
+// timed run's mix filters on (mixed_workload.filter_form). The tag decides what the schema offers,
+// not the SQL PostGraphile writes. The body below is plain JSON.
 {
   "version": 1,
   "config": {
@@ -19,7 +21,8 @@
           ]
         },
         "attribute": {
-          "pickup_datetime": { "tags": { "isIndexed": true } }
+          "pickup_datetime": { "tags": { "isIndexed": true } },
+          "pickup_zone_id": { "tags": { "isIndexed": true } }
         }
       },
       "bench_children": {

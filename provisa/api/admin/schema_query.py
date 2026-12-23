@@ -3504,7 +3504,6 @@ async def resolve_available_columns_metadata(
             column.native_type = typing.native_type
             column.native_platform = typing.native_platform
     # REQ-1923 (amended 2026-12-12): what registering the table would tag, shown before it is.
-    # A derived view has no source of a type, and none supplies tags for it.
     source_type = state.source_types.get(source_id)
     if source_type is not None:
         from types import SimpleNamespace
@@ -3515,6 +3514,18 @@ async def resolve_available_columns_metadata(
         table = SimpleNamespace(
             source_id=source_id, schema_name=schema_name, table_name=table_name, columns=columns
         )
+        if source_id == DERIVED_SOURCE_ID:
+            # REQ-2281: what the derived source supplies goes by the view's domain and alias, which
+            # its registration states. A view not registered lists no column, so none is tagged.
+            from provisa.core.repositories.table import get_by_name
+
+            pool = await _get_pool()
+            async with pool.acquire() as conn:
+                registered = await get_by_name(conn, source_id, schema_name, table_name)
+            if registered is None:
+                return columns
+            table.domain_id = registered["domain_id"]
+            table.alias = registered["alias"]
         if descriptor(source_type).brand_tags is None:
             supplied = offered(source_type, table).columns
         else:  # the source's row says its brand
