@@ -52,6 +52,7 @@ import { graphStylesheet } from "../stylesheet";
 import { SIZE, graphTokens } from "../tokens";
 import { GLOSSARY_REL_TYPES } from "../../../api/glossary";
 import {
+  besideNames,
   besideRoutes,
   placeLanes,
   runLanes,
@@ -1035,6 +1036,14 @@ describe("the entity map's lines", () => {
     expect(spans[0][1]).toBeLessThan(-items[0].w / 2);
     expect(spans[1][1]).toBeLessThan(spans[0][0]);
     expect(spans[2][1]).toBeLessThan(spans[1][0]);
+    // As drawn: cytoscape stands a loop's far side 1.4 steps out, less half its sweep.
+    for (const n of names) {
+      const loop = cy.edges().filter((e) => e.data("label") === n)[0];
+      const out = parseFloat(String(loop.style("control-point-step-size"))) * 1.4;
+      const sweep = Math.abs(parseFloat(String(loop.style("loop-sweep"))));
+      expect(loop.style("loop-direction")).toBe("-90deg");
+      expect(out * Math.cos(sweep / 2)).toBeCloseTo(reach.get(n) as number, 0);
+    }
     const box = cy.getElementById("lane:entity");
     const left = box.position().x - (box.data("w") as number) / 2;
     expect(left).toBeLessThanOrEqual(pet.position().x + spans[2][0]);
@@ -1056,9 +1065,16 @@ describe("the entity map's lines", () => {
       link("TREATED_BY", "pet", "vet"),
       link("REFERRED_TO", "pet", "vet"),
     ]);
-    const tracks = [...besideRoutes(cy, "entity").values()].map((p) => p[1].x);
-    expect(tracks).toHaveLength(2);
-    expect(new Set(tracks).size).toBe(2);
+    const routes = besideRoutes(cy, "entity");
+    expect(new Set([...routes.values()].map((p) => p[1].x)).size).toBe(2);
+    const drawn = cy.edges().map((e) => ({
+      id: e.id(),
+      source: e.source().id(),
+      target: e.target().id(),
+      label: e.data("label") as string,
+    }));
+    const [a, b] = [...besideNames(routes, drawn).values()].sort((p, q) => p.x1 - q.x1);
+    expect(a.x2 < b.x1 || a.y2 < b.y1 || b.y2 < a.y1).toBe(true);
     cy.destroy();
   });
 });

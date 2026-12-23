@@ -577,7 +577,7 @@ export function GraphExplorer({
     if (filters.focus.length === 0)
       return laneDiagram(entitiesOnly(shown), data, expanded, entityMap);
     // The focus's read follows its term links: the entities it is related to come from the whole
-    // graph, those the filters keep.
+    // graph, those the filters keep (a graph with no query is itself the whole).
     const kept = visibleGraph(
       queryAll ?? data,
       on,
