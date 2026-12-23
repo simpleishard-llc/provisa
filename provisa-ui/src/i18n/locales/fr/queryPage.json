@@ -15,6 +15,8 @@
     "formatArrow": "Arrow",
     "formatCsv": "CSV",
     "formatNdjson": "NDJSON",
-    "formatJson": "JSON"
+    "formatJson": "JSON",
+    "roundTripMs": "Aller-retour {{ms}} ms",
+    "serverPhasesMs": "Serveur : préparation {{prep}} · requête {{query}} · audit {{audit}} · statistiques {{stats}} ms"
   }
 }

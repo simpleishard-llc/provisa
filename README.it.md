@@ -227,11 +227,11 @@ Un ruolo con accesso ai domini, RLS e colonne mascherate ha tutti i livelli atti
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install "provisa[embedded,demo]"
+pip install provisa
 provisa run --demo
 ```
 
-Su Linux, aggiungete `--extra-index-url https://download.pytorch.org/whl/cpu` all'installazione per ottenere torch solo CPU. `provisa run --demo` avvia l'API sulla porta 8000 e la UI sulla porta 3000, distribuisce la demo pet-store inclusa e apre il browser. Eseguite una prima query:
+Gli extra aggiungono funzionalità: `provisa[vector]` aggiunge la libreria su cui girano i modelli di embedding locali (la ricerca nel catalogo, la biblioteca di riferimento) e `provisa[demo]` il controllore che esegue la scansione di qualità dei dati della demo. Su Linux, aggiungete `--extra-index-url https://download.pytorch.org/whl/cpu` a un'installazione con `vector` per ottenere torch solo CPU. `provisa run --demo` avvia l'API sulla porta 8000 e la UI sulla porta 3000, distribuisce la demo pet-store inclusa e apre il browser. Eseguite una prima query:
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \

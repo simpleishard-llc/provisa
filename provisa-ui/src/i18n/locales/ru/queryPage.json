@@ -15,6 +15,8 @@
     "formatArrow": "Arrow",
     "formatCsv": "CSV",
     "formatNdjson": "NDJSON",
-    "formatJson": "JSON"
+    "formatJson": "JSON",
+    "roundTripMs": "Полный цикл {{ms}} мс",
+    "serverPhasesMs": "Сервер: подготовка {{prep}} · запрос {{query}} · аудит {{audit}} · статистика {{stats}} мс"
   }
 }

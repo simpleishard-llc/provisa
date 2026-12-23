@@ -12,11 +12,12 @@
 
 tests/quickstart/test_pip_quickstart.py installs tests/quickstart/commands.py's requirement in a
 fresh venv and starts the demo with it; a page that gives another install line sends a new user to
-an install that has not been shown to start (``pip install provisa`` stops at startup: the default
-config's embedding model needs the ``embedded`` extra's library).
+an install that has not been shown to start. The quick start is the bare ``pip install provisa``
+(REQ-2443): an extra adds capability, and a page names it as ``provisa[<extra>]`` beside the
+install, not as a second install line.
 """
 
-# Requirements: REQ-1126
+# Requirements: REQ-1126, REQ-2443
 
 from __future__ import annotations
 

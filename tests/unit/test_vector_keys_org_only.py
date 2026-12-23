@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import sys
+from importlib.machinery import ModuleSpec
 from types import ModuleType
 from typing import Any
 
@@ -316,6 +317,8 @@ def loaded(monkeypatch) -> list[dict[str, Any]]:
             return [[0.5, 0.5] for _ in texts]
 
     module = ModuleType("sentence_transformers")
+    # An imported module carries its spec; the provider's library check reads it (REQ-2443).
+    module.__spec__ = ModuleSpec("sentence_transformers", None)
     module.SentenceTransformer = SentenceTransformer  # type: ignore[attr-defined]
     hub = ModuleType("huggingface_hub")
     hub.snapshot_download = snapshot_download  # type: ignore[attr-defined]

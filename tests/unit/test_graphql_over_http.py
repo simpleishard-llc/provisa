@@ -34,6 +34,7 @@ from graphql import build_schema
 
 from provisa.compiler.sql_types import CompilationContext
 from tests.role_state import RoleState
+from tests.timed_answers import untimed
 
 _SCHEMA = build_schema(
     """
@@ -100,7 +101,7 @@ def test_application_graphql_response_json_is_accepted_and_answered_in_kind(clie
     resp = _post(client, {"query": "{ __typename }"}, accept=GRAPHQL_RESPONSE)
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith(GRAPHQL_RESPONSE)
-    assert resp.json() == {"data": {"__typename": "Query"}}
+    assert untimed(resp.json()) == {"data": {"__typename": "Query"}}
 
 
 @pytest.mark.parametrize("accept", [None, "application/json", "*/*"])
@@ -108,7 +109,7 @@ def test_application_json_stays_the_answer_unless_asked_otherwise(client, accept
     resp = _post(client, {"query": "{ __typename }"}, accept=accept)
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("application/json")
-    assert resp.json() == {"data": {"__typename": "Query"}}
+    assert untimed(resp.json()) == {"data": {"__typename": "Query"}}
 
 
 def test_the_first_of_the_two_media_types_accept_lists_is_answered(client):
@@ -171,7 +172,7 @@ def test_a_named_operation_and_a_map_of_extensions_are_taken(client):
     }
     resp = _post(client, body, accept="application/json")
     assert resp.status_code == 200
-    assert resp.json() == {"data": {"__typename": "Query"}}
+    assert untimed(resp.json()) == {"data": {"__typename": "Query"}}
 
 
 # --- a document that does not parse, validate or coerce ----------------------------------------
@@ -188,7 +189,8 @@ def test_a_bad_document_is_answered_200_with_its_errors_under_application_json(c
     resp = _post(client, body, accept="application/json")
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("application/json")
-    answer = resp.json()
+    # REQ-2441: the request's time comes with it, as with every answered document.
+    answer = untimed(resp.json())
     assert answer["errors"] and all(e["message"] for e in answer["errors"])
     assert "data" not in answer
 
@@ -220,7 +222,7 @@ def test_a_missing_query_is_still_a_request_error(client):
 def test_get_takes_the_query_url_encoded(client):
     resp = client.get("/data/graphql", params={"query": "{ __typename }"})
     assert resp.status_code == 200
-    assert resp.json() == {"data": {"__typename": "Query"}}
+    assert untimed(resp.json()) == {"data": {"__typename": "Query"}}
 
 
 @pytest.mark.parametrize("accept", ["application/json", GRAPHQL_RESPONSE])
@@ -232,7 +234,7 @@ def test_get_takes_variables_as_a_url_encoded_json_string(client, accept):
     resp = client.get("/data/graphql", params=params, headers={"accept": accept})
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith(accept)
-    assert resp.json() == {"data": {"__type": None}}
+    assert untimed(resp.json()) == {"data": {"__type": None}}
 
 
 @pytest.mark.parametrize("variables", ["{ not json", "[1]", '"s"'])
