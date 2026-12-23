@@ -346,6 +346,44 @@ def test_the_record_holds_the_statement_as_it_was_sent(server, records):
     assert kept == pythons
 
 
+def test_a_kept_reads_bytes_are_metered_as_pythons_are(server):
+    sql, _ = READS["every kind of value"]
+    size = len(_kept(server, sql).body)
+
+    def metered() -> int:
+        time.sleep(1.5)  # the adapter's are given by the thread that tends it
+        with _connect(server) as sock:
+            return json.loads(_send(sock, "GET", "/test/egress", b"", {}).body)["default"]
+
+    def of(headers: dict[str, str]) -> int:
+        before = metered()
+        for _ in range(7):
+            _ask(server, sql, **headers)
+        return metered() - before
+
+    served = _state(server)["served"]
+    kept = of({})
+    assert _state(server)["served"] == served + 7
+    assert kept == of(_PYTHONS) == 7 * size
+
+
+def test_a_statement_another_endpoint_runs_is_not_kept_for_this_one(server):
+    """``/data/query`` runs its SQL through this endpoint: what its body calls ``sql`` is nobody's
+    statement."""
+    named = "SELECT region FROM sales.orders WHERE id = 1"
+    body = {"query": "SELECT id FROM sales.orders ORDER BY id", "target": "sql", "sql": named}
+    with _connect(server) as sock:
+        for _ in range(3):
+            sent = {"X-Provisa-Role": "analyst"}
+            ran = _send(sock, "POST", "/data/query", json.dumps(body).encode(), sent)
+            assert ran.status == 200, ran
+            assert json.loads(ran.body)["columns"] == ["id"]
+    pythons = _ask(server, named, **_PYTHONS)
+    assert json.loads(pythons.body)["columns"] == ["region"]
+    assert _ask(server, named) == pythons
+    assert _kept(server, named) == pythons
+
+
 # -- what stays Python's --------------------------------------------------------------------------
 
 _ROWS = "SELECT id FROM sales.orders ORDER BY id"
@@ -526,6 +564,35 @@ def test_a_callers_attribute_is_read_over_the_roles_own_value(secured):
         assert _ids(pythons) == ids
         _stays_kept(secured, sql, [9], role="member", **who)
         assert _ask(secured, sql, [9], role="member", **who) == pythons
+
+
+@pytest.mark.parametrize(
+    ("change", "after"),
+    [
+        ("UPDATE user_attributes SET value = '8' WHERE user_id = '{0}'", [2, 3]),
+        ("DELETE FROM user_attributes WHERE user_id = '{0}'", []),
+    ],
+    ids=["changed", "taken away"],
+)
+def test_an_attribute_that_changes_changes_the_rows_of_a_read_already_kept(secured, change, after):
+    sql = "SELECT id, code FROM sales.kinds ORDER BY id"
+    name = f"moved-{change.split()[0].lower()}"
+    _write(
+        secured,
+        f"INSERT INTO user_attributes (user_id, name, value) VALUES ('{name}', 'badge', '7')",
+    )
+    who = _signed_in(secured, name, "holder")
+    _until(lambda: _ids(_ask(secured, sql, role="holder", **who, **_PYTHONS)) == [1])
+    _stays_kept(secured, sql, role="holder", **who)
+    _write(secured, change.format(name))
+    saved = time.monotonic()
+    while (ids := _ids(_ask(secured, sql, role="holder", **who))) != after:
+        assert ids == [1]
+        assert time.monotonic() - saved < 5
+    _stays_kept(secured, sql, role="holder", **who)
+    kept = _ask(secured, sql, role="holder", **who)
+    assert kept == _ask(secured, sql, role="holder", **who, **_PYTHONS)
+    assert _ids(kept) == after
 
 
 def test_a_caller_without_the_value_a_rule_reads_reads_no_row(secured):

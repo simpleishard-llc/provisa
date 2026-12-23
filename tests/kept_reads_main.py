@@ -29,7 +29,7 @@ from starlette.routing import Route, Router
 import main
 from provisa import otel_compat
 from provisa.api import build_after_answer, http_graphql, otel_setup
-from provisa.core import model_epochs
+from provisa.core import egress, model_epochs
 
 # Why a read was not kept, in the server's log.
 for _front in ("http_graphql", "http_sql"):
@@ -181,6 +181,24 @@ async def _signals(request: Request) -> JSONResponse:
     return JSONResponse({"spans": spans, "counted": _counted.given})
 
 
+#: The bytes each org's answers were metered as (REQ-1452), by either path, since the start.
+_metered: collections.Counter[str] = collections.Counter()
+_report = egress.report
+
+
+def _recorded_report(org_id: str | None, n_bytes: int) -> None:
+    if org_id is not None:
+        _metered[org_id] += n_bytes
+    _report(org_id, n_bytes)
+
+
+egress.report = _recorded_report
+
+
+async def _egress(_request: Request) -> JSONResponse:
+    return JSONResponse(_metered)
+
+
 _OWN = Router(
     [
         Route("/test/state", _state),
@@ -189,6 +207,7 @@ _OWN = Router(
         Route("/test/watcher", _watcher, methods=["PUT"]),
         Route("/test/scratch", _scratch),
         Route("/test/signals", _signals),
+        Route("/test/egress", _egress),
         Route("/test/setting", _setting, methods=["PUT"]),
         Route("/test/approval-hook", _approval_hook, methods=["PUT"]),
         Route("/test/plan", _plan, methods=["GET", "PUT"]),

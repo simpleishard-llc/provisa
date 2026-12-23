@@ -553,6 +553,7 @@ Two things follow for the fronts still to build:
 | A statement on the federation engine, or on a source whose Python driver runs it | The front runs statements through pgexec alone |
 | An answer from the response cache, a redirect, a comment directive | Python decides each request |
 | Two columns of one name, an array of decimals | Python writes them in a form the front's writer does not |
+| An answer that holds a `numeric` NaN or infinity | Only Python reads one. The read is kept, so its statement runs twice for each request: once for the adapter, which drops the rows, and once for Python. GraphQL's does the same |
 | A role constant that is a secret reference, a session value used other than in a comparison with a column | The value is not known to select the same rows when bound |
 
 What a 1-row read with one parameter costs, server process only, on the Linux development server (2026-12-23) `[measured]`. `test_the_processors_time_a_kept_read_takes` prints it:
