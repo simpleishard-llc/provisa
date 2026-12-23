@@ -77,7 +77,9 @@ _KINDS_COLUMNS = {
     "owner": "varchar",
     "team": "integer",
 }
-_ROLES = ["org_admin", "analyst", "masked", "owner", "member"]
+_ROLES = ["org_admin", "analyst", "masked", "owner", "holder", "member", "limited", "brief"]
+#: The requests a second of the role whose requests are counted.
+_LIMIT = 5
 
 
 def _table(name: str, columns: dict[str, str], **more: Any) -> dict[str, Any]:
@@ -140,10 +142,14 @@ def secured(postgres):  # noqa: F811
         roles=[
             _role("masked"),
             _role("owner"),
+            _role("holder"),
+            _role("limited", rate_limit={"requests_per_second": _LIMIT}),
+            _role("brief", rate_limit={"max_query_time_ms": 1500}),
             _role("member", session_vars={"team": "7"}),
         ],
         rls_rules=[
             _rule("owner", "owner = current_setting('provisa.user_id')"),
+            _rule("holder", "team = CAST(current_setting('provisa.badge') AS INTEGER)"),
             _rule("member", "team = CAST(current_setting('provisa.team') AS INTEGER)"),
         ],
     ) as boot:
@@ -213,10 +219,11 @@ READS: dict[str, tuple[str, list[Any] | None]] = {
         None,
     ),
     "arrays, floats and moments": (
-        f"SELECT {', '.join(c for c in _KINDS_COLUMNS if c != 'costs')} "
+        f"SELECT {', '.join(c for c in _KINDS_COLUMNS if c not in ('costs', 'fare'))} "
         "FROM sales.kinds ORDER BY id",
         None,
     ),
+    "decimals": ("SELECT id, fare FROM sales.kinds WHERE id <> 2 ORDER BY id", None),
     "no row": ("SELECT id, region FROM sales.orders WHERE id = 99", None),
     "a bound number": ("SELECT id, region FROM sales.orders WHERE id = $1", [1]),
     "bound text": ("SELECT id, zone FROM sales.trips WHERE zone <> $1 ORDER BY id", [""]),
@@ -354,6 +361,7 @@ _ROWS = "SELECT id FROM sales.orders ORDER BY id"
         (f"{_ROWS}; {_ROWS}", None, {}),
         ("SELECT id, id FROM sales.orders ORDER BY id", None, {}),
         ("SELECT costs FROM sales.kinds ORDER BY id", None, {}),
+        ("SELECT fare FROM sales.kinds ORDER BY id", None, {}),  # a NaN: only Python reads it
         ("SELECT now() AS at", None, {}),
         ("SELECT id FROM sales.orders WHERE id = $1", [1, 2], {}),
         ("SELECT nothing FROM sales.orders", None, {}),
@@ -400,7 +408,7 @@ def test_an_answer_over_the_role_s_row_limit_is_pythons(server):
     sql = "SELECT t.id FROM sales.trips t WHERE t.id > $1 ORDER BY t.id"
     _set(server, limits__default_row_limit=2)
     try:
-        assert _kept(server, sql, [1]) == _ask(server, sql, [1], **_PYTHONS)
+        assert _kept(server, sql, [2]) == _ask(server, sql, [2], **_PYTHONS)
         cut, served = _ask(server, sql, [0]), _state(server)["served"]
         pythons = _ask(server, sql, [0], **_PYTHONS)
         assert _state(server)["served"] == served
@@ -492,6 +500,7 @@ def test_one_callers_session_is_never_anothers(secured):
     assert _ids(_ask(secured, sql, role="owner", **alice)) == [1, 3]
     his = _ask(secured, sql, role="owner", **bob, **_PYTHONS)
     assert _ids(his) == [2]
+    _stays_kept(secured, sql, role="owner", **alice)  # whatever his first request changed
     kept, answered = _state(secured)["kept"], 0
     deadline = time.monotonic() + 30
     while answered < 10:  # the first are Python's: it has yet to say who he is
@@ -511,11 +520,29 @@ def test_a_callers_attribute_is_read_over_the_roles_own_value(secured):
         "INSERT INTO user_attributes (user_id, name, value) VALUES ('other', 'team', '8')",
     )
     other = _signed_in(secured, "other", "member")
+    _until(lambda: _ids(_ask(secured, sql, [9], role="member", **other, **_PYTHONS)) != [1])
     for who, ids in ((plain, [1]), (other, [2, 3]), (plain, [1])):
         pythons = _ask(secured, sql, [9], role="member", **who, **_PYTHONS)
         assert _ids(pythons) == ids
         _stays_kept(secured, sql, [9], role="member", **who)
         assert _ask(secured, sql, [9], role="member", **who) == pythons
+
+
+def test_a_caller_without_the_value_a_rule_reads_reads_no_row(secured):
+    """A value nobody gave is NULL, whoever's read was kept: the holder's, then the other's."""
+    sql = "SELECT id, owner FROM sales.kinds ORDER BY id"
+    _write(
+        secured,
+        "INSERT INTO user_attributes (user_id, name, value) VALUES ('badged', 'badge', '8')",
+    )
+    badged = _signed_in(secured, "badged", "holder")
+    bare = _signed_in(secured, "bare", "holder")
+    _until(lambda: _ids(_ask(secured, sql, role="holder", **badged, **_PYTHONS)) != [])
+    for who, ids in ((badged, [2, 3]), (bare, []), (badged, [2, 3])):
+        pythons = _ask(secured, sql, role="holder", **who, **_PYTHONS)
+        assert _ids(pythons) == ids
+        _stays_kept(secured, sql, role="holder", **who)
+        assert _ask(secured, sql, role="holder", **who) == pythons
 
 
 def test_a_value_the_rule_cannot_read_is_refused_as_python_refuses_it(secured):
@@ -526,6 +553,7 @@ def test_a_value_the_rule_cannot_read_is_refused_as_python_refuses_it(secured):
         "INSERT INTO user_attributes (user_id, name, value) VALUES ('worded', 'team', 'blue')",
     )
     worded = _signed_in(secured, "worded", "member")
+    _until(lambda: _ask(secured, sql, role="member", **worded, **_PYTHONS).status == 400)
     _stays_kept(secured, sql, role="member", **plain)
     refused = _ask(secured, sql, role="member", **worded)
     assert refused.status == 400
@@ -563,6 +591,90 @@ def test_a_caller_without_the_role_or_the_token_is_refused_as_python_refuses(sec
     nobody = _ask(secured, sql)
     assert nobody.status == 401
     assert nobody == _ask(secured, sql, **_PYTHONS)
+
+
+@pytest.mark.parametrize(
+    "gone",
+    [
+        "DELETE FROM user_role_assignments WHERE user_id = '{0}'",
+        "UPDATE public.local_users SET is_active = false WHERE id = '{0}'",
+    ],
+    ids=["grant", "account"],
+)
+def test_a_revocation_holds_within_five_seconds(secured, gone):
+    sql, _ = READS["rows"]
+    name = f"sql-revoked-{gone.split()[0].lower()}"
+    who = _signed_in(secured, name, "analyst")
+    _stays_kept(secured, sql, **who)
+    _write(secured, gone.format(name))
+    saved = time.monotonic()
+    while (refused := _ask(secured, sql, **who)).status not in (401, 403):
+        assert time.monotonic() - saved < 6
+    assert refused == _ask(secured, sql, **who, **_PYTHONS)
+
+
+def test_a_roles_rate_limit_counts_both_paths_requests(secured):
+    sql = "SELECT id FROM sales.kinds ORDER BY id"
+    who = _signed_in(secured, "counted", "limited")
+    # Until nothing written before now still ends the kept reads: this role may not ask that often.
+    _stays_kept(secured, sql, **_signed_in(secured, "uncounted", "analyst"))
+    before, deadline = _state(secured)["served"], time.monotonic() + 30
+    while _state(secured)["served"] < before + 2:
+        assert _ask(secured, sql, role="limited", **who).status == 200
+        assert time.monotonic() < deadline
+        time.sleep(1.0 / _LIMIT + 0.05)
+    time.sleep(1.2)  # out of the role's window
+    served = _state(secured)["served"]
+    for _ in range(_LIMIT):
+        assert _ask(secured, sql, role="limited", **who).status == 200
+    assert _state(secured)["served"] == served + _LIMIT
+    refused = _ask(secured, sql, role="limited", **who)
+    assert refused.status == 429
+    assert refused == _ask(secured, sql, role="limited", **who, **_PYTHONS)
+
+
+def test_a_roles_own_time_limit_ends_a_kept_read_as_python_ends_it(secured):
+    sql = "SELECT id FROM sales.kinds ORDER BY id"
+    who = _signed_in(secured, "hurried", "brief")
+    _stays_kept(secured, sql, role="brief", **who)
+    with _locked(secured, "kinds") as waiting:
+        start = time.monotonic()
+        late = _ask(secured, sql, role="brief", **who)
+        assert 1.0 < time.monotonic() - start < 8
+        pythons = _ask(secured, sql, role="brief", **who, **_PYTHONS)
+        _until(lambda: waiting() == 0)
+    assert late.status == 504
+    assert late == pythons
+
+
+def test_callers_at_once_each_read_their_own(secured):
+    """Requests of one kept read, side by side on many connections: no answer is another's."""
+    sql = "SELECT id FROM sales.kinds WHERE id < $1 ORDER BY id"
+    callers = [
+        (_signed_in(secured, name, "owner"), ids)
+        for name, ids in (("alice-2", [1, 3]), ("bob-2", [2]))
+    ]
+    _write(secured, "UPDATE public.kinds SET owner = owner || '-2'")
+    try:
+        for who, _ids_read in callers:
+            _stays_kept(secured, sql, [9], role="owner", **who)
+        served, wrong = _state(secured)["served"], []
+
+        def ask(who: dict[str, str], ids: list[int]) -> None:
+            for _ in range(40):
+                answer = _ask(secured, sql, [9], role="owner", **who)
+                if answer.status != 200 or _ids(answer) != ids:
+                    wrong.append((ids, answer))
+
+        threads = [threading.Thread(target=ask, args=caller) for caller in callers * 4]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert wrong == []
+        assert _state(secured)["served"] > served + 200
+    finally:
+        _write(secured, "UPDATE public.kinds SET owner = left(owner, -2)")
 
 
 # -- the threshold over which a result is delivered elsewhere (REQ-1224) --------------------------
