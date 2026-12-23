@@ -228,23 +228,30 @@ def _ad_hoc_ms(pg, statement: re.Match) -> float:
 def test_a_nested_read_served_only_by_the_adapter_stays_per_row(stack):
     srv, source = stack
     _kept_per_row(srv, source)
-    mark, served, began = _log_size(source), _served(srv), time.time()
-    asked = 0
-    # Past three periods of the schedule: a source no compile asks of is quieted after one.
-    end = time.monotonic() + 3.5 * _PERIOD_S
-    while time.monotonic() < end:
+    mark, began = _log_size(source), time.time()
+    # Until the adapter alone has answered for longer than two periods of the schedule: two of
+    # its reads, at least, came with no compile asking of the source between them, the second of
+    # which quiets a source nothing counted as answered.
+    deadline = time.monotonic() + 12 * _PERIOD_S
+    asked, python, alone_since = 0, 0, time.monotonic()
+    while time.monotonic() - alone_since < 2.5 * _PERIOD_S:
+        assert time.monotonic() < deadline, (asked, python)
+        served = _served(srv)
         _ask(srv, asked)
         asked += 1
+        if _served(srv) == served:
+            python += 1
+            alone_since = time.monotonic()
     time.sleep(0.5)  # the source log's last lines
     sent = [m for m in _executed(source, mark) if m["app"] != _AD_HOC]
     assert sent, "the source was sent nothing"
     grouped = [m["sql"] for m in sent if _PER_ROW not in m["sql"]]
     assert not grouped, f"{len(grouped)} of {len(sent)} statements grouped:\n{grouped[0][:3000]}"
-    # Every request was the adapter's: nothing moved what it keeps.
+    # Nothing ended what the adapter keeps: no source's facts were dropped.
     moves = [
         m for at, m in httpx.get(f"{srv.base_url}/test/moves", timeout=30).json() if at >= began
     ]
-    assert _served(srv) - served == asked, (asked, _served(srv) - served, moves[-4:])
+    assert not moves, (asked, python, moves[-4:])
     sent_ms = statistics.median(float(m["ms"]) for m in sent)
     ad_hoc = _ad_hoc_ms(source, sent[-1])
     assert sent_ms <= 2 * ad_hoc, (sent_ms, ad_hoc)
