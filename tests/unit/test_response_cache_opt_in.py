@@ -121,6 +121,7 @@ def _plan(**kw) -> _Plan:
         enforced={},
     )
     return _Plan(
+        approval_asked=False,
         route=Route.ENGINE,
         sql="SELECT id FROM t",
         source_id="engine",

@@ -627,6 +627,7 @@ class TestPipelineSpanAttributes:
 
         attrs = {"provisa.table": "pet_store.pets", "provisa.role": "analyst"}
         plan = _Plan(
+            approval_asked=False,
             read_table_ids=(),
             route=Route.ENGINE,
             sql="SELECT 1",
@@ -846,6 +847,7 @@ class TestNonEngineTerminalsAreReported:
             federation_engine = None
 
         plan = _Plan(
+            approval_asked=False,
             read_table_ids=(),
             route=Route.DIRECT,
             sql="SELECT 1 AS n",

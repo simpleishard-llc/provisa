@@ -58,7 +58,7 @@
     "relationshipsPairRolledUp": "{{from}} – {{to}}（含更具體的術語）",
     "relationshipsUnstated": "沒有表關係陳述的術語邊",
     "relationshipsNoEntityEdges": "實體之間沒有實體邊的術語邊",
-    "relationshipsWaiting": "等待術語批准的表關係",
+    "relationshipsWaiting": "表的術語仍為草稿的表關係",
     "relationshipsProposed": "待確認的已提議術語邊",
     "relationshipsKeyed": "按鍵識別的實體，從不視為可疑",
     "relationshipsScheduled": "{{when}} 排程運行的發現",

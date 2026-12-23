@@ -249,9 +249,8 @@ describe("glossary status and grounding filters", () => {
     expect(within(strip).getByTestId("glossary-counts-total")).toHaveTextContent("All3");
     expect(within(strip).getByTestId("glossary-counts-draft")).toHaveTextContent("Draft1");
     expect(within(strip).getByTestId("glossary-counts-approved")).toHaveTextContent("Approved1");
-    expect(within(strip).getByTestId("glossary-counts-deprecated")).toHaveTextContent(
-      "Deprecated0",
-    );
+    // A status no term has shows no pill (REQ-2277, amended 2026-12-20).
+    expect(within(strip).queryByTestId("glossary-counts-deprecated")).not.toBeInTheDocument();
     expect(within(strip).getByTestId("glossary-counts-retired")).toHaveTextContent("Retired1");
     await pick("glossary-grounding-filter", "Not grounded");
     expect(within(strip).getByTestId("glossary-counts-total")).toHaveTextContent("All1");

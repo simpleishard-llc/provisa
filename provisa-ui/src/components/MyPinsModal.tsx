@@ -8,8 +8,9 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2425: My pins, opened from the user menu (`?pins=open`, on any page). The signed-in person's
-// pins, read from the server, grouped by kind. Opening a query returns to its surface with the
+// REQ-2425: My pins, opened from the user menu (`?pins=open`, on any page). The person's pins (the
+// signed-in person's, or with sign-in off the dev's, amended 2026-12-21), read from the server,
+// grouped by kind. Opening a query returns to its surface with the
 // query loaded; opening a view, metric or report opens its page. A pin grants nothing: one the
 // person can no longer open is shown as unavailable. Pins are renamed and removed here.
 

@@ -197,6 +197,7 @@ def _write_plan(pg_sql: str, dialect: str = "postgres", *, writes: bool = True):
 
     direct = lowered_statement(pg_sql, dialect, generated=False)
     return _Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.DIRECT,
         sql=direct.text(),
@@ -285,6 +286,7 @@ async def test_a_write_carried_out_in_steps_is_not_asked(steps):
 
     driver = SimpleNamespace(generated_keys=RETURNING, generated_columns=AsyncMock(return_value=ID))
     plan = _Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.DIRECT,
         sql='INSERT INTO "s"."t" ("x") SELECT "x" FROM "c"."u"',
@@ -315,6 +317,7 @@ def _session_running(monkeypatch, executed: QueryResult) -> tuple[Any, list[str]
         governed.append(sql)
         writes = sql.upper().startswith("INSERT")
         return _Plan(
+            approval_asked=False,
             read_table_ids=(),
             route=Route.DIRECT,
             sql=sql,

@@ -77,6 +77,7 @@ def _state():
 
 def _plan(route: Route = Route.DIRECT, **over) -> _Plan:
     return _Plan(
+        approval_asked=False,
         route=route,
         sql="SELECT 1",
         source_id="s",

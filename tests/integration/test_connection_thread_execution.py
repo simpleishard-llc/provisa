@@ -38,6 +38,7 @@ import pytest
 
 from provisa.core.connection_loop import LOOP_POOL
 from tests.role_state import RoleState
+from tests.timed_answers import untimed
 from provisa.api.flight.relay import serve_in_background
 
 pytestmark = [pytest.mark.integration]
@@ -228,6 +229,7 @@ def test_flight_direct_stream_is_pumped_on_the_handler_thread_and_returns_its_lo
     from provisa.transpiler.transpile import lowered_statement
 
     plan = _Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.DIRECT,
         sql="SELECT id FROM t",
@@ -538,7 +540,7 @@ async def test_graphql_governance_runs_on_the_request_thread_in_parallel():
             responses = await asyncio.gather(_post(), _post())
 
     assert [r.status_code for r in responses] == [200, 200], [r.text for r in responses]
-    assert [r.json() for r in responses] == [{"data": {"orders": 1}}] * 2
+    assert [untimed(r.json()) for r in responses] == [{"data": {"orders": 1}}] * 2
     assert both_governing.broken is False
     assert len(set(govern_idents)) == 2, "the two requests governed on one thread"
     assert set(govern_idents) == request_idents, "governance ran off the request's thread"

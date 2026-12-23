@@ -187,17 +187,18 @@ def rolled_up(
     return {p: sorted(ids) for p, ids in sorted(out.items())}
 
 
-def waiting_on_approval(model: Model) -> list[str]:
+def waiting_on_approval(model: Model) -> dict[str, list[int]]:
     """The relationships that would be counted as uncovered, or listed as an identity across
-    terms, but one of their terms is a draft, not yet approved, sorted."""
+    terms, but one of their terms is a draft, not yet approved, by id, sorted: each with its draft
+    class terms, of its source and target table, sorted."""
     held = ("approved", "draft")
     counted = [(rel_id, specific) for rel_id, specific, _type in _counted(model)]
-    return sorted(
-        rel_id
-        for rel_id, specific in [*counted, *_across_terms(model)]
+    return {
+        rel_id: drafts
+        for rel_id, specific in sorted([*counted, *_across_terms(model)])
         if all(model.statuses.get(t) in held for t in specific)
-        and any(model.statuses.get(t) == "draft" for t in specific)
-    )
+        and (drafts := sorted({t for t in specific if model.statuses.get(t) == "draft"}))
+    }
 
 
 def proposed_edges(model: Model) -> list[tuple[int, int, str]]:

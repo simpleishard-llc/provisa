@@ -58,7 +58,7 @@
     "relationshipsPairRolledUp": "{{from}} – {{to}}, mit engeren Begriffen",
     "relationshipsUnstated": "Begriffskanten ohne Tabellenbeziehung",
     "relationshipsNoEntityEdges": "Begriffskanten zwischen Entitäten ohne Entitätskanten",
-    "relationshipsWaiting": "Tabellenbeziehungen, die auf Begriffsfreigabe warten",
+    "relationshipsWaiting": "Tabellenbeziehungen, deren Tabellenbegriffe noch Entwürfe sind",
     "relationshipsProposed": "Vorgeschlagene Begriffskanten zum Bestätigen",
     "relationshipsKeyed": "Schlüsselbasierte Entitäten, nie verdächtig",
     "relationshipsScheduled": "Befunde beim planmäßigen Lauf vom {{when}}",
