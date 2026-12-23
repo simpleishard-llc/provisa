@@ -11,7 +11,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within, waitFor, fireEvent } from "../test-utils/render";
 import { ImportTab } from "../components/admin/ImportTab";
-import type { ImportPreview } from "../api/importer";
+import { expectFilterFindsEveryCell } from "../test-utils/listFilter";
+import type { ImportPreview, ImportTextProposal } from "../api/importer";
 import type { ProseReason } from "../api/admin";
 
 vi.mock("../api/importer", async () => {
@@ -58,6 +59,34 @@ function preview(overrides: Partial<ImportPreview> = {}): ImportPreview {
     ...overrides,
   };
 }
+
+/** One text column of a sampled table, and why it is ticked or not. */
+const column = (
+  name: string,
+  ticked: boolean,
+  reason: ProseReason,
+  words: number,
+  different: number,
+) => ({
+  name,
+  prose: ticked,
+  ticked,
+  reason,
+  values: 30,
+  words,
+  different,
+  found: null,
+});
+/** A sampled table's proposal, naming no column. */
+const proposal = {
+  status: "sampled" as const,
+  error: null,
+  columns: [],
+  key: ["id"],
+  suggested_key: null,
+  updates_followed: false,
+  suggested_timestamp: null,
+};
 
 /** Put a file on the hidden input FileButton renders, the way a picker would. */
 function pickFile(name = "metadata.yaml") {
@@ -259,31 +288,6 @@ describe("ImportTab — connections and domain picker (REQ-1687)", () => {
   // REQ-2282: an apply is answered what each table it registered first proposes for its text,
   // listed as every list is; nothing is tagged by it.
   it("lists the text proposal of each table the apply registered", async () => {
-    const column = (
-      name: string,
-      ticked: boolean,
-      reason: ProseReason,
-      words: number,
-      different: number,
-    ) => ({
-      name,
-      prose: ticked,
-      ticked,
-      reason,
-      values: 30,
-      words,
-      different,
-      found: null,
-    });
-    const proposal = {
-      status: "sampled" as const,
-      error: null,
-      columns: [],
-      key: ["id"],
-      suggested_key: null,
-      updates_followed: false,
-      suggested_timestamp: null,
-    };
     mockApply.mockResolvedValue({
       summary: preview().summary,
       text_proposals: [
@@ -334,5 +338,51 @@ describe("ImportTab — connections and domain picker (REQ-1687)", () => {
     });
     expect(screen.getByTestId("import-text-proposals-counts-total")).toHaveTextContent("1");
     expect(within(list).queryByTestId("import-text-proposal-mongo.d.calls")).toBeNull();
+  });
+
+  // Every answer a row can show: its columns and why, no column, no key, or why it was not sampled.
+  it("the proposals' filter finds a table by every text its row shows", async () => {
+    const table = (
+      table_name: string,
+      said: Partial<ImportTextProposal["proposal"]>,
+    ): ImportTextProposal => ({
+      source_id: "pg1",
+      schema_name: "public",
+      table_name,
+      proposal: { ...proposal, ...said },
+    });
+    mockApply.mockResolvedValue({
+      summary: preview().summary,
+      text_proposals: [
+        table("tickets", {
+          columns: [
+            column("notes", true, "prose", 12, 0.97),
+            column("remarks", true, "prose_by_name", 5, 0.8),
+            column("status", false, "few_words", 1, 0.1),
+          ],
+        }),
+        table("codes", { columns: [column("code", false, "few_words", 1, 0.1)] }),
+        table("events", { key: [], suggested_key: "event_ref" }),
+        table("lines", { key: [] }),
+        table("calls", { status: "failed", error: "the server is gone" }),
+        table("topics", { status: "not_read" }),
+        table("pages", { status: "source_declares" }),
+      ],
+    });
+    render(<ImportTab />);
+    pickFile();
+    fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
+    await waitFor(() => expect(screen.getByText("Tables")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Apply to this organization" }));
+    await screen.findByTestId("import-text-proposals-list");
+
+    const filter = screen.getByTestId("import-text-proposals-filter");
+    await expectFilterFindsEveryCell(filter, () =>
+      screen.getByTestId("import-text-proposals-list"),
+    );
+
+    // A column that is not proposed is not shown, so it finds nothing.
+    fireEvent.change(filter, { target: { value: "status" } });
+    expect(screen.queryByTestId("import-text-proposal-pg1.public.tickets")).toBeNull();
   });
 });
