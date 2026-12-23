@@ -153,11 +153,19 @@ A request with no GIL does not wait: a miss goes to Python, and Python waits.
 | The same, and that refresh failed | Answered from the old copy, with the warning in `extensions.warnings` and in `X-Provisa-Warnings` |
 | Anything else | Python's, which asks for the refresh |
 
-A refresh moves no epoch and ends no kept read. The next request reads the new copy, and its audit records name the build the facts give at that moment (`provenance.answered_from`). A copy that stops fitting the model still ends the kept reads of it (`ReplicaStateView.await_definition`). A table nobody has read for a minute is retired: a kept read that holds it is Python's, which keeps the read again with a new table.
+A new build of a replica moves no epoch by itself. The next request reads the new copy, and its audit records name the build the facts give at that moment (`provenance.answered_from`). One thing a landing does still ends kept reads on the PostgreSQL engine: it builds the copy's indexes anew, and a worker that reads them before they are built, or after, sets `source_indexes` (`read_copies`), which moves the epoch. Each kept read is then Python's once and kept again. A copy that stops fitting the model still ends the kept reads of it (`ReplicaStateView.await_definition`). A table nobody has read for a minute is retired: a kept read that holds it is Python's, which keeps the read again with a new table.
 
 Four reads stay Python's, because more than the facts decides them: one of a source gated on freshness, one of a replica kept in another region, one of a table landed row by row, and one of a table read live while its replica is built (`Residency.by_facts` is None).
 
-@@MEASURED@@
+What a 1-row read of a replicated table costs `[measured]`, server process only, `audit.query_log` off, on the Linux development server (2026-12-23). `tests/unit/test_http_graphql_adapter_pg_engine.py` prints it. "Before" is `main` at 4177633572:
+
+| The replica | CPU before | CPU after | Requests a second before | After | The adapter's share before | After, at least |
+|---|---|---|---|---|---|---|
+| Fresh | 0.29 ms | 0.28 to 0.36 ms | 4992 | 3953 to 5722 | 100.0% | 100.0% |
+| Refreshed every few seconds under the reads | 0.40 ms | 0.30 to 0.35 ms | 3041 | 3760 to 4947 | 99.6% | 100.0% |
+| Old, its refresh failed | 20.54 ms | 0.32 to 0.35 ms | 59 | 2778 to 3492 | 0.0% | 100.0% |
+
+Before is one run, after the range of 4, on a host other jobs share. A fresh copy was the adapter's before too, and costs the same within that noise.
 
 **What a `Kept` holds.** Its `served` part is the adapter's: for HTTP GraphQL, each root field's `bind::Template`, `pgexec::Statement`, encoder plan and row bound, and the request's audit constant. A buffered read runs with the threshold bound of REQ-1224. An answer past it is discarded and the request goes to Python.
 
@@ -359,7 +367,7 @@ Memory of the process per 1,000 connections, without the kernel's socket buffers
 `provisa/api/http_graphql.py` is the Python half `[code]`.
 
 - The GraphQL route observes a request the adapter could have answered. Once it has been answered by one statement on a PostgreSQL source per root field, the route hands the adapter the read: the text and slots of each statement, the encoder's plan, the answer's headers, the audit records it left, its deadline, and what its server span and metrics are written from.
-- A read is kept under one process generation, `provisa/core/model_epochs.py`. Anything that could decide a request differently moves it: a model change, a setting, a key, a connection pool, a replica that stops fitting the model, a materialized view's refresh. A replica's refresh moves nothing (section 3, "Replica facts"). The request after the move is Python's, which keeps the read again. Answering requests moves nothing.
+- A read is kept under one process generation, `provisa/core/model_epochs.py`. Anything that could decide a request differently moves it: a model change, a setting, a key, a connection pool, a replica that stops fitting the model, a materialized view's refresh. A replica's new build moves nothing, though its indexes may (section 3, "Replica facts"). The request after the move is Python's, which keeps the read again. Answering requests moves nothing.
 - A setting needs no mention in a kept read for that reason. Turning `audit.query_log` on or off ends every kept read, so the next request leaves the records the new value asks for. With it off, and no metering, grant marking or Hot count to feed, a kept read holds no record and enqueues none.
 - A variable is bound when the document only compares a column with it, and compiling the request with two other values changes that one parameter and nothing else. Every other variable's value is part of the read's key. `Int`, `String` and `ID` variables are bound; a `BigInt` variable is part of the key, because the binder does not refuse the values its parser refuses.
 - A thread drains what the adapter leaves for Python: connections whose state psycopg must settle, the metered bytes, the access log, the spans and the metrics.

@@ -75,7 +75,11 @@ _KINDS = {
 }
 
 
-def _trips(table: str, ttl: int, **more: Any) -> dict[str, Any]:
+def _trips(table: str, ttl: int, *, keyed: bool = True, **more: Any) -> dict[str, Any]:
+    """``keyed``: the model declares its primary key, which each landing of its replica indexes
+    anew. The worker that reads the indexes between the two moves the epochs
+    (``source_indexes.read_copies``), so a table refreshed under a test that says what a refresh
+    does to a kept read has none."""
     distance_masks = [
         {"to": ["org_admin", "analyst"], "mask": None},
         {"mask": {"type": "constant", "value": None}},
@@ -92,7 +96,7 @@ def _trips(table: str, ttl: int, **more: Any) -> dict[str, Any]:
                 "name": name,
                 "data_type": data_type,
                 "visible_to": _ROLES,
-                "is_primary_key": name == "id",
+                "is_primary_key": keyed and name == "id",
                 **({"masks": distance_masks} if name == "distance" else {}),
             }
             for name, data_type in _TRIPS_COLUMNS.items()
@@ -123,9 +127,9 @@ def _launched(postgres: Any, database: str) -> Iterator[WorkerBoot]:
             "tables": [
                 orders,
                 _trips("trips", 3600),
-                _trips("brief_trips", _BRIEF_TTL),
+                _trips("brief_trips", _BRIEF_TTL, keyed=False),
                 _trips("doomed_trips", 3600),
-                *(_trips(table, ttl=0, **kind) for table, kind in _KINDS.items()),
+                *(_trips(table, ttl=0, keyed=False, **kind) for table, kind in _KINDS.items()),
             ],
             "roles": [
                 {
@@ -330,12 +334,13 @@ def test_an_old_copy_answers_while_its_refresh_runs(server, records, postgres, r
         _until(lambda: _served_after(server, query, variables, role=role) == 1, server)
         answer = _alike(server, records, query, variables, role=role)
         assert "warnings" not in json.loads(answer.body)["extensions"]
-        # A burst past the copy's freshness is the adapter's, all but what asks Python again.
+        # Under load it is the adapter's, but for the moments the permission has lapsed before
+        # the background reader extended it: each of the 8 clients may then ask Python once.
         since, served = time.time(), _state(server)["served"]
         with ThreadPoolExecutor(8) as many:
-            burst = list(many.map(lambda _: _ask(server, query, variables, role=role), range(200)))
+            burst = list(many.map(lambda _: _ask(server, query, variables, role=role), range(2000)))
         assert set(map(lambda a: a.body, burst)) == {answer.body}
-        assert _state(server)["served"] - served >= 190, _moves(server, since)
+        assert _state(server)["served"] - served >= 1900, _moves(server, since)
     _until(lambda: _served_after(server, query, variables, role=role) == 1, server)
 
 
@@ -395,7 +400,9 @@ def test_a_copy_that_no_age_makes_stale_is_always_the_adapters(server, records, 
     _until_kept(server, query, variables, role=role)
     until = time.monotonic() + _BRIEF_TTL + 1.5
     while time.monotonic() < until:
-        assert _served_after(server, query, variables, role=role) == 1
+        since = time.time()
+        served = _served_after(server, query, variables, role=role)
+        assert served == 1, _moves(server, since - 1)
         time.sleep(0.1)
     _alike(server, records, query, variables, role=role)
 
@@ -409,18 +416,32 @@ def test_a_read_of_a_source_gated_on_freshness_stays_pythons(server, role):
     assert [_served_after(server, query, variables, role=role) for _ in range(5)] == [0] * 5
 
 
-def test_one_copy_is_judged_by_each_roles_own_tolerance(server, postgres):
-    """REQ-1907: past the analyst's freshness and within the masked role's, whose reads neither
-    ask for a refresh nor wait for one."""
+def test_one_copy_is_judged_by_each_roles_own_tolerance(server, records):
+    """REQ-1907: past the analyst's freshness and within the masked role's, whose every read is
+    the adapter's, and says nothing of the copy's age. The analyst's first read of that same
+    copy is Python's, which asks for its refresh."""
     query, variables = _read("patient_trips")
+    _query_log(server, True)
     for role in ("analyst", "masked"):
         _until_kept(server, query, variables, role=role)
-    since = time.time()
-    time.sleep(_BRIEF_TTL + 1)
-    for _ in range(10):
+    records.settled()
+    since, brief = time.time(), timedelta(seconds=_BRIEF_TTL)
+    told = False
+    # The server refreshes the replica of its own accord too, some seconds past the brief TTL: the
+    # copy is read until one is past it, and the analyst then meets that same one.
+    while not told:
+        assert time.time() - since < 60, _state(server)
+        asked = datetime.now(UTC)
         served = _served_after(server, query, variables, role="masked")
         assert served == 1, _moves(server, since)
-    assert _served_after(server, query, variables, role="analyst") == 0
+        for record in records.take(2):
+            [replica] = _replicas(record)
+            assert "past_freshness" not in replica
+        if asked - datetime.fromisoformat(replica["built_at"]) > brief:
+            analysts = _served_after(server, query, variables, role="analyst")
+            told = _replicas(records.take(2)[0]) == [replica]
+            assert not told or analysts == 0
+        time.sleep(0.1)
 
 
 def test_a_statement_the_engine_refuses_is_answered_as_python_answers_it(server, postgres):
