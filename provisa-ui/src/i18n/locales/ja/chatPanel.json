@@ -60,6 +60,14 @@
       "later": "今はやめて、後で",
       "change": "変更して",
       "delete": "削除して"
+    },
+    "plan": {
+      "label": "Polly の計画",
+      "pending": "未開始",
+      "running": "進行中",
+      "done": "完了",
+      "failed": "失敗",
+      "unfinished": "未完了"
     }
   }
 }
