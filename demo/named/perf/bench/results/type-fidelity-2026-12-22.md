@@ -42,8 +42,8 @@ Hasura returns `json[]` and `jsonb[]` as JSON lists.
 
 ### Provisa: changed in spelling only, same value
 
-- `float4` `above_2_24` and `float8` `above_2_53`: `16777216` and `9007199254740992` for PostgreSQL's `1.6777216e+07` and `9.007199254740992e+15`.
-- `money`: `1234.56`, `-0.01`, `92233720368547758.07`, `0.00` for `$1,234.56` and the like (the number without the currency format; Hasura returns the same).
+- `float4` `above_2_24` and `float8` `above_2_53`: `16777216` and `9007199254740992` for PostgreSQL's `1.6777216e+07` and `9.007199254740992e+15`, which Hasura returns as PostgreSQL writes them.
+- `money`: `1234.56`, `-0.01`, `92233720368547758.07`, `0.00` for `$1,234.56` and the like (the number without the currency format). Hasura returns PostgreSQL's text, `$1,234.56`, so it is graded exact; PostGraphile returns the number, graded changed as Provisa's is.
 - `timestamp`: ISO 8601 with a `T`. `timestamptz` (10 values) and the `bench_instant` domain: the same instant written in UTC (`+00:00`), where Hasura keeps the session offset (`-05:00`).
 - `interval` (11 values): ISO 8601 durations, `"P1Y2M3DT4H5M6.123456S"` for `1 year 2 mons 3 days 04:05:06.123456`.
 - `timetz` `utc`: `"00:00:00+00:00"` for `00:00:00+00`.
