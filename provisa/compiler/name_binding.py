@@ -22,13 +22,13 @@ name, compared without letter case, stands between the two, that one is given a 
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from collections.abc import Iterator, Set
+from dataclasses import dataclass, field, replace
 
 import sqlglot.expressions as exp
-from sqlglot.helper import find_new_name
 
-from provisa.compiler.cte_utils import folded_identifier, names_a_cte_in_scope
+from provisa.compiler.cte_utils import folded, folded_identifier, names_a_cte_in_scope
+from provisa.compiler.relation_columns import UNKNOWN, RegisteredColumns, columns_given
 
 
 class NameNotBound(PermissionError):  # REQ-2204
@@ -46,7 +46,7 @@ class _Relation:
 
     @property
     def key(self) -> str:
-        return self.name.lower()
+        return folded(self.name)
 
     @property
     def plain(self) -> bool:
@@ -71,13 +71,23 @@ class _Relation:
         )
 
 
+class _Held(list[_Relation]):
+    """The relations of one statement, filled as its FROM is read."""
+
+    def __init__(self, write: bool = False) -> None:
+        super().__init__()
+        self.write = write  # whether the statement is a write
+
+
 @dataclass(eq=False)
 class _Scope:
     """What a reference finds at one statement around it: ``shown``, the relations PostgreSQL
-    reads it at there; ``held``, every one of that statement, any of which an engine might."""
+    reads it at there; ``held``, every one of that statement, any of which an engine might;
+    ``rows``, the names of rows that are no relation of it."""
 
     shown: list[_Relation]
-    held: list[_Relation]
+    held: _Held
+    rows: frozenset[str] = frozenset()
 
 
 @dataclass(eq=False)
@@ -101,6 +111,15 @@ class _Read:
     column: exp.Column
     around: _Around | None
     relation: _Relation | None = None
+    #: Nearer relations of the name in another letter case, where the reference is not quoted.
+    crossed: list[_Relation] = field(default_factory=list)
+    #: Whether only the model says if the reference names one of the statement's tables.
+    unsure: bool = False
+
+    @property
+    def in_a_write(self) -> bool:
+        """Whether it stands in a write itself, and in no query of it."""
+        return self.around is not None and self.around.scope.held.write
 
 
 def _travels(table: exp.Table) -> bool:
@@ -108,7 +127,7 @@ def _travels(table: exp.Table) -> bool:
     (``s.t(as_of => ...)``), and no function."""
     call = table.this
     return isinstance(call, exp.Anonymous) and any(
-        isinstance(a, exp.Kwarg) and a.this.name.lower() in ("as_of", "as_recorded")
+        isinstance(a, exp.Kwarg) and folded(a.this.name) in ("as_of", "as_recorded")
         for a in call.expressions
     )
 
@@ -122,7 +141,7 @@ def _exposed(node: exp.Expr) -> tuple[exp.Identifier | None, str]:
     if isinstance(ident, exp.Identifier):
         return ident, folded_identifier(ident)
     if isinstance(ident, str):
-        return None, ident.lower()
+        return None, folded(ident)
     body = node.this if isinstance(node, (exp.Table, exp.Lateral)) else node
     if isinstance(body, exp.Unnest):
         return None, "unnest"
@@ -169,16 +188,16 @@ class _Walk:
                 if isinstance(child, exp.Expr) and not isinstance(child, exp.Identifier):
                     self._due.append((child, around))
 
-    def _relation(self, node: exp.Expr, held: list[_Relation], target: bool = False) -> _Relation:
+    def _relation(self, node: exp.Expr, held: _Held, target: bool = False) -> _Relation:
         ident, name = _exposed(node)
         relation = _Relation(node, ident, name, target)
         held.append(relation)
         self.relations.append(relation)
         return relation
 
-    def _statement(self, node: exp.Expr) -> list[_Relation]:
+    def _statement(self, node: exp.Expr) -> _Held:
         """The relations of the statement ``node``, filled as its FROM is read."""
-        held: list[_Relation] = []
+        held = _Held(isinstance(node, (exp.Update, exp.Delete, exp.Merge, exp.Insert)))
         self.statements.append((node, held))
         return held
 
@@ -186,7 +205,7 @@ class _Walk:
         self,
         item: exp.Expr,
         before: list[_Relation],
-        held: list[_Relation],
+        held: _Held,
         around: _Around | None,
     ) -> list[_Relation]:
         """Reads ``item`` of a FROM whose earlier items are ``before``: the relations it gives the
@@ -214,7 +233,7 @@ class _Walk:
         joins: list[exp.Join] | None,
         given: list[_Relation],
         before: list[_Relation],
-        held: list[_Relation],
+        held: _Held,
         around: _Around | None,
     ) -> None:
         """Reads ``joins``, written after the items ``given``, which theirs are added to."""
@@ -276,10 +295,14 @@ class _Walk:
         held = self._statement(node)
         table = node.this.this if isinstance(node.this, exp.Schema) else node.this
         target = self._relation(table, held, target=True)
-        inside = _Around(_Scope([target], held), around)
-        for key in ("conflict", "returning"):
-            self._under(node, key, inside)
+        inside = _Scope([target], held)
+        # ON CONFLICT reads the row as it was proposed too.
+        self._under(node, "conflict", _Around(replace(inside, rows=_PROPOSED), around))
+        self._under(node, "returning", _Around(inside, around))
         self._children(node, around, but=("this", "conflict", "returning"))
+
+
+_PROPOSED = frozenset({"excluded"})
 
 
 def _is_group(item: exp.Subquery) -> bool:
@@ -304,39 +327,98 @@ def _bind(read: _Read) -> _Relation | None:
     its name -- of its schema and name, for a reference that says one, which only an unaliased
     table answers -- compared unquoted without letter case and quoted as written.
 
-    Refused where that scope shows two; and where an engine that compares names without letter
-    case would stop at a nearer scope, at a relation the statement does not name."""
+    Refused where that scope shows two. An engine that compares names without letter case would
+    stop at a nearer scope's relation of the name: an unquoted reference that goes past one keeps
+    it (``read.crossed``), for :func:`_told_apart`."""
     said = read.column.args["table"]
-    name, key = folded_identifier(said), said.name.lower()
+    name, key = folded_identifier(said), folded(said.name)
     if read.column.args.get("db") is not None:
         return _bind_by_schema(read, name, key)
     alike: list[_Relation] = []  # of the nearest scope that shows the name in any letter case
-    count = 0
+    passed: list[_Relation] = []  # every one, of any scope
     for scope in read.around or ():
         here = [r for r in scope.shown if r.key == key]
         named = [r for r in here if r.name == name]
         if len(named) > 1:
             raise _ambiguous(_said(read.column))
-        if named and not alike:
-            return named[0]
         if named:
-            break
+            read.crossed = [] if said.quoted else passed
+            return named[0]
         alike = alike or here
-        count += len(here)
-    else:
-        # PostgreSQL finds none. A later step quotes a table's name and its references as each is
-        # spelled, so the one spelled as the reference is read by it, on every engine.
-        # Not where the FROM has the one named, out of the reference's reach (past a comma).
-        spelled = [r for r in alike if r.ident is not None and r.ident.name == said.name]
-        unseen = any(r.name == name for scope in read.around or () for r in scope.held)
-        if len(alike) == len(spelled) == 1 and not unseen:
-            return alike[0]
-        if count < 2 and not (alike and unseen):
-            return None
-    raise NameNotBound(
+        passed += here
+    # PostgreSQL finds none. A later step quotes a table's name and its references as each is
+    # spelled, so the one spelled as the reference is read by it, on every engine.
+    # Not where the FROM has the one named, out of the reference's reach (past a comma).
+    spelled = [r for r in alike if r.ident is not None and r.ident.name == said.name]
+    unseen = any(r.name == name for scope in read.around or () for r in scope.held)
+    if len(alike) == len(spelled) == 1 and not unseen:
+        return alike[0]
+    if len(passed) < 2 and not (alike and unseen):
+        return None
+    raise _read_apart(read)
+
+
+def _read_apart(read: _Read) -> NameNotBound:
+    return NameNotBound(
         f"[V006] {_said(read.column)!r} is read as another relation by an engine that compares "
         "names without letter case: give the two relations names that differ by more than that"
     )
+
+
+def _told_apart(reads: list[_Read]) -> None:
+    """Refuses an unquoted reference that goes past a nearer relation of its name in another
+    letter case, unless the statement reads that one by its own name: it then says the two are
+    two, and each is read as it says."""
+    said = {read.relation for read in reads}
+    for read in reads:
+        if any(relation not in said for relation in read.crossed):
+            raise _read_apart(read)
+
+
+def _named_in_a_write(read: _Read, registered: RegisteredColumns) -> None:
+    """Refuses ``read``, which stands in a write itself, where it names nothing there: neither a
+    relation, as PostgreSQL compares names, nor a row, nor a value a derived relation gives (a
+    field of which it then reads). An engine that compares names without letter case may find the
+    write's target by it, whose columns the write is judged by."""
+    said = read.column.args["table"]
+    if read.unsure or not isinstance(read.column.this, (exp.Identifier, exp.Star)):
+        return  # a call qualified by its schema parses as a column
+    name = folded_identifier(said)
+    for scope in read.around or ():
+        if name in scope.rows and read.column.args.get("db") is None:
+            return
+        for relation in scope.shown:
+            node = relation.node
+            if (
+                isinstance(node, exp.Table)
+                and isinstance(node.this, exp.Identifier)
+                and not names_a_cte_in_scope(node)
+            ):
+                continue  # a table's own columns are read through the table
+            if columns_given(node, registered).has_name(name):
+                return
+    raise NameNotBound(
+        f"[V006] {_said(read.column)!r} names no relation of the statement: a column is qualified "
+        "by its relation's name or alias as the statement writes it"
+    )
+
+
+def _given_by_its_relation(read: _Read, registered: RegisteredColumns) -> None:
+    """Refuses ``read`` where the relation it names has no such column and one of the same name
+    stands further out: PostgreSQL refuses it, and DuckDB reads the further one's column."""
+    bound = read.relation
+    if bound is None:
+        return
+    past = False
+    for scope in read.around or ():
+        if past and any(r.key == bound.key for r in scope.held):
+            if columns_given(bound.node, registered).has(read.column, any_case=True) is False:
+                raise NameNotBound(
+                    f"[V006] {_said(read.column)!r} has no column {read.column.name!r}: it names "
+                    "the nearest relation of that name"
+                )
+            return
+        past = past or any(r is bound for r in scope.held)
 
 
 def _bind_by_schema(read: _Read, name: str, key: str) -> _Relation | None:
@@ -348,11 +430,13 @@ def _bind_by_schema(read: _Read, name: str, key: str) -> _Relation | None:
                 continue
             table = relation.node
             its_db, its_catalog = table.args.get("db"), table.args.get("catalog")
-            if its_db is None:
-                return None  # it may be the table meant: what it is, only the model says
+            if its_db is None:  # it may be the table meant: what it is, only the model says
+                read.unsure = True
+                return None
             same = folded_identifier(its_db) == folded_identifier(db)
             if catalog is not None:
                 if its_catalog is None:
+                    read.unsure = True
                     return None
                 same = same and folded_identifier(its_catalog) == folded_identifier(catalog)
             if same:
@@ -369,6 +453,8 @@ class _Names:
     """The names given to relations so that no reference is read at another of the same name."""
 
     taken: set[str]
+    #: The number the next name made of each base ends in.
+    following: dict[str, int] = field(default_factory=dict)
     given: dict[_Relation, str] = field(default_factory=dict)
     #: The relations an unqualified column may name the whole row of.
     rows: set[_Relation] = field(default_factory=set)
@@ -381,9 +467,13 @@ class _Names:
                 [node.text(k) for k in ("catalog", "db") if node.text(k)] + [relation.name]
             )
         # Short of the 63 bytes PostgreSQL cuts a name at, so no two are cut to one.
-        said = said.lower().encode()[:50].decode(errors="ignore")
-        self.given[relation] = find_new_name(self.taken, said)
-        self.taken.add(self.given[relation])
+        said = folded(said).encode()[:50].decode(errors="ignore")
+        name, number = said, self.following.get(said, 2)
+        while name in self.taken:
+            name, number = f"{said}_{number}", number + 1
+        self.following[said] = number
+        self.given[relation] = name
+        self.taken.add(name)
 
     def may_give(self, relation: _Relation) -> bool:
         """Whether ``relation`` can be read by another name: not a write's target, which every
@@ -414,7 +504,7 @@ class _Names:
                 if len(named) < 2:
                     continue
                 tables = {
-                    (r.node.text("catalog").lower(), r.node.text("db").lower())
+                    (folded(r.node.text("catalog")), folded(r.node.text("db")))
                     for r in named
                     if r.plain
                 }
@@ -523,6 +613,13 @@ def _spelled(read: _Read, relation: _Relation) -> None:
         read.column.set("table", exp.to_identifier(relation.name))
 
 
+def bind_written_columns(tree: exp.Expr, registered: RegisteredColumns) -> None:  # REQ-2204
+    """:func:`bind_schema_qualified_columns` of a statement as its author wrote it, judged against
+    the model, which ``registered`` reads: refused too are a reference in a write that names
+    nothing, and a column its relation has not where another relation of the name has it."""
+    _bind_columns(tree, registered)
+
+
 def bind_schema_qualified_columns(tree: exp.Expr) -> None:  # REQ-2204
     """Each column reference of ``tree`` written by the name of the relation PostgreSQL binds it
     to, in place: one qualified by its table's schema -- ``"s"."t"."c"``, as Metabase writes every
@@ -536,6 +633,10 @@ def bind_schema_qualified_columns(tree: exp.Expr) -> None:  # REQ-2204
     never a write's target. A reference that names no relation is left as written, for the
     validator to judge (REQ-039). Raises :class:`NameNotBound`, the tree unchanged, for what
     PostgreSQL finds ambiguous and what the engines would read at different relations."""
+    _bind_columns(tree, None)
+
+
+def _bind_columns(tree: exp.Expr, registered: RegisteredColumns | None) -> None:
     walk = _Walk(tree)
     repeated: set[str] = set()
     keys: set[str] = set()
@@ -545,15 +646,19 @@ def bind_schema_qualified_columns(tree: exp.Expr) -> None:  # REQ-2204
     reads = [
         r
         for r in walk.reads
-        if r.column.args.get("db") is not None or r.column.table.lower() in repeated
+        if r.column.args.get("db") is not None or folded(r.column.table) in repeated
     ]
-    if not reads and not repeated:
-        return
     for read in reads:
         read.relation = _bind(read)
-    names = _Names({i.name.lower() for i in tree.find_all(exp.Identifier)})
+    _told_apart(reads)
+    if registered is not None:
+        _judge(walk, reads, registered)
+    if not reads and not repeated:
+        return
+    names = _Names({folded(i.name) for i in tree.find_all(exp.Identifier)})
     if repeated:
-        rows = [(read, _rows_named(read, repeated)) for read in walk.bare]
+        model = registered or (lambda _table: UNKNOWN)
+        rows = [(read, _rows_named(read, repeated, model)) for read in walk.bare]
         for _, named in rows:
             names.rows.update(named)
         for _, held in walk.statements:
@@ -572,6 +677,10 @@ def bind_schema_qualified_columns(tree: exp.Expr) -> None:  # REQ-2204
                 _folded(relation)
     for relation, name in names.given.items():
         _rename(relation, name)
+    renamed = {relation.key for relation in names.given}
+    for read in walk.bare:
+        if read.relation is not None and folded(read.column.name) in renamed:
+            _qualified(read, read.relation, names.given.get(read.relation))
     for read in reads:
         relation = read.relation
         if relation is None:
@@ -584,13 +693,53 @@ def bind_schema_qualified_columns(tree: exp.Expr) -> None:  # REQ-2204
         read.column.set("catalog", None)
 
 
-def _rows_named(read: _Read, repeated: set[str]) -> list[_Relation]:
-    """The relations the unqualified ``read`` may name the whole row of."""
+def _qualified(read: _Read, relation: _Relation, given: str | None) -> None:
+    """The unqualified ``read`` written as the column of ``relation`` it is: with a relation of its
+    name read by another now, it might be taken for the row of one further out."""
+    column = read.column
+    key = column.parent
+    if read.in_a_write or (
+        isinstance(key, exp.Ordered)
+        and isinstance(key.parent, exp.Order)
+        and isinstance(key.parent.parent, exp.Select)
+        and column.name in key.parent.parent.named_selects
+    ):
+        return  # the write's own column, or an output of the query, which ORDER BY reads first
+    ident = relation.ident if given is None else exp.to_identifier(given, quoted=True)
+    if ident is not None:
+        column.set("table", ident.copy())
+
+
+def _judge(walk: _Walk, reads: list[_Read], registered: RegisteredColumns) -> None:
+    """Each reference judged as :func:`bind_written_columns` says; ``reads``, those bound."""
+    bound = set(map(id, reads))
+    for read in walk.reads:
+        if not read.in_a_write:
+            continue
+        if id(read) not in bound:
+            read.relation = _bind(read)
+        name = folded_identifier(read.column.args["table"])
+        if read.relation is None or read.relation.name != name:
+            _named_in_a_write(read, registered)
+    for read in reads:
+        _given_by_its_relation(read, registered)
+
+
+def _rows_named(read: _Read, repeated: Set[str], registered: RegisteredColumns) -> list[_Relation]:
+    """The relations the unqualified ``read`` may name the whole row of: none where one it is shown
+    at least as near has a column of the name, which PostgreSQL and DuckDB both read. That one is
+    ``read.relation``, where no nearer one may have it."""
     said = read.column.this
-    if not isinstance(said, exp.Identifier) or said.name.lower() not in repeated:
+    if not isinstance(said, exp.Identifier) or folded(said.name) not in repeated:
         return []
     name = folded_identifier(said)
+    sure = True
     for scope in read.around or ():
+        has = [columns_given(r.node, registered).has(read.column) for r in scope.shown]
+        if has.count(True) == 1:
+            read.relation = scope.shown[has.index(True)] if sure else None
+            return []
+        sure = sure and None not in has
         named = [r for r in scope.shown if r.name == name]
         if named:
             return named

@@ -31,6 +31,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import (
     RULE_NAME_AS_JUDGED,
+    folded,
     is_write_target,
     lead_with,
     names_a_cte_in_scope,
@@ -1088,7 +1089,7 @@ def rename_write_columns(
     target = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
     if not isinstance(target, exp.Table) or not mapping:
         return
-    names = {target.name.lower(), (target.alias or target.name).lower()}
+    names = {folded(target.name), folded(target.alias or target.name)}
     if isinstance(tree, exp.Insert):
         names.add("excluded")  # ON CONFLICT DO UPDATE's row as it was proposed
     if isinstance(tree.this, exp.Schema):
@@ -1104,7 +1105,7 @@ def rename_write_columns(
         scope = col.find_ancestor(exp.Subquery, exp.Select, exp.Insert, exp.Update, exp.Delete)
         if scope is not tree:
             continue
-        if col.table and col.table.lower() not in names:
+        if col.table and folded(col.table) not in names:
             continue
         physical = mapping.get(col.name.lower())
         if physical is None:

@@ -24,7 +24,14 @@ import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
-from provisa.compiler.name_binding import NameNotBound, bind_schema_qualified_columns
+from provisa.compiler.name_binding import (
+    NameNotBound,
+    _Names,
+    _Relation,
+    bind_schema_qualified_columns,
+    bind_written_columns,
+)
+from provisa.compiler.relation_columns import model_columns
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import TableMeta
 from provisa.compiler.stage2 import GovernanceContext, context_table_map
@@ -135,6 +142,19 @@ def _same_on_both(sql: str, postgres: psycopg.Connection) -> list[tuple]:
     lowered = sqlglot.transpile(physical, read="postgres", write="duckdb")[0]
     assert _did(duck, lowered, _PHYSICAL) == raw
     return raw
+
+
+def _refused_by_both(sql: str) -> str:
+    """The code ``sql`` is refused with, by the check of a client's statement; a write is refused
+    by its governance too."""
+    ctx = _ctx()
+    role = {"id": "writer", "capabilities": [], "domain_access": ["*"]}
+    judged = validate_sql(sql, ctx, _gov(ctx), role, [], bypass_relationship_guard=True)
+    if any(word in sql for word in _WRITES):
+        with pytest.raises(NameNotBound, match=r"\[V006\]"):
+            apply_governance(sql, _gov(ctx))
+    (code,) = {v.code for v in judged}
+    return code
 
 
 def _left(sales: str, hr: str = "2w 3e 4e 5w") -> list[tuple]:
@@ -394,7 +414,7 @@ def test_a_function_of_one_column_keeps_its_columns_name():
         "(SELECT 1 FROM generate_series(1, 2) AS customer WHERE sales.customer.id = customer)"
     )
     assert 'GENERATE_SERIES(1, 2) AS "customer_2"("customer")' in bound
-    assert "customer.id = customer)" in bound
+    assert 'customer.id = "customer_2".customer)' in bound
 
 
 def test_a_table_read_as_of_a_time_is_a_table_of_its_name():
@@ -446,3 +466,248 @@ async def test_a_clients_write_goes_the_whole_way(pipeline, postgres):  # noqa: 
         plan = await pipeline.mod._govern_and_route(sql, "analyst")
         with postgres.transaction(force_rollback=True):
             assert _did(postgres, rewrite_semantic_to_physical(plan.sql, ctx), _PHYSICAL) == left
+
+
+# --- letters outside A to Z -----------------------------------------------------------------------
+
+_OTHER_LETTERS = [
+    # Neither engine folds É to é: they are two names, and neither hides the other.
+    (
+        "SELECT É.id FROM sales.customer É WHERE EXISTS "
+        "(SELECT 1 FROM hr.customer é WHERE é.id = É.id)",
+        [(2,), (3,), (4,)],
+    ),
+    (
+        "UPDATE sales.customer É SET region = 'z' WHERE EXISTS "
+        "(SELECT 1 FROM hr.customer é WHERE é.id = É.id)",
+        _left("1e 2z 3z 4z"),
+    ),
+    (
+        "SELECT É.id FROM sales.customer É JOIN hr.customer é ON É.id = é.id",
+        [(2,), (3,), (4,)],
+    ),
+    # The ASCII letters of such a name fold as any do.
+    (
+        "UPDATE sales.customer Éa SET region = 'z' WHERE ÉA.id = 2 AND NOT EXISTS "
+        "(SELECT 1 FROM hr.customer éA WHERE éA.id = Éa.id AND Éa.region = 'e')",
+        _left("1e 2z 3e 4w"),
+    ),
+    (
+        "MERGE INTO sales.customer é USING hr.customer É ON é.id = É.id "
+        "WHEN MATCHED THEN UPDATE SET region = É.region",
+        _left("1e 2w 3e 4e"),
+    ),
+    (
+        "WITH É AS (SELECT 2 AS id), é AS (SELECT 3 AS id) "
+        "DELETE FROM sales.customer WHERE id IN (SELECT é.id FROM é)",
+        _left("1e 2w 4w"),
+    ),
+]
+
+
+@pytest.mark.parametrize(("sql", "does"), _OTHER_LETTERS)
+def test_only_a_to_z_are_folded(sql, does, postgres):
+    assert _same_on_both(sql, postgres) == does
+
+
+# --- one name in two letter cases, one inside the other -------------------------------------------
+
+_BOTH_SAID = [
+    (
+        'SELECT "Customer"."id" FROM "sales"."customer" "Customer" WHERE EXISTS '
+        '(SELECT 1 FROM "hr"."customer" WHERE "customer"."id" = "Customer"."id")',
+        [(2,), (3,), (4,)],
+    ),
+    (
+        "SELECT customer.id FROM sales.customer WHERE EXISTS "
+        '(SELECT 1 FROM hr.customer "Customer" WHERE "Customer".id = customer.id)',
+        [(2,), (3,), (4,)],
+    ),
+    (
+        'SELECT "T"."id" FROM "sales"."customer" "T" WHERE EXISTS '
+        '(SELECT 1 FROM "hr"."customer" "t" WHERE "t"."id" = "T"."id")',
+        [(2,), (3,), (4,)],
+    ),
+    (
+        "DELETE FROM sales.customer WHERE EXISTS "
+        '(SELECT 1 FROM hr.customer "Customer" WHERE "Customer".id = customer.id)',
+        _left("1e"),
+    ),
+    (
+        'DELETE FROM "sales"."customer" "Customer" WHERE EXISTS '
+        '(SELECT 1 FROM "hr"."customer" WHERE "customer"."id" = "Customer"."id")',
+        _left("1e"),
+    ),
+    # Quoted, a name is the one it says.
+    (
+        'SELECT "Customer".id FROM sales.customer "Customer" WHERE EXISTS '
+        "(SELECT 1 FROM hr.customer WHERE \"Customer\".region = 'e')",
+        [(1,), (3,)],
+    ),
+]
+
+
+@pytest.mark.parametrize(("sql", "does"), _BOTH_SAID)
+def test_a_statement_that_tells_two_letter_cases_apart_is_answered(sql, does, postgres):
+    assert _same_on_both(sql, postgres) == does
+
+
+# --- an alias that is also a column ---------------------------------------------------------------
+
+_ALSO_A_COLUMN = [
+    (
+        "DELETE FROM sales.customer region WHERE EXISTS "
+        "(SELECT 1 FROM hr.customer region WHERE region.id = 3 AND region = 'e')",
+        _left(""),
+    ),
+    (
+        "UPDATE sales.customer region SET region = 'q' WHERE EXISTS "
+        "(SELECT region FROM hr.customer region WHERE region.id = 2 AND region = 'e')",
+        _left(_ALL),
+    ),
+    (
+        "UPDATE sales.customer region SET region = 'q' WHERE region.id IN (SELECT region.id AS n "
+        "FROM hr.customer region JOIN (SELECT id FROM hr.badge) b ON b.id = region.id WHERE region = 'e' "
+        "ORDER BY region LIMIT 1)",
+        _left("1e 2w 3q 4w"),
+    ),
+]
+
+
+@pytest.mark.parametrize(("sql", "does"), _ALSO_A_COLUMN)
+def test_a_bare_name_that_is_a_column_reads_the_column(sql, does, postgres):
+    assert _same_on_both(sql, postgres) == does
+
+
+# --- a reference that names no relation -----------------------------------------------------------
+
+_NAMES_NOTHING = [
+    'DELETE FROM sales.customer C WHERE C.id = 2 RETURNING "C".name',
+    'UPDATE sales.customer C SET region = "C".name WHERE C.id = 2',
+    "DELETE FROM sales.customer C WHERE \"C\".name = 's2'",
+    "DELETE FROM sales.customer WHERE \"Customer\".name = 's2'",
+    "DELETE FROM sales.customer WHERE hr.customer.name = 's2'",
+    "MERGE INTO sales.customer T USING hr.customer S ON T.id = S.id "
+    "WHEN MATCHED AND \"T\".name > 's1' THEN DELETE",
+    'MERGE INTO sales.customer T USING hr.customer S ON "T".id = S.id WHEN MATCHED THEN DELETE',
+    "MERGE INTO sales.customer T USING hr.customer S ON T.id = S.id "
+    'WHEN MATCHED THEN UPDATE SET region = "S".region',
+    "UPDATE sales.customer C SET region = 'q' FROM hr.badge B WHERE \"B\".id = C.id",
+    'INSERT INTO sales.customer AS C (id) VALUES (7) RETURNING "C".name',
+    "DELETE FROM sales.customer WHERE nowhere.id = 1",
+]
+
+
+@pytest.mark.parametrize("sql", _NAMES_NOTHING)
+def test_a_write_whose_reference_names_no_relation_is_refused(sql, postgres):
+    assert _refused_by_both(sql) == "V006"
+    with pytest.raises(psycopg.Error), postgres.transaction():
+        postgres.execute(sql)
+
+
+_NAMES_SOMETHING = [
+    ("DELETE FROM sales.customer C WHERE c.id = 2", _left("1e 3e 4w")),
+    ('DELETE FROM sales.customer C WHERE "c".id = 2', _left("1e 3e 4w")),
+    (
+        "UPDATE sales.customer SET region = CUSTOMER.name WHERE customer.id = 2",
+        _left("1e 2s2 3e 4w"),
+    ),
+    (
+        "UPDATE sales.customer C SET region = v.r FROM (VALUES (2, 'q')) AS V(id, r) WHERE V.id = c.id",
+        _left("1e 2q 3e 4w"),
+    ),
+]
+
+
+@pytest.mark.parametrize(("sql", "does"), _NAMES_SOMETHING)
+def test_a_write_whose_references_name_its_relations_is_answered(sql, does, postgres):
+    assert _same_on_both(sql, postgres) == does
+
+
+def test_on_conflict_reads_the_row_it_proposed():
+    sql = (
+        "INSERT INTO sales.customer (id, region) VALUES (1, 'q') "
+        "ON CONFLICT (id) DO UPDATE SET region = EXCLUDED.region"
+    )
+    tree = sqlglot.parse_one(sql, read="postgres")
+    bind_written_columns(tree, model_columns(_gov(_ctx())))
+    assert tree == sqlglot.parse_one(sql, read="postgres")
+
+
+# --- a column the relation named has not ----------------------------------------------------------
+
+#: Relations named c2 that have an ``id`` and no ``region``.
+_WITH_NO_REGION = [
+    "unnest(ARRAY[1]) AS c2(id)",
+    "unnest(ARRAY[1]) WITH ORDINALITY AS c2(id, n)",
+    "LATERAL unnest(ARRAY[1]) AS c2(id)",
+    "generate_series(1, 1) AS c2(id)",
+    "generate_series(1, 1) AS c2",
+    "(VALUES (1)) AS c2(id)",
+    "(VALUES (1)) AS c2",
+    "(SELECT 1 AS id) AS c2",
+    "LATERAL (SELECT 1 AS id) c2",
+    "(SELECT * FROM (SELECT 1 AS id) x) AS c2",
+    "one AS c2",
+    "one c2(id)",
+    "json_each('{\"a\": 1}') AS c2",
+    "(SELECT id FROM hr.badge) AS c2",
+    "hr.badge AS c2(id, name, area)",
+    "hr.customer AS c2(id, name, area)",
+]
+
+
+@pytest.mark.parametrize("inner", _WITH_NO_REGION)
+@pytest.mark.parametrize(
+    "outer",
+    [
+        "WITH one AS (SELECT 1 AS id) SELECT c2.id FROM sales.customer c2 WHERE {}",
+        "WITH one AS (SELECT 1 AS id) DELETE FROM sales.customer c2 WHERE {}",
+        "WITH one AS (SELECT 1 AS id) DELETE FROM sales.customer WHERE EXISTS "
+        "(SELECT 1 FROM hr.customer c2 WHERE sales.customer.id = 1 AND {})",
+    ],
+)
+def test_a_column_its_relation_lacks_is_not_read_further_out(inner, outer, postgres):
+    sql = outer.format(f"EXISTS (SELECT 1 FROM {inner} WHERE c2.region = 'e')")
+    if inner.startswith("LATERAL"):
+        sql = sql.replace(inner, f"hr.badge b, {inner}")
+    assert _refused_by_both(sql) == "V006"
+    with pytest.raises(psycopg.Error), postgres.transaction():
+        postgres.execute(sql)
+
+
+_GIVEN = [
+    ("unnest(ARRAY[7]) WITH ORDINALITY AS c2(id)", "c2.ordinality = 1"),
+    ("(SELECT * FROM hr.customer) AS c2(n)", "c2.region = 'e'"),
+    ("(SELECT * FROM hr.customer) AS c2", "C2.Region = 'e'"),
+    ("generate_series(1, 1) AS c2", "c2.c2 = 1"),
+]
+
+
+@pytest.mark.parametrize(("inner", "where"), _GIVEN)
+def test_a_column_its_relation_gives_is_read(inner, where, postgres):
+    sql = f"SELECT c2.id FROM sales.customer c2 WHERE EXISTS (SELECT 1 FROM {inner} WHERE {where})"
+    assert _same_on_both(sql, postgres) == [(1,), (2,), (3,), (4,)]
+
+
+# --- the cost -------------------------------------------------------------------------------------
+
+
+def test_naming_many_relations_of_one_name_asks_after_each_name_once():
+    asked = 0
+
+    class Taken(set[str]):
+        def __contains__(self, name: object) -> bool:
+            nonlocal asked
+            asked += 1
+            return super().__contains__(name)
+
+    tree = sqlglot.parse_one("SELECT 1 FROM hr.customer", read="postgres")
+    table = tree.find(exp.Table)
+    names = _Names(Taken({"hr_customer"}))
+    relations = [_Relation(table, table.this, "customer", False) for _ in range(1000)]
+    for relation in relations:
+        names.give(relation)
+    assert [names.given[r] for r in relations[:3]] == [f"hr_customer_{n}" for n in (2, 3, 4)]
+    assert len(set(names.given.values())) == 1000
+    assert asked <= 2000
