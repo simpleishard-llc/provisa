@@ -376,7 +376,7 @@ services:
       MDB_DB_ADMIN_PASS: monetdb
       MDB_CREATE_DBS: provisa
     ports:
-      - "${MONETDB_PORT:-50000}:50000"
+      - "${MONETDB_PORT:-31901}:50000"
 
   # The image creates the remote-login user gaussdb with GS_PASSWORD, which it requires to be
   # complex: its entrypoint wants a character of #?!@$%^&*- (an underscore is none); it runs
@@ -402,7 +402,7 @@ services:
       PERSISTENT_HOME: "false"
       ARCHIVE_LOGS: "false"
     ports:
-      - "${DB2_PORT:-50001}:50000"
+      - "${DB2_PORT:-31902}:50000"
 
   # Connector source (federation-engine → Trino splunk catalog, not a direct driver — see
   # TrinoSplunkConnector in provisa/federation/trino_connectors.py). Trino reaches it in-network at
@@ -467,7 +467,7 @@ services:
     build: ./tests/fixtures/airport_shim
     image: airport-shim:latest
     ports:
-      - "${AIRPORT_PORT:-50051}:50051"
+      - "${AIRPORT_PORT:-31903}:50051"
     healthcheck:
       test: ["CMD", "nc", "-z", "127.0.0.1", "50051"]
       interval: 5s
@@ -548,7 +548,7 @@ services:
       druid-zookeeper: {condition: service_healthy}
       druid-metadata: {condition: service_healthy}
     ports:
-      - "${DRUID_COORD_PORT:-8081}:8081"
+      - "${DRUID_COORD_PORT:-31904}:8081"
     environment: &druid_env
       ZOOKEEPER: druid-zookeeper
       DRUID_XMS: 256m
@@ -730,7 +730,7 @@ services:
     restart: unless-stopped
     image: kenchan0130/simplesamlphp@sha256:ca50be42baa7cc9c7ab762e1611975b11afea63974395a13d0db9d4c18be9a18  # kenchan0130/simplesamlphp:1.19.8
     ports:
-      - "${SAML_IDP_PORT:-8480}:8080"
+      - "${SAML_IDP_PORT:-31906}:8080"
     environment:
       SIMPLESAMLPHP_SP_ENTITY_ID: "http://localhost:${SAML_SP_PORT:-8481}/auth/saml/metadata"
       SIMPLESAMLPHP_SP_ASSERTION_CONSUMER_SERVICE: "http://localhost:${SAML_SP_PORT:-8481}/auth/saml/acs"
@@ -1172,7 +1172,7 @@ services:
       datahub-upgrade:
         condition: service_completed_successfully
     ports:
-      - "${DATAHUB_GMS_PORT:-8080}:8080"
+      - "${DATAHUB_GMS_PORT:-31905}:8080"
     environment:
       <<: *datahub_env
       DATAHUB_SERVER_TYPE: quickstart

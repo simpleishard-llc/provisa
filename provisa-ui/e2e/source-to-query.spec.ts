@@ -24,7 +24,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { test, expect } from "./coverage";
-import { removeDemoSources, startDemoSources } from "./demo-source-containers";
+import { E2E_HOST_PORTS, removeDemoSources, startDemoSources } from "./demo-source-containers";
 import { sourceToQueryNeeds } from "./resolve-needed-sources";
 import {
   E2E_CASSANDRA_PORT,
@@ -61,8 +61,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const PROVISION = path.join(ROOT, "demo", "sources", "provision.py");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const EXTRA_PREFIX = "provisa-s2q-extra";
-const E2E_MYSQL_PORT = 33062;
-const E2E_TRINO_SOURCE_PORT = 33081;
+const E2E_MYSQL_PORT = E2E_HOST_PORTS.sourceToQuery.mysql;
+const E2E_TRINO_SOURCE_PORT = E2E_HOST_PORTS.sourceToQuery.trino;
 
 function provisionExtraSources(cmd: "up" | "down"): void {
   const env = {

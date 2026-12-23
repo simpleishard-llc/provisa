@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, FRESH_BACKEND_URL, routeUiToFreshBackend } from "./coverage";
+import { E2E_HOST_PORTS } from "./demo-source-containers";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -40,7 +41,7 @@ const HARNESS = path.join(
 );
 const PRODUCT = "provisa-ui";
 const DB_NAME = "provisa-e2e-bench-setup-pg";
-const DB_PORT = 35891;
+const DB_PORT = E2E_HOST_PORTS.benchSetup.postgresql;
 // The TLC downloads, kept between runs (checksums are verified on every load).
 const TLC_CACHE = path.join(os.homedir(), ".cache", "provisa-bench", "tlc");
 
