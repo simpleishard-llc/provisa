@@ -39,7 +39,7 @@ from tests.helpers import stand_in_plan
 
 
 @pytest.fixture
-def traced():
+def traced(sdk_request_spans):
     """A tracer on a provider that samples the way setup_otel's does, and its exporter."""
     exporter = InMemorySpanExporter()
     provider = TracerProvider(sampler=_trace_detail_sampler(1.0))

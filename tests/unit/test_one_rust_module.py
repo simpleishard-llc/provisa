@@ -45,6 +45,7 @@ SUBMODULES = (
     "mysqlexec",
     "freshness",
     "runtime",
+    "trace",
 )
 
 #: Run in a fresh interpreter: imports Provisa and every submodule, then reports the native

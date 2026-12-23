@@ -106,6 +106,12 @@ def recorded_seconds(lane_name: str) -> dict[str, float]:
     return json.loads(DURATIONS.read_text())[MEASURED_AS[lane_name]]
 
 
+def file_cost(file: str, seconds: dict[str, float]) -> float:
+    """What the planner takes ``file`` to cost: its measured seconds, or UNMEASURED_S for a file
+    not measured yet (REQ-1989). Every reader of the measurements takes a file's cost from here."""
+    return seconds.get(file, UNMEASURED_S)
+
+
 def capacity_s(lane_name: str) -> int:
     """The measured file time one shard of a planned lane holds: its target less its session start."""
     return SHARD_TARGET_S[lane_name] - SESSION_START_S
@@ -245,7 +251,7 @@ def pack(files: list[str], seconds: dict[str, float], total: int) -> list[list[s
     costs UNMEASURED_S. Each shard's files are in path order."""
     load = [0.0] * total
     shards: list[list[str]] = [[] for _ in range(total)]
-    cost = {f: seconds.get(f, UNMEASURED_S) for f in files}
+    cost = {f: file_cost(f, seconds) for f in files}
     for f in sorted(files, key=lambda f: (-cost[f], f)):
         k = min(range(total), key=lambda i: (load[i], i))
         load[k] += cost[f]
@@ -254,7 +260,7 @@ def pack(files: list[str], seconds: dict[str, float], total: int) -> list[list[s
 
 
 def shard_load(files: list[str], seconds: dict[str, float]) -> float:
-    return sum(seconds.get(f, UNMEASURED_S) for f in files)
+    return sum(file_cost(f, seconds) for f in files)
 
 
 def planned_shards(lane_name: str) -> int:
@@ -265,7 +271,7 @@ def planned_shards(lane_name: str) -> int:
     a lane held to its share has its target raised to what its shards hold (shard_target_s)."""
     files, seconds = lane_files(lane_name), recorded_seconds(lane_name)
     target = capacity_s(lane_name)
-    over = [f for f in files if seconds.get(f, UNMEASURED_S) > target]
+    over = [f for f in files if file_cost(f, seconds) > target]
     if over:
         raise ValueError(
             f"lane {lane_name}: {', '.join(over)} alone hold(s) more than a shard's "

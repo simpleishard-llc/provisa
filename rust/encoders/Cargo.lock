@@ -877,6 +877,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ops_trace"
+version = "0.1.0"
+dependencies = [
+ "arrow",
+ "pyo3",
+]
+
+[[package]]
 name = "parse-zoneinfo"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -993,6 +1001,7 @@ dependencies = [
  "ops_redis",
  "ops_runtime",
  "ops_token",
+ "ops_trace",
  "pgwire_encoder",
  "pyo3",
 ]
