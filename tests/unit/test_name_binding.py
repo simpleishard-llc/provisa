@@ -676,6 +676,18 @@ def test_a_column_its_relation_lacks_is_not_read_further_out(inner, outer, postg
         postgres.execute(sql)
 
 
+@pytest.mark.parametrize("write", ["SELECT c2.id FROM", "DELETE FROM"])
+def test_a_lacked_column_named_as_a_type_is_refused_too(write):
+    """PostgreSQL reads ``c2.name`` as a cast of the row to ``name``; DuckDB, the outer column."""
+    assert (
+        _refused_by_both(
+            f"{write} sales.customer c2 WHERE EXISTS "
+            "(SELECT 1 FROM unnest(ARRAY[1]) AS c2(id) WHERE c2.name = 's1')"
+        )
+        == "V006"
+    )
+
+
 _GIVEN = [
     ("unnest(ARRAY[7]) WITH ORDINALITY AS c2(id)", "c2.ordinality = 1"),
     ("(SELECT * FROM hr.customer) AS c2(n)", "c2.region = 'e'"),
