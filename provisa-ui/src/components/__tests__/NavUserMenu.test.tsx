@@ -15,7 +15,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { render, screen } from "../../test-utils/render";
 
-const auth = vi.hoisted(() => ({ capabilities: [] as string[] }));
+const auth = vi.hoisted(() => ({ capabilities: [] as string[], authEnabled: true }));
 vi.mock("../../lib/releaseNotes", () => ({
   RELEASE_NOTES: {
     version: "v0.1.0",
@@ -30,7 +30,7 @@ vi.mock("../../context/AuthContext", () => ({
     displayName: "Ada",
     email: "ada@example.com",
     devMode: false,
-    authEnabled: true,
+    authEnabled: auth.authEnabled,
     capabilities: auth.capabilities,
     demonstrated: [],
     loading: false,
@@ -97,6 +97,7 @@ function topNavLabels(): string[] {
 
 describe("Admin and Docs in the user menu", () => {
   beforeEach(() => {
+    auth.authEnabled = true;
     auth.capabilities = ["org_settings", "observability", "query_development"];
   });
 
@@ -147,7 +148,18 @@ describe("Admin and Docs in the user menu", () => {
 // REQ-2425: My pins sits after Profile and opens the person's pins, read from the server.
 describe("My pins in the user menu", () => {
   beforeEach(() => {
+    auth.authEnabled = true;
     auth.capabilities = ["query_development"];
+  });
+
+  it("is offered with sign-in off and opens the dev's pins", async () => {
+    // REQ-2425 amended 2026-12-21: a deployment that signs nobody in has one person, the dev.
+    auth.authEnabled = false;
+    render(<NavBar />);
+    await openUserMenu();
+    expect(menuLabels()).toEqual(["Profile", "My pins", "What's new", "Admin", "Docs"]);
+    await userEvent.click(screen.getByTestId("navbar-my-pins"));
+    expect(await screen.findByTestId("my-pin-1")).toHaveTextContent("Orders");
   });
 
   it("opens My pins with the person's pins", async () => {
