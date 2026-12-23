@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Kenneth Stott
-// Canary: placeholder
+// Canary: efa17260-24a3-4634-94e6-770aedeacd21
 //
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
@@ -113,5 +113,22 @@ describe("the pii toggle's reason form", () => {
     expect(more).toHaveAttribute("aria-expanded", "true");
     expect(menu.getByTestId("glossary-pii-form")).toBeInTheDocument();
     await saved();
+  });
+
+  // The menu draws the toggle inside the label that names it, and the form with it: a browser
+  // answers a click on the form's ground by pressing the toggle, which closes the form. jsdom does
+  // not (it takes the dropdown's tabindex for a control), so what is read is whether the form
+  // keeps the click from the label.
+  it("keeps a click on its ground from the label it stands in, and leaves its controls theirs", async () => {
+    renderHead(true);
+    mouseClick(screen.getByTestId("panel-actions-more"));
+    mouseClick(screen.getByTestId("glossary-pii-toggle"));
+    const reason = await screen.findByTestId("glossary-pii-reason");
+    const form = screen.getByTestId("glossary-pii-form");
+    expect(form.closest("label")).not.toBeNull();
+    const notPrevented = fireEvent.click;
+    expect(notPrevented(form)).toBe(false);
+    expect(notPrevented(reason)).toBe(true);
+    expect(notPrevented(screen.getByTestId("glossary-pii-apply"))).toBe(true);
   });
 });
