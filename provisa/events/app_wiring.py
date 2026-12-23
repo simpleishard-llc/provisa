@@ -722,14 +722,26 @@ def _wire_replica_builds(scheduler: Any, state: Any, log: Any) -> None:
         )
 
 
-def _views_built_here(registry: Any) -> list[Any]:
-    """The enabled views this region builds (REQ-1921): every one naming no region, and those
-    naming this one. One naming another region is built and kept only there."""
+def _views_built_here(registry: Any, org_id: str) -> list[Any]:
+    """The enabled views this region builds of org ``org_id`` (REQ-1921): every one naming no
+    region, and those naming this one. One naming another region is built and kept only there.
+
+    REQ-2281: a demo template's entity views are left out: they are built by its preparation alone
+    (demo_templates.build_entities). Nobody reads the template, and on its loop every fire of one
+    rebuilt its hub and values whole, in every template already ready, for the tier's life: the
+    demo image's preparation ran past its deadline (Build Provisa Packages run 51195041756)."""
+    from provisa.core.org_ids import is_template_org
+    from provisa.entities.views import view_of_build
     from provisa.federation.replica_converge import builds_here
 
     if registry is None:
         return []
-    return [mv for mv in registry.get_enabled() if builds_here(mv.region)]
+    template = is_template_org(org_id)
+    return [
+        mv
+        for mv in registry.get_enabled()
+        if builds_here(mv.region) and not (template and view_of_build(mv) is not None)
+    ]
 
 
 def _lineage(mvs: list[Any], state: Any, log: Any) -> dict[str, set[str]]:
@@ -770,7 +782,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             log.info("event loop: no materialization store configured — skipping")
             return 0
 
-        mvs = _views_built_here(getattr(state, "mv_registry", None))
+        mvs = _views_built_here(getattr(state, "mv_registry", None), wired_for()[0])
 
         # The fan-out set: each view's inputs resolved against the model (REQ-939), never matched
         # by the spelling its SQL uses. A view whose input does not resolve is refused alone, named
@@ -1229,7 +1241,7 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
 
             return _fetch
 
-        mvs = _views_built_here(getattr(state, "mv_registry", None))
+        mvs = _views_built_here(getattr(state, "mv_registry", None), wired_for()[0])
         graph = _lineage(mvs, state, log)
         try:
             dependents_of = supervisor.dependents_of(graph)
