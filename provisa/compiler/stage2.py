@@ -2243,38 +2243,38 @@ def _scopes(node: exp.Expr) -> list[_Scope]:  # pyright: ignore[reportPrivateImp
     return scopes
 
 
-def _item_columns(item: exp.Expr) -> set[str] | None:  # pyright: ignore[reportPrivateImportUsage]
-    """The columns of a FROM item that is no governed relation, in lower case; None when they
-    are not known."""
+def _item_columns(item: exp.Expr) -> list[str] | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The columns of a FROM item that is no governed relation, in lower case and in order; None
+    when they are not known."""
     alias = item.args.get("alias")
-    if isinstance(alias, exp.TableAlias) and alias.args.get("columns"):
-        return {c.name.lower() for c in alias.args["columns"]}
-    if isinstance(item, exp.Lateral):
-        item = item.this
-    if isinstance(item, exp.Subquery) and isinstance(item.this, exp.Query):
-        return _query_columns(item.this)
-    if isinstance(item, exp.Table) and isinstance(item.this, exp.Identifier):
-        cte = cte_in_scope(item)
+    named = (alias.args.get("columns") or []) if isinstance(alias, exp.TableAlias) else []
+    names = [c.name.lower() for c in named]
+    of = item.this if isinstance(item, exp.Lateral) else item
+    if isinstance(of, exp.Subquery) and isinstance(of.this, exp.Query):
+        columns = _query_columns(of.this)
+    elif isinstance(of, exp.Table) and isinstance(of.this, exp.Identifier):
+        cte = cte_in_scope(of)
         if cte is None:
             return None
-        named = cte.args["alias"].args.get("columns")
-        if named:
-            return {c.name.lower() for c in named}
-        return _query_columns(cte.this) if isinstance(cte.this, exp.Query) else None
-    if isinstance(alias, exp.TableAlias) and alias.this is not None:
-        return {alias.this.name.lower()}  # a function of one column gives it its own name
-    return None
+        columns = _query_columns(cte.this)
+        first = [c.name.lower() for c in cte.args["alias"].args.get("columns") or []]
+        if first:
+            columns = first + (columns or [])[len(first) :]
+    else:
+        return names or None  # a function or VALUES: what it names, where it names any
+    return names or None if columns is None else names + columns[len(names) :]
 
 
-def _query_columns(query: exp.Expr) -> set[str] | None:  # pyright: ignore[reportPrivateImportUsage]
+def _query_columns(query: exp.Expr) -> list[str] | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The output columns of ``query`` (see :func:`_item_columns`)."""
     while isinstance(query, (exp.SetOperation, exp.Subquery)):
         query = query.this
     if not isinstance(query, exp.Select):
         return None
-    columns: set[str] = set()
+    columns: list[str] = []
     for e in query.expressions:
         if not e.is_star:
-            columns.add(e.output_name.lower())
+            columns.append(e.output_name.lower())
             continue
         if not isinstance(e, (exp.Star, exp.Column)):
             return None
@@ -2286,11 +2286,11 @@ def _query_columns(query: exp.Expr) -> set[str] | None:  # pyright: ignore[repor
             held = (
                 _item_columns(item)
                 if relation is None
-                else {o.lower() for o, p in relation.columns if p not in relation.hidden}
+                else [o.lower() for o, p in relation.columns if p not in relation.hidden]
             )
             if held is None:
                 return None
-            columns |= held
+            columns += held
     return columns
 
 
@@ -2336,7 +2336,7 @@ def _found_among(
             out = relation.exposed(col.name, quoted, gov_ctx)
             return _unserved(relation, col, gov_ctx) if out is None else (relation, out, item)
         if relation is None:
-            supplied = supplied or col.name.lower() in (_item_columns(item) or ())
+            supplied = supplied or bool(_has_column(item, col.name))
             continue
         out = relation.exposed(col.name, quoted, gov_ctx)
         if out is not None:
@@ -2434,7 +2434,14 @@ def _has_column(item: exp.Expr, name: str) -> bool | None:  # pyright: ignore[re
     if relation is not None:
         return any(out.lower() == name.lower() for out in relation.physical)
     columns = _item_columns(item)
-    return None if columns is None else name.lower() in columns
+    if columns is not None:
+        return name.lower() in columns
+    # A function of one column gives it its own name; one of several says none.
+    of = item.this if isinstance(item, exp.Lateral) else item
+    function = not isinstance(of, (exp.Subquery, exp.Table)) or not isinstance(
+        of.this, (exp.Identifier, exp.Query)
+    )
+    return True if function and _alias_of(item) == name.lower() else None
 
 
 def _hides(relation: _Relation, col: exp.Column, gov_ctx: GovernanceContext) -> bool:
@@ -2587,8 +2594,7 @@ def bind_fields(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyright:
             if not names_a_cte_in_scope(item):
                 tid = _table_id_for_node(item, gov_ctx)
         if tid is None:
-            columns = _item_columns(item)
-            return None if columns is None else name.lower() in columns
+            return _has_column(item, name)
         if tid not in known:
             known[tid] = _column_names(tid, gov_ctx)
         alias = item.args.get("alias")

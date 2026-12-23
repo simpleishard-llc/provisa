@@ -119,6 +119,14 @@ _ANSWERS = [
         "WITH c AS (SELECT 'own' AS title) SELECT (SELECT title FROM c) AS a FROM s.dept x",
         [("own",)],
     ),
+    (
+        "SELECT (SELECT title FROM (SELECT 1 AS title) q(k)) AS a FROM s.dept x",
+        [("D-title",)],
+    ),
+    (
+        "SELECT (SELECT title FROM unnest(ARRAY['own']) AS title) AS a FROM s.dept x",
+        [("own",)],
+    ),
     # an ORDER BY key names an output first
     ("SELECT -id AS title FROM (SELECT 1 AS id) q ORDER BY title", [(-1,)]),
     # the column merged by an outer join is neither side's own
