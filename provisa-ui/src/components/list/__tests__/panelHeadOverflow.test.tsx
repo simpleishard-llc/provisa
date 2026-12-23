@@ -16,11 +16,13 @@
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ActionIcon, Button, Group } from "@mantine/core";
+import { ActionIcon, Button, Group, Popover } from "@mantine/core";
 import { act, fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 import { Tip } from "../../Tip";
 import { PanelDelete } from "../PanelDelete";
+import { PanelToggle } from "../PanelToggle";
 import { PanelActions, SplitPane } from "../SplitPane";
 
 const SRC = join(__dirname, "..", "..", "..");
@@ -285,5 +287,134 @@ describe("a detail panel's head", () => {
       expect(menu.querySelector("[data-testid='act-edit']")!.closest("fieldset")).toBeDisabled(),
     );
     await act(async () => finish());
+  });
+});
+
+/** A panel whose head holds only `children`, all of it in the (...) menu. */
+function InMenu({ children }: { children: ReactNode }) {
+  return (
+    <SplitPane
+      testId="split"
+      storageKey="provisa.test.panelHeadOverflow"
+      labels={{
+        panel: "Table",
+        resize: "Resize",
+        expand: "Enlarge",
+        restore: "Restore",
+        close: "Close",
+        backToList: "Back",
+      }}
+      title="orders"
+      onClose={() => undefined}
+      list={<div>list</div>}
+    >
+      <PanelActions>{children}</PanelActions>
+    </SplitPane>
+  );
+}
+
+/** A toggle that asks something first, in a popover of its own (TermPiiToggle's shape). */
+function AskingToggle({ onSave }: { onSave: () => void }) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <Popover opened={asking} onChange={setAsking} withinPortal transitionProps={{ duration: 0 }}>
+      <Popover.Target>
+        <span>
+          <PanelToggle
+            label="Personal data"
+            on={false}
+            tip="Mark it"
+            icon={<span />}
+            onToggle={() => setAsking(true)}
+            testId="act-ask"
+          />
+        </span>
+      </Popover.Target>
+      <Popover.Dropdown onClick={(e) => e.stopPropagation()}>
+        <button data-testid="ask-save" onClick={onSave}>
+          Save
+        </button>
+      </Popover.Dropdown>
+    </Popover>
+  );
+}
+
+// The actions of a panel keep their click from the list row the panel may stand under, so the
+// click never bubbles to the menu.
+describe("an action chosen in a detail panel's (...) menu", () => {
+  function openMenu(): HTMLElement {
+    fireEvent.click(screen.getByTestId("panel-actions-more"));
+    expect(isOpen()).toBe(true);
+    return screen.getByTestId("panel-actions-menu");
+  }
+  // Read from the (...) button: jsdom positions nothing, so Mantine comes to hide an open menu.
+  const isOpen = () =>
+    screen.getByTestId("panel-actions-more").getAttribute("aria-expanded") === "true";
+
+  it("runs once and closes the menu, though it stops its click", () => {
+    room.width = 20;
+    const onEdit = vi.fn();
+    render(
+      <InMenu>
+        <ActionIcon
+          aria-label="Edit orders"
+          data-testid="act-edit"
+          onClick={(e) => {
+            e.stopPropagation();
+            onEdit();
+          }}
+        >
+          <span />
+        </ActionIcon>
+      </InMenu>,
+    );
+    const menu = openMenu();
+    fireEvent.click(screen.getByTestId("act-edit"));
+    expect(onEdit).toHaveBeenCalledTimes(1);
+    expect(isOpen()).toBe(false);
+    // Its name, beside its icon, is the same action.
+    openMenu();
+    fireEvent.click(within(menu).getByText("Edit orders"));
+    expect(onEdit).toHaveBeenCalledTimes(2);
+    expect(isOpen()).toBe(false);
+  });
+
+  it("closes the menu for a toggle", () => {
+    room.width = 20;
+    const onToggle = vi.fn();
+    render(
+      <InMenu>
+        <PanelToggle
+          label="Exclude"
+          on={false}
+          tip="Exclude it"
+          icon={<span />}
+          onToggle={onToggle}
+          testId="act-toggle"
+        />
+      </InMenu>,
+    );
+    openMenu();
+    fireEvent.click(screen.getByTestId("act-toggle"));
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(isOpen()).toBe(false);
+  });
+
+  it("keeps the menu for an action that opens a popover, which stands by it", async () => {
+    room.width = 20;
+    const onSave = vi.fn();
+    render(
+      <InMenu>
+        <AskingToggle onSave={onSave} />
+      </InMenu>,
+    );
+    openMenu();
+    fireEvent.click(screen.getByTestId("act-ask"));
+    const save = await screen.findByTestId("ask-save");
+    expect(isOpen()).toBe(true);
+    // The popover's own buttons are the popover's: one that finds a problem says so in it.
+    fireEvent.click(save);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(isOpen()).toBe(true);
   });
 });
