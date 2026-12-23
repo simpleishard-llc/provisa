@@ -155,7 +155,12 @@ test.describe("Open as query", () => {
     const editor = page.locator(".graphiql-query-editor");
     await expect(editor.locator(".squiggly-info").first()).toBeVisible({ timeout: 60_000 });
     await expect(editor.locator(".squiggly-error")).toHaveCount(0);
+    // The view's query reads the terms' columns too, which are the meta domain's: Undo took both
+    // domains out, and each is added by its own action.
     await page.getByTestId("outside-domain-add-ontology").click();
+    await expect(page.getByTestId("outside-domain-ontology")).toHaveCount(0);
+    await expect(page.getByTestId("outside-domain-meta")).toBeVisible();
+    await page.getByTestId("outside-domain-add-meta").click();
     await expect(page.getByTestId("outside-domains")).toHaveCount(0);
     await expect(editor.locator(".squiggly-info")).toHaveCount(0);
   });
