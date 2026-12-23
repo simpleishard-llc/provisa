@@ -2269,11 +2269,12 @@ async def _govern_and_route(
     relation_argument: bool = False,
     parsed: Callable[[], Any] | None = None,
     approved: bool = False,
+    approval_rules: Mapping[int, Any] | None = None,
 ) -> _Plan:
     """The top of the ONE pipeline: govern, route, then bind the org's tier ceilings (REQ-1044).
 
     ``serve_cached`` / ``wire_formats`` / ``route_hint`` / ``building``: see
-    :func:`route_governed`. ``approved``: see :func:`_route_bounded`.
+    :func:`route_governed`. ``approved`` / ``approval_rules``: see :func:`_route_bounded`.
     ``product_statement`` / ``relation_argument`` / ``parsed``: see :func:`govern_statement`."""
     from provisa.api.app import state
 
@@ -2326,6 +2327,7 @@ async def _govern_and_route(
             relation_argument=relation_argument,
             parsed=parsed,
             approved=approved,
+            approval_rules=approval_rules,
         )
     plan.warnings = list(found)
     return await _capped(plan, state)
@@ -2395,6 +2397,7 @@ async def _govern_and_route_planned(
     relation_argument: bool = False,
     parsed: Callable[[], Any] | None = None,
     approved: bool = False,
+    approval_rules: Mapping[int, Any] | None = None,
 ) -> _Plan:  # REQ-262, REQ-263, REQ-264, REQ-266, REQ-267, REQ-272, REQ-1120, REQ-1159, REQ-1163
     """Govern, then route: the two stages of the one pipeline, run back to back. ``parsed``: see
     :func:`govern_statement`."""
@@ -2440,6 +2443,7 @@ async def _govern_and_route_planned(
         return await _route_bounded(
             governed,
             approved=approved,
+            approval_rules=approval_rules,
             params=params,
             as_of=as_of,
             deliver=deliver,
@@ -2686,6 +2690,10 @@ class _Governed:
     # alone: never kept. A statement Provisa wrote says there which names are Provisa's (REQ-266);
     # its text does not, and would be refused for them.
     reading: Callable[[], Any] | None = None
+    # The row rules the approval hook's filter gave this use, by table, which it was governed again
+    # with (_narrowed_by_approval): never kept. None: it added none. A step cut from the statement
+    # as admitted is governed with them too (KeptMutation).
+    approval_rules: Mapping[int, Any] | None = None
 
 
 def _calls_a_registered_command(tree: Any, state: Any) -> bool:
@@ -3532,13 +3540,20 @@ async def _bound_to_session(
     return dataclasses.replace(governed, tree=tree, governed_semantic=text, memo=memo)
 
 
-async def _route_bounded(governed: "_Governed", *, approved: bool = False, **how: Any) -> _Plan:
+async def _route_bounded(
+    governed: "_Governed",
+    *,
+    approved: bool = False,
+    approval_rules: Mapping[int, Any] | None = None,
+    **how: Any,
+) -> _Plan:
     """:func:`route_governed`, the plan carrying the row limit the statement was bounded at
     (REQ-1949). An EXPLAIN of the statement is no read of its rows and carries none.
 
     ``approved`` (REQ-203): the statement is a step of one the approval hook was already asked
-    for, written from its governed tree, any filter the hook added in it: it is not asked for
-    again. Said by ``kept_mutations`` alone, whose reads are such steps."""
+    for: it is not asked for again. Said by ``kept_mutations`` alone, whose reads are such steps.
+    ``approval_rules``: the row rules the hook's filter gave that statement, None where it added
+    none; the step is governed with them, so the filter holds on every table it reads."""
     from provisa.api.app import state
     from provisa.api.data.materialization import statement_scratch
 
@@ -3553,6 +3568,8 @@ async def _route_bounded(governed: "_Governed", *, approved: bool = False, **how
         remembered, asked = False, approved
         if not approved:
             governed, remembered, asked = await _approved(governed, state, how.get("building"))
+        elif approval_rules:
+            governed = await _narrowed_by_approval(governed, approval_rules, state, step=True)
         plan = await route_governed(governed, approval_asked=asked, **how)
         plan.refuse_moved()  # a kept route is decided without reading the sources again
     plan.approval_remembered = remembered  # REQ-203
@@ -3600,11 +3617,12 @@ async def admit_read(sql: str, role_id: str, state: Any) -> None:  # REQ-2282, R
 
 
 async def _narrowed_by_approval(
-    governed: "_Governed", rules: dict[int, Any], state: Any
+    governed: "_Governed", rules: Mapping[int, Any], state: Any, *, step: bool = False
 ) -> "_Governed":  # REQ-203
     """``governed`` governed again with ``rules``, the approval hook's filter, among the role's row
     rules: this use's own, kept nowhere. Its text is governed as its caller wrote it: what its
-    values decide was proven for the role's own rules, not for these (REQ-1877)."""
+    values decide was proven for the role's own rules, not for these (REQ-1877). ``step``: see
+    :func:`_refuse_unheld`."""
     from provisa.compiler.approval_filter import narrowed
     from provisa.core.request_context import session_vars_for
 
@@ -3633,8 +3651,10 @@ async def _narrowed_by_approval(
     if shared and again.settings_read:
         values = given if given is not None else session_vars_for(role)
         again = await _bound_to_session(again, values, state)
-    await _refuse_unheld(rules, again, governed.sql, governed.role_id, state)
-    return dataclasses.replace(again, session_vars=given, reading=governed.reading)
+    await _refuse_unheld(rules, again, governed.sql, governed.role_id, state, step=step)
+    return dataclasses.replace(
+        again, session_vars=given, reading=governed.reading, approval_rules=rules
+    )
 
 
 async def _held_by_stored_rows[T](
@@ -3655,13 +3675,22 @@ async def _held_by_stored_rows[T](
 
 
 async def _refuse_unheld(
-    rules: dict[int, Any], again: Any, sql: str, role_id: str, state: Any
+    rules: Mapping[int, Any],
+    again: Any,
+    sql: str,
+    role_id: str,
+    state: Any,
+    *,
+    step: bool = False,
 ) -> None:  # REQ-203
     """Refuse a statement that reads rows of a table the hook's filter is on from anywhere but the
     table: a view governance left standing is answered from rows of its own (its log, its stored
     table, another region's copy), on which a row rule of a table behind it does not act. That the
     statement reads the table as well, where the rule does act, changes nothing of the view. An
-    entity's tables hold copies of other tables' values in the same way (REQ-2281)."""
+    entity's tables hold copies of other tables' values in the same way (REQ-2281).
+
+    ``step``: ``again`` is a step of a statement already held to this. It need not read every table
+    the statement did (a kept INSERT of VALUES reads none); what it does read is held to it."""
     from provisa.audit.pipeline import write_denial
     from provisa.compiler.stage2 import view_table_ids
     from provisa.mv.view_read import tables_behind, tables_copied_behind, view_statement
@@ -3676,7 +3705,8 @@ async def _refuse_unheld(
     if tables_copied_behind(read_ids, view_map, state, gov_ctx) & rules.keys():
         await write_denial(sql, role_id, again.parsed, gov_ctx, state)  # REQ-1386
         raise ApprovalDenied(_NOT_ON_ENTITY_ROWS)
-    if elsewhere & rules.keys() or not rules.keys() <= {*again.table_ids, *again.views_read}:
+    unread = rules.keys() - {*again.table_ids, *again.views_read}
+    if elsewhere & rules.keys() or (unread and not step):
         await write_denial(sql, role_id, again.parsed, gov_ctx, state)  # REQ-1386
         raise ApprovalDenied(_NOT_ON_STORED_ROWS)
 
@@ -4603,6 +4633,8 @@ async def route_governed(
                 table_id=_written_table_id,
                 role_id=role_id,
                 params=embedded_params,
+                approval_rules=governed.approval_rules,
+                session_vars=governed.session_vars,
             ),
         )
     _staged_read = governed.memo.get("staged")
@@ -9653,8 +9685,9 @@ def _refuse_explained_write(sql: str, parsed: Callable[[], Any] | None) -> Calla
     ``parsed``: the reading of ``sql`` where it arrived (:func:`govern_statement`); None for an
     EXPLAIN that arrives as text (``/data/sql/explain``, the dev analyze), which is read here
     once. Answers the reading governance takes in place of its own, the tree read here, so the
-    statement is read once. A text that does not read is not refused here: governance refuses
-    it as it refuses any."""
+    statement is read once; each reading is a copy of it, since governance changes the one it is
+    given and may read the statement again (:func:`_narrowed_by_approval`). A text that
+    does not read is not refused here: governance refuses it as it refuses any."""
     from provisa.compiler.write_admission import is_write
     from provisa.pgwire.client_statement import ClientStatement
 
@@ -9662,10 +9695,7 @@ def _refuse_explained_write(sql: str, parsed: Callable[[], Any] | None) -> Calla
     if tree is not None and is_write(tree):  # pyright: ignore[reportArgumentType]  # stub: Expr
         raise ValueError("EXPLAIN is only supported for read statements")
 
-    def _read() -> Any:
-        return tree
-
-    return _read
+    return lambda: None if tree is None else tree.copy()
 
 
 async def plan_pgwire_sql(  # REQ-267
