@@ -20,6 +20,7 @@ import dataclasses
 
 import pytest
 
+from provisa.ephemeral import seam
 from tests.unit import test_bolt_graph_session as bolt
 from tests.unit import test_cypher_node_properties_everywhere as everywhere
 from tests.unit import test_cypher_page_session as page
@@ -45,13 +46,15 @@ _NODES = {
 _READS = [
     "MATCH (g:gizmo) RETURN g",
     "MATCH (g:gizmo)-[x]-(z) RETURN g, x, z",
-    "MATCH (z)-[x]->(g) RETURN g, x, z",
+    "MATCH (z:cog)-[x]->(g) RETURN g, x, z",
     "MATCH p = (g:gizmo)-[x]-(z) RETURN p",
 ]
 
 
-def _whole(answer) -> None:
-    """Every node and relationship the answer holds has the properties it was given."""
+def _whole(rows: list[dict], h: Session) -> None:
+    """Every node and relationship the answer holds has the properties it was given; ``rows``
+    are given to the client as both surfaces give them (seam.answered)."""
+    answer = seam.answered(rows, h.session)
     nodes, rels = everywhere._elements(answer)
     assert nodes, answer
     for n in [*nodes, *(r[end] for r in rels for end in ("startNode", "endNode"))]:
@@ -79,7 +82,7 @@ def served(dbs, monkeypatch):
 async def test_over_http(served, read):
     for statement in _MADE:
         await bolt._http(served, statement)
-    _whole(await bolt._http(served, read))
+    _whole(await bolt._http(served, read), served)
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -88,7 +91,8 @@ async def test_over_bolt(served, read):
     connection = bolt._connection()
     for statement in _MADE:
         await bolt._bolt(connection, served, statement)
-    _whole(await bolt._bolt(connection, served, read))
+    rows = await bolt._bolt(connection, served, read)
+    _whole([dict(enumerate(r)) for r in rows], served)
 
 
 def _sparql(monkeypatch) -> Session:
