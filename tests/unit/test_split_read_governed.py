@@ -307,7 +307,7 @@ async def test_a_write_by_key_keeps_a_rule_that_reads_another_table(model, route
     ((statement, values),) = keyed_writes.writes(keyed_writes.split(governed.tree.copy()), [(1,)])
     step = _pipeline._step(governed, statement, comment_params=None, memo={})
     with pytest.raises(_Routed):
-        await _pipeline.route_governed(step, params=values)
+        await _pipeline.route_governed(step, params=values, approval_asked=False)
     assert isinstance(routed[0], exp.Delete)
     assert "zones" in {t.name for t in routed[0].find_all(exp.Table)}
 

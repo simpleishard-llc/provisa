@@ -328,7 +328,7 @@ async def _staged_run(
     )
     out = SimpleNamespace(reads=[], params=[], landed=[], dropped=[], admitted=[], staged=staged)
 
-    async def route(g, *, params, as_of):
+    async def route(g, *, params, as_of, approval_asked):
         out.reads.append(g)
         out.params.append(params)
         return stand_in_plan(audit="kept", sql=g.governed_semantic)
@@ -372,7 +372,9 @@ async def _staged_run(
             engine=SimpleNamespace(materialize_store=lambda: "store")
         ),
     )
-    plan = _pipeline._staged_plan(governed, staged, params=params, as_of=None, audit=None)
+    plan = _pipeline._staged_plan(
+        governed, staged, params=params, as_of=None, audit=None, approval_asked=False
+    )
     if parses is not None:
         from sqlglot.parser import Parser
 

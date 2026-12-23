@@ -158,6 +158,8 @@ _NOT_KEPT = (
     "session_hints",
     "cache_opt_in",
     "approval_remembered",
+    # REQ-203: the hook covers the statement, which is asked for on every request.
+    "approval_asked",
     "generated_key",
 )
 

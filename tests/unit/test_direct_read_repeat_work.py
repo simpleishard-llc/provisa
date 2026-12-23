@@ -208,6 +208,7 @@ def _plan(**kw):  # type: ignore[no-untyped-def]
         role_id="analyst",
         cache_opt_in=False,
         response_cacheable=True,
+        approval_asked=False,
     )
     fields.update(kw)
     return _pipeline._Plan(**fields)

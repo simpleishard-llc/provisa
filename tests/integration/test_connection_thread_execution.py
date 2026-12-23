@@ -228,6 +228,7 @@ def test_flight_direct_stream_is_pumped_on_the_handler_thread_and_returns_its_lo
     from provisa.transpiler.transpile import lowered_statement
 
     plan = _Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.DIRECT,
         sql="SELECT id FROM t",

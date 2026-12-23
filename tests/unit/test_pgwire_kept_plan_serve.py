@@ -205,6 +205,7 @@ def _plan(**kw):  # type: ignore[no-untyped-def]
         direct=object(),
         audit_again=lambda: (None, None),
         stamp=_pipeline._mint_stamp(),
+        approval_asked=False,
     )
     fields.update(kw)
     return _pipeline._Plan(**fields)
