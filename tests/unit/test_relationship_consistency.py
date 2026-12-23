@@ -117,7 +117,7 @@ def test_an_identity_between_two_terms_is_listed_unless_one_is_a_kind_of_the_oth
         ("siblings", (CUSTOMER, SUPPLIER)),
     ]
     # A term not yet approved puts it in waiting on approval, as any other relationship.
-    assert rc.waiting_on_approval(model) == ["draft"]
+    assert rc.waiting_on_approval(model) == {"draft": [DRAFT]}
 
 
 def test_uncovered_counts_roll_up_to_broader_concepts_once_per_relationship():
@@ -149,10 +149,23 @@ def test_a_draft_term_puts_its_relationships_in_waiting_on_approval_not_uncovere
     rels = [_rel("o-d", ORDER, DRAFT), _rel("o-c", ORDER, CUSTOMER)]
     model = _model(rels)
     assert rc.uncovered(model) == {(CUSTOMER, ORDER): ["o-c"]}
-    assert rc.waiting_on_approval(model) == ["o-d"]
+    # Each waiting relationship names its draft class terms, the approved one not.
+    assert rc.waiting_on_approval(model) == {"o-d": [DRAFT]}
     # A retired term is not waiting on anything.
     retired = rc.Model(rels, CLASS_TERMS, {**STATUSES, DRAFT: "retired"}, KIND_OF)
-    assert rc.waiting_on_approval(retired) == []
+    assert rc.waiting_on_approval(retired) == {}
+
+
+def test_a_relationship_between_two_drafts_names_both_its_draft_terms():
+    other = 7
+    statuses = {**STATUSES, other: "draft"}
+    model = rc.Model(
+        [_rel("d-o", DRAFT, other), _rel("o-d", ORDER, DRAFT)],
+        {**CLASS_TERMS, 10 + other: other},
+        statuses,
+        KIND_OF,
+    )
+    assert rc.waiting_on_approval(model) == {"d-o": [DRAFT, other], "o-d": [DRAFT]}
 
 
 def test_proposed_term_edges_are_waiting_on_a_steward():
