@@ -51,6 +51,7 @@ from provisa.entities.model import (
     KINDS,
     SURVIVORSHIP,
     Entity,
+    AliasesRefused,
     EntityRefused,
 )
 from provisa.entities.normalize import (
@@ -260,6 +261,7 @@ def _entity_row(row: Any) -> dict:
     out["attribute_survivorship"] = dict(out["attribute_survivorship"])
     out["alias_lists"] = list(out["alias_lists"])
     out["crosswalks"] = list(out["crosswalks"])
+    out["value_sources"] = list(out["value_sources"])
     return out
 
 
@@ -291,6 +293,60 @@ async def _require(conn: "Connection", name: str) -> dict:
     if entity is None:
         raise EntityRefused(f"No entity {name!r}", "entity.not_found", name=name)
     return entity
+
+
+async def record_value_sources(conn: "Connection", name: str, held: Iterable[str]) -> None:
+    """REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): add every column entity
+    ``name`` reads values from now to those its builds have read from (``value_sources``), so a
+    value it keeps is judged by the column it came from after that column stops feeding it; and
+    each source its hub and values rows name (``held``, ``runner.held_sources``) that no column
+    is known for, with none, so its values are withheld. A built-in text entity reads its names
+    from the text columns scanned now, recorded as its found names' sources
+    (``found.record_found_sources``)."""
+    from provisa.entities.governance import entity_value_sources
+    from provisa.entities.groundings import entity_sources
+    from provisa.entities.text.builtin import is_builtin
+
+    if is_builtin(name):
+        from provisa.entities.text.found import record_found_sources
+        from provisa.entities.text.scope import load_targets
+
+        scanned = [(t.table_id, t.column_name) for t in await load_targets(conn)]
+        await record_found_sources(conn, name, scanned)
+        return
+    entity = await _require(conn, name)
+    listed = [int(a["table_id"]) for a in entity["alias_lists"]]
+    tables = {
+        int(r.id): {"id": int(r.id), "table_name": r.table_name}
+        for r in (
+            await conn.execute_core(
+                select(registered_tables.c.id, registered_tables.c.table_name).where(
+                    registered_tables.c.id.in_(listed)
+                )
+            )
+        ).fetchall()
+    }
+    sources = entity_value_sources(
+        entity,
+        await entity_sources(conn, name),
+        tables,
+        (),  # only a built-in text entity holds found names (plans.load_plans), recorded above
+    )
+    recorded = [
+        {"ref": ref, "table_id": table_id, "column_name": column}
+        for ref, columns in sorted(sources.items())
+        for table_id, column in sorted(columns)
+    ]
+    recorded += [
+        {"ref": ref, "table_id": None, "column_name": None}
+        for ref in sorted(set(held))
+        if not sources.get(ref)
+    ]
+    recorded += [r for r in entity["value_sources"] if r["table_id"] is None and r not in recorded]
+    if recorded != entity["value_sources"]:
+        await conn.execute_core(
+            update(entities).where(entities.c.name == name).values(value_sources=recorded)
+        )
 
 
 async def update_entity(
@@ -761,12 +817,16 @@ def _without_text_refused(name: str, rows: list[Any]) -> None:
     to fold; it is refused by name, never matched by a fold of a fold."""
     stale = sorted(r.alias for r in rows if r.alias_text is None)
     if stale:
-        raise EntityRefused(
-            f"Entity {name!r} has aliases stored before aliases kept their own text: "
-            f"{', '.join(repr(a) for a in stale)}; remove them and add them again, or reset the store",
-            "entity.alias_without_text",
-            entity=name,
-            aliases=", ".join(stale),
+        raise AliasesRefused(
+            name,
+            EntityRefused(
+                f"Entity {name!r} has aliases stored before aliases kept their own text: "
+                f"{', '.join(repr(a) for a in stale)}; remove them and add them again, or reset "
+                "the store",
+                "entity.alias_without_text",
+                entity=name,
+                aliases=", ".join(stale),
+            ),
         )
 
 
@@ -795,26 +855,33 @@ def folded_aliases(name: str, rows: list[Any]) -> tuple[dict[str, str], frozense
     carrying ``alias_text``, ``negative``, ``alias_fold`` and ``canonical_fold``.
 
     Two aliases written apart that the current rules fold together are one alias: they agree, or
-    the entity is refused naming both."""
+    the entity is refused, naming both to a role shown them (:class:`AliasesRefused`)."""
     _without_text_refused(name, rows)
     held: dict[str, tuple[str | None, str]] = {}
     for r in rows:
         if r.alias_fold is None or (not r.negative and r.canonical_fold is None):
-            raise EntityRefused(
-                f"Alias {r.alias_text!r} of entity {name!r} folds to nothing under its name rules",
-                "entity.empty_value",
-                entity=name,
-                alias=r.alias_text,
+            raise AliasesRefused(
+                name,
+                EntityRefused(
+                    f"Alias {r.alias_text!r} of entity {name!r} folds to nothing under its name "
+                    "rules",
+                    "entity.empty_value",
+                    entity=name,
+                    alias=r.alias_text,
+                ),
             )
         meaning = None if r.negative else r.canonical_fold
         if r.alias_fold in held and held[r.alias_fold][0] != meaning:
-            raise EntityRefused(
-                f"Aliases {held[r.alias_fold][1]!r} and {r.alias_text!r} of entity {name!r} fold "
-                f"together under its name rules but mean different things; remove one",
-                "entity.aliases_fold_together",
-                entity=name,
-                alias=r.alias_text,
-                other=held[r.alias_fold][1],
+            raise AliasesRefused(
+                name,
+                EntityRefused(
+                    f"Aliases {held[r.alias_fold][1]!r} and {r.alias_text!r} of entity {name!r} "
+                    "fold together under its name rules but mean different things; remove one",
+                    "entity.aliases_fold_together",
+                    entity=name,
+                    alias=r.alias_text,
+                    other=held[r.alias_fold][1],
+                ),
             )
         held[r.alias_fold] = (meaning, r.alias_text)
     return (

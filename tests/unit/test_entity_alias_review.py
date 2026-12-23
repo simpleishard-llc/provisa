@@ -125,6 +125,7 @@ def test_a_conflicting_column_alias_offers_each_name_by_how_often_it_is_stated()
             "alias": "big blue",
             "canonical": canonical,
             "conflict": conflict,
+            "stewards": False,
         }
 
     evidence = alias_review.conflicting(
@@ -237,6 +238,20 @@ async def test_a_steward_reads_the_review_of_the_domains_it_reaches(plane, evide
             "columns": [],
         }
     )
+    # REQ-2281 (amended 2026-12-14): the steward's rule on the hub withholds no row of a source it
+    # knows, as it reads every one whole (governance.held_whole).
+    monkeypatch.setattr(appmod.state, "entity_held_whole", frozenset({("entity_steward", hub)}))
+
+    async def found_texts(_conn):
+        # REQ-2281 (amended 2026-12-14): the text Acm was found in, which the steward reads whole.
+        return [(ids["customers"], "name")]
+
+    async def found_values(_conn, _entity=None):
+        at = {"entity": "text_organization", "approved": True, "text_recorded": True}
+        return [{**at, "display_value": "Acm"}]
+
+    monkeypatch.setattr("provisa.entities.text.found.found_texts", found_texts)
+    monkeypatch.setattr("provisa.entities.text.found.found_values", found_values)
     out = await router.review(_request("entity_steward"))  # type: ignore[arg-type]
     assert [s["alias"] for s in out["suggestions"]] == ["Acm", "Acme Inc UK"]
     assert out["hidden_count"] == 1  # Acmee: seen in billing alone, which it does not reach

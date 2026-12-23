@@ -1432,6 +1432,22 @@ class AppState:
         self._active_runtime().entity_value_inputs = value
 
     @property
+    def entity_held_inputs(self) -> list[Any]:  # REQ-2281
+        return self._active_runtime().entity_held_inputs
+
+    @entity_held_inputs.setter
+    def entity_held_inputs(self, value: list[Any]) -> None:
+        self._active_runtime().entity_held_inputs = value
+
+    @property
+    def entity_held_whole(self) -> frozenset[tuple[str, int]]:  # REQ-2281
+        return self._active_runtime().entity_held_whole
+
+    @entity_held_whole.setter
+    def entity_held_whole(self, value: frozenset[tuple[str, int]]) -> None:
+        self._active_runtime().entity_held_whole = value
+
+    @property
     def masked_columns(self) -> list[tuple[int, str, list[dict], str]]:
         return self._active_runtime().masked_columns
 
@@ -3703,6 +3719,8 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.ruled_columns = model.ruled_columns  # REQ-2278
     _rt.entity_link_inputs = model.entity_link_inputs  # REQ-2281
     _rt.entity_value_inputs = model.entity_value_inputs  # REQ-203
+    _rt.entity_held_inputs = model.entity_held_inputs  # REQ-2281
+    _rt.entity_held_whole = model.entity_held_whole  # REQ-2281
     if _rt.data_mode == TEST_FAKE:
         async with state.model_db.acquire() as conn:
             await _load_masking_rules(
@@ -3711,8 +3729,11 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
                 list(model.roles.values()),
                 model.role_chains,
             )
+        from provisa.entities.governance import carrying_held_masks
         from provisa.fakes.measured import measure_model as _measure_model
 
+        # REQ-2281: an entity's names withheld from a role are withheld from it here.
+        _rt.masking_rules = carrying_held_masks(_rt.masking_rules, model.masking_rules)
         await _measure_model(state)
     _rt.tracked_functions = model.tracked_functions
     _rt.tracked_webhooks = model.tracked_webhooks
@@ -4499,6 +4520,21 @@ async def _rebuild_schemas_impl(
         from provisa.entities.governance import with_link_rules
 
         rls_rules = with_link_rules(rls_rules, tables, state.entity_link_inputs, roles)
+        # REQ-2281 (amended 2026-12-14): each hub and values table's rows held to their sources.
+        from provisa.entities.governance import held_whole, with_held_masks, with_held_rules
+
+        state.entity_held_whole = held_whole(
+            rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
+        )
+        # REQ-2281 (amended 2026-12-23): a hub's to their names alone, for a role not reading every
+        # source of it whole. Both are read from the rules and masks of the sources.
+        held_masks = with_held_masks(
+            rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
+        )
+        rls_rules = with_held_rules(
+            rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
+        )
+        state.masking_rules = held_masks
         # REQ-2282 GOVERNANCE: a schema mention in a link table only for a role that sees the
         # table or column it names.
         from provisa.entities.served import LINKS, served_ids

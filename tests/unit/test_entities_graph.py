@@ -29,7 +29,7 @@ import sqlglot
 from sqlglot import exp
 
 from provisa.transpiler.bind_style import BoundStatement
-from provisa.entities.build import Exclusion, Grounding, hub_key_expr
+from provisa.entities.build import AliasList, Exclusion, Grounding, hub_key_expr
 from provisa.entities.graph import (
     KEY_END,
     ROW_SEPARATOR,
@@ -38,6 +38,7 @@ from provisa.entities.graph import (
     EdgeExclusion,
     EdgeSource,
     EdgeType,
+    JunctionEnd,
     Typing,
     edge_observation_select,
     find_cycle,
@@ -46,7 +47,7 @@ from provisa.entities.graph import (
 from provisa.entities.governance import EdgeInput, edge_inputs, with_link_masks, with_link_rules
 from tests.unit.test_entities_governance import _roles
 from provisa.entities.model import Entity, EntityRefused
-from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, GroundedColumn
+from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, GroundedColumn, ListedTable
 from provisa.entities.runner import ScanBook, refresh_edges, refresh_plan
 from provisa.entities.served import (
     EDGES,
@@ -717,3 +718,127 @@ def test_no_relationship_is_generated_until_its_hubs_and_edge_table_are_built():
     assert edge_relationships(entities, decls, naming_rules=[], ids=edges_only) == []
     hubs_only = {k: v for k, v in IDS.items() if k[0] == HUB}
     assert edge_relationships(entities, decls, naming_rules=[], ids=hubs_only) == []
+
+
+def _stated_by_name(
+    entity: Entity, junction: bool = False, listed: tuple = (), domains: tuple[str, ...] = ("crm",)
+) -> EdgePlan:
+    """crm's customers, each with its parent's name as a foreign key to a customer's name; or a
+    junction naming both."""
+    table, key = ("owned", ("owner", "owns")) if junction else ("customers", ("id",))
+    source = EdgeSource(
+        id=7,
+        domain_id="crm",
+        table_name=table,
+        table_ref=exp.table_(table, db="src", quoted=True),
+        fk_column="owns" if junction else "parent",
+        end=EdgeEnd("customers", "name", "name"),
+        row_columns=key,
+        junction=JunctionEnd("owner", EdgeEnd("customers", "name", "name"), key)
+        if junction
+        else None,
+        typings=tuple(
+            typings(edge_type="SUBSIDIARY_OF", kind_column=None, kind_map=None, types=[SUBSIDIARY])
+        ),
+    )
+    return EdgePlan(
+        declared=[DeclaredEdges(9, "pg", "src", source)],
+        types=[SUBSIDIARY],
+        entities={"company": entity},
+        feeding={"company": set(domains)},
+        exclusions=[],
+        hub_exclusions=[],
+    )
+
+
+def _named_customers(con, rows: list[tuple]) -> None:
+    con.execute("CREATE TABLE src.customers (id INTEGER, name VARCHAR, parent VARCHAR)")
+    con.executemany("INSERT INTO src.customers VALUES (?, ?, ?)", rows)
+
+
+def _edges_as_kept(con, store) -> list[tuple]:
+    return con.execute(f"SELECT * FROM {store_ref(store, edge_table('crm'))}").fetchall()
+
+
+@pytest.mark.parametrize(
+    ("name", "parent"),
+    [
+        ("Alphabet", "Abc Holding"),  # the key holds the alias
+        ("Abc Holding", "Alphabet"),  # the row does
+        ("Abc Holding", "Abc Holding"),
+        ("Alphabet", "Alphabet"),
+    ],
+)
+def test_a_foreign_key_to_a_name_finds_its_row_through_a_stewards_alias(con, name, parent):
+    # REQ-2281 (amended 2026-12-23): the edge is served, and the other's spelling is never in it.
+    _named_customers(con, [(1, name, None), (2, "Google", parent)])
+    store = _store(con)
+    entity = Entity(name="company", aliases={"abc holding": "alphabet"})
+    _build(store, entity, [_grounded("customers", "name", "name", None, domain="crm")])
+    _refresh(_stated_by_name(entity), store)
+    [edge] = _edges_as_kept(con, store)
+    [other] = {"alphabet", "abc holding"} - {parent.lower()}
+    assert not any(other in str(value).lower() for value in edge)
+
+
+def test_a_junction_naming_its_ends_finds_them_through_a_stewards_alias(con):
+    _named_customers(con, [(1, "Abc Holding", None), (2, "Google", None)])
+    con.execute("CREATE TABLE src.owned (owner VARCHAR, owns VARCHAR)")
+    con.execute("INSERT INTO src.owned VALUES ('Google', 'Alphabet'), ('Alphabet', 'Google')")
+    store = _store(con)
+    entity = Entity(name="company", aliases={"abc holding": "alphabet"})
+    _build(store, entity, [_grounded("customers", "name", "name", None, domain="crm")])
+    _refresh(_stated_by_name(entity, junction=True), store)
+    assert len(_edges_as_kept(con, store)) == 2
+
+
+def _built_with_nicknames(con, nicknames: list[tuple], domains: tuple[str, ...]):
+    con.execute("CREATE TABLE src.nicknames (canon VARCHAR, nick VARCHAR, how DOUBLE)")
+    con.executemany("INSERT INTO src.nicknames VALUES (?, ?, ?)", nicknames)
+    store, entity = _store(con), Entity(name="company")
+    listed = tuple(
+        ListedTable(
+            4,
+            "pg",
+            "src",
+            AliasList(
+                d,
+                "nicknames",
+                exp.table_("nicknames", db="src", quoted=True),
+                "canon",
+                "nick",
+                score_column="how",
+            ),
+        )
+        for d in domains
+    )
+    names = _grounded("customers", "name", "name", None, domain="crm")
+    asyncio.run(
+        refresh_plan(
+            EntityPlan(5, entity, [names], [], listed=listed),
+            store,
+            book=ScanBook(),
+            now="2026-11-30 11:00:00",
+            signals=Signals(),
+        )
+    )
+    _refresh(_stated_by_name(entity, domains=domains), store)
+    return store
+
+
+@pytest.mark.parametrize("domains", [("crm",), ("crm", "ap")])
+def test_a_foreign_key_to_a_name_finds_the_row_an_alias_list_names_otherwise(con, domains):
+    # One edge however many domains list the alias, scored as the row's match to the name is.
+    _named_customers(con, [(1, "IBM", None), (2, "Red Hat", "International Business Machines")])
+    store = _built_with_nicknames(con, [("International Business Machines", "IBM", 0.6)], domains)
+    [edge] = _edges_as_kept(con, store)
+    assert edge[3] == pytest.approx(0.6) and "ibm" not in str(edge).lower().split()
+
+
+def test_an_alias_listed_for_two_names_finds_neither_row(con):
+    _named_customers(con, [(1, "BB", None), (2, "Red Hat", "Big Board"), (3, "Lotus", "BB")])
+    store = _built_with_nicknames(
+        con, [("Big Board", "BB", 1.0), ("Big Blue", "BB", 1.0)], ("crm",)
+    )
+    [edge] = _edges_as_kept(con, store)  # Lotus names the row's own value
+    assert "BB" in str(edge)

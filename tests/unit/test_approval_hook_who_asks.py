@@ -375,9 +375,9 @@ async def _fake_checks(_p, monkeypatch, read):
 
 async def _measurement(_p, monkeypatch, read):
     from provisa.fakes import checks, kinds, measured
-    from provisa.security.masking import MaskType
+    from provisa.security.masking import MaskingRule, MaskType
 
-    rule = SimpleNamespace(mask_type=MaskType.fake, fake={})
+    rule = MaskingRule(mask_type=MaskType.fake, fake={})
     _p.state.masking_rules = {(1, "analyst"): {"id": (rule, "integer")}}
     _p.state.org_id = ORG
     monkeypatch.setattr(kinds, "parse", lambda _fake: None)

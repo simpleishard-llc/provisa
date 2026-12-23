@@ -78,7 +78,7 @@ class _Source:
             raise RuntimeError(f"no table {target.table_name}")
         return self.texts[target.item_id]
 
-    async def settle(self, proposals: list[Proposal]) -> list[Mention]:
+    async def settle(self, target: ScanTarget, proposals: list[Proposal]) -> list[Mention]:
         self.settled.extend(proposals)
         return []
 

@@ -44,8 +44,10 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import (
     LINK_COLUMNS,
     MAX_ROUNDS,
+    STEWARDS_ALIAS,
     BuildTargets,
     Resolution,
+    alias_side,
     broader_statements,
     observation_select,
     observation_store_statements,
@@ -706,6 +708,7 @@ async def refresh_plan(
             feeding,
             now=now,
             found=plan.found,
+            untold=plan.untold,
         )
         await _resolve(resolution, store)
     except Exception as exc:
@@ -799,6 +802,14 @@ async def refresh_edges(
                 for d in sorted(domains)
                 if await store.exists(link_table(d))
             ]
+        alias_tables = {
+            entity: [
+                _node(store, aliases_table(d))
+                for d in sorted(domains)
+                if await store.exists(aliases_table(d))
+            ]
+            for entity, domains in plan.feeding.items()
+        }
         for domain_id in sorted(building):
             mine = [d for d in plan.signalled if d.domain_id == domain_id]
             signal = await signals(domain_id, mine)
@@ -823,6 +834,8 @@ async def refresh_edges(
                 edge_table=_node(store, edge_table(domain_id)),
                 obs_table=_node(store, obs),
                 link_tables=link_tables,
+                entities=plan.entities,
+                alias_tables=alias_tables,
                 exclusions=plan.exclusions,
                 hub_exclusions=plan.hub_exclusions,
             )
@@ -907,6 +920,22 @@ def _store_read(
     statement = select([col(c) for c in columns], _node(store, table), where=where)
     listed = [col(c) for c in order]
     return ordered(statement, listed) if listed else statement
+
+
+async def held_sources(store: EntityStore, entity_name: str) -> set[str]:
+    """REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every source a row of
+    ``entity_name``'s hub or values table names (``display_source``, ``source_ref``), retired
+    rows' included: what a reader's view of them is judged by."""
+    out: set[str] = set()
+    for table, column in (
+        (hub_table(entity_name), "display_source"),
+        (values_table(entity_name), "source_ref"),
+    ):
+        if not await store.exists(table):
+            continue
+        rows = await store.read(select([col(column)], _node(store, table), distinct=True))
+        out |= {str(ref) for (ref,) in rows if ref is not None}
+    return out
 
 
 async def read_links(store: EntityStore, entity_name: str, domains: list[str]) -> list[Link]:
@@ -1149,7 +1178,8 @@ async def read_column_aliases(
 ) -> list[dict]:
     """REQ-2281 (amended 2026-12-03): ``entity_name``'s column aliases in the column alias tables
     of ``domains`` that stand in the store, each with the name it maps to, its column, a spelling
-    of it and whether it maps to two different names (resolving to neither). Read as the system;
+    of it, whether it maps to two different names (resolving to neither) and whether a steward's
+    alias alone gives that name (``stewards``). Read as the system;
     the caller names only the domains its reader reaches."""
     out: list[dict] = []
     for domain_id in domains:
@@ -1160,7 +1190,15 @@ async def read_column_aliases(
             _store_read(
                 store,
                 table,
-                ("alias", "canonical", "source_table", "source_column", "raw_value", "conflict"),
+                (
+                    "alias",
+                    "canonical",
+                    "source_table",
+                    "source_column",
+                    "raw_value",
+                    "conflict",
+                    "source_ref",
+                ),
                 _of_entity(entity_name),
                 ("alias", "canonical", "source_table", "source_column"),
             )
@@ -1175,7 +1213,8 @@ async def read_column_aliases(
                 "column_name": column_name,
                 "raw_value": raw,
                 "conflict": bool(conflict),
+                "stewards": alias_side(ref) == STEWARDS_ALIAS,
             }
-            for alias, canonical, table_name, column_name, raw, conflict in rows
+            for alias, canonical, table_name, column_name, raw, conflict, ref in rows
         )
     return out

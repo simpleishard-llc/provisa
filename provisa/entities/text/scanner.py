@@ -59,8 +59,9 @@ class TextSource(Protocol):
 
     async def read(self, target: ScanTarget) -> list[TextRow]: ...
 
-    async def settle(self, proposals: list[Proposal]) -> list[Mention]:
-        """Record the proposals (``found.record_proposals``); the links of those added."""
+    async def settle(self, target: ScanTarget, proposals: list[Proposal]) -> list[Mention]:
+        """Record the proposals found in ``target`` (``found.record_proposals``); the links of
+        those added."""
         ...
 
     async def write(
@@ -157,7 +158,7 @@ async def scan_item(
                 book.pending[target.item_id] = len(rows) - i
                 return ItemResult(False, analyzed, False)
             scanned = await asyncio.to_thread(ctx.analyze, row.text, target.names)
-            added = await source.settle(list(scanned.proposals))
+            added = await source.settle(target, list(scanned.proposals))
             held = tuple(dedupe([*scanned.mentions, *added]))
             book.remember(key, held)
             analyzed += 1
