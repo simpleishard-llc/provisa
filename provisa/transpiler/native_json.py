@@ -375,10 +375,11 @@ def _read_natively(nested: NestedColumn, dialect: str) -> bool:
 
 
 #: The subtypes held as their text whose array psycopg has no reader of (it ships no number for the
-#: type), so the array comes back as PostgreSQL's one text of it, ``{"10:20:10,14,15",NULL}``. Its
-#: source casts it to the text[] the model holds it as. No other array is cast: an inet's cast to
-#: text writes the /32 its own text leaves out, and a char(n)'s drops its padding.
-_ARRAY_CAST_TO_TEXT = frozenset({"pg_snapshot"})
+#: type, and PostGIS's have none of their own), so the array comes back as PostgreSQL's one text of
+#: it, ``{"10:20:10,14,15",NULL}``. Its source casts it to the text[] the model holds it as, each
+#: element the text its type writes. No other array is cast: an inet's cast to text writes the /32
+#: its own text leaves out, and a char(n)'s drops its padding.
+_ARRAY_CAST_TO_TEXT = frozenset({"pg_snapshot", "geometry", "geography"})
 
 
 def _array_read(column: exp.Expr, nested: NestedColumn, dialect: str) -> exp.Expr:
@@ -431,6 +432,22 @@ def strip_native_json(tree: exp.Expr, served_as_json: Callable[[exp.Expr], bool]
             node.set("this", HELD_AS_JSON)
 
 
+def _spatial_array_landing(col: str, nested: NestedColumn, dialect: str) -> str | None:
+    """How a PostgreSQL source hands over ``col``, an array of a PostGIS type, for landing: each
+    element in the form a scalar column of its type lands in (WKT), where the server's own JSON of a
+    geometry is a GeoJSON object. None for any other column."""
+    from provisa.core.ir_types import element_subtype, landing_form
+
+    if dialect != "postgres" or nested.array_depth == 0:
+        return None
+    subtype = element_subtype(nested.native_type, nested.platform or None)
+    if subtype not in ("geometry", "geography"):
+        return None
+    backend = _BACKENDS[dialect]
+    element = landing_form(subtype, dialect).format(col="{x}")
+    return backend.to_json.format(col=backend.each(col, nested.array_depth, element))
+
+
 def source_projection(columns: list, dialect: str) -> list[exp.Expr]:
     """The select list that reads a source table's rows for landing (REQ-1965), as nodes for
     ``dialect``: ``*`` for a table with no natively nested or subtyped column; otherwise every
@@ -461,7 +478,9 @@ def source_projection(columns: list, dialect: str) -> list[exp.Expr]:
             continue
         nested = NestedColumn(native, getattr(c, "array_depth", 0) or 0, c.element_type)
         # The backend's to-JSON form, its column a hole the column's node takes.
-        written = to_json_sql("__col", nested, dialect, c.name)
+        written = _spatial_array_landing("__col", nested, dialect)
+        if written is None:
+            written = to_json_sql("__col", nested, dialect, c.name)
         parts.append(_named(fill(written, col=column, dialect=dialect), c.name))
     return parts
 
