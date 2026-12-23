@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import functools
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -116,9 +116,17 @@ def _projection(select: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImpor
 
 
 def _relations(select: exp.Select) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """Each relation ``select`` reads, in order, one joined inside another's join among them
+    (``a JOIN b JOIN c ON ... ON ...``, which sqlglot holds under ``b``)."""
     origin = select.args.get("from_")
-    found = [origin.this] if origin is not None else []
-    return found + [j.this for j in select.args.get("joins") or []]
+    pending = [origin.this] if origin is not None else []
+    pending += [j.this for j in select.args.get("joins") or []]
+    found: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+    while pending:
+        relation = pending.pop(0)
+        found.append(relation)
+        pending = [j.this for j in relation.args.get("joins") or []] + pending
+    return found
 
 
 def rule_inputs(definition: str, table_map: Mapping[str, int]) -> list[tuple[str, int]]:
@@ -130,7 +138,8 @@ def rule_inputs(definition: str, table_map: Mapping[str, int]) -> list[tuple[str
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
 
     select = parsed_view(definition)
-    if not _projection(select):
+    if not _projection(select) or untraced_form(select) is not None:
+        # A form the trace does not read may choose or fold the rows.
         return []
     assert isinstance(select, exp.Select)  # _projection admits only a SELECT
     found: list[tuple[str, int]] = []
@@ -215,6 +224,159 @@ def with_rule_inputs(definition: str, kept: Collection[tuple[str, int, str]]) ->
 #: A relation's outputs, in order, each by the name it is exposed under with its lineage. A
 #: relation may expose a name twice: a reference to it is read as every one of them.
 Outputs = list[tuple[str, Lineage]]
+
+
+#: What the trace reads of each node of a definition whose arguments it reads by name: every
+#: argument of the node sqlglot fills in that is not listed is refused (:func:`untraced_form`),
+#: so a clause the trace does not know, one a later sqlglot adds among them, is never read as if
+#: it were not there. A value expression is no such node: it is read by walking it, every column
+#: in it.
+_READ: dict[type, frozenset[str]] = {
+    exp.Select: frozenset(
+        {
+            "distinct",
+            "expressions",
+            "from_",
+            "group",
+            "having",
+            "joins",
+            "limit",
+            "offset",
+            "order",
+            "where",
+            "windows",
+            "with_",
+        }
+    ),
+    **dict.fromkeys(
+        (exp.Union, exp.Except, exp.Intersect),
+        frozenset({"this", "expression", "distinct", "limit", "offset", "order", "with_"}),
+    ),
+    exp.Subquery: frozenset({"this", "alias"}),
+    exp.From: frozenset({"this"}),
+    # ONLY reads the columns of the table it names; ROWS FROM and WITH ORDINALITY are refused by
+    # name where they are read (:meth:`_Lineage._source`).
+    exp.Table: frozenset({"this", "db", "catalog", "alias", "only", "ordinality", "rows_from"}),
+    exp.Join: frozenset({"this", "on", "using", "method", "side", "kind"}),
+    exp.Lateral: frozenset({"this", "alias", "ordinality"}),
+    exp.Unnest: frozenset({"expressions", "alias", "offset"}),
+    exp.Values: frozenset({"expressions", "alias"}),
+    exp.TableAlias: frozenset({"this", "columns"}),
+    exp.With: frozenset({"expressions", "recursive"}),
+    # MATERIALIZED says how a CTE is computed, never what.
+    exp.CTE: frozenset({"this", "alias", "materialized"}),
+    exp.Star: frozenset(),
+    exp.Column: frozenset({"this", "table", "db", "catalog"}),
+    exp.Where: frozenset({"this"}),
+    exp.Having: frozenset({"this"}),
+    exp.Group: frozenset({"expressions"}),
+    exp.Distinct: frozenset({"on", "expressions"}),
+    exp.Order: frozenset({"this", "expressions"}),
+    exp.Ordered: frozenset({"this", "desc", "nulls_first"}),
+    exp.Limit: frozenset({"this", "expression", "offset", "limit_options"}),
+    exp.Fetch: frozenset({"count", "direction", "limit_options"}),
+    exp.Offset: frozenset({"this", "expression"}),
+    exp.Window: frozenset({"this", "alias", "partition_by", "order", "spec", "over", "first"}),
+    # A statement's own parameter names no column the trace knows (sqlglot reads PostgreSQL's
+    # operator ``@ x`` as one).
+    exp.Parameter: frozenset(),
+    exp.Placeholder: frozenset(),
+    exp.SessionParameter: frozenset(),
+    exp.Pivot: frozenset(),
+}
+
+#: The values read of an argument that says how a join joins: each other one (SEMI, ANTI) gives
+#: the join other columns than both its sides'.
+_READ_VALUES: dict[tuple[type, str], frozenset[str]] = {
+    (exp.Join, "method"): frozenset({"NATURAL", "ASOF"}),
+    (exp.Join, "side"): frozenset({"LEFT", "RIGHT", "FULL"}),
+    (exp.Join, "kind"): frozenset({"INNER", "OUTER", "CROSS"}),
+}
+
+#: Where a ``*`` is read: a select list, ``t.*`` and ``count(*)``.
+_STAR_HOLDERS = (exp.Select, exp.Column, exp.Count)
+
+#: Where a bare word is a word of the grammar and no column's name: a unit, a named argument.
+_WORD_HOLDERS = (exp.Extract, exp.IntervalSpan, exp.Kwarg)
+
+
+def _unread_arguments(node: exp.Expr) -> list[str]:  # pyright: ignore[reportPrivateImportUsage]
+    """The arguments ``node`` holds that the trace does not read (:data:`_READ`). An argument
+    sqlglot leaves out, or holds as None, False or an empty list, is not written."""
+    read = _READ.get(type(node))
+    if read is None:
+        # Another query than those the trace reads: nothing of it is read.
+        return ["this"] if isinstance(node, exp.Query) else []
+    found: list[str] = []
+    for name, value in node.args.items():
+        if value is None or value is False or value == []:
+            continue
+        allowed = _READ_VALUES.get((type(node), name))
+        if name not in read or (allowed is not None and str(value).upper() not in allowed):
+            found.append(name)
+    return found
+
+
+def untraced_form(tree: exp.Expr) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The first form in ``tree`` the trace does not read, as a refusal names it; None when it
+    reads every one: an argument of a node it reads by name (:data:`_READ`), a ``*`` or a bare
+    word where neither stands for what it knows."""
+    for node in tree.walk():
+        unread = _unread_arguments(node)
+        if unread:
+            if isinstance(node, (exp.Table, exp.Subquery)) and unread[0] == "joins":
+                return "a nested or a parenthesized join"
+            said = unread[0].strip("_").replace("_", " ").upper()
+            return f"{said} ({type(node).__name__})"
+        if isinstance(node, exp.Star) and not isinstance(node.parent, _STAR_HOLDERS):
+            return f"* ({type(node.parent).__name__})"
+        if (
+            isinstance(node, exp.Var)
+            and node.arg_key != "unit"
+            and not isinstance(node.parent, _WORD_HOLDERS)
+        ):
+            return f"{node.name} ({type(node.parent).__name__})"
+    return None
+
+
+def _given_names(select: exp.Select) -> dict[str, list[exp.Alias]]:
+    """The items of ``select``'s list by the name each is given, lower-cased, but one that gives a
+    column its own name (:func:`_own_column`). PostgreSQL reads that name elsewhere in the SELECT
+    as an input column's, or one's of a query around it; an engine with lateral aliases as the
+    output's -- DuckDB where no relation of the SELECT has it, ClickHouse before one that has."""
+    relations = {_alias_of(relation).lower() for relation in _relations(select)}
+    found: dict[str, list[exp.Alias]] = {}
+    for item in select.expressions:
+        if isinstance(item, exp.Alias) and not _own_column(item, relations):
+            found.setdefault(item.alias.lower(), []).append(item)
+    return found
+
+
+def _within(node: exp.Expr, holder: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``node`` is in the tree under ``holder``."""
+    current: exp.Expr | None = node  # pyright: ignore[reportPrivateImportUsage]
+    while current is not None and current is not holder:
+        current = current.parent
+    return current is holder
+
+
+def _own_column(item: exp.Alias, relations: Collection[str]) -> bool:
+    """Whether ``item`` gives a column its own name: one read unqualified, or from one of the
+    ``relations`` of the SELECT itself."""
+    held = item.this
+    return (
+        isinstance(held, exp.Column)
+        and held.name.lower() == item.alias.lower()
+        and (not held.table or held.table.lower() in relations)
+    )
+
+
+@functools.lru_cache(maxsize=4096)
+def _refused_form(definition: str) -> tuple[str, str] | None:
+    """The form in ``definition`` the trace refuses (:func:`untraced_form`), and why, as a refusal
+    says them; None when it reads every one. Read once per text."""
+    form = untraced_form(_written_tree(definition))
+    return None if form is None else (form, "a form the trace does not read")
 
 
 class ViewOutputUntraced(PermissionError):
@@ -430,14 +592,12 @@ def _written_tree(definition: str) -> exp.Expr:  # pyright: ignore[reportPrivate
     return exp.Block(expressions=parsed) if len(parsed) > 1 else parsed[0]
 
 
-def _named_view(
-    definition: str, columns: Mapping[str, Mapping[str, str]] | None = None
-) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+def _named_view(definition: str, types: "_Types | None" = None) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """``definition`` parsed (:func:`_written_tree`), each function call holding the name it is
     written by, read from the definition at the position sqlglot keeps for the call's name: a
     function's, and a call sqlglot builds as no function (``glob(a, b)`` as Glob); and each call
     written ``name(...)`` the type of each argument it is written with (:data:`_ARGUMENT_TYPES`),
-    a column's by ``columns`` (a table's name, lower-cased, to each of its columns' type)."""
+    as ``types`` reads it."""
     from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
 
     tree = _written_tree(definition).copy()
@@ -448,21 +608,11 @@ def _named_view(
             written = definition[start : end + 1]
             quoted = written.startswith('"') and written.endswith('"')
             call.meta[_WRITTEN] = folded_name(exp.to_identifier(written.strip('"'), quoted=quoted))
+    read = types if types is not None else _Types()
+    read.hold(tree)
     for call in tree.walk():
-        arguments = call.meta.get(_ARGUMENTS)
-        if arguments is None:
-            continue
-        typed = [_value_type(argument, call, columns or {}) for argument in arguments]
-        holder = call.parent
-        if isinstance(holder, exp.WithinGroup) and holder.this is call:
-            # An ordered-set aggregate's aggregated arguments: pg_proc lists them after its
-            # direct ones.
-            order = holder.expression
-            typed += [
-                _value_type(ordered.this, ordered, columns or {})
-                for ordered in (order.expressions if isinstance(order, exp.Order) else [])
-            ]
-        call.meta[_ARGUMENT_TYPES] = tuple(typed)
+        if call.meta.get(_ARGUMENTS) is not None:
+            call.meta[_ARGUMENT_TYPES] = read.given(call)
     return tree
 
 
@@ -948,9 +1098,11 @@ _FOREIGN = -1
 @functools.lru_cache(maxsize=512)
 def _declared_type(declared: str) -> int:
     """pg_type's oid of a column's declared type (``integer``, ``varchar(255)``, ``text[]``),
-    else :data:`_FOREIGN`."""
+    else :data:`_FOREIGN`; one declared none is not known."""
     from sqlglot.errors import ParseError  # noqa: PLC0415
 
+    if not declared:
+        return _UNTYPED
     try:
         oid = _type_oid(exp.DataType.build(declared, dialect="postgres", udt=True))
     except (ParseError, ValueError):
@@ -959,225 +1111,823 @@ def _declared_type(declared: str) -> int:
     return _FOREIGN if oid is None else oid
 
 
-def _cte_named(select: exp.Expr, name: str) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
-    """The query of the CTE named ``name`` a WITH around ``select`` defines, nearest first."""
-    holder: exp.Expr | None = select
-    while holder is not None:
-        with_ = holder.args.get("with_") if isinstance(holder, exp.Query) else None
-        for cte in with_.expressions if isinstance(with_, exp.With) else []:
-            if cte.alias_or_name.lower() == name:
-                return cte.this
-        holder = holder.parent
-    return None
+#: The type of an argument the definition does not say: only a parameter taking any value takes
+#: it (:func:`_coerced`), so a call of a name PostgreSQL has overloads of by type fits none
+#: (REQ-2131, amended 2026-12-22: fail closed).
+_UNTYPED = -2
+#: The type of a column of a table the caller holds no column types of: it fits any parameter, as
+#: the caller asks nothing of it. Every registered table's are held at save and at read; a table
+#: that is none is refused as an unknown relation.
+_NOT_HELD = -3
 
+#: PostgreSQL's preferred types (pg_type's typispreferred), one to a category: of overloads that
+#: each take a call's arguments, one taking the preferred type is chosen (func_select_candidate).
+_PREFERRED = frozenset(
+    {"bool", "float8", "inet", "interval", "oid", "text", "timestamptz", "varbit"}
+)
 
-def _output_type(
-    query: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-    name: str,
-    columns: Mapping[str, Mapping[str, str]],
-    seen: frozenset[int],
-) -> int | None:
-    """The type of output ``name`` of ``query`` (a derived table's or a CTE's), as its first
-    SELECT computes it; None where it holds no such output, or is read again in itself."""
-    if id(query) in seen:
-        return None  # a recursive CTE's own rows: typed by its first SELECT alone
-    while isinstance(query, exp.SetOperation):
-        query = query.this
-    if not isinstance(query, exp.Select):
-        return None
-    for item in query.expressions:
-        if output_name(item) == name:
-            value = item.this if isinstance(item, exp.Alias) else item
-            return _value_type(value, value, columns, seen | {id(query)})
-    return None
+#: The type of a value written in PostgreSQL's grammar that is no call of pg_proc's.
+_GRAMMAR_VALUES: dict[type, str] = {
+    exp.Interval: "interval",
+    exp.HexString: "bit",
+    exp.BitString: "bit",
+    exp.National: "bpchar",
+    exp.CurrentDate: "date",
+    exp.CurrentTime: "timetz",
+    exp.CurrentTimestamp: "timestamptz",
+    exp.Localtime: "time",
+    exp.Localtimestamp: "timestamp",
+    exp.CurrentUser: "name",
+    exp.SessionUser: "name",
+    exp.CurrentSchema: "name",
+    exp.CurrentCatalog: "name",
+    exp.Extract: "numeric",
+    exp.StrPosition: "int4",
+    exp.Grouping: "int4",
+    exp.MatchAgainst: "bool",
+    exp.StartsWith: "bool",
+    exp.Distance: "float8",
+    exp.JSONExtractScalar: "text",
+    exp.JSONBExtractScalar: "text",
+    exp.JSONBExtract: "jsonb",
+    exp.JSONBDeleteAtPath: "jsonb",
+    exp.Tuple: "record",
+}
 
-
-def _column_type(
-    column: exp.Column,  # pyright: ignore[reportPrivateImportUsage]
-    scope: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-    columns: Mapping[str, Mapping[str, str]],
-    seen: frozenset[int],
-) -> int | None:
-    """The type of ``column``, read in the SELECT holding ``scope`` or, correlated, one around
-    it: a registered table's column by ``columns`` (its declared type), a derived table's or a
-    CTE's by what its query computes (:func:`_output_type`). None where it names none of those
-    (a function's columns)."""
-    name, qualifier = column.name.lower(), column.table.lower()
-    select = scope if isinstance(scope, exp.Select) else scope.find_ancestor(exp.Select)
-    while select is not None:
-        found: list[int | None] = []
-        for relation in _relations(select):
-            if qualifier and relation.alias_or_name.lower() != qualifier:
-                continue
-            if isinstance(relation, exp.Subquery):
-                query = relation.this
-            elif isinstance(relation, exp.Table) and isinstance(relation.this, exp.Identifier):
-                cte = None if relation.db else _cte_named(select, relation.name.lower())
-                if cte is not None:
-                    query = cte
-                else:
-                    key = ".".join(p for p in (relation.db, relation.name) if p).lower()
-                    held = columns.get(key, columns.get(relation.name.lower(), {}))
-                    typed = {k.lower(): v for k, v in held.items()}
-                    if name in typed:
-                        found.append(_declared_type(typed[name]))
-                    continue
-            else:
-                if qualifier:
-                    return None  # a function's or a VALUES list's column
-                continue
-            if any(output_name(item) == name for item in _outputs_of(query)):
-                found.append(_output_type(query, name, columns, seen))
-        if len(found) == 1 or (qualifier and found):
-            return found[0]
-        if found:
-            return None  # ambiguous: PostgreSQL refuses the statement
-        select = select.parent.find_ancestor(exp.Select) if select.parent else None
-    return None
-
-
-def _outputs_of(query: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    while isinstance(query, exp.SetOperation):
-        query = query.this
-    return list(query.expressions) if isinstance(query, exp.Select) else []
-
+#: The type a function PostgreSQL's grammar writes returns (:data:`_GRAMMAR_FUNCTIONS`), of
+#: those that return one whatever they are given.
+_GRAMMAR_RETURNS = {
+    **dict.fromkeys(
+        ("xmlconcat", "xmlelement", "xmlforest", "xmlparse", "xmlpi", "xmlroot"), "xml"
+    ),
+    **dict.fromkeys(("xmlexists", "json_exists"), "bool"),
+    **dict.fromkeys(
+        ("json", "json_scalar", "json_array", "json_arrayagg", "json_object", "json_objectagg"),
+        "json",
+    ),
+    **dict.fromkeys(("json_serialize", "json_value", "merge_action"), "text"),
+    "json_query": "jsonb",
+    "grouping": "int4",
+    "row": "record",
+}
 
 #: PostgreSQL's numeric types, narrowest first: an arithmetic operator over two of them is the
 #: wider's (its operators, and the implicit casts to the wider).
 _NUMERIC_ORDER = ("int2", "int4", "int8", "numeric", "float4", "float8")
 
+#: PostgreSQL's operators over dates, times and money, by its sign: the types of each side and
+#: of what it returns (pg_operator). An addition and a multiplication are read either way round.
+_OPERATORS: dict[type, dict[tuple[str, str], str]] = {
+    exp.Add: {
+        ("date", "int4"): "date",
+        ("date", "interval"): "timestamp",
+        ("date", "time"): "timestamp",
+        ("date", "timetz"): "timestamptz",
+        ("time", "interval"): "time",
+        ("timetz", "interval"): "timetz",
+        ("timestamp", "interval"): "timestamp",
+        ("timestamptz", "interval"): "timestamptz",
+        ("interval", "interval"): "interval",
+        ("money", "money"): "money",
+    },
+    exp.Sub: {
+        ("date", "date"): "int4",
+        ("date", "int4"): "date",
+        ("date", "interval"): "timestamp",
+        ("time", "time"): "interval",
+        ("time", "interval"): "time",
+        ("timetz", "interval"): "timetz",
+        ("timestamp", "interval"): "timestamp",
+        ("timestamptz", "interval"): "timestamptz",
+        ("interval", "interval"): "interval",
+        ("money", "money"): "money",
+        **{
+            (left, right): "interval"
+            for left in ("date", "timestamp", "timestamptz")
+            for right in ("date", "timestamp", "timestamptz")
+            if (left, right) != ("date", "date")
+        },
+        ("jsonb", "text"): "jsonb",
+        ("jsonb", "varchar"): "jsonb",
+        ("jsonb", "int4"): "jsonb",
+        ("jsonb", "_text"): "jsonb",
+    },
+    exp.Mul: {
+        **{("interval", number): "interval" for number in _NUMERIC_ORDER},
+        **{("money", number): "money" for number in _NUMERIC_ORDER if number != "numeric"},
+    },
+    exp.Div: {
+        **{("interval", number): "interval" for number in _NUMERIC_ORDER},
+        **{("money", number): "money" for number in _NUMERIC_ORDER if number != "numeric"},
+        ("money", "money"): "float8",
+    },
+}
 
-def _arithmetic_type(node: exp.Binary, left: int | None, right: int | None) -> int | None:  # pyright: ignore[reportPrivateImportUsage]
-    """The type PostgreSQL's operator of ``node`` returns over ``left`` and ``right``, for the
-    operators over numbers and dates; None for another."""
-    if left is None or right is None or _FOREIGN in (left, right):
-        return None
-    lname, rname = _type_name(left), _type_name(right)
+
+def _not_known(types: Iterable[int | None]) -> int | None:
+    """What a value computed from values of ``types`` is of when one of them is not known: not
+    known either; None when every one is."""
+    held = set(types)
+    return next((t for t in (_UNTYPED, _NOT_HELD) if t in held), None)
+
+
+def _operator_type(node: exp.Expr, left: int | None, right: int | None) -> int:  # pyright: ignore[reportPrivateImportUsage]
+    """The type PostgreSQL's arithmetic operator ``node`` returns over ``left`` and ``right``; a
+    string literal or NULL (None) is read as of the other side's type."""
+    if (unknown := _not_known((left, right))) is not None:
+        return unknown
+    if (left is None and right is None) or _FOREIGN in (left, right):
+        return _UNTYPED
+    sides = (left if left is not None else right, right if right is not None else left)
+    names = tuple(_type_name(side) for side in sides if side is not None)
+    lname, rname = names
+    if names == ("jsonb", "jsonb") and right is None and isinstance(node, exp.Sub):
+        return _type_oids()["jsonb"]
     if lname in _NUMERIC_ORDER and rname in _NUMERIC_ORDER:
+        if isinstance(node, exp.Pow):
+            exact = "numeric" in names and not {"float4", "float8"} & set(names)
+            return _type_oids()["numeric" if exact else "float8"]
+        if lname != rname and {"float4", "float8"} & set(names):
+            return _type_oids()["float8"]
         wider = max(_NUMERIC_ORDER.index(lname), _NUMERIC_ORDER.index(rname))
-        return _type_oids()[_NUMERIC_ORDER[max(wider, 1)]]
-    pair = (lname, rname)
-    if isinstance(node, exp.Sub) and pair == ("date", "date"):
-        return _type_oids()["int4"]
-    if pair in (("date", "int4"), ("int4", "date")):
-        return _type_oids()["date"]
-    if isinstance(node, exp.Sub) and lname == rname and lname in ("timestamp", "timestamptz"):
-        return _type_oids()["interval"]
-    if "interval" in pair and {lname, rname} - {"interval"} <= {"timestamp", "timestamptz"}:
-        other = ({lname, rname} - {"interval"}) or {"interval"}
-        return _type_oids()[other.pop()]
-    if "interval" in pair and {lname, rname} == {"interval", "date"}:
-        return _type_oids()["timestamp"]
-    return None
+        return _type_oids()[_NUMERIC_ORDER[wider]]
+    held = _OPERATORS.get(type(node), {})
+    found = held.get((lname, rname))
+    if found is None and isinstance(node, (exp.Add, exp.Mul)):
+        found = held.get((rname, lname))
+    return _UNTYPED if found is None else _type_oids()[found]
 
 
-def _value_type(
-    node: exp.Expr | None,  # pyright: ignore[reportPrivateImportUsage]
-    scope: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-    columns: Mapping[str, Mapping[str, str]],
-    seen: frozenset[int] = frozenset(),
-) -> int | None:
-    """pg_type's oid of the value ``node`` computes, its columns read in the SELECT holding
-    ``scope``: a column's (:func:`_column_type`), a cast's, a literal's, an operator's over
-    numbers, dates and text, a comparison's, a CASE's, a call's (:func:`_call_type`). A string
-    literal and NULL are of PostgreSQL's unknown type, which fits every parameter, so None; so
-    is the result of a call no overload of pg_catalog takes, which is named once, by itself."""
-    if node is None:
-        return None
-    if isinstance(node, (exp.Paren, exp.Neg)):
-        return _value_type(node.this, scope, columns, seen)
-    if isinstance(node, exp.Literal) and not node.is_string:
-        if not node.this.isdigit():
-            # 1.5, 1e3: numeric. A hex, octal or binary integer, or one with underscores: an
-            # integer of the width it is read as, at least int4.
-            return _type_oids()["numeric" if any(c in node.this for c in ".eE") else "int8"]
-        value = int(node.this)
-        return _type_oids()["int4" if value < 2**31 else "int8" if value < 2**63 else "numeric"]
-    if isinstance(node, (exp.Literal, exp.Null)):
-        return None
-    if isinstance(node, exp.Boolean) or isinstance(
-        node, (exp.Predicate, exp.Connector, exp.Not, exp.Exists)
-    ):
-        return _type_oids()["bool"]
-    if isinstance(node, (exp.Cast, exp.TryCast)):
-        oid = _type_oid(node.to)
-        return _FOREIGN if oid is None else oid
-    if isinstance(node, exp.Interval):
-        return _type_oids()["interval"]
-    if isinstance(node, exp.Column) and isinstance(node.this, exp.Identifier):
-        return _column_type(node, scope, columns, seen)
-    if isinstance(node, (exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Mod)):
-        return _arithmetic_type(
-            node,
-            _value_type(node.this, scope, columns, seen),
-            _value_type(node.expression, scope, columns, seen),
-        )
-    if isinstance(node, exp.DPipe):
-        sides = [_value_type(side, scope, columns, seen) for side in (node.this, node.expression)]
-        names = {_type_name(t) for t in sides if t is not None and t != _FOREIGN}
-        return _type_oids()["jsonb" if names == {"jsonb"} else "text"]
-    if isinstance(node, exp.JSONExtractScalar):
-        return _type_oids()["text"]
-    if isinstance(node, exp.Case):
-        branches = [branch.args.get("true") for branch in node.args.get("ifs") or []]
-        for branch in [*branches, node.args.get("default")]:
-            typed = _value_type(branch, scope, columns, seen)
-            if typed is not None:
-                return typed
-        return None
-    if isinstance(node, (exp.Coalesce, exp.Greatest, exp.Least, exp.Nullif)):
-        for each in [node.this, *(node.expressions or []), node.args.get("expression")]:
-            typed = _value_type(each, scope, columns, seen) if isinstance(each, exp.Expr) else None
-            if typed is not None:
-                return typed
-        return None
-    if isinstance(node, exp.Subquery):
-        outputs = _outputs_of(node.this)
-        if len(outputs) == 1:
-            value = outputs[0].this if isinstance(outputs[0], exp.Alias) else outputs[0]
-            return _value_type(value, value, columns, seen)
-        return None
-    if _CALLED in node.meta and node.meta.get(_ARGUMENTS) is not None:
-        return _call_type(node, scope, columns, seen)
-    return None
-
-
-def _call_type(
-    call: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-    scope: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-    columns: Mapping[str, Mapping[str, str]],
-    seen: frozenset[int],
-) -> int | None:
-    """The type a call of a pg_catalog function returns: its overload's, of those that take its
-    arguments, where they agree (a polymorphic result is its argument's type); None where none
-    takes them, or they disagree, or its name is none of pg_catalog's."""
+def _common_type(types: Iterable[int | None]) -> int | None:
+    """The one type PostgreSQL gives values of ``types`` (select_common_type: a CASE's branches,
+    COALESCE's arguments, the sides of a set operation); None when each is a string literal or
+    NULL."""
     from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
 
-    overloads = _overloads().get(call.meta[_CALLED], ())
-    given = tuple(_value_type(a, scope, columns, seen) for a in call.meta[_ARGUMENTS])
-    spread = call.meta.get(_SPREAD, False)
-    fitting = [overload for overload in overloads if _fits(overload, given, spread)]
-    # PostgreSQL's func_select_candidate: those matching the most arguments' types exactly.
-    exact = [sum(t == p for t, p in zip(given, o[0], strict=False)) for o in fitting]
-    fitting = [o for o, n in zip(fitting, exact, strict=True) if n == max(exact, default=0)]
-    returned: set[int | None] = set()
-    for overload in fitting:
-        parameters, _, _, result = overload
-        if TYPES[result][3] != "p":
-            returned.add(result)
+    each = list(types)
+    if (unknown := _not_known(each)) is not None:
+        return unknown
+    known = [t for t in each if t is not None]
+    if not known:
+        return None
+    chosen = known[0]
+    for other in known[1:]:
+        if other == chosen:
             continue
-        # A polymorphic result: the type of the argument given its polymorphic parameter.
-        bound = [t for t, p in zip(given, parameters, strict=False) if t and TYPES[p][3] == "p"]
-        element = bound[0] if bound else None
-        if element is None or element == _FOREIGN:
-            returned.add(None)
-        elif TYPES[result][1] in ("anyarray", "anycompatiblearray") and TYPES[element][4] != "A":
-            returned.add(_type_oids().get("_" + TYPES[element][1]))
-        elif TYPES[result][1] in ("anyelement", "anycompatible") and TYPES[element][4] == "A":
-            returned.add(TYPES[element][10] or None)
+        if _FOREIGN in (other, chosen) or TYPES[other][4] != TYPES[chosen][4]:
+            return _UNTYPED
+        if (
+            TYPES[chosen][1] not in _PREFERRED
+            and _coerced(chosen, other)
+            and not _coerced(other, chosen)
+        ):
+            chosen = other
+    return chosen
+
+
+class TableTypes(dict[str, str]):
+    """The declared type of each column of a table, by every name a statement reads it by (empty
+    for one that declares none); ``exposed``, the names a ``*`` over the table gives its columns,
+    in order; ``computed``, the expression of each computed column (REQ-2378)."""
+
+    def __init__(
+        self,
+        types: Mapping[str, str],
+        exposed: Iterable[str],
+        computed: Mapping[str, exp.Expr] | None = None,  # pyright: ignore[reportPrivateImportUsage]
+    ) -> None:
+        super().__init__(types)
+        self.exposed = tuple(exposed)
+        self.computed = dict(computed or {})
+
+
+#: A relation's columns, in order, each its name and type; and the type of a name that is none of
+#: them, None where the relation has no other column.
+_Columns = tuple[list[tuple[str, int | None]], int | None]
+
+
+class _Types:
+    """What each value of a definition is of (pg_type's oid), read as PostgreSQL's parser does:
+    by the declared types of the registered tables' columns (``tables``, a table's name,
+    lower-cased, to each of its columns' type) and of the outputs of the column ``transforms``
+    and code ``commands``. None is a string literal's or NULL's, PostgreSQL's unknown type, which
+    fits any parameter; :data:`_FOREIGN`, a type pg_catalog does not hold; :data:`_UNTYPED`, one
+    the definition does not say."""
+
+    def __init__(
+        self,
+        tables: Mapping[str, Mapping[str, str]] | None = None,
+        transforms: Mapping[str, dict] | None = None,
+        commands: Mapping[str, dict] | None = None,
+    ) -> None:
+        self.tables = tables or {}
+        self.transforms = {name.lower(): c for name, c in (transforms or {}).items()}
+        self.commands = {name.lower(): c for name, c in (commands or {}).items()}
+        #: The call each argument parsed apart from its tree (:data:`_ARGUMENTS`) is one of.
+        self._holder: dict[int, exp.Expr] = {}  # pyright: ignore[reportPrivateImportUsage]
+        self._values: dict[int, int | None] = {}
+        self._queries: dict[int, _Columns] = {}
+        self._open: set[int] = set()
+        #: Every tree read (:meth:`hold`).
+        self._held: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+        self._computing: dict[tuple[str, str], int | None] = {}
+
+    def hold(self, tree: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
+        """Hold ``tree`` for as long as this is: its nodes are told by their ids."""
+        self._held.append(tree)
+
+    def _around(self, node: exp.Expr) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+        return node.parent if node.parent is not None else self._holder.get(id(node))
+
+    def _select_of(self, node: exp.Expr) -> exp.Select | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The SELECT nearest around ``node``."""
+        holder = self._around(node)
+        while holder is not None and not isinstance(holder, exp.Select):
+            holder = self._around(holder)
+        return holder
+
+    # --- relations ---
+
+    def query(self, query: exp.Expr) -> _Columns:  # pyright: ignore[reportPrivateImportUsage]
+        """``query``'s outputs. A string literal an output is, is text (PostgreSQL resolves it so
+        in a query read as a relation)."""
+        outputs, others = self._raw(query)
+        text = _type_oids()["text"]
+        return [(name, text if held is None else held) for name, held in outputs], others
+
+    def _raw(self, query: exp.Expr) -> _Columns:  # pyright: ignore[reportPrivateImportUsage]
+        """``query``'s outputs, a string literal still None."""
+        while isinstance(query, exp.Subquery):
+            query = query.this
+        key = id(query)
+        if key in self._queries:
+            return self._queries[key]
+        if key in self._open:
+            return [], _UNTYPED  # a recursive CTE read in itself
+        self._open.add(key)
+        if isinstance(query, exp.SetOperation):
+            found = self._set_operation(query)
+        elif isinstance(query, exp.Select):
+            found = self._select_list(query)
+        elif isinstance(query, exp.Values):
+            found = self._listed(query), None
         else:
-            returned.add(element)
-    return returned.pop() if len(returned) == 1 else None
+            found = [], _UNTYPED
+        self._open.discard(key)
+        self._queries[key] = found
+        return found
+
+    def _set_operation(self, query: exp.SetOperation) -> _Columns:
+        left, others = self._raw(query.this)
+        holder = query.parent
+        if isinstance(holder, exp.CTE) and any(
+            isinstance(table.this, exp.Identifier)
+            and not table.db
+            and table.name.lower() == holder.alias_or_name.lower()
+            for table in query.expression.find_all(exp.Table)
+        ):
+            return left, others  # a recursive CTE is typed by its first query alone
+        right, right_others = self._raw(query.expression)
+        if others is not None or right_others is not None:
+            return [], _not_known((others, right_others)) or _UNTYPED
+        return [
+            (name, _common_type((held, right[i][1])) if i < len(right) else _UNTYPED)
+            for i, (name, held) in enumerate(left)
+        ], None
+
+    def _listed(self, values: exp.Values) -> list[tuple[str, int | None]]:
+        rows = [row.expressions for row in values.expressions if isinstance(row, exp.Tuple)]
+        width = min((len(row) for row in rows), default=0)
+        return [
+            (f"column{i + 1}", _common_type(self.value(row[i]) for row in rows))
+            for i in range(width)
+        ]
+
+    def _select_list(self, select: exp.Select) -> _Columns:
+        found: list[tuple[str, int | None]] = []
+        others: int | None = None
+        for item in select.expressions:
+            if isinstance(item, exp.Star) or (
+                isinstance(item, exp.Column) and isinstance(item.this, exp.Star)
+            ):
+                columns, unlisted = self._starred(select, item)
+                found += columns
+                others = _not_known((others, unlisted))
+            elif _transform_called(item, self.transforms):
+                found += self._declared(self.transforms[item.name.lower()])
+            else:
+                held = item.this if isinstance(item, exp.Alias) else item
+                found.append((output_name(item), self.value(held)))
+        return found, others
+
+    def _starred(self, select: exp.Select, star: exp.Expr) -> _Columns:  # pyright: ignore[reportPrivateImportUsage]
+        """The columns ``star`` of ``select``'s list reads: a USING or NATURAL join's shared ones
+        once, first, as :meth:`_Lineage._star` reads them."""
+        joins = [None, *(select.args.get("joins") or [])]
+        relations = _relations(select)
+        if isinstance(star, exp.Column):
+            read = [r for r in relations if _alias_of(r).lower() == star.table.lower()]
+            return self.relation(read[0], starred=True) if read else ([], _UNTYPED)
+        if len(relations) != len(joins):
+            return [], _UNTYPED if relations else None
+        found: list[tuple[str, int | None]] = []
+        others: int | None = None
+        for relation, join in zip(relations, joins, strict=True):
+            columns, unlisted = self.relation(relation, starred=True)
+            others = _not_known((others, unlisted))
+            theirs = {name.lower() for name, _ in columns}
+            if join is not None and join.args.get("method") == "NATURAL":
+                shared = [name.lower() for name, _ in found if name.lower() in theirs]
+            else:
+                using = join.args.get("using") if join is not None else None
+                shared = [name.name.lower() for name in using or []]
+            both = [*found, *columns]
+            found = [
+                *((name, _common_type(t for n, t in both if n.lower() == name)) for name in shared),
+                *(column for column in both if column[0].lower() not in shared),
+            ]
+        return found, others
+
+    def _declared(self, command: Mapping[str, Any]) -> list[tuple[str, int | None]]:
+        """A transform's or a command's outputs, each by the type it declares."""
+        from provisa.pgcatalog_core.types import IR_TYPES  # noqa: PLC0415
+
+        return [
+            (
+                c["name"],
+                _declared_type(IR_TYPES.get(c["type"], c["type"])) if c.get("type") else _UNTYPED,
+            )
+            for c in command.get("output_columns") or []
+        ]
+
+    def relation(self, relation: exp.Expr, *, starred: bool = False) -> _Columns:  # pyright: ignore[reportPrivateImportUsage]
+        """``relation``'s columns under its column list; ``starred``, as a ``*`` reads them."""
+        columns, others = self._read(relation, starred)
+        if relation.args.get("ordinality"):
+            columns = [*columns, ("ordinality", _type_oids()["int8"])]
+        alias = relation.args.get("alias")
+        given = (alias.args.get("columns") or []) if isinstance(alias, exp.TableAlias) else []
+        if any(isinstance(n, exp.ColumnDef) for n in given):
+            return [(n.name, self._written(n.args.get("kind"))) for n in given], None
+        names = [n.name for n in given]
+        if len(names) > len(columns):
+            return [(name, others or _UNTYPED) for name in names], None
+        return [
+            (names[i] if i < len(names) else name, held) for i, (name, held) in enumerate(columns)
+        ], others
+
+    def _written(self, kind: Any) -> int:
+        """A type as the definition writes it."""
+        oid = _type_oid(kind) if isinstance(kind, exp.DataType) else None
+        return _FOREIGN if oid is None else oid
+
+    def _read(self, relation: exp.Expr, starred: bool) -> _Columns:  # pyright: ignore[reportPrivateImportUsage]
+        if isinstance(relation, exp.Values):
+            return self.query(relation)
+        read = relation if isinstance(relation, exp.Unnest) else relation.this
+        if isinstance(read, (exp.Query, exp.Values)):
+            return self.query(read)
+        if not isinstance(relation, exp.Table) or not isinstance(read, exp.Identifier):
+            if isinstance(relation, exp.Table):
+                if relation.args.get("rows_from"):
+                    return [], _UNTYPED
+                if (command := _command_of(relation, self.commands)) is not None:
+                    return self._declared(command), None
+            return self._function(read, relation)
+        name = relation.name.lower()
+        if not relation.db and (cte := self._cte(relation, name)) is not None:
+            columns, others = self.query(cte.this)
+            names = [n.name for n in _column_list(cte)]
+            return [
+                (names[i] if i < len(names) else held[0], held[1]) for i, held in enumerate(columns)
+            ], others
+        key = f"{relation.db}.{relation.name}".lower() if relation.db else name
+        if key not in self.tables:
+            key = name
+        table = self.tables.get(key)
+        if not table or not any(table.values()):
+            return [], _NOT_HELD
+        listed = table.exposed if starred and isinstance(table, TableTypes) else table
+        found: list[tuple[str, int | None]] = [
+            (column, _declared_type(table[column])) for column in listed
+        ]
+        if isinstance(table, TableTypes):
+            found += [(column, self._table_computed(key, column)) for column in table.computed]
+        return found, None
+
+    def _table_computed(self, table: str, column: str) -> int | None:
+        """The type of computed column ``column`` of ``table``: its expression's, over the
+        table's own columns."""
+        at = (table, column)
+        if at not in self._computing:
+            held = self.tables[table]
+            assert isinstance(held, TableTypes)
+            self._computing[at] = _UNTYPED  # one read in itself is not worked out
+            self._computing[at] = self._computed(
+                exp.select(held.computed[column].copy()).from_(
+                    exp.table_(*reversed(table.split(".", 1)), quoted=True)
+                ),
+                None,
+            )
+        return self._computing[at]
+
+    def _cte(self, relation: exp.Expr, name: str) -> exp.CTE | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The CTE named ``name`` a WITH around ``relation`` defines, nearest first."""
+        holder = self._around(relation)
+        while holder is not None:
+            with_ = holder.args.get("with_") if isinstance(holder, exp.Query) else None
+            for cte in with_.expressions if isinstance(with_, exp.With) else []:
+                if cte.alias_or_name.lower() == name:
+                    return cte
+            holder = self._around(holder)
+        return None
+
+    def _function(self, read: exp.Expr, relation: exp.Expr) -> _Columns:  # pyright: ignore[reportPrivateImportUsage]
+        """The columns of a function read as a relation (:meth:`_Lineage._function`)."""
+        from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
+
+        call = read.expression if isinstance(read, exp.Dot) else read
+        name = _function_name(call)
+        alias = relation.args.get("alias")
+        named = isinstance(alias, exp.TableAlias) and alias.this is not None
+        if name in _FUNCTION_COLUMNS:
+            text = _type_oids()["text"]
+            document = _type_oids()["jsonb" if name.startswith("jsonb") else "json"]
+            key, value = _FUNCTION_COLUMNS[name]
+            return [(key, text), (value, text if name.endswith("_text") else document)], None
+        if name not in _SCALAR_FUNCTIONS:
+            return [], _UNTYPED
+        if isinstance(call, exp.Unnest):
+            arrays = [self.value(array) for array in call.expressions]
+            held: list[int | None] = [_element_type(array) for array in arrays]
+        else:
+            held = [self.value(call)]
+        if len(held) != 1:
+            return [(name, each) for each in held], None
+        returned = held[0]
+        if returned is not None and returned > 0 and TYPES[returned][1] == "record":
+            returned = _UNTYPED
+        return [(_alias_of(relation) if named else name, returned)], None
+
+    # --- values ---
+
+    def column(self, column: exp.Column) -> int | None:
+        """The type of ``column``, read in the SELECT around it or, correlated, one around that:
+        of the relations' column of its name, a whole row's when it names a relation."""
+        name, qualifier = column.name.lower(), column.table.lower()
+        select = self._select_of(column)
+        while select is not None:
+            found: list[int | None] = []
+            unlisted: list[int | None] = []
+            rows = False
+            for relation in _relations(select):
+                alias = _alias_of(relation).lower()
+                if qualifier and alias != qualifier:
+                    continue
+                rows = rows or (not qualifier and alias == name)
+                columns, others = self.relation(relation)
+                held = [t for n, t in columns if n.lower() == name]
+                found += held
+                if not held and others is not None:
+                    unlisted.append(others)
+                if qualifier and not held:
+                    return others if others is not None else _UNTYPED
+            if found:
+                # Several: a USING or NATURAL join's shared column.
+                return _common_type(found)
+            if rows:
+                return _type_oids()["record"]
+            if unlisted:
+                return _not_known(unlisted)
+            select = self._select_of(select)
+        return _UNTYPED
+
+    def given_elsewhere(self, tree: exp.Expr) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The first name read unqualified in ``tree`` that no relation of a SELECT has and
+        another item of its select list is given (:meth:`_Lineage._column` refuses it); None when
+        there is none, or a relation's columns are not known."""
+        for column in tree.find_all(exp.Column):
+            if column.table or isinstance(column.this, exp.Star):
+                continue
+            name = column.name.lower()
+            clause = (
+                column.parent if not isinstance(column.parent, exp.Tuple) else column.parent.parent
+            )
+            select = self._select_of(column)
+            if isinstance(clause, (exp.Group, exp.Ordered, exp.Distinct)):
+                # A bare name there is the output's in PostgreSQL too (:meth:`_Lineage._clause`).
+                select = self._select_of(select) if select is not None else None
+            while select is not None:
+                relations = _relations(select)
+                read = [self.relation(relation) for relation in relations]
+                if any(_alias_of(relation).lower() == name for relation in relations) or any(
+                    others is not None or name in {n.lower() for n, _ in columns}
+                    for columns, others in read
+                ):
+                    break
+                if any(not _within(column, i) for i in _given_names(select).get(name, [])):
+                    return column.name
+                select = self._select_of(select)
+        return None
+
+    def value(self, node: exp.Expr | None) -> int | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The type of the value ``node`` computes."""
+        if node is None:
+            return None
+        key = id(node)
+        if key not in self._values:
+            self._values[key] = _UNTYPED  # a value read in itself is not worked out
+            self._values[key] = self._value(node)
+        return self._values[key]
+
+    def _common(self, nodes: Iterable[Any]) -> int:
+        """The one type of ``nodes``' values, text where each is a string literal."""
+        found = _common_type(self.value(n) for n in nodes if isinstance(n, exp.Expr))
+        return _type_oids()["text"] if found is None else found
+
+    def _value(self, node: exp.Expr) -> int | None:  # pyright: ignore[reportPrivateImportUsage]
+        oids = _type_oids()
+        if isinstance(node, exp.Dot) and isinstance(node.expression, exp.Func):
+            return self.value(node.expression)  # a schema-qualified call
+        if _CALLED in node.meta:
+            named = node.meta[_CALLED]
+            if named not in _GRAMMAR_FUNCTIONS and node.meta[_ARGUMENTS] is not None:
+                return self.call(node)
+        if isinstance(node, exp.Literal):
+            if node.is_string:
+                return None
+            if not node.this.isdigit():
+                # 1.5, 1e3: numeric. A hex, octal or binary integer, or one with underscores: an
+                # integer of the width it is read as, at least int4.
+                return oids["numeric" if any(c in node.this for c in ".eE") else "int8"]
+            number = int(node.this)
+            return oids["int4" if number < 2**31 else "int8" if number < 2**63 else "numeric"]
+        if isinstance(node, (exp.Null, exp.ByteString, exp.UnicodeString, exp.RawString)):
+            return None
+        if isinstance(node, (exp.Boolean, exp.Predicate, exp.Connector, exp.Not, exp.Exists)):
+            return oids["bool"]
+        if isinstance(node, (exp.Cast, exp.TryCast)):
+            return self._written(node.to)
+        if type(node) in _GRAMMAR_VALUES:
+            return oids[_GRAMMAR_VALUES[type(node)]]
+        if isinstance(node, exp.Column):
+            if isinstance(node.this, exp.Star):
+                return oids["record"]
+            return self.column(node)
+        if isinstance(node, exp.JSONExtract):
+            document = self.value(node.this)
+            if (unknown := _not_known((document,))) is not None:
+                return unknown
+            return document if document in (oids["json"], oids["jsonb"]) else _UNTYPED
+        if isinstance(node, (exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Mod, exp.Pow)):
+            return _operator_type(node, self.value(node.this), self.value(node.expression))
+        if isinstance(
+            node,
+            (
+                exp.Paren,
+                exp.Neg,
+                exp.BitwiseNot,
+                exp.Collate,
+                exp.Window,
+                exp.Filter,
+                exp.WithinGroup,
+                exp.IgnoreNulls,
+                exp.RespectNulls,
+            ),
+        ):
+            return self.value(node.this)
+        if isinstance(node, (exp.BitwiseLeftShift, exp.BitwiseRightShift)):
+            return self.value(node.this)
+        if isinstance(node, (exp.BitwiseAnd, exp.BitwiseOr, exp.BitwiseXor)):
+            return _common_type((self.value(node.this), self.value(node.expression)))
+        if isinstance(node, exp.DPipe):
+            return self._joined(node)
+        if isinstance(node, exp.Case):
+            branches = [branch.args.get("true") for branch in node.args.get("ifs") or []]
+            return self._common([*branches, node.args.get("default")])
+        if isinstance(node, (exp.Coalesce, exp.Greatest, exp.Least)):
+            return self._common([node.this, *node.expressions])
+        if isinstance(node, exp.Nullif):
+            return self._common([node.this])
+        if isinstance(node, exp.AtTimeZone):
+            return self._at_time_zone(self.value(node.this))
+        if isinstance(node, exp.Array):
+            return self._array(node)
+        if isinstance(node, exp.Bracket):
+            held = self.value(node.this)
+            if held == oids["jsonb"] or any(isinstance(e, exp.Slice) for e in node.expressions):
+                return held
+            return _element_type(held)
+        if isinstance(node, (exp.Query, exp.Values)):
+            outputs, others = self._raw(node)
+            return outputs[0][1] if len(outputs) == 1 and others is None else _UNTYPED
+        if isinstance(node, (exp.Substring, exp.Trim, exp.Overlay, exp.Normalize)):
+            # A form of PostgreSQL's grammar: of text, or of bytea or bits as they are.
+            held = self.value(node.this)
+            if (unknown := _not_known((held,))) is not None:
+                return unknown
+            if held is None or held in (oids["varchar"], oids["bpchar"], oids["name"]):
+                return oids["text"]
+            return held if held in (oids["text"], oids["bytea"], oids["bit"]) else _UNTYPED
+        named = node.meta.get(_CALLED)
+        if named in _GRAMMAR_RETURNS:
+            arguments = node.meta[_ARGUMENTS]
+            if node.args.get("return_type") or arguments is None or None in arguments:
+                return _UNTYPED  # RETURNING, or another clause, says its type
+            return oids[_GRAMMAR_RETURNS[named]]
+        return _UNTYPED
+
+    def _joined(self, node: exp.DPipe) -> int:
+        """``||``'s type: an array's over an array, jsonb's, bytea's and bits' over two, else
+        text over a text."""
+        from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
+
+        oids = _type_oids()
+        sides = (self.value(node.this), self.value(node.expression))
+        if (unknown := _not_known(sides)) is not None:
+            return unknown
+        known = [t for t in sides if t is not None]
+        for held in known:
+            if held != _FOREIGN and TYPES[held][4] == "A":
+                return held
+        if len(set(known)) == 1:
+            only = known[0]
+            if only in (oids["jsonb"], oids["bytea"], oids["tsvector"], oids["tsquery"]):
+                return only
+            if only in (oids["bit"], oids["varbit"]):
+                return oids["varbit"]
+        if len(known) < 2 or any(t != _FOREIGN and TYPES[t][4] == "S" for t in known):
+            return oids["text"]
+        return _UNTYPED
+
+    @staticmethod
+    def _at_time_zone(held: int | None) -> int:
+        oids = _type_oids()
+        if (unknown := _not_known((held,))) is not None:
+            return unknown
+        if held is None or held in (oids["timestamptz"], oids["date"]):
+            return oids["timestamp"]
+        if held == oids["timestamp"]:
+            return oids["timestamptz"]
+        return oids["timetz"] if held in (oids["time"], oids["timetz"]) else _UNTYPED
+
+    def _array(self, node: exp.Array) -> int:
+        items = node.expressions
+        if not items:
+            return _UNTYPED
+        element = self._common(items)
+        if element < 0:
+            return element
+        name = _type_name(element)
+        # An array of arrays is of the same type, a dimension more.
+        return element if name.startswith("_") else _type_oids().get("_" + name, _UNTYPED)
+
+    def given(self, call: exp.Expr) -> tuple[int | None, ...]:  # pyright: ignore[reportPrivateImportUsage]
+        """The type of each argument ``call`` is written with; one no expression is read from is
+        not known."""
+        found: list[int | None] = []
+        for argument in call.meta[_ARGUMENTS]:
+            if argument is None:
+                found.append(_UNTYPED)
+                continue
+            self._holder[id(argument)] = call
+            found.append(self.value(argument))
+        holder = call.parent
+        if isinstance(holder, exp.WithinGroup) and holder.this is call:
+            # An ordered-set aggregate's aggregated arguments: pg_proc lists them after its
+            # direct ones.
+            order = holder.expression
+            found += [
+                self.value(ordered.this)
+                for ordered in (order.expressions if isinstance(order, exp.Order) else [])
+            ]
+        return tuple(found)
+
+    def call(self, call: exp.Expr) -> int | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The type a call of a pg_catalog function returns: that of the overload PostgreSQL
+        chooses of those taking its arguments, where one is known to be (a polymorphic result is
+        its argument's type). A call of one of Provisa's own is of what its form computes."""
+        overloads = _overloads().get(call.meta[_CALLED])
+        given = self.given(call)
+        if overloads is None:
+            return self._expanded(call)
+        spread = call.meta.get(_SPREAD, False)
+        fitting = _chosen([o for o in overloads if _fits(o, given, spread)], given)
+        returned = {_returned(overload, given) for overload in fitting}
+        if len(returned) == 1:
+            return returned.pop()
+        return _NOT_HELD if fitting and _NOT_HELD in given else _UNTYPED
+
+    def _expanded(self, call: exp.Expr) -> int | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The type of a call of one of Provisa's own functions (:func:`_polyfill_called`): its
+        form's on PostgreSQL, over the call's arguments."""
+        from provisa.transpiler import polyfill  # noqa: PLC0415
+        from provisa.transpiler.polyfill import notation  # noqa: PLC0415
+
+        if not _polyfill_called(call):
+            return _UNTYPED
+        applied = polyfill.GRID.read(call, "postgres")
+        assert applied is not None  # _polyfill_called
+        written = applied.rewritten
+        if isinstance(applied.form, str):
+            form = notation.replacement(
+                applied.form, polyfill.written_in("postgres"), applied.rule.pattern
+            )
+            written = polyfill.graft(form, applied.bindings)
+        if written is None:
+            return _UNTYPED
+        return self._computed(exp.select(written), call)
+
+    def _computed(self, select: exp.Select, holder: exp.Expr | None) -> int | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The type of the one output of ``select``, a statement of Provisa's own making: its
+        calls are read as those of a definition are (:func:`_written_tree`)."""
+        tree = _written_tree(select.sql(dialect="postgres", normalize_functions=False)).copy()
+        self.hold(tree)
+        if holder is not None:
+            self._holder[id(tree)] = holder
+        return self.query(tree)[0][0][1]
+
+
+def _element_type(array: int | None) -> int | None:
+    """The type of an element of ``array``."""
+    from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
+
+    if array is None or array == _FOREIGN:
+        return _UNTYPED
+    if array < 0:
+        return array
+    return TYPES[array][10] if TYPES[array][4] == "A" and TYPES[array][10] else _UNTYPED
+
+
+_Overload = tuple[tuple[int, ...], int, int, int]
+
+
+def _chosen(fitting: list[_Overload], given: tuple[int | None, ...]) -> list[_Overload]:
+    """The overloads of ``fitting``, each taking ``given``, PostgreSQL's func_select_candidate
+    keeps: those matching the most arguments' types exactly, then those taking the preferred type
+    of its category for the most that are cast, then, for a string literal, one of a string."""
+    from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
+
+    def best(score: Callable[[tuple[int, ...]], int]) -> None:
+        nonlocal fitting
+        scores = [score(overload[0]) for overload in fitting]
+        fitting = [o for o, n in zip(fitting, scores, strict=True) if n == max(scores)]
+
+    if len(fitting) < 2:
+        return fitting
+    best(lambda parameters: sum(t == p for t, p in zip(given, parameters, strict=False)))
+    best(
+        lambda parameters: sum(
+            t == p
+            or (
+                t is not None and t > 0 and TYPES[p][1] in _PREFERRED and TYPES[p][4] == TYPES[t][4]
+            )
+            for t, p in zip(given, parameters, strict=False)
+        )
+    )
+    best(
+        lambda parameters: sum(
+            t is None and TYPES[p][4] == "S" for t, p in zip(given, parameters, strict=False)
+        )
+    )
+    return fitting
+
+
+def _returned(overload: _Overload, given: tuple[int | None, ...]) -> int:
+    """The type ``overload`` returns for arguments ``given``."""
+    from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
+
+    parameters, _, variadic, result = overload
+    if TYPES[result][3] != "p" or TYPES[result][1] == "record":
+        return result
+    # A polymorphic result: the type of the arguments given its polymorphic parameters.
+    every = [*parameters[:-1], *[variadic] * len(given)] if variadic else parameters
+    bound = [
+        element
+        for t, p in zip(given, every, strict=False)
+        if t is not None
+        and TYPES[p][3] == "p"
+        and (element := _element_type(t) if "array" in _pseudo(p) else t) is not None
+    ]
+    element = _common_type(bound)
+    if element is None:
+        return _UNTYPED
+    wanted = TYPES[result][1]
+    if wanted in ("anyelement", "anycompatible") and any("range" in _type_name(p) for p in every):
+        return _UNTYPED  # a bound of a range
+    if element < 0 or wanted in ("anyelement", "anycompatible", "anynonarray"):
+        return element
+    if wanted in ("anyarray", "anycompatiblearray"):
+        name = _type_name(element)
+        return element if name.startswith("_") else _type_oids().get("_" + name, _UNTYPED)
+    kind = {"anyrange": "r", "anycompatiblerange": "r", "anyenum": "e"}.get(wanted, "m")
+    return element if TYPES[element][3] == kind else _UNTYPED
+
+
+def _pseudo(parameter: int) -> str:
+    """The name of the array pseudo-type ``parameter`` is; empty for another."""
+    name = _type_name(parameter)
+    return name if name in ("anyarray", "anycompatiblearray") else ""
 
 
 def _pseudo_takes(held: tuple, pseudo: str) -> bool:
@@ -1209,9 +1959,11 @@ def _coerced(given: int, parameter: int) -> bool:
     implicitly (:data:`_IMPLICIT_CASTS`), an array's element by its own."""
     from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
 
-    if given == parameter:
+    if given in (parameter, _NOT_HELD):
         return True
     wanted = TYPES[parameter]
+    if given == _UNTYPED:
+        return wanted[1] in ("any", "anyelement", "anycompatible")
     if given == _FOREIGN:
         # A type pg_catalog does not hold: only a parameter taking any value takes it.
         return wanted[1] in ("any", "anyelement", "anycompatible", "anynonarray")
@@ -1286,7 +2038,7 @@ def _overloaded(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportU
         return True
     if any(argument is None for argument in arguments):
         return False  # an argument no expression is read from: no overload is known to take it
-    given = call.meta.get(_ARGUMENT_TYPES, (None,) * len(arguments))
+    given = call.meta[_ARGUMENT_TYPES]  # every tree a call is judged in is _named_view's
     spread = call.meta.get(_SPREAD, False)
     return any(_fits(overload, given, spread) for overload in overloads)
 
@@ -1372,8 +2124,19 @@ class _Scope:
     """The relations one SELECT reads, by the name each is read by, in order; ``parent``, the
     scope of the query it is nested in (a correlated reference, a LATERAL item's earlier ones)."""
 
-    def __init__(self, parent: "_Scope | None") -> None:
+    def __init__(
+        self,
+        parent: "_Scope | None",
+        given: Mapping[str, list[exp.Alias]] | None = None,
+        ctes: "Mapping[str, _Rows] | None" = None,
+    ) -> None:
         self.parent = parent
+        #: The names its select list gives outputs (:func:`_given_names`), and the CTEs its items
+        #: read, which an item is traced by when another reads its name.
+        self.given = given or {}
+        self.ctes = ctes or {}
+        #: The items being traced so: one that reads its own name is no more than it reads.
+        self.tracing: set[int] = set()
         self.sources: list[tuple[str, _Source]] = []
 
     def lineage(self, key: _Key) -> Lineage:
@@ -1416,8 +2179,9 @@ class _Lineage:
         self.view = view
         self.gov = gov
         self.table_map = gov.table_map
-        #: Each registered table's columns' types, which a call's overload is chosen by.
-        self.columns = column_types(gov)
+        #: The type of each value, by the registered tables' columns, which a call's overload is
+        #: chosen by.
+        self.types = _Types(column_types(gov), transforms, commands)
         self.views = views
         # A semantic definition names a view by its domain as well as by its schema.
         self.view_names = view_names(views, gov.table_map)
@@ -1437,8 +2201,11 @@ class _Lineage:
         self.of_views: dict[str, _Rows] = {}
 
     def parsed(self, definition: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
-        """``definition`` parsed (:func:`_named_view`), held in :attr:`trees`."""
-        tree = _named_view(definition, self.columns)
+        """``definition`` parsed (:func:`_named_view`), held in :attr:`trees`. One holding a form
+        the trace does not read is refused by name (:func:`_refused_form`)."""
+        if (refused := _refused_form(definition)) is not None:
+            raise ViewRelationUntraced(self.view, *refused)
+        tree = _named_view(definition, self.types)
         self.trees.append(tree)
         return tree
 
@@ -1494,9 +2261,26 @@ class _Lineage:
                 self.view, said, f"given {len(names)} column names for {len(outputs)} columns"
             )
         given = [folded_name(name) for name in names]
-        return [
+        renamed = [
             (given[i] if i < len(given) else name, lin) for i, (name, lin) in enumerate(outputs)
         ]
+        counted = Counter(name.lower() for name, _ in renamed)
+        for name in counted:
+            stem, _, number = name.replace(":", "_").rpartition("_")
+            if number.isdigit() and counted[stem] > 1:
+                # An engine that renames the second ``id`` to ``id_1`` reads it by that name.
+                raise ViewRelationUntraced(
+                    self.view, name, f"a name the build engine may give a second {stem!r}"
+                )
+        return renamed
+
+    def require_named_once(self, outputs: Outputs) -> None:
+        """Refuse by name a view two of whose ``outputs`` have one name (:func:`_named_twice`):
+        which of them a stored column holds is not known."""
+        if (twice := _named_twice(name for name, _ in outputs)) is not None:
+            raise ViewRelationUntraced(
+                self.view, twice, "in whatever letter case the name of two of its outputs"
+            )
 
     def of_query(
         self,
@@ -1549,7 +2333,7 @@ class _Lineage:
             return [(n, lin | held) for n, lin in merged], held
         if not isinstance(query, exp.Select):
             raise ViewOutputUntraced(self.view, query.key)
-        scope = _Scope(outer)
+        scope = _Scope(outer, _given_names(query), local)
         for relation in _relations(query):
             scope.sources.append((_alias_of(relation), self._source(relation, local, scope)))
         chosen: set[tuple[int, str]] = set()
@@ -1638,11 +2422,13 @@ class _Lineage:
                 raise ViewOutputUntraced(self.view, node.sql(dialect="postgres"))
             return self._expression(node, scope, ctes)
         named = [lin for out, lin in raw if out == folded_name(node.this)]
-        own = self._find(node, scope) if scope is not None else None
+        # GROUP BY reads an input column of the SELECT's own relations before an output, and an
+        # output before a column of a query around it.
+        own = self._find(node, scope, own=bool(named)) if scope is not None else None
         if named and (output_first or own is None):
             return frozenset().union(*named)
         if own is not None:
-            return own
+            return own.union(*named)  # an engine reads the output of that name first
         raise ViewOutputUntraced(self.view, node.sql(dialect="postgres"))
 
     def _joined_on_names(self, select: exp.Select, scope: _Scope) -> list[list[_Key]]:
@@ -1707,6 +2493,7 @@ class _Lineage:
         if view in self.of_views:
             return self.of_views[view]
         outputs, chosen = self.rows(self.parsed(self.views[view]), {}, None)
+        self.require_named_once(outputs)
         table_id = view_table_id(view, self.table_map)
         if table_id is None:
             self.of_views[view] = (outputs, chosen)
@@ -1774,6 +2561,9 @@ class _Lineage:
 
         names = _column_list(relation)
         said = _alias_of(relation)
+        read = relation.this
+        if relation.args.get("ordinality") and isinstance(read, (exp.Identifier, exp.Subquery)):
+            raise ViewRelationUntraced(self.view, said, "read WITH ORDINALITY")
         if isinstance(relation, exp.Lateral):
             inner = relation.this
             if isinstance(inner, exp.Subquery) and isinstance(inner.this, exp.Values):
@@ -1899,8 +2689,9 @@ class _Lineage:
             outputs.append((column["name"], frozenset({(_COMMAND_OUTPUT, self.token_of[key])})))
         return outputs
 
-    def _find(self, column: exp.Column, scope: _Scope) -> Lineage | None:
-        """What ``column`` reads, resolved as PostgreSQL resolves it: in the nearest scope with a
+    def _find(self, column: exp.Column, scope: _Scope, *, own: bool = False) -> Lineage | None:
+        """What ``column`` reads (in ``scope`` alone when ``own``), resolved as PostgreSQL
+        resolves it: in the nearest scope with a
         relation of its qualifier, or, unqualified, with a relation having a column of its name
         -- every such relation there, else a relation of its name, read as a whole row. None when
         none of them resolves it."""
@@ -1934,16 +2725,44 @@ class _Lineage:
                 rows = [i for i, (a, _) in enumerate(current.sources) if a == folded_name(named)]
                 if rows:
                     return current.whole(rows[0])
-            current = current.parent
+            current = None if own else current.parent
         return None
 
     def _column(self, column: exp.Column, scope: _Scope) -> Lineage:
         """What ``column`` reads (:meth:`_find`). A name none of the scopes resolves is refused
-        (:class:`ViewOutputUntraced`)."""
+        (:class:`ViewOutputUntraced`). One another item of the select list is given
+        (:func:`_given_names`) is read as that output too, an engine with lateral aliases reading
+        it so; and refused where no relation of the SELECT has it, PostgreSQL then reading it from
+        a query around."""
+        current: _Scope | None = scope
+        while current is not None and column.args.get("table") is None:
+            others = [
+                item
+                for item in current.given.get(column.name.lower(), [])
+                if not _within(column, item)
+            ]
+            own = self._find(column, current, own=True)
+            if own is not None:
+                return own | self._given_too(others, current)
+            if others:
+                raise ViewRelationUntraced(
+                    self.view, column.name, "a name another output of its select list is given"
+                )
+            current = current.parent
         found = self._find(column, scope)
         if found is None:
             said = ".".join(p for p in (column.table, column.name) if p)
             raise ViewOutputUntraced(self.view, said)
+        return found
+
+    def _given_too(self, items: list[exp.Alias], scope: _Scope) -> Lineage:
+        """What ``items`` of the select list of ``scope`` are computed from."""
+        found: Lineage = frozenset()
+        for item in items:
+            if id(item) not in scope.tracing:
+                scope.tracing.add(id(item))
+                found |= self._expression(item.this, scope, scope.ctes)
+                scope.tracing.discard(id(item))
         return found
 
     def _expression(
@@ -2079,6 +2898,16 @@ def _command_of(relation: exp.Table, commands: Mapping[str, dict]) -> dict | Non
     return commands.get(target.name.lower())
 
 
+def lost_form(view: str, written: str, resolved: str) -> ViewRelationUntraced | None:
+    """The refusal of ``view`` when its SQL as ``written`` holds what the trace refuses
+    (:func:`_refused_form`) and its ``resolved`` text, rendered from it, does not; None when the
+    text the trace reads shows it, or there is none."""
+    refused = _refused_form(written)
+    if refused is None or _refused_form(resolved) is not None:
+        return None
+    return ViewRelationUntraced(view, *refused)
+
+
 def output_lineage(
     view: str,
     definition: str,
@@ -2113,7 +2942,9 @@ def _traced(
     """:func:`output_lineage` with each code command output still its token
     (:meth:`_Lineage.expand`)."""
     lineage = _Lineage(view, gov, views, transforms, commands)
-    return lineage, lineage.of_query(lineage.parsed(definition), {}, None)
+    outputs = lineage.of_query(lineage.parsed(definition), {}, None)
+    lineage.require_named_once(outputs)
+    return lineage, outputs
 
 
 def lineage_of(outputs: Outputs, name: str) -> Lineage | None:
@@ -2148,17 +2979,46 @@ def _output_named(outputs: Outputs, name: str) -> str | None:
     return out if out is not None else next(iter(cased), None)
 
 
-def column_types(gov: "GovernanceContext") -> dict[str, dict[str, str]]:
+class _ColumnTypes(Mapping[str, TableTypes]):
+    """:func:`column_types`, each table's read when it is asked for."""
+
+    def __init__(self, gov: "GovernanceContext") -> None:
+        self._gov = gov
+        self._ids = {name.lower(): table_id for name, table_id in gov.table_map.items()}
+        self._read: dict[int, TableTypes] = {}
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._ids)
+
+    def __len__(self) -> int:
+        return len(self._ids)
+
+    def __getitem__(self, name: str) -> TableTypes:
+        table_id = self._ids[name]
+        if table_id not in self._read:
+            self._read[table_id] = self._table(table_id)
+        return self._read[table_id]
+
+    def _table(self, table_id: int) -> TableTypes:
+        from provisa.compiler.stage2 import exposed_as  # noqa: PLC0415
+
+        gov = self._gov
+        declared = {c: held or "" for c, held in gov.all_columns.get(table_id, [])}
+        published = gov.published.get(table_id, {})
+        exposed = {c: exposed_as(gov, table_id, c, None) for c in declared}
+        types = {c: held or "" for c, held in gov.parameter_columns.get(table_id, [])}
+        types |= {said: declared[c] for c, said in exposed.items()}
+        types |= {said: declared[held] for said, held in published.items() if held in declared}
+        return TableTypes(
+            declared | types, exposed.values(), dict(gov.computed_columns.get(table_id, []))
+        )
+
+
+def column_types(gov: "GovernanceContext") -> Mapping[str, TableTypes]:
     """Each registered table's columns' declared types, by the table's names lower-cased and by
     each column's physical and published name (``stage2.registered_name``): what a call's
     arguments are typed by when its overload is chosen (:func:`_overloaded`)."""
-    found: dict[str, dict[str, str]] = {}
-    for name, table_id in gov.table_map.items():
-        declared = dict(gov.all_columns.get(table_id, []))
-        published = gov.published.get(table_id, {})
-        declared |= {said: declared[held] for said, held in published.items() if held in declared}
-        found[name.lower()] = declared
-    return found
+    return _ColumnTypes(gov)
 
 
 def tables_read(
@@ -2179,8 +3039,10 @@ def _unknown_calls(
 ) -> list[str]:
     """The name of each call in ``tree`` (:func:`_named_view`), outside a relation, that is none
     of PostgreSQL's own functions (:func:`_postgres_call`), nor a registered transform's (by
-    ``transforms``' lower-cased names), nor ``expanded`` into PostgreSQL's own."""
-    found: list[str] = []
+    ``transforms``' lower-cased names), nor ``expanded`` into PostgreSQL's own. One of
+    PostgreSQL's names that fits no overload only for want of the type of an argument another
+    such call computes is told by that call."""
+    found: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     for call in tree.walk():
         relation = call.parent.parent if isinstance(call.parent, exp.Dot) else call.parent
         if (
@@ -2190,8 +3052,16 @@ def _unknown_calls(
             and not _transform_called(call, transforms)
             and not expanded(call)
         ):
-            found.append(_call_name(call))
-    return found
+            found.append(call)
+    return [
+        _call_name(call)
+        for call in found
+        if not (
+            call.meta.get(_CALLED) in _overloads()
+            and _UNTYPED in (call.meta.get(_ARGUMENT_TYPES) or ())
+            and any(other is not call and _within(other, call) for other in found)
+        )
+    ]
 
 
 def _polyfill_called(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -2206,6 +3076,42 @@ def _polyfill_called(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateIm
         return False
     applied = polyfill.GRID.read(call, "postgres")
     return applied is not None and applied.form is not None
+
+
+def _named_twice(names: Iterable[str]) -> str | None:
+    """The first of ``names`` that is an earlier one's in any letter case, lower-cased; None when none is. A
+    table holds one column of a name, so the build engine renames a second (``id_1``), under
+    whatever name another output may have."""
+    seen: set[str] = set()
+    for name in names:
+        if name.lower() in seen:
+            return name.lower()
+        seen.add(name.lower())
+    return None
+
+
+def untraced_definition(
+    definition: str,
+    transforms: Mapping[str, dict],
+    commands: Mapping[str, dict],
+    columns: Mapping[str, Mapping[str, str]],
+) -> str | None:
+    """REQ-2131: why what the outputs of view ``definition`` are computed from cannot be traced,
+    whoever reads it, naming the form or the name: a form the trace does not read
+    (:func:`_refused_form`), a name no relation of a SELECT has and another output of its select
+    list is given (:meth:`_Types.given_elsewhere`), or two outputs of one name, a ``*`` read as the columns of the registered tables ``columns`` holds. None when it can
+    be. A view it names a reason for is refused when it is defined; one defined before is refused
+    to a reader whose rules narrow what it reads."""
+    if (refused := _refused_form(definition)) is not None:
+        return f"reads {refused[0]!r}, {refused[1]}"
+    types = _Types(columns, transforms, commands)
+    tree = _written_tree(definition).copy()
+    types.hold(tree)
+    if (name := types.given_elsewhere(tree)) is not None:
+        return f"reads {name!r}, a name another output of its select list is given"
+    outputs, _ = types.query(tree)
+    twice = _named_twice(name for name, _ in outputs)
+    return None if twice is None else f"names two outputs {twice!r}, in whatever letter case"
 
 
 def unexpressed_calls(
@@ -2224,7 +3130,8 @@ def unexpressed_calls(
     engine's function of that name. A ``metric('name')`` reference (REQ-1318) is expanded before
     this is asked (``schema_common.check_view_calls``). Read in the definition as written, not
     through the views it reads: each of those was judged when it was defined."""
-    tree = _named_view(definition, columns)
+    held = transforms if isinstance(transforms, Mapping) else {}
+    tree = _named_view(definition, _Types(columns, held, commands))
     known = {name.lower() for name in transforms}
     found = _unknown_calls(tree, known, _polyfill_called)
     lowered = {name.lower(): command for name, command in commands.items()}
@@ -2273,11 +3180,12 @@ def table_reads(
 
     lowered = {name.lower(): command for name, command in commands.items()}
     transformed = {name.lower() for name in transforms}
+    types = _Types(columns, transforms if isinstance(transforms, Mapping) else {}, commands)
     names = view_names(views, table_map)
     found: Counter[int] = Counter()
     pending, seen = [definition], set()
     while pending:
-        tree = _named_view(pending.pop(), columns)
+        tree = _named_view(pending.pop(), types)
         for lateral in tree.find_all(exp.Lateral):
             inner = lateral.this
             call = inner.expression if isinstance(inner, exp.Dot) else inner
@@ -2334,6 +3242,8 @@ def stored_beside(
         read = exp.select("*").from_(table.copy()).sql(dialect="postgres")
         if not own and table_id in tables_read(read, gov.table_map, views, commands):
             return None
+    if untraced_form(select) is not None:
+        return None  # a modified star, or another clause that may say what an output holds
     if len(relations) == 1 and isinstance(select.expressions[0], exp.Star):
         return column if len(select.expressions) == 1 else None
     table = _Source(

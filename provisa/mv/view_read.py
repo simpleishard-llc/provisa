@@ -702,7 +702,11 @@ def _definitions(view_sql_map: dict[str, str], state: Any) -> dict[str, str]:
 
 
 def _built_definitions(view_sql_map: dict[str, str], state: Any) -> _Definitions:
-    """:func:`_definitions` where some view is read from its store: its build's SQL for each."""
+    """:func:`_definitions` where some view is read from its store: its build's SQL for each. One
+    whose SQL holds a form the lineage trace does not read (``transform_view_rules._READ``) that
+    the resolved text no longer shows -- a PIVOT is left out of it, a QUALIFY written otherwise --
+    is refused: neither the trace nor the count of the tables read would see it (REQ-2131)."""
+    from provisa.mv.transform_view_rules import lost_form  # noqa: PLC0415
     from provisa.mv.view_inputs import InputUnresolved, model_definition  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
@@ -723,6 +727,9 @@ def _built_definitions(view_sql_map: dict[str, str], state: Any) -> _Definitions
             definitions[view] = model_definition(view, sql, state.view_context, commands)
         except InputUnresolved as unresolved:
             refused[view] = unresolved
+            continue
+        if (lost := lost_form(view, sql, definitions[view])) is not None:
+            refused[view] = lost
     return _Definitions(definitions, refused)
 
 

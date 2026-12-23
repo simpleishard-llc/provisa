@@ -31,6 +31,7 @@ from provisa.core.schema_org import (
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
+    from provisa.mv.transform_view_rules import TableTypes
 
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.types import (
@@ -1180,22 +1181,50 @@ def check_view_mv(
     check_view_calls(table_name, view_sql)
 
 
-def _registered_column_types(tables: list[dict]) -> dict[str, dict[str, str]]:
+def _registered_column_types(state) -> dict[str, "TableTypes"]:
     """Each registered table's columns' declared types (``state.tables``), by each name a view
-    reads the table by, lower-cased: its table name, its alias, and each qualified by its schema
-    and by its domain."""
-    found: dict[str, dict[str, str]] = {}
-    for table in tables:
-        declared = {
-            column["column_name"]: column["data_type"]
-            for column in table.get("columns", [])
-            if column.get("data_type")
-        }
-        names = {table.get("table_name"), table.get("alias")}
-        for name in [n for n in names if n]:
-            for qualifier in (None, table.get("schema_name"), table.get("domain_id")):
-                key = f"{qualifier}.{name}" if qualifier else name
-                found[key.lower()] = declared
+    reads the table by (``table_spellings.row_spellings``, and its semantic name in the model last
+    built), lower-cased, and by each column's name and the name that model publishes it under. A
+    name of several tables is none's: a view reading it is refused as ambiguous
+    (``readable_inputs``)."""
+    from provisa.compiler.computed_expand import expanded
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.compiler.sql_rewrite import published_columns, semantic_table_name
+    from provisa.compiler.table_spellings import row_spellings
+    from provisa.mv.transform_view_rules import TableTypes
+
+    # Before the first model is built no table or column has another name.
+    model = state.view_context
+    published = {} if model is None else published_columns(model)
+    semantic: dict[int, set[str]] = {}
+    for meta in model.tables.values() if model is not None else []:
+        name = semantic_table_name(meta)
+        semantic.setdefault(meta.table_id, set()).update(
+            (name, f"{domain_to_sql_name(meta.domain_id)}.{name}")
+        )
+    found: dict[str, TableTypes] = {}
+    shared: set[str] = set()
+    for table in state.tables:
+        columns = table.get("columns", [])
+        declared: dict[str, str] = {c["column_name"]: c.get("data_type") or "" for c in columns}
+        served = {c["column_name"] for c in columns if not c.get("native_filter_type")}
+        said = published.get(table["id"], {})
+        types = declared | {name: declared[held] for name, held in said.items() if held in declared}
+        exposed: dict[str, str] = {held: name for name, held in said.items()}
+        computed = table.get("computed_columns")
+        held = TableTypes(
+            types,
+            [exposed.get(name, name) for name in declared if name in served],
+            dict(expanded(table["table_name"], computed, sorted(served))) if computed else {},
+        )
+        # A view's table is read by its last two parts: schema or domain, and name.
+        names = {".".join(parts) for parts in row_spellings(table, None) if len(parts) < 3}
+        for name in {name.lower() for name in names | semantic.get(table["id"], set())}:
+            if name in found:
+                shared.add(name)
+            found[name] = held
+    for name in shared:
+        del found[name]
     return found
 
 
@@ -1205,7 +1234,9 @@ def check_view_calls(table_name: str, view_sql: str) -> None:
     express is refused when it is defined, raising ValueError naming the call. Its
     ``metric('name')`` references are expanded first, as every load expands them
     (``config_loader._expand_view_metrics``): a reference no registered metric answers is
-    refused here, so no saved view stops an org's load. Then a call that resolves, by name,
+    refused here, so no saved view stops an org's load. Then a definition whose outputs cannot be
+    traced to what they are computed from (``transform_view_rules.untraced_definition``): read as
+    it is written, since a rendering of it may leave a clause out. Then a call that resolves, by name,
     arity and argument types, to none of PostgreSQL's own once Provisa's polyfills are expanded,
     nor is a registered transform's (a code command is run only as a relation); or one the
     build engine's dialect has no form of (its lowering's refusal)."""
@@ -1214,17 +1245,24 @@ def check_view_calls(table_name: str, view_sql: str) -> None:
 
     from provisa.api.app import state
     from provisa.compiler.metric_expand import expand_metric_calls_in_sql
-    from provisa.mv.transform_view_rules import unexpressed_calls
+    from provisa.mv.transform_view_rules import unexpressed_calls, untraced_definition
     from provisa.transpiler import are_re2, pg_type_literals, to_char
     from provisa.transpiler.polyfill import notation
 
     expanded, _ = expand_metric_calls_in_sql(view_sql, state.metrics)
     try:
+        columns = _registered_column_types(state)
+        for said in (view_sql, expanded):
+            untraced = untraced_definition(
+                said, state.column_transforms, state.tracked_functions, columns
+            )
+            if untraced is not None:
+                raise ValueError(
+                    f"view {table_name!r} {untraced}: what its outputs are computed from cannot "
+                    "be traced"
+                )
         unexpressed = unexpressed_calls(
-            expanded,
-            state.column_transforms,
-            state.tracked_functions,
-            _registered_column_types(state.tables),
+            expanded, state.column_transforms, state.tracked_functions, columns
         )
         if not unexpressed:
             # REQ-913: admin-rule the view definition an administrator submitted, read where it
