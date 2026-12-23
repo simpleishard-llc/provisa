@@ -951,3 +951,15 @@ def test_the_rounds_stages_play_each_round_as_a_step_of_its_own(tmp_path: Path) 
 def test_the_rounds_stage_plays_the_rounds_asked(tmp_path: Path) -> None:
     steps = _timing_steps(tmp_path, "--stages", "lean-rounds", "--rounds", "2 3")
     assert [s.split()[0] for s in steps] == ["setup", "smoke-lean-rounds", "lean-2", "lean-3"]
+
+
+def test_a_step_keeps_an_answer_of_another_size_than_the_gates(server) -> None:
+    step = ct.throughput_step(
+        _url(server), {"query": "{ x }"}, {}, len(ANSWER) + 1, 1, 1, 0.1, 0.3, cpu={}
+    )
+    assert step["requests"] == 0 and step["errors"] > 0
+    assert step["mismatch"] == {"matched": None, "mismatched": ANSWER.decode()}
+    fine = ct.throughput_step(
+        _url(server), {"query": "{ x }"}, {}, len(ANSWER), 1, 1, 0.1, 0.3, cpu={}
+    )
+    assert fine["mismatch"] is None

@@ -625,6 +625,7 @@ def play(
         "requests": len(samples),
         "errors": len(errors),
         "timeouts": sum(r.get("timeouts", 0) for r in results),
+        "errors_by_cell": dict(sorted(Counter(e["cell"] for e in errors).items())),
         "error_samples": sorted({f"{e['cell']}: {e['error']}" for e in errors})[:ERROR_SAMPLES],
         "cpu_s": cpu_s,
         "wall_s": wall_s,
@@ -725,6 +726,7 @@ def measure_mix(
         "requests": mixed["requests"],
         "errors": mixed["errors"],
         "timeouts": mixed["timeouts"],
+        "errors_by_cell": mixed["errors_by_cell"],
         "error_samples": mixed["error_samples"],
         # every answer's ms by cell, the mix's and each cell's alone: the rounds' margins
         "took_ms": {

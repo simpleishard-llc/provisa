@@ -43,6 +43,7 @@ def _step(product: str, clients: int, n: int, limited: bool = False) -> dict[str
         "concurrency": clients,
         "took_ms": took,
         "timeouts": 0,
+        "errors": 0,
         "p50_ms": took[len(took) // 2 - 1],
         "rps": 1000 * clients / MIDDLE[product] + n,
         "harness_cpu_share": 0.95 if limited else 0.3,
@@ -72,6 +73,8 @@ def _round(n: int, limited: bool = False) -> dict[str, Any]:
                 "product": product,
                 "rps": 500.0 / MIDDLE[product] + n,
                 "timeouts": 0,
+                "errors": 0,
+                "errors_by_cell": {},
                 "distinct_variable_sets": 1234,
                 "took_ms": {"mixed": cells, "alone": cells},
             }
@@ -161,5 +164,22 @@ def test_the_report_counts_verdicts_and_names_the_distinct_variable_sets(
     assert "## Indexed: 3 rounds" in out and "## No index: 3 rounds" in out
     assert "Distinct variable sets played a round: 1,234." in out
     assert "| indexed | Hasura" in out
-    assert "| p50 | 4 | 0 | 0 | 0 | 4 | ahead |" in out
+    assert "| p50 | 4 | 0 | 0 | 0 | 0 | 4 | ahead |" in out
     assert "Best steps starred (client-limited): 0." in out
+
+
+def test_a_case_with_answers_not_the_gates_is_not_compared(tmp_path: Path) -> None:
+    dirs = _dirs(tmp_path, "lean")
+    first = json.loads((dirs[0] / "timing.json").read_text())
+    first["throughput"][0]["steps"][0]["errors"] = 7
+    first["mixed"][0]["errors"] = 3
+    first["mixed"][0]["errors_by_cell"] = {"flat/1": 3}
+    (dirs[0] / "timing.json").write_text(json.dumps(first))
+    rounds = tr.read(dirs)
+    rows = tr.volume_rows(rounds, "hasura")
+    assert rows[0][:2] == ["trips_1", 1]
+    assert rows[0][4] == "Provisa: 7 answers not the gate's: uncompared"
+    assert all(r[4].endswith("ahead") for r in rows[1:])
+    assert tr.mix_rows(rounds, ["provisa", "hasura"])[0][3].endswith("uncompared")
+    cells = {r[0]: r[-1] for r in tr.mix_cell_rows(rounds, ["provisa", "hasura"])}
+    assert cells["flat/1"].endswith("uncompared") and cells["join/10"].endswith("ahead")

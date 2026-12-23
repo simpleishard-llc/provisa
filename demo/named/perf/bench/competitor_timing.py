@@ -101,6 +101,9 @@ KEPT_SAMPLES = 2000
 # The bytes of an answer's ends read for a GraphQL ``errors`` member, which a product may put
 # before or after ``data``.
 ERRORS_SCAN = 4096
+# The bytes of an answer a step keeps when its size is not the gate's, beside the same bytes of
+# one that was: what tells a changed rendering from changed rows.
+MISMATCH_BYTES = 65536
 # The saturating warm-up that proves every product uses every CPU it is given (cores.py): the forms
 # up to this many rows.
 CORES_SIZE = 100
@@ -225,6 +228,8 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
     latencies: list[float] = []
     errors: list[str] = []
     timeouts = [0]
+    # the first answer of the gate's size and the first of another size, each cut short
+    kept: dict[str, str] = {}
     # every answer finished from the go time on, the warm-up's and the window's: the requests the
     # product's and PostgreSQL's CPU over the whole step is shared by
     answered = [0]
@@ -236,6 +241,10 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
             try:
                 ms, status, body = timed_request(client, spec["url"], spec["body"], spec["headers"])
                 failure = answer_failure(status, body, spec["expect_bytes"])
+                which = "matched" if failure is None else "mismatched"
+                if status == 200 and which not in kept:
+                    with lock:
+                        kept.setdefault(which, body[:MISMATCH_BYTES].decode(errors="replace"))
             except httpx.HTTPError as exc:
                 ms, failure = 0.0, f"connection: {type(exc).__name__}: {exc}"
                 if isinstance(exc, httpx.TimeoutException) and measure_at <= time.monotonic():
@@ -270,7 +279,18 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
         "cpu_s": cpu_s,
         "answered": answered[0],
         "timeouts": timeouts[0],
+        "kept": kept,
     }
+
+
+def mismatch_sample(results: Sequence[Mapping[str, Any]]) -> dict[str, str] | None:
+    """The first answer of another size than the gate's that any load process kept, beside the
+    first of the gate's size, each cut to ``MISMATCH_BYTES``: None when every answer matched."""
+    got = next((r["kept"]["mismatched"] for r in results if "mismatched" in r["kept"]), None)
+    if got is None:
+        return None
+    want = next((r["kept"]["matched"] for r in results if "matched" in r["kept"]), None)
+    return {"matched": want, "mismatched": got}
 
 
 def kept_samples(latencies: Sequence[float], cap: int = KEPT_SAMPLES, seed: int = 2396) -> list:
@@ -358,6 +378,8 @@ def throughput_step(
         "errors": len(errors),
         "error_samples": sorted(set(errors))[:ERROR_SAMPLES],
         "timeouts": sum(r["timeouts"] for r in results),
+        # an answer of another size than the gate's beside one of its size, when a step had one
+        "mismatch": mismatch_sample(results),
         # the margin of error's resampled answers (margin.round_of)
         "took_ms": kept_samples(latencies),
         "rps": len(latencies) / window_s,

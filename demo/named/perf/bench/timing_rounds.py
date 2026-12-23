@@ -50,6 +50,8 @@ from nested_report import table
 from raw_bench import read_result
 
 DATABASES = ("indexed", "no index")
+# The verdict of a case one side cannot be compared on (``unusable``).
+UNCOMPARED = "uncompared"
 Result = Mapping[str, Any]
 # A volume case: form and clients
 Case = tuple[str, int]
@@ -115,15 +117,36 @@ def mixes(rounds: Sequence[Result]) -> dict[str, list[Mapping[str, Any]]]:
     return out
 
 
+def mix_unusable(
+    product: str, held: Sequence[Mapping[str, Any]], cell: str | None = None
+) -> str | None:
+    """Why a product's mix (or one cell of it) is not compared, None when it is: an answer other
+    than the gate's in any round. A round that does not record its errors by cell taints every
+    cell."""
+    failed = 0
+    for r in held:
+        by_cell = r.get("errors_by_cell")
+        if cell is None or by_cell is None:
+            failed += r["errors"]
+        else:
+            failed += by_cell.get(cell, 0)
+    return f"{cc.LABEL[product]}: {failed:,} answers not the gate's" if failed else None
+
+
 def mix_rows(rounds: Sequence[Result], products: Sequence[str]) -> list[list[Any]]:
     """One row a competitor: Provisa's and its p50 and requests a second over the whole mix, each
-    difference with its interval and verdict."""
+    difference with its interval and verdict, or why it is not compared."""
     held = mixes(rounds)
     mine = [mix_round(r) for r in held["provisa"]]
     rows = []
     for other in competitors(products):
         theirs = [mix_round(r) for r in held[other]]
         if not mine or not theirs:
+            continue
+        why = [w for p in ("provisa", other) if (w := mix_unusable(p, held[p]))]
+        if why:
+            said = f"{'; '.join(why)}: {UNCOMPARED}"
+            rows.append([cc.LABEL[other], *(["-", "-", said] * len(mg.FIGURES))])
             continue
         row: list[Any] = [cc.LABEL[other]]
         for name in mg.FIGURES:
@@ -151,12 +174,22 @@ def mix_cell_rows(rounds: Sequence[Result], products: Sequence[str]) -> list[lis
         }
         row: list[Any] = [cell, sum(len(r.took_ms) for r in by["provisa"])]
         row += [_figure(by[p], "p50") for p in products]
-        row += [
-            mg.compare(by["provisa"], by[o], "p50", seed=f"cell/{cell}/{o}").said()
-            if by[o] and by["provisa"]
-            else "-"
-            for o in competitors(products)
-        ]
+        for o in competitors(products):
+            why = [
+                w
+                for p in ("provisa", o)
+                if (
+                    w := mix_unusable(
+                        p, [r for r in held[p] if cell in r["took_ms"]["mixed"]], cell
+                    )
+                )
+            ]
+            if why:
+                row.append(f"{'; '.join(why)}: {UNCOMPARED}")
+            elif by[o] and by["provisa"]:
+                row.append(mg.compare(by["provisa"], by[o], "p50", seed=f"cell/{cell}/{o}").said())
+            else:
+                row.append("-")
         rows.append(row)
     return rows
 
@@ -188,16 +221,34 @@ def _form_order(case: Case) -> tuple[int, int, str]:
     return (int(size), clients, family)
 
 
+def unusable(product: str, held: Sequence[Mapping[str, Any]]) -> str | None:
+    """Why a product's rounds of a case are not compared, None when they are: an answer other than
+    the gate's in any round (its other answers are not a fair sample), or a round in which no
+    answer ended in the window and none timed out."""
+    failed = sum(s["errors"] for s in held)
+    if failed:
+        return f"{cc.LABEL[product]}: {failed:,} answers not the gate's"
+    if any(not s["took_ms"] and not s["timeouts"] for s in held):
+        return f"{cc.LABEL[product]}: no answer ended in a round's window"
+    return None
+
+
 def volume_rows(rounds: Sequence[Result], other: str) -> list[list[Any]]:
     """One row a form and client count: Provisa's and ``other``'s p50 and requests a second, each
-    difference with its interval and verdict."""
+    difference with its interval and verdict; a case either side cannot be compared on says why
+    and is ``UNCOMPARED``."""
     steps = steps_by(rounds)
     rows = []
     for case in sorted(steps["provisa"], key=_form_order):
-        mine = [mg.round_of(s) for s in steps["provisa"][case]]
-        theirs = [mg.round_of(s) for s in steps[other].get(case, [])]
-        if not theirs:
+        if case not in steps[other]:
             continue
+        why = [w for p in ("provisa", other) if (w := unusable(p, steps[p][case]))]
+        if why:
+            said = f"{'; '.join(why)}: {UNCOMPARED}"
+            rows.append([case[0], case[1], *(["-", "-", said] * len(mg.FIGURES))])
+            continue
+        mine = [mg.round_of(s) for s in steps["provisa"][case]]
+        theirs = [mg.round_of(s) for s in steps[other][case]]
         row: list[Any] = [case[0], case[1]]
         for name in mg.FIGURES:
             row += [
@@ -218,7 +269,7 @@ def count_rows(
 ) -> list[list[Any]]:
     """The verdicts counted, one row a competitor and figure: of the volume cases and of the mix."""
     rows = []
-    kinds = (mg.AHEAD, mg.TIE, mg.BEHIND, mg.UNDECIDED)
+    kinds = (mg.AHEAD, mg.TIE, mg.BEHIND, mg.UNDECIDED, UNCOMPARED)
     for other, held in volume.items():
         mixed = {r[0]: r for r in mix}.get(cc.LABEL[other])
         for i, name in enumerate(mg.FIGURES):
@@ -387,7 +438,7 @@ def report(played: Mapping[str, Sequence[Result]]) -> str:
                 service_rows(rounds, products),
             ),
         ]
-    kinds = ("ahead", "tie", "behind", "undecided")
+    kinds = ("ahead", "tie", "behind", "undecided", UNCOMPARED)
     out += [
         "## The verdicts counted",
         "",
