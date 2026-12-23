@@ -204,10 +204,6 @@ async def confirm_source_stayed(read: "SourcesRead | None", source_id: str) -> N
 
 
 async def _distrust(state: Any, keys: Iterable[ReplicaKey]) -> None:
-    import logging as _dl
-
-    keys = list(keys)
-    _dl.getLogger("uvicorn.error").warning("DIAGX distrust %s", keys)
     async with state.tenant_db.acquire() as conn:
         for key in keys:
             await replica_state.distrust(conn, key, now=datetime.now(UTC))
@@ -830,6 +826,9 @@ async def build_group(
     loader = _group_loader(state, source)
     if loader is None:
         raise RuntimeError(f"source {source.id!r} gives no group of tables from one read")
+    # REQ-2451: a log's replica holds rows its source no longer gives, and what it is read from is
+    # compared by its definition alone: read on after its source moved, never made anew for it.
+    distrusted = () if getattr(loader, "replica_is_history", False) else tuple(prepared)
 
     def _still_wanted(key: ReplicaKey) -> Any:
         async def still_wanted() -> None:
@@ -859,7 +858,7 @@ async def build_group(
                         by_table,
                         not_moved=lambda: refuse_moved_source(read, source.id),
                     )
-                built = await _if_source_stayed(state, read, source.id, prepared, built)
+                built = await _if_source_stayed(state, read, source.id, distrusted, built)
                 return await _group_results(state, prepared, nodes, built, results, baseline)
             parts: dict[str, GroupPart] = {}
             for key, (src, table, args, address) in prepared.items():
@@ -918,10 +917,10 @@ async def build_group(
                 if isinstance(swapped, BuildOutcome) and swapped.changed:
                     # A new table was swapped in at the address: the row cache ensures it again.
                     forget_ensured(built_at.schema, built_at.table)
-            built = await _if_source_stayed(state, read, source.id, prepared, built)
+            built = await _if_source_stayed(state, read, source.id, distrusted, built)
     except BaseException as failed:
         if isinstance(failed, SourceBeingRebuilt):
-            await _distrust(state, prepared)
+            await _distrust(state, distrusted)
         async with state.tenant_db.acquire() as conn:
             for node in nodes.values():
                 await queue.record_refresh(conn, node, at=datetime.now(UTC), ok=False)
@@ -936,18 +935,18 @@ async def _if_source_stayed(
     state: Any,
     read: "SourcesRead | None",
     source_id: str,
-    prepared: dict[ReplicaKey, tuple[Any, Any, Any, Any]],
+    distrusted: Iterable[ReplicaKey],
     built: dict[str, "BuildOutcome | BaseException"],
 ) -> dict[str, "BuildOutcome | BaseException"]:
     """``built``, the outcomes of one read of ``source_id``, with every table it completed failed
     instead when the source changed connection before they had replaced their rows
-    (:func:`confirm_source_stayed`)."""
+    (:func:`confirm_source_stayed`); ``distrusted`` are those to be built whole for it."""
     from provisa.api.errors import SourceBeingRebuilt
 
     try:
         await confirm_source_stayed(read, source_id)
     except SourceBeingRebuilt as moved:
-        await _distrust(state, prepared)
+        await _distrust(state, distrusted)
         return {
             name: outcome if isinstance(outcome, BaseException) else moved
             for name, outcome in built.items()

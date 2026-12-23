@@ -344,6 +344,7 @@ def make_logs_loader(state: Any) -> Any:
         source_settings(source)
     )
     _load.replica_stamp_column = LANDED_AT  # type: ignore[attr-defined]
+    _load.replica_is_history = True  # type: ignore[attr-defined]
     _load.freshness_probe = _freshness_probe  # type: ignore[attr-defined]
     return _load
 

@@ -331,12 +331,5 @@ def test_a_log_attached(server, billing, logs, n):
             if f"a{k}" not in marks or f"b{k}" not in marks:
                 lost.append((k, marks))
         text = server.dump_stderr_debug().splitlines()
-        kept = [
-            x[:420]
-            for x in text
-            if ("DIAGX" in x and "fire" not in x and "token" not in x)
-            or "failed" in x
-            or "Error" in x
-            or "replica build of" in x
-        ]
-        raise AssertionError(f"LOST {lost}\n" + "\n".join(kept)[-60000:])
+        moved = [x[:300] for x in text if "failed" in x and "replica" in x]
+        assert not lost, f"{lost}\n" + "\n".join(moved)
