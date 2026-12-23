@@ -18,6 +18,7 @@ registered column names, so the FK flag lands on the registered column."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -107,8 +108,13 @@ class _Conn:
         )
         row = MagicMock(alias=None, table_name="t", view_sql=None, domain_id="src1")
         res.fetchone.return_value = row if registered else None
-        res.one.return_value = row
-        res.fetchall.return_value = []
+        # class_identifiers.table_identifiers_of: neither table declares a unique constraint.
+        identified = str(stmt).startswith(
+            "SELECT registered_tables.id, registered_tables.unique_constraints"
+        )
+        res.fetchall.return_value = (
+            [SimpleNamespace(id=i, unique_constraints=[]) for i in (1, 2)] if identified else []
+        )
         return res
 
 
