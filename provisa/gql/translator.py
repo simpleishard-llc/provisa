@@ -2805,6 +2805,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._element_list_labels = element_types
         self._var_table = new_var_table
         self._union_columns = union_columns
+        # The unions a stage draws nodes from, and the type it reads each as, are that stage's.
+        self._union_arms, self._union_types = {}, {}
         self._cte_sources = set(new_var_table.keys())
         self._temporal_kinds = kinds
         self._temporal_zones = zones

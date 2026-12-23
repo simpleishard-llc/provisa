@@ -201,6 +201,18 @@ def test_two_hops_from_one_node_read_it_as_one_type(model):
     ]
 
 
+def test_a_node_a_later_stage_draws_under_the_same_name_is_drawn_anew(model):
+    """The type a stage reads a node as is that stage's: after a WITH that does not carry it, the
+    name is another node's."""
+    rows = model.answer(
+        "MATCH (n) OPTIONAL MATCH (n)-[r]->(m) WITH count(m) AS c "
+        "MATCH (n) OPTIONAL MATCH (n)-[s]->(k) RETURN c, n, s, k"
+    )
+    found = [(_key(r["n"]), r["s"] and r["s"]["type"], _key(r["k"])) for r in rows]
+    assert sorted(found, key=str) == sorted(_OUT, key=str)
+    assert {r["c"] for r in rows} == {3}
+
+
 def test_a_path_s_nodes_take_the_name_of_a_node_of_its_pattern(model):
     rows = model.answer("MATCH p = (n)-->(m) RETURN nodes(p) AS n, relationships(p) AS r")
     found = sorted([_key(x) for x in r["n"]] for r in rows)

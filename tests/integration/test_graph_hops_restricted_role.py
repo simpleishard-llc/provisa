@@ -207,7 +207,8 @@ def _http(boot, role: str, statement: str) -> _Held:
                 return
             if "label" in value and "properties" in value:
                 # HTTP with no domain filter reaches the system domains too: an ontology class's
-                # nodes are the same rows under its own names, judged by ``raw`` alone.
+                # nodes are the same rows under its own names, judged by ``raw`` alone. Bolt's
+                # database of a role (provisa_<role>) holds its business domains only.
                 if value["label"].startswith("Sales:"):
                     held.nodes.append(value["properties"])
                 return
