@@ -101,6 +101,9 @@ async def record_proposals(
     proposals = list(proposals)
     named = {p.entity for p in proposals if normalized[(p.entity, p.surface)] is not None}
     if named:
+        # REQ-2281 (amended 2026-12-14): a name whose text is not told may come from any text
+        # scanned now, so all are recorded, which only withholds more. The scanner always tells it
+        # (``_entity_text.EngineTextSource.settle``).
         read = await load_targets(conn) if target is None else [target]
         for entity in sorted(named):
             await record_found_sources(conn, entity, [(t.table_id, t.column_name) for t in read])

@@ -1661,8 +1661,8 @@ CREATE TABLE IF NOT EXISTS text_entity_names (
 );
 
 -- REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every text column a built-in text
--- entity's builds have read its found names from (the columns scanned at each build), kept after the
--- column is no longer scanned: a found name records no text it was found in, so it is judged by every
+-- entity's found names were read from (each a scan found one in, and those scanned at each build),
+-- kept after the column is no longer scanned: a found name records no text it was found in, so it is judged by every
 -- one of them.
 CREATE TABLE IF NOT EXISTS text_entity_sources (
     entity      TEXT NOT NULL,

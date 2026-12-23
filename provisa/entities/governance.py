@@ -286,8 +286,8 @@ def value_inputs(
 
 
 #: REQ-2282: the source a found name records (``build.FOUND_SOURCE``): one of the texts scanned now
-#: or recorded by a scan or a build of its entity (``found.found_sources``), which one not told, so it is read from
-#: every one of them.
+#: or recorded by a scan or a build of its entity (``found.found_sources``), which one not told, so
+#: it is read from every one of them.
 _FOUND = "text:found"
 
 
@@ -302,8 +302,8 @@ def entity_value_sources(
     through a lookup, the lookup's column and the column referencing it), its alias lists (the
     alias column and its canonical column), its found names (of a built-in text entity: every
     text scanned now, ``texts``, and every one its scans and builds recorded; with none, no
-    column, so they are withheld), and every column its builds recorded (``value_sources``), current or since
-    ungrounded. A reference
+    column, so they are withheld), and every column its builds recorded (``value_sources``),
+    current or since ungrounded. A reference
     names no domain, so two tables of one name are each a column it may be. ``entity`` is a
     ``store.list_entities`` row (a built-in text entity's ``served_rows`` row holds no grounding,
     alias list or record), ``declared`` the ``groundings.entity_sources`` rows, ``tables`` the
@@ -329,8 +329,9 @@ def entity_value_sources(
 
     if is_builtin(entity["name"]):
         add(_FOUND, *texts)
-        # REQ-2282: a built-in text entity is no stored entity: it has no alias lists, and its
-        # ``served_rows`` row, given in place of its ``found.builtin_held_rows`` one, no record.
+        # REQ-2281 (amended 2026-12-14): a built-in text entity is no stored entity: it has no
+        # alias lists, and a row holding no record is one no text was recorded for, so its names
+        # are judged by the texts scanned now, and withheld with none.
         recorded = entity.get("value_sources", ())
     else:
         for a in entity["alias_lists"]:
