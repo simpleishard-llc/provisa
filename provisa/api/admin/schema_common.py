@@ -551,16 +551,16 @@ def logs_refusal(input: SourceInput) -> Optional[MutationResult]:  # REQ-1996, R
     except InvalidLogsSource as exc:
         return MutationResult(
             success=False,
-            message=f"{of} {input.id!r}: {exc}",
+            message=f"{of} {input.id!r}: {client_text(str(exc))}",
             code=codes[0],
             params={"source": input.id, "error": client_text(str(exc))},
         )
     except LogPathRefused as exc:
         return MutationResult(
             success=False,
-            message=f"{of} {input.id!r}: {exc}",
+            message=f"{of} {input.id!r}: {client_text(str(exc))}",
             code=codes[1],
-            params={"source": input.id, "reason": str(exc)},
+            params={"source": input.id, "reason": client_text(str(exc))},
         )
     return None
 

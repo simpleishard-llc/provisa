@@ -46,6 +46,7 @@ vi.mock("../../../hooks/useAdminQueries", async (original) => ({
     sources: [
       { id: "orders-pg", type: "postgresql" },
       { id: "warehouse", type: "snowflake" },
+      { id: "provisa-admin", type: "postgresql", isSystem: true },
     ],
   }),
 }));

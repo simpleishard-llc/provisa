@@ -4655,11 +4655,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 async with bound_to_request_org():
                     await attach(state, source_id, logs_source_id)
             except AttachRefused as refused:
+                reason = client_text(str(refused))
                 return MutationResult(
                     success=False,
-                    message=str(refused),
+                    message=reason,
                     code="schema.log_not_attached",
-                    params={"source": source_id, "reason": str(refused)},
+                    params={"source": source_id, "reason": reason},
                 )
             await count_source_moves(state, await _get_pool())  # REQ-1914: its settings changed
             deleted = await _delete_source(logs_source_id, reader_for(info))  # it rebuilds

@@ -14,6 +14,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from provisa.api.admin.types import MutationResult
+from provisa.api.engine_error_names import client_text, client_value
 
 if TYPE_CHECKING:
     from provisa.api.admin.types import SourceInput
@@ -95,7 +96,7 @@ async def logs_notes(input: SourceInput) -> MutationResult | None:
         try:
             await KeptLog(state, source, log).sample(1)
         except LogUnreadable as exc:
-            notes.append(str(exc))
+            notes.append(client_text(str(exc)))
     if not notes:
         return None
     said = "; ".join(notes)
@@ -131,7 +132,7 @@ async def held_status(state: Any, source_id: str) -> list[dict[str, Any]]:
                     "table": table.table_name,
                     "read_at": None if read is None else read.isoformat(),
                     "rows": None if record is None else record.completed_rows,
-                    "error": None if record is None else record.last_error,
+                    "error": client_value(None if record is None else record.last_error),
                 }
             )
     return out

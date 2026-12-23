@@ -27,7 +27,7 @@ export function LogsFields({ fields, setFields }: Props) {
   const { t } = useTranslation();
   const catalog = useLogCatalog();
   const { sources } = useSources();
-  const holders = sources.filter((s) => holdsLog(s.type));
+  const holders = sources.filter((s) => holdsLog(s.type) && !s.isSystem);
   const id = (control: string) => `logs-${control}`;
   // Another kind of log is in other formats: what the last one was read by is cleared.
   const choosePreset = (name: string) =>

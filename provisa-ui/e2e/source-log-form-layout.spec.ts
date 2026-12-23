@@ -93,7 +93,15 @@ for (const width of [1280, 1900]) {
         for (const { id, type, log } of SOURCES)
           body.data!.sources!.push({
             ...base,
-            ...{ id, type, path: null, host: "db.example.com", port: 5432, database: "app" },
+            ...{
+              id,
+              type,
+              isSystem: false,
+              path: null,
+              host: "db.example.com",
+              port: 5432,
+              database: "app",
+            },
             ...{ mappingJson: log ? JSON.stringify({ log: { query: log } }) : null },
           } as { id: string });
       return route.fulfill({ response, json: body });
