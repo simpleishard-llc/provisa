@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 2b664cfd-3998-4f6d-9533-309c6450b569
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -22,6 +23,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
+import yaml
 
 from provisa.core.port_lease import LEASE_FIRST, LEASE_LAST
 
@@ -174,6 +176,26 @@ def test_no_integration_port_is_used_twice():
     for compose in INTEGRATION_COMPOSE:
         ports.update(_published(compose))
     assert not _twice(ports)
+
+
+def test_a_function_conformance_leg_dials_the_port_its_service_publishes():
+    """scripts/conformance/engine_service.sh starts a leg's service on the compose defaults, moved
+    only by the leg's service-env; the leg's engine-url states the port a second time."""
+    legs = yaml.safe_load((REPO / "scripts/conformance/function_legs.yaml").read_text())["legs"]
+    compose = yaml.safe_load((REPO / "docker-compose.test.yml").read_text())["services"]
+    checked = []
+    for leg in legs:
+        if "service" not in leg:
+            continue
+        moved = dict(word.split("=", 1) for word in leg.get("service-env", "").split())
+        published = set()
+        for spec in compose[leg["service"]]["ports"]:
+            var, default = re.match(r"\$\{(\w+):-(\d+)\}:", spec).groups()
+            published.add(int(moved.get(var, default)))
+        dialled = int(re.search(r"@127\.0\.0\.1:(\d+)", leg["engine-url"])[1])
+        assert dialled in published, leg["engine"]
+        checked.append(leg["service"])
+    assert {"monetdb", "db2", "greenplum"} <= set(checked)
 
 
 def _demo_source_ports() -> dict[str, set[str]]:
