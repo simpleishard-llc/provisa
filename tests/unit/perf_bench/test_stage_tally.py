@@ -56,6 +56,10 @@ def _batch(n: int, transport: str) -> bytes:
     return encode_spans(exporter.get_finished_spans()).SerializeToString()
 
 
+# The request spans _batch reads are its own SDK provider's (tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("sdk_request_spans")
+
+
 @pytest.fixture
 def tally_url() -> Iterator[str]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), receiver.handler(receiver.StageTally()))

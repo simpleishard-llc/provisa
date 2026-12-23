@@ -430,6 +430,11 @@ def request_span(
     if existing is not None:
         yield _RequestFacts(existing)
         return
+    if _recorded_sample is not None and trace_detail() == "normal" and not _in_a_trace():
+        # REQ-2442: a request span with nothing around it is recorded by the span recorder.
+        with _recorded_request_span(tracer, name, transport) as facts:
+            yield facts
+        return
     server = _current_server_span()
     if server is not None:
         server.set_attribute("provisa.transport", transport)
@@ -450,6 +455,185 @@ def request_span(
         finally:
             _request_transport.reset(transport_token)
             _request_span.reset(span_token)
+
+
+# ---------------------------------------------------------------------------
+# REQ-2442 (amended 2026-12-22): a span does as little as possible on the request path. A request
+# span with nothing around it (pgwire, Flight, gRPC without a caller's trace, MCP, Bolt) is a
+# ``RecordedSpan``: it holds what the request already has -- its ids, its start and end, the facts
+# its stages set -- and is current in the request's OpenTelemetry context by its ids alone, as a
+# parent. Ending it is one call into the span recorder (provisa._encoders.trace),
+# which queues it for the module's background thread. Redaction, the recent-spans view, the trace
+# store and the collectors are given it off the request path (provisa.api.otel_setup).
+
+#: The sampling bound of a recorded request span (``trace_id``'s low 64 bits under it are
+#: sampled), as OpenTelemetry's TraceIdRatioBased decides; None while no recorder is in use.
+_recorded_sample: int | None = None
+_record: Any = None
+#: OTLP's SpanKind SERVER on the wire.
+_SERVER_KIND = 2
+_TRACE_ID_LIMIT = (1 << 64) - 1
+_scope_names: "weakref.WeakKeyDictionary[Any, str]" = weakref.WeakKeyDictionary()
+
+
+def use_span_recorder(sample_rate: float | None) -> None:
+    """Record request spans with the span recorder, sampled at ``sample_rate``; None: with the
+    OpenTelemetry SDK (the SDK is disabled, or there is no provider)."""
+    global _recorded_sample, _record
+    if sample_rate is None:
+        _recorded_sample = None
+        return
+    from provisa._encoders import trace as _trace_recorder
+
+    _record = _trace_recorder.record
+    _recorded_sample = round(min(max(sample_rate, 0.0), 1.0) * (_TRACE_ID_LIMIT + 1))
+
+
+def _in_a_trace() -> bool:
+    """Whether a span is current in this context: a request inside one is a child of it."""
+    from opentelemetry import trace as _trace
+
+    return _trace.get_current_span().get_span_context().is_valid
+
+
+def _scope_name(tracer: Any) -> str:
+    """The instrumentation scope a tracer's spans are under (an SDK tracer, or the proxy the API
+    hands out before the provider is installed)."""
+    name = _scope_names.get(tracer)
+    if name is None:
+        from opentelemetry.sdk.trace import Tracer as SdkTracer
+        from opentelemetry.trace import ProxyTracer
+
+        real = tracer._tracer if isinstance(tracer, ProxyTracer) else tracer
+        assert isinstance(real, SdkTracer)  # the recorder is used only with the SDK's provider
+        name = _scope_names[tracer] = real.instrumentation_info.name
+    return name
+
+
+class RecordedSpan:
+    """A request span the span recorder records: what the request holds and nothing more."""
+
+    __slots__ = (
+        "name",
+        "attributes",
+        "events",
+        "trace_id",
+        "span_id",
+        "start_ns",
+        "_scope",
+        "_recording",
+        "__weakref__",
+    )
+
+    def __init__(self, name: str, scope: str, trace_id: int, span_id: int) -> None:
+        self.name = name
+        self._scope = scope
+        self.trace_id = trace_id
+        self.span_id = span_id
+        self.attributes: dict[str, Any] = {}
+        self.events: list[tuple[str, Any, int]] | None = None
+        self._recording = True
+        self.start_ns = time.time_ns()
+
+    def set_attribute(self, key: str, value: Any) -> None:
+        if self._recording:
+            self.attributes[key] = value
+
+    def add_event(self, name: str, attributes: Any = None, timestamp: int | None = None) -> None:
+        if not self._recording:
+            return
+        if self.events is None:
+            self.events = []
+        self.events.append((name, dict(attributes or {}), timestamp or time.time_ns()))
+
+    def is_recording(self) -> bool:
+        return self._recording
+
+    def get_span_context(self) -> Any:
+        from opentelemetry.trace import SpanContext, TraceFlags
+
+        return SpanContext(
+            self.trace_id, self.span_id, is_remote=False, trace_flags=TraceFlags(TraceFlags.SAMPLED)
+        )
+
+    def end(self, failed: BaseException | None = None) -> None:
+        """Hand the span to the recorder: one call, and the span records nothing after it."""
+        self._recording = False
+        status, message = 0, None
+        if failed is not None:
+            import traceback
+
+            status, message = 2, f"{type(failed).__name__}: {failed}"
+            kind = type(failed)
+            module = kind.__module__
+            self._recording = True
+            self.add_event(
+                "exception",
+                {
+                    "exception.type": f"{module}.{kind.__qualname__}"
+                    if module and module != "builtins"
+                    else kind.__qualname__,
+                    "exception.message": str(failed),
+                    "exception.stacktrace": "".join(traceback.format_exception(failed)),
+                    "exception.escaped": "False",
+                },
+            )
+            self._recording = False
+        _record(
+            self.name,
+            self._scope,
+            _SERVER_KIND,
+            self.trace_id,
+            self.span_id,
+            None,
+            self.start_ns,
+            time.time_ns(),
+            self.attributes,
+            status,
+            message,
+            self.events,
+        )
+
+
+@contextmanager
+def _recorded_request_span(tracer: Any, name: str, transport: str) -> "Iterator[Any]":
+    import random
+
+    trace_id = random.getrandbits(128) or 1
+    if (trace_id & _TRACE_ID_LIMIT) >= cast(int, _recorded_sample):
+        # Not sampled: the request has no span, as one the sampler dropped.
+        from opentelemetry.trace import INVALID_SPAN
+
+        yield _RequestFacts(INVALID_SPAN)
+        return
+    from provisa.core.request_context import current_org
+
+    span = RecordedSpan(name, _scope_name(tracer), trace_id, random.getrandbits(64) or 1)
+    span.attributes["provisa.transport"] = transport
+    org_id = current_org.get()
+    if org_id is not None:
+        span.attributes[ORG_ATTRIBUTE] = org_id  # as OrgSpanProcessor records it on a span
+    from opentelemetry import context as _context
+    from opentelemetry import trace as _trace
+
+    # The span is current as an SDK span would be: a child span (debug detail), an instrumentor's
+    # and a code source's traceparent find it as their parent.
+    context_token = _context.attach(
+        _trace.set_span_in_context(_trace.NonRecordingSpan(span.get_span_context()))
+    )
+    span_token = _request_span.set(span)
+    transport_token = _request_transport.set(transport)
+    failed: Exception | None = None
+    try:
+        yield _RequestFacts(span)
+    except Exception as exc:  # recorded as the SDK records an exception through a span, re-raised
+        failed = exc
+        raise
+    finally:
+        span.end(failed)
+        _request_transport.reset(transport_token)
+        _request_span.reset(span_token)
+        _context.detach(context_token)
 
 
 def in_request_span(tracer: TracerProtocol, name: str, *, transport: str) -> Any:
