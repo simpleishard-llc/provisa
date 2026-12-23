@@ -33,6 +33,7 @@ from provisa.compiler.cte_utils import (
     one_with,
     physical_tables,
     reads_of,
+    shown_to,
 )
 from provisa.compiler.governed_relation import (
     OWN_IDENTIFIER,
@@ -2165,6 +2166,12 @@ def _from_items(select: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPr
     return items
 
 
+def _items_shown(select: exp.Select, node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """The FROM items of ``select`` that ``node``, which stands in it, may read
+    (``cte_utils.shown_to``); for ``select`` itself, those its ``*`` stands for."""
+    return [item for item in _from_items(select) if shown_to(item, node)]
+
+
 def _resolve(col: exp.Column, gov_ctx: GovernanceContext) -> tuple[_Relation, str] | None:
     """The governed relation ``col`` reads and the name it exposes the column under: the
     nearest scope with a relation of its qualifier, or, unqualified, one exposing its name."""
@@ -2174,7 +2181,7 @@ def _resolve(col: exp.Column, gov_ctx: GovernanceContext) -> tuple[_Relation, st
     qualifier = _folded(col.args.get("table"))
     scope = col.find_ancestor(exp.Select)
     while scope is not None:
-        for item in _from_items(scope):
+        for item in _items_shown(scope, col):
             relation = _relation(item)
             if qualifier:
                 if (
@@ -2274,7 +2281,7 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
     name = col.name.lower()
     scope = first
     while scope is not None:
-        items = _from_items(scope)
+        items = _items_shown(scope, col)
         if qualifier:
             for item in items:
                 alias = item.args.get("alias")
@@ -2363,7 +2370,7 @@ def _govern_whole_rows(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivate
         while scope is not None:
             hits = [
                 item
-                for item in _from_items(scope)
+                for item in _items_shown(scope, col)
                 if item.args.get("alias") is not None and _folded(item.args["alias"].this) == name
             ]
             if hits:
@@ -2455,7 +2462,7 @@ def _expand_stars(
             for e in select.expressions
         ):
             continue
-        items = _from_items(select)
+        items = _items_shown(select, select)
         expanded: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
         changed = False
         for expr in select.expressions:
@@ -3736,16 +3743,23 @@ def _refuse_unnamed_reads(write: exp.Expr, part: exp.Expr) -> None:  # pyright: 
 
 def _items_given(item: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
     """The relations the FROM item ``item`` shows: itself, or those of the join in its parentheses,
-    which an alias hides; and those of the joins written on it."""
+    which an alias hides; and those of the joins written on it, whatever it may read of them
+    (``cte_utils.shown_to``)."""
     group = isinstance(item, exp.Subquery) and not isinstance(item.this, exp.Query)
     items = _items_given(item.this) if group and not item.args.get("alias") else [item]
     return items + [i for j in item.args.get("joins") or [] for i in _items_given(j.this)]
 
 
 def _shown(select: exp.Select, node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """The relations ``select`` shows ``node``, which stands in it: every one of its FROM, but in
-    FROM itself those before it where it is LATERAL (as a function is), or that its ON joins;
-    none in its WITH, nor in a derived table of its FROM."""
+    """The relations ``select`` shows ``node``, which stands in it: those in its reach
+    (:func:`_in_reach`) but for one a SEMI or ANTI join past which ``node`` stands joined."""
+    return [item for item in _in_reach(select, node) if shown_to(item, node)]
+
+
+def _in_reach(select: exp.Select, node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """Every relation of the FROM of ``select`` for ``node``, which stands in it, but in FROM
+    itself those before it where it is LATERAL (as a function is), or that its ON joins; none in
+    its WITH, nor in a derived table of its FROM."""
     child = node
     while child.parent is not select:
         assert child.parent is not None
@@ -3802,7 +3816,9 @@ class _WriteReads:  # REQ-039
     @cached_property
     def source(self) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
         """The relations of a MERGE's source; none of any other write."""
-        return _items_given(self.write.args["using"]) if isinstance(self.write, exp.Merge) else []
+        if not isinstance(self.write, exp.Merge):
+            return []
+        return [i for i in _items_given(self.write.args["using"]) if shown_to(i, self.write)]
 
     @cached_property
     def outer(self) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]

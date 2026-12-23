@@ -622,6 +622,36 @@ _ANSWERED: dict[str, tuple[str, list[str] | None, list[str] | None]] = {
         "WHEN MATCHED THEN UPDATE SET region = CASE WHEN t.id = 2 THEN 'q' ELSE t.region END",
         *[["w", "q", "w"]] * 2,
     ),
+    "relation joined for its rows alone": (
+        "WHEN MATCHED THEN UPDATE SET region = (SELECT code FROM hr.badge AS x "
+        "SEMI JOIN (SELECT 3 AS id, 'b3' AS ssn) AS y ON x.id = y.id AND ssn = x.code)",
+        *[["w", "b3", "b3"]] * 2,
+    ),
+    "relation joined after one joined for its rows": (
+        "WHEN MATCHED THEN UPDATE SET region = (SELECT max(q.v) FROM hr.badge AS x "
+        "ANTI JOIN (SELECT 2 AS id) AS y ON x.id = y.id "
+        "JOIN (SELECT 3 AS id, 'q' AS v) AS q ON q.id = x.id)",
+        *[["w", "q", "q"]] * 2,
+    ),
+    "target beside a relation joined for its rows": (
+        "WHEN MATCHED THEN UPDATE SET region = (SELECT t.region FROM hr.badge AS x "
+        "SEMI JOIN (SELECT 2 AS id, 'q' AS region) AS y ON x.id = y.id)",
+        *[["w", "w", "w"]] * 2,
+    ),
+    "source's row in a derived table": (
+        "WHEN MATCHED THEN UPDATE SET region = (SELECT z.code FROM (SELECT b.*) AS z)",
+        *[["w", "b2", "b3"]] * 2,
+    ),
+    "source's row in a derived table of a condition": (
+        "WHEN MATCHED AND EXISTS (SELECT 1 FROM (SELECT b.*) AS z WHERE z.code = 'b2') "
+        "THEN UPDATE SET region = 'z'",
+        *[["w", "z", "w"]] * 2,
+    ),
+    "source's row in a query": (
+        "WHEN MATCHED THEN UPDATE SET region = "
+        "(SELECT max(x.code) FROM hr.badge AS x WHERE EXISTS (SELECT b.*))",
+        *[["w", "b4", "b4"]] * 2,
+    ),
     "lambda": (
         f"WHEN MATCHED AND len(list_filter([b.id], x -> x > 2)) = 1 {_SETS}",
         None,
@@ -656,6 +686,67 @@ def test_a_merge_reads_what_the_role_is_served(engine, merge, on_pg, on_duck, hi
             apply_governance(_ON + merge, gov)
         return
     assert [r[3] for r in _after(engine, _ON + merge, gov, _with_secret(_TABLES))] == expected
+
+
+_FOR_ROWS = "(SELECT 2 AS id, 'a' AS ssn, 'a' AS name, 'a' AS v)"
+#: A value read beside a relation a join takes for its rows alone, which gives no column past the
+#: join's own ON. Each names a column of that relation's.
+_BESIDE = {
+    "bare": "SELECT {c} FROM hr.badge AS x {join} {rows} AS y ON x.id = y.id LIMIT 1",
+    "in a star": "SELECT {c} FROM (SELECT * FROM hr.badge AS x {join} {rows} AS y ON x.id = y.id) "
+    "AS z LIMIT 1",
+    "in a condition": "SELECT max(x.code) FROM hr.badge AS x {join} {rows} AS y ON x.id = y.id "
+    "WHERE {c} LIKE '%2%'",
+    "in a later join": "SELECT max(x.code) FROM hr.badge AS x {join} {rows} AS y ON x.id = y.id "
+    "JOIN (SELECT 'x2' AS q) AS w ON {c} = w.q",
+    "in a later query": "SELECT max(w.q) FROM hr.badge AS x {join} {rows} AS y ON x.id = y.id "
+    "CROSS JOIN LATERAL (SELECT {c} AS q) AS w",
+    "in parentheses": "SELECT max({c}) FROM (hr.badge AS x {join} {rows} AS y ON x.id = y.id)",
+    "in a CTE": "WITH z AS (SELECT * FROM hr.badge AS x {join} {rows} AS y ON x.id = y.id) "
+    "SELECT max({c}) FROM z",
+    "named as the target": "SELECT max(t.{c}) FROM hr.badge AS x {join} {rows} AS t ON x.id = t.id",
+    "named as a column": "SELECT max(secret.v) FROM hr.badge AS x {join} {rows} AS secret "
+    "ON x.id = secret.id",
+}
+
+
+@pytest.mark.parametrize("hidden", [True, False], ids=["column list", "no column list"])
+@pytest.mark.parametrize("column", ["ssn", "name"])
+@pytest.mark.parametrize("join", ["SEMI JOIN", "ANTI JOIN", "LEFT SEMI JOIN"])
+@pytest.mark.parametrize("beside", list(_BESIDE.values()), ids=list(_BESIDE))
+@pytest.mark.parametrize(
+    "merge",
+    [
+        "WHEN MATCHED THEN UPDATE SET region = ({})",
+        f"WHEN MATCHED AND EXISTS ({{}}) {_SETS}",
+    ],
+    ids=["value", "condition"],
+)
+def test_a_relation_joined_for_its_rows_gives_no_column(
+    engine, merge, beside, join, column, hidden
+):
+    sql = _ON + merge.format(beside.format(c=column, join=join, rows=_FOR_ROWS))
+    gov = _gov(hidden=hidden, dialect=_dialect(engine))
+    with pytest.raises(PermissionError, match="V003"):
+        apply_governance(sql, gov)
+
+
+@pytest.mark.parametrize("read", ["z.pin", "pin", "z.ssn"])
+def test_a_sources_row_gives_only_what_the_role_is_served(read):
+    sql = f"{_ON}WHEN MATCHED THEN UPDATE SET region = (SELECT {read} FROM (SELECT b.*) AS z)"
+    with pytest.raises(PermissionError, match="V003"):
+        apply_governance(sql, _gov(dialect="duckdb"))
+
+
+@pytest.mark.parametrize("hidden", [True, False], ids=["column list", "no column list"])
+@pytest.mark.parametrize("read", ["z.ssn", "ssn", "z.name", "z.secret", "count(*)"])
+def test_the_targets_row_is_read_by_no_star(engine, read, hidden):
+    sql = (
+        f"{_ON}WHEN MATCHED THEN UPDATE SET region = "
+        f"(SELECT CAST({read} AS text) FROM (SELECT t.*) AS z)"
+    )
+    with pytest.raises(PermissionError, match="V003"):
+        apply_governance(sql, _gov(hidden=hidden, dialect=_dialect(engine)))
 
 
 @pytest.mark.parametrize("hidden", [True, False], ids=["column list", "no column list"])

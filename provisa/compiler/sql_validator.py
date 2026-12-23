@@ -55,7 +55,7 @@ from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
 from provisa.compiler import temp_tables
-from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope
+from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope, shown_to
 from provisa.transpiler import dialects, sqlglot_ext
 from provisa.transpiler.node_names import pg_call_name
 from provisa.compiler.governed_relation import reserved_names_written
@@ -971,8 +971,10 @@ def _extract_eq_pairs(on_expr: exp.Expr) -> list[tuple[str, str, str, str]]:
 def _alias_map(
     select: exp.Select,
     gov_ctx: GovernanceContext,
+    reader: exp.Expr | None = None,
 ) -> dict[str, int]:
-    """Map table alias (or name) → table_id for all physical tables in this SELECT."""
+    """Map table alias (or name) → table_id for all physical tables in this SELECT; for
+    ``reader``, a name or a star standing in it, for those it may read (``cte_utils.shown_to``)."""
     result: dict[str, int] = {}
     from_clause = select.args.get("from_") or select.args.get("from")
     all_tables: list[exp.Table] = []
@@ -981,6 +983,8 @@ def _alias_map(
     for join in select.args.get("joins") or []:
         all_tables += _tables_outside_subqueries(join)
     for tbl in all_tables:
+        if reader is not None and not shown_to(tbl, reader):
+            continue
         tid = _resolve_table_id(tbl, gov_ctx)
         if tid is not None:
             alias = tbl.alias or tbl.name
@@ -1327,7 +1331,7 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
                 continue
             # A star's columns are the ones the role is served (stage2._expand_star); it is
             # refused only when that is none of them.
-            star = _star_violation(expr, am, gov_ctx)
+            star = _star_violation(expr, _alias_map(select, gov_ctx, expr), gov_ctx)
             if star is not None:
                 violations.append(star)
         outputs = _output_names(select)
@@ -1347,7 +1351,7 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
                 # relationship field): read by the engine to join, never returned (REQ-603).
                 continue
             if not tbl_ref:
-                if _unqualified_refused(col, select, am, outputs, gov_ctx):
+                if _unqualified_refused(col, select, outputs, gov_ctx):
                     violations.append(
                         ValidationViolation(
                             "V003",
@@ -1434,7 +1438,6 @@ def _sort_or_group_key(col: exp.Column, select: exp.Select) -> str | None:
 def _unqualified_refused(  # REQ-039
     col: exp.Column,
     select: exp.Select,
-    am: dict[str, int],
     outputs: set[str],
     gov_ctx: GovernanceContext,
 ) -> bool:
@@ -1451,20 +1454,20 @@ def _unqualified_refused(  # REQ-039
     if key == "order" and name in outputs:
         return False
     scope: exp.Expr | None = select
-    scope_am = am
+    scope_am = _alias_map(select, gov_ctx, col)
     in_scope: dict[str, int] = {}
     while isinstance(scope, exp.Select):
         held = _held_by_registered(name, scope_am, gov_ctx)
         if held is not None:
             return held
-        if name in _provided_names(scope):
+        if name in _provided_names(scope, col):
             return False
         if scope is select and key == "group" and name in outputs:
             return False
         in_scope.update({f"{id(scope)}.{alias}": tid for alias, tid in scope_am.items()})
         scope = _nearest_scope(scope)
         if isinstance(scope, exp.Select):
-            scope_am = _alias_map(scope, gov_ctx)
+            scope_am = _alias_map(scope, gov_ctx, col)
     # Nothing resolves the name: refused when a governed relation is in this or an enclosing
     # scope, as a physical column the model does not serve is never passed through.
     return _unqualified_column_refused(name, in_scope, gov_ctx)
@@ -1487,13 +1490,15 @@ def _held_by_registered(name: str, am: dict[str, int], gov_ctx: GovernanceContex
 
 def _provided_names(  # REQ-039
     select: exp.Select,
+    reader: exp.Expr,
 ) -> set[str]:
-    """The column names the sources of ``select`` that no registry governs are known to provide:
+    """The column names the sources of ``select`` that no registry governs, and ``reader`` may read
+    (``cte_utils.shown_to``), are known to provide:
     a CTE's or derived table's columns, VALUES' column1..N, a table function's columns or its
     alias, WITH ORDINALITY's ``ordinality``. A registered or unknown table provides none here."""
     names: set[str] = set()
     for item in _scope_relations(select):
-        if not _in_from_clause(item, select):
+        if not _in_from_clause(item, select) or not shown_to(item, reader):
             continue  # a scalar or IN subquery is no source of the scope's names
         if isinstance(item, exp.Table) and isinstance(item.this, exp.Identifier):
             if names_a_cte_in_scope(item):
@@ -1597,7 +1602,7 @@ def _qualified_relation(  # REQ-039, REQ-2226
     does not name it (REQ-2226)."""
     select = _nearest_scope(col)
     while select is not None:
-        items = _scope_relations(select)
+        items = [i for i in _scope_relations(select) if shown_to(i, col)]
         for item in items:
             if item.alias_or_name != col.table:
                 continue

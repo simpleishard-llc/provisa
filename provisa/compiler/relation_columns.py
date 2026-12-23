@@ -27,7 +27,7 @@ from provisa.compiler.cte_utils import (
     folded,
     folded_identifier,
     relation_named,
-    relations_of,
+    relations_starred,
 )
 from provisa.compiler.naming import table_id_of
 from provisa.transpiler.node_names import pg_call_name
@@ -173,7 +173,7 @@ def _outputs(query: exp.Expr, registered: RegisteredColumns, read: frozenset[int
         else:
             star = projection.this if isinstance(projection, exp.Column) else projection
             one = relation_named(projection) if isinstance(projection, exp.Column) else None
-            stood_for = [one] if isinstance(projection, exp.Column) else relations_of(query)
+            stood_for = [one] if isinstance(projection, exp.Column) else relations_starred(query)
             whole = whole and not any(star.args.values())  # ``* EXCLUDE`` and the like
             for relation in stood_for:
                 given = UNKNOWN if relation is None else columns_given(relation, registered, read)
