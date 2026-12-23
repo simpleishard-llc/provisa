@@ -68,6 +68,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { test, expect } from "./coverage";
+import { E2E_HOST_PORTS } from "./demo-source-containers";
 import { retireSource } from "./retire-source-tables";
 import {
   ASKAMERICA_SERVING_BUDGET_MS,
@@ -235,7 +236,7 @@ test.describe("govdata: source to query through the UI (REQ-1742)", () => {
 });
 
 test.describe("grpc_remote: source to query through the UI (REQ-1742)", () => {
-  const PORT = 51072;
+  const PORT = E2E_HOST_PORTS.specialCases.grpcRemote;
   let server: ChildProcess | null = null;
 
   test.beforeAll(async () => {

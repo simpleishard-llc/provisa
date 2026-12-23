@@ -18,16 +18,14 @@
 // registration flow had zero e2e coverage; every other test only exercised it indirectly via the
 // pre-seeded pet_store baseline fixture.
 //
-// Port range: 358xx-359xx — distinct from source-to-query.spec.ts (33062/33081),
-// engine-swap.spec.ts (33051/33061/33071) and demo-source-containers.ts's shared range
-// (33xxx/35433/36xxx/37xxx/38xxx/39xxx for the chinook/splunk/etc containers this file does not
-// touch).
+// Ports: demo-source-containers.ts E2E_HOST_PORTS.genericRdbms.
 
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { test, expect } from "./coverage";
+import { E2E_HOST_PORTS } from "./demo-source-containers";
 import {
   expectDiscoveredColumns,
   openRegisterForm,
@@ -45,15 +43,15 @@ const PROVISION = path.join(ROOT, "demo", "sources", "provision.py");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const PREFIX = "provisa-s2q-rdbms";
 
-const E2E_MARIADB_PORT = 35810;
-const E2E_TIDB_PORT = 35820;
-const E2E_COCKROACHDB_PORT = 35830;
-const E2E_YUGABYTEDB_PORT = 35840;
-const E2E_CLICKHOUSE_PORT = 35850;
-const E2E_SQLSERVER_PORT = 35860;
-const E2E_ORACLE_PORT = 35870;
-const E2E_GREENPLUM_PORT = 35880;
-const E2E_POSTGRESQL_PORT = 35890;
+const E2E_MARIADB_PORT = E2E_HOST_PORTS.genericRdbms.mariadb;
+const E2E_TIDB_PORT = E2E_HOST_PORTS.genericRdbms.tidb;
+const E2E_COCKROACHDB_PORT = E2E_HOST_PORTS.genericRdbms.cockroachdb;
+const E2E_YUGABYTEDB_PORT = E2E_HOST_PORTS.genericRdbms.yugabytedb;
+const E2E_CLICKHOUSE_PORT = E2E_HOST_PORTS.genericRdbms.clickhouse;
+const E2E_SQLSERVER_PORT = E2E_HOST_PORTS.genericRdbms.sqlserver;
+const E2E_ORACLE_PORT = E2E_HOST_PORTS.genericRdbms.oracle;
+const E2E_GREENPLUM_PORT = E2E_HOST_PORTS.genericRdbms.greenplum;
+const E2E_POSTGRESQL_PORT = E2E_HOST_PORTS.genericRdbms.postgresql;
 // saphana/greenplum only actually run in CI (ubuntu-latest is a real amd64 Linux host) — both are
 // verified live against a real amd64 Docker host (saphana: a temporary Vultr instance, this
 // session; greenplum: amd64-only image, never runnable under this repo's arm64 local dev). Locally
@@ -63,7 +61,9 @@ const E2E_POSTGRESQL_PORT = 35890;
 // by ui-e2e-core.yml specifically (see that workflow's own env block).
 const RUNNING_IN_CI = process.env.CI === "true";
 const E2E_SAPHANA_HOST = process.env.PROVISA_DEMO_SAPHANA_HOST ?? "localhost";
-const E2E_SAPHANA_PORT = Number(process.env.PROVISA_DEMO_SAPHANA_PORT ?? 39041);
+const E2E_SAPHANA_PORT = Number(
+  process.env.PROVISA_DEMO_SAPHANA_PORT ?? E2E_HOST_PORTS.genericRdbms.saphana,
+);
 const E2E_SAPHANA_PASSWORD = process.env.PROVISA_DEMO_SAPHANA_PASSWORD ?? "HXEHana1";
 
 // pyodbc/unixODBC + "ODBC Driver 18 for SQL Server" must be present on the HOST running this
@@ -121,6 +121,8 @@ function provision(cmd: "up" | "down", source: string): void {
     PROVISA_DEMO_GREENPLUM_PORT: String(E2E_GREENPLUM_PORT),
     PROVISA_DEMO_POSTGRESQL_PORT: String(E2E_POSTGRESQL_PORT),
     PROVISA_DEMO_SAPHANA_PORT: String(E2E_SAPHANA_PORT),
+    PROVISA_DEMO_SAPHANA_PORT_39013: String(E2E_HOST_PORTS.genericRdbms.saphanaSystemDb),
+    PROVISA_DEMO_SAPHANA_PORT_39017: String(E2E_HOST_PORTS.genericRdbms.saphanaSystemDbSql),
     PROVISA_DEMO_SAPHANA_PASSWORD: E2E_SAPHANA_PASSWORD,
   };
   execFileSync(PYTHON, [PROVISION, cmd, "--prefix", PREFIX, source], { stdio: "inherit", env });

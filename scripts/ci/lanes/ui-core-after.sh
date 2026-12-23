@@ -32,7 +32,6 @@
 # 4. Removes the credential files the prepare script wrote.
 # Each step runs even when an earlier one failed; the script fails if any did.
 set -euo pipefail
-[ -f /tmp/port-probe.txt ] && sort -u /tmp/port-probe.txt
 set +x
 
 status=0

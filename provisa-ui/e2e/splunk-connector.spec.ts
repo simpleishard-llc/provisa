@@ -8,6 +8,7 @@
 import https from "https";
 import { spawnSync } from "child_process";
 import { test, expect, TRINO_BACKEND_URL, routeUiToTrinoBackend } from "./coverage";
+import { E2E_HOST_PORTS } from "./demo-source-containers";
 import { retireSourceTables, testSourceId } from "./retire-source-tables";
 import { isAssignableDomain } from "../src/lib/internalDomains";
 import { addSourceOfType, listedTableNames } from "./source-to-query-helpers";
@@ -27,14 +28,16 @@ const ADMIN_GQL = `${TRINO_BACKEND_URL}/admin/graphql`;
 
 // Splunk management port — mapped to host from Docker container.
 // Must match the -p flag in beforeAll's docker run command.
-const SPLUNK_MGMT_PORT = Number(process.env.SPLUNK_MGMT_PORT ?? 8089);
+const SPLUNK_MGMT_PORT = Number(
+  process.env.SPLUNK_MGMT_PORT ?? E2E_HOST_PORTS.splunkConnector.management,
+);
 const SPLUNK_URL = `https://localhost:${SPLUNK_MGMT_PORT}`;
 
 // Splunk source config seen by Trino:
 // The container is joined to provisa_default with alias "splunk" so Trino
 // resolves it at splunk:8089 on the project network (container port unchanged).
 const SPLUNK_HOST = "splunk";
-const SPLUNK_PORT = 8089;
+const CONTAINER_SPLUNK_PORT = 8089;
 
 // Must match SPLUNK_PASSWORD set in the docker run command below.
 const SPLUNK_ADMIN_PASSWORD = "Provisa_2026!";
@@ -233,7 +236,7 @@ test("splunk connector: add source and query internal_server", async ({ page }) 
   // underlying <input> element directly — selectors target data-testid with no child combinator.
   await page.waitForSelector('[data-testid="splunk-host-input"]', { timeout: 10000 });
   await page.locator('[data-testid="splunk-host-input"]').fill(SPLUNK_HOST);
-  await page.locator('[data-testid="splunk-port-input"]').fill(String(SPLUNK_PORT));
+  await page.locator('[data-testid="splunk-port-input"]').fill(String(CONTAINER_SPLUNK_PORT));
   await page.locator('[data-testid="splunk-auth-token-input"]').fill(sessionKey);
 
   // Check "Disable SSL Validation" — Splunk uses self-signed cert in Docker

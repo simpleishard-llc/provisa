@@ -16,9 +16,8 @@
 // SELECT). ingest is the exception: it is a synchronous HTTP push receiver, so POST-then-SELECT
 // needs no retry loop.
 //
-// Port range: 378xx, distinct from source-to-query.spec.ts's mysql/trino (330xx), demo-source-
-// containers.ts's fixture ports (33xxx/35xxx/36xxx/37474/37687/37117/38xxx/39xxx), and the other
-// parallel agents' spec files. The RSS/WebSocket fixture servers are started IN-PROCESS by this
+// Ports: demo-source-containers.ts E2E_HOST_PORTS.streaming. The RSS/WebSocket
+// fixture servers are started IN-PROCESS by this
 // spec file itself (Node's own http module / the `ws` package) — no docker container needed for
 // either. Kafka (REQ-1766) needs a real broker — demo/sources/kafka's compose fixture, started/
 // stopped via provision.py the same way source-to-query-generic-rdbms.spec.ts does for its own
@@ -33,6 +32,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 
 import { test, expect } from "./coverage";
+import { E2E_HOST_PORTS } from "./demo-source-containers";
 import {
   expectDiscoveredColumns,
   openRegisterForm,
@@ -51,10 +51,10 @@ import {
   retireTestSourcesTables,
 } from "./source-to-query-helpers";
 
-const E2E_RSS_PORT = 37801;
-const E2E_WS_PORT = 37802;
-const E2E_KAFKA_PORT = 37803;
-const E2E_KAFKA_SCHEMA_REGISTRY_PORT = 37804;
+const E2E_RSS_PORT = E2E_HOST_PORTS.streaming.rss;
+const E2E_WS_PORT = E2E_HOST_PORTS.streaming.websocket;
+const E2E_KAFKA_PORT = E2E_HOST_PORTS.streaming.kafka;
+const E2E_KAFKA_SCHEMA_REGISTRY_PORT = E2E_HOST_PORTS.streaming.kafkaSchemaRegistry;
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PROVISION = path.join(ROOT, "demo", "sources", "provision.py");
