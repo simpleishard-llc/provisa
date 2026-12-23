@@ -115,20 +115,20 @@ describe("the pii toggle's reason form", () => {
     await saved();
   });
 
-  // The menu draws the toggle inside the label that names it, and the form with it: a browser
-  // answers a click on the form's ground by pressing the toggle, which closes the form. jsdom does
-  // not (it takes the dropdown's tabindex for a control), so what is read is whether the form
-  // keeps the click from the label.
-  it("keeps a click on its ground from the label it stands in, and leaves its controls theirs", async () => {
+  // A label the form stood in would answer a click on the form's ground by pressing the toggle, which
+  // closes the form. jsdom does not (it takes the dropdown's tabindex for a control), so what is
+  // read is that the form stands in no label.
+  it("keeps the form open for a click on its ground, and leaves its controls theirs", async () => {
     renderHead(true);
     mouseClick(screen.getByTestId("panel-actions-more"));
     mouseClick(screen.getByTestId("glossary-pii-toggle"));
     const reason = await screen.findByTestId("glossary-pii-reason");
     const form = screen.getByTestId("glossary-pii-form");
-    expect(form.closest("label")).not.toBeNull();
+    expect(form.closest("label")).toBeNull();
     const notPrevented = fireEvent.click;
-    expect(notPrevented(form)).toBe(false);
+    expect(notPrevented(form)).toBe(true);
     expect(notPrevented(reason)).toBe(true);
     expect(notPrevented(screen.getByTestId("glossary-pii-apply"))).toBe(true);
+    expect(screen.getByTestId("glossary-pii-form")).toBeInTheDocument();
   });
 });
