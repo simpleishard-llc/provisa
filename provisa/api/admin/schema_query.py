@@ -2240,7 +2240,7 @@ class Query:  # REQ-021, REQ-042
         from provisa.api.admin._neo4j_registration import preview_neo4j
 
         pool = await _get_pool()
-        async with pool.acquire() as conn:
+        async with pool.acquire() as conn, _bound_to_request_org():  # its ${secret:NAME}
             return await preview_neo4j(cast("Connection", conn), source_id, cypher)
 
     @strawberry.field
@@ -2253,7 +2253,7 @@ class Query:  # REQ-021, REQ-042
         from provisa.api.admin._query_api_registration import preview_sparql
 
         pool = await _get_pool()
-        async with pool.acquire() as conn:
+        async with pool.acquire() as conn, _bound_to_request_org():  # its ${secret:NAME}
             return await preview_sparql(cast("Connection", conn), source_id, query)
 
     @strawberry.field
@@ -2271,7 +2271,7 @@ class Query:  # REQ-021, REQ-042
         from provisa.api.admin._query_api_registration import preview_pipeline
 
         pool = await _get_pool()
-        async with pool.acquire() as conn:
+        async with pool.acquire() as conn, _bound_to_request_org():  # its ${secret:NAME}
             return await preview_pipeline(
                 cast("Connection", conn),
                 source_id,
@@ -2294,7 +2294,7 @@ class Query:  # REQ-021, REQ-042
         from provisa.api.admin._query_api_registration import preview_es_search
 
         pool = await _get_pool()
-        async with pool.acquire() as conn:
+        async with pool.acquire() as conn, _bound_to_request_org():  # its ${secret:NAME}
             return await preview_es_search(
                 cast("Connection", conn),
                 source_id,
@@ -2317,7 +2317,7 @@ class Query:  # REQ-021, REQ-042
         from provisa.api.admin._query_api_registration import preview_qdrant_search
 
         pool = await _get_pool()
-        async with pool.acquire() as conn:
+        async with pool.acquire() as conn, _bound_to_request_org():  # its ${secret:NAME}
             return await preview_qdrant_search(
                 cast("Connection", conn),
                 source_id,
@@ -2369,7 +2369,7 @@ class Query:  # REQ-021, REQ-042
         from provisa.api.admin._query_api_registration import preview_cosmos_query
 
         pool = await _get_pool()
-        async with pool.acquire() as conn:
+        async with pool.acquire() as conn, _bound_to_request_org():  # its ${secret:NAME}
             return await preview_cosmos_query(
                 cast("Connection", conn),
                 source_id,

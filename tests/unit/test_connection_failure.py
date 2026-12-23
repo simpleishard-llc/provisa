@@ -307,3 +307,56 @@ def test_provisas_own_words_on_a_server_are_told_with_a_credential_held():
         pr.ServerLifecycleError("pgwire server on port 1 already running"),
     ):
         assert str(own) in cf.connection_refusal("s", own, credential=True).message
+
+
+async def test_a_password_postgresql_refuses_is_not_told_as_a_timeout(monkeypatch):
+    """The pool waits, and says only that it did; the server's answer is what is told."""
+    import psycopg
+    from psycopg_pool import PoolTimeout
+
+    from provisa.executor.drivers import postgresql
+
+    pool = MagicMock(**{"wait.side_effect": PoolTimeout("pool initialization incomplete")})
+    monkeypatch.setattr(postgresql, "ConnectionPool", lambda **_: pool)
+    refused = psycopg.OperationalError('FATAL: password authentication failed for user "u"')
+    monkeypatch.setattr(psycopg, "connect", MagicMock(side_effect=refused))
+    with pytest.raises(psycopg.OperationalError) as raised:
+        await postgresql.PostgreSQLDriver().connect("h", 5432, "d", "u", "x")
+    assert cf.kind(raised.value) == cf.SIGN_IN
+    pool.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("field", "runs", "given"),
+    [
+        ("sparql_preview", "preview_sparql", {"query": "q"}),
+        ("mongo_pipeline_preview", "preview_pipeline", {"native_query": "q", "arguments": []}),
+        ("es_search_preview", "preview_es_search", {"native_query": "q", "arguments": []}),
+        ("qdrant_search_preview", "preview_qdrant_search", {"native_query": "q", "arguments": []}),
+        ("cosmos_query_preview", "preview_cosmos_query", {"native_query": "q", "arguments": []}),
+    ],
+)
+async def test_a_preview_reads_the_orgs_secrets(monkeypatch, field, runs, given):
+    """The form's credential is a ``${secret:NAME}``: a preview resolves it in the org's vault."""
+    from provisa.api.admin import _query_api_registration as registration
+    from provisa.api.admin import schema_query as sq
+
+    bound = []
+
+    @contextlib.asynccontextmanager
+    async def _binds():
+        bound.append(True)
+        yield
+        bound.clear()
+
+    async def _preview(*_args):
+        return list(bound)
+
+    pool = MagicMock()
+    pool.acquire.return_value = contextlib.nullcontext()
+    monkeypatch.setattr(sq, "require_capability", lambda *_: None)
+    monkeypatch.setattr(sq, "_get_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr(sq, "_bound_to_request_org", _binds)
+    monkeypatch.setattr(registration, runs, _preview)
+    resolver = getattr(sq.Query, field)
+    assert await resolver(sq.Query(), cast(Any, None), source_id="s", **given) == [True]

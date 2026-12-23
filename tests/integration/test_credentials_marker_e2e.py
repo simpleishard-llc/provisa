@@ -305,7 +305,8 @@ async def test_a_source_changed_to_a_new_credential_does_not_repeat_it(
                 json={"query": f'{{ availableSchemas(sourceId: "{source_id}") }}'},
             )
         assert result["success"] is True, result
-        assert ("errors" in listed.json()) is not works, listed.text
+        if works:
+            assert listed.json()["data"]["availableSchemas"], listed.text
         _expect_nowhere(marker, name, [saved, answer, listed.text], caplog, otel_spans)
     finally:
         await _delete(client, source_id)

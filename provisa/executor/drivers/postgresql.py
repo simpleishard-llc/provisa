@@ -65,7 +65,7 @@ from psycopg.types.datetime import (
     TimetzLoader,
 )
 from psycopg.types.string import TextLoader
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
@@ -1119,12 +1119,21 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
             name=f"postgresql:{host}:{port}/{database}",
             open=True,
         )
+        waited: PoolTimeout | None = None
         try:
             # min_pool connections open now, so an unreachable source fails at registration.
             pool.wait(timeout=self._ACQUIRE_TIMEOUT)
+        except PoolTimeout as exc:
+            waited = exc
         except BaseException:
             pool.close()
             raise
+        if waited is not None:
+            pool.close()
+            # The pool only logs why it could not connect. One connection of its own says it: a
+            # refused password is told as one (REQ-2457), not as a server that cannot be reached.
+            psycopg.connect(**{**self._conn_kwargs(), "connect_timeout": 5}).close()
+            raise waited
         self._use(pool)
 
     def _use(self, pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
