@@ -23,6 +23,7 @@ import dataclasses
 import itertools
 import time
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -263,25 +264,58 @@ def test_each_org_environment_has_its_own_table():
     assert view.known(ORG, key) == (False, None)
 
 
+_ID, _NAME = ["id", "bigint"], ["name", "text"]
+_TYPES = dict([_ID, _NAME])
+
+
+def _pets(*columns: str, types: dict[str, str | None] | None = None, **kw):
+    """The pets table as a model that declares ``columns`` registers it: each model's is a new
+    object, as each generation of the registry's copy is."""
+    return _table(
+        "pets-db",
+        "pets",
+        columns=[
+            SimpleNamespace(
+                name=name,
+                data_type=(types or _TYPES)[name],
+                native_type=None,
+                native_filter_type=None,
+                embedding=False,
+                is_primary_key=name == "id",
+            )
+            for name in columns
+        ],
+        **kw,
+    )
+
+
+def _reload(state, table, *, stamp: int) -> None:
+    """This worker loads the model at ``stamp``, in which ``table`` stands as given. No
+    convergence runs: the worker only answers queries."""
+    state.config.tables[:] = [table]
+    state.model_stamp = stamp
+    state.replica_routes = dataclasses.replace(state.replica_routes)
+
+
 def test_a_definition_change_on_a_worker_that_only_answers_queries():
-    """Convergence runs only in processes that do background work; there the standing copy that
-    cannot answer the model is not read until its rebuild. A worker that only answers queries
-    never hears of the definition it waits for: there the copy is served, as the old rule served
-    it. In both the facts give the old rule's verdict; this pins that verdict, gap included (a
-    query-only worker serves a copy that lacks a column added to the model until the rebuild
-    lands), for the change that judges fit against the model on every worker."""
+    """Convergence runs only in processes that do background work; there it says which standing
+    copy cannot answer the model. A worker that only answers queries never hears of it: its reads
+    judge the copy by the columns their own model declares. Neither serves a copy that lacks a
+    column added to the model until the rebuild lands."""
     key = ("src", "public", "t")
     source = _source("src")
-    table = _table("src", "t", cache_ttl=60)
+    table = _pets("id", "name", cache_ttl=60)
     rule = replica_rule(source, table, None)
-    record = _landed(key, age=1.0, definition="d1")
+    record = dataclasses.replace(_landed(key, age=1.0, definition="d1"), built_columns=[_ID])
     background, answering = ReplicaStateView(), ReplicaStateView()
     for view in (background, answering):
         view.read(ORG, key, record)
+        assert view.serves(ORG, key, record)
     at = model_epochs.current()
     background.await_definition(ORG, key, "d2")
     assert model_epochs.current() != at
-    for view, fresh in ((background, False), (answering, True)):
+    answering.model_declares(ORG, key, table, platform="postgres", stamp=1)
+    for view in (background, answering):
         if not view.known(ORG, key)[0]:
             view.read(ORG, key, record)  # the read re-reads the record
         verdict, _held = view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)
@@ -295,14 +329,142 @@ def test_a_definition_change_on_a_worker_that_only_answers_queries():
             role=None,
             now=NOW,
         )
-        assert (verdict == freshness.FRESH) is old is fresh
+        assert (verdict == freshness.FRESH) is old is False
+        # What the compiled adapter reads, which asks the facts alone.
+        facts = view.facts(ORG).judge(key, rule, protected=False, store=STORE, now=NOW)
+        assert facts[0] == freshness.PYTHON
     # The rebuild of the definition lands: both serve it.
-    rebuilt = dataclasses.replace(record, definition_hash="d2")
+    rebuilt = dataclasses.replace(record, definition_hash="d2", built_columns=[_ID, _NAME])
     for view in (background, answering):
         view.read(ORG, key, rebuilt)
         assert (
             view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)[0] == freshness.FRESH
         )
+
+
+def _raw(state, table) -> int:
+    """The facts' own verdict on a read of ``table`` now: all the compiled adapter asks."""
+    return (
+        view_for(state)
+        .facts(current_org.get(None))
+        .judge(
+            _key(table),
+            replica_rule(state.config.sources[0], table, None),
+            protected=False,
+            store=STORE,
+            now=time.time(),
+        )[0]
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_query_only_worker_does_not_serve_a_copy_without_an_added_column(wiring, plane):
+    """No convergence runs in this process: the read itself finds that the copy lacks a column its
+    model declares, asks for the build and waits for it, as for a replica that is not there."""
+    before = _pets("id")
+    state = _state([_source("pets-db")], [before], _Backend(), plane)
+    await _built(plane, before)
+    assert (await _residency(state, {"pets-db"})).built == []
+    assert _raw(state, before) == freshness.FRESH
+
+    after = _pets("id", "name")
+    wiring.columns[_key(after)] = [_ID, _NAME]
+    _reload(state, after, stamp=2)
+    assert (await _residency(state, {"pets-db"})).built == [("pets-db", "pets")]
+    assert wiring.built == [_key(after)]
+    assert _raw(state, after) == freshness.FRESH
+    assert (await _residency(state, {"pets-db"})).built == []  # the rebuilt copy is served
+    assert wiring.built == [_key(after)]
+
+
+@pytest.mark.asyncio
+async def test_a_retyped_column_is_not_served_and_a_removed_one_is(wiring, plane):
+    """The rule convergence keeps (``replica_converge.still_answers``): a column retyped is one
+    the copy lacks; one removed leaves a copy that answers all the model can ask."""
+    both = _pets("id", "name")
+    state = _state([_source("pets-db")], [both], _Backend(), plane)
+    await _built(plane, both)
+    _reload(state, _pets("id"), stamp=2)
+    assert (await _residency(state, {"pets-db"})).built == []
+    wiring.columns[_key(both)] = [["id", "text"]]
+    _reload(state, _pets("id", types={"id": "text"}), stamp=3)
+    assert (await _residency(state, {"pets-db"})).built == [("pets-db", "pets")]
+
+
+@pytest.mark.asyncio
+async def test_a_table_with_a_column_of_no_resolved_type_is_not_judged(wiring, plane):
+    """As convergence does: no build can be made of it until its types are resolved."""
+    pets = _pets("id")
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    await _built(plane, pets)
+    _reload(state, _pets("id", "name", types={"id": "bigint", "name": None}), stamp=2)
+    assert (await _residency(state, {"pets-db"})).built == []
+
+
+@pytest.mark.asyncio
+async def test_the_background_reader_never_makes_an_unfitting_copy_fresh(wiring, plane):
+    """The adapter asks the facts alone, so what the reader publishes says the copy does not
+    fit, whoever read the record."""
+    before = _pets("id")
+    state = _state([_source("pets-db")], [before], _Backend(), plane)
+    await _built(plane, before)
+    await _residency(state, {"pets-db"})
+    after = _pets("id", "name")
+    view, org = view_for(state), current_org.get(None)
+    view.model_declares(org, _key(after), after, platform="postgres", stamp=2)
+    assert _raw(state, after) == freshness.PYTHON  # at once, before any record is read again
+    view.read(org, _key(after), await _record(plane, after))
+    await view.reread(state, everything=True)
+    assert view.known(org, _key(after))[0] and _raw(state, after) == freshness.PYTHON
+
+
+@pytest.mark.asyncio
+async def test_a_build_of_the_old_columns_that_lands_during_the_wait_is_not_served(wiring, plane):
+    """The node that builds had not loaded the model yet: what it lands lacks the column too, so
+    the read asks again and is answered by the build that has it."""
+    before, after = _pets("id"), _pets("id", "name")
+    state = _state([_source("pets-db")], [after], _Backend(), plane)
+    await _built(plane, before)
+    wiring.columns[_key(after)] = [_ID]
+    run = wiring.run
+
+    async def reloads_after_one_build() -> None:
+        await run()
+        if wiring.built:
+            wiring.columns[_key(after)] = [_ID, _NAME]
+
+    wiring.run = reloads_after_one_build
+    read = await asyncio.wait_for(_residency(state, {"pets-db"}), 20)
+    assert read.built == [("pets-db", "pets")]
+    assert (await _record(plane, after)).built_columns == [_ID, _NAME]
+    assert wiring.built == [_key(after)] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_worker_behind_the_model_a_copy_was_built_for_asks_for_no_build(wiring, plane):
+    """A newer model removed a column and its build landed; this worker has not loaded it yet. A
+    build could give it nothing else, so it asks for none and reads the copy."""
+    behind = _pets("id", "name")
+    state = _state([_source("pets-db")], [behind], _Backend(), plane)
+    await _built(plane, _pets("id"), model_stamp=2)
+    assert (await _residency(state, {"pets-db"})).built == []
+    assert wiring.kicks == 0 and _raw(state, behind) == freshness.FRESH
+    state.model_stamp = 2  # level with it, and the model still declares the column
+    wiring.columns[_key(behind)] = [_ID, _NAME]
+    assert (await _residency(state, {"pets-db"})).built == [("pets-db", "pets")]
+
+
+def test_each_environments_model_judges_its_own_reads():
+    view, key = ReplicaStateView(), ("pets-db", "pet_store", "pets")
+    record = dataclasses.replace(_landed(key, age=1.0), built_columns=[_ID])
+    view.model_declares(ORG, key, _pets("id"), platform="postgres", stamp=1)
+    token = set_current_env("staging")
+    try:
+        view.model_declares(ORG, key, _pets("id", "name"), platform="postgres", stamp=1)
+        assert not view.serves(ORG, key, record)
+    finally:
+        reset_current_env(token)
+    assert view.serves(ORG, key, record)
 
 
 # --- what Python's read backstop does with them -------------------------------------------------
