@@ -4512,10 +4512,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     # inside the org's vault -- the same value every other reader of this source gets.
                     async with bound_to_request_org():
                         await open_source_pool(state, stored, made_at=_stored_at)
-                except Exception:
-                    logging.getLogger(__name__).exception(
-                        "Direct pool for %r failed — the engine-routed queries still work.",
+                except Exception as _pool_err:
+                    from provisa.api.admin._connection_failure import logged
+
+                    logging.getLogger(__name__).error(  # REQ-2457: not the driver's words
+                        "Direct pool for %r failed — the engine-routed queries still work: %s",
                         input.id,
+                        logged(_pool_err),
                     )
             state.source_types[input.id] = input.type
             # REQ-1757: see create_source's identical fix above — was hardcoded "" regardless of type.
@@ -4550,9 +4553,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             await _rebuild_schemas()
             try:
                 await state.federation_engine.reconcile_landed_tables()
-            except Exception:
-                logging.getLogger(__name__).warning(
-                    "Landed-table reconcile failed after update_source", exc_info=True
+            except Exception as _reconcile_err:
+                from provisa.api.admin._connection_failure import logged
+
+                logging.getLogger(__name__).warning(  # REQ-2457: not the driver's words
+                    "Landed-table reconcile failed after update_source: %s", logged(_reconcile_err)
                 )
 
             # Invalidate and re-index catalog cache (REQ-464)

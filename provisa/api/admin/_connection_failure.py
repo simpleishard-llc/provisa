@@ -216,6 +216,29 @@ def said(exc: BaseException, *, credential: bool) -> Said:
     return Said(_CODES[found], words, False)
 
 
+def own_refusal(exc: BaseException) -> bool:
+    """Whether ``exc`` is Provisa's own word on a connector's server (still starting, held by
+    another source), whose text is fixed and is read by the browser. A server that exited, or
+    whose catalog failed, repeats its log or its driver's error, so those two are not."""
+    from provisa.federation.pgwire_replica import (
+        ServerCatalogFailed,
+        ServerExited,
+        ServerNotServing,
+    )
+
+    return isinstance(exc, ServerNotServing) and not isinstance(
+        exc, (ServerCatalogFailed, ServerExited)
+    )
+
+
+def logged(exc: BaseException) -> str:
+    """``exc`` as a log line names it where whether the source carries a credential is not known:
+    never the driver's words."""
+    if own_refusal(exc):
+        return str(exc)
+    return f"{said(exc, credential=True).text} ({error_code(exc)})"
+
+
 def told(exc: BaseException, *, credential: bool) -> str:
     """The words of :func:`said`, logged: with the traceback, whose last lines are the driver's
     message, only where the source carries no credential."""

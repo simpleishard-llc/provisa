@@ -132,7 +132,8 @@ class TestKaggleStaging:
 
         assert result is not None
         assert result.success is False
-        assert "401" in result.message
+        # REQ-2457: told by its kind, never in the service's words, which may hold the token.
+        assert "the sign-in failed" in result.message and "401" not in result.message
         assert source.path == "whatever-the-caller-sent"
 
     async def test_a_kaggle_source_with_no_token_is_refused_by_name(self, monkeypatch):

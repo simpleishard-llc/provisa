@@ -116,6 +116,66 @@ def test_a_skipped_listing_does_not_log_it(marker, caplog):
     assert "schemas of 's'" in caplog.text and marker not in caplog.text
 
 
+async def test_a_server_still_starting_is_said_as_the_browser_reads_it(monkeypatch):
+    """The Register Table form polls on this text (REQ-1824), a credential held or not."""
+    from provisa.api.admin import schema_query as sq
+    from provisa.federation.pgwire_replica import SourceStillStartingError
+
+    source = SimpleNamespace(model_dump=lambda: {"password": "x"})
+    monkeypatch.setattr(sq, "_source_for_introspection", AsyncMock(return_value=source))
+    starting = SourceStillStartingError("s")
+
+    async def _starts():
+        raise starting
+
+    with pytest.raises(SourceStillStartingError) as raised:
+        await sq._read_safely("s", _starts())
+    assert raised.value is starting
+
+
+@pytest.mark.parametrize("marker", MARKERS)
+def test_a_connector_servers_log_is_not_repeated(marker):
+    from provisa.federation.pgwire_replica import ServerCatalogFailed, ServerExited
+
+    for exc in (
+        ServerExited("s", 1, f"token={marker}"),
+        ServerCatalogFailed("s", ValueError(f"dsn {marker}")),
+    ):
+        assert marker not in cf.logged(exc)
+        assert marker not in cf.connection_refusal("s", exc, credential=True).message
+
+
+@pytest.mark.parametrize("marker", MARKERS)
+@pytest.mark.parametrize("fails", ["native_schemas", "unattached_source"])
+async def test_indexing_a_saved_source_does_not_log_it(monkeypatch, caplog, marker, fails):
+    """The background walk after a save: its driver's listing, and a read outside it."""
+    from provisa.api.admin import introspect
+    from provisa.discovery import catalog_cache
+
+    failure = _coded("OddError", f"dsn {marker}")
+    monkeypatch.setattr(introspect, "unattached_source", AsyncMock(return_value="not attached"))
+    monkeypatch.setattr(introspect, fails, AsyncMock(side_effect=failure))
+    with caplog.at_level(logging.DEBUG):
+        await catalog_cache.index_source("s", MagicMock(), MagicMock(), None, {}, MagicMock())
+    assert "OddError" in caplog.text and marker not in caplog.text
+
+
+@pytest.mark.parametrize("marker", MARKERS)
+async def test_a_kaggle_token_is_not_repeated(monkeypatch, caplog, marker):
+    from provisa.api.admin import schema_common
+    from provisa.kaggle import downloader
+
+    refused = _coded("HTTPStatusError", marker, response=SimpleNamespace(status_code=401))
+    monkeypatch.setattr(downloader, "stage_dataset", AsyncMock(side_effect=refused))
+    source = _source_input(change_signal="ttl", cache_ttl=60)
+    source.password = marker
+    source.federation_hints_json = json.dumps({"kaggle_owner": "o", "kaggle_ref": "r"})
+    with caplog.at_level(logging.DEBUG):
+        result = await schema_common._stage_kaggle_if_needed(source)
+    assert result is not None and "the sign-in failed" in result.message
+    assert marker not in json.dumps([result.message, result.params]) + caplog.text
+
+
 @contextlib.asynccontextmanager
 async def _no_vault():
     yield

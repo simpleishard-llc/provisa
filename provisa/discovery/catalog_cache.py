@@ -463,10 +463,11 @@ async def index_source(
     has not within ``INDEX_STARTING_WAIT_SECONDS``.
     """
     from provisa.federation.pgwire_replica import (
-        ServerNotServing,
         SourceStillStartingError,
         background_discovery,
     )
+
+    from provisa.api.admin._connection_failure import logged  # REQ-2457: not the driver's words
 
     waited = 0.0
     while True:
@@ -488,8 +489,8 @@ async def index_source(
                 return
             await _wait(INDEX_STARTING_POLL_SECONDS)
             waited += INDEX_STARTING_POLL_SECONDS
-        except ServerNotServing as exc:
-            log.warning("catalog_cache: %r is not indexed: %s", source_id, exc)
+        except Exception as exc:  # its server, or a read through the engine's attach of it
+            log.warning("catalog_cache: %r is not indexed: %s", source_id, logged(exc))
             return
 
 
@@ -504,6 +505,7 @@ async def _index_source_once(
 
     Errors are logged and swallowed — cache miss is always safe (live fallback).
     """
+    from provisa.api.admin._connection_failure import logged  # REQ-2457: not the driver's words
     from provisa.api.admin.introspect import (
         native_schemas,
         native_tables,
@@ -524,7 +526,7 @@ async def _index_source_once(
     except ServerNotServing:
         raise  # still starting: index_source asks again; otherwise reported there by name
     except Exception as exc:
-        log.warning("catalog_cache: schema list failed for %r: %s", source_id, exc)
+        log.warning("catalog_cache: schema list failed for %r: %s", source_id, logged(exc))
         schemas = None
 
     if schemas is None:
@@ -547,7 +549,9 @@ async def _index_source_once(
             )
             schemas = [row[0] for row in res.rows]
         except Exception as exc:
-            log.warning("catalog_cache: the engine schema list failed for %r: %s", source_id, exc)
+            log.warning(
+                "catalog_cache: the engine schema list failed for %r: %s", source_id, logged(exc)
+            )
             return
 
     for schema in schemas:
@@ -563,8 +567,7 @@ async def _index_source_once(
                 "catalog_cache: the driver's table list failed for %r/%r: %s",
                 source_id,
                 schema,
-                exc,
-                exc_info=True,
+                logged(exc),
             )
             tables = None
 
@@ -604,7 +607,10 @@ async def _index_source_once(
                     ]
                 except Exception as exc:
                     log.warning(
-                        "catalog_cache: table list failed for %r/%r: %s", source_id, schema, exc
+                        "catalog_cache: table list failed for %r/%r: %s",
+                        source_id,
+                        schema,
+                        logged(exc),
                     )
                     continue
         else:

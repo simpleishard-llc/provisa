@@ -314,14 +314,14 @@ async def _stage_kaggle_if_needed(input: SourceInput) -> Optional[MutationResult
             params={"owner": owner, "ref": ref},
         )
     except Exception as exc:
-        logging.getLogger(__name__).exception(
-            "_stage_kaggle_if_needed: staging failed for %s/%s", owner, ref
-        )
+        from provisa.api.admin._connection_failure import told
+
+        why = told(exc, credential=True)  # REQ-2457: the call carried the source's API token
         return MutationResult(
             success=False,
-            message=f"Kaggle dataset {owner}/{ref} could not be staged: {exc}",
+            message=f"Kaggle dataset {owner}/{ref} could not be staged: {why}",
             code="schema.kaggle_stage_failed",
-            params={"owner": owner, "ref": ref, "error": client_text(str(exc))},
+            params={"owner": owner, "ref": ref, "error": why},
         )
     input.path = str(staged_root)
     return None

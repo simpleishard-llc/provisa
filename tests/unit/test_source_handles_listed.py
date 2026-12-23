@@ -80,7 +80,7 @@ _AS_IT_STANDS = {
         "the Sources page lists columns",
     ),
     ("api/admin/schema_query.py", "available_functions", "the Sources page lists routines"),
-    ("api/admin/schema_query.py", "available_schemas", "the Sources page lists schemas"),
+    ("api/admin/schema_query.py", "_offered_schemas", "the Sources page lists schemas"),
     ("api/admin/schema_query.py", "offered_tables", "the Sources page lists tables"),
     ("api/admin/table_search_router.py", "_candidates_live", "the Sources page lists tables"),
     ("api/app_loaders.py", "_read_source_enums", "the enum types it declares"),
