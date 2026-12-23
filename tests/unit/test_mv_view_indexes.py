@@ -463,7 +463,7 @@ async def test_the_event_loops_landing_plans_the_views_indexes(control_plane):
     async def plan_indexes(view):
         planned.append(view.id)
 
-    marking = RegistryMarking(registry, model, state, plan_indexes=plan_indexes)
+    marking = RegistryMarking(registry, model, state, plan_indexes=plan_indexes, engine=None)
     await marking.started(mv)()
     mark = marking(mv)
     await mark(("replace", {"rows": 5, "landed": "x"}))

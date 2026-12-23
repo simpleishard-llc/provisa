@@ -105,7 +105,7 @@ def _loop(db: Any, mv: MVDefinition, generate: Any) -> Any:
 
     registry = MVRegistry()
     registry.register(mv)
-    marking = RegistryMarking(registry, db, db)
+    marking = RegistryMarking(registry, db, db, engine=None)
     processor = _view_processor(db, generate, marking.started(mv), [])
     mark = marking(mv)
 
@@ -302,7 +302,7 @@ async def test_a_view_never_built_is_built_as_ever(control_plane, region_launch,
     mv = _persisted("upsert", "D1")
     registry = MVRegistry()
     registry.register(mv)
-    assert await RegistryMarking(registry, db, db).started(mv)() is False
+    assert await RegistryMarking(registry, db, db, engine=None).started(mv)() is False
 
 
 # --- a copy another region keeps ------------------------------------------------------------------

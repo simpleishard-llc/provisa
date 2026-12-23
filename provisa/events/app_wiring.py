@@ -552,6 +552,8 @@ class RegistryMarking:
     ``plan_indexes`` states the indexes of each view a change landed (REQ-2015), for the replica
     runner to build after the landing.
 
+    ``engine`` is the EngineRuntime whose store holds the views (:meth:`started`).
+
     :meth:`started` is told when each refresh starts: what it builds is marked as built from the
     definition the view had then, and is fresh only while the view is still defined so."""
 
@@ -562,8 +564,11 @@ class RegistryMarking:
         build_state: Any,
         on_built: Callable[[Any], None] | None = None,
         plan_indexes: Callable[[Any], Awaitable[None]] | None = None,
+        *,
+        engine: Any,
     ) -> None:
         self._registry = registry
+        self._engine = engine
         self._model_db = model_db
         self._build_state = build_state
         self._on_built = on_built
@@ -584,7 +589,7 @@ class RegistryMarking:
 
             self._started[mv.id] = now = started_definition(mv)
             another = await holds_another(state, self._build_state, mv, now)
-            return another or begins_anew(state.federation_engine, mv, now)
+            return another or begins_anew(self._engine, mv, now)
 
         return begin
 
@@ -972,6 +977,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             state.tenant_db,
             on_built=_wire_views_reading(scheduler, state, log, _org_bound()),
             plan_indexes=_plan_view_indexes,
+            engine=engine,
         )
 
         # Drive the loop off the design-time REGISTERED tables (semantic sql names + resolved types),

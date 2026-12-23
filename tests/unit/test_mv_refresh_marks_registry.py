@@ -129,7 +129,9 @@ async def test_the_registry_is_told_what_the_refresh_did(
 
     region_launch(EU_US, requested="eu")
     registry = _Registry()
-    marking = RegistryMarking(registry, control_plane.org(), control_plane.org(holds="state"))
+    marking = RegistryMarking(
+        registry, control_plane.org(), control_plane.org(holds="state"), engine=None
+    )
     mv = _gold()
     assert await marking.started(mv)() is False
     await marking(mv)(change)
@@ -146,7 +148,9 @@ async def test_a_view_marked_refreshed_is_read_as_fresh(control_plane, region_la
     registry.register(mv)
     assert mv.status != MVStatus.FRESH
     region_launch(EU_US, requested="eu")
-    marking = RegistryMarking(registry, control_plane.org(), control_plane.org(holds="state"))
+    marking = RegistryMarking(
+        registry, control_plane.org(), control_plane.org(holds="state"), engine=None
+    )
     await marking.started(mv)()
     await marking(mv)(("replace", {"rows": 5, "landed": "x"}))
     assert mv.status == MVStatus.FRESH and mv.row_count == 5
@@ -181,7 +185,7 @@ async def test_a_build_the_loop_records_outlasts_the_regions_sweep(control_plane
 
     region_launch(EU_US, requested="eu")
     model, state = control_plane.org(), control_plane.org(holds="state")
-    marking, mv = RegistryMarking(MVRegistry(), model, state), _gold()
+    marking, mv = RegistryMarking(MVRegistry(), model, state, engine=None), _gold()
     await marking.started(mv)()
     await marking(mv)(("replace", {"rows": 5, "landed": "x"}))
     await prune_state_parts(model, state)
@@ -201,7 +205,9 @@ async def test_a_view_redefined_while_the_loop_builds_it_is_not_fresh(control_pl
     registry, mv = MVRegistry(), _gold()
     mv.semantic_sql = "SELECT 1 AS x"
     registry.register(mv)
-    marking = RegistryMarking(registry, control_plane.org(), control_plane.org(holds="state"))
+    marking = RegistryMarking(
+        registry, control_plane.org(), control_plane.org(holds="state"), engine=None
+    )
     landed = ("replace", {"rows": 5, "landed": "x"})
 
     assert await marking.started(mv)() is False  # nothing is held yet
@@ -271,7 +277,9 @@ async def test_a_view_is_fresh_only_once_its_build_is_recorded(
             order.append("fresh")
 
     region_launch(EU_US, requested="eu")
-    marking = RegistryMarking(_Told(), control_plane.org(), control_plane.org(holds="state"))
+    marking = RegistryMarking(
+        _Told(), control_plane.org(), control_plane.org(holds="state"), engine=None
+    )
     mv = _gold()
     await marking.started(mv)()
     await marking(mv)(change)
