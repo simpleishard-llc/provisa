@@ -139,6 +139,11 @@ class Found:
         return self.kind is not None
 
 
+def quiet(stat: os.stat_result) -> bool:
+    """Whether a file has not been written for :data:`QUIET_SECONDS`."""
+    return time.time() - stat.st_mtime >= QUIET_SECONDS
+
+
 def matched(glob: str) -> list[str]:
     """The regular files ``glob`` matches, in name order, each inside an allowed root once its
     symlinks are followed (refused by name otherwise)."""
@@ -195,8 +200,7 @@ def identify(paths: list[str], kept: dict[str, FileState]) -> tuple[list[Found],
         if len(head) > state.head_len:
             state.head_len, state.head = len(head), _digest(head)
         state.inode = stat.st_ino
-        quiet = time.time() - stat.st_mtime >= QUIET_SECONDS
-        found[state.id] = Found(path, kind, mtime, stat.st_size, state, quiet)
+        found[state.id] = Found(path, kind, mtime, stat.st_size, state, quiet(stat))
     gone = sorted(set(kept) - set(found))
     return list(found.values()), gone
 

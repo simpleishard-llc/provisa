@@ -12,10 +12,10 @@
 
 import type { TFunction } from "i18next";
 import type { TermGrounding } from "../../api/entities";
+import { servedColumn } from "../../lib/servedNames";
 
-/** A grounding's place, as the canonical setting names it: domain.table.column. */
-export const placeOf = (g: { domain_id: string; table_name: string; column_name: string }) =>
-  `${g.domain_id}.${g.table_name}.${g.column_name}`;
+/** A grounding's place, domain.table.column, each by the name SQL serves it by. */
+export const placeOf = servedColumn;
 
 /** The identifier kinds of an entity's identifier groundings, each once, in name order. */
 export function identifierKinds(groundings: TermGrounding[]): string[] {

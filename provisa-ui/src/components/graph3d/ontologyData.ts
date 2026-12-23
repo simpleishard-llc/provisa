@@ -39,8 +39,18 @@ import { columnPassesThrough, PASSES_THROUGH, VIEW_FIELDS, viewOf } from "./tabl
 import type { PassesThrough, ViewFacts } from "./tableViews";
 import { TABLE_FACTS, tableFacts, type TableFacts } from "./tableFacts";
 import { focusProducts, seedWhere, within } from "./ontologyFocus";
-import type { ProductInput, ProductLineage } from "../../api/lineage";
-import { catalogTableName, relationName } from "../../naming";
+import type { ProductLineage } from "../../api/lineage";
+import {
+  inputLabel,
+  refColumn,
+  refTable,
+  REF_NAMES,
+  sourceObject,
+  tableNames,
+  TABLE_NAMES,
+} from "./nodeNames";
+import { modelColumnLabel, modelTableLabel, modelTableName, relationName } from "../../naming";
+import type { SqlNamedTable } from "../../naming";
 import { INTERNAL_DOMAIN_IDS } from "../../lib/internalDomains";
 import { TERM_STATUSES } from "./graphModel";
 import type {
@@ -99,7 +109,7 @@ const RELATIONSHIP: Selection = {
   rels: {
     targetTable: {
       sel: {
-        fields: ["id", "table_name", "domain_id", ...VIEW_FIELDS],
+        fields: [...TABLE_NAMES, ...VIEW_FIELDS],
         rels: {
           ...PARAMETERS,
           dataProductTables: {
@@ -281,7 +291,7 @@ function termSelection(s: QueryScope): Selection {
     rels.tables = {
       // A class term's table has no columns drawn: its product is read only to be named.
       sel: {
-        fields: ["id", "table_name", "domain_id", ...VIEW_FIELDS],
+        fields: [...TABLE_NAMES, ...VIEW_FIELDS],
         rels: { ...PARAMETERS, ...(productsNamed(s) ? productOf(s) : {}) },
       },
       where: drawnDomain(s.domains),
@@ -291,7 +301,7 @@ function termSelection(s: QueryScope): Selection {
   if (s.layers.has("columns"))
     rels.refs = {
       sel: {
-        fields: ["column_key", "column_name", "table_id", "table_name", "domain_id"],
+        fields: ["column_key", "table_id", ...REF_NAMES],
         rels: {
           // REQ-2174: the column's and its table's facts, for the hover card and detail panel;
           // under the Product map their tags too, which its tag filter judges.
@@ -451,7 +461,7 @@ function memberQuality(s: QueryScope): NonNullable<Selection["rels"]> {
   return s.layers.has("quality")
     ? {
         checks: { sel: { fields: ["id"] } },
-        profileResults: { sel: { fields: ["id", "table_name"] } },
+        profileResults: { sel: { fields: ["id", "table_name", "alias"] } },
       }
     : {};
 }
@@ -461,7 +471,7 @@ function memberQuality(s: QueryScope): NonNullable<Selection["rels"]> {
  * OPENS ON PRODUCTS). */
 function memberColumns(s: QueryScope): NonNullable<Selection["rels"]> {
   const sel = {
-    fields: ["column_name", "column_key", ...COLUMN_FACTS, PASSES_THROUGH],
+    fields: ["column_name", "alias", "column_key", ...COLUMN_FACTS, PASSES_THROUGH],
     rels: { glossaryRef: { sel: { fields: ["term_id"] } }, ...TAGS },
   };
   return s.focus !== null || s.layers.has("columns")
@@ -487,7 +497,7 @@ function productsField(m: MetaReader, s: QueryScope): string | null {
                 sel: {
                   // A member with a contract is a checker (REQ-1443): quality evidence, not a
                   // dataset.
-                  fields: ["id", "domain_id", "table_name", "dq_contract", ...TABLE_FACTS.fields],
+                  fields: [...TABLE_NAMES, "dq_contract", ...TABLE_FACTS.fields],
                   rels: {
                     ...TABLE_FACTS.rels,
                     ...TAGS,
@@ -599,6 +609,7 @@ type ReachedTable = Parameters &
   ViewFacts & {
     id: number;
     tableName: string;
+    alias?: string | null;
     domainId: string;
     dataProductTables?: Memberships;
   };
@@ -643,8 +654,12 @@ export interface TermRow {
     | {
         columnKey: string;
         columnName: string;
+        // The names SQL serves them by, null where none is set: read with the ref, so a reader of
+        // the ref reads them where the column's or the table's own row is not its to read.
+        columnAlias?: string | null;
         tableId: number;
         tableName: string;
+        tableAlias?: string | null;
         domainId: string;
         column?:
           | (ColumnFacts & Tagged & PassesThrough & { sensitivity?: { tags: string }[] | null })
@@ -696,16 +711,18 @@ export type MemberTable = TableFacts &
     id: number;
     domainId: string;
     tableName: string;
+    alias?: string | null;
     // Set on a checker member (REQ-1443).
     dqContract?: string | null;
     // Under Quality: the table a checker checks, and the table's profiles.
     checks?: { id: number } | null;
-    profileResults?: { id: number; tableName: string }[] | null;
+    profileResults?: { id: number; tableName: string; alias?: string | null }[] | null;
     tableColumns?:
       | (ColumnFacts &
           Tagged &
           PassesThrough & {
             columnName: string;
+            alias?: string | null;
             columnKey: string;
             glossaryRef?: { termId: number }[] | null;
           })[]
@@ -805,7 +822,7 @@ function termNodes(b: Builder, terms: TermRow[]) {
       // REQ-2130/2141: a class whose tables are not all declared one entity: a curation gap; a
       // parameterized table (REQ-1986) is no part of it, as in the unlinked_tables finding.
       ...(t.identityGap
-        ? { unlinkedTables: unparameterized(t.tables).map((g) => catalogTableName(g)) }
+        ? { unlinkedTables: unparameterized(t.tables).map((g) => modelTableLabel(g)) }
         : {}),
       // REQ-2281 (amended 2026-12-03): a term with an entity block is badged with its kind.
       ...(t.entityKind ? { entity: t.entityKind } : {}),
@@ -881,7 +898,7 @@ export function glossaryGraph(terms: TermRow[], edges: TermEdgeRow[]): GraphData
       b.node({
         id: tid,
         type: "table",
-        label: catalogTableName(g),
+        ...tableNames(g),
         domains: [g.domainId],
         stored: true,
         layers: ["ontology"],
@@ -899,21 +916,21 @@ export function glossaryGraph(terms: TermRow[], edges: TermEdgeRow[]): GraphData
       b.node({
         id: tid,
         type: "table",
-        label: catalogTableName(r),
+        ...tableNames(refTable(r)),
         domains: [r.domainId],
         stored: true,
         layers: [],
         ...(r.registeredTable ? facts(tableFacts(r.registeredTable)) : {}),
         ...columnCount(r.registeredTable?.tableColumns),
         ...parameterized(r.registeredTable),
-        ...viewOf(r.registeredTable, r),
+        ...viewOf(r.registeredTable, refTable(r)),
       });
       // Its sensitivity: its row in sensitive_coverage when sensitive; absent when not read.
       const sensitivity = r.column ? rowsOf(r.column.sensitivity) : undefined;
       b.node({
         id: cid,
         type: "column",
-        label: `${r.tableName}.${r.columnName}`,
+        label: modelColumnLabel(refTable(r), refColumn(r)),
         parent: tid,
         domains: [r.domainId],
         // A column whose table a data product holds is coloured apart (nodeLook).
@@ -972,21 +989,20 @@ export function productMapGraph(
   const { node, edge, nodes, out } = b;
   const table = (
     id: number,
-    domain: string,
-    name: string,
+    named: SqlNamedTable,
     dataset: boolean,
     row: (TableFacts & Tagged & Parameters) | null | undefined,
   ) =>
     node({
       id: `t:${id}`,
       type: "table",
-      label: catalogTableName({ domainId: domain, tableName: name }),
-      domains: [domain],
+      ...tableNames(named),
+      domains: [named.domainId],
       stored: true,
       layers: dataset ? ["data"] : [],
       ...(row ? { tags: tagIds(row), ...facts(tableFacts(row)) } : {}),
       ...parameterized(row),
-      ...viewOf(row, { domainId: domain, tableName: name }),
+      ...viewOf(row, named),
     });
   // A product is in its domain, as on the data product graph: drawn beside the domain's terms
   // even when none of its tables' columns is drawn.
@@ -1014,7 +1030,7 @@ export function productMapGraph(
       node({
         id: `t:${g.id}`,
         type: "table",
-        label: catalogTableName(g),
+        ...tableNames(g),
         domains: [g.domainId],
         stored: true,
         layers: ["ontology"],
@@ -1030,13 +1046,13 @@ export function productMapGraph(
       const inProduct = owners.length > 0;
       // A column whose table a data product holds is the Data layer's too.
       const held: LayerId[] = inProduct ? ["columns", "data"] : ["columns"];
-      table(r.tableId, r.domainId, r.tableName, inProduct, r.registeredTable);
+      table(r.tableId, refTable(r), inProduct, r.registeredTable);
       // Its sensitivity: its row in sensitive_coverage when sensitive; absent when not read.
       const sensitivity = r.column ? rowsOf(r.column.sensitivity) : undefined;
       node({
         id: cid,
         type: "column",
-        label: `${r.tableName}.${r.columnName}`,
+        label: modelColumnLabel(refTable(r), refColumn(r)),
         parent: tid,
         domains: [r.domainId],
         inProduct,
@@ -1084,17 +1100,17 @@ export function productMapGraph(
       if (m.dqContract != null) {
         // A checker member (REQ-1443): quality evidence, drawn under Quality, never as a dataset.
         const kid = `k:${m.id}`;
-        node({ id: kid, type: "checker", label: catalogTableName(m), domains: [m.domainId] });
+        node({ id: kid, type: "checker", label: modelTableLabel(m), domains: [m.domainId] });
         edge(pid, kid, "member", undefined, ["quality"]);
         if (m.checks) edge(kid, `t:${m.checks.id}`, "checks");
         continue;
       }
       for (const r of m.profileResults ?? []) {
         // Its table is its parent: a profile is reached on its table's page.
-        node({ id: `r:${r.id}`, type: "profile", label: r.tableName, parent: tid });
+        node({ id: `r:${r.id}`, type: "profile", label: modelTableName(r), parent: tid });
         edge(`r:${r.id}`, tid, "profiled");
       }
-      table(m.id, m.domainId, m.tableName, true, m);
+      table(m.id, m, true, m);
       edge(pid, tid, "member");
       for (const c of m.tableColumns ?? []) {
         const cid = `c:${c.columnKey}`;
@@ -1103,7 +1119,7 @@ export function productMapGraph(
         node({
           id: cid,
           type: "column",
-          label: `${m.tableName}.${c.columnName}`,
+          label: modelColumnLabel(m, c),
           parent: tid,
           domains: [m.domainId],
           inProduct: true,
@@ -1158,7 +1174,7 @@ export function productMapGraph(
     node({
       id: tid,
       type: "table",
-      label: catalogTableName(to),
+      ...tableNames(to),
       domains: [to.domainId],
       stored: true,
       layers: [],
@@ -1177,25 +1193,6 @@ export function productMapGraph(
   }
   termEdgesDrawn(b, edges);
   return b.graph();
-}
-
-/** REQ-2156: an input as its reader knows it -- a registered table or view by its catalog name, a
- * member read straight from its source by the source and the names it gives the object. */
-function inputLabel(i: ProductInput): string {
-  if (i.kind !== "source")
-    return catalogTableName({ domainId: i.domain_id, tableName: i.table_name });
-  return sourceObject(i);
-}
-
-/** An object read straight from its source, by the names the source gives it: the source, then
- * its schema and table where it has them. */
-function sourceObject(n: {
-  source_id?: string | null;
-  source_schema?: string | null;
-  source_table?: string | null;
-}): string {
-  const object = [n.source_schema, n.source_table].filter(Boolean).join(".");
-  return object ? `${n.source_id} · ${object}` : (n.source_id as string);
 }
 
 /** REQ-2174 (amended 2026-11-07, WHAT THE GRAPH DRAWS): ``g`` with ``product``'s inputs on the

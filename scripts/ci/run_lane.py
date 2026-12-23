@@ -13,13 +13,13 @@
 The lanes are scripts/test-all's: each holds the tests whose session-provisioned services can live
 together in one Docker host's memory. The large lanes are cut into file shards so each job fits a
 runner and finishes in reasonable time; the shards partition the lane: each file runs in exactly
-one shard. The core lane's shards are planned from each file's measured time
+one shard. The core, isolated, bench and app lanes' shards are planned from each file's measured time
 (lane_file_seconds.json, refreshed by lane_durations.py fold): as many shards as it takes for none
 to hold more than its target (SHARD_TARGET_S), but never more than the runners a full run leaves
 the lane (runner_share); a lane held to its share has its shards' target raised to what they hold
 (shard_target_s). A core file that alone holds more than a core shard's
-target runs in the core_long lane, a shard to itself. The app lane's shard is every Nth test file
-of its paths, in sorted order.
+target runs in the core_long lane, a shard to itself. Every other lane is one fixed job, and a unit
+test names one whose measured time is over 80 percent of its budget (overfull).
 
 Usage: run_lane.py <lane> [--shard K/N] [extra pytest args...]
        run_lane.py --matrix <all | lane,lane,...>   (the CI suite matrix, as JSON)
@@ -29,9 +29,11 @@ from __future__ import annotations
 
 import argparse
 import ast
+import functools
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -81,29 +83,46 @@ DURATIONS = Path(__file__).with_name("lane_file_seconds.json")
 #: What a file with no measurement is taken to cost: about the 90th percentile of the measured
 #: core files (a new file's real time is folded in after its first run).
 UNMEASURED_S = 120
-#: The most measured test time a planned lane's shard is given.
-SHARD_TARGET_S = {"core": 30 * 60, "core_long": 90 * 60}
+#: The most measured test time a planned lane's shard is given. isolated, bench and app are planned
+#: since their recorded time passed FIXED_SHARE of their budgets; each target keeps the budget the
+#: lane had as a fixed one (60, 90 and 90 minutes, HEADROOM_S included).
+SHARD_TARGET_S = {
+    "core": 30 * 60,
+    "core_long": 90 * 60,
+    "isolated": 45 * 60,
+    "bench": 75 * 60,
+    "app": 75 * 60,
+}
 #: What a shard spends outside its test cases, so outside their junit times: pytest's start, its
 #: collection and the session's own setup, 3 to 4 minutes in each core shard of runs 43237881694
 #: and 43326911020. A shard's files hold its target less this.
 SESSION_START_S = 5 * 60
-#: Which lane's measurements a planned lane reads: core_long runs core's selection.
-MEASURED_AS = {"core": "core", "core_long": "core"}
+#: The lanes whose measurements are another lane's: core_long runs core's selection.
+MEASURED_AS = {"core_long": "core"}
 #: A planned shard's lane budget (tests/lane_budget.py) is its target and this much more: a shard
 #: that grows past it fails by name, with its durations, instead of running into its job limit.
 HEADROOM_S = 15 * 60
+#: The most of its budget a fixed lane's recorded time may take (overfull): one run of a lane has
+#: been measured at 1.5 times another. A lane past it is given a SHARD_TARGET_S.
+FIXED_SHARE = 0.8
 #: The account's concurrent jobs: a full run's lanes must fit beside one another.
 RUNNERS = 40
 #: The warehouse lane's UI job, a job of a full run beside the live lanes themselves.
 WAREHOUSE_UI_JOBS = 1
 #: The order the planned lanes take the runners a full run leaves them: core_long's shards are its
-#: files, one or two to a shard, so it takes its own first and core is packed into the rest.
-PLANNED_ORDER = ("core_long", "core")
+#: files, one or two to a shard, and isolated, bench and app take two each, so they take theirs
+#: first and core is packed into the rest.
+PLANNED_ORDER = ("core_long", "isolated", "bench", "app", "core")
+
+
+def measured_as(lane_name: str) -> str:
+    """The lane whose measurements ``lane_name`` reads: its own, but for MEASURED_AS."""
+    return MEASURED_AS[lane_name] if lane_name in MEASURED_AS else lane_name
 
 
 def recorded_seconds(lane_name: str) -> dict[str, float]:
     """Each file's measured seconds in the lane whose selection ``lane_name`` runs."""
-    return json.loads(DURATIONS.read_text())[MEASURED_AS[lane_name]]
+    return json.loads(DURATIONS.read_text())[measured_as(lane_name)]
 
 
 def file_cost(file: str, seconds: dict[str, float]) -> float:
@@ -240,9 +259,42 @@ if CORE_LONG:
 
 
 def lane_files(lane_name: str) -> list[str]:
-    """Every test module the lane runs, sorted: its paths' files less its ignored ones."""
+    """Every test module the lane runs, sorted: its paths' files less its ignored ones, and, for a
+    lane that runs only marked tests (isolated, bench, app), only the files that hold one."""
     lane = LANES[lane_name]
-    return [f for f in test_files(lane.paths) if not _under(f, lane.ignore)]
+    return list(_selected_files(lane.paths, lane.ignore, lane.marker))
+
+
+@functools.lru_cache(maxsize=None)
+def _selected_files(
+    paths: tuple[str, ...], ignore: tuple[str, ...], marker: str
+) -> tuple[str, ...]:
+    files = [f for f in test_files(paths) if not _under(f, ignore)]
+    if _selected(marker, frozenset()):
+        return tuple(files)  # it runs unmarked tests, so any file can hold one
+    # A selected test carries a marker the expression asks for, so a file whose text marks nothing
+    # with one holds none of the lane's tests, and is not parsed.
+    asked = re.compile(rf"\bmark\.(?:{'|'.join(sorted(asked_markers(marker)))})\b")
+    return tuple(
+        f
+        for f in files
+        if asked.search((REPO / f).read_text())
+        and any(_selected(marker, marks) for sets in test_markers(f).values() for marks in sets)
+    )
+
+
+def asked_markers(marker: str) -> set[str]:
+    """The markers a ``-m`` expression asks for: its names under no ``not``."""
+    found: set[str] = set()
+    stack: list[ast.AST] = [ast.parse(marker, mode="eval")]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            continue
+        if isinstance(node, ast.Name):
+            found.add(node.id)
+        stack.extend(ast.iter_child_nodes(node))
+    return found
 
 
 def pack(files: list[str], seconds: dict[str, float], total: int) -> list[list[str]]:
@@ -324,20 +376,17 @@ def planned_timeout(lane_name: str) -> int:
     return (shard_target_s(lane_name) + HEADROOM_S + TEST_TIMEOUT_S + JOB_STEPS_S) // 60
 
 
-# The suite job's matrix: lane -> (file shards, timeout minutes). cluster, warehouse and salesforce
+# The suite job's matrix: lane -> (file shards, timeout minutes), a fixed lane's here. cluster, warehouse and salesforce
 # are their own jobs, not matrix entries. A planned lane's shards and limit come from its measured
 # time and target (SHARD_TARGET_S), set where the module ends.
 SUITE: dict[str, tuple[int, int]] = {
-    "app": (2, 120),
     "hive_s3": (1, 90),
     "kafka": (1, 90),
     "neo4j": (1, 90),
     "datastores": (1, 90),
-    "isolated": (1, 90),
     "e2e": (1, 120),
     "vector": (1, 90),
     "leak": (1, 75),
-    "bench": (1, 120),
 }
 
 # Suite lanes a dispatch runs only when it names them: "all" leaves them out.
@@ -570,8 +619,10 @@ def test_markers(path: str) -> dict[str, list[frozenset[str]]]:
 
 def selects(lane_name: str, marks: frozenset[str]) -> bool:
     """Whether the lane's ``-m`` expression selects a test carrying ``marks``."""
-    expression = LANES[lane_name].marker
+    return _selected(LANES[lane_name].marker, marks)
 
+
+def _selected(expression: str, marks: frozenset[str]) -> bool:
     class _Marks(dict):
         def __missing__(self, name: str) -> bool:
             return name in marks
@@ -752,6 +803,33 @@ def budget_s(lane_name: str, job_minutes: int | None = None) -> int | None:
     return minutes * 60 - JOB_STEPS_S - TEST_TIMEOUT_S
 
 
+def overfull() -> list[str]:
+    """Each suite lane of fixed shards whose recorded time, with its session's start, is over
+    FIXED_SHARE of its budget: it is next to go red with nothing failing, as the isolated lane did
+    with 228 of its 229 tests run (release 520, run 51362336062). A lane "all" runs with no
+    recorded time is named too: nothing says it fits."""
+    recorded = json.loads(DURATIONS.read_text())
+    found = []
+    for name, (shards, _) in SUITE.items():
+        budget = budget_s(name)
+        if name in SHARD_TARGET_S or budget is None:
+            continue
+        if measured_as(name) not in recorded:
+            if name not in ON_DEMAND:
+                found.append(f"{name}: no recorded time in {DURATIONS.name}")
+            continue
+        seconds = recorded_seconds(name)
+        files = lane_files(name)
+        load = max(shard_load(shard(files, k, shards), seconds) for k in range(1, shards + 1))
+        held = SESSION_START_S + load
+        if held > FIXED_SHARE * budget:
+            found.append(
+                f"{name}: a shard's recorded {held / 60:.0f} minutes is over {FIXED_SHARE:.0%} of "
+                f"its {budget // 60}-minute budget; plan the lane (SHARD_TARGET_S)"
+            )
+    return found
+
+
 def _under(path: str, roots: tuple[str, ...]) -> bool:
     return any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots)
 
@@ -793,7 +871,7 @@ def _junit_dir(extra: list[str]) -> Path | None:
     return None
 
 
-#: Beside a planned lane's junit: the files its shard ran, for lane_durations.py fold.
+#: Beside a suite lane's junit: the files its shard ran, for lane_durations.py fold.
 SHARD_FILES = "shard_files.json"
 
 
@@ -842,9 +920,11 @@ def main(argv: list[str]) -> int:
     print("+", " ".join(cmd), flush=True)
     code = subprocess.call(cmd, cwd=REPO, env=env)  # noqa: S603 - fixed argv
     out = _junit_dir(extra)
-    if args.lane in SHARD_TARGET_S and out is not None and not named_tests():
-        complete = deadline is None or time.time() < deadline
-        write_shard_files(out, args.lane, targets(args.lane, args.shard), complete)
+    if deadline is not None and out is not None and not named_tests():
+        # Every suite lane's, fixed ones too: overfull reads their recorded time. A lane run whole is
+        # handed its paths, so its files are named here.
+        ran = targets(args.lane, args.shard) if args.shard else lane_files(args.lane)
+        write_shard_files(out, args.lane, ran, time.time() < deadline)
     if code == 5 and named_tests():
         # The run was routed here because this lane's marker selects these tests (routes): a lane
         # that then collects none of them means their markers were read wrong, and they ran

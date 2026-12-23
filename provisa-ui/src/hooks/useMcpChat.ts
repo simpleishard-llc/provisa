@@ -11,6 +11,8 @@
 import { useRef, useState } from "react";
 import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
 import { useViewDomainsRead } from "../lib/viewDomains";
+import { selectedEnv } from "../lib/authFetch";
+import { getStored } from "../lib/browserStorage";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -81,18 +83,89 @@ export interface ChatPlan {
   live: boolean;
 }
 
+// Anthropic-shaped raw content (SDK JSON block form, not the display-only ChatMsg below) — the
+// history POSTed to /admin/mcp/chat, extended across a client-tool pause/resume (REQ-1795).
+type RawTurn = { role: "user" | "assistant"; content: unknown };
+
+/** What a turn was sent as: what its tools read is that role's, organization's and environment's. */
+interface ActingAs {
+  role: string;
+  organization: string | null;
+  environment: string;
+}
+
+/** What the next request acts as. A request naming no environment is served prod (REQ-1487). */
+function actingNow(role: string): ActingAs {
+  return {
+    role,
+    organization: getStored("provisa_org", { global: true }),
+    environment: selectedEnv() ?? "prod",
+  };
+}
+
+const ACTING_PARTS = ["role", "organization", "environment"] as const;
+
+/** What changed between two turns, in a sentence's words; "" when they act as the same. */
+function actingChange(from: ActingAs, to: ActingAs): string {
+  const named = (value: string | null) => (value === null ? "none" : `"${value}"`);
+  return ACTING_PARTS.filter((part) => from[part] !== to[part])
+    .map((part) => `the ${part} changed from ${named(from[part])} to ${named(to[part])}`)
+    .join(" and ");
+}
+
 export interface ChatMsg {
   role: "user" | "assistant";
   text: string;
   artifacts?: ChatArtifact[];
   plan?: ChatPlan;
+  /** The tool rounds this reply ran, each call with its result, as the turn was resumed with them.
+   *  Never shown; the next question resends them. */
+  rounds?: RawTurn[];
+  /** What this turn was sent as; none on a message no request sent (pushMessage). */
+  acting?: ActingAs;
 }
 
-/** One assistant reply as it streams in: its text, its plan, and anything it hands over. */
+/** The conversation as a request acting as `now` sends it. A reply is its tool rounds, then its
+ *  text; one that has neither (stopped or failed before it said or did anything) is no turn, since
+ *  the model's API refuses empty content.
+ *
+ *  Tool rounds hold what one role was served in one organization and environment, so only those
+ *  that acted as `now` does are sent. Where that changed, one line tells the model so, ahead of the
+ *  question that was asked next. */
+function historyTurns(messages: ChatMsg[], now: ActingAs): RawTurn[] {
+  const turns: RawTurn[] = [];
+  let last: ActingAs | undefined;
+  /** The line for a change of acting since the last turn sent, or "" when there is none. */
+  const changeTo = (acting: ActingAs): string => {
+    const change = last ? actingChange(last, acting) : "";
+    last = acting;
+    return change
+      ? `(From here on ${change}. Tool results read as any other role, organization or ` +
+          "environment than the current one are left out: call the tools again for what you need.)"
+      : "";
+  };
+  for (const m of messages) {
+    const line = m.acting ? changeTo(m.acting) : "";
+    if (line && m.role === "user") {
+      turns.push({ role: "user", content: `${line}\n\n${m.text}` });
+      continue;
+    }
+    if (line) turns.push({ role: "user", content: line });
+    if (m.rounds && m.acting && !actingChange(m.acting, now)) turns.push(...m.rounds);
+    if (m.text.trim()) turns.push({ role: m.role, content: m.text });
+  }
+  const line = changeTo(now);
+  if (line) turns.push({ role: "user", content: line });
+  return turns;
+}
+
+/** One assistant reply as it streams in: its text, its plan, its tool rounds, and anything it hands
+ *  over. */
 interface AssistantTurn {
   text: (chunk: string) => void;
   artifact: (artifact: ChatArtifact) => void;
   plan: (plan: ChatPlan) => void;
+  rounds: (rounds: RawTurn[]) => void;
 }
 
 export interface ToolEvent {
@@ -106,10 +179,6 @@ export interface ChatError {
   message: string;
   action?: { label: string; route: string };
 }
-
-// Anthropic-shaped raw content (SDK JSON block form, not the display-only ChatMsg above) — the
-// history POSTed to /admin/mcp/chat, extended across a client-tool pause/resume (REQ-1795).
-type RawTurn = { role: "user" | "assistant"; content: unknown };
 
 /**
  * Drives the MCP chat SSE endpoint, including REQ-1795's client-tool pause/resume: when the
@@ -234,8 +303,8 @@ export function useMcpChat(
   // placeholder's actual position is found fresh on every update via indexOf, immune to whatever
   // else got inserted around it. If the placeholder is gone (e.g. the conversation was cleared
   // mid-turn), the update is simply dropped rather than resurrecting a stale message.
-  const beginAssistantTurn = (): AssistantTurn => {
-    const placeholder: ChatMsg = { role: "assistant", text: "" };
+  const beginAssistantTurn = (acting: ActingAs): AssistantTurn => {
+    const placeholder: ChatMsg = { role: "assistant", text: "", acting };
     setMessages((prev) => [...prev, placeholder]);
     let assistantText = "";
     // REQ-1842: mutate `placeholder` in place — the previous version wrote `next[idx] = {
@@ -268,6 +337,10 @@ export function useMcpChat(
         update((msg) => {
           msg.plan = plan;
         }),
+      rounds: (rounds: RawTurn[]) =>
+        update((msg) => {
+          msg.rounds = rounds;
+        }),
     };
   };
 
@@ -276,15 +349,14 @@ export function useMcpChat(
     if (!text || busy) return;
     setError(null);
     setTools([]);
-    setMessages((prev) => [...prev, { role: "user" as const, text }]);
+    const question: ChatMsg = { role: "user", text, acting: actingNow(roleId) };
+    setMessages((prev) => [...prev, question]);
     setBusy(true);
     const controller = new AbortController();
     abortRef.current = controller;
 
-    let convo: RawTurn[] = [
-      ...messages.map((m) => ({ role: m.role, content: m.text })),
-      { role: "user", content: text },
-    ];
+    // The conversation so far, this turn's finished rounds added as they pause.
+    const exchange: ChatMsg[] = [...messages, question];
 
     // REQ-2455: one plan an answer. It stays on the message that first showed it, through every
     // round the turn takes (each has a message of its own, above).
@@ -293,13 +365,20 @@ export function useMcpChat(
 
     try {
       for (;;) {
-        const turn = beginAssistantTurn();
+        // Read for each request: the person may switch while a client tool waits for them.
+        const acting = actingNow(roleId);
+        const turn = beginAssistantTurn(acting);
         const showPlan = (steps: ChatPlanStep[]) => {
           const holder = (planHolder ??= turn);
           holder.plan({ steps, live: true });
           endPlan = () => holder.plan({ steps, live: false });
         };
-        const awaiting = await streamOnce(convo, turn, showPlan, controller.signal);
+        const awaiting = await streamOnce(
+          historyTurns(exchange, acting),
+          turn,
+          showPlan,
+          controller.signal,
+        );
         if (!awaiting) break; // the model finished for real — no pending client tools
 
         const pending = awaiting.pending as {
@@ -336,10 +415,9 @@ export function useMcpChat(
 
         // REQ-1850: prior_messages carries every round the server already completed earlier in
         // THIS turn (e.g. search_catalog, graphql_field_names) before it paused on a later
-        // client tool (e.g. navigate) — omitting these from the resumed `convo` made the model
+        // client tool (e.g. navigate) — omitting these from the resumed turn made the model
         // resume with no memory of them and repeat the whole sequence indefinitely.
-        convo = [
-          ...convo,
+        const rounds: RawTurn[] = [
           ...((awaiting.prior_messages as RawTurn[] | undefined) ?? []),
           { role: "assistant", content: awaiting.assistant_content },
           {
@@ -347,7 +425,10 @@ export function useMcpChat(
             content: [...(awaiting.server_tool_results as unknown[]), ...clientResults],
           },
         ];
-        // Loop continues: re-POSTs `convo` to resume the model's turn.
+        // Kept only now that every call has its result: a call without one is refused too.
+        turn.rounds(rounds);
+        exchange.push({ role: "assistant", text: "", rounds, acting });
+        // Loop continues: re-POSTs the exchange to resume the model's turn.
       }
     } catch (e) {
       // A user-initiated Stop (REQ-1815) is not a failure — don't surface an error banner for it.

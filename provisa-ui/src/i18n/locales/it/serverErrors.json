@@ -609,7 +609,12 @@
       "name_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Usa un altro nome.",
       "source_column_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Per registrare una colonna di origine con quel nome, assegna un alias alla colonna.",
       "logs_saved_with_notes": "Sorgente '{{source}}' salvata: {{notes}}",
-      "table_log_invalid": "Tabella '{{table}}': {{reason}}"
+      "table_log_invalid": "Tabella '{{table}}': {{reason}}",
+      "log_invalid": "Il log dell'origine {{source}}: {{error}}",
+      "log_path_refused": "Il log dell'origine {{source}}: {{reason}}",
+      "log_not_attached": "Il log non è stato collegato all'origine {{source}}: {{reason}}",
+      "log_attached": "Il log di {{logs_source}} appartiene ora all'origine {{source}}",
+      "table_is_a_sources_log": "La tabella '{{name}}' è il log dell'origine {{source}}: disattiva il log in quell'origine"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",

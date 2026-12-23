@@ -2,9 +2,8 @@
 # Canary: 442c0372-e8c3-4112-80ea-3913555dead3
 #
 # This source code is licensed under the Business Source License 1.1
-"""What the admin checks of a Logs source beside its own settings (REQ-2451): the registered
-sources its logs name, and, once it is saved, what is wrong with a log that the operator should
-hear of -- a log read via a source that refuses it, and a file two logs both read."""
+"""What the admin says of a log once the source it is set up on is saved (REQ-2451) -- a table
+its source refuses to show, a file two logs both read -- and how the logs a source holds stand."""
 
 # Requirements: REQ-2451
 from __future__ import annotations
@@ -15,51 +14,24 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from provisa.api.admin.types import MutationResult
+from provisa.api.engine_error_names import client_text, client_value
 
 if TYPE_CHECKING:
     from provisa.api.admin.types import SourceInput
 
 
-def _mapping(input: SourceInput) -> dict[str, Any]:
-    return json.loads(input.mapping_json or "{}")
-
-
-async def logs_sources_refusal(input: SourceInput) -> MutationResult | None:
-    """Why the sources a Logs source's logs name cannot be what they say, by the log's name, or
-    None: one read ``via`` a source, and one that ``describes`` a source, name a registered one,
-    and a preset is read via a source of the type that keeps its log."""
+def _logs_of(source_id: str, source_type: str, mapping: dict[str, Any]) -> dict[str, Any]:
+    """The logs a source reads, by the name each is told by."""
     from provisa.logs import SOURCE_TYPE
+    from provisa.logs.settings import held_logs, parse
 
-    if input.type != SOURCE_TYPE:
-        return None
-    from provisa.api.app import state
-    from provisa.federation.registry_view import registered_sources
-    from provisa.logs.settings import logs_of
-
-    types = {s.id: str(getattr(s.type, "value", s.type)) for s in await registered_sources(state)}
-
-    def refused(reason: str) -> MutationResult:
-        return MutationResult(
-            success=False,
-            message=f"Logs source {input.id!r}: {reason}",
-            code="schema.logs_invalid",
-            params={"source": input.id, "error": reason},
-        )
-
-    for name, log in logs_of(input.id, _mapping(input)).items():
-        if log.via is not None:
-            if log.via not in types:
-                return refused(f"log {name}: no source {log.via} is registered to read it via")
-            needs = log.source_preset().source_type
-            if types[log.via] != needs:
-                return refused(
-                    f"log {name}: a {log.preset} log is read via a {needs} source; "
-                    f"{log.via} is a {types[log.via]} source"
-                )
-        described = None if log.log is None else log.log.describes
-        if described is not None and described not in types:
-            return refused(f"log {name}: no source {described} is registered for it to describe")
-    return None
+    if source_type == SOURCE_TYPE:
+        return {source_id: parse(mapping)}
+    return {
+        f"the {kind} log of {source_id}": log
+        for kind, log in held_logs(source_id, source_type, mapping).items()
+        if log.on
+    }
 
 
 def _files(settings: Any) -> set[str]:
@@ -70,38 +42,34 @@ def _files(settings: Any) -> set[str]:
     return {os.path.realpath(path) for path in matched(checked_glob(settings.files()))}
 
 
-async def _read_twice(input: SourceInput, sources: list[Any]) -> list[str]:
-    """A note for each log of the source that reads a file another log of the organisation does.
-    Another source's log whose own settings cannot be read has no files to compare: its own
+async def _read_twice(input: SourceInput, own: dict[str, Any], sources: list[Any]) -> list[str]:
+    """A note for each of the logs ``own`` that reads a file another log of the organisation
+    does. Another source's log whose own settings cannot be read has no files to compare: its own
     refresh tells that."""
-    from provisa.logs import SOURCE_TYPE
     from provisa.logs.roots import LogPathRefused
-    from provisa.logs.settings import InvalidLogsSource, entries, logs_of, parse
+    from provisa.logs.settings import InvalidLogsSource
 
-    own = {
-        name: await asyncio.to_thread(_files, log)
-        for name, log in logs_of(input.id, _mapping(input)).items()
-        if log.glob is not None
-    }
+    mine = {n: await asyncio.to_thread(_files, log) for n, log in own.items() if log.of_files}
+    if not mine:
+        return []
     others: dict[str, set[str]] = {}
     for source in sources:
-        if source.id == input.id or str(getattr(source.type, "value", source.type)) != SOURCE_TYPE:
+        if source.id == input.id:
             continue
-        for name, entry in entries(source.id, dict(source.mapping or {})).items():
-            try:
-                log = parse(entry)
-                if log.glob is not None:
-                    others[f"{name} of {source.id}"] = await asyncio.to_thread(_files, log)
-            except (InvalidLogsSource, LogPathRefused):
-                continue
+        kind = str(getattr(source.type, "value", source.type))
+        try:
+            for name, log in _logs_of(source.id, kind, dict(source.mapping or {})).items():
+                if log.of_files:
+                    others[name] = await asyncio.to_thread(_files, log)
+        except (InvalidLogsSource, LogPathRefused):
+            continue
     notes = []
-    names = list(own)
-    for at, name in enumerate(names):
-        for other, files in [*((n, own[n]) for n in names[at + 1 :]), *others.items()]:
-            both = sorted(own[name] & files)
+    for name, files in mine.items():
+        for other, theirs in others.items():
+            both = sorted(files & theirs)
             if both:
                 notes.append(
-                    f"logs {name} and {other} both read {both[0]}"
+                    f"{name} and {other} both read {both[0]}"
                     + (f" and {len(both) - 1} more" if len(both) > 1 else "")
                     + ", so its rows count twice"
                 )
@@ -109,28 +77,26 @@ async def _read_twice(input: SourceInput, sources: list[Any]) -> list[str]:
 
 
 async def logs_notes(input: SourceInput) -> MutationResult | None:
-    """What the operator is told of a Logs source just saved, or None when nothing is wrong:
-    each log read via a registered source is read once here, and one that is refused is named
-    with the table that was; the source's other logs are unaffected."""
-    from provisa.logs import SOURCE_TYPE
-
-    if input.type != SOURCE_TYPE:
+    """What the operator is told of the logs of a source just saved, or None when nothing is
+    wrong: a log its source keeps as a table is read once here, and one that is refused is told
+    with the name of the table that was; the source is saved whatever its log answers."""
+    own = _logs_of(input.id, input.type, json.loads(input.mapping_json or "{}"))
+    if not own:
         return None
     from provisa.api.app import state
     from provisa.federation.registry_view import registered_sources
-    from provisa.logs.settings import logs_of
-    from provisa.logs.via import LogUnreadable, ViaLog
+    from provisa.logs.kept import KeptLog, LogUnreadable
 
     sources = await registered_sources(state)
-    notes = await _read_twice(input, sources)
-    by_id = {s.id: s for s in sources}
-    for name, log in logs_of(input.id, _mapping(input)).items():
-        if log.via is None:
+    notes = await _read_twice(input, own, sources)
+    for log in own.values():
+        if log.of_files:
             continue
+        source = next(s for s in sources if s.id == input.id)
         try:
-            await ViaLog(state, name, by_id[log.via], log).sample(1)
+            await KeptLog(state, source, log).sample(1)
         except LogUnreadable as exc:
-            notes.append(str(exc))
+            notes.append(client_text(str(exc)))
     if not notes:
         return None
     said = "; ".join(notes)
@@ -140,3 +106,33 @@ async def logs_notes(input: SourceInput) -> MutationResult | None:
         code="schema.logs_saved_with_notes",
         params={"source": input.id, "notes": said},
     )
+
+
+async def held_status(state: Any, source_id: str) -> list[dict[str, Any]]:
+    """How each log ``source_id`` holds stands: the table it is, when it was last read, how many
+    rows it has, and why its last read failed."""
+    from provisa.core.table_log import held_kind
+    from provisa.federation import replica_state
+    from provisa.federation.registry_view import registered_tables
+
+    out = []
+    async with state.tenant_db.acquire() as conn:
+        for table in await registered_tables(state):
+            kind = held_kind(table)
+            if table.source_id != source_id or kind is None:
+                continue
+            record = await replica_state.read(
+                conn, (table.source_id, table.schema_name, table.table_name)
+            )
+            read = None if record is None else (record.verified_at or record.completed_at)
+            out.append(
+                {
+                    "kind": kind,
+                    "table_id": table.id,
+                    "table": table.table_name,
+                    "read_at": None if read is None else read.isoformat(),
+                    "rows": None if record is None else record.completed_rows,
+                    "error": client_value(None if record is None else record.last_error),
+                }
+            )
+    return out

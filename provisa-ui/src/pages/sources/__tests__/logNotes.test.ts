@@ -10,18 +10,18 @@ import { showLogNotes } from "../logNotes";
 
 vi.mock("@mantine/notifications", () => ({ notifications: { show: vi.fn() } }));
 
-describe("what a saved Logs source says of its logs (REQ-2451)", () => {
+describe("what a saved source says of its log (REQ-2451)", () => {
   beforeEach(() => vi.mocked(notifications.show).mockClear());
 
   it("shows the log that could not be read, until it is closed", () => {
     showLogNotes({
       code: "schema.logs_saved_with_notes",
-      params: { source: "usage", notes: "log wh: no privilege on it" },
+      params: { source: "warehouse", notes: "the query log of warehouse: no privilege on it" },
       message: "said by the server",
     });
     expect(notifications.show).toHaveBeenCalledWith({
       color: "yellow",
-      message: "Source 'usage' saved: log wh: no privilege on it",
+      message: "Source 'warehouse' saved: the query log of warehouse: no privilege on it",
       autoClose: false,
     });
   });

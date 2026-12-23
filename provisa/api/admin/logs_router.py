@@ -6,7 +6,7 @@
 its files hold before it is saved -- the files its glob matches, the columns its format gives,
 the first rows. Refused by name where the files may not be read (``provisa.logs.roots``)."""
 
-# Requirements: REQ-1996
+# Requirements: REQ-1996, REQ-2451
 from __future__ import annotations
 
 import asyncio
@@ -50,8 +50,6 @@ async def preview(request: Request, body: PreviewBody) -> dict:
     from provisa.core.secrets_store import bound_to_request_org
 
     async with bound_to_request_org():
-        if settings.via is not None:
-            return await _via_preview(settings)
         try:
             return await asyncio.to_thread(logs_preview.preview, settings, PREVIEW_ROWS)
         except logs_settings.InvalidLogsSource as invalid:
@@ -62,19 +60,18 @@ async def preview(request: Request, body: PreviewBody) -> dict:
             ) from None
 
 
-async def _via_preview(settings: logs_settings.LogsSettings) -> dict:
-    """The columns and the first rows of a log a registered source keeps (REQ-2451)."""
+@router.get("/held")
+async def held(request: Request, source: str) -> dict:
+    """How the logs ``source`` holds stand, and the logs of Logs sources that may be attached to
+    it (REQ-2451)."""
+    require_capability_request(request, "source_registration")
+    from provisa.api.admin._logs_source import held_status
     from provisa.api.app import state
-    from provisa.federation.registry_view import registered_sources
-    from provisa.logs.via import LogUnreadable, ViaLog
+    from provisa.logs.attach import offers
 
-    holder = next((s for s in await registered_sources(state) if s.id == settings.via), None)
-    if holder is None:
-        reason = f"no source {settings.via} is registered to read it via"
-        raise ApiError(400, "logs.invalid", reason, None, error=reason)
-    try:
-        rows = await ViaLog(state, settings.preset or "", holder, settings).sample(PREVIEW_ROWS)
-    except LogUnreadable as unreadable:
-        reason = str(unreadable)
-        raise ApiError(400, "logs.invalid", reason, None, error=reason) from None
-    return logs_preview.answer([], logs_preview.columns(settings), rows)
+    return {
+        "logs": await held_status(state, source),
+        "offers": [
+            {"logs_source": o.logs_source, "kind": o.kind} for o in await offers(state, source)
+        ],
+    }

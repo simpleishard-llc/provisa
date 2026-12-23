@@ -14,6 +14,7 @@
 
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { render, screen, waitFor, within } from "../../test-utils/render";
+import { sourceFormAnswer } from "../../test-utils/sourceForm";
 import userEvent from "@testing-library/user-event";
 import type { MutationResult, Source } from "../../types/admin";
 
@@ -139,6 +140,7 @@ beforeEach(() => {
   );
   forgetSourceKinds();
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    if (String(url).includes("/admin/logs/held")) return sourceFormAnswer(String(url));
     if (String(url).includes("/admin/source-kinds/")) {
       return new Response(
         JSON.stringify({ cache_ttl_required: false, sentinel_path: true, tables_land: false }),

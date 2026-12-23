@@ -4021,6 +4021,11 @@ async def _rebuild_schemas_impl(
         from provisa.reference_library.domain_tables import sync as _sync_library_tables
 
         await _sync_library_tables(cast("Connection", _names_conn))
+        # REQ-2451: the log a registered source holds is one more of its tables, registered here,
+        # so one switched on by a save, a configuration or another worker is served as it stands.
+        from provisa.logs.held import sync as _sync_held_logs
+
+        await _sync_held_logs(cast("Connection", _names_conn))
         # REQ-2281 (amended 2026-12-01): each entity's hub and values view, and each domain's link
         # and edge view, registered as the model now declares them. Before the stamp read for the
         # same reason: a registration advances it, and a build loaded at the stamp before its own
@@ -4811,13 +4816,15 @@ async def _rebuild_schemas_impl(
         ),
     )
     _build.after = _after.record
-    build_after_answer.publish(_after)
-    if not is_connection_loop(asyncio.get_running_loop()):
+    _runs_it_here = not is_connection_loop(asyncio.get_running_loop())
+    build_after_answer.publish(_after, claimed=_runs_it_here)
+    if _runs_it_here:
         # REQ-1882 (amended 2026-09-29), ``run_lifecycle_work``'s rule: at lifespan startup, on
         # the process loop before any request is served, the pass runs here so boot is ordered
         # (listeners, ingest engines and scheduler jobs are wired before the next startup step)
         # and a step that fails is the boot build's failure (J743). The warm-up is never waited
-        # for: the entry hands it to a background worker with every other build's pass.
+        # for here: the entry hands it to a background worker with every other build's pass, and
+        # readiness waits for that (REQ-2403, app_startup._warmup_readiness).
         await build_after_answer.run(_after, before=rebuild_trace.WARM_UP)
 
 
@@ -5007,7 +5014,7 @@ def _after_answer_steps(
             # that serves them all in one process; a sandbox's tour roles are built by its tour's
             # warm-up (demo_warmup).
             return
-        await warm_role_surfaces(runtime, warm_inputs, build=build)
+        await warm_role_surfaces(runtime, warm_inputs, build=build, serving=lambda: state.is_warm)
 
     return {
         rebuild_trace.DERIVED_WRITES: functools.partial(_as_the_system, derived_writes),
@@ -6362,7 +6369,7 @@ def create_app() -> FastAPI:
             await ensure_serving_runtime(env_org, selected_env)
             from provisa.api.sandbox_tier import is_sandbox_tier_org, is_template_org
 
-            from provisa.api.demo_warmup import WARMING
+            from provisa.core.request_thread import WARMING
 
             if is_sandbox_tier_org(env_org) and not is_template_org(env_org) and not WARMING.get():
                 # REQ-2006, REQ-1600: a request to a demo sandbox restarts its idle expiry -- the

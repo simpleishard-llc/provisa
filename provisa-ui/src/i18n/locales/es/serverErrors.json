@@ -609,7 +609,12 @@
       "name_reserved_prefix": "El nombre '{{table}}' está reservado: los nombres que empiezan por _provisa_ son propios de Provisa. Use otro nombre.",
       "source_column_reserved_prefix": "El nombre '{{table}}' está reservado: los nombres que empiezan por _provisa_ son propios de Provisa. Para registrar una columna de origen con ese nombre, asigne un alias a la columna.",
       "logs_saved_with_notes": "Origen '{{source}}' guardado: {{notes}}",
-      "table_log_invalid": "Tabla '{{table}}': {{reason}}"
+      "table_log_invalid": "Tabla '{{table}}': {{reason}}",
+      "log_invalid": "El registro de la fuente {{source}}: {{error}}",
+      "log_path_refused": "El registro de la fuente {{source}}: {{reason}}",
+      "log_not_attached": "El registro no se adjuntó a la fuente {{source}}: {{reason}}",
+      "log_attached": "El registro de {{logs_source}} pertenece ahora a la fuente {{source}}",
+      "table_is_a_sources_log": "La tabla '{{name}}' es el registro de la fuente {{source}}: desactive el registro en esa fuente"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

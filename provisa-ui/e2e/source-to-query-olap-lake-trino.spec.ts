@@ -52,6 +52,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { test, expect, TRINO_BACKEND_URL, routeUiToTrinoBackend } from "./coverage";
+import { E2E_HOST_PORTS } from "./demo-source-containers";
 import {
   expectDiscoveredColumns,
   openRegisterForm,
@@ -75,10 +76,16 @@ const PREFIX = "provisa-s2q-olap-lake-trino";
 // must resolve the source container by name to build a live catalog.
 const DOCKER_NETWORK = process.env.PROVISA_E2E_DOCKER_NETWORK ?? "provisa_default";
 
-const E2E_PINOT_CONTROLLER_PORT = Number(process.env.PROVISA_DEMO_PINOT_CONTROLLER_PORT ?? 36900);
+const E2E_PINOT_CONTROLLER_PORT = Number(
+  process.env.PROVISA_DEMO_PINOT_CONTROLLER_PORT ?? E2E_HOST_PORTS.olapLakeTrino.pinotController,
+);
 
-const E2E_DRUID_COORD_PORT = Number(process.env.PROVISA_DEMO_DRUID_COORD_PORT ?? 36920);
-const E2E_DRUID_BROKER_PORT = Number(process.env.PROVISA_DEMO_DRUID_BROKER_PORT ?? 36921);
+const E2E_DRUID_COORD_PORT = Number(
+  process.env.PROVISA_DEMO_DRUID_COORD_PORT ?? E2E_HOST_PORTS.olapLakeTrino.druidCoordinator,
+);
+const E2E_DRUID_BROKER_PORT = Number(
+  process.env.PROVISA_DEMO_DRUID_BROKER_PORT ?? E2E_HOST_PORTS.olapLakeTrino.druidBroker,
+);
 
 function provision(cmd: "up" | "down", names: string[], env: Record<string, string> = {}): void {
   try {
@@ -209,6 +216,7 @@ test.describe("source to query through the UI: pinot (REQ-1740)", () => {
     test.setTimeout(300000);
     provision("up", ["pinot"], {
       PROVISA_DEMO_PINOT_CONTROLLER_PORT: String(E2E_PINOT_CONTROLLER_PORT),
+      PROVISA_DEMO_PINOT_BROKER_PORT: String(E2E_HOST_PORTS.olapLakeTrino.pinotBroker),
       PROVISA_TRINO_NETWORK: DOCKER_NETWORK,
     });
   });

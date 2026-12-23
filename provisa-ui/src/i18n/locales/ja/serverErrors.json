@@ -609,7 +609,12 @@
       "name_reserved_prefix": "名前 '{{table}}' は予約されています。_provisa_ で始まる名前は Provisa 専用です。別の名前を使用してください。",
       "source_column_reserved_prefix": "名前 '{{table}}' は予約されています。_provisa_ で始まる名前は Provisa 専用です。この名前のソース列を登録するには、列に別名を付けてください。",
       "logs_saved_with_notes": "ソース '{{source}}' を保存しました: {{notes}}",
-      "table_log_invalid": "テーブル '{{table}}': {{reason}}"
+      "table_log_invalid": "テーブル '{{table}}': {{reason}}",
+      "log_invalid": "ソース {{source}} のログ: {{error}}",
+      "log_path_refused": "ソース {{source}} のログ: {{reason}}",
+      "log_not_attached": "ログはソース {{source}} に関連付けられませんでした: {{reason}}",
+      "log_attached": "{{logs_source}} のログはソース {{source}} のものになりました",
+      "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",

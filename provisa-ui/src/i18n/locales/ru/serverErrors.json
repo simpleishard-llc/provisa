@@ -609,7 +609,12 @@
       "name_reserved_prefix": "Имя '{{table}}' зарезервировано: имена, начинающиеся с _provisa_, принадлежат Provisa. Используйте другое имя.",
       "source_column_reserved_prefix": "Имя '{{table}}' зарезервировано: имена, начинающиеся с _provisa_, принадлежат Provisa. Чтобы зарегистрировать столбец источника с таким именем, задайте столбцу псевдоним.",
       "logs_saved_with_notes": "Источник «{{source}}» сохранён: {{notes}}",
-      "table_log_invalid": "Таблица «{{table}}»: {{reason}}"
+      "table_log_invalid": "Таблица «{{table}}»: {{reason}}",
+      "log_invalid": "Журнал источника {{source}}: {{error}}",
+      "log_path_refused": "Журнал источника {{source}}: {{reason}}",
+      "log_not_attached": "Журнал не присоединён к источнику {{source}}: {{reason}}",
+      "log_attached": "Журнал {{logs_source}} теперь принадлежит источнику {{source}}",
+      "table_is_a_sources_log": "Таблица '{{name}}' — журнал источника {{source}}: выключите журнал в этом источнике"
     },
     "secrets": {
       "env_reference_object_locked": "Этот объект принадлежит оператору: он читает собственное окружение сервера и не может быть изменён здесь. Добавьте вместо него собственный.",

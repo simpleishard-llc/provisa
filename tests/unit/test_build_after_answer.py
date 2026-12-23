@@ -273,3 +273,59 @@ def _holding(runtime: OrgRuntime):
         assert runtime.org_id == "default"
 
     return step
+
+
+async def test_a_pass_its_build_runs_itself_is_not_run_by_a_draining_worker_too():
+    """REQ-1914: a worker draining the runtime took the pass a build off a connection loop was
+    running itself. Both ran its phases and counted them, and the build after it, superseding a
+    pass that had counted more phases than there are, raised IndexError (Integration suite run
+    51362336062, test_table_profile_endpoint)."""
+    from provisa.api import build_after_answer
+
+    key = "one-runner"
+    ran: list[tuple[str, str]] = []
+    draining, second_begun = _Gate(), _Gate()
+
+    def pass_of(name: str, gates: dict[str, _Gate]) -> build_after_answer.Pass:
+        def step(phase: str):
+            async def _run() -> None:
+                if phase in gates:
+                    await gates[phase]()
+                ran.append((name, phase))
+
+            return _run
+
+        return build_after_answer.Pass(
+            record=rebuild_trace.AfterAnswer(
+                runtime=key, org_id=key, env="prod", cause=name, stamps={}
+            ),
+            steps={phase: step(phase) for phase in _ALL},
+        )
+
+    first = pass_of("first", {rebuild_trace.WARM_UP: draining})
+    build_after_answer.publish(first)
+    build_after_answer.start(key)
+    await asyncio.to_thread(draining.wait_reached)
+    worker = build_after_answer.draining(key)
+    assert worker is not None
+
+    # The next build runs its pass itself while the worker is still in the one before.
+    second = pass_of("second", {rebuild_trace.DERIVED_WRITES: second_begun})
+    build_after_answer.publish(second, claimed=True)
+    own = asyncio.create_task(build_after_answer.run(second, before=rebuild_trace.WARM_UP))
+    await asyncio.to_thread(second_begun.wait_reached)
+    draining.open()
+    await asyncio.to_thread(worker.result, 30)
+    assert [phase for name, phase in ran if name == "second"] == []
+
+    second_begun.open()
+    await own
+    assert [phase for name, phase in ran if name == "second"] == _ALL[:-1]
+
+    # What it left, the warm-up, is a worker's, and the pass ends having run each phase once.
+    build_after_answer.start(key)
+    left = build_after_answer.draining(key)
+    assert left is not None
+    await asyncio.to_thread(left.result, 30)
+    assert [phase for name, phase in ran if name == "second"] == _ALL
+    assert (first.record.outcome, second.record.outcome) == (rebuild_trace.RAN, rebuild_trace.RAN)

@@ -85,17 +85,19 @@
       "snort_fast": "Snort alert (fast)"
     },
     "formatByName": "D'après le nom du fichier",
-    "name": "Nom",
-    "nameHint": "Le nom de la table du journal.",
-    "newLog": "Nouveau journal",
-    "addLog": "Journal",
-    "removeLog": "Retirer ce journal",
     "preset": "Journal",
     "presetHelp": "Un journal que Provisa connaît : son format ou sa table, et les colonnes qui disent ce qui a été exécuté, quand et par qui. Choisissez la première entrée pour tout autre journal.",
-    "via": "Lire via",
-    "viaHelp": "La source enregistrée qui conserve ce journal. Il est lu par la connexion de cette source, avec son identifiant.",
     "describes": "Décrit",
-    "describesHelp": "La source enregistrée dont le journal consigne l'activité. Les tables que nomment ses instructions sont celles de cette source.",
+    "describesHelp": "L'identifiant de la base de données dont c'est le journal. Quand une source est enregistrée sous cet identifiant, le journal lui est proposé avec ses lignes.",
+    "heldNote": "Le journal d'une source enregistrée s'active depuis cette source :",
+    "heldLink": "Sources",
+    "ownLog": "Lire le journal des requêtes de cette source",
+    "ownLogHelp": "Ce qui a été exécuté sur cette source, quand et par qui, dans une table à part. Une fois désactivé, les lignes déjà lues restent.",
+    "ownLogTable": "Table du journal",
+    "neverRead": "{{table}} : pas encore lue",
+    "lastRead": "{{table}} : {{rows}} lignes, dernière lecture {{at}}",
+    "offer": "La source {{source}} lit le journal de cette base de données. Rattachez le journal à cette source pour conserver sa table, ses lignes et sa position de lecture.",
+    "attach": "Rattacher le journal",
     "linePrefix": "Préfixe de ligne",
     "linePrefixHelp": "Le log_line_prefix du serveur, pour ses fichiers journaux simples ; laissez vide pour la valeur par défaut de PostgreSQL.",
     "ownLogin": "Utiliser un identifiant distinct pour ce journal",
@@ -107,8 +109,7 @@
     "role": "Rôle",
     "presets": {
       "none": "Autre : choisir son format",
-      "postgresql": "Journal des instructions PostgreSQL",
-      "snowflake": "Historique des requêtes Snowflake"
+      "postgresql": "Journal des instructions PostgreSQL"
     }
   }
 }

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import re
 from types import SimpleNamespace
 from typing import Any
 
@@ -235,6 +236,14 @@ def _runtime(engine_name: str) -> EngineRuntime:
     return EngineRuntime(build_engine(engine_name), state)
 
 
+def laid_out(engine_name: str, text: str) -> str:
+    """What an engine's statement says of a table's layout beyond ``text``: an entity link table's
+    partitioning on ClickHouse, where one entity's links are replaced in one step by it
+    (``placed_rows.partitioned_by``)."""
+    links = re.match(r'CREATE TABLE IF NOT EXISTS ("s"\.)?"links?_', text)
+    return " PARTITION BY COALESCE(entity, '')" if engine_name == "clickhouse" and links else ""
+
+
 def _same_sql(texts: list[str], trees: list[exp.Expr]) -> None:
     """Each engine renders each tree as it renders the text the statement was written as."""
     assert len(texts) == len(trees)
@@ -242,6 +251,7 @@ def _same_sql(texts: list[str], trees: list[exp.Expr]) -> None:
         runtime = _runtime(engine_name)
         for text, tree in zip(texts, trees, strict=True):
             was = _physical_text(runtime, sqlglot.parse_one(text, read="postgres"))
+            was += laid_out(engine_name, text)
             assert _physical_text(runtime, tree.copy()) == was, (engine_name, text)
     for text, tree in zip(texts, trees, strict=True):
         was = transpile(text, "duckdb", generated=False)

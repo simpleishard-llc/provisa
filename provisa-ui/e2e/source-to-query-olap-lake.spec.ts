@@ -41,6 +41,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { test, expect } from "./coverage";
+import { E2E_HOST_PORTS } from "./demo-source-containers";
 import {
   expectDiscoveredColumns,
   openRegisterForm,
@@ -60,7 +61,9 @@ const PROVISION = path.join(ROOT, "demo", "sources", "provision.py");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const PREFIX = "provisa-s2q-olap-lake";
 
-const E2E_HIVESERVER2_PORT = Number(process.env.PROVISA_DEMO_HIVESERVER2_PORT ?? 36910);
+const E2E_HIVESERVER2_PORT = Number(
+  process.env.PROVISA_DEMO_HIVESERVER2_PORT ?? E2E_HOST_PORTS.olapLake.hiveserver2,
+);
 
 function provision(cmd: "up" | "down", names: string[], env: Record<string, string> = {}): void {
   try {

@@ -99,6 +99,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
     {
       table_id: 10,
       column_name: "revenue",
+      column_alias: null,
       source_id: "erp",
       schema_name: "public",
       table_name: "orders",

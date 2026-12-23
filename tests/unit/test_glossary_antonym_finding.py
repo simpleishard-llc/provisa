@@ -28,7 +28,7 @@ from provisa.api.admin import glossary_router
 from provisa.core import glossary_findings
 from provisa.core.glossary import NOT_GROUNDED
 from provisa.core.repositories import glossary as glossary_repo
-from provisa.core.schema_org import glossary_term_refs, registered_tables
+from provisa.core.schema_org import glossary_term_refs, registered_tables, table_columns
 from provisa.profiler.schema import ensure_result_table
 from tests.unit.test_glossary_value_refs import _bind, _request, _surface
 
@@ -162,6 +162,41 @@ async def test_the_ungrounded_antonym_is_suggested_and_accepting_binds_it(
                 for v in await glossary_repo.term_value_refs(conn, ids["Inactive"])
             ] == [("accounts", "status", "inactive")]
         assert await _found("antonym_value") == {}
+
+
+@pytest.mark.asyncio
+async def test_a_finding_shows_the_alias_and_its_fix_names_the_registered_column(
+    control_plane, monkeypatch
+):
+    async with _surface(control_plane, monkeypatch) as (db, ids, _notified):
+        await _pair(db, ids)
+        async with db.acquire() as conn:
+            await _profile(conn, ids["accounts"], {"active": 7, "inactive": 3})
+            await conn.execute_core(
+                update(registered_tables)
+                .where(registered_tables.c.id == ids["accounts"])
+                .values(alias="customer_accounts")
+            )
+            await conn.execute_core(
+                update(table_columns)
+                .where(table_columns.c.table_id == ids["accounts"])
+                .where(table_columns.c.column_name == "status")
+                .values(alias="account_status")
+            )
+        await _bind(ids, "Active", "active")
+        [suggested] = (await _found("antonym_value"))[ids["Inactive"]]
+        async with db.acquire() as conn:
+            await conn.execute_core(
+                delete(glossary_term_refs).where(
+                    (glossary_term_refs.c.table_id == ids["accounts"])
+                    & (glossary_term_refs.c.column_name == "status")
+                )
+            )
+        [orphaned] = (await _found("orphaned_value_ref"))[ids["Active"]]
+        for finding in (suggested, orphaned):
+            params = finding["params"]
+            assert params["column"] == "sales.customer_accounts.account_status"
+            assert (params["table_id"], params["column_name"]) == (str(ids["accounts"]), "status")
 
 
 @pytest.mark.asyncio

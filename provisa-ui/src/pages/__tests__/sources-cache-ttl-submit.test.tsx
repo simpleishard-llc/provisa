@@ -26,6 +26,7 @@
 
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { render, screen, waitFor } from "../../test-utils/render";
+import { sourceFormAnswer } from "../../test-utils/sourceForm";
 import userEvent from "@testing-library/user-event";
 import type { MutationResult, Source } from "../../types/admin";
 
@@ -154,6 +155,7 @@ describe("saving a source sends its Cache TTL with the source", () => {
     forgetSourceKinds();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       const asked = String(url);
+      if (asked.includes("/admin/logs/held")) return sourceFormAnswer(asked);
       if (asked.includes("/admin/source-kinds/")) {
         const kind = decodeURIComponent(asked.split("/admin/source-kinds/")[1]);
         const mail = formKnows && MAIL_KINDS.includes(kind);

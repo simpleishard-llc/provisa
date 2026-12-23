@@ -497,3 +497,20 @@ async def test_a_part_is_not_kept_in_place_once_its_source_moved(in_place, watch
         await replica_builds.build_group(state, KEYS, _noop)
     assert len(in_place["applied"]) == 2
     assert sorted(watched.distrusted) == sorted(KEYS)
+
+
+async def test_a_history_whose_source_moved_is_not_to_be_built_whole(
+    in_place, watched, monkeypatch
+):
+    """REQ-2451: a log's replica holds rows its source no longer gives (of a file removed since),
+    and where the log is read from is part of what the replica is compared by: a build refused
+    because the source's settings changed leaves the replica to be read on, never made anew."""
+    from provisa.api.errors import SourceBeingRebuilt
+    from provisa.events import app_wiring
+
+    loader = app_wiring.build_adapter_loaders(None, None)["openapi"]  # type: ignore[arg-type]
+    monkeypatch.setattr(loader, "replica_is_history", True, raising=False)
+    watched.watch.stored["s1"] = 6
+    with pytest.raises(SourceBeingRebuilt):
+        await replica_builds.build_group(_in_place_state(in_place), KEYS, _noop)
+    assert watched.distrusted == []

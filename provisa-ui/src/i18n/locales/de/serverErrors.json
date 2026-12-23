@@ -609,7 +609,12 @@
       "name_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Verwenden Sie einen anderen Namen.",
       "source_column_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Um eine Quellspalte dieses Namens zu registrieren, geben Sie der Spalte einen Alias.",
       "logs_saved_with_notes": "Quelle '{{source}}' gespeichert: {{notes}}",
-      "table_log_invalid": "Tabelle '{{table}}': {{reason}}"
+      "table_log_invalid": "Tabelle '{{table}}': {{reason}}",
+      "log_invalid": "Das Log der Quelle {{source}}: {{error}}",
+      "log_path_refused": "Das Log der Quelle {{source}}: {{reason}}",
+      "log_not_attached": "Das Log wurde nicht an die Quelle {{source}} angehängt: {{reason}}",
+      "log_attached": "Das Log von {{logs_source}} gehört jetzt zur Quelle {{source}}",
+      "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",

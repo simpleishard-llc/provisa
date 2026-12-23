@@ -609,7 +609,12 @@
       "name_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. Use another name.",
       "source_column_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. To register a source column of that name, give the column an alias.",
       "logs_saved_with_notes": "Source '{{source}}' saved: {{notes}}",
-      "table_log_invalid": "Table '{{table}}': {{reason}}"
+      "table_log_invalid": "Table '{{table}}': {{reason}}",
+      "log_invalid": "The log of source {{source}}: {{error}}",
+      "log_path_refused": "The log of source {{source}}: {{reason}}",
+      "log_not_attached": "The log was not attached to source {{source}}: {{reason}}",
+      "log_attached": "The log of {{logs_source}} is now held by source {{source}}",
+      "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",

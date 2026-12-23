@@ -922,6 +922,9 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "tenant_id": _TENANT,
         "term_domains": "Synthesized: the term's domains as |a|b| — what its readable-term scope tests; empty "
         "for a term with no domains",
+        "table_alias": "Name the bound column's table is exposed under, when it differs from the "
+        "source name",
+        "column_alias": "Name the bound column is exposed under, when it differs from the source name",
     },
     "_term_edges": {
         "id": "Edge identifier",

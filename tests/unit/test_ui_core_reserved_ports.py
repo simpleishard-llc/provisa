@@ -10,8 +10,9 @@
 
 """The UI lanes' fixed ports are kept out of Linux's ephemeral range before Playwright runs.
 
-The e2e's demo sources publish fixed host ports (33030-39200) inside the range Linux hands out
-for outbound connections (32768-60999). With four backends connecting out, one connection held
+The e2e's demo sources published fixed host ports (33030-39200) inside the range Linux hands out
+for outbound connections (32768-60999); they are below it now (test_e2e_host_ports.py).
+With four backends connecting out, one connection held
 37117 as its local port when the MongoDB container was to bind it: "failed to bind host port for
 0.0.0.0:37117 ... address already in use", and the provisioning job ran no test (run 40185713445).
 ui-core-prepare.sh reserves the band so no outbound connection is given one of them.
@@ -58,8 +59,9 @@ def _reserved(prepare: Path) -> set[int]:
 
 @pytest.mark.parametrize("prepare", PREPARES, ids=lambda p: p.name)
 def test_every_fixed_e2e_port_in_the_ephemeral_range_is_reserved(prepare: Path):
-    exposed = {p for p in _fixed_ports() if p in _EPHEMERAL}
-    assert {37117, 36920} <= exposed  # the ports the scan is about
+    fixed = _fixed_ports()
+    assert {3901, 8901, 31400} <= fixed  # the scan reads the fixed ports
+    exposed = {p for p in fixed if p in _EPHEMERAL}
     reserved = _reserved(prepare)
     assert exposed <= reserved, sorted(exposed - reserved)
 

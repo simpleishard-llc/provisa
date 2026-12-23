@@ -86,6 +86,8 @@ export interface GlossaryTermSummary {
 export interface GlossaryRef {
   table_id: number;
   column_name: string;
+  /** The names SQL serves the column and its table by; null where none is set. */
+  column_alias: string | null;
   source_id: string;
   schema_name: string;
   table_name: string;
@@ -621,6 +623,7 @@ export interface GlossaryTermTable {
   source_id: string;
   schema_name: string;
   table_name: string;
+  alias: string | null;
   domain_id: string;
 }
 

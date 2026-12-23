@@ -24,6 +24,7 @@ from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
 
 from provisa.compiler.definitions import NotAvailableHere
+from provisa.compiler.name_binding import NameNotBound
 from provisa.compiler.naming import physical_relation_name, source_to_catalog
 from provisa.compiler.sql_rewrite import RULE_FREE
 from provisa.core.models import DERIVED_SOURCE_ID
@@ -317,6 +318,36 @@ def _view_under(
     return other if other in keys else None
 
 
+class RefusedView(str):
+    """The SQL of a view whose names cannot be bound (:class:`NameNotBound`), as its administrator
+    wrote it: what the model holds in the place of its lowered SQL, so the views beside it are
+    lowered and read, and a statement that reads this one is refused by its name."""
+
+    why: str
+
+    @classmethod
+    def of(cls, view: str, sql: str, unbound: NameNotBound) -> RefusedView:
+        refused = cls(sql)
+        reason = str(unbound).removeprefix("[V006] ")
+        refused.why = f"[V006] view {view!r} cannot be read as it is defined: {reason}"
+        return refused
+
+
+def readable_view(body: str | exp.Expr) -> str | exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """``body``, a view's, for a statement that reads the view: refused for a refused one."""
+    if isinstance(body, RefusedView):
+        raise NameNotBound(body.why)
+    return body
+
+
+def lowered_view(view: str, sql: str, lower: Callable[[str], str]) -> str:
+    """The SQL of ``view`` as ``lower`` gives it, or the :class:`RefusedView` it is."""
+    try:
+        return lower(sql)
+    except NameNotBound as unbound:
+        return RefusedView.of(view, sql, unbound)
+
+
 @functools.lru_cache(maxsize=4096)
 def _parsed_definition(sql: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     # REQ-913: admin-rule a view's definition is the administrator's SQL, read once and cached by its text.
@@ -432,7 +463,7 @@ class _Expansion:
 
     def _body(self, name: str) -> exp.Query:
         read = self.reads[name]
-        body = parsed_view(self.bodies[read.view])
+        body = parsed_view(readable_view(self.bodies[read.view]))
         if read.depth > 0:
             body = self._rename(body, read.depth - 1)
         if not isinstance(body, exp.Query):

@@ -609,7 +609,12 @@
       "name_reserved_prefix": "השם '{{table}}' שמור: שמות המתחילים ב-_provisa_ שייכים ל-Provisa. השתמשו בשם אחר.",
       "source_column_reserved_prefix": "השם '{{table}}' שמור: שמות המתחילים ב-_provisa_ שייכים ל-Provisa. כדי לרשום עמודת מקור בשם זה, תנו לעמודה כינוי.",
       "logs_saved_with_notes": "המקור '{{source}}' נשמר: {{notes}}",
-      "table_log_invalid": "הטבלה '{{table}}': {{reason}}"
+      "table_log_invalid": "הטבלה '{{table}}': {{reason}}",
+      "log_invalid": "היומן של המקור {{source}}: {{error}}",
+      "log_path_refused": "היומן של המקור {{source}}: {{reason}}",
+      "log_not_attached": "היומן לא צורף למקור {{source}}: {{reason}}",
+      "log_attached": "היומן של {{logs_source}} שייך כעת למקור {{source}}",
+      "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",

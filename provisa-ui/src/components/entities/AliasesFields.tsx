@@ -27,7 +27,7 @@ import type { EntityAlias } from "../../api/entities";
 import { useTables } from "../../hooks/useAdminQueries";
 import { isInternalDomain } from "../../lib/internalDomains";
 import { isParameterized } from "../nativeParams";
-import { catalogTableName } from "../../naming";
+import { catalogTableName, modelColumnName, modelTableLabel } from "../../naming";
 import { Select } from "../Select";
 import { FieldGroup, FormField, LabelWithHelp } from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
@@ -44,13 +44,19 @@ interface ColumnOption {
   numeric: boolean;
 }
 
-/** The addresses of one list, as its label shows them. */
+/** One list's columns, as its label shows them: by the names SQL serves them by. */
 function placeOf(
   d: AliasListDraft,
+  columns: ColumnOption[],
 ): { canonical: string; alias: string; score: string | null } | null {
-  if (isAdded(d)) return d;
-  if (d.hidden) return null;
-  return { canonical: d.canonical, alias: d.alias, score: d.score };
+  if (!isAdded(d)) return d.hidden ? null : d.shown;
+  // The address itself for a column offered no longer.
+  const label = (value: string) => columns.find((c) => c.value === value)?.label ?? value;
+  return {
+    canonical: label(d.canonical),
+    alias: label(d.alias),
+    score: d.score === null ? null : label(d.score),
+  };
 }
 
 /** The section's title, its explanation behind the (?) beside it. */
@@ -101,7 +107,7 @@ export function AliasesFields({
       for (const c of tb.columns ?? []) {
         out.push({
           value: `${table}.${c.columnName}`,
-          label: `${table}.${c.columnName}`,
+          label: `${modelTableLabel(tb)}.${modelColumnName(c)}`,
           table,
           numeric: NUMERIC_TYPE.test(c.dataType ?? ""),
         });
@@ -160,7 +166,7 @@ export function AliasesFields({
             </List.Item>
           ))}
           {lists.map((d, i) => {
-            const place = placeOf(d);
+            const place = placeOf(d, columns);
             return (
               <List.Item key={`table:${i}`} data-testid={`entity-edit-alias-list-${i}`}>
                 <Group gap="xs" wrap="nowrap">
@@ -321,11 +327,7 @@ function TypedAliasAdder({
         </FormField>
       </FieldGroup>
       <Group>
-        <Button
-          variant="default"
-          onClick={add}
-          data-testid="entity-edit-alias-add"
-        >
+        <Button variant="default" onClick={add} data-testid="entity-edit-alias-add">
           {t("entitiesPage.addAlias")}
         </Button>
       </Group>
