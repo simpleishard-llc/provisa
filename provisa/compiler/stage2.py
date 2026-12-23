@@ -1508,10 +1508,11 @@ def _governed_relation(
     alias = _alias_for(tbl)
     given = tbl.args.get("alias")
     renamed = list(given.args.get("columns") or []) if given is not None else []
-    attached = {k: tbl.args.get(k) for k in ("joins", "laterals", "pivots")}
+    # What the statement hangs on the table hangs on its relation, never on the copy inside.
+    attached = {k: tbl.args.pop(k, None) for k in _HUNG_ON}
     stand = tbl.copy()
-    for k in ("alias", *attached):
-        stand.set(k, None)
+    tbl.args.update(attached)  # still the statement's until the relation takes its place
+    stand.set("alias", None)
     # Under governance's own name at every level of the chain, never the statement's.
     stand.set("alias", _table_alias(SOURCE_NAME))
     # The holder and its copy of the table are this relation's own: built uncopied.
@@ -1778,13 +1779,27 @@ def _folded(identifier: exp.Identifier | None) -> str:
     return identifier.name if identifier.quoted else identifier.name.lower()
 
 
+#: What the statement hangs on a FROM item's own node: the JOINs after it that the parser nests
+#: there (``a JOIN b JOIN c ON .. ON ..`` hangs ``c`` on ``b``, an UPDATE's ``FROM b JOIN c`` too),
+#: its LATERAL views and its PIVOT.
+_HUNG_ON = ("joins", "laterals", "pivots")
+
+
 def _inside_governed(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-    """Whether ``node`` is inside a governed relation, or anything else governance itself put in."""
-    parent = node.parent
+    """Whether ``node`` is inside a governed relation, or anything else governance itself put in.
+    What the statement hangs on a governed relation (:data:`_HUNG_ON`), and the TABLESAMPLE it
+    gives the table the relation reads, are the statement's own."""
+    below, parent = node, node.parent
+    sampled = False  # in the table's TABLESAMPLE: the statement's, up to the whole relation
     while parent is not None:
+        if below.arg_key == "sample" and parent.alias == SOURCE_NAME:
+            sampled = True
         if parent.meta.get(_GOVERNED):
-            return True
-        parent = parent.parent
+            if sampled:
+                sampled = _relation(parent) is None
+            elif not (isinstance(parent, exp.Subquery) and below.arg_key in _HUNG_ON):
+                return True
+        below, parent = parent, parent.parent
     return False
 
 
@@ -1875,7 +1890,9 @@ def _govern_relations(
     a table inside what governance itself put in (a row rule, a mask, a projection), and the
     table a write writes (``_govern_write`` governs it)."""
     needed, refs = _approved_keys(tree, gov_ctx)
-    for tbl in list(tree.find_all(exp.Table)):
+    # A table inside another's clauses (a query in its TABLESAMPLE) comes first: the relation
+    # that takes the other's place holds a copy of them.
+    for tbl in reversed(list(tree.find_all(exp.Table))):
         if _inside_governed(tbl) or names_a_cte_in_scope(tbl) or is_write_target(tbl):
             continue
         tid = _table_id_for_node(tbl, gov_ctx)
@@ -1902,10 +1919,10 @@ def _from_items(select: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPr
     pending.extend(select.args.get("using") or [])
     while pending:
         item = pending.pop(0)
+        items.append(item)
+        pending[:0] = [j.this for j in item.args.get("joins") or []]
         if isinstance(item, exp.Subquery) and not isinstance(item.this, exp.Query):
             pending.insert(0, item.this)  # a parenthesised join: its items, not one relation
-        items.append(item)
-        pending[1:1] = [j.this for j in item.args.get("joins") or []]
     return items
 
 
@@ -2168,14 +2185,15 @@ def _answer_read(
 
 
 def _merging_joins(select: exp.Select) -> bool:
+    items = _from_items(select)
     return any(
         j.args.get("using")
         or (j.args.get("method") or "").upper() == "NATURAL"
         or j.args.get("kind") == "NATURAL"
-        for j in select.args.get("joins") or []
+        for holder in (select, *items)
+        for j in holder.args.get("joins") or []
     ) or any(
-        isinstance(item, exp.Subquery) and not isinstance(item.this, exp.Query)
-        for item in _from_items(select)
+        isinstance(item, exp.Subquery) and not isinstance(item.this, exp.Query) for item in items
     )
 
 
