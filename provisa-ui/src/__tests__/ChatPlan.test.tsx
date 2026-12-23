@@ -209,15 +209,21 @@ describe("Polly's plan", () => {
     const r = await ask("register orders and chart it");
     r.send(plan(step(REGISTER, "done", "Registered."), step(CHART, "running")));
     await waitFor(() => expect(statuses()).toEqual(["done", "running"]));
-    expect(screen.getByTestId("chat-plan")).toHaveAttribute("data-live", "true");
-    r.send({ type: "text", text: "Done." });
+    expect(screen.getByTestId("chat-plan")).toHaveAttribute("data-animate", "true");
+    // The last tick comes with the turn's end, and still plays.
+    r.send(plan(step(REGISTER, "done", "Registered."), step(CHART, "done", "A chart.")), {
+      type: "text",
+      text: "Done.",
+    });
     r.end();
     await idle();
+    expect(statuses()).toEqual(["done", "done"]);
+    expect(screen.getByTestId("chat-plan")).toHaveAttribute("data-animate", "true");
     fireEvent.click(screen.getByTestId("chat-panel-close"));
     expect(screen.queryByTestId("chat-plan")).toBeNull();
     fireEvent.click(screen.getByTestId("chat-panel-toggle"));
     const shown = await screen.findByTestId("chat-plan");
-    expect(shown).toHaveAttribute("data-live", "false");
+    expect(shown).toHaveAttribute("data-animate", "false");
     expect(steps()[0]).toHaveTextContent("Registered.");
   });
 
@@ -246,8 +252,8 @@ describe("Polly's plan", () => {
 });
 
 describe("the plan's animation", () => {
-  it("animates the tick and the running step only while the turn runs", () => {
-    expect(CSS).toMatch(/\[data-live="true"\] \[data-status="done"\] \.chat-plan-mark/);
+  it("animates the tick and the running step", () => {
+    expect(CSS).toMatch(/\[data-animate="true"\] \[data-status="done"\] \.chat-plan-mark/);
     expect(CSS).toMatch(/\[data-status="running"\] \.chat-plan-mark/);
   });
 

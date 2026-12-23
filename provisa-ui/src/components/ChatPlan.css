@@ -1,5 +1,5 @@
-/* REQ-2455: Polly's plan. While her turn runs, the running step's mark turns, a finished step's tick
-   pops in and a new step slides in; under reduced motion nothing moves. */
+/* REQ-2455: Polly's plan. The running step's mark turns, a finished step's tick pops in and a new
+   step slides in; under reduced motion nothing moves. */
 .chat-plan {
   list-style: none;
   margin: 0 0 var(--mantine-spacing-xs);
@@ -39,12 +39,12 @@
   color: var(--mantine-color-red-text);
 }
 
-[data-live="true"] .chat-plan-step {
+[data-animate="true"] .chat-plan-step {
   animation: chat-plan-in 0.25s ease-out;
 }
 
-[data-live="true"] [data-status="done"] .chat-plan-mark,
-[data-live="true"] [data-status="failed"] .chat-plan-mark {
+[data-animate="true"] [data-status="done"] .chat-plan-mark,
+[data-animate="true"] [data-status="failed"] .chat-plan-mark {
   animation: chat-plan-pop 0.35s ease-out;
 }
 

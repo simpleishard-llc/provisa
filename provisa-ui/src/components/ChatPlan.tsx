@@ -10,9 +10,10 @@
 
 // REQ-2455: Polly's plan, shown with her answer: the steps she stated in plain words, each with its
 // mark and, once it ended, its result or the reason it failed. A step still running when the turn
-// ended (stopped, or it broke off) is shown as not finished. The marks animate only while the turn
-// runs, so a plan opened again later is still.
+// ended (stopped, or it broke off) is shown as not finished. A plan seen live animates, its last tick
+// included, which comes with the turn's end; one opened again later is still.
 
+import { useState } from "react";
 import { Text, VisuallyHidden } from "@mantine/core";
 import { Check, Circle, CircleDashed, LoaderCircle, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -30,12 +31,13 @@ const MARKS = {
 
 export function ChatPlan({ plan }: { plan: Plan }) {
   const { t } = useTranslation();
+  const [animate] = useState(plan.live);
   const seen = new Map<string, number>();
   return (
     <ol
       className="chat-plan"
       data-testid="chat-plan"
-      data-live={plan.live}
+      data-animate={animate}
       aria-label={t("chatPanel.plan.label")}
     >
       {plan.steps.map((step) => {
