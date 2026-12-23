@@ -35,7 +35,13 @@ from provisa.compiler.cte_utils import (
     lead_with,
     names_a_cte_in_scope,
 )
-from provisa.compiler.governed_relation import RULE_NAME, ReadThrough, read_name, read_through
+from provisa.compiler.governed_relation import (
+    RULE_NAME,
+    SOURCE_NAME,
+    ReadThrough,
+    read_name,
+    read_through,
+)
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.domain_policy import trusted_mark
@@ -771,13 +777,23 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
             # block-sampled profile statement became a whole-table read.
             sample=node.args.get("sample"),
         )
+        for hung in ("joins", "laterals", "pivots"):
+            # What the statement hangs on the ref (``a JOIN b JOIN c ON .. ON ..``: ``c`` on ``b``).
+            if node.args.get(hung):
+                new_tbl.set(hung, node.args[hung])
         if node.meta.get(RULE_FREE):
             new_tbl.meta[RULE_FREE] = True
         return new_tbl
 
-    tree = tree.transform(_rewrite, copy=False)  # the caller's tree, changed in place
-    _lower_column_aliases(tree, ctx)
-    _lower_virtual_columns(tree, ctx)
+    # The caller's tree, changed in place; a ref hung on another, or in its clauses, before it.
+    for ref in reversed(list(tree.find_all(exp.Table))):
+        named = _rewrite(ref)
+        if ref is tree:
+            tree = named
+        elif named is not ref:
+            ref.replace(named)
+    _lower_column_aliases(cast(exp.Expression, tree), ctx)
+    _lower_virtual_columns(cast(exp.Expression, tree), ctx)
 
     for col in tree.find_all(exp.Column):
         tbl_id = col.args.get("table")
@@ -882,12 +898,39 @@ def answered_reads_stand(tree: exp.Expr, ctx: CompilationContext) -> None:  # RE
 
 def _stands_free(tbl: exp.Table) -> bool:
     """Whether ``tbl`` is left standing (:data:`RULE_FREE`), itself or the reference whose
-    derived table it is in."""
-    node: exp.Expr | None = tbl
+    derived table it is in; what is joined to that reference is not in it."""
+    if tbl.meta.get(RULE_FREE):
+        return True
+    below: exp.Expr = tbl
+    node = tbl.parent
     while node is not None:
-        if node.meta.get(RULE_FREE):
+        if node.meta.get(RULE_FREE) and isinstance(node, exp.Subquery) and node.this is below:
             return True
-        node = node.parent
+        below, node = node, node.parent
+    return False
+
+
+def _put_in_by_governance(tbl: exp.Table) -> bool:
+    """Whether ``tbl`` is a relation governance itself reads: in the query of a governed relation
+    (its base table, or a table its row rule or projections read), or in an expression or a query
+    marked as governance's. Reached any other way -- joined to a governed relation, or hung on the
+    base table inside one -- it is read under no rule. This is the lowering's own test,
+    deliberately not the one governance passes a table over by
+    (``stage2._inside_governed``): a mistake in either is caught by the other."""
+    from provisa.compiler.stage2 import _GOVERNED
+
+    below: exp.Expr = tbl
+    node = tbl.parent
+    while node is not None:
+        if isinstance(node, exp.Table) and node.alias == SOURCE_NAME:
+            return False
+        if node.meta.get(_GOVERNED):
+            if isinstance(node, exp.Subquery):
+                if node.this is below:
+                    return True
+            elif node.args.get("with_") is not below:  # the CTEs it is led by (split_read)
+                return True
+        below, node = node, node.parent
     return False
 
 
@@ -896,7 +939,6 @@ def _ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> Iterator[exp.T
     that ``tree`` reads outside every governed relation, and not left standing there
     (:data:`RULE_FREE`); and each name of a rule's own (:data:`RULE_NAME`) the role defines."""
     from provisa.compiler import temp_tables
-    from provisa.compiler.stage2 import _inside_governed
 
     registered = context_derived(ctx, "registered_relations", _registered_relations)
     for tbl in tree.find_all(exp.Table):
@@ -911,7 +953,7 @@ def _ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> Iterator[exp.T
             judged = (tbl.db.lower(), tbl.name.lower()) in registered
         else:
             judged = tbl.name not in temp_tables.names()
-        if not judged or _stands_free(tbl) or _inside_governed(tbl):
+        if not judged or _stands_free(tbl) or _put_in_by_governance(tbl):
             continue
         if not is_write_target(tbl) and not names_a_cte_in_scope(tbl):
             yield tbl
