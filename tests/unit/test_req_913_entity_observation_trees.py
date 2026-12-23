@@ -272,6 +272,9 @@ class _Broker:
         self.sent.append(sql)
         return _counted(sql)
 
+    def execute_all(self, sqls: list[str]) -> None:
+        self.sent.extend(sqls)
+
     def table_columns(self, schema: str, table: str) -> list[str]:
         return ["entity"]
 

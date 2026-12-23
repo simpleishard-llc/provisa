@@ -445,6 +445,9 @@ class _Broker:
         self.sent.append(sql)
         return _counted(sql)
 
+    def execute_all(self, sqls: list[str]) -> None:
+        self.sent.extend(sqls)
+
 
 def test_a_broker_store_resolution_reads_no_text(monkeypatch):
     runtime = _runtime("duckdb")
