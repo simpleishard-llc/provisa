@@ -20,8 +20,8 @@
   "SELECT block_key, block_value, size, size_limit FROM \"s\".\"entity_blocks\" WHERE entity = 'comp''any' ORDER BY block_key, block_value"
  ],
  "column_aliases": [
-  "SELECT alias, canonical, source_table, source_column, raw_value, conflict FROM \"s\".\"entity_column_aliases\" WHERE entity = 'comp''any' ORDER BY alias, canonical, source_table, source_column",
-  "SELECT alias, canonical, source_table, source_column, raw_value, conflict FROM \"s\".\"entity_column_aliases\" WHERE entity = 'comp''any' ORDER BY alias, canonical, source_table, source_column"
+  "SELECT alias, canonical, source_table, source_column, raw_value, conflict, source_ref FROM \"s\".\"entity_column_aliases\" WHERE entity = 'comp''any' ORDER BY alias, canonical, source_table, source_column",
+  "SELECT alias, canonical, source_table, source_column, raw_value, conflict, source_ref FROM \"s\".\"entity_column_aliases\" WHERE entity = 'comp''any' ORDER BY alias, canonical, source_table, source_column"
  ],
  "hub_rows": [
   "SELECT hub_key, norm_name, display_name FROM \"s\".\"comp'any\" WHERE retired = FALSE AND excluded = FALSE",

@@ -3729,8 +3729,11 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
                 list(model.roles.values()),
                 model.role_chains,
             )
+        from provisa.entities.governance import carrying_held_masks
         from provisa.fakes.measured import measure_model as _measure_model
 
+        # REQ-2281: an entity's names withheld from a role are withheld from it here.
+        _rt.masking_rules = carrying_held_masks(_rt.masking_rules, model.masking_rules)
         await _measure_model(state)
     _rt.tracked_functions = model.tracked_functions
     _rt.tracked_webhooks = model.tracked_webhooks
@@ -4518,14 +4521,20 @@ async def _rebuild_schemas_impl(
 
         rls_rules = with_link_rules(rls_rules, tables, state.entity_link_inputs, roles)
         # REQ-2281 (amended 2026-12-14): each hub and values table's rows held to their sources.
-        from provisa.entities.governance import held_whole, with_held_rules
+        from provisa.entities.governance import held_whole, with_held_masks, with_held_rules
 
         state.entity_held_whole = held_whole(
+            rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
+        )
+        # REQ-2281 (amended 2026-12-23): a hub's to their names alone, for a role not reading every
+        # source of it whole. Both are read from the rules and masks of the sources.
+        held_masks = with_held_masks(
             rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
         )
         rls_rules = with_held_rules(
             rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
         )
+        state.masking_rules = held_masks
         # REQ-2282 GOVERNANCE: a schema mention in a link table only for a role that sees the
         # table or column it names.
         from provisa.entities.served import LINKS, served_ids

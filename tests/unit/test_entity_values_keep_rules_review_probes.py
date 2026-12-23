@@ -21,8 +21,9 @@ import duckdb
 import sqlglot
 
 from provisa.api.admin.entities_router import _exclusion_row
-from provisa.entities.governance import held_inputs, with_held_rules
+from provisa.entities.governance import held_inputs, with_held_masks, with_held_rules
 from provisa.entities.served import HUB, VALUES
+from provisa.security.masking import mask_expression
 
 _HUB = 9301
 _VALUES = 9302
@@ -89,6 +90,23 @@ def _hub_read(rule: str | None) -> list[tuple]:
     )
 
 
+def _names_read(inputs, tables: list[dict], role: str, table_id: int) -> list[tuple]:
+    """Each hub row's key and name as ``role`` is served them: its rows are read under its rule,
+    and its names through its masks (REQ-2281, amended 2026-12-23)."""
+    rule = _rule(with_held_rules([], tables, inputs, _roles(role), {}), role, table_id)
+    masks = with_held_masks([], tables, inputs, _roles(role), {}).get((table_id, role), {})
+    name = sqlglot.exp.column("display_name")
+    if masks:
+        name = mask_expression(masks["display_name"][0], name, "varchar")
+    return _read(
+        rule,
+        "hub_key TEXT, display_name TEXT, display_source TEXT",
+        "('h1', 'acme', 'customers.name'), ('h2', NULL, NULL), "
+        "('h3', 'stranger', 'elsewhere.name'), ('h4', 'pat', 'text:found')",
+        f"hub_key, {name.sql(dialect='duckdb')}",
+    )
+
+
 def _values_read(rule: str | None) -> list[tuple]:
     return _read(
         rule,
@@ -109,8 +127,10 @@ def test_probe_found_names_of_a_text_entity_with_no_scanned_text_are_withheld():
     # text their source cannot be told, so no role reads it whole -- yet no rule is given.
     ids = {(HUB, "text_person"): 9401, (VALUES, "text_person"): 9402}
     inputs = held_inputs([], [], [{"name": "text_person"}], [], ids, _tables(), {})
-    rules = with_held_rules([], _tables(), inputs, _roles("a"), {})
-    assert ("h4",) not in _hub_read(_rule(rules, "a", 9401))
+    # Amended 2026-12-23: the rows are served, without their names.
+    assert _names_read(inputs, _tables(), "a", 9401) == [
+        ("h1", None), ("h2", None), ("h3", None), ("h4", None),
+    ]  # fmt: skip
 
 
 def test_probe_a_row_of_a_source_the_rules_do_not_know_is_withheld_from_a_whole_reader():
@@ -125,14 +145,14 @@ def test_probe_a_row_of_a_source_the_rules_do_not_know_is_withheld_from_a_whole_
     assert ("h3",) not in _hub_read(_rule(rules, "a", _HUB))
 
 
-def test_probe_a_name_less_hub_row_is_withheld_from_a_role_reading_no_source():
-    # Role b is served no column the entity reads (accounts.email only). A hub row with no name
-    # (display_source NULL: resolved by an identifier alone) is held whatever its source, so b is
-    # shown it: the row's existence and its hub_key, md5('party|i|<kind>|<email>').
+def test_probe_a_role_reading_no_source_is_served_every_hub_row_and_no_name():
+    # Role b is served no column the entity reads (accounts.email only). Amended 2026-12-23: a hub
+    # row is not withheld from it: its key stays, so joins and counts work, and its name does not.
     tables = _tables(email_readers=("a",))
     inputs = held_inputs([_entity()], [_EMAIL], [], [], _IDS, tables, {})
-    rules = with_held_rules([], tables, inputs, _roles("b"), {})
-    assert ("h2",) not in _hub_read(_rule(rules, "b", _HUB))
+    assert _names_read(inputs, tables, "b", _HUB) == [
+        ("h1", None), ("h2", None), ("h3", None), ("h4", None),
+    ]  # fmt: skip
 
 
 def test_probe_a_broader_row_of_a_withheld_hub_row_is_withheld():

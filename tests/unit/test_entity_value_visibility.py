@@ -25,11 +25,17 @@ from sqlalchemy import insert, select, update
 
 import provisa.api.app as appmod
 from provisa.entities import store
-from provisa.entities.governance import held_inputs, held_whole, with_held_rules
+from provisa.entities.governance import (
+    held_inputs,
+    held_whole,
+    with_held_masks,
+    with_held_rules,
+)
 from provisa.entities.served import HUB, VALUES
 from provisa.entities.text import found
 from provisa.entities.text.ner import ADD, Proposal
 from provisa.entities.text.scope import ScanTarget
+from provisa.security.masking import mask_expression
 from tests.unit import test_entities_build as build
 from tests.unit.test_entities_build import con  # noqa: F401
 from tests.unit.test_entities_router import _create, ground_name, plane  # noqa: F401
@@ -79,15 +85,20 @@ def _entity(**extra) -> dict:
 
 
 def _shown(con, entity, declared, tables, role):  # noqa: F811
-    rules = with_held_rules(
-        [], tables, held_inputs([entity], declared, [], [], _IDS, tables, {}), _roles("a", "b"), {}
-    )
+    inputs = held_inputs([entity], declared, [], [], _IDS, tables, {})
+    rules = with_held_rules([], tables, inputs, _roles("a", "b"), {})
     values = con.execute(
         f'SELECT value FROM "values_party" WHERE {_where(rules, role, _VALUES)}'
     ).fetchall()
-    hub = con.execute(
-        f'SELECT display_name, norm_name FROM "hub_party" WHERE {_where(rules, role, _HUB)}'
-    ).fetchall()
+    # A hub row is served to every role, its name to one reading its source (amended 2026-12-23).
+    masks = with_held_masks([], tables, inputs, _roles("a", "b"), {}).get((_HUB, role), {})
+    names = [
+        mask_expression(masks[c][0], sqlglot.exp.column(c), "varchar").sql("duckdb") if masks else c
+        for c in ("display_name", "norm_name")
+    ]
+    rows = "TRUE" if masks else _where(rules, role, _HUB)
+    hub = con.execute(f'SELECT {", ".join(names)} FROM "hub_party" WHERE {rows}').fetchall()
+    assert len(hub) == con.execute('SELECT count(*) FROM "hub_party"').fetchone()[0]
     return {v for (v,) in values}, hub
 
 

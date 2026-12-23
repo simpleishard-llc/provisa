@@ -29,11 +29,13 @@ import provisa.api.app as appmod
 
 from provisa.entities.build import STEWARDS_ALIAS, matched_ref
 from provisa.entities.governance import (
+    NAME_FIELDS,
     HeldInput,
     entity_value_sources,
     held_inputs,
     held_whole,
     value_inputs,
+    with_held_masks,
     with_held_rules,
 )
 from provisa.entities import store
@@ -104,6 +106,24 @@ def _shows(rules: list[dict], role: str, table_id: int, ref: str) -> bool:
     return rule is not None and f"'{ref}'" in rule
 
 
+def _named(
+    role: str,
+    table_id: int,
+    inputs: list[HeldInput],
+    tables: list[dict],
+    resolved: list[dict] | None = None,
+) -> set[str] | None:
+    """The sources of the hub names ``role`` is shown, served every row of the hub (REQ-2281,
+    amended 2026-12-23); None where it is given none without its name."""
+    masks = with_held_masks(resolved or [], tables, inputs, _roles(role), {})
+    given = masks.get((table_id, role))
+    if given is None:
+        return None
+    assert set(given) == set(NAME_FIELDS)
+    [refs] = {rule.only_from for rule, _ in given.values()}
+    return set(refs or ())
+
+
 def _values_read(rule: str | None) -> list[tuple]:
     """The values rows a reader is given under ``rule``."""
     db = duckdb.connect()
@@ -133,12 +153,15 @@ def test_a_role_reading_every_source_whole_is_given_the_rule_of_every_known_sour
     assert _rule(rules, "a", _HUB) == (f"(display_source IS NULL) OR (display_source IN {known})")
 
 
-def test_a_role_reading_no_source_whole_is_shown_no_row():
-    # A hub row with no name and a broader row name no source of their own: shown only to a role
-    # reading at least one of the entity's sources whole.
-    rules = with_held_rules([], _tables(), _inputs(), _roles("a", reach=("hr",)), {})
+def test_a_role_reading_no_source_whole_is_shown_no_value_and_no_name():
+    # A broader row names no source of its own: shown only to a role reading at least one of the
+    # entity's sources whole. A hub row is served to every role, without its name.
+    roles = _roles("a", reach=("hr",))
+    rules = with_held_rules([], _tables(), _inputs(), roles, {})
     assert _rule(rules, "a", _VALUES) == "FALSE"
-    assert _rule(rules, "a", _HUB) == "FALSE"
+    assert _rule(rules, "a", _HUB) is None
+    masks = with_held_masks([], _tables(), _inputs(), roles, {})
+    assert {rule.only_from for rule, _ in masks[(_HUB, "a")].values()} == {()}
 
 
 def test_a_role_reading_every_source_whole_reads_the_hub_and_values_whole():
@@ -164,9 +187,10 @@ def test_a_value_of_a_column_the_role_is_not_served_is_withheld():
     # The broader entities' hub rows are no copied value; a value whose source cannot be told,
     # or of a source no build recorded, is withheld with the rest.
     assert _values_read(values) == [("acme",), ("h9",)]
-    assert _rule(rules, "b", _HUB) == (
-        "(display_source IS NULL) OR (display_source IN ('customers.name'))"
-    )
+    assert _rule(rules, "b", _HUB) is None
+    tables = _tables(email_readers=("a",))
+    assert _named("b", _HUB, _inputs(), tables) == {"customers.name"}
+    assert _named("a", _HUB, _inputs(), tables) is None
 
 
 def test_a_value_of_a_domain_the_role_does_not_reach_is_withheld():
@@ -194,10 +218,14 @@ def test_a_rule_already_on_the_hub_still_holds():
         {"role_id": "a", "table_id": _HUB, "filter_expr": sqlglot.parse_one("retired = FALSE"),
          "right": "R"},
     ]  # fmt: skip
-    rules = with_held_rules(resolved, _tables(email_readers=("b",)), _inputs(), _roles("a"), {})
-    hub = _rule(rules, "a", _HUB) or ""
-    assert hub == (
-        "(retired = FALSE) AND ((display_source IS NULL) OR (display_source IN ('customers.name')))"
+    tables = _tables(email_readers=("b",))
+    rules = with_held_rules(resolved, tables, _inputs(), _roles("a"), {})
+    assert _rule(rules, "a", _HUB) == "retired = FALSE"
+    assert _named("a", _HUB, _inputs(), tables, resolved) == {"customers.name"}
+    # One reading every source is given their rule beside its own.
+    rules = with_held_rules(resolved, _tables(), _inputs(), _roles("a"), {})
+    assert (_rule(rules, "a", _HUB) or "").startswith(
+        "(retired = FALSE) AND ((display_source IS NULL) OR (display_source IN ("
     )
 
 
@@ -236,7 +264,10 @@ def test_a_retired_rows_value_is_judged_by_the_column_it_came_from():
     }
     rules = with_held_rules([], tables, _inputs(recorded, tables), _roles("a", "b"), {})
     assert _shows(rules, "a", _HUB, "legacy.name")
-    assert _withholds(rules, "b", _HUB, "legacy.name")
+    assert _named("b", _HUB, _inputs(recorded, tables), tables) == {
+        "customers.name",
+        "accounts.email",
+    }
     asked = value_inputs([recorded], _DECLARED, [], [], _IDS)
     assert 30 in asked[_HUB] and 30 in asked[_VALUES]
 
@@ -253,8 +284,7 @@ def test_a_source_no_column_is_known_for_is_withheld():
 
 def test_a_recorded_column_whose_table_is_gone_is_withheld():
     recorded = _entity(value_sources=[{"ref": "gone.name", "table_id": 31, "column_name": "name"}])
-    rules = with_held_rules([], _tables(), _inputs(recorded), _roles("a"), {})
-    assert _withholds(rules, "a", _HUB, "gone.name")
+    assert _named("a", _HUB, _inputs(recorded), _tables()) == {"customers.name", "accounts.email"}
 
 
 def test_an_alias_list_and_a_lookup_name_their_columns():
@@ -278,9 +308,10 @@ def test_a_found_name_is_judged_by_every_scanned_text():
     ids = {(HUB, "text_person"): 9201, (VALUES, "text_person"): 9202}
     texts = [(_CUSTOMERS, "name"), (_ACCOUNTS, "email")]
     inputs = held_inputs([], [], builtin, texts, ids, _tables(email_readers=("a",)), {})
-    rules = with_held_rules([], _tables(email_readers=("a",)), inputs, _roles("a", "b"), {})
+    tables = _tables(email_readers=("a",))
+    rules = with_held_rules([], tables, inputs, _roles("a", "b"), {})
     assert _shows(rules, "a", 9201, "text:found")
-    assert _withholds(rules, "b", 9201, "text:found")
+    assert _named("b", 9201, inputs, tables) == set()
 
 
 def test_a_found_name_is_judged_by_every_text_its_builds_recorded():
@@ -293,10 +324,9 @@ def test_a_found_name_is_judged_by_every_text_its_builds_recorded():
     inputs = held_inputs([], [], builtin, [(_CUSTOMERS, "name")], ids, tables, {})
     rules = with_held_rules([], tables, inputs, _roles("a", "b"), {})
     assert _shows(rules, "a", 9201, "text:found")
-    assert _withholds(rules, "b", 9201, "text:found")
+    assert _named("b", 9201, inputs, tables) == set()
     none = held_inputs([], [], [{"name": "text_person"}], [], ids, tables, {})
-    rules = with_held_rules([], tables, none, _roles("a"), {})
-    assert _withholds(rules, "a", 9201, "text:found")
+    assert _named("a", 9201, none, tables) == set()
 
 
 @pytest.mark.asyncio

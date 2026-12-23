@@ -38,6 +38,13 @@ source no one can tell (:class:`HeldInput`, :func:`with_held_rules`). A row nami
 own (a hub row with no name, a broader row) is shown only to a role reading at least one of the
 entity's sources whole. Every role gets the rule, one reading every source whole too.
 
+REQ-2281 (amended 2026-12-23, WHAT A READER WHO MAY NOT READ A SOURCE SEES OF A RECORD): a hub row
+is not withheld. A role that does not read every source whole is served each of them, the name
+fields of one whose name came from a source it does not read as NULL (:func:`with_held_masks`), so
+joins and counts reach it. A stored view that folds hub or values rows together, or gives them to a
+command, answers a role reading every source whole and is refused to any other
+(:func:`read_whole_by`, ``mv.transform_view_rules.reader_rows``).
+
 ONE DECISION. Whether a reader may see an entity value, name or found name is decided by
 :func:`shown` alone, from the columns the value came from: every one of them read whole, and none
 known is not shown. Where a value came from is told by :func:`entity_value_sources` for the rows
@@ -419,6 +426,19 @@ class HeldInput:
         """The rows that name no source of their own."""
         return exp.condition(self.held)
 
+    @property
+    def names(self) -> tuple[str, ...]:
+        """The columns a row of a source the role does not read is served without
+        (:data:`NAME_FIELDS`, a hub's); none of a values table, whose row is its value: it is
+        withheld."""
+        return NAME_FIELDS if self.source_column == NAMED_BY else ()
+
+
+#: REQ-2281 (amended 2026-12-23): a hub row's name fields, and the one naming their source. A hub
+#: row whose name came from a source the reader does not read is served without them.
+NAMED_BY = "display_source"
+NAME_FIELDS = ("display_name", NAMED_BY, "display_reason", "norm_name")
+
 
 def held_inputs(
     entities: Iterable[dict],
@@ -454,7 +474,7 @@ def held_inputs(
         )
         ordered = tuple(sorted(sources.items()))
         for kind, source_column, held in (
-            (HUB, "display_source", "display_source IS NULL"),
+            (HUB, NAMED_BY, f"{NAMED_BY} IS NULL"),
             (VALUES, "source_ref", "role = 'broader'"),
         ):
             table_id = ids.get((kind, e["name"]))
@@ -552,13 +572,15 @@ def with_held_rules(
     roles: list[dict],
     masks: Mapping[Any, Any],
 ) -> list[dict]:
-    """``resolved`` with each hub and values table of ``inputs`` showing, for each role of
+    """``resolved`` with each values table of ``inputs`` showing, for each role of
     ``roles``, only its rows of a source the role reads whole (:func:`shown`) -- never one
     of a source that cannot be told, nor one naming none (a NULL ``source_ref``) -- and, where it
     reads at least one source whole, the rows naming no source of their own (``keeps``), beside
     any rule already resolved for it. Every role gets the rule, one reading every known source
     whole too: a row may name a source recorded after this schema build (its next build reads it),
-    which no role reads whole until then. ``masks``: ``state.masking_rules``, link masks
+    which no role reads whole until then. A hub is given it for a role reading every known source
+    whole alone; any other is served each of its rows, without the name fields of one whose name
+    it may not read (:func:`with_held_masks`). ``masks``: ``state.masking_rules``, link masks
     included."""
     served = {t["id"]: t for t in tables}
     reads = _read_rules(resolved)
@@ -566,6 +588,8 @@ def with_held_rules(
     for inp in inputs:
         for role in roles:
             whole = _whole_refs(inp, role, served, reads, masks)
+            if inp.names and not _every_source(inp, whole):
+                continue
             # The rows of a source the role reads whole, and those naming no source of their own
             # where it reads one: a row of a source no one can tell is never among them.
             admitted = exp.In(
@@ -599,6 +623,160 @@ def with_held_rules(
                 }
             )
     return out
+
+
+def _every_source(inp: HeldInput, whole: Collection[str]) -> bool:
+    return bool(inp.sources) and len(whole) == len(inp.sources)
+
+
+def with_held_masks(
+    resolved: list[dict],
+    tables: Iterable[dict],
+    inputs: Iterable[HeldInput],
+    roles: list[dict],
+    masks: dict,
+) -> dict:
+    """REQ-2281 (amended 2026-12-23): ``masks`` (``state.masking_rules``) with, for each role of
+    ``roles`` that does not read every source of a hub of ``inputs`` whole, the name fields of each
+    row whose name came from another read as NULL. ``resolved`` and ``masks`` as
+    :func:`with_held_rules` is given them. A mask the role already reads one of them through still
+    applies to the names it is shown, and a fake is read in place of the name, as everywhere."""
+    served = {t["id"]: t for t in tables}
+    reads = _read_rules(resolved)
+    out = dict(masks)
+    for inp in inputs:
+        for role in roles if inp.names else ():
+            whole = _whole_refs(inp, role, served, reads, masks)
+            if _every_source(inp, whole):
+                continue
+            key = (inp.table_id, role["id"])
+            own = masks.get(key, {})
+            held = {
+                column: _names_from(whole, own.get(column))
+                for column in inp.names
+                if column not in own or own[column][0].mask_type != MaskType.fake
+            }
+            out[key] = {**own, **held}
+    return out
+
+
+def _names_from(refs: Iterable[str], own: tuple[MaskingRule, str] | None) -> tuple:
+    """(rule, data type) of a hub's name field read where its row's name came from ``refs`` alone,
+    through the reader's ``own`` mask of it, if any."""
+    rule = MaskingRule(
+        mask_type=MaskType.by_source,
+        source_column=NAMED_BY,
+        only_from=tuple(sorted(refs)),
+        within=None if own is None else own[0],
+    )
+    return rule, "varchar" if own is None else own[1]
+
+
+def carrying_held_masks(rules: dict, model: Mapping[Any, Any]) -> dict:
+    """``rules``, masks loaded again for a copy of ``model``'s roles and tables, with the hub names
+    ``model``'s masks withhold withheld as they are there; a faked one reads its fake."""
+    out = dict(rules)
+    for key, columns in model.items():
+        held = {
+            c: entry
+            for c, entry in columns.items()
+            if entry[0].only_from is not None
+            and (c not in rules.get(key, {}) or rules[key][c][0].mask_type != MaskType.fake)
+        }
+        if held:
+            out[key] = {**out.get(key, {}), **held}
+    return out
+
+
+#: The rank of a hub name read by its source in a meta-role's column (``compiler.rls.MemberReads``):
+#: after every entry of a mask list, before a column not served.
+_HELD_RANK = 1 << 20
+
+
+def member_names(
+    table_id: int,
+    members: list[str],
+    flags: list[Any],
+    treatments: dict[str, list[tuple[int, Any, str]]],
+    masks: Mapping[Any, Any],
+    held: Collection[tuple[str, int]],
+    inputs: Iterable[HeldInput],
+) -> dict[str, list[tuple[int, Any, str]]]:
+    """REQ-2281 (amended 2026-12-23), REQ-1620: how the ``members`` of a meta-role read the name
+    fields of hub ``table_id``, given their ``treatments`` of its columns otherwise and each one's
+    row ``flags``. A name is shown where a member that admits its row may read its source: the
+    members admitting every row -- one given no rule of its own, and one reading every source whole
+    (``held``, :func:`held_whole`), whose rule is the sources' -- read the names of every source
+    any of them reads; a member with a row rule of its own reads those of its own sources, on the
+    rows it admits. ``masks``: ``state.masking_rules``."""
+    from provisa.compiler.rls import HIDDEN, PLAIN, every_row
+
+    [inp] = [i for i in inputs if i.table_id == table_id]
+    out = dict(treatments)
+    for column in inp.names:
+        if column not in treatments:
+            continue
+        given = list(treatments[column])
+        named: dict[int, tuple[MaskingRule, str]] = {}
+        for i, member in enumerate(members):
+            entry = masks.get((table_id, member), {}).get(column)
+            if entry is not None and entry[0].only_from is not None and given[i][0] != HIDDEN:
+                named[i] = entry
+        if not named:
+            continue
+        # What the members admitting every row read together, with no mask of their own on it.
+        together = {i for i, (r, _) in named.items() if r.within is None and every_row(flags[i])}
+        read = {ref for i in together for ref in named[i][0].only_from or ()}
+        if together:
+            for i, member in enumerate(members):
+                if (member, table_id) in held and given[i][0] == PLAIN:
+                    together.add(i)
+                    read |= {ref for ref, _ in inp.sources}
+        ordered: list[tuple[int, MaskingRule]] = []  # by order, least restrictive first
+        for i, (rule, _) in named.items():
+            if i in together:
+                continue
+            if rule.within is None:  # on the rows it admits, its names and those read together
+                rule = _names_from({*(rule.only_from or ()), *read}, None)[0]
+                ordered.append((0, rule))
+            else:
+                ordered.append((2, rule))
+            named[i] = (rule, named[i][1])
+        if together:
+            ordered.append((1, _names_from(read, None)[0]))
+        ordered.sort(key=lambda o: (o[0], -len(o[1].only_from or ()), repr(o[1])))
+        ranks = [rule for _, rule in ordered]
+        for i in together | set(named):
+            rule = _names_from(read, None)[0] if i in together else named[i][0]
+            given[i] = (_HELD_RANK + ranks.index(rule), rule, given[i][2])
+        out[column] = given
+    return out
+
+
+def held_names(gov: "GovernanceContext", table_id: int) -> bool:
+    """Whether the role is served rows of hub ``table_id`` without their name fields."""
+    if any(
+        table == table_id and rule.only_from is not None
+        for (table, _), (rule, _) in gov.masking_rules.items()
+    ):
+        return True
+    reads = gov.member_reads.get(table_id)
+    return reads is not None and any(
+        rule is not None and rule.only_from is not None
+        for column in reads.columns
+        if reads.resolved(column) is None
+        for _, rule, _ in reads.columns[column]
+    )
+
+
+def read_whole_by(state: Any, role_id: str) -> frozenset[int]:
+    """REQ-2281 (amended 2026-12-23): the hubs and values tables ``role_id`` reads every source of
+    whole (:func:`held_whole`), itself or as a member of a meta-role: a member admits each of its
+    rows of a known source (REQ-1620). What a stored view folds of one is answered whole."""
+    from provisa.security.meta_role import acting_roles
+
+    acting = acting_roles(state, role_id)
+    return frozenset(table_id for role, table_id in state.entity_held_whole if role in acting)
 
 
 def tables_copied(table_ids: Collection[int], state: Any) -> set[int]:  # REQ-203

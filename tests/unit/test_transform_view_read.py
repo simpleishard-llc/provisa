@@ -129,6 +129,8 @@ def _state(
         },
         tracked_functions={"rank_suppliers": RANK_SUPPLIERS},
         relationships=[],
+        entity_held_inputs=[],
+        entity_held_whole=frozenset(),
     )
     if stored is None:
         from provisa.mv.transform_view_rules import kept_inputs, roles_rules, rule_input
