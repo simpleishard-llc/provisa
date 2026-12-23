@@ -55,6 +55,9 @@ from provisa.compiler.rls import (
     RuleNameUnanswered,
     answering_names,
     model_only_names,
+    action_relation_names,
+    mark_resolved,
+    names_held,
     names_the_table,
     own_names,
     qualified_filter,
@@ -211,7 +214,6 @@ def _table_from_row(row: Mapping[str, Any]) -> _Table:
     return _Table(
         label=exposed,
         names=frozenset(names),
-        said=frozenset({exposed, apply_sql_name(exposed), row["table_name"]}),
         columns=columns,
         boolean_columns=frozenset(booleans),
         stored=stored,
@@ -278,13 +280,18 @@ class _Registry:
         _, full = self.named(ref)
         return None if full is None else self.tables[self.table_map[".".join(full)]]
 
-    def target(self, row: Mapping[str, Any]) -> _Table:  # REQ-039
-        """``row``, a table a rule binds to, with every name the table map gives it, as the apply
-        reads the names of the rule's table (stage2 ``_own_rule``). An action's response contract
-        (REQ-1679) is no registered table: it has no id, and the map gives it no name."""
-        table = _table_from_row(row)
-        held = {name for name, tid in self.table_map.items() if tid == row.get("id")}
-        return replace(table, said=table.said | held)
+    def target(self, row: Mapping[str, Any], action: str | None) -> _Table:  # REQ-039
+        """``row``, a table a rule binds to, with every name the table map gives it
+        (``rls.names_held``), as the apply reads the names of the rule's table (stage2
+        ``_own_rule``). An action's response contract (REQ-1679) is no registered table: the
+        map gives it no name, and it goes by the names of ``action`` its apply gives it
+        (``rls.action_relation_names``)."""
+        held = (
+            names_held(self.table_map, row["id"])
+            if action is None
+            else frozenset(action_relation_names(action))
+        )
+        return replace(_table_from_row(row), said=held)
 
 
 def _unwrap(node: exp.Expression) -> exp.Expression:
@@ -383,8 +390,9 @@ def _registered_behind(item: exp.Expr, registry: _Registry) -> _Table | None:
 
 def _target_for_qualifier(col: exp.Column, targets: list[_Table]) -> _Table | None:
     """The one of ``targets`` ``col``'s qualifier names, as the apply reads it
-    (``rls.names_the_table``: a quoted name as written, a schema only its own)."""
-    return next((t for t in targets if names_the_table(col, t.said)), None)
+    (``rls.names_the_table`` over ``rls.own_names``: a quoted name as written, a schema only its
+    own)."""
+    return next((t for t in targets if names_the_table(col, own_names(t.said, col.root()))), None)
 
 
 def _check_column_in_all(col_name: str, targets: list[_Table]) -> str | None:
@@ -440,7 +448,9 @@ def validate_action_rls_predicate(
     its own relation (REQ-1366, AN ACTION'S RULE READS ONLY ITS OWN RELATION): it is named
     against no registry, so any table a subquery in it reads is refused here, at save, as run
     time refuses it."""
-    return validate_rls_predicate(filter_expr, [target], [], source_catalogs, naming=_NO_REGISTRY)
+    return validate_rls_predicate(
+        filter_expr, [target], [], source_catalogs, naming=_NO_REGISTRY, action=target["table_name"]
+    )
 
 
 def validate_rls_predicate(  # REQ-1676
@@ -450,6 +460,7 @@ def validate_rls_predicate(  # REQ-1676
     source_catalogs: Mapping[str, str] | None = None,
     *,
     naming: RuleNaming,
+    action: str | None = None,
 ) -> str | None:
     """Return why ``filter_expr`` cannot be saved as an RLS rule, or None when it can.
 
@@ -461,6 +472,8 @@ def validate_rls_predicate(  # REQ-1676
     is accepted exactly where the query path resolves it; None in a model whose sources are read
     under their base catalogs (naming.lowered_catalog). ``naming`` is how the serving org names
     its tables' fields (:class:`RuleNaming`), so a table is named by its served field names.
+    ``action`` is the action whose response contract the one target is (REQ-1679), None for a
+    registered table's rule: the names the rule's table goes by are those its apply gives it.
     """
     if not filter_expr or not filter_expr.strip():
         return "RLS predicate is empty"
@@ -494,7 +507,7 @@ def validate_rls_predicate(  # REQ-1676
         return f"RLS predicate {pivots[0]}"  # REQ-1366: refused, never dropped
 
     registry_tables = _Registry.of(registry, source_catalogs, naming)
-    target_tables = [registry_tables.target(r) for r in targets]
+    target_tables = [registry_tables.target(r, action) for r in targets]
 
     # REQ-1676, REQ-263 (lead's decision, fix 8): the guard the rule meets where it is applied
     # cannot see which tables the model registers, so a table it does not register is refused
@@ -508,6 +521,9 @@ def validate_rls_predicate(  # REQ-1676
             return f"RLS predicate {problem}"
         shown = ".".join(part for part in (ref.catalog, ref.db, ref.name) if part)
         ids, full = registry_tables.named(ref)
+        if full is not None:
+            # As the apply marks it (rls.name_tables_as_registered): the schema it resolves to.
+            mark_resolved(ref, registry_tables.table_map, registry_tables.table_map[".".join(full)])
         if not ids:
             return f"RLS predicate reads table {shown!r}, which the model does not register"
         if full is None:

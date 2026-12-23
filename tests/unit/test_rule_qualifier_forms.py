@@ -227,3 +227,66 @@ def test_the_save_folds_an_unquoted_qualifier():
 @pytest.mark.asyncio
 async def test_a_folded_qualifier_reads_the_row(monkeypatch):
     assert _on_duckdb(await _physical(monkeypatch, _FOLDED)) == [2]
+
+
+#: A quoted name keeps its letter case: ``"FARE"`` is no column of the row, whose column is
+#: ``fare``, so PostgreSQL refuses it. The save refuses it; so does every read.
+_QUOTED_IN_ANOTHER_CASE = ['"FARE" > 15', '"Fare" > 15', 'trips."FARE" > 15']
+
+
+@pytest.mark.parametrize("rule", _QUOTED_IN_ANOTHER_CASE)
+def test_the_save_refuses_a_quoted_column_in_another_case(rule):
+    assert _saved(rule) is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", _QUOTED_IN_ANOTHER_CASE)
+async def test_every_read_refuses_a_quoted_column_in_another_case(monkeypatch, rule):
+    with pytest.raises(RuleNameUnanswered):
+        await _physical(monkeypatch, rule)
+
+
+#: A schema-qualified name of a table a subquery reads by a name without a schema: the inner
+#: table is the one that name resolves to (``s.trips``), so ``x.trips`` is neither it nor the
+#: rule's own table, and PostgreSQL refuses it. The save refuses each; so does every read.
+_ANOTHER_SCHEMA = [
+    "NOT EXISTS (SELECT 1 FROM trips WHERE x.trips.fare > 15)",
+    "EXISTS (SELECT 1 FROM trips WHERE x.trips.id = 1)",
+    "NOT EXISTS (SELECT 1 FROM s.zones z JOIN trips ON true WHERE x.trips.fare > 15)",
+]
+
+
+@pytest.mark.parametrize("rule", _ANOTHER_SCHEMA)
+def test_the_save_refuses_another_schema_of_an_inner_table(rule):
+    assert _saved(rule) is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", _ANOTHER_SCHEMA)
+async def test_every_read_refuses_another_schema_of_an_inner_table(monkeypatch, rule):
+    with pytest.raises(RuleNameUnanswered):
+        await _physical(monkeypatch, rule)
+
+
+#: An action's rule reads its response by the action's own name, as the save takes it: each saves
+#: and reads the rows with id above 2 (REQ-1679).
+_BY_THE_ACTIONS_NAME = ["customer_lookup.id > 2", "Customer_Lookup.id > 2", "id > 2"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", _BY_THE_ACTIONS_NAME)
+async def test_an_action_rule_by_the_actions_name_reads_what_it_saves(rule):
+    from provisa.api.admin.schema_mutation import _action_rule_target
+    from provisa.api.data.action_governance import govern_action_rows
+    from provisa.compiler.rls import RLSContext
+    from provisa.compiler.rls_validate import validate_action_rls_predicate
+    from tests.unit import test_action_governance as actions
+
+    target = _action_rule_target(actions.FN)
+    assert target is not None
+    assert validate_action_rls_predicate(rule, target) is None
+    state = actions._state(
+        {"analyst": RLSContext(rules={}, domain_rules={}, action_rules={"customer_lookup": rule})}
+    )
+    rows, _ = await govern_action_rows(actions.ROWS, actions.FN, "analyst", state)
+    assert [r["id"] for r in rows] == [3]

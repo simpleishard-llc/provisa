@@ -97,6 +97,16 @@ RELATION_SAID = trusted_mark("provisa_rule_relation_said")  # REQ-039: keyed
 #: wrote, each part folded, which a qualifier with a schema still names it by (:func:`relation_of`).
 WRITTEN_UNALIASED = trusted_mark("provisa_rule_written_unaliased")  # REQ-039: keyed
 
+#: The mark on a table of a rule's own its author read without a schema: every name the model
+#: gives the registered table it resolves to (:func:`mark_resolved`), each split into its parts,
+#: so a qualifier with a schema names it only under its own (:func:`relation_of`).
+RESOLVED_NAMES = trusted_mark("provisa_rule_resolved_names")  # REQ-039: keyed
+
+#: The mark on a column of the row, outside the rule's subqueries, its author quoted
+#: (:func:`_qualified_predicate`): read as written, as PostgreSQL reads it, so a letter-case
+#: variant of a column's name names no column (:func:`_refuse_open_names`).
+QUOTED_ROW_NAME = trusted_mark("provisa_rule_quoted_row_name")  # REQ-039: keyed
+
 
 def _rows_function(node: exp.Expr) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
     """``node`` written out when it is a function that returns rows standing in a FROM -- plain
@@ -331,6 +341,7 @@ def name_tables_as_registered(
             table.meta[UNRESOLVED] = problem
             problems.append(problem)
             continue
+        mark_resolved(table, table_map, table_map[".".join(full)])
         if not table.alias:
             # What its columns are qualified by, whatever the table is registered as.
             table.meta[WRITTEN_UNALIASED] = _written_parts(table)
@@ -340,6 +351,17 @@ def name_tables_as_registered(
         table.set("db", exp.to_identifier(domain, quoted=True))
         table.set("catalog", None)
     return problems
+
+
+def mark_resolved(table: exp.Table, table_map: Mapping[str, int], held: int) -> None:  # REQ-039
+    """Mark ``table``, a table of a rule its name resolves to registered table ``held``
+    (:func:`rule_table_named`), with every name ``table_map`` gives that table
+    (:data:`RESOLVED_NAMES`): the schema it resolves to, which a schema-qualified column names it
+    by. The apply (:func:`name_tables_as_registered`) and the save (``rls_validate``) both mark
+    it here."""
+    table.meta[RESOLVED_NAMES] = frozenset(
+        tuple(name.split(".")) for name, tid in table_map.items() if tid == held
+    )
 
 
 def written_as_said(rule: Rule) -> bool:
@@ -618,6 +640,34 @@ def _whole_row_of_own_table(
     return name not in answered and name.lower() not in answered
 
 
+def _refuse_quoted_case_variant(
+    column: exp.Column, row: Mapping[str, str] | None, model_only: Mapping[str, str] | None
+) -> None:  # REQ-039, REQ-1676
+    """Refuse (:class:`RuleNameUnanswered`) ``column``, a column of the row outside the rule's
+    subqueries its author quoted (:data:`QUOTED_ROW_NAME`), where it is a physical column's name
+    in another letter case and no name the model serves the row by: PostgreSQL reads a quoted
+    name as written, so ``"FARE"`` is no column ``fare``, and the save refuses it so
+    (``rls_validate``). An engine that binds a name without case would read it."""
+    from provisa.compiler.naming import apply_sql_name
+
+    if not column.meta.get(QUOTED_ROW_NAME) or row is None:
+        return
+    name = column.name
+    physical = row.get(name.lower())
+    if (
+        physical is None
+        or physical == name
+        or physical.lower() != name.lower()
+        or apply_sql_name(physical) == name
+        or name in (model_only or {})
+    ):
+        return
+    raise RuleNameUnanswered(
+        f"Row rule: {_said(column)!r} names no column of the row: a quoted name is read as "
+        f'written. Write it as "{physical}"'
+    )
+
+
 def _refuse_whole_row(column: exp.Column) -> None:  # REQ-039, REQ-1676
     """A relation read as a whole row (``(trips).fare``): PostgreSQL reads a column of that name
     first, and an engine that does not read a relation as a row (ClickHouse) reads a column of a
@@ -680,6 +730,8 @@ def _refuse_open_names(
                     _refuse_row_name_in_subquery(column, row, model_only)
                 elif _whole_row_of_own_table(column, names, row, model_only):
                     _refuse_whole_row(column)
+                else:
+                    _refuse_quoted_case_variant(column, row, model_only)
                 continue
             if relation_of(column) is not None:
                 continue
@@ -1051,9 +1103,22 @@ def relation_of(column: exp.Column) -> exp.Expr | None:  # REQ-039, REQ-1676
             written = _written_parts(item)
         else:
             continue
-        if all(a == b for a, b in zip(reversed(written), reversed(said))):
+        if all(a == b for a, b in zip(reversed(written), reversed(said))) and (
+            len(said) <= len(written) or _resolves_under(item, _qualifier_of(column))
+        ):
             return item
     return None
+
+
+def _resolves_under(table: exp.Table, said: list[exp.Expr]) -> bool:  # REQ-039, REQ-1676
+    """Whether ``said``, a qualifier with more parts than ``table`` is written by, names it: as
+    PostgreSQL resolves ``FROM trips`` to one schema's table, ``x.trips`` names it only where
+    that table is ``x``'s (:data:`RESOLVED_NAMES`, each part read as :func:`goes_by` reads it)."""
+    return any(
+        len(parts) >= len(said)
+        and all(goes_by(s, (part,)) for s, part in zip(reversed(said), reversed(parts)))
+        for parts in table.meta.get(RESOLVED_NAMES, ())
+    )
 
 
 def _written_parts(table: exp.Table) -> tuple[str, ...]:
@@ -1063,6 +1128,20 @@ def _written_parts(table: exp.Table) -> tuple[str, ...]:
         for part in (table.args.get(k) for k in ("catalog", "db", "this"))
         if part
     )
+
+
+def names_held(table_map: Mapping[str, int], table_id: int) -> frozenset[str]:  # REQ-039
+    """Every name ``table_map`` gives table ``table_id``: the names a rule's own table goes by,
+    as the apply (stage2 ``_own_rule``) and the save (``rls_validate``) both read them."""
+    return frozenset(name for name, held in table_map.items() if held == table_id)
+
+
+def action_relation_names(action_name: str) -> tuple[str, str]:  # REQ-1679, REQ-1676
+    """The names an action's response rows go by where a rule over them is applied: the relation
+    governance binds them as (``action_governance``), first, and the action's own name, which a
+    rule reads them by. The save (``rls_validate.validate_action_rls_predicate``) takes the same
+    names, so a rule that saves applies."""
+    return (f"_action_{action_name}", action_name)
 
 
 def own_names(held: Iterable[str], rule: Rule) -> frozenset[str]:  # REQ-039, REQ-1676
@@ -1115,6 +1194,10 @@ def _qualified_predicate(
                 # Spelled as the subquery's relation is: an engine may tell letter case apart.
                 col.meta.setdefault(SAID, _said(col))
                 col.set("table", inner.args["alias"].this.copy())
+                # The relation is read by its alias alone: ``s.trips.fare`` of ``s.trips``,
+                # aliased ``trips`` when its tables were named, is ``trips.fare``.
+                col.set("db", None)
+                col.set("catalog", None)
             if _reads_own_table(col, names) if col.table else col.find_ancestor(exp.Query) is None:
                 col.meta[SAID] = _said(col)
                 col.set("table", exp.to_identifier(alias, quoted=True))
@@ -1127,11 +1210,11 @@ def _qualified_predicate(
                     # Inside a subquery of the rule the row's column, qualified or bare, is read
                     # as written and quoted below, and is the row's only where that is a physical
                     # name of the row (REQ-263, ``_refuse_open_names``): the two forms never
-                    # differ.
-                    col.this.set(
-                        "this",
-                        registered_spelling(col.this, registered) or folded_identifier(col.this),
-                    )
+                    # differ. A quoted name is read as written, as PostgreSQL reads it:
+                    # ``"FARE"`` is no column ``fare``, and is refused as the save refuses it.
+                    col.meta[QUOTED_ROW_NAME] = bool(col.this.quoted)
+                    spelled = None if col.this.quoted else registered_spelling(col.this, registered)
+                    col.this.set("this", spelled or folded_identifier(col.this))
             if isinstance(col.this, exp.Identifier):
                 # A refusal quotes the column as its author wrote it, not as quoted here (REQ-266).
                 col.meta.setdefault(SAID, _said(col))
