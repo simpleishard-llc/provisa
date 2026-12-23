@@ -160,6 +160,10 @@ def _held(srv, source_id: str) -> dict:
     return response.json()
 
 
+#: What the server last answered a read, for a wait that ends without what it waits for.
+_LAST: list[str] = []
+
+
 def _marks(srv, table: str) -> list[str]:
     """The marked statements the table ``table`` has, each once for each row of it."""
     response = httpx.post(
@@ -168,6 +172,7 @@ def _marks(srv, table: str) -> list[str]:
         headers={"X-Provisa-Role": _ADMIN},
         timeout=120,
     )
+    _LAST[:] = [response.text[:2000]]
     if response.status_code != 200:
         return []  # not built yet; the wait says what the server said
     rows = response.json().get("data") or []
@@ -185,7 +190,7 @@ def _run(pg, mark: str) -> None:
 def _wait(condition, what: str, srv) -> None:
     deadline = time.monotonic() + 90
     while not condition():
-        assert time.monotonic() < deadline, f"{what}\n{srv.dump_stderr_debug()[-8000:]}"
+        assert time.monotonic() < deadline, f"{what}: {_LAST}\n{srv.dump_stderr_debug()[-8000:]}"
         time.sleep(0.5)
 
 
@@ -275,28 +280,28 @@ def test_a_log_read_before_its_database_was_registered_is_attached_to_it(server,
         "glob": f"{logs}/billing/*.csv",
         "describes": "billing",
     }
-    given = {"id": "billing-files", "type": "logs", "mappingJson": json.dumps(files)}
+    given = {"id": "billing_files", "type": "logs", "mappingJson": json.dumps(files)}
     given |= {"cacheTtl": 1, "changeSignal": "ttl_probe"}
     assert (saved := _save(server, "createSource", given))["success"], saved
     columns = _admin(
         server,
-        '{ availableColumnsMetadata(sourceId: "billing-files", schemaName: "default", '
-        'tableName: "billing-files") { name dataType isPrimaryKey } }',
+        '{ availableColumnsMetadata(sourceId: "billing_files", schemaName: "default", '
+        'tableName: "billing_files") { name dataType isPrimaryKey } }',
     )["availableColumnsMetadata"]
     registered = _admin(
         server,
         "mutation($input: TableInput!) { registerTable(input: $input) { success message } }",
         input={
-            "sourceId": "billing-files",
+            "sourceId": "billing_files",
             "domainId": "shop",
             "schemaName": "default",
-            "tableName": "billing-files",
+            "tableName": "billing_files",
             "columns": [{**c, "visibleTo": [_ADMIN]} for c in columns],
         },
     )["registerTable"]
     assert registered["success"], registered
-    before = _tables(server)["billing-files"]
-    _wait(lambda: _marks(server, "billing-files") == ["one"], "the files were never read", server)
+    before = _tables(server)["billing_files"]
+    _wait(lambda: _marks(server, "billing_files") == ["one"], "the files were never read", server)
     # The server's log moves to a new file, and the one read is removed: its rows are kept.
     read = sorted((logs / "billing").glob("*.csv"))
     time.sleep(1.1)  # the next file is named for its second
@@ -305,7 +310,7 @@ def test_a_log_read_before_its_database_was_registered_is_attached_to_it(server,
     _wait(lambda: len(list((logs / "billing").glob("*.csv"))) > len(read), "no new file", server)
     _run(billing, "two")
     _wait(
-        lambda: _marks(server, "billing-files") == ["one", "two"], "the second was not read", server
+        lambda: _marks(server, "billing_files") == ["one", "two"], "the second was not read", server
     )
     for path in read:
         path.unlink()
@@ -313,29 +318,29 @@ def test_a_log_read_before_its_database_was_registered_is_attached_to_it(server,
     assert _save(server, "createSource", _pg("billing", billing))["success"]
     assert _held(server, "billing") == {
         "logs": [],
-        "offers": [{"logs_source": "billing-files", "kind": "query"}],
+        "offers": [{"logs_source": "billing_files", "kind": "query"}],
     }
     done = _admin(
         server,
-        'mutation { attachLog(sourceId: "billing", logsSourceId: "billing-files") '
+        'mutation { attachLog(sourceId: "billing", logsSourceId: "billing_files") '
         "{ success message code } }",
     )["attachLog"]
     assert done["success"], f"{done}\n{server.dump_stderr_debug()[-6000:]}"
 
-    after = _tables(server)["billing-files"]
+    after = _tables(server)["billing_files"]
     assert (after["id"], after["domainId"]) == (before["id"], "shop")
     assert after["sourceId"] == "billing"
     sources = {s["id"] for s in _admin(server, "{ sources { id } }")["sources"]}
-    assert "billing" in sources and "billing-files" not in sources
+    assert "billing" in sources and "billing_files" not in sources
     held = _held(server, "billing")
-    assert [h["table"] for h in held["logs"]] == ["billing-files"] and held["offers"] == []
+    assert [h["table"] for h in held["logs"]] == ["billing_files"] and held["offers"] == []
     # The rows of the file that is gone are there, and what is read next is only what is new.
     _wait(
-        lambda: _marks(server, "billing-files") == ["one", "two"], "the rows were not kept", server
+        lambda: _marks(server, "billing_files") == ["one", "two"], "the rows were not kept", server
     )
     _run(billing, "three")
     _wait(
-        lambda: _marks(server, "billing-files") == ["one", "three", "two"],
+        lambda: _marks(server, "billing_files") == ["one", "three", "two"],
         "the attached log was not read on",
         server,
     )
