@@ -126,6 +126,7 @@ _ANSWERS = [
         "SELECT region FROM s.emp e FULL JOIN s.dept x USING (region) ORDER BY region",
         [("D-title",), ("E-region",)],
     ),
+    ("SELECT title FROM s.emp e FULL JOIN s.dept x USING (region)", [("D-title",), (None,)]),
 ]
 
 _FIELDS = [
@@ -154,7 +155,7 @@ _FIELDS = [
 def test_each_name_answers_the_column_it_names(rows, sql, expected, in_a_view):
     said = f'SELECT * FROM ({sql}) AS "{VIEW_MARK}v"' if in_a_view else sql
     governed = stage2.apply_governance(sqlglot.parse_one(said, read="postgres"), _gov())
-    assert sorted(rows(governed)) == sorted(expected)
+    assert sorted(rows(governed), key=repr) == sorted(expected, key=repr)
 
 
 def test_a_field_keeps_its_name_in_the_answer():

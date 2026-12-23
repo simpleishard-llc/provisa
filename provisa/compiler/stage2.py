@@ -2341,13 +2341,14 @@ def _found_among(
         out = relation.exposed(col.name, quoted, gov_ctx)
         if out is not None:
             (exact if _reads_as(out, col.this) else other).append((relation, out, item))
-    if len(exact) > 1 and any(
+    named = [one for one in (*exact, *other) if one[1].lower() == col.name.lower()]
+    if len(named) > 1 and any(
         (j.args.get("side") or "").upper() in ("RIGHT", "FULL")
         for holder in (select, *items)
         for j in holder.args.get("joins") or []
     ):
         # Merged by an outer USING or NATURAL join: its value may be any of theirs.
-        for one in exact:
+        for one in named:
             if one[0].physical[one[1]] in one[0].hidden:
                 return one
     if exact:
@@ -2679,8 +2680,10 @@ def _needs_qualifier(col: exp.Column, found: _Found) -> bool:
     for item in found.nearer:
         if _has_column(item, out):
             return True
-    if _reads_as(out, col.this) or _merges(found.scope.select, out):
+    if _reads_as(out, col.this):
         return False
+    if out.lower() == col.name.lower() and _merges(found.scope.select, out):
+        return False  # the column the join made of its two sides, not either side's
     if found.nearer or len(found.scope.seen) > 1:
         return True
     # An ORDER BY key is read as an output of that name first.
