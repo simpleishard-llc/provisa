@@ -133,7 +133,15 @@ describe("a registered source's read view", () => {
       screen
         .getAllByRole("tab")
         .map((tab) => tab.getAttribute("data-testid")?.replace("source-section-", ""));
-    expect(tabs()).toEqual(["overview", "authentication", "load", "governance", "tables"]);
+    // A PostgreSQL source holds its own log (REQ-2451): its Settings.
+    expect(tabs()).toEqual([
+      "overview",
+      "authentication",
+      "settings",
+      "load",
+      "governance",
+      "tables",
+    ]);
     await userEvent.click(screen.getByTestId("sources-row-pets"));
     await waitFor(() => expect(tabs()).toContain("operations"));
     await userEvent.click(screen.getByTestId("source-section-operations"));

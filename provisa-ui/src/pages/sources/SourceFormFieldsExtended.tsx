@@ -69,6 +69,7 @@ import { WikipediaFields } from "./WikipediaFields";
 import { WikidataFields } from "./WikidataFields";
 import { LogsFields } from "./LogsFields";
 import { LOGS } from "./logs";
+import { HeldLogSection } from "./HeldLogSection";
 import { SparqlFormSection } from "./SparqlFormSection";
 import { SharepointFields } from "./SharepointFields";
 import { SplunkFields } from "./SplunkFields";
@@ -96,6 +97,7 @@ export function SourceFormFieldsExtended({
   connector,
   heldBy,
   editingSourceId,
+  onOpenHolder,
   essential,
   cdc,
   setCdc,
@@ -701,8 +703,9 @@ export function SourceFormFieldsExtended({
         <WikipediaFields fields={authFields} setFields={setAuthFields} /> // REQ-1960
       )}
       {form.type === LOGS && (
-        <LogsFields sourceId={form.id} fields={authFields} setFields={setAuthFields} />
+        <LogsFields fields={authFields} setFields={setAuthFields} onOpenHolder={onOpenHolder} />
       )}
+      {!essential && <HeldLogSection {...{ form, setForm, sourceId: editingSourceId }} />}
       {form.type === "cloudops" && <CloudopsFields fields={authFields} setFields={setAuthFields} />}
       {form.type === "salesforce" && <SalesforceFields {...typed} />}
       {form.type === "servicenow" && <ServiceNowFields form={form} setForm={setForm} />}

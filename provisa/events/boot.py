@@ -244,6 +244,9 @@ def build_source_node_spec(
     # succeed, retried for ever (REQ-1443, REQ-1934).
     if not owns_replica(src):
         return None
+    from provisa.logs.held import reading
+
+    src = reading(src, tbl)  # REQ-2451: the log a source holds is read as a log
     from provisa.federation.role_ttl import never_expires
 
     if never_expires(tbl, src):

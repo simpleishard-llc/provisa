@@ -17,6 +17,13 @@ import type { Source } from "../types/admin";
 
 const noop = () => {};
 
+/** What the server answers a form's own requests: the source holds no log, and every list is
+ *  empty. */
+export const sourceFormAnswer = (url: string) =>
+  new Response(url.includes("/admin/logs/held") ? '{"logs":[],"offers":[]}' : "[]", {
+    status: 200,
+  });
+
 export function sourceFormProps(seedOf: Source): SourceFormFieldsProps {
   const seed = seedSource(seedOf, null);
   return {
@@ -29,6 +36,7 @@ export function sourceFormProps(seedOf: Source): SourceFormFieldsProps {
     setAuthFields: noop,
     editingSourceId: seedOf.id,
     takenSourceIds: new Set(),
+    onOpenHolder: noop,
     cdc: seed.cdc,
     setCdc: noop,
     domainsEnabled: true,

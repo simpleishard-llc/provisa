@@ -718,17 +718,17 @@ _OWN: dict[str, tuple[Field, ...]] = {
         _map("excel_hints", note="how a workbook's sheets are read as tables"),
     ),
     "logs": (
-        # REQ-2451: a list of logs, each {name, and glob + format or via + preset, ...}; or one
-        # log's settings on their own, whose table is named for the source.
+        # REQ-2451: one log, read from files. The log of a registered source is that source's own.
         _map(
-            "logs",
-            note="a list of logs, each its own table: name; glob (with format, or preset), or via "
-            "(a registered source's id) with preset; describes (the source a query log is of); "
-            "kind, mapping, line_prefix, credential (GET /admin/logs/formats gives both the "
-            "formats and the presets)",
+            "glob",
+            required=True,
+            note="the files of the one log it reads; the log of a registered source is switched "
+            "on at that source instead (its log.query.on)",
         ),
-        _map("glob", note="for one log on its own, in place of logs"),
         _map("format", note="a server log format (GET /admin/logs/formats)"),
+        _map("preset", note="postgresql: a PostgreSQL server's statement log, in place of format"),
+        _map("describes", when="preset", required=True, note="the id of the database it is of"),
+        _map("line_prefix", note="for postgresql_stderr files: the server's log_line_prefix"),
         _map("pattern", when="format=regex", required=True),
         _map("record_start", when="format=regex"),
     ),
@@ -901,6 +901,30 @@ def _family_fields(name: str) -> tuple[Field, ...]:
 
 def _with_object_store(name: str, fields: tuple[Field, ...]) -> tuple[Field, ...]:
     return (*fields, *_object_store_fields()) if name in CLOUD_FILE_TYPES else fields
+
+
+def _with_held_logs(name: str, fields: tuple[Field, ...]) -> tuple[Field, ...]:  # REQ-2451
+    """The settings of each log a source of this type holds, under ``log`` in its mapping."""
+    from provisa.logs.presets import SourcePreset, held_presets
+
+    out = list(fields)
+    for kind, preset in held_presets(name).items():
+        at = f"log.{kind}"
+        on = f"{at}.on"
+        out.append(_map(on, note=f"true reads the source's own {kind} log into a table of it"))
+        if isinstance(preset, SourcePreset):
+            out += [
+                _map(f"{at}.credential.username", when=on, note="to read the log with, alone"),
+                _map(f"{at}.credential.password", when=on, secret=True),
+                *(_map(f"{at}.credential.{key}", when=on) for key in preset.credential_settings),
+            ]
+            continue
+        out += [
+            _map(f"{at}.glob", when=on, note="the files the server writes it to; needed while on"),
+            _map(f"{at}.format", when=on, choices=preset.formats, note="by the file's name"),
+            _map(f"{at}.line_prefix", when=on, note="its log_line_prefix, for plain files"),
+        ]
+    return tuple(out)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1179,6 +1203,7 @@ def _plain_type(offer: Offer) -> SourceTypeDescriptor:
         if backend not in SourceType.__members__:
             raise ValueError(f"picker type {name!r} is no SourceType and no brand")
         fields = _with_object_store(name, (*_family_fields(name), *_OWN.get(name, ())))
+        fields = _with_held_logs(name, fields)
     if name in ("google_workspace", "microsoft_365"):
         note = (
             "the account is connected (signed in) by the user on the Sources form; Polly never "

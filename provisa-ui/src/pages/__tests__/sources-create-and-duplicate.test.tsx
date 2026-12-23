@@ -16,6 +16,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "../../test-utils/render";
+import { sourceFormAnswer } from "../../test-utils/sourceForm";
 import userEvent from "@testing-library/user-event";
 import type { MutationResult, Source } from "../../types/admin";
 import { expectHoldsNoneOf } from "../../test-utils/createForm";
@@ -105,6 +106,7 @@ beforeEach(() => {
   forgetSourceKinds();
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
     const asked = String(url);
+    if (asked.includes("/admin/logs/held")) return sourceFormAnswer(asked);
     if (asked.includes("/admin/source-kinds/")) {
       return new Response(
         JSON.stringify({ cache_ttl_required: false, sentinel_path: true, tables_land: false }),

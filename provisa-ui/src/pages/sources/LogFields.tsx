@@ -3,44 +3,35 @@
 //
 // This source code is licensed under the Business Source License 1.1
 
-// REQ-1996, REQ-2451: one log of a Logs source -- the files it reads and the format their records
-// are in, or, for a log a registered source keeps, that source and, if it has one, the login the
-// log is read with -- and what it holds before it is saved: the files the glob matches, the
-// columns, and the first rows as they would land.
+// REQ-1996, REQ-2451: a log's files and the format their records are in, and what they hold before
+// the log is saved: the files the glob matches, the columns, and the first rows as they would
+// land. In a Logs source's form, and in the form of a source whose server writes its log to files.
 
 import { useState } from "react";
-import { Alert, Button, Checkbox, ScrollArea, Table, Text, TextInput } from "@mantine/core";
+import { Alert, Button, ScrollArea, Table, Text, TextInput } from "@mantine/core";
 import { Select } from "../../components/Select";
 import { Eye } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { FieldGroup, FormChecks, FormField } from "../../components/form/FormLayout";
-import { useSources } from "../../hooks/useAdminQueries";
+import { FieldGroup, FormField } from "../../components/form/FormLayout";
 import {
   LOGS_OWN_COLUMNS,
   LOGS_REGEX,
-  hasOwnLogin,
-  logMapping,
-  logMissing,
+  logsMapping,
+  logsMissing,
   previewLogs,
   type LogFieldsOf,
-  type LogFormat,
-  type LogPreset,
   type LogsPreview,
 } from "./logs";
+import type { LogCatalog } from "./useLogCatalog";
 
 const STDERR = "postgresql_stderr";
 const mono = { input: { fontFamily: "var(--mantine-font-family-monospace)" } };
 
-interface Props {
+interface Props extends LogCatalog {
   log: LogFieldsOf;
   setLog: (log: LogFieldsOf) => void;
-  /** Whether the log is one of a list, and so has a name of its own. */
-  named: boolean;
   /** What the test ids of its controls begin with. */
   id: (control: string) => string;
-  formats: LogFormat[] | null;
-  presets: LogPreset[];
-  formatsError: string | null;
 }
 
 function shown(value: unknown): string {
@@ -54,29 +45,7 @@ function cellStyle(text: string) {
   return { maxWidth: 360, whiteSpace: long ? ("pre-wrap" as const) : ("nowrap" as const) };
 }
 
-/** One of the sources there are; of ``type`` alone, where one is given. */
-function SourceField({
-  type,
-  help,
-  ...props
-}: {
-  type?: string;
-  help: string;
-  label: string;
-  value: string | null;
-  onChange: (id: string | null) => void;
-  "data-testid": string;
-}) {
-  const { sources } = useSources();
-  const offered = sources.filter((s) => !type || s.type === type).map((s) => s.id);
-  return (
-    <FormField size="medium" docs="sources/#logs" help={help}>
-      <Select required searchable allowDeselect={false} data={offered} {...props} />
-    </FormField>
-  );
-}
-
-export function LogFields({ log, setLog, named, id, formats, presets, formatsError }: Props) {
+export function LogFields({ log, setLog, id, formats, presets, formatsError }: Props) {
   const { t } = useTranslation();
   // What was read, for the settings it was read with: shown while the log still has them.
   const [answer, setAnswer] = useState<{
@@ -86,12 +55,10 @@ export function LogFields({ log, setLog, named, id, formats, presets, formatsErr
   } | null>(null);
   const [reading, setReading] = useState(false);
   const preset = presets.find((p) => p.name === log.logs_preset);
-  const viaSource = preset ? preset.source_type !== null : Boolean(log.logs_via);
-  const asked = JSON.stringify(logMapping(log));
+  const asked = JSON.stringify(logsMapping(log));
   const preview = answer?.of === asked ? answer.preview : undefined;
   const previewError = answer?.of === asked ? answer.error : undefined;
-  const change = (patch: LogFieldsOf) => setLog({ ...log, ...patch });
-  const set = (key: string, value: string) => change({ [key]: value });
+  const set = (key: string, value: string) => setLog({ ...log, [key]: value });
 
   // The formats in their groups, as the server lists them; each named in the reader's language.
   const groups: { group: string; items: { value: string; label: string }[] }[] = [];
@@ -106,24 +73,10 @@ export function LogFields({ log, setLog, named, id, formats, presets, formatsErr
     group.items.push({ value: format.name, label: t(`logsFields.formats.${format.name}`) });
   }
 
-  // Another kind of log is read from another place: what the last one was read by is cleared.
-  const choosePreset = (name: string) => {
-    const source = presets.find((p) => p.name === name)?.source_type;
-    change({
-      logs_preset: name,
-      logs_format: "",
-      logs_line_prefix: "",
-      logs_via: "",
-      logs_own_login: "",
-      ...(source && { logs_glob: "" }),
-      ...(!name && { logs_describes: "" }),
-    });
-  };
-
   const read = async () => {
     setReading(true);
     try {
-      setAnswer({ of: asked, preview: await previewLogs(logMapping(log)) });
+      setAnswer({ of: asked, preview: await previewLogs(logsMapping(log)) });
     } catch (failed) {
       setAnswer({ of: asked, error: (failed as Error).message });
     } finally {
@@ -144,81 +97,35 @@ export function LogFields({ log, setLog, named, id, formats, presets, formatsErr
   return (
     <>
       <FieldGroup>
-        {named && (
-          <FormField size="medium" hint={t("logsFields.nameHint")}>
-            <TextInput
-              {...text("logs_name", t("logsFields.name"), true)}
-              data-testid={id("name")}
-            />
-          </FormField>
-        )}
-        <FormField size="medium" docs="sources/#logs" help={t("logsFields.presetHelp")}>
-          <Select
-            label={t("logsFields.preset")}
-            data={[
-              { value: "", label: t("logsFields.presets.none") },
-              ...presets.map((p) => ({ value: p.name, label: t(`logsFields.presets.${p.name}`) })),
-            ]}
-            value={log.logs_preset ?? ""}
-            onChange={(v) => choosePreset(v ?? "")}
-            allowDeselect={false}
-            data-testid={id("preset")}
+        <FormField size="long" docs="sources/#logs" help={t("logsFields.globHelp")}>
+          <TextInput
+            {...text("logs_glob", t("logsFields.glob"), true)}
+            placeholder={preset ? "/var/log/postgresql/*.csv" : "/var/log/system.log*"}
+            data-testid={id("glob")}
           />
         </FormField>
-        {viaSource ? (
-          <SourceField
-            help={t("logsFields.viaHelp")}
-            type={preset?.source_type ?? undefined}
-            label={t("logsFields.via")}
-            value={log.logs_via || null}
-            // A warehouse's own history is most often of itself: said, and still to be changed.
-            onChange={(v) =>
-              change({ logs_via: v ?? "", logs_describes: log.logs_describes || (v ?? "") })
+        <FormField size="medium" docs="sources/#logs" help={t("logsFields.formatHelp")}>
+          <Select
+            required={!preset}
+            label={t("logsFields.format")}
+            placeholder={
+              formats === null && !formatsError
+                ? t("logsFields.loadingFormats")
+                : preset
+                  ? t("logsFields.formatByName")
+                  : undefined
             }
-            data-testid={id("via")}
+            data={groups}
+            value={log.logs_format || null}
+            onChange={(v) => set("logs_format", v ?? "")}
+            searchable
+            clearable={Boolean(preset)}
+            allowDeselect={false}
+            error={formatsError ?? undefined}
+            data-testid={id("format")}
           />
-        ) : (
-          <>
-            <FormField size="long" docs="sources/#logs" help={t("logsFields.globHelp")}>
-              <TextInput
-                {...text("logs_glob", t("logsFields.glob"), true)}
-                placeholder={preset ? "/var/log/postgresql/*.csv" : "/var/log/system.log*"}
-                data-testid={id("glob")}
-              />
-            </FormField>
-            <FormField size="medium" docs="sources/#logs" help={t("logsFields.formatHelp")}>
-              <Select
-                required={!preset}
-                label={t("logsFields.format")}
-                placeholder={
-                  formats === null && !formatsError
-                    ? t("logsFields.loadingFormats")
-                    : preset
-                      ? t("logsFields.formatByName")
-                      : undefined
-                }
-                data={groups}
-                value={log.logs_format || null}
-                onChange={(v) => set("logs_format", v ?? "")}
-                searchable
-                clearable={Boolean(preset)}
-                allowDeselect={false}
-                error={formatsError ?? undefined}
-                data-testid={id("format")}
-              />
-            </FormField>
-          </>
-        )}
-        {preset && (
-          <SourceField
-            help={t("logsFields.describesHelp")}
-            label={t("logsFields.describes")}
-            value={log.logs_describes || null}
-            onChange={(v) => set("logs_describes", v ?? "")}
-            data-testid={id("describes")}
-          />
-        )}
-        {!viaSource && prefixed && (
+        </FormField>
+        {prefixed && (
           <FormField size="medium" docs="sources/#logs" help={t("logsFields.linePrefixHelp")}>
             <TextInput
               {...text("logs_line_prefix", t("logsFields.linePrefix"))}
@@ -249,47 +156,12 @@ export function LogFields({ log, setLog, named, id, formats, presets, formatsErr
           </FormField>
         </FieldGroup>
       )}
-      {viaSource && (
-        <FormChecks>
-          <FormField size="long" docs="sources/#logs" help={t("logsFields.ownLoginHint")}>
-            <Checkbox
-              label={t("logsFields.ownLogin")}
-              checked={hasOwnLogin(log)}
-              onChange={(e) => set("logs_own_login", e.currentTarget.checked ? "true" : "")}
-              data-testid={id("own-login")}
-            />
-          </FormField>
-        </FormChecks>
-      )}
-      {viaSource && hasOwnLogin(log) && (
-        <FieldGroup>
-          <FormField size="medium">
-            <TextInput
-              {...text("logs_username", t("logsFields.username"), true)}
-              data-testid={id("username")}
-            />
-          </FormField>
-          <FormField size="medium" hint={t("logsFields.passwordHint")}>
-            <TextInput
-              {...text("logs_password", t("logsFields.password"), true)}
-              placeholder="${secret:NAME}"
-              styles={mono}
-              data-testid={id("password")}
-            />
-          </FormField>
-          {(preset?.credential ?? []).map((key) => (
-            <FormField key={key} size="medium">
-              <TextInput {...text(`logs_${key}`, t(`logsFields.${key}`))} data-testid={id(key)} />
-            </FormField>
-          ))}
-        </FieldGroup>
-      )}
       <FieldGroup>
         <Button
           variant="light"
           leftSection={<Eye size={14} />}
           loading={reading}
-          disabled={logMissing(log, viaSource).length > 0}
+          disabled={logsMissing(log).length > 0}
           onClick={read}
           data-testid={id("preview")}
         >
@@ -303,11 +175,9 @@ export function LogFields({ log, setLog, named, id, formats, presets, formatsErr
       )}
       {preview && (
         <div data-testid={id("preview-result")} style={{ minWidth: 0, maxWidth: "100%" }}>
-          {!viaSource && (
-            <Text size="sm" fw={500}>
-              {t("logsFields.filesFound", { count: preview.files.length })}
-            </Text>
-          )}
+          <Text size="sm" fw={500}>
+            {t("logsFields.filesFound", { count: preview.files.length })}
+          </Text>
           {preview.files.map((file) => (
             <Text key={file.path} size="sm" ff="monospace">
               {file.path}
@@ -329,7 +199,7 @@ export function LogFields({ log, setLog, named, id, formats, presets, formatsErr
                   {columns.map((c) => (
                     <Table.Th key={c.name}>{c.name}</Table.Th>
                   ))}
-                  {!viaSource && <Table.Th>{t("logsFields.parseError")}</Table.Th>}
+                  <Table.Th>{t("logsFields.parseError")}</Table.Th>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
@@ -340,9 +210,7 @@ export function LogFields({ log, setLog, named, id, formats, presets, formatsErr
                         {shown(row[c.name])}
                       </Table.Td>
                     ))}
-                    {!viaSource && (
-                      <Table.Td style={{ maxWidth: 360 }}>{shown(row._parse_error)}</Table.Td>
-                    )}
+                    <Table.Td style={{ maxWidth: 360 }}>{shown(row._parse_error)}</Table.Td>
                   </Table.Tr>
                 ))}
               </Table.Tbody>
