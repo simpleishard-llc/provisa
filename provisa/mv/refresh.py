@@ -953,6 +953,9 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
     registry.mark_refreshing(mv.id)
 
+    # Whether this refresh has begun to write the stored rows and not yet recorded them as built:
+    # failed then, they are no definition's, the one recorded before included.
+    written = False
     try:
         # REQ-881: probe-freshness gate — skip the expensive rebuild when every source reports
         # an unchanged input token. Runs before the size-count probe so even that is skipped.
@@ -1012,6 +1015,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
         if mv.entity_view is not None:
             from provisa.entities.views import build as entity_build  # noqa: PLC0415
 
+            written = True
             await entity_build(state, *mv.entity_view)
             row_count = await _landed_count(engine, mv, reason)
             if coordinated:
@@ -1039,6 +1043,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
         kept = await kept_by_change(state, mv)
         if kept is not None:
+            written = True
             await refresh_by_change(state, engine, mv, kept, full=full or redefined)
             row_count = await _landed_count(engine, mv, reason)
             if coordinated:
@@ -1137,6 +1142,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             return
 
         refuse_moved_inputs()
+        written = True
         broker = _mv_store_broker(engine)
         if broker is not None:
             # REQ-1901: the store is an embedded DuckDB file the engine connection never ATTACHes —
@@ -1284,6 +1290,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                 return
         if registry.mark_refreshed(mv.id, row_count, started):
             mv.last_input_token = target_token  # REQ-881
+        written = False
         log.info(
             "Refreshed MV %s: %d rows in %.1fs",
             mv.id,
@@ -1306,8 +1313,14 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             assert ledger is not None and writer is not None
             from provisa.mv.coordination import release_refresh  # noqa: PLC0415
 
-            await release_refresh(ledger, mv.id, writer, str(e))
+            await release_refresh(
+                ledger, mv.id, writer, str(e), written=started.version if written else None
+            )
         registry.mark_refresh_failed(mv.id, str(e))
+        if written:
+            from provisa.mv.view_rebuild import left_unfinished  # noqa: PLC0415
+
+            left_unfinished(registry, mv.id, started.version)
         log.exception("Failed to refresh MV %s", mv.id)
 
 
