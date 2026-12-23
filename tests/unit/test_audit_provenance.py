@@ -370,7 +370,7 @@ def _audit_record(stamp: int | None, enforced: dict):
 def test_a_row_names_the_commit_only_when_the_stamp_is_proven_and_then_drops_visible_columns():
     import asyncio
 
-    from provisa.audit.writer import AuditWriter
+    from provisa.audit.writer import StoreWriter
 
     asked: list[int] = []
 
@@ -378,7 +378,7 @@ def test_a_row_names_the_commit_only_when_the_stamp_is_proven_and_then_drops_vis
         asked.append(stamp)
         return "abc123" if stamp == 5 else None  # the environment stands at a commit made at 5
 
-    writer = AuditWriter(deployed_commit=deployed_commit)
+    writer = StoreWriter(object(), deployed_commit=deployed_commit)
     enforced = {"row_filters": {}, "visible_columns": {"1": ["id"]}}
 
     async def _rows():

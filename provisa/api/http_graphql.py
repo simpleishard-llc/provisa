@@ -601,7 +601,7 @@ class Begun:
             role_limit_ms=None if limit_s is None else int(limit_s * 1000),
             rate=_rate_of(raw_request, state),
             record=None if record is None else kept_reads.owed(record),
-            queue=audit_writer().queue,
+            queue=audit_writer().queue_of(self.records[-1].record_db),
             **more,
         ):
             raise kept_reads.Pythons(

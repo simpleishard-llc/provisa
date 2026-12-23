@@ -841,6 +841,14 @@
       "query_log": {
         "label": "Log de auditoria de consultas",
         "help": "Ativado: cada instrução governada acrescenta uma linha ao log de auditoria de consultas, lido pelos relatórios de operações. Desativado: as instruções não acrescentam linhas, as negações continuam sendo registradas e um relatório de operações que lê o log informa que não tem dados. Ativado por padrão; pede confirmação antes de salvar."
+      },
+      "failure_level": {
+        "label": "Quando não é possível salvar um registro de auditoria",
+        "help": "Melhor esforço: uma consulta nunca espera pelo log de auditoria. Um registro que não pode ser salvo é descartado, um alerta é emitido e o log mostra quantos estão faltando. Garantido: cada consulta espera até que o registro do seu início seja salvo e é recusada enquanto isso não for possível. O modo de alta segurança funciona em Garantido.",
+        "choices": {
+          "best_effort": "Melhor esforço",
+          "guaranteed": "Garantido"
+        }
       }
     },
     "commands": {

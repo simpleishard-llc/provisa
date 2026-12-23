@@ -325,7 +325,7 @@ async def test_the_audit_record_names_the_commit_of_the_stamp_moved_forward(
     """A statement after a status change is audited under the new stamp, and so under the commit
     that change made, without a rebuild having run."""
     from provisa.api.model_reload import reload_model
-    from provisa.audit.writer import AuditWriter
+    from provisa.audit.writer import StoreWriter
 
     asked: list[int] = []
 
@@ -334,7 +334,7 @@ async def test_the_audit_record_names_the_commit_of_the_stamp_moved_forward(
         asked.append(stamp)
         return "c" * 40
 
-    writer = AuditWriter(deployed_commit=_deployed)
+    writer = StoreWriter(object(), deployed_commit=_deployed)
 
     await reload_model(globex)
 

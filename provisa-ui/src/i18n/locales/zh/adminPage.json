@@ -138,7 +138,9 @@
         "not_a_subnet": "请输入 CIDR 格式的网络，例如 172.30.250.0/24（{{value}}）。",
         "not_an_address": "请输入 IP 地址（{{value}}）。",
         "outside_subnet": "协调器的地址必须位于引擎网络内（{{subnet}}）。",
-        "not_reserved_for_coordinator": "协调器的地址必须位于引擎网络的下半部分，且在其网关之后（{{subnet}}）。"
+        "not_reserved_for_coordinator": "协调器的地址必须位于引擎网络的下半部分，且在其网关之后（{{subnet}}）。",
+        "high_security_audit": "高安全模式按“保证”审计级别运行。",
+        "audit_log_off": "在“保证”审计级别下，必须开启查询审计日志。"
       },
       "group": {
         "general": "常规和 HTTP",

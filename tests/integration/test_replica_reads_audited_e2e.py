@@ -237,13 +237,13 @@ def _bolt(boot: WorkerBoot, table: str, cached: bool) -> set[int]:
         driver.close()
 
 
-def _grpc(boot: WorkerBoot, table: str, cached: bool) -> set[int]:
+def _grpc(boot: WorkerBoot, table: str, cached: bool, role: str = _ROLE) -> set[int]:
     import grpc
     from google.protobuf.message_factory import GetMessageClass
 
     from tests.grpc_proto_client import role_descriptor_pool
 
-    _pool, svc = role_descriptor_pool(f"http://127.0.0.1:{boot.ports['http']}", _ROLE)
+    _pool, svc = role_descriptor_pool(f"http://127.0.0.1:{boot.ports['http']}", role)
     method = next(
         m
         for m in svc.methods
@@ -261,7 +261,7 @@ def _grpc(boot: WorkerBoot, table: str, cached: bool) -> set[int]:
             request_serializer=req_cls.SerializeToString,
             response_deserializer=resp_cls.FromString,
         )
-        metadata = (("x-provisa-role", _ROLE), *_header(cached).items())
+        metadata = (("x-provisa-role", role), *_header(cached).items())
         return {m.id for m in rpc(req_cls(), metadata=metadata, timeout=120)}
     finally:
         channel.close()

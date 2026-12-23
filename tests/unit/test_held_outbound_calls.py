@@ -117,7 +117,7 @@ def admitted(monkeypatch):
         return rows, None
 
     monkeypatch.setattr(action_exec, "admit_command", lambda *a: {})
-    monkeypatch.setattr(action_exec, "_record_call", lambda *a: None)
+    monkeypatch.setattr(action_exec, "_open_call", lambda *_a: None)
     monkeypatch.setattr(action_exec, "govern_action_rows", _rows)
     return action_exec
 

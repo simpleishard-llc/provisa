@@ -443,7 +443,11 @@ export function SettingField({
         <Select
           label={label}
           {...naming}
-          data={s.choices ?? []}
+          // A choice with no label of its own is a name used in configuration, shown as it is.
+          data={(s.choices ?? []).map((value) => ({
+            value,
+            label: t(`settings.${s.key}.choices.${value}`, { defaultValue: value }),
+          }))}
           value={draft}
           disabled={readOnly}
           onChange={(v) => v !== null && onChange(v)}

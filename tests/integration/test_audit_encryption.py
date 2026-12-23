@@ -28,7 +28,7 @@ from provisa.core.database import Database
 from provisa.encryption import NullEncryption
 from provisa.encryption.providers import LocalKeychain
 from provisa.encryption.envelope import EnvelopeEncryption
-from provisa.audit.query_log import log_query, read_query_text
+from provisa.audit.query_log import AUDIT_SCHEMA_SQL, log_query, read_query_text
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -37,27 +37,6 @@ _PG_PORT = os.environ.get("PG_PORT", "5432")
 _PG_URL = f"postgresql+psycopg://provisa:provisa@{_PG_HOST}:{_PG_PORT}/provisa"
 _SCHEMA = "test_req689_audit"
 
-_DDL = f"""
-CREATE SCHEMA IF NOT EXISTS {_SCHEMA};
-CREATE TABLE IF NOT EXISTS {_SCHEMA}.query_audit_log (
-    id BIGSERIAL PRIMARY KEY,
-    -- REQ-594: the tenant IS the org, so tenant_id carries the org id, matching AUDIT_SCHEMA_SQL.
-    tenant_id TEXT,
-    user_id TEXT NOT NULL,
-    role_id TEXT NOT NULL,
-    query_hash TEXT NOT NULL,
-    query_text_enc BYTEA,
-    table_ids JSONB NOT NULL DEFAULT '[]',
-    table_names JSONB NOT NULL,
-    source TEXT NOT NULL,
-    status_code INT NOT NULL,
-    duration_ms INT NOT NULL,
-    trace_id TEXT,
-    region TEXT NOT NULL,  -- REQ-1922: the region whose data answered
-    logged_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-"""
-
 
 @pytest.fixture
 async def db():
@@ -65,7 +44,7 @@ async def db():
     database = Database(engine, name="req689", search_path=_SCHEMA)
     async with database.acquire() as conn:
         await conn.execute(f"CREATE SCHEMA IF NOT EXISTS {_SCHEMA}")
-        await conn.execute(_DDL)
+        await conn.execute(AUDIT_SCHEMA_SQL)  # as an org's schema is laid out
     yield database
     async with database.acquire() as conn:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")

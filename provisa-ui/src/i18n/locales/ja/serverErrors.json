@@ -341,7 +341,8 @@
     "query": {
       "catalog_view_refused": "{{view}} は meta ドメインのカタログビューであり、データソースのテーブルと同じ 1 つのステートメントでは読み取れません。2 つのステートメントに分けて読み取ってください。",
       "engine_starting": "クエリエンジン {{engine}} はまだ起動中であり、このクエリにはそれが必要です。しばらくしてからもう一度お試しください。",
-      "function_unsupported": "{{function}}() には {{dialect}} での対応する形式がありません。"
+      "function_unsupported": "{{function}}() には {{dialect}} での対応する形式がありません。",
+      "audit_unavailable": "クエリは実行されませんでした。監査レコードを保存できず、このデプロイメントはレコードなしではクエリを実行しません。しばらくしてからもう一度お試しください。"
     },
     "replication": {
       "answer_not_json": "{{table}} のレプリカ用に読み取った応答は有効な JSON ではありません: [{{content_type}}] {{cause}}（応答のバイト {{before_byte}} より前の {{kib}} KiB 内）。",
@@ -514,12 +515,6 @@
       "parameter_set_by_source": "'{{table}}' のパラメーターは、ソースが示すとおりに保たれます。ソースへの渡し方と、ソースが必須としているかどうかは変更できません。スチュワードは「必須」スイッチでパラメーターを必須にします。",
       "logs_invalid": "Logs ソース {{source}}: {{error}}",
       "logs_path_refused": "Logs ソース {{source}}: {{reason}}",
-      "logs_saved_with_notes": "ソース '{{source}}' を保存しました: {{notes}}",
-      "log_invalid": "ソース {{source}} のログ: {{error}}",
-      "log_path_refused": "ソース {{source}} のログ: {{reason}}",
-      "log_not_attached": "ログはソース {{source}} に関連付けられませんでした: {{reason}}",
-      "log_attached": "{{logs_source}} のログはソース {{source}} のものになりました",
-      "table_log_invalid": "テーブル '{{table}}': {{reason}}",
       "file_path_leaves_org": "ソース {{source}}: {{path}} は組織のフォルダーの外を指しています。",
       "relationship_alias_taken": "エイリアス '{{alias}}' は、すでに '{{table}}' からのリレーションシップ '{{relationship}}' のエイリアスです",
       "relationship_ambiguous_table": "テーブル名 '{{table}}' ({{end}}) は複数のソース ({{sources}}) のテーブルを指しています",
@@ -578,7 +573,6 @@
       "incremental_no_change": "コードソースに {{table}} 用の @change 関数がありません。@change table={{table}} で宣言してください。",
       "incremental_needs_rebuild_every": "{{table}} は増分で維持されるため、時刻に従って全体が再ビルドされます。「全体の再ビルド間隔」に間隔を秒単位で設定してください。",
       "table_derived_from_function": "テーブル '{{name}}' は関数から派生しています。関数のテーブルをオフにすると削除され、列とパラメーターは関数で編集します",
-      "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください",
       "table_withdrawn": "テーブル {{table}} を取り下げました",
       "table_put_back": "テーブル {{table}} を元に戻しました",
       "source_withdrawn": "ソース {{source}} を取り下げました",
@@ -613,7 +607,14 @@
       "tags_at_registration": "列 {{column}}：タグはテーブルの登録時に付けます。登録済みのテーブルでは、タグを個別に付けるか外してください。",
       "source_setting_null": "{{setting}} を null にはできません。ソースの値を維持するには省略してください",
       "name_reserved_prefix": "名前 '{{table}}' は予約されています。_provisa_ で始まる名前は Provisa 専用です。別の名前を使用してください。",
-      "source_column_reserved_prefix": "名前 '{{table}}' は予約されています。_provisa_ で始まる名前は Provisa 専用です。この名前のソース列を登録するには、列に別名を付けてください。"
+      "source_column_reserved_prefix": "名前 '{{table}}' は予約されています。_provisa_ で始まる名前は Provisa 専用です。この名前のソース列を登録するには、列に別名を付けてください。",
+      "logs_saved_with_notes": "ソース '{{source}}' を保存しました: {{notes}}",
+      "table_log_invalid": "テーブル '{{table}}': {{reason}}",
+      "log_invalid": "ソース {{source}} のログ: {{error}}",
+      "log_path_refused": "ソース {{source}} のログ: {{reason}}",
+      "log_not_attached": "ログはソース {{source}} に関連付けられませんでした: {{reason}}",
+      "log_attached": "{{logs_source}} のログはソース {{source}} のものになりました",
+      "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",

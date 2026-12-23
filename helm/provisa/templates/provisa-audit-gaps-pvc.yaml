@@ -1,0 +1,24 @@
+{{- $vol := .Values.provisa.auditGaps.volume -}}
+{{- if and (eq (include "provisa.auditGapsVolume" .) "true") (not $vol.existingClaim) }}
+# REQ-2410: what a stopping pod could not write to the audit log (<data dir>/audit-gaps), one volume
+# that every replica mounts. See provisa.auditGaps in values.yaml.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-provisa-audit-gaps
+  labels:
+    app: provisa
+  annotations:
+    # What the log still lacks outlives a `helm uninstall`.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - {{ include "provisa.auditGapsAccessMode" . }}
+  {{- $class := $vol.storageClass | default .Values.global.storageClass }}
+  {{- if $class }}
+  storageClassName: {{ $class }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $vol.size }}
+{{- end }}

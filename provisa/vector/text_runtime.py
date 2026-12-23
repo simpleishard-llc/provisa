@@ -37,6 +37,7 @@ embedded; ``search_text`` lists it as not searched.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
 import threading
@@ -49,6 +50,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
+from starlette.exceptions import HTTPException
 
 from provisa.core import request_deadline
 from provisa.vector import text_embedding as companions
@@ -1294,12 +1296,35 @@ async def search_text_stream(  # REQ-2282
 
     It runs until every source has finished or its request's time is nearly up, and then names what
     had not; closing it stops the statements still running. Refused before the first message where
-    the call would be."""
-    from provisa.api.data.action_exec import admitted_call, answered_rows
+    the call would be. The call is recorded when the stream ends, one its client closed as served,
+    with the rows sent (REQ-2410)."""
+    from provisa.api.data.action_exec import admitted_call
+
+    command, args, ended = await admitted_call(SEARCH_TEXT, given, state, role_id)
+    status, sent = 500, 0
+    try:
+        async with aclosing(_search_messages(state, role_id, command, args)) as messages:
+            async for message in messages:
+                sent += len(message.get("rows", ()))
+                yield message
+        status = 200
+    except (GeneratorExit, asyncio.CancelledError):
+        status = 200
+        raise
+    except HTTPException as exc:
+        status = exc.status_code
+        raise
+    finally:
+        ended(status, sent)
+
+
+async def _search_messages(
+    state: Any, role_id: str, command: dict, args: dict
+) -> AsyncGenerator[dict, None]:
+    """The messages of :func:`search_text_stream`, its call admitted as ``command`` of ``args``."""
+    from provisa.api.data.action_exec import answered_rows
     from provisa.core import request_deadline
     from provisa.vector.text_search import ANSWER_SHARE, admitted, corrected_list, stream
-
-    command, args = await admitted_call(SEARCH_TEXT, given, state, role_id)
 
     async def rows(found: dict) -> list[dict]:
         return await answered_rows(

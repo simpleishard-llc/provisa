@@ -635,7 +635,8 @@ Note: the Provisa AppImage can't run inside a Kubernetes pod. It needs FUSE and 
 ### Prerequisites checklist
 
 - [ ] Kubernetes 1.26+, Helm 3.12+
-- [ ] Storage class supporting `ReadWriteOnce` PVCs (for in-cluster stateful services)
+- [ ] Storage class supporting `ReadWriteOnce` PVCs (for in-cluster stateful services, and for the audit log's gap folder with one API replica)
+- [ ] With more than one API replica (`replicaCount` above 1, the default, or `hpa.enabled`): a storage class supporting `ReadWriteMany` PVCs and file locks between nodes, such as NFSv4, for the audit log's gap folder. Name it in `provisa.auditGaps.volume.storageClass`, or set `provisa.auditGaps.volume.enabled=false` to run without the folder
 - [ ] Images available to the cluster (public or internal registry)
 - [ ] PostgreSQL endpoint + credentials (if external)
 - [ ] Redis endpoint + credentials (if external)
