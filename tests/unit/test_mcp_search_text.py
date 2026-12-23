@@ -380,7 +380,9 @@ def runtime(monkeypatch):
         catalog_commands,
         "_role_governance",
         lambda state, role: GovernanceContext(
-            rls_rules=rules.get(role, {}), all_columns={HUB_ID: [], VALUES_ID: []}
+            rls_rules=rules.get(role, {}),
+            all_columns={HUB_ID: [], VALUES_ID: []},
+            visible_columns={HUB_ID: None, VALUES_ID: None},  # every column served
         ),
     )
     # The names Provisa holds, as one model build read them: the product entity's (its hub row
