@@ -79,7 +79,7 @@
     "accessKey": "Clé d'accès",
     "sasToken": "Jeton SAS",
     "exasolTrustStoreDefault": "Aucun (valider avec le truststore)",
-    "exasolTlsFingerprintPin": "Épinglage d'empreinte TLS",
+    "exasolTlsFingerprintPin": "Empreinte TLS",
     "tlsFingerprint": "Empreinte TLS (SHA-256)",
     "sqlserverCertTrust": "Confiance du certificat",
     "sqlserverTrustStoreDefault": "Aucun (valider avec le truststore)",

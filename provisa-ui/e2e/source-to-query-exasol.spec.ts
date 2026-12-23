@@ -126,7 +126,7 @@ test.describe("source to query through the UI: exasol (REQ-1731, REQ-1763)", () 
     // The field is not a native <select>: its label names both the input and its option list,
     // so it is opened and the option picked (as engine-swap-registrars.ts's exasol does).
     await page.getByRole("textbox", { name: "Authentication" }).click();
-    await page.getByRole("option", { name: "TLS Fingerprint Pin", exact: true }).click();
+    await page.getByRole("option", { name: "TLS Fingerprint", exact: true }).click();
     await page.getByLabel(/TLS Fingerprint/).fill(exasolFingerprint);
     await submitSourceAndExpectListed(page, sourceId);
 

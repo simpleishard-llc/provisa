@@ -8,8 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Pins (REQ-2425), first piece, on a control plane: a person keeps pins of queries, views,
-metrics and reports on the server; reads, renames and removes only their own; and a pin grants
+"""Favorites (REQ-2425), first piece, on a control plane: a person keeps favorites of queries, views,
+metrics and reports on the server; reads, renames and removes only their own; and a favorite grants
 nothing -- one whose target they no longer read, or that was withdrawn, is listed unavailable and
 names nothing of it."""
 
@@ -26,10 +26,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import insert, select, update
 
-from provisa.api.admin import pins_router
+from provisa.api.admin import favorites_router
 from provisa.api.errors import ApiError
-from provisa.core.repositories import pin as pin_repo
-from provisa.core.schema_org import domains, metrics, pins, registered_tables, sources
+from provisa.core.repositories import favorite as favorite_repo
+from provisa.core.schema_org import domains, favorites, metrics, registered_tables, sources
 
 pytestmark = pytest.mark.unit
 
@@ -43,8 +43,8 @@ class _Reads:
         self.tables: set[int] = set()
         self.metrics: set[str] = set()
 
-    def reader(self) -> pin_repo.PinReader:
-        return pin_repo.PinReader(
+    def reader(self) -> favorite_repo.FavoriteReader:
+        return favorite_repo.FavoriteReader(
             table=lambda table_id: table_id in self.tables,
             metric=lambda row: row["name"] in self.metrics,
         )
@@ -98,15 +98,15 @@ async def model(control_plane):
 # --- the repository -------------------------------------------------------------------------
 
 
-async def test_a_person_reads_only_their_own_pins(model):
+async def test_a_person_reads_only_their_own_favorites(model):
     async with model.db.acquire() as conn:
-        mine = await pin_repo.create(
+        mine = await favorite_repo.create(
             conn, "ada", "query", "Orders", language="sql", text=_SQL, reader=model.reads.reader()
         )
-        await pin_repo.create(
+        await favorite_repo.create(
             conn, "bob", "query", "Bob's", language="sql", text=_SQL, reader=model.reads.reader()
         )
-        held = await pin_repo.mine(conn, "ada")
+        held = await favorite_repo.mine(conn, "ada")
     assert [p.id for p in held] == [mine.id]
     assert (held[0].kind, held[0].label, held[0].language, held[0].text) == (
         "query",
@@ -116,35 +116,35 @@ async def test_a_person_reads_only_their_own_pins(model):
     )
 
 
-async def test_renaming_and_removing_reach_only_the_persons_own_pin(model):
+async def test_renaming_and_removing_reach_only_the_persons_own_favorite(model):
     async with model.db.acquire() as conn:
-        pin = await pin_repo.create(
+        favorite = await favorite_repo.create(
             conn, "ada", "query", "Orders", language="sql", text=_SQL, reader=model.reads.reader()
         )
-        renamed = await pin_repo.rename(conn, "ada", pin.id, "  Orders by region ")
+        renamed = await favorite_repo.rename(conn, "ada", favorite.id, "  Orders by region ")
         assert renamed.label == "Orders by region"
-        # Another person's pin does not exist for them.
-        with pytest.raises(pin_repo.PinRefused) as refused:
-            await pin_repo.rename(conn, "bob", pin.id, "mine now")
-        assert refused.value.code == "pin.not_found"
-        with pytest.raises(pin_repo.PinRefused) as refused:
-            await pin_repo.remove(conn, "bob", pin.id)
-        assert refused.value.code == "pin.not_found"
-        assert [p.label for p in await pin_repo.mine(conn, "ada")] == ["Orders by region"]
-        await pin_repo.remove(conn, "ada", pin.id)
-        assert await pin_repo.mine(conn, "ada") == []
+        # Another person's favorite does not exist for them.
+        with pytest.raises(favorite_repo.FavoriteRefused) as refused:
+            await favorite_repo.rename(conn, "bob", favorite.id, "mine now")
+        assert refused.value.code == "favorite.not_found"
+        with pytest.raises(favorite_repo.FavoriteRefused) as refused:
+            await favorite_repo.remove(conn, "bob", favorite.id)
+        assert refused.value.code == "favorite.not_found"
+        assert [p.label for p in await favorite_repo.mine(conn, "ada")] == ["Orders by region"]
+        await favorite_repo.remove(conn, "ada", favorite.id)
+        assert await favorite_repo.mine(conn, "ada") == []
 
 
 async def test_a_blank_label_is_refused(model):
     async with model.db.acquire() as conn:
-        with pytest.raises(pin_repo.PinRefused) as refused:
-            await pin_repo.create(
+        with pytest.raises(favorite_repo.FavoriteRefused) as refused:
+            await favorite_repo.create(
                 conn, "ada", "query", "  ", language="sql", text=_SQL, reader=model.reads.reader()
             )
-    assert refused.value.code == "pin.label_required"
+    assert refused.value.code == "favorite.label_required"
 
 
-async def test_a_query_pin_keeps_a_language_and_text_and_an_object_pin_an_object(model):
+async def test_a_query_favorite_keeps_a_language_and_text_and_an_object_favorite_an_object(model):
     async with model.db.acquire() as conn:
         for kwargs in (
             {"kind": "query", "language": "sql", "text": "  "},
@@ -154,40 +154,42 @@ async def test_a_query_pin_keeps_a_language_and_text_and_an_object_pin_an_object
             {"kind": "metric"},
             {"kind": "dashboard", "object_id": "x"},
         ):
-            with pytest.raises(pin_repo.PinRefused) as refused:
-                await pin_repo.create(conn, "ada", label="x", reader=model.reads.reader(), **kwargs)
-            assert refused.value.code == "pin.target_invalid", kwargs
+            with pytest.raises(favorite_repo.FavoriteRefused) as refused:
+                await favorite_repo.create(
+                    conn, "ada", label="x", reader=model.reads.reader(), **kwargs
+                )
+            assert refused.value.code == "favorite.target_invalid", kwargs
 
 
-async def test_an_object_the_person_does_not_read_cannot_be_pinned(model):
+async def test_an_object_the_person_does_not_read_cannot_be_kept(model):
     async with model.db.acquire() as conn:
         for kind, object_id in (
             ("view", str(model.secret)),
             ("report", "999999"),
             ("metric", "margin"),
         ):
-            with pytest.raises(pin_repo.PinRefused) as refused:
-                await pin_repo.create(
+            with pytest.raises(favorite_repo.FavoriteRefused) as refused:
+                await favorite_repo.create(
                     conn, "ada", kind, "x", object_id=object_id, reader=model.reads.reader()
                 )
-            assert refused.value.code == "pin.target_not_found"
-        assert await pin_repo.mine(conn, "ada") == []
+            assert refused.value.code == "favorite.target_not_found"
+        assert await favorite_repo.mine(conn, "ada") == []
 
 
-async def test_a_pin_whose_target_is_gone_or_unread_is_unavailable(model):
+async def test_a_favorite_whose_target_is_gone_or_unread_is_unavailable(model):
     reader = model.reads.reader()
     async with model.db.acquire() as conn:
-        query = await pin_repo.create(
+        query = await favorite_repo.create(
             conn, "ada", "query", "Orders", language="sql", text=_SQL, reader=reader
         )
-        view = await pin_repo.create(
+        view = await favorite_repo.create(
             conn, "ada", "view", "CTRs", object_id=str(model.view), reader=reader
         )
-        metric = await pin_repo.create(
+        metric = await favorite_repo.create(
             conn, "ada", "metric", "Revenue", object_id="revenue", reader=reader
         )
-        held = await pin_repo.mine(conn, "ada")
-        assert await pin_repo.targets(conn, held, reader) == {
+        held = await favorite_repo.mine(conn, "ada")
+        assert await favorite_repo.targets(conn, held, reader) == {
             query.id: "Orders",
             view.id: "view_ctr_required",
             metric.id: "revenue",
@@ -197,9 +199,36 @@ async def test_a_pin_whose_target_is_gone_or_unread_is_unavailable(model):
         await conn.execute_core(
             update(metrics).where(metrics.c.name == "revenue").values(retired=True)
         )
-        held = await pin_repo.mine(conn, "ada")
+        held = await favorite_repo.mine(conn, "ada")
         assert [p.id for p in held] == [query.id, view.id, metric.id]
-        assert await pin_repo.targets(conn, held, model.reads.reader()) == {query.id: "Orders"}
+        assert await favorite_repo.targets(conn, held, model.reads.reader()) == {query.id: "Orders"}
+
+
+async def test_a_favorite_copied_from_a_browser_twice_is_kept_once(model):
+    """Two tabs, or a visit after a lost answer, send the same browser favorite again."""
+    reader = model.reads.reader()
+
+    async def copy(conn, person: str, label: str, copied_from: str):
+        return await favorite_repo.create(
+            conn,
+            person,
+            "query",
+            label,
+            language="cypher",
+            text="MATCH (n:Orders) RETURN n",
+            copied_from=copied_from,
+            reader=reader,
+        )
+
+    async with model.db.acquire() as conn:
+        first = await copy(conn, "ada", "Orders", "1-a")
+        await favorite_repo.rename(conn, "ada", first.id, "Renamed since")
+        again = await copy(conn, "ada", "Orders", "1-a")
+        assert (again.id, again.label) == (first.id, "Renamed since")
+        other = await copy(conn, "ada", "Other", "2-b")
+        bobs = await copy(conn, "bob", "Orders", "1-a")
+        assert [f.id for f in await favorite_repo.mine(conn, "ada")] == [first.id, other.id]
+        assert [f.id for f in await favorite_repo.mine(conn, "bob")] == [bobs.id]
 
 
 # --- the router -----------------------------------------------------------------------------
@@ -211,13 +240,13 @@ async def api(model, monkeypatch):
     # wiring); `None` is a deployment that signs nobody in.
     state = SimpleNamespace(model_db=model.db, auth_config={"provider": "basic"})
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
-    monkeypatch.setattr(pins_router, "_reader", lambda _request: model.reads.reader())
+    monkeypatch.setattr(favorites_router, "_reader", lambda _request: model.reads.reader())
     caller: dict[str, Any] = {"user": "ada"}
     # The identity each request carried once its route answered.
     seen: list[str | None] = []
 
     app = FastAPI()
-    app.include_router(pins_router.router)
+    app.include_router(favorites_router.router)
 
     @app.get("/whoami")
     async def _whoami(request: Request):  # pyright: ignore[reportUnusedFunction]
@@ -243,82 +272,100 @@ async def api(model, monkeypatch):
         yield SimpleNamespace(client=client, caller=caller, model=model, state=state, seen=seen)
 
 
-async def test_pins_are_kept_listed_renamed_and_removed_over_rest(api):
+async def test_favorites_are_kept_listed_renamed_and_removed_over_rest(api):
     made = await api.client.post(
-        "/admin/pins", json={"kind": "query", "label": "Orders", "language": "sql", "text": _SQL}
+        "/admin/favorites",
+        json={"kind": "query", "label": "Orders", "language": "sql", "text": _SQL},
     )
     assert made.status_code == 200, made.text
     query = made.json()
     assert query["available"] is True and query["target"] is None
     view = (
         await api.client.post(
-            "/admin/pins",
+            "/admin/favorites",
             json={"kind": "view", "label": "CTRs", "objectId": str(api.model.view)},
         )
     ).json()
     assert view["target"] == "view_ctr_required"
 
-    listed = (await api.client.get("/admin/pins")).json()["pins"]
+    listed = (await api.client.get("/admin/favorites")).json()["favorites"]
     assert [(p["kind"], p["label"], p["available"]) for p in listed] == [
         ("query", "Orders", True),
         ("view", "CTRs", True),
     ]
     assert listed[0]["language"] == "sql" and listed[0]["text"] == _SQL
 
-    renamed = await api.client.patch(f"/admin/pins/{query['id']}", json={"label": "By region"})
+    renamed = await api.client.patch(f"/admin/favorites/{query['id']}", json={"label": "By region"})
     assert renamed.json()["label"] == "By region"
-    gone = await api.client.delete(f"/admin/pins/{query['id']}")
+    gone = await api.client.delete(f"/admin/favorites/{query['id']}")
     assert gone.json() == {"deleted": query["id"]}
-    assert [p["id"] for p in (await api.client.get("/admin/pins")).json()["pins"]] == [view["id"]]
+    assert [p["id"] for p in (await api.client.get("/admin/favorites")).json()["favorites"]] == [
+        view["id"]
+    ]
 
 
-async def test_another_persons_pin_is_not_found_over_rest(api):
-    pin = (
+async def test_a_favorite_copied_twice_over_rest_answers_the_one_kept(api):
+    body = {
+        "kind": "query",
+        "label": "Orders",
+        "language": "cypher",
+        "text": "MATCH (n:Orders) RETURN n",
+        "copiedFrom": "1-a",
+    }
+    first = await api.client.post("/admin/favorites", json=body)
+    again = await api.client.post("/admin/favorites", json=body)
+    assert first.status_code == again.status_code == 200, again.text
+    assert again.json() == first.json()
+    assert len((await api.client.get("/admin/favorites")).json()["favorites"]) == 1
+
+
+async def test_another_persons_favorite_is_not_found_over_rest(api):
+    favorite = (
         await api.client.post(
-            "/admin/pins",
+            "/admin/favorites",
             json={"kind": "query", "label": "Orders", "language": "sql", "text": _SQL},
         )
     ).json()
     api.caller["user"] = "bob"
-    assert (await api.client.get("/admin/pins")).json() == {"pins": []}
+    assert (await api.client.get("/admin/favorites")).json() == {"favorites": []}
     for response in (
-        await api.client.patch(f"/admin/pins/{pin['id']}", json={"label": "mine"}),
-        await api.client.delete(f"/admin/pins/{pin['id']}"),
+        await api.client.patch(f"/admin/favorites/{favorite['id']}", json={"label": "mine"}),
+        await api.client.delete(f"/admin/favorites/{favorite['id']}"),
     ):
         assert response.status_code == 404
-        assert response.json()["code"] == "pin.not_found"
+        assert response.json()["code"] == "favorite.not_found"
     async with api.model.db.acquire() as conn:
-        kept = (await conn.execute_core(select(pins.c.user_id, pins.c.label))).all()
+        kept = (await conn.execute_core(select(favorites.c.user_id, favorites.c.label))).all()
     assert [tuple(r) for r in kept] == [("ada", "Orders")]
 
 
-async def test_an_unavailable_pin_names_nothing_of_its_target_over_rest(api):
+async def test_an_unavailable_favorite_names_nothing_of_its_target_over_rest(api):
     await api.client.post(
-        "/admin/pins", json={"kind": "view", "label": "CTRs", "objectId": str(api.model.view)}
+        "/admin/favorites", json={"kind": "view", "label": "CTRs", "objectId": str(api.model.view)}
     )
     api.model.reads.tables.clear()
-    (listed,) = (await api.client.get("/admin/pins")).json()["pins"]
+    (listed,) = (await api.client.get("/admin/favorites")).json()["favorites"]
     assert listed["available"] is False
     assert listed["target"] is None
     assert listed["label"] == "CTRs"
 
 
-async def test_pinning_what_the_caller_does_not_read_is_not_found_over_rest(api):
+async def test_keeping_what_the_caller_does_not_read_is_not_found_over_rest(api):
     response = await api.client.post(
-        "/admin/pins", json={"kind": "view", "label": "x", "objectId": str(api.model.secret)}
+        "/admin/favorites", json={"kind": "view", "label": "x", "objectId": str(api.model.secret)}
     )
     assert response.status_code == 404
-    assert response.json()["code"] == "pin.target_not_found"
+    assert response.json()["code"] == "favorite.target_not_found"
 
 
-async def test_an_anonymous_caller_keeps_no_pins(api):
+async def test_an_anonymous_caller_keeps_no_favorites(api):
     api.caller["user"] = None
-    response = await api.client.get("/admin/pins")
+    response = await api.client.get("/admin/favorites")
     assert response.status_code == 401
-    assert response.json()["code"] == "pin.sign_in_required"
+    assert response.json()["code"] == "favorite.sign_in_required"
     api.caller["user"] = "anonymous"
     response = await api.client.post(
-        "/admin/pins", json={"kind": "query", "label": "x", "language": "sql", "text": _SQL}
+        "/admin/favorites", json={"kind": "query", "label": "x", "language": "sql", "text": _SQL}
     )
     assert response.status_code == 401
 
@@ -326,26 +373,29 @@ async def test_an_anonymous_caller_keeps_no_pins(api):
 # --- sign-in off: the dev identity (REQ-2425 amended 2026-12-21) ----------------------------
 
 
-async def test_with_sign_in_off_pins_are_kept_and_listed_under_dev(api):
+async def test_with_sign_in_off_favorites_are_kept_and_listed_under_dev(api):
     api.state.auth_config = None
     api.caller["user"] = "anonymous"
     made = await api.client.post(
-        "/admin/pins", json={"kind": "query", "label": "Orders", "language": "sql", "text": _SQL}
+        "/admin/favorites",
+        json={"kind": "query", "label": "Orders", "language": "sql", "text": _SQL},
     )
     assert made.status_code == 200, made.text
-    listed = (await api.client.get("/admin/pins")).json()["pins"]
+    listed = (await api.client.get("/admin/favorites")).json()["favorites"]
     assert [(p["id"], p["label"]) for p in listed] == [(made.json()["id"], "Orders")]
-    renamed = await api.client.patch(f"/admin/pins/{made.json()['id']}", json={"label": "Mine"})
+    renamed = await api.client.patch(
+        f"/admin/favorites/{made.json()['id']}", json={"label": "Mine"}
+    )
     assert renamed.status_code == 200, renamed.text
     async with api.model.db.acquire() as conn:
-        kept = (await conn.execute_core(select(pins.c.user_id, pins.c.label))).all()
+        kept = (await conn.execute_core(select(favorites.c.user_id, favorites.c.label))).all()
     assert [tuple(r) for r in kept] == [("dev", "Mine")]
 
 
-async def test_with_sign_in_off_the_devs_pins_are_not_a_signed_in_persons(api):
+async def test_with_sign_in_off_the_devs_favorites_are_not_a_signed_in_persons(api):
     async with api.model.db.acquire() as conn:
         async with conn.transaction():
-            await pin_repo.create(
+            await favorite_repo.create(
                 conn,
                 "ada",
                 "query",
@@ -356,24 +406,25 @@ async def test_with_sign_in_off_the_devs_pins_are_not_a_signed_in_persons(api):
             )
     api.state.auth_config = None
     api.caller["user"] = "anonymous"
-    assert (await api.client.get("/admin/pins")).json() == {"pins": []}
+    assert (await api.client.get("/admin/favorites")).json() == {"favorites": []}
 
 
 async def test_with_sign_in_off_a_request_with_no_identity_is_still_refused(api):
     api.state.auth_config = None
     api.caller["user"] = None
-    response = await api.client.get("/admin/pins")
+    response = await api.client.get("/admin/favorites")
     assert response.status_code == 401
-    assert response.json()["code"] == "pin.sign_in_required"
+    assert response.json()["code"] == "favorite.sign_in_required"
 
 
-async def test_the_dev_identity_is_the_pins_alone(api):
-    """The dev identity names the pins' owner and nothing else: the request keeps the server-wide
+async def test_the_dev_identity_is_the_favorites_alone(api):
+    """The dev identity names the favorites' owner and nothing else: the request keeps the server-wide
     anonymous identity, and every other route sees that identity."""
     api.state.auth_config = None
     api.caller["user"] = "anonymous"
     made = await api.client.post(
-        "/admin/pins", json={"kind": "query", "label": "Orders", "language": "sql", "text": _SQL}
+        "/admin/favorites",
+        json={"kind": "query", "label": "Orders", "language": "sql", "text": _SQL},
     )
     assert made.status_code == 200, made.text
     assert (await api.client.get("/whoami")).json() == {"user": "anonymous"}

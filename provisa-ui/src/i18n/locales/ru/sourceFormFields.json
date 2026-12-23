@@ -79,7 +79,7 @@
     "accessKey": "Ключ доступа",
     "sasToken": "Токен SAS",
     "exasolTrustStoreDefault": "Нет (проверка по хранилищу доверенных сертификатов)",
-    "exasolTlsFingerprintPin": "Закрепление отпечатка TLS",
+    "exasolTlsFingerprintPin": "Отпечаток TLS",
     "tlsFingerprint": "Отпечаток TLS (SHA-256)",
     "sqlserverCertTrust": "Доверие к сертификату",
     "sqlserverTrustStoreDefault": "Нет (проверка по хранилищу доверенных сертификатов)",

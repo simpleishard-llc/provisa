@@ -79,7 +79,7 @@
     "accessKey": "访问密钥",
     "sasToken": "SAS 令牌",
     "exasolTrustStoreDefault": "无（根据信任库验证）",
-    "exasolTlsFingerprintPin": "TLS 指纹固定",
+    "exasolTlsFingerprintPin": "TLS 指纹",
     "tlsFingerprint": "TLS 指纹（SHA-256）",
     "sqlserverCertTrust": "证书信任",
     "sqlserverTrustStoreDefault": "无（根据信任库验证）",

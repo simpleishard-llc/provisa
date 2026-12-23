@@ -625,7 +625,7 @@
       },
       "vulnerabilitiesAlerts": {
         "title": "De Dependabot-meldingen",
-        "description": "Eén melding per vastgepinde pakketversie met een gepubliceerd advisory, met de repository, het pakket, de CVE, de versie die het oplost, en of de melding open, opgelost of afgewezen is."
+        "description": "Eén melding per vastgelegde pakketversie met een gepubliceerd advisory, met de repository, het pakket, de CVE, de versie die het oplost, en of de melding open, opgelost of afgewezen is."
       },
       "vulnerabilitiesNvd": {
         "title": "De CVE-records, via een filter geladen",

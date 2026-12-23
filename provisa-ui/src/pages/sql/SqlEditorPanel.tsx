@@ -40,7 +40,7 @@ import { serverMessage } from "../../i18n/serverMessage";
 import type { MutationResult, RegisteredTable } from "../../types/admin";
 import { Tip } from "../../components/Tip";
 import { StopButton } from "../../components/StopButton";
-import { PinButton } from "../../components/PinButton";
+import { FavoriteButton } from "../../components/FavoriteButton";
 import { ShortcutButton } from "../../components/shortcut/ShortcutButton";
 import {
   CanvasControls,
@@ -641,11 +641,11 @@ export function SqlEditorPanel({
             {canCreateView ? t("sqlEditorPanel.createView") : t("sqlEditorPanel.requestView")}
           </Button>
         )}
-        {/* REQ-2425: pin the statement, under its tab's title, to My pins. */}
-        <PinButton
+        {/* REQ-2425: keep the statement in Favorites, under its tab's title. */}
+        <FavoriteButton
           label={tabs.find((tab) => tab.id === activeTabId)?.title ?? ""}
           target={sqlText.trim() ? { kind: "query", language: "sql", text: sqlText } : null}
-          data-testid="sql-pin"
+          data-testid="sql-favorite"
         />
       </Group>
     </>

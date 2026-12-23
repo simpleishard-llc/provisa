@@ -8,12 +8,12 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2425: SQL Explorer pins its statement, as a SQL query under its tab's title, to My pins.
+// REQ-2425: SQL Explorer's star keeps its statement in Favorites, as a SQL query under its tab's title.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "../../../test-utils/render";
-import * as pinsApi from "../../../api/pins";
+import * as favoritesApi from "../../../api/favorites";
 import { SqlEditorPanel } from "../SqlEditorPanel";
 import type { SqlTab } from "../types";
 
@@ -21,11 +21,11 @@ const auth = vi.hoisted(() => ({ authEnabled: true }));
 vi.mock("../../../context/AuthContext", () => ({
   useAuth: () => ({ authEnabled: auth.authEnabled }),
 }));
-vi.mock("../../../api/pins", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../../api/pins")>()),
-  createPin: vi.fn(),
+vi.mock("../../../api/favorites", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../api/favorites")>()),
+  createFavorite: vi.fn(),
 }));
-const createPin = vi.mocked(pinsApi.createPin);
+const createFavorite = vi.mocked(favoritesApi.createFavorite);
 
 const noop = () => {};
 const TAB = { id: "t1", title: "Orders by region" } as SqlTab;
@@ -81,16 +81,16 @@ const props = {
   onOpenViewModal: noop,
 };
 
-describe("pinning in SQL Explorer", () => {
+describe("keeping in SQL Explorer", () => {
   beforeEach(() => {
     auth.authEnabled = true;
-    createPin.mockReset();
+    createFavorite.mockReset();
   });
 
-  it("pins the statement with sign-in off, for the dev's My pins", async () => {
+  it("keeps the statement with sign-in off, for the dev's Favorites", async () => {
     // REQ-2425 amended 2026-12-21: the server keeps it under the dev identity.
     auth.authEnabled = false;
-    createPin.mockResolvedValue({
+    createFavorite.mockResolvedValue({
       id: 1,
       kind: "query",
       label: "Orders by region",
@@ -102,9 +102,9 @@ describe("pinning in SQL Explorer", () => {
       target: null,
     });
     renderWithProviders(<SqlEditorPanel {...props} sqlText="select 1" />);
-    fireEvent.click(screen.getByTestId("sql-pin"));
+    fireEvent.click(screen.getByTestId("sql-favorite"));
     await waitFor(() =>
-      expect(createPin).toHaveBeenCalledWith("Orders by region", {
+      expect(createFavorite).toHaveBeenCalledWith("Orders by region", {
         kind: "query",
         language: "sql",
         text: "select 1",
@@ -112,8 +112,8 @@ describe("pinning in SQL Explorer", () => {
     );
   });
 
-  it("pins the statement as a SQL query under its tab's title", async () => {
-    createPin.mockResolvedValue({
+  it("keeps the statement as a SQL query under its tab's title", async () => {
+    createFavorite.mockResolvedValue({
       id: 1,
       kind: "query",
       label: "Orders by region",
@@ -125,9 +125,9 @@ describe("pinning in SQL Explorer", () => {
       target: null,
     });
     renderWithProviders(<SqlEditorPanel {...props} sqlText="select region from sales.orders" />);
-    fireEvent.click(screen.getByTestId("sql-pin"));
+    fireEvent.click(screen.getByTestId("sql-favorite"));
     await waitFor(() =>
-      expect(createPin).toHaveBeenCalledWith("Orders by region", {
+      expect(createFavorite).toHaveBeenCalledWith("Orders by region", {
         kind: "query",
         language: "sql",
         text: "select region from sales.orders",
@@ -137,6 +137,6 @@ describe("pinning in SQL Explorer", () => {
 
   it("is idle with no statement", () => {
     renderWithProviders(<SqlEditorPanel {...props} sqlText="  " />);
-    expect(screen.getByTestId("sql-pin")).toBeDisabled();
+    expect(screen.getByTestId("sql-favorite")).toBeDisabled();
   });
 });

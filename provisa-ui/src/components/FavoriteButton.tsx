@@ -8,37 +8,39 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2425: the one pin control every authoring surface and object page uses. A press keeps the
-// current item -- a query with its language, or a view, metric or report -- in the person's pins on
-// the server, under `label`; it is renamed and removed from My pins in the user menu. With sign-in
-// off it shows too: the server keeps those pins under the dev identity (amended 2026-12-21).
+// REQ-2425: the one star every authoring surface and object page uses. A press keeps the current
+// item -- a query with its language, or a view, metric or report -- in the person's favorites on
+// the server, under `label`; it is renamed and removed from Favorites in the user menu. With
+// sign-in off it shows too: the server keeps those favorites under the dev identity (amended
+// 2026-12-21).
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { Pin as PinIcon } from "lucide-react";
-import { createPin, type PinTarget } from "../api/pins";
+import { Star } from "lucide-react";
+import type { FavoriteTarget } from "../api/favorites";
+import { keepFavorite } from "../hooks/useFavorites";
 import { Tip } from "./Tip";
 
-interface PinButtonProps {
-  /** The label the pin is kept under. */
+interface FavoriteButtonProps {
+  /** The label the favorite is kept under. */
   label: string;
-  /** What is pinned; null while there is nothing to pin (an empty editor). */
-  target: PinTarget | null;
+  /** What is kept; null while there is nothing to keep (an empty editor). */
+  target: FavoriteTarget | null;
   "data-testid": string;
 }
 
-export function PinButton({ label, target, "data-testid": testId }: PinButtonProps) {
+export function FavoriteButton({ label, target, "data-testid": testId }: FavoriteButtonProps) {
   const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
 
-  const pin = async () => {
+  const keep = async () => {
     if (target === null) return;
     setSaving(true);
     try {
-      const kept = await createPin(label, target);
-      notifications.show({ message: t("pins.pinned", { label: kept.label }) });
+      const kept = await keepFavorite(label, target);
+      notifications.show({ message: t("favorites.added", { label: kept.label }) });
     } catch (e) {
       notifications.show({ color: "red", message: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -47,21 +49,21 @@ export function PinButton({ label, target, "data-testid": testId }: PinButtonPro
   };
 
   return (
-    <Tip text={t("pins.pinThis")} named>
+    <Tip text={t("favorites.add")} named>
       <ActionIcon
         variant="subtle"
         size="sm"
-        aria-label={t("pins.pinThis")}
+        aria-label={t("favorites.add")}
         disabled={target === null}
         loading={saving}
         onClick={(e) => {
           // Inside a clickable row or panel head, the press is the button's alone.
           e.stopPropagation();
-          void pin();
+          void keep();
         }}
         data-testid={testId}
       >
-        <PinIcon size={14} aria-hidden />
+        <Star size={14} aria-hidden />
       </ActionIcon>
     </Tip>
   );

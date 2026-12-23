@@ -79,7 +79,7 @@
     "accessKey": "Access Key",
     "sasToken": "אסימון SAS",
     "exasolTrustStoreDefault": "ללא (אימות מול truststore)",
-    "exasolTlsFingerprintPin": "נעיצת טביעת אצבע TLS",
+    "exasolTlsFingerprintPin": "טביעת אצבע TLS",
     "tlsFingerprint": "טביעת אצבע TLS (SHA-256)",
     "sqlserverCertTrust": "אמון בתעודה",
     "sqlserverTrustStoreDefault": "ללא (אימות מול truststore)",
