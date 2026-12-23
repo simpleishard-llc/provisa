@@ -46,7 +46,7 @@ from provisa.core import identity_caches
 from provisa.core.schema_org import query_audit_gap, query_audit_log, query_audit_start
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from datetime import datetime
 
     from sqlalchemy import Column, ColumnClause, Select, Subquery, Table
@@ -421,9 +421,9 @@ class Written:
     id: int | None
 
 
-#: The writes of the current call whose commit was asked for, when the caller keeps count: a call that
-#: then fails may have made them, and :func:`log_landed` tells.
-committing: "ContextVar[list[Written] | None]" = ContextVar(
+#: Told of each write of the current call before its commit is asked for: a call that then fails may
+#: have made it, and :func:`log_landed` tells. One that raises keeps the write from being committed.
+committing: "ContextVar[Callable[[Written], None] | None]" = ContextVar(
     "provisa_audit_committing", default=None
 )
 
@@ -463,7 +463,7 @@ async def _write(pool: "Database", log: "Table", *appends: "Select[Any]") -> Non
                     ids.append(last)
             asked = committing.get()
             if asked is not None:
-                asked.append(Written(int(transaction), log, max(ids, default=None)))
+                asked(Written(int(transaction), log, max(ids, default=None)))
 
 
 async def transactions_running(pool: "Database", transactions: Sequence[int]) -> bool:

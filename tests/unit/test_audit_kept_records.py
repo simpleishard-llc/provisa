@@ -315,7 +315,7 @@ def test_a_write_in_doubt_is_done_again_only_once_it_is_known_not_to_have_been_m
         if len(batches) == 1:
             asked = committing.get()
             assert asked is not None
-            asked.append(Written(7, query_audit_log, 1))
+            asked(Written(7, query_audit_log, 1))
             raise ConnectionError("no answer to the commit")
 
     async def landed(_db: Any, _written: Any) -> bool | None:

@@ -478,7 +478,11 @@ Denials, and the engine SQL an administrator runs, are never dropped at either l
 
 A server that stops in order while an audit store is down keeps two things in the `audit-gaps` folder of its data folder: the count of missing records, and the denials it could not save. A denial is kept as the row the log would hold. Its text is redacted, and encrypted with the same key as the log's. A deployment with no encryption provider keeps the text unencrypted there, as its log does. The files can be read only by the account the server runs as.
 
-The files are written as soon as the stop begins, before any step that needs a database, and again as the records change. They are complete even if a database is down or hangs and the stop never finishes.
+The files are written as soon as the server is told to stop, before any step that needs a database, and again as the records change. They are complete even if a database is down or hangs, or if an open request or subscription holds the stop up until the server is killed.
+
+While it waits for open requests, a stopping server can still take statements. It holds no more of their records in memory than usual: statements beyond that are counted as missing, and denials wait for room as they do while the queue is full.
+
+A denial is counted as missing until its text is encrypted. If the organization's key service does not answer, the denial stays in the count. Other organizations' records are kept all the same, and the stop still ends.
 
 Any server that uses the same folder picks the files up, when it starts and every few seconds after that. A file is taken only once the server that wrote it has ended, and by one server. If a store comes back while servers are running, no restart is needed. A file kept by an older version is entered too, and one kept by a newer version waits for a server of that version.
 
@@ -490,7 +494,7 @@ Any server that uses the same folder picks the files up, when it starts and ever
 
 If a person's account was removed after a file was kept, their denials are entered under the same `deleted-user-` token as the rest of their records.
 
-A server killed during its stop can leave a gap entry that counts a few records too many: those saved after the count was last kept. So can a server whose last commit the store never confirmed. A server killed while it writes the file for the first time leaves a file that is cut off, and what it would have counted is not known.
+A server killed during its stop can leave a gap entry that counts a few records too many: those saved after the count was last kept. So can a server whose last commit the store never confirmed. A denial is entered once even then: before a commit is asked for the file names its transaction, and nothing in the file is entered until the store has ended it. A server killed while it writes the file for the first time leaves a file that is cut off, and what it would have counted is not known.
 
 On Kubernetes a pod's own disk goes with the pod. The Helm chart therefore puts the folder on a persistent volume (`provisa.auditGaps.volume`), on by default because the query audit log is. With one API replica the volume is `ReadWriteOnce`, which any storage class gives. With several, the default, it is `ReadWriteMany` and needs storage that supports file locks between nodes, such as NFSv4. If your cluster has no such storage class, name a claim or turn the volume off. With it off, a pod replaced while the store is down loses the count and the unsaved denials.
 

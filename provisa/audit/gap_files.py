@@ -25,8 +25,9 @@ thread that waits on none, and written again as what the log lacks changes. It i
 it holds is committed. A process killed between the two leaves a file whose entries are in the log
 already: they are not entered again (``query_log.log_gaps``, ``query_log.log_kept``). One killed
 after its last rows were committed and before it replaced its file leaves a gap that counts those
-rows too. A commit that was still unanswered as the process stopped is named in the file, and nothing
-of the file is entered until the store has ended it.
+rows too. A transaction that writes some of a file to the log is named in the file before its commit
+is asked for, by the process that kept it and by one that enters it, and nothing of the file is
+entered until the store has ended that transaction.
 
 A file is written beside its place (``.part``) and then moved there. One cut off before the move is
 entered if it is whole, and otherwise set aside (``.damaged``) and reported.
@@ -45,6 +46,7 @@ import json
 import logging
 import os
 import tempfile
+import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -56,6 +58,9 @@ log = logging.getLogger(__name__)
 
 _FOLDER = "audit-gaps"
 _KEPT = {".json", ".part"}
+# A lock with no file beside it is one its owner has just made, or one a killed process left. The
+# owner locks it at once, and it is not taken from under an owner between the two.
+_LONE_LOCK_S = 60.0
 _GAP_KEYS = {"tenant_id": (str, type(None)), "region": str, "missing": int}
 _GAP_TIMES = ("started_at", "ended_at")
 
@@ -112,12 +117,7 @@ class OwnFile:
             "denials": denials,
             "running": running or [],
         }
-        part = self._path.with_suffix(".part")
-        with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-            json.dump(said, f)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(part, self._path)
+        _put(self._path, said)
 
     def release(self) -> None:
         """The writer has written all it could: another may take the file up."""
@@ -125,10 +125,20 @@ class OwnFile:
             _let_go(self._path, self._lock)
 
 
+def _put(path: Path, said: dict[str, Any]) -> None:
+    """Write ``said`` beside ``path``, and move it there whole."""
+    part = path.with_suffix(".part")
+    with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump(said, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(part, path)
+
+
 def _let_go(path: Path, lock: Any) -> None:
     """Release ``lock``, and remove its file with ``path`` gone. Another that opens it meanwhile
     holds a lock on a file nobody reads: there is nothing left to take up."""
-    done = not path.exists()
+    done = not any(path.with_suffix(kept).exists() for kept in _KEPT)
     lock.release()
     if done:
         lock.path.unlink(missing_ok=True)
@@ -174,6 +184,12 @@ class Left:
     def region(self) -> str | None:
         rows = [*self.gaps, *(row for row, _env in self.denials)]
         return rows[0]["region"] if rows else None
+
+    def commits(self, transaction: int) -> None:
+        """``transaction`` is about to commit some of these: name it in the file, for whoever takes
+        the file up if this process is killed before the store has answered."""
+        self.running.append(transaction)
+        _put(self.path, {**json.loads(self.path.read_text()), "running": self.running})
 
     def set_aside(self, why: str) -> None:
         """Nothing will ever be entered from this file as it is: keep it under another name, for
@@ -273,6 +289,29 @@ def taken(path: Path) -> Iterator[Left | None]:
             path.unlink(missing_ok=True)
     finally:
         _let_go(path, lock)
+
+
+def clear_locks(at: Path) -> None:
+    """Remove the locks in ``at`` that a process killed before it wrote its file, or after it removed
+    it, left alone. Raises OSError when the folder cannot be read."""
+    try:
+        names = set(os.listdir(at))
+    except FileNotFoundError:
+        return  # nothing was ever kept here
+    for name in sorted(names):
+        lock_path = at / name
+        beside = {lock_path.with_suffix(kept).name for kept in _KEPT}
+        if lock_path.suffix != ".lock" or names & beside:
+            continue
+        try:
+            if time.time() - lock_path.stat().st_mtime < _LONE_LOCK_S:
+                continue
+        except FileNotFoundError:
+            continue  # its owner, or another process, removed it
+        path = lock_path.with_suffix(".json")
+        lock = _lock_of(path)
+        if lock.try_acquire():
+            _let_go(path, lock)
 
 
 def left_in(at: Path) -> "tuple[dict[str, list[Path]], int]":

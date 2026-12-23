@@ -36,10 +36,12 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import sqlalchemy as sa
 
 from tests.helpers import config_write_grants
+from tests.integration.sse_subscription import open_subscription
 from tests.integration.test_approval_hook_every_transport import _READERS, _sql
 from tests.integration.test_replica_reads_audited_e2e import _grpc
 from tests.integration.test_row_filter_every_transport import _http, _pgwire as _read_pgwire
@@ -631,6 +633,53 @@ def test_a_gap_open_at_a_stop_is_in_the_log_after_the_restart(restarted, away):
     assert denials() == 2
     assert missing == before + 30 - logged
     assert rows > logged and not any(path.exists() for path in kept)
+
+
+@pytest.mark.parametrize("away", ["down", "hanging"])
+def test_a_server_killed_as_it_waits_for_an_open_stream_has_kept_its_records(restarted, away):
+    """A stop waits for every open connection, and a subscription ends only with its client."""
+    hidden = "SELECT region FROM sales.parcels"
+    folder = Path(restarted.boot.data_dir) / "audit-gaps"
+
+    def denials() -> int:
+        return restarted.rows(
+            f'SELECT count(*) FROM "{restarted.schema}".query_audit_log WHERE status_code = 403'
+        )[0][0]
+
+    def kept() -> tuple[int, int]:
+        said = [json.loads(path.read_text()) for path in folder.glob("*.json")]
+        return (
+            sum(gap["missing"] for one in said for gap in one["gaps"]),
+            sum(len(one["denials"]) for one in said),
+        )
+
+    url = f"http://127.0.0.1:{restarted.boot.ports['http']}/data/subscribe/orders"
+    headers = {"X-Provisa-Role": _ROLE, "Accept": "text/event-stream"}
+    with httpx.Client(timeout=120) as client, open_subscription(client, url, headers) as stream:
+        assert stream.status_code == 200, stream.text
+        before = sum(restarted.settled())
+        assert restarted.missing() == 0 and denials() == 0
+        with getattr(restarted, away)():
+            told = _told(lambda: _sql(restarted.boot, "analyst", hidden))
+            assert told is not None and told.startswith("403"), told
+            for _ in range(30):
+                _sql(restarted.boot, _ROLE, "SELECT id FROM sales.orders")
+            server = restarted.boot._proc  # noqa: SLF001
+            assert server is not None
+            server.send_signal(signal.SIGTERM)
+            _until(lambda: kept() == (30, 1), "the records were not kept", 10)
+            time.sleep(3)
+            assert server.poll() is None, "the server did not wait for the stream"
+            assert kept() == (30, 1)
+            restarted.kill()
+    logged = restarted.logged()
+    assert logged == before
+    restarted.start()
+    _sql(restarted.boot, _ROLE, "SELECT id FROM sales.orders")  # its org is served
+    _until(lambda: denials() == 1 and restarted.missing() == 30, "they were never entered")
+    restarted.settled()
+    assert denials() == 1 and restarted.missing() == 30
+    assert not list(folder.glob("*.json"))
 
 
 # --- the process is killed --------------------------------------------------------------------------
