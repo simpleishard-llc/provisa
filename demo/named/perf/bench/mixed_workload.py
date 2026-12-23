@@ -663,7 +663,7 @@ def warm_up(
             why = ct.rows_failure(form, product, status, body, want[form.id][product])
             if why is not None:
                 raise RuntimeError(f"{product}: mixed warm-up: {why}")
-            sizes[form.id] = len(body)
+            sizes[form.id] = ct.data_size(body)
     return sizes
 
 

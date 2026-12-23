@@ -144,16 +144,42 @@ def request_body(form: cc.Form, product: str, mode: str) -> dict[str, Any]:
     return {"query": query, "variables": dict(spelling.variables)}
 
 
+def data_size(body: bytes) -> int:
+    """The bytes of an answer before its closing ``extensions`` member, all of them when it has
+    none. Provisa ends every answer with the request's phase timings (REQ-2441,
+    ``extensions.timings``), whose figures change in width from one request to the next; the
+    rows before them do not."""
+    at = body.rfind(b',"extensions":', max(0, len(body) - ERRORS_SCAN))
+    return len(body) if at < 0 else at
+
+
 def answer_failure(status: int, body: bytes, expect_bytes: int) -> str | None:
     """Why one timed answer does not count, None when it does: a status other than 200, a GraphQL
-    ``errors`` member, or a size other than the answer the gate checked."""
+    ``errors`` member, or a size before its ``extensions`` (``data_size``) other than that of the
+    answer the gate checked."""
     if status != 200:
         return f"HTTP {status}"
     if b'"errors"' in body[:ERRORS_SCAN] or b'"errors"' in body[-ERRORS_SCAN:]:
         return f"GraphQL errors: {body[:300].decode(errors='replace')}"
-    if len(body) != expect_bytes:
-        return f"answer of {len(body)} bytes, the gate's was {expect_bytes}"
+    if data_size(body) != expect_bytes:
+        return f"answer of {data_size(body)} bytes before its extensions, the gate's was {expect_bytes}"
     return None
+
+
+def expected_size(
+    url: str,
+    body: Mapping[str, Any],
+    headers: Mapping[str, str],
+    failure: Callable[[int, bytes], str | None],
+) -> int:
+    """One answer's ``data_size``, which every timed answer of the same request must have; an
+    answer ``failure`` refuses stops the run."""
+    with httpx.Client(timeout=REQUEST_TIMEOUT) as client:
+        _, status, content = timed_request(client, url, body, headers)
+    why = failure(status, content)
+    if why is not None:
+        raise RuntimeError(f"request failed: {why}")
+    return data_size(content)
 
 
 def timed_request(
@@ -597,8 +623,15 @@ def measure_product(
                     mode,
                     cv.ITERATIONS[cv.size_of(form)],
                 )
+                # the size every timed answer of the form must have, before its extensions
+                expect = expected_size(
+                    product.url,
+                    request_body(form, product.name, mode),
+                    cc.headers_for(product.name),
+                    lambda status, body: answer_failure(status, body, data_size(body)),
+                )
                 if mode == "uncached":
-                    cold_bytes[form.id] = warm["payload_bytes"]
+                    cold_bytes[form.id] = expect
                 latency.append(row | {"warm": warm})
                 steps = []
                 for c in concurrency:
@@ -606,7 +639,7 @@ def measure_product(
                         product.url,
                         request_body(form, product.name, mode),
                         cc.headers_for(product.name),
-                        warm["payload_bytes"],
+                        expect,
                         c,
                         cpus,
                         warmup_s,

@@ -147,7 +147,7 @@ def test_an_answer_is_a_failure_on_a_status_or_graphql_errors_or_a_changed_size(
     trailing = b'{"data":{"x":[1]},"errors":[{"message":"late"}]}'
     assert ct.answer_failure(200, trailing, len(ok)).startswith("GraphQL errors")
     assert ct.answer_failure(200, b'{"data":{"x":[1,2]}}', len(ok)) == (
-        f"answer of 20 bytes, the gate's was {len(ok)}"
+        f"answer of 20 bytes before its extensions, the gate's was {len(ok)}"
     )
 
 
@@ -963,3 +963,17 @@ def test_a_step_keeps_an_answer_of_another_size_than_the_gates(server) -> None:
         _url(server), {"query": "{ x }"}, {}, len(ANSWER), 1, 1, 0.1, 0.3, cpu={}
     )
     assert fine["mismatch"] is None
+
+
+def test_an_answer_is_held_to_the_gates_size_before_its_extensions() -> None:
+    """REQ-2441: Provisa ends each answer with its phase timings, whose figures change in width
+    from one request to the next (2026-12-22 rounds: 0.000 and 0.02); the rows before them may
+    not change at all."""
+    rows = b'{"data":{"pb__taxiTrips":[{"tripId":1}]}'
+    one = rows + b',"extensions":{"timings":{"prep_ms":0.012,"stats_ms":0.000}}}'
+    two = rows + b',"extensions":{"timings":{"prep_ms":8.721,"stats_ms":0.02}}}'
+    assert ct.data_size(one) == ct.data_size(two) == len(rows)
+    assert ct.data_size(ANSWER) == len(ANSWER)
+    assert ct.answer_failure(200, two, ct.data_size(one)) is None
+    longer = b'{"data":{"pb__taxiTrips":[{"tripId":12}]},"extensions":{}}'
+    assert "bytes before its extensions" in ct.answer_failure(200, longer, len(rows))
