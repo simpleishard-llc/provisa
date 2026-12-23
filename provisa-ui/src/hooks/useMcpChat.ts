@@ -81,18 +81,37 @@ export interface ChatPlan {
   live: boolean;
 }
 
+// Anthropic-shaped raw content (SDK JSON block form, not the display-only ChatMsg below) — the
+// history POSTed to /admin/mcp/chat, extended across a client-tool pause/resume (REQ-1795).
+type RawTurn = { role: "user" | "assistant"; content: unknown };
+
 export interface ChatMsg {
   role: "user" | "assistant";
   text: string;
   artifacts?: ChatArtifact[];
   plan?: ChatPlan;
+  /** The tool rounds this reply ran, each call with its result, as the turn was resumed with them.
+   *  Never shown; the next question resends them. */
+  rounds?: RawTurn[];
 }
 
-/** One assistant reply as it streams in: its text, its plan, and anything it hands over. */
+/** The conversation as the next question resends it. A reply is its tool rounds, then its text; one
+ *  that has neither (stopped or failed before it said or did anything) is no turn, since the model's
+ *  API refuses empty content. */
+function historyTurns(messages: ChatMsg[]): RawTurn[] {
+  return messages.flatMap((m) => [
+    ...(m.rounds ?? []),
+    ...(m.text.trim() ? [{ role: m.role, content: m.text }] : []),
+  ]);
+}
+
+/** One assistant reply as it streams in: its text, its plan, its tool rounds, and anything it hands
+ *  over. */
 interface AssistantTurn {
   text: (chunk: string) => void;
   artifact: (artifact: ChatArtifact) => void;
   plan: (plan: ChatPlan) => void;
+  rounds: (rounds: RawTurn[]) => void;
 }
 
 export interface ToolEvent {
@@ -106,10 +125,6 @@ export interface ChatError {
   message: string;
   action?: { label: string; route: string };
 }
-
-// Anthropic-shaped raw content (SDK JSON block form, not the display-only ChatMsg above) — the
-// history POSTed to /admin/mcp/chat, extended across a client-tool pause/resume (REQ-1795).
-type RawTurn = { role: "user" | "assistant"; content: unknown };
 
 /**
  * Drives the MCP chat SSE endpoint, including REQ-1795's client-tool pause/resume: when the
@@ -268,6 +283,10 @@ export function useMcpChat(
         update((msg) => {
           msg.plan = plan;
         }),
+      rounds: (rounds: RawTurn[]) =>
+        update((msg) => {
+          msg.rounds = rounds;
+        }),
     };
   };
 
@@ -282,7 +301,7 @@ export function useMcpChat(
     abortRef.current = controller;
 
     let convo: RawTurn[] = [
-      ...messages.map((m) => ({ role: m.role, content: m.text })),
+      ...historyTurns(messages),
       { role: "user", content: text },
     ];
 
@@ -338,8 +357,7 @@ export function useMcpChat(
         // THIS turn (e.g. search_catalog, graphql_field_names) before it paused on a later
         // client tool (e.g. navigate) — omitting these from the resumed `convo` made the model
         // resume with no memory of them and repeat the whole sequence indefinitely.
-        convo = [
-          ...convo,
+        const rounds: RawTurn[] = [
           ...((awaiting.prior_messages as RawTurn[] | undefined) ?? []),
           { role: "assistant", content: awaiting.assistant_content },
           {
@@ -347,6 +365,9 @@ export function useMcpChat(
             content: [...(awaiting.server_tool_results as unknown[]), ...clientResults],
           },
         ];
+        // Kept only now that every call has its result: a call without one is refused too.
+        turn.rounds(rounds);
+        convo = [...convo, ...rounds];
         // Loop continues: re-POSTs `convo` to resume the model's turn.
       }
     } catch (e) {
