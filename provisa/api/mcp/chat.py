@@ -123,6 +123,18 @@ _TOOLS: list[Any] = [
         },
     },
     {
+        "name": "list_commands",
+        "description": (
+            "Every command, procedure and function this server serves the user now, read from the "
+            "server itself: the graph algorithms and graph catalog (CALL gds...), APOC, Neo4j's "
+            "full-text procedures, the provisa.* commands and the organization's own. Each has "
+            "its arguments (name, type, default), kind (a mutation changes something), mcp and "
+            "cypher (the names it is called by) and function (true: written in a Cypher "
+            "expression, not after CALL). Call it before saying what exists or does not."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "graphql_field_names",
         "description": (
             "The REAL field names a GraphQL query against /query must use for "
@@ -400,9 +412,10 @@ _TOOLS: list[Any] = [
         # sees; the chat calls one by name instead of listing them all.
         "name": "call_command",
         "description": (
-            "Call a command the user's role is served, by the name of its MCP tool, with its "
-            "arguments by name (an empty object when it takes none), as the user; returns its "
-            "rows."
+            "Call a command the user's role is served, by the name of its MCP tool (mcp in "
+            "list_commands) or, when it has none, the name its Cypher CALL takes (cypher there, "
+            "e.g. gds.pageRank.stream), with its arguments by name (an empty object when it takes "
+            "none), as the user and in the user's own graph session; returns its rows."
         ),
         "input_schema": {
             "type": "object",
@@ -1595,6 +1608,18 @@ _GUIDANCE = (
     "docs and paste them to you, never say you cannot read the docs, and never guess a syntax, "
     "a tag or a type the docs state: read it. Only when the docs do not cover it, say so and "
     "say which sections you read. "
+    "COMMANDS AND PROCEDURES: which commands, procedures, functions or graph algorithms this "
+    "server has, and with what arguments, is answered from list_commands, never from the docs "
+    "and never from memory: call it whenever the user asks for one, names one, or asks for "
+    "something one may do (a graph algorithm, PageRank, components, APOC). Never say that a "
+    "command, a procedure, an algorithm or any other thing does not exist without having asked "
+    "the server for it in this turn, and never offer a script in place of a command the server "
+    "has. Asked to run one, or handed a CALL, run it with call_command and show its rows. A "
+    "graph algorithm runs over a named projection, which stays in the user's graph session: "
+    "make it with gds.graph.project first (each label as cypher_field_names gives it, e.g. "
+    '"Shop:Orders", and the relationship types it lists), or with gds.graph.project.cypher '
+    "from a node query and a relationship query, then call the algorithm with that graphName. A "
+    "command of kind mutation runs at once: call it only when the user asked for that change. "
     "Never invent table, column, or schema names — discover them with the tools. If a "
     "tool returns an error or empty result, say so plainly. Keep answers concise and lead with the "
     "answer. Never narrate your steps ('Let me look at...', 'I'll check...') before or between "
@@ -2389,6 +2414,10 @@ async def _dispatch_tool(
         # deployment with no sign-in).
         person = await asyncio.to_thread(person_of, state, role, request)
         return {**described, "can_do": can_do.said(person.rights, dict(person.reach))}
+    if name == "list_commands":  # REQ-1156
+        return catalog_commands.commands_from_rows(
+            await tool_commands.call(state, role, "list_commands", {})
+        )
     if name == "graphql_field_names":
         return catalog_commands.graphql_from_rows(
             await tool_commands.call(
@@ -2472,7 +2501,13 @@ async def _dispatch_tool(
             result["sql_note"] = _unquoted_note(quote_error)
         return result
     if name == "call_command":  # REQ-2246
-        ran = await command_tools.call_served(state, role, args["name"], args["arguments"])
+        called, given = args["name"], args["arguments"]
+        if called in command_tools.cypher_only(state, role):
+            # As its Cypher CALL runs: in the user's graph session, which holds its projections.
+            async with _users_graph_session(state, request):
+                ran = await command_tools.call_cypher_only(state, role, called, given)
+        else:
+            ran = await command_tools.call_served(state, role, called, given)
         # Capped at run_sql's row ceiling (mcp.max_rows) with run_sql's summary.
         return mcp_tools.capped_rows(ran["rows"], mcp_tools._max_rows())
     if name == "render_graph":
