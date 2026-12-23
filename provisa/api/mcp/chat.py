@@ -55,6 +55,7 @@ from provisa.api.mcp import (
     model_tool_specs,
     polly_files,
     polly_pages,
+    polly_tool_ids,
     polly_usage,
     tag_edit,
     tool_commands,
@@ -3210,6 +3211,7 @@ async def _run_chat_anthropic(
     )
     model = await _resolve_model(state)
     assert model is not None  # _llm_configured() guarantees this for vendor == "anthropic"
+    convo = polly_tool_ids.accepted_ids(convo, "anthropic", model)
     refused = await _budget_refusal(budget, model)
     if refused is not None:
         yield refused
@@ -3583,6 +3585,7 @@ async def _run_chat_aisuite(
     assert model is not None  # _llm_configured() guarantees this
     model_id, provider_configs = await _resolve_aisuite_routing(state, vendor, model)
     provider_key, model_name = model_id.split(":", 1)
+    convo = polly_tool_ids.accepted_ids(convo, provider_key, model_name)
     refused = await _budget_refusal(budget, model_name)
     if refused is not None:
         yield refused
@@ -3860,6 +3863,15 @@ class _TurnLog:
         )
 
 
+def _said_nothing(message: dict) -> bool:
+    """Whether a turn of the browser's history is an assistant reply with nothing in it: blank
+    text, or no content blocks."""
+    content = message["content"]
+    if message["role"] != "assistant":
+        return False
+    return not (content.strip() if isinstance(content, str) else content)
+
+
 async def run_chat(
     state: Any,
     role: str,
@@ -3918,7 +3930,9 @@ async def run_chat(
         return
 
     vendor = await _resolve_vendor(state)
-    convo: list[Any] = list(messages)
+    # A reply that was stopped or failed before it said anything comes back as a blank assistant
+    # turn. It holds nothing to tell the model, and Anthropic refuses a message with empty content.
+    convo: list[Any] = [m for m in messages if not _said_nothing(m)]
     # REQ-2246: what the person may do, read as the turn begins. Off the event loop: the first turn
     # with a set of rights reads the admin API's own checks for it.
     person = await asyncio.to_thread(person_of, state, role, request)

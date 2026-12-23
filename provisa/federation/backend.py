@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from provisa.executor.result import QueryResult, ResultStream
     from provisa.executor.session import EngineSession, StoreBrokerSession
     from provisa.federation.engine import FederationEngine
+    from provisa.federation.placed_rows import PlacedRows
     from provisa.federation.replica_address import ReplicaAddress
 
 _log = logging.getLogger(__name__)
@@ -407,6 +408,36 @@ class EngineBackend:
         if make_url(dsn).get_backend_name() != "postgresql":
             return None
         return SqlAlchemySessionRows(dsn)
+
+    async def place_rows(
+        self, state: Any, runtime: Any, placed: Sequence[PlacedRows], *, reason: str
+    ) -> None:
+        """Put ``placed`` in place in this engine's store in one step (``federation.placed_rows``):
+        a reader is served the rows before them or those after, and a failure leaves the ones
+        before. ``runtime`` is the :class:`EngineRuntime` a statement run by the engine goes
+        through, as the system's own work for ``reason``.
+
+        The base engine's store is its materialization store, a relational one: written there in
+        one transaction on a connection to the store, since the engine commits each statement it
+        writes through its own connector alone."""
+        del state, runtime, reason
+        from provisa.federation.placed_rows import commit_in_store
+
+        await asyncio.to_thread(commit_in_store, self.engine.materialize_store(), placed)
+
+    async def lays_out_placed_rows(self, state: Any, *, schema: str, table: str) -> bool:
+        """Whether the standing table ``schema.table`` is laid out as :meth:`place_rows` replaces
+        rows in it. True for a store that replaces them in any table."""
+        del state, schema, table
+        return True
+
+    async def _merge_rows(self, runtime: Any, placed: Sequence[PlacedRows], *, reason: str) -> None:
+        """:meth:`place_rows` on a warehouse whose unit is the statement: one ``MERGE`` a table,
+        so each table's rows are replaced in one step of their own."""
+        from provisa.federation.execution_auth import run_as_system
+
+        for rows in placed:
+            await run_as_system(runtime, runtime.engine_physical(rows.merge()), reason)
 
     def replica_indexer(self, state: Any, *, address: ReplicaAddress) -> Any:
         """How the replica at ``address`` gets its key and join indexes after it lands

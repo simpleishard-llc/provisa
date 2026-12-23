@@ -116,6 +116,19 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         viewSql: "SELECT id, name FROM pets",
         columns: [{ columnName: "id", isProjectedKey: true }, { columnName: "name" }],
       },
+      // Served by its alias, as its quantity is; its sku has none.
+      {
+        id: 16,
+        domainId: "sales",
+        tableName: "get_inventory",
+        alias: "inventory",
+        draft: false,
+        columns: [
+          { columnName: "inv_id", isPrimaryKey: true },
+          { columnName: "qty", alias: "quantity" },
+          { columnName: "sku" },
+        ],
+      },
       ...["meta", "ops", "ontology", "entities"].map((domainId, i) => ({
         id: 21 + i,
         domainId,
@@ -149,6 +162,7 @@ const ref = (table_id: number, table_name: string, column_name: string) => ({
   schema_name: "public",
   table_name,
   alias: null,
+  column_alias: null,
   domain_id: "sales",
   text: true,
 });
@@ -268,6 +282,35 @@ describe("Grounded in tables (REQ-2141)", () => {
         }),
       ),
     ).toBeInTheDocument();
+  });
+
+  it("names tables and columns as SQL serves them: by the alias where one is set", async () => {
+    api.classTables = [
+      keyed(11),
+      keyed(16, [
+        { table_id: 16, column_name: "qty" },
+        { table_id: 11, column_name: "churn_flag" },
+      ]),
+    ];
+    renderForm(
+      term([
+        { ...ref(16, "get_inventory", "qty"), alias: "inventory", column_alias: "quantity" },
+        ref(11, "events", "churn_flag"),
+      ]),
+    );
+    expect(await screen.findByTestId("glossary-ref-16-qty")).toHaveTextContent(
+      "sales.inventory.quantity",
+    );
+    expect(screen.getByTestId("glossary-ref-11-churn_flag")).toHaveTextContent(
+      "sales.events.churn_flag",
+    );
+    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeEnabled());
+    const listbox = await openSelect(SELECT);
+    expect(within(listbox).getByText("sales.inventory")).toBeInTheDocument();
+    expect(within(listbox).getByText("sales.events")).toBeInTheDocument();
+    expect(within(listbox).queryByText("sales.get_inventory")).toBeNull();
+    fireEvent.click(screen.getByTestId("glossary-claim-columns"));
+    expect(await screen.findByText("sales.inventory.sku")).toBeInTheDocument();
   });
 
   it("offers a table the server says a term's refs allow, though no loaded column marks them keys (#383)", async () => {

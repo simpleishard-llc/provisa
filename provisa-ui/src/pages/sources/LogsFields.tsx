@@ -3,111 +3,100 @@
 //
 // This source code is licensed under the Business Source License 1.1
 
-// REQ-1996, REQ-2451: a Logs source's logs. A source of one log shows its fields as they are; a
-// second one is added to it, and then each is a panel of its own, named as its table is.
+// REQ-1996, REQ-2451: a Logs source's one log, read from files: an application's or a web server's,
+// or that of a database that is not registered. The log of a registered source is switched on from
+// that source; the form says so, and links there.
 
-import { useEffect, useState } from "react";
-import { Button } from "@mantine/core";
-import { Trash2 } from "lucide-react";
+import { Anchor, Text, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { CreateButton } from "../../components/CreateButton";
-import { FieldGroup, FormFold, FormFolds } from "../../components/form/FormLayout";
+import { Link } from "react-router-dom";
+import { Select } from "../../components/Select";
+import { FieldGroup, FormField } from "../../components/form/FormLayout";
+import { useSources } from "../../hooks/useAdminQueries";
 import { LogFields } from "./LogFields";
-import {
-  fetchLogFormats,
-  listedLogs,
-  withListedLogs,
-  type LogFieldsOf,
-  type LogFormat,
-  type LogPreset,
-} from "./logs";
+import { useLogCatalog } from "./useLogCatalog";
+import { holdsLog } from "./heldLog";
+import type { LogFieldsOf } from "./logs";
 
 interface Props {
-  /** The source's id, which the table of a source of one log is named for. */
-  sourceId: string;
   fields: LogFieldsOf;
   setFields: (fields: LogFieldsOf) => void;
+  onOpenHolder: (sourceId: string) => void;
 }
 
-export function LogsFields({ sourceId, fields, setFields }: Props) {
+export function LogsFields({ fields, setFields, onOpenHolder }: Props) {
   const { t } = useTranslation();
-  const [formats, setFormats] = useState<LogFormat[] | null>(null);
-  const [presets, setPresets] = useState<LogPreset[]>([]);
-  const [formatsError, setFormatsError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    fetchLogFormats().then(
-      (found) => {
-        if (!live) return;
-        setFormats(found.formats);
-        setPresets(found.presets);
-      },
-      (failed: Error) => live && setFormatsError(failed.message),
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  const logs = listedLogs(fields);
-  const offered = { formats, presets, formatsError };
-  // The first log keeps the name its table has: the source's.
-  const add = () =>
-    setFields(withListedLogs([...(logs ?? [{ ...fields, logs_name: sourceId }]), {}]));
+  const catalog = useLogCatalog();
+  const { sources } = useSources();
+  const holders = sources.filter((s) => holdsLog(s.type) && !s.isSystem);
+  const id = (control: string) => `logs-${control}`;
+  // Another kind of log is in other formats: what the last one was read by is cleared.
+  const choosePreset = (name: string) =>
+    setFields({
+      ...fields,
+      logs_preset: name,
+      logs_format: "",
+      logs_line_prefix: "",
+      ...(!name && { logs_describes: "" }),
+    });
   return (
     <>
-      {logs === null ? (
-        <LogFields
-          log={fields}
-          setLog={setFields}
-          named={false}
-          id={(control) => `logs-${control}`}
-          {...offered}
-        />
-      ) : (
-        <FormFolds id="logs-list">
-          {logs.map((log, at) => (
-            <FormFold
-              key={at}
-              value={`log-${at}`}
-              title={log.logs_name || t("logsFields.newLog")}
-              defaultOpen
-            >
-              <LogFields
-                log={log}
-                setLog={(changed) =>
-                  setFields(withListedLogs(logs.map((l, i) => (i === at ? changed : l))))
-                }
-                named
-                id={(control) => `logs-${at}-${control}`}
-                {...offered}
-              />
-              {logs.length > 1 && (
-                <FieldGroup>
-                  <Button
-                    variant="subtle"
-                    color="red"
-                    leftSection={<Trash2 size={14} />}
-                    onClick={() => setFields(withListedLogs(logs.filter((_, i) => i !== at)))}
-                    data-testid={`logs-${at}-remove`}
-                  >
-                    {t("logsFields.removeLog")}
-                  </Button>
-                </FieldGroup>
-              )}
-            </FormFold>
-          ))}
-        </FormFolds>
-      )}
+      <Text size="sm" c="dimmed" style={{ flexBasis: "100%" }} data-testid={id("held-note")}>
+        {t("logsFields.heldNote")}{" "}
+        {holders.length === 0 ? (
+          <Anchor component={Link} to="/sources" size="sm">
+            {t("logsFields.heldLink")}
+          </Anchor>
+        ) : (
+          holders.map((s, at) => (
+            <span key={s.id}>
+              {at > 0 && ", "}
+              <Anchor
+                component={Link}
+                to={`/sources?expanded=${encodeURIComponent(s.id)}&section=settings`}
+                size="sm"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey) return; // to a tab of its own
+                  e.preventDefault();
+                  onOpenHolder(s.id);
+                }}
+              >
+                {s.id}
+              </Anchor>
+            </span>
+          ))
+        )}
+      </Text>
       <FieldGroup>
-        <CreateButton
-          variant="light"
-          label={t("logsFields.addLog")}
-          onClick={add}
-          data-testid="logs-add"
-        />
+        <FormField size="medium" docs="sources/#logs" help={t("logsFields.presetHelp")}>
+          <Select
+            label={t("logsFields.preset")}
+            data={[
+              { value: "", label: t("logsFields.presets.none") },
+              ...catalog.presets
+                .filter((p) => p.files)
+                .map((p) => ({ value: p.name, label: t(`logsFields.presets.${p.name}`) })),
+            ]}
+            value={fields.logs_preset ?? ""}
+            onChange={(v) => choosePreset(v ?? "")}
+            allowDeselect={false}
+            data-testid={id("preset")}
+          />
+        </FormField>
+        {fields.logs_preset && (
+          <FormField size="medium" docs="sources/#logs" help={t("logsFields.describesHelp")}>
+            <TextInput
+              required
+              label={t("logsFields.describes")}
+              value={fields.logs_describes ?? ""}
+              onChange={(e) => setFields({ ...fields, logs_describes: e.currentTarget.value })}
+              placeholder="billing"
+              data-testid={id("describes")}
+            />
+          </FormField>
+        )}
       </FieldGroup>
+      <LogFields log={fields} setLog={setFields} id={id} {...catalog} />
     </>
   );
 }

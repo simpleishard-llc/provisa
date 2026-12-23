@@ -3,8 +3,8 @@
 //
 // This source code is licensed under the Business Source License 1.1
 
-// REQ-2451: a Logs source is saved although one of its logs could not be read, since one log never
-// holds back another; the save's answer says which log and why, and it stays until it is closed.
+// REQ-2451: a source is saved although its log could not be read, or is read by another source too;
+// the save's answer says which log and why, and it stays until it is closed.
 
 import { notifications } from "@mantine/notifications";
 import { serverMessage, type ServerMessageShape } from "../../i18n/serverMessage";

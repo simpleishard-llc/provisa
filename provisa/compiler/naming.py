@@ -256,6 +256,11 @@ def model_table_name(table_name: str, alias: str | None) -> str:  # REQ-256, REQ
     return alias or table_name
 
 
+def model_column_name(column_name: str, alias: str | None) -> str:  # REQ-194
+    """The name SQL serves a registered column by: its alias where one is set, else its name."""
+    return alias or column_name
+
+
 def library_table_alias(kind: str, domain_id: str) -> str:  # REQ-2282
     """The model name of a domain's library documents or sections table (``kind``): named for its
     domain, so the tables every related domain owns never share a GraphQL name, whether domains

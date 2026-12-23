@@ -12,6 +12,7 @@
 // above any open dialog. Everything of Polly's carries POLLY_ATTR; ModalLayout reads it so a click,
 // a key or a scroll inside her never counts against the dialog beneath.
 
+import { useLayoutEffect } from "react";
 import { getDefaultZIndex } from "@mantine/core";
 
 /** The attribute on every element of Polly's (her panel, her toggle, the dialogs she opens). */
@@ -30,6 +31,26 @@ export const POLLY_DIALOG_Z = DIALOG_Z + 2;
 /** Whether `target` is part of Polly: her panel, her toggle, or a dialog she opened. */
 export function inPolly(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(`[${POLLY_ATTR}]`) !== null;
+}
+
+/** The room Polly's open panel takes at the window's end, as a CSS length on the document (App.css
+ *  declares it 0px: she is closed). */
+const POLLY_ROOM = "--polly-room";
+
+/**
+ * REQ-2277 (amended 2026-12-21, DIALOGS BESIDE POLLY): says how wide Polly's panel is while it is
+ * open, null while it is closed. Every dialog lays out in the window less this (App.css), so it
+ * moves as she opens, closes or is resized.
+ */
+export function usePollyRoom(width: number | null): void {
+  useLayoutEffect(() => {
+    if (width === null) return undefined;
+    const root = document.documentElement;
+    root.style.setProperty(POLLY_ROOM, `${width}px`);
+    return () => {
+      root.style.removeProperty(POLLY_ROOM);
+    };
+  }, [width]);
 }
 
 /** Polly's panel, looked up when read, so a dialog's scroll lock lets her scroll (a

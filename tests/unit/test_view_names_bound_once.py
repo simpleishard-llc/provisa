@@ -13,7 +13,7 @@ the name of another table's column, one read beside a relation of the same alias
 structured column each answer the column the statement names. Read by rows on DuckDB and
 PostgreSQL, and through a registered view as a SQL client reads it."""
 
-# Requirements: REQ-039, REQ-040
+# Requirements: REQ-039, REQ-040, REQ-2204
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ import sqlglot
 
 import provisa.api.app as app_mod
 from provisa.compiler import stage2
+from provisa.compiler.name_binding import NameNotBound
 from provisa.compiler.rls import PLAIN, MemberReads, as_rule
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.compiler.view_expand import VIEW_MARK
@@ -199,13 +200,15 @@ def test_a_field_is_read_through_a_table_with_its_own_rules(engine, rule, reques
     assert request.getfixturevalue(engine)(governed) == [("E-city",)]
 
 
-def test_of_two_items_named_alike_the_one_with_the_column_is_read(on_duckdb):
-    """PostgreSQL refuses such a FROM; DuckDB reads the item that has the column."""
-    governed = stage2.apply_governance(
-        sqlglot.parse_one("SELECT x.id, x.title FROM (SELECT 1 AS k) x, s.dept x", read="postgres"),
-        _gov(),
-    )
-    assert on_duckdb(governed) == [(1, "D-title")]
+def test_two_items_of_one_name_in_one_from_are_refused():
+    """As PostgreSQL refuses them (REQ-2204), whichever of them has the column."""
+    with pytest.raises(NameNotBound, match=r"\[V006\] 'x' names more than one relation"):
+        stage2.apply_governance(
+            sqlglot.parse_one(
+                "SELECT x.id, x.title FROM (SELECT 1 AS k) x, s.dept x", read="postgres"
+            ),
+            _gov(),
+        )
 
 
 def test_a_field_keeps_its_name_in_the_answer():

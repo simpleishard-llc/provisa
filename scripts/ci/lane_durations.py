@@ -8,14 +8,15 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Fold a suite run's measured file times into lane_file_seconds.json, which plans the core lane's
-shards (run_lane.py planned_shards).
+"""Fold a suite run's measured file times into lane_file_seconds.json, which plans the shards of the
+planned lanes (run_lane.py planned_shards) and shows whether a fixed lane still fits its budget
+(run_lane.py overfull).
 
-Each planned lane shard uploads, in its lane-<name> artifact, its junit.xml and beside it
+Each suite lane or shard uploads, in its lane-<name> artifact, its junit.xml and beside it
 shard_files.json (run_lane.py write_shard_files): the files it ran and whether its budget let it
 start every test. Download a run's and fold them in:
 
-    gh run download <run id> -p 'lane-core*' -D /path/to/artifacts
+    gh run download <run id> -p 'lane-*' -D /path/to/artifacts
     python3 scripts/ci/lane_durations.py fold /path/to/artifacts
 
 A file's seconds are the sum of its test cases' junit times (setup, call and teardown: a session
@@ -71,7 +72,7 @@ def fold(recorded: dict[str, dict[str, float]], dirs: list[Path]) -> dict[str, d
         junit = record_path.with_name("junit.xml")
         if not junit.is_file():
             raise ValueError(f"{record_path}: no junit.xml beside it")
-        lane = out.setdefault(run_lane.MEASURED_AS[record["lane"]], {})
+        lane = out.setdefault(run_lane.measured_as(record["lane"]), {})
         measured = shard_seconds(junit)
         for f, s in measured.items():
             lane[f] = round(s, 1)

@@ -313,6 +313,7 @@ describe("a product's graph, expanded from its panel", () => {
           id: "t:elsewhere",
           type: "table",
           label: "finance.elsewhere",
+          registered: "finance.elsewhere",
           domains: ["finance"],
           layers: ["ontology"],
         },

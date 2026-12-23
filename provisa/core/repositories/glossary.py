@@ -74,6 +74,7 @@ from provisa.core.glossary import (
     table_excluded_from_ontology,
     term_excluded_from_ontology,
 )
+from provisa.compiler.naming import model_column_name, model_table_name
 from provisa.compiler.sql_types import is_text_type, key_list
 from provisa.core.models import Cardinality
 from provisa.core.repositories import identity
@@ -2077,6 +2078,7 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
                 registered_tables.c.alias,
                 registered_tables.c.domain_id,
                 table_columns.c.data_type,
+                table_columns.c.alias.label("column_alias"),
             )
             .join(registered_tables, glossary_term_refs.c.table_id == registered_tables.c.id)
             .outerjoin(
@@ -3217,13 +3219,20 @@ async def column_value_refs(conn: "Connection", table_id: int, column_name: str)
 
 
 async def term_column_refs(conn: "Connection", term_id: int) -> list[dict]:
-    """The table columns ``term_id`` is bound to whole: ``{table_id, column_name, table}``, the
-    table by its logical name (:func:`table_label`)."""
+    """The table columns ``term_id`` is bound to whole: ``{table_id, column_name, column}``, the
+    ``column`` as it is shown, by its logical name (:func:`_labelled_columns`)."""
     refs = glossary_term_refs
     rows = (
         await conn.execute_core(
-            select(refs.c.table_id, refs.c.column_name, *_TABLE_ADDRESS)
+            select(
+                refs.c.table_id,
+                refs.c.column_name,
+                *_TABLE_ADDRESS,
+                registered_tables.c.alias,
+                table_columns.c.alias.label("column_alias"),
+            )
             .join(registered_tables, registered_tables.c.id == refs.c.table_id)
+            .outerjoin(table_columns, _ref_column(refs))
             .where(refs.c.term_id == term_id)
             .order_by(registered_tables.c.table_name, refs.c.column_name)
         )
@@ -3232,7 +3241,7 @@ async def term_column_refs(conn: "Connection", term_id: int) -> list[dict]:
         {
             "table_id": r.table_id,
             "column_name": r.column_name,
-            "table": table_label(r.domain_id, r.table_name),
+            "column": _column_label(r),
         }
         for r in rows
     ]
@@ -3317,8 +3326,8 @@ async def two_valued_column(
 async def orphaned_value_refs(conn: "Connection") -> list[dict]:
     """The value refs whose column ref was dropped or moved (REQ-2385): the column is no longer
     bound whole, or is bound whole to a term the value's term is not a confirmed VALID_VALUE_OF.
-    Each ``{term_id, table_id, column_name, value, table, column_term_id}``, the table by its
-    logical name (:func:`table_label`); ``column_term_id`` is None for a dropped column ref."""
+    Each ``{term_id, table_id, column_name, value, column, column_term_id}``, the ``column`` as
+    it is shown, by its logical name; ``column_term_id`` is None for a dropped column ref."""
     refs = glossary_term_value_refs
     whole = glossary_term_refs
     rows = (
@@ -3330,8 +3339,11 @@ async def orphaned_value_refs(conn: "Connection") -> list[dict]:
                 refs.c.value,
                 whole.c.term_id.label("column_term_id"),
                 *_TABLE_ADDRESS,
+                registered_tables.c.alias,
+                table_columns.c.alias.label("column_alias"),
             )
             .join(registered_tables, registered_tables.c.id == refs.c.table_id)
+            .outerjoin(table_columns, _ref_column(refs))
             .outerjoin(
                 whole,
                 (whole.c.table_id == refs.c.table_id) & (whole.c.column_name == refs.c.column_name),
@@ -3355,7 +3367,7 @@ async def orphaned_value_refs(conn: "Connection") -> list[dict]:
             "table_id": r.table_id,
             "column_name": r.column_name,
             "value": r.value,
-            "table": table_label(r.domain_id, r.table_name),
+            "column": _column_label(r),
             "column_term_id": r.column_term_id,
         }
         for r in rows
@@ -3904,33 +3916,65 @@ def _address(row: Any) -> str:
     return f"{row.source_id}.{row.schema_name}.{row.table_name}"
 
 
-def table_label(domain_id: str, table_name: str) -> str:
+def table_label(domain_id: str, table_name: str, alias: str | None) -> str:
     """A table as the logical model names it, as the entity form and Relationships show it:
-    domain.table. Findings name tables this way, never by their physical address."""
-    return f"{domain_id}.{table_name}"
+    domain.table, the table by its alias where it has one (``naming.model_table_name``). Findings
+    name tables this way, never by their physical address."""
+    return f"{domain_id}.{model_table_name(table_name, alias)}"
+
+
+def _ref_column(refs: Any) -> Any:
+    """The join from a ref (its ``table_id`` and ``column_name``) to its column's own row, which a
+    ref may outlive."""
+    return (table_columns.c.table_id == refs.c.table_id) & (
+        table_columns.c.column_name == refs.c.column_name
+    )
+
+
+def _column_label(row: Any) -> str:
+    """``row``'s column as it is shown, domain.table.column: the table by :func:`table_label`, the
+    column by its alias where it has one."""
+    table = table_label(row.domain_id, row.table_name, row.alias)
+    return f"{table}.{model_column_name(row.column_name, row.column_alias)}"
 
 
 async def _table_labels(conn: "Connection", table_ids: "Iterable[int]") -> dict[int, str]:
     """:func:`table_label` of each of ``table_ids``."""
     rows = (
         await conn.execute_core(
-            select(registered_tables.c.id, *_TABLE_ADDRESS).where(
+            select(registered_tables.c.id, registered_tables.c.alias, *_TABLE_ADDRESS).where(
                 registered_tables.c.id.in_(sorted(set(table_ids)))
             )
         )
     ).fetchall()
-    return {r.id: table_label(r.domain_id, r.table_name) for r in rows}
+    return {r.id: table_label(r.domain_id, r.table_name, r.alias) for r in rows}
 
 
 async def _labelled_columns(
     conn: "Connection", columns: "list[tuple[int, str, str]]"
 ) -> list[dict]:
     """``columns`` (table id, column, address) as ``{table_id, name}``, the name
-    domain.table.column (:func:`table_label`), in name order."""
-    labels = await _table_labels(conn, (table_id for table_id, _, _ in columns))
+    domain.table.column (:func:`table_label`), the column by its alias where it has one, in name
+    order."""
+    tables = {table_id for table_id, _, _ in columns}
+    labels = await _table_labels(conn, tables)
+    aliases = {
+        (r.table_id, r.column_name): r.alias
+        for r in (
+            await conn.execute_core(
+                select(
+                    table_columns.c.table_id, table_columns.c.column_name, table_columns.c.alias
+                ).where(table_columns.c.table_id.in_(sorted(tables)))
+            )
+        ).fetchall()
+    }
     return sorted(
         (
-            {"table_id": table_id, "name": f"{labels[table_id]}.{column}"}
+            {
+                "table_id": table_id,
+                "name": f"{labels[table_id]}."
+                f"{model_column_name(column, aliases.get((table_id, column)))}",
+            }
             for table_id, column, _ in columns
         ),
         key=lambda c: c["name"],
@@ -4141,12 +4185,14 @@ async def _term_table_labels(conn: "Connection", term_id: int) -> list[dict]:
     order."""
     rows = (
         await conn.execute_core(
-            select(registered_tables.c.id, *_TABLE_ADDRESS)
+            select(registered_tables.c.id, registered_tables.c.alias, *_TABLE_ADDRESS)
             .where(registered_tables.c.class_term_id == term_id)
             .order_by(registered_tables.c.domain_id, registered_tables.c.table_name)
         )
     ).fetchall()
-    return [{"table_id": r.id, "name": table_label(r.domain_id, r.table_name)} for r in rows]
+    return [
+        {"table_id": r.id, "name": table_label(r.domain_id, r.table_name, r.alias)} for r in rows
+    ]
 
 
 async def refuse_class_on_property_held(conn: "Connection", term_id: int) -> None:
@@ -4269,7 +4315,7 @@ async def role_conflicts(conn: "Connection") -> dict:
             tables.append(
                 {
                     "table_id": t.id,
-                    "table": table_label(t.domain_id, t.table_name),
+                    "table": table_label(t.domain_id, t.table_name, t.alias),
                     "domain_id": t.domain_id,
                     "concept": concept,
                     "term_id": term_id,
@@ -4359,7 +4405,9 @@ async def term_tables(conn: "Connection", term_id: int) -> list[dict]:
         raise TermNotFound(f"term {term_id} not found")
     rows = (
         await conn.execute_core(
-            select(registered_tables.c.id.label("table_id"), *_TABLE_ADDRESS)
+            select(
+                registered_tables.c.id.label("table_id"), *_TABLE_ADDRESS, registered_tables.c.alias
+            )
             .where(registered_tables.c.class_term_id == term_id)
             .order_by(*_TABLE_ADDRESS[:3])
         )

@@ -211,6 +211,10 @@ In einer Umgebung, die Sie selbst angelegt haben, halten Sie die Fähigkeiten de
 Die Vergabe wird zur Autorisierungszeit aus `environments.created_by` abgeleitet und nie in eine
 Vergabetabelle geschrieben. Das Löschen der Umgebung entzieht sie im selben Akt.
 
+Die Modelldateien enthalten die Steward-Aliasse jeder Entität als Text. Als eigentümende Person können Sie sie
+dort lesen, auch wenn Sie die Quellspalte, aus der ein Alias stammt, nicht lesen dürfen. Anderswo ändert sich
+nichts: Die Seite einer Entität und Ihre Abfragen zeigen deren Aliasse nur, wenn Sie jede Quelle der Entität lesen.
+
 Die Domänenmitgliedschaft begrenzt weiterhin, was die eigentümende Person ändern darf. Ein Branch ändert, was
 ein Mitglied tun darf; er ändert nie, an welchen Domänen es das tun darf.
 

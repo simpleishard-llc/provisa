@@ -2,7 +2,7 @@
 # Canary: 1152e206-ce90-4a62-8116-89c9a61896a1
 #
 # This source code is licensed under the Business Source License 1.1
-"""A log that a registered source keeps as a table (REQ-2451), read over that source's connection:
+"""A registered source's log that it keeps as a table (REQ-2451), read over its connection:
 its own login, or the log's where the log has one. A log's login opens a connection of its own
 for one read of that log and is closed after it, so no query of a user is ever sent over it."""
 
@@ -29,7 +29,7 @@ class LogUnreadable(RuntimeError):
 
 @dataclass
 class _Reader:
-    """A connection to the source a log is read via."""
+    """A connection to the source whose log is read."""
 
     dialect: str
     bind_style: Any
@@ -114,15 +114,17 @@ def _aware(value: Any) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-class ViaLog:
-    """One log read via ``source``, for the messages under its own name."""
+class KeptLog:
+    """The log ``source`` keeps as a table of its own."""
 
-    def __init__(self, state: Any, name: str, source: Any, settings: LogsSettings) -> None:
+    def __init__(self, state: Any, source: Any, settings: LogsSettings) -> None:
         self._state = state
-        self._name = name
         self._source = source
         self._settings = settings
         self.preset = settings.source_preset()
+        self._name = f"the {self.preset.kind} log of {source.id}"
+        #: What the position in the table is kept under.
+        self.place = self.preset.table.lower()
 
     @asynccontextmanager
     async def _reading(self) -> AsyncIterator[_Reader]:
@@ -135,8 +137,7 @@ class ViaLog:
             raise
         except Exception as exc:
             raise LogUnreadable(
-                f"log {self._name}: {self.preset.relation} could not be read via "
-                f"{self._source.id}: {exc}"
+                f"{self._name}: {self.preset.relation} could not be read: {exc}"
             ) from exc
 
     async def _checked(self, reader: _Reader) -> None:
@@ -149,7 +150,7 @@ class ViaLog:
         absent = [name for name in self.preset.columns if name not in has]
         if absent:
             raise LogUnreadable(
-                f"log {self._name}: {self.preset.relation} has no column {', '.join(absent)}, "
+                f"{self._name}: {self.preset.relation} has no column {', '.join(absent)}, "
                 f"which version {self.preset.version} of the {self.preset.name} preset reads"
             )
 
@@ -179,7 +180,7 @@ class ViaLog:
         unknown = sorted(set(wanted) - set(self.preset.columns))
         if unknown:
             raise LogUnreadable(
-                f"log {self._name}: version {self.preset.version} of the {self.preset.name} "
+                f"{self._name}: version {self.preset.version} of the {self.preset.name} "
                 f"preset does not read {', '.join(unknown)}"
             )
         names = [*wanted, *(() if position in wanted else (position,))]
@@ -213,7 +214,7 @@ class ViaLog:
                 row[name] = typed(value, wanted[name])
             except (TypeError, ValueError) as exc:
                 raise LogUnreadable(
-                    f"log {self._name}: column {name} of {self.preset.relation} does not hold "
+                    f"{self._name}: column {name} of {self.preset.relation} does not hold "
                     f"{wanted[name]}, as version {self.preset.version} of the "
                     f"{self.preset.name} preset reads it: {exc}"
                 ) from exc
@@ -249,4 +250,4 @@ class ViaLog:
         return f"{_aware(latest).isoformat()}|{count}"
 
 
-__all__ = ["LogUnreadable", "ViaLog"]
+__all__ = ["KeptLog", "LogUnreadable"]

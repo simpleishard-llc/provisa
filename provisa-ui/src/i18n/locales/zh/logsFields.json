@@ -85,17 +85,19 @@
       "snort_fast": "Snort alert (fast)"
     },
     "formatByName": "按文件名判断",
-    "name": "名称",
-    "nameHint": "该日志的表名。",
-    "newLog": "新日志",
-    "addLog": "日志",
-    "removeLog": "移除此日志",
     "preset": "日志",
     "presetHelp": "Provisa 已知的日志：它的格式或表，以及哪些列说明运行了什么、何时、由谁运行。其他日志请选择第一项。",
-    "via": "读取途径",
-    "viaHelp": "保存此日志的已注册数据源。通过该数据源的连接和登录名读取。",
     "describes": "描述对象",
-    "describesHelp": "日志记录其活动的已注册数据源。语句中提到的表属于该数据源。",
+    "describesHelp": "该日志所属数据库的 ID。当以此 ID 注册数据源时，会将日志连同其行提供给该数据源。",
+    "heldNote": "已注册数据源的日志在该数据源中开启：",
+    "heldLink": "数据源",
+    "ownLog": "读取此数据源的语句日志",
+    "ownLogHelp": "在此数据源上运行了什么、何时运行、由谁运行，存为单独的表。关闭后，已读取的行会保留。",
+    "ownLogTable": "日志表",
+    "neverRead": "{{table}}：尚未读取",
+    "lastRead": "{{table}}：{{rows}} 行，上次读取 {{at}}",
+    "offer": "数据源 {{source}} 正在读取此数据库的日志。将日志附加到此数据源，可保留其表、行和读取位置。",
+    "attach": "附加日志",
     "linePrefix": "行前缀",
     "linePrefixHelp": "服务器的 log_line_prefix，用于其纯文本日志文件；留空则使用 PostgreSQL 的默认值。",
     "ownLogin": "为此日志使用单独的登录",
@@ -107,8 +109,7 @@
     "role": "角色",
     "presets": {
       "none": "其他：选择格式",
-      "postgresql": "PostgreSQL 语句日志",
-      "snowflake": "Snowflake 查询历史"
+      "postgresql": "PostgreSQL 语句日志"
     }
   }
 }

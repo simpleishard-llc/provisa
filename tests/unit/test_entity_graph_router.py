@@ -232,6 +232,36 @@ async def test_a_relationship_states_edges_only_under_a_confirmed_term_edge(plan
     assert (hidden["relationships"], hidden["hidden_count"]) == ([], 2)
 
 
+async def test_a_stating_relationship_carries_the_names_sql_serves_its_ends_by(plane):
+    from sqlalchemy import update
+
+    await _confirm_edges()
+    before = (await router.list_stating(_request("gleif_steward")))["relationships"]  # type: ignore[arg-type]
+    [region] = [r for r in before if r["relationship_id"] == "level2_region"]
+    named = ("alias", "column_alias", "target_alias", "target_column_alias")
+    assert [region[k] for k in named] == [None] * 4
+    async with appmod.state.model_db.acquire() as conn:
+        for table_id, column, alias in (
+            (region["table_id"], region["source_column"], "holdings"),
+            (region["target_table_id"], region["target_column"], "entities"),
+        ):
+            await conn.execute_core(
+                update(registered_tables)
+                .where(registered_tables.c.id == table_id)
+                .values(alias=alias)
+            )
+            await conn.execute_core(
+                update(table_columns)
+                .where(table_columns.c.table_id == table_id)
+                .where(table_columns.c.column_name == column)
+                .values(alias=f"{alias}_key")
+            )
+    after = (await router.list_stating(_request("gleif_steward")))["relationships"]  # type: ignore[arg-type]
+    [shown] = [r for r in after if r["relationship_id"] == "level2_region"]
+    assert [shown[k] for k in named] == ["holdings", "holdings_key", "entities", "entities_key"]
+    assert shown["table_name"] == region["table_name"]
+
+
 async def test_the_stating_list_needs_the_entities_domain(plane):
     """A caller without the Entities domain is refused the stating relationships."""
     with pytest.raises(ApiError) as refused:

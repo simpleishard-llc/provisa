@@ -23,6 +23,8 @@ from provisa.transpiler.bind_style import DATABRICKS
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
+    from provisa.federation.placed_rows import PlacedRows
+
 
 class DatabricksBackend(NativeEngineBackend):
     """A self-only MPP warehouse: sources land into Databricks and governed SQL runs against it, with
@@ -86,6 +88,13 @@ class DatabricksBackend(NativeEngineBackend):
         a Delta table in Unity Catalog is laid out by its own clustering, and has no secondary index to build."""
         del state, address
         return None
+
+    async def place_rows(
+        self, state: Any, runtime: Any, placed: Sequence[PlacedRows], *, reason: str
+    ) -> None:
+        """One ``MERGE`` a table: the warehouse commits a statement as one."""
+        del state
+        await self._merge_rows(runtime, placed, reason=reason)
 
     def replica_target(self, state: Any, *, address: Any, args: Any, engine: Any) -> Any:
         """A replica in this engine's own Unity Catalog: Parquet batches streamed to a volume of

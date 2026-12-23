@@ -50,6 +50,7 @@ import {
   type GroundingChoice,
 } from "./groundingChoice";
 import { FieldGroup, FormField } from "../form/FormLayout";
+import { servedColumn, servedColumnName, servedTableName } from "../../lib/servedNames";
 
 const NONE = "none";
 
@@ -144,7 +145,7 @@ export function GroundingRolesFields({
     <>
       {groundings.map((g) => {
         const key = groundingKey(g);
-        const place = `${g.domain_id}.${g.table_name}.${g.column_name}`;
+        const place = servedColumn(g);
         if (g.references !== null) {
           return (
             <FieldGroup row key={key} data-testid={`${testPrefix}-grounding-${key}`}>
@@ -155,7 +156,11 @@ export function GroundingRolesFields({
               >
                 <TextInput
                   label={place}
-                  value={t("groundingRoles.references", { ...g.references })}
+                  value={t("groundingRoles.references", {
+                    ...g.references,
+                    table_name: servedTableName(g.references),
+                    column_name: servedColumnName(g.references),
+                  })}
                   readOnly
                   variant="filled"
                   data-testid={`${testPrefix}-references-${key}`}

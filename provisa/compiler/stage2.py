@@ -25,6 +25,8 @@ from provisa.compiler.cte_utils import (
     RULE_NAME_AS_JUDGED,
     cte_in_scope,
     ctes_read,
+    folded,
+    folded_identifier,
     is_write_target,
     keep_reads,
     lead_with,
@@ -1660,11 +1662,11 @@ def _parameters_named(
     parameters = gov_ctx.parameter_columns.get(tid)
     if not parameters:
         return []
-    alias_folded = alias.lower()
+    alias_folded = folded(alias)
     named = {
         c.name.lower()
         for c in tbl.root().find_all(exp.Column)
-        if not c.table or c.table.lower() == alias_folded
+        if not c.table or folded(c.table) == alias_folded
     }
     return [name for name, _ in parameters if name.lower() in named and _served(gov_ctx, tid, name)]
 
@@ -1909,11 +1911,11 @@ def _computed_named(
     root = tbl.root()
     if any(not isinstance(star.parent, exp.Count) for star in root.find_all(exp.Star)):
         return computed
-    alias_folded = alias.lower()
+    alias_folded = folded(alias)
     named = {
         c.name.lower()
         for c in root.find_all(exp.Column)
-        if not c.table or c.table.lower() == alias_folded
+        if not c.table or folded(c.table) == alias_folded
     }
     return [(name, tree) for name, tree in computed if name.lower() in named]
 
@@ -2037,7 +2039,7 @@ def _extracted(column: exp.Column, keys: list[str]) -> exp.Expr:  # pyright: ign
 def _folded(identifier: exp.Identifier | None) -> str:
     if identifier is None:
         return ""
-    return identifier.name if identifier.quoted else identifier.name.lower()
+    return folded_identifier(identifier)
 
 
 #: What the statement hangs on a FROM item's own node: the JOINs after it that the parser nests
@@ -2637,6 +2639,8 @@ def bind_fields(
         parts = [p for k in ("catalog", "db", "table", "this") if (p := col.args.get(k))]
         if len(parts) < 2 or col.meta.get(_GOVERNED) or _inside_governed(col):
             continue
+        if parts[-1].meta.get(OWN_IDENTIFIER):
+            continue  # governance's own key of a relation, never a field the statement names
         if col.arg_key == "this" and isinstance(col.parent, exp.EQ):
             if col.parent.arg_key == "expressions":
                 continue  # what an UPDATE sets
@@ -4003,7 +4007,7 @@ def _govern_plain_write(
     """An UPDATE or DELETE whose expressions read only its target, governed in place: a column the
     role is not served is refused (V003) and a masked one is its mask. Returns the role's WHERE."""
     alias = _alias_for(target)
-    names = {_folded(target.this), alias.lower(), alias}
+    names = {_folded(target.this), folded(alias), alias}
     values = [e.expression for e in write.expressions] if isinstance(write, exp.Update) else []
     for part in [*values, role_where]:
         if part is None:
@@ -4145,7 +4149,7 @@ def _govern_merge(
     from provisa.compiler.write_admission import ADMITTED
 
     alias = _alias_for(target)
-    names = {_folded(target.this), alias.lower(), alias}
+    names = {_folded(target.this), folded(alias), alias}
     on = write.args.get("on")
     if on is not None:
         if on.find(exp.Query) is not None:
@@ -4348,7 +4352,9 @@ def govern(
     """:func:`apply_governance` on a statement already a tree: the governed statement, as a tree.
     ``tree`` is governed in place; the statement returned may be a new root (a ceiling put round
     a LIMIT it cannot lower)."""
-    from provisa.compiler.sql_rewrite import GOVERNED_STATEMENT, bind_schema_qualified_columns
+    from provisa.compiler.name_binding import bind_written_columns
+    from provisa.compiler.relation_columns import model_columns
+    from provisa.compiler.sql_rewrite import GOVERNED_STATEMENT
     from provisa.compiler.write_admission import the_write
     from provisa.core.session_terms import expand_list_settings
 
@@ -4362,8 +4368,8 @@ def govern(
     writes = write is not None
     gov_ctx.admitted_write = None
     if write is not None:
-        bind_schema_qualified_columns(tree)
         bind_fields(tree, gov_ctx)
+        bind_written_columns(tree, model_columns(gov_ctx))
         tree = _govern_write(tree, write, gov_ctx, session_vars, params)
 
     tree = _govern_selects(tree, gov_ctx, answers=not writes)

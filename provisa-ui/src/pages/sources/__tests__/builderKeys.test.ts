@@ -31,7 +31,8 @@ import {
 } from "../icebergCatalog";
 import { jdbcSourceHints, JDBC_CLASS_KEY, JDBC_JAR_KEY } from "../jdbcSource";
 import { KAFKA_SECURITY_PROTOCOLS, kafkaHints } from "../kafka";
-import { LOGS_REGEX, logsMapping, withListedLogs } from "../logs";
+import { LOGS_REGEX, logsMapping } from "../logs";
+import { heldLoginKeys, mappingWithHeldLog } from "../heldLog";
 import { m365Mapping } from "../microsoft365";
 import { OBJECT_STORE_HINT_KEYS, objectStoreHints, type ObjectStore } from "../objectStoreHints";
 import { PROFILER_DEFAULTS, profilerMappingJson } from "../profilerMapping";
@@ -159,7 +160,31 @@ describe("each builder writes only the descriptor's keys", () => {
     };
     mapping("logs", logsMapping({ ...fields, logs_format: LOGS_REGEX }), "logs regex");
     mapping("logs", logsMapping({ ...fields, logs_format: "nginx_combined" }), "logs nginx");
-    mapping("logs", logsMapping(withListedLogs([fields, fields])), "logs, a list");
+    const preset = { ...fields, logs_preset: "postgresql", logs_describes: "billing" };
+    mapping("logs", logsMapping({ ...preset, logs_line_prefix: "%m " }), "logs, a preset");
+  });
+
+  it("the log a source holds, in files and in a table of its own", () => {
+    const files = {
+      logs_on: "true",
+      logs_glob: "/pg/*.csv",
+      logs_format: "f",
+      logs_line_prefix: "p",
+    };
+    const login = Object.fromEntries(heldLoginKeys("snowflake").map((k) => [`logs_${k}`, k]));
+    for (const [type, log] of [
+      ["postgresql", files],
+      ["snowflake", { logs_on: "true", logs_own_login: "true", ...login }],
+    ] as const) {
+      const { log: held } = JSON.parse(mappingWithHeldLog(type, null, log)!) as {
+        log: { query: Record<string, unknown> };
+      };
+      for (const [key, value] of Object.entries(held.query)) {
+        const names =
+          typeof value === "object" ? Object.keys(value!).map((k) => `${key}.${k}`) : [key];
+        for (const name of names) expect(mappingKeys(type)).toContain(`log.query.${name}`);
+      }
+    }
   });
 
   it("the data profiler", () => {

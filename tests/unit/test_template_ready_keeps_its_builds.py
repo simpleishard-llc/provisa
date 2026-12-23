@@ -25,24 +25,27 @@ import contextlib
 from pathlib import Path
 from types import SimpleNamespace
 
+import duckdb
 import pytest
 import yaml
 from sqlalchemy import insert, select
 
-from provisa.api import app, demo_replicas, demo_templates
+from provisa.api import app, demo_replicas, demo_sandbox, demo_templates
 from provisa.api.org_runtime import OrgRuntime
-from provisa.core import config_loader, secrets_store
+from provisa.core import config_loader, org_files, secrets_store
 from provisa.core.db import init_schema
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.core.schema_org import metadata, mv_build_state
 from provisa.entities import views
 from provisa.entities.served import VIEW_SCHEMA
+from provisa.federation.query_residency import note_stored_views
 from provisa.core.view_builds import view_build_id
-from provisa.mv.coordination import ensure_mv_row, record_build
+from provisa.mv.coordination import built_at, ensure_mv_row, record_build
 from provisa.mv.models import MVDefinition
 from provisa.mv.registry import MVRegistry
 from provisa.security import sandbox_egress
 from provisa.security.sandbox_egress import source_fields
+from tests.helpers import stand_in_plan
 from tests.pg_control_plane import SCHEMA_SQL
 
 pytestmark = pytest.mark.unit
@@ -102,19 +105,22 @@ async def _runtime_built(plane) -> list[str]:
         return [view_build_id(VIEW_SCHEMA, name) for name in await views.registered(conn)]
 
 
+def _view(mv_id: str) -> MVDefinition:
+    return MVDefinition(
+        id=mv_id,
+        source_tables=[],
+        target_catalog="mat_store",
+        target_schema="replicas",
+        target_table=mv_id,
+        sql="SELECT 1 AS x",
+    )
+
+
 async def _prepared(plane) -> list[str]:
     ids = await _runtime_built(plane)
     assert ids
     for mv_id in ids:
-        mv = MVDefinition(
-            id=mv_id,
-            source_tables=[],
-            target_catalog="mat_store",
-            target_schema="replicas",
-            target_table=mv_id,
-            sql="SELECT 1 AS x",
-        )
-        await ensure_mv_row(plane, plane, mv)
+        await ensure_mv_row(plane, plane, _view(mv_id))
         await record_build(plane, mv_id, row_count=1)
     return ids
 
@@ -134,6 +140,37 @@ async def test_an_imported_templates_runtime_build_keeps_the_record_a_sandbox_is
 
     carried = await demo_replicas.carry_entity_view_builds(_TEMPLATE, _SANDBOX)
     assert sorted(b["mv_id"] for b in carried) == sorted(ids)
+
+
+async def test_a_new_sandboxs_first_read_of_its_entities_is_dated_by_its_templates_builds(
+    template, control_plane, monkeypatch, tmp_path
+):
+    """REQ-1920, REQ-2281: a sandbox is opened with the rows of its template's entity views, and
+    its first read of them is answered. The rows were copied without the record of their builds,
+    and the realcustomers tour was refused (ViewAgeUnknown) until the sandbox's own first refresh
+    (run 50732798876)."""
+    ids = await _prepared(template)
+    monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(demo_templates, "template_seed", lambda _org: _seed())
+    monkeypatch.setattr("provisa.api.demo_region_seed.regional", lambda: False)
+    for org in (_TEMPLATE, _SANDBOX):
+        org_files.folder(org).mkdir(parents=True)
+    schema = demo_replicas._replicas_schema(_TEMPLATE)
+    with duckdb.connect(str(demo_replicas._store_path(_TEMPLATE))) as con:
+        con.execute(f'CREATE SCHEMA "{schema}"')
+        con.execute(f'CREATE TABLE "{schema}"."__derived____entities__customer" AS SELECT 1 AS x')
+
+    await demo_sandbox.carry_landed_data(_TEMPLATE, _SANDBOX, _seed(), "agentdata")
+
+    registry = MVRegistry()
+    for mv_id in ids:
+        registry.register(_view(mv_id))
+    state = SimpleNamespace(mv_registry=registry, tenant_db=control_plane.org(_SANDBOX))
+    plan = stand_in_plan(stored_views=tuple(ids))
+    await note_stored_views(state, plan)
+    built = await built_at(template, ids)
+    assert sorted(built) == sorted(ids)
+    assert plan.views_read == {registry.get(i).name: at for i, at in built.items()}
 
 
 async def test_a_tier_that_prepares_its_own_templates_rebuilds_from_the_configuration(template):
