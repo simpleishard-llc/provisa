@@ -9,9 +9,9 @@
 // permission from the copyright holder.
 
 // REQ-2425: the one pin control every authoring surface and object page uses. A press keeps the
-// current item -- a query with its language, or a view, metric or report -- in the signed-in
-// person's pins on the server, under `label`; it is renamed and removed from My pins in the user
-// menu. A pin is a person's, so a deployment that signs nobody in shows no pin control.
+// current item -- a query with its language, or a view, metric or report -- in the person's pins on
+// the server, under `label`; it is renamed and removed from My pins in the user menu. With sign-in
+// off it shows too: the server keeps those pins under the dev identity (amended 2026-12-21).
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -19,7 +19,6 @@ import { ActionIcon } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { Pin as PinIcon } from "lucide-react";
 import { createPin, type PinTarget } from "../api/pins";
-import { useAuth } from "../context/AuthContext";
 import { Tip } from "./Tip";
 
 interface PinButtonProps {
@@ -32,9 +31,7 @@ interface PinButtonProps {
 
 export function PinButton({ label, target, "data-testid": testId }: PinButtonProps) {
   const { t } = useTranslation();
-  const { authEnabled } = useAuth();
   const [saving, setSaving] = useState(false);
-  if (!authEnabled) return null;
 
   const pin = async () => {
     if (target === null) return;

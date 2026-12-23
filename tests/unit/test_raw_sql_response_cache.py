@@ -89,6 +89,7 @@ def _plan(sql: str = "SELECT id, amount, ts FROM t", *, params=None, role="analy
         enforced={},
     )
     return _Plan(
+        approval_asked=False,
         route=Route.ENGINE,
         sql=sql,
         source_id="engine",

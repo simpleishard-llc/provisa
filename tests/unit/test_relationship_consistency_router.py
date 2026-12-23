@@ -389,3 +389,51 @@ async def test_context_health_lists_an_identity_whose_names_disagree(model, monk
     unread.add(ids["customers"])
     found = await relationship_checks_router.suspicious(_REQUEST, domains=None)
     assert (found["suspicious"], found["unread"]) == ([], 1)
+
+
+async def test_each_waiting_relationship_names_its_draft_terms_the_caller_reads(model, monkeypatch):
+    """A relationship waiting on term approval is listed, when its caller reads both its tables,
+    with its draft class terms by id and name; a draft term the caller does not read is not named,
+    and an approved one never."""
+    db, ids = model
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            update(glossary_terms)
+            .where(glossary_terms.c.id.in_([ids["Customer"], ids["Payee"]]))
+            .values(approved=False)
+        )
+    # Every table read; the terms of sales read, Payee (of hr alone) not.
+    reader = DependentsReader(
+        column=lambda table_id, column: True,
+        metric=lambda row: True,
+        term=lambda term_domains: "sales" in term_domains,
+        command=lambda name: True,
+    )
+    monkeypatch.setattr("provisa.api.admin.read_rights.reader_for_request", lambda r: reader)
+    found = await relationship_checks_router.consistency(_REQUEST)
+    customer = {"id": ids["Customer"], "name": "Customer"}
+    assert found["waiting"] == {
+        "count": 2,
+        "relationships": [
+            {"id": "order-customer", "terms": [customer]},
+            {"id": "payee-customer", "terms": [customer]},
+        ],
+    }
+
+
+async def test_a_waiting_relationship_whose_tables_the_caller_does_not_read_is_counted_only(model):
+    db, ids = model
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            update(glossary_terms)
+            .where(glossary_terms.c.id == ids["Customer"])
+            .values(approved=False)
+        )
+    found = await relationship_checks_router.consistency(_REQUEST)
+    # hr.payroll is not served: payee-customer is counted, not listed.
+    assert found["waiting"] == {
+        "count": 2,
+        "relationships": [
+            {"id": "order-customer", "terms": [{"id": ids["Customer"], "name": "Customer"}]}
+        ],
+    }

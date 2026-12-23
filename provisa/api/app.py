@@ -1365,6 +1365,15 @@ class AppState:
         self._active_runtime().role_chains = value
 
     @property
+    def inactivity_rule(self) -> bool:
+        # REQ-2077: a role of this build sets inactivity_days (GovernedModel.inactivity_rule).
+        return self._active_runtime().inactivity_rule
+
+    @inactivity_rule.setter
+    def inactivity_rule(self, value: bool) -> None:
+        self._active_runtime().inactivity_rule = value
+
+    @property
     def compiled_query_cache(self) -> "CompiledQueryCache":
         # REQ-1877: per-org compiled-query-outcome cache — see provisa/compiler/compiled_query_cache.py.
         return self._active_runtime().compiled_query_cache
@@ -3658,6 +3667,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.relationships = model.relationships
     _rt.roles = model.roles
     _rt.role_chains = model.role_chains
+    _rt.inactivity_rule = model.inactivity_rule
     _rt.withdrawn_table_ids = prod_rt.withdrawn_table_ids
     _rt.view_context = model.view_context
     _rt.view_path_map = model.view_path_map
@@ -3921,6 +3931,8 @@ async def _load_roles(conn: Any) -> list[dict[str, Any]]:
                     # REQ-005, REQ-1919: the role's own ceiling and join guard, as stored.
                     _roles_t.c.max_rows,
                     _roles_t.c.relationship_guard,
+                    # REQ-2077: whether a grant of the role is removed for going unused.
+                    _roles_t.c.inactivity_days,
                 )
             )
         ).fetchall()
@@ -4326,6 +4338,10 @@ async def _rebuild_schemas_impl(
         expand_meta_grants(tables, roles)  # REQ-1132
         expand_write_grants(tables, role_parents_by_id)  # REQ-2074
         state.role_chains = role_chains_by_id
+        # REQ-2077 (amended 2026-12-21): whether a grant's use has a reader at all.
+        from provisa.auth.role_grants import inactivity_rule
+
+        state.inactivity_rule = inactivity_rule(roles)
 
         # Merge PG-stored allowed_domains into state; inject source naming into table dicts.
         for src_id, src_row in sources.items():

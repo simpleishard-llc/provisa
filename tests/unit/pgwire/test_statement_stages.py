@@ -95,7 +95,7 @@ def test_route_governed_refuses_a_statement_the_pipeline_did_not_govern():
 
     with patch("provisa.api.app.state", MagicMock()):
         with pytest.raises(PermissionError, match="ungoverned statement"):
-            asyncio.run(route_governed(_governed("forged")))
+            asyncio.run(route_governed(_governed("forged"), approval_asked=False))
 
 
 def test_pk_bounds_resolve_from_the_in_memory_registry_without_a_control_plane_read():
