@@ -234,7 +234,7 @@ Governance-Verstöße bei `POST /data/sql` geben HTTP 403 zurück.
 
 Ein Endpunkt für jede Abfragesprache. Er nimmt GraphQL, SQL oder Cypher an und erkennt, was er bekommen hat.
 
-Cypher-Abfragen können auch an den reinen Cypher-Endpunkt `POST /query/cypher` gesendet werden.
+Cypher-Abfragen können auch an den reinen Cypher-Endpunkt `POST /data/cypher` gesendet werden.
 
 **Request-Body:**
 
@@ -366,7 +366,7 @@ Antworten sind Ressourcenobjekte mit `type`/`id`/`attributes`. Keine Tabelle wir
 3. Eine Spalte namens `id`.
 4. Die Position der Ressource in der Antwort.
 
-Ein Einzelressourcen-Abruf (`GET /{type}/{id}`) wird nur angeboten, wenn die id ein echter Identifikator ist, einer der ersten drei, und nicht, wenn sie eine Position ist. Eine nur über die Position identifizierte Tabelle beantwortet Listenanfragen und Includes, aber keine Einzelressourcen-Abrufe.
+Ein Einzelressourcen-Abruf (`GET /data/jsonapi/{domain_id}/{table_name}/{id}`) wird nur angeboten, wenn die id ein echter Identifikator ist, einer der ersten drei, und nicht, wenn sie eine Position ist. Eine nur über die Position identifizierte Tabelle beantwortet Listenanfragen und Includes, aber keine Einzelressourcen-Abrufe.
 
 Bei `include` wird eine Ressource, die über eine Many-to-one-Beziehung erreicht wird, durch die Spalte identifiziert, auf die diese Beziehung zeigt. Eine Ressource, die über eine One-to-many-Beziehung erreicht wird, wird durch ihren Primärschlüssel identifiziert, wenn einer deklariert ist, andernfalls durch ihre Position unter den eingeschlossenen Ressourcen ihres Elternteils. Jede Kindzeile bleibt eine eigene Ressource.
 

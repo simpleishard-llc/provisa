@@ -1,0 +1,21 @@
+/* The ERD's card for a relationship: its facts, each label beside its value. */
+.erd-rel-card {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px var(--mantine-spacing-sm);
+  margin: 4px 0 0;
+}
+.erd-rel-card > div {
+  display: contents;
+}
+.erd-rel-card dt {
+  color: var(--mantine-color-dimmed);
+}
+.erd-rel-card dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* A name, in the monospace the graph's own cards write a table's columns in. */
+.erd-rel-card code {
+  font-family: var(--mantine-font-family-monospace);
+}

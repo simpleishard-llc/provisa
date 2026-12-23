@@ -51,9 +51,9 @@ Multiple endpoints under the same port, distinguished by path:
 | `POST /data/graphql` | GraphQL | Reads and mutations; APQ hash accepted via `extensions.persistedQuery` |
 | `POST /data/sql` | SQL | Read-only; no capability gate, governed by object visibility + RLS + masking |
 | `POST /data/query` | Cypher | Read-only; standard role |
-| `GET /data/nl` | Natural language | Translates to SQL/GraphQL/Cypher based on source type |
+| `POST /query/nl` | Natural language | Translates to SQL/GraphQL/Cypher based on source type |
 | `GET /data/subscribe/{table}` | GraphQL | SSE subscription stream |
-| `GET /neo4j/...` | Cypher (Neo4j compat) | Neo4j HTTP API compatibility shim |
+| `POST /db/{database}/query/v2` | Cypher (Neo4j compat) | Neo4j HTTP API compatibility shim |
 | `POST /admin/graphql` | GraphQL | Admin API (superuser/admin role required) |
 
 All paths return JSON by default. `Accept: text/csv`, `application/vnd.apache.parquet`, `application/vnd.apache.arrow.stream`, and `application/octet-stream` (raw binary) are supported via content negotiation. Results exceeding the configured size threshold are automatically redirected to a signed S3 URL.

@@ -127,12 +127,12 @@ secrets:
 
 | שיטה | נתיב | מה היא עושה |
 | -------- | ------ | ------------- |
-| `GET` | `/secrets` | רשימת שמות והפניות בכספת הארגון |
-| `PUT` | `/secrets/{name}` | יצירה או החלפה של סוד ארגוני אחד |
-| `DELETE` | `/secrets/{name}` | מחיקת סוד ארגוני אחד |
-| `GET` | `/my-secrets` | רשימת השמות וההפניות האישיים של הקורא |
-| `PUT` | `/my-secrets/{name}` | יצירה או החלפה של אחד מסודות הקורא |
-| `DELETE` | `/my-secrets/{name}` | מחיקת אחד מסודות הקורא |
+| `GET` | `/admin/orgs/{org_id}/secrets` | רשימת שמות והפניות בכספת הארגון |
+| `PUT` | `/admin/orgs/{org_id}/secrets/{name}` | יצירה או החלפה של סוד ארגוני אחד |
+| `DELETE` | `/admin/orgs/{org_id}/secrets/{name}` | מחיקת סוד ארגוני אחד |
+| `GET` | `/admin/orgs/{org_id}/my-secrets` | רשימת השמות וההפניות האישיים של הקורא |
+| `PUT` | `/admin/orgs/{org_id}/my-secrets/{name}` | יצירה או החלפה של אחד מסודות הקורא |
+| `DELETE` | `/admin/orgs/{org_id}/my-secrets/{name}` | מחיקת אחד מסודות הקורא |
 
 כל תגובה מחזירה מטא-נתונים ולעולם לא את הערך: השם, התיאור, `updated_at`, `updated_by` ומחרוזת `reference` להדבקה. גוף ה-`PUT` נושא `value` (חובה) ו-`description` (רשות). החלפה היא אותה קריאה כמו יצירה, כי השם הוא הזהות ואין מזהה נפרד.
 

@@ -99,7 +99,7 @@ modèle produisent des arbres identiques octet pour octet.
 
 Fusionner le modèle d'un environnement dans un autre met à jour par identité : chaque objet que possède la source est créé ou mis à jour dans la cible. Les objets que la source n'a plus ne sont supprimés que si l'appelant demande explicitement des suppressions. Une fusion est une seule transaction ; si elle échoue en cours de route, la cible reste telle qu'elle était.
 
-Avant d'appliquer, appelez l'endpoint d'aperçu (`GET /{name}/merge-preview`) ou passez
+Avant d'appliquer, appelez l'endpoint d'aperçu (`GET /admin/orgs/{org_id}/environments/{name}/merge-preview`) ou passez
 `dry_run: true`. L'aperçu emprunte exactement le même chemin de code que la fusion ; c'est un
 endpoint `GET`, de sorte qu'un script de CI qui se trompe d'option ne puisse pas appliquer par
 accident la fusion qu'il voulait inspecter.

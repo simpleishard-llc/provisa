@@ -1776,24 +1776,38 @@ neo4j 數據來源沒有可列出的表，因此 Register Table 表單會要求�
 
 Cypher 隨表一併儲存為 `queryTemplate`，顯示在表的唯讀檢視上，並以與設定檔註冊完全相同的方式持久化：一列 `api_sources` 與一列 `api_endpoints`，於下次啟動時載入。編輯表會重新持久化編輯後的 Cypher。
 
-#### 以 admin REST 註冊 {: #admin-rest-registration }
+#### 以 admin API 註冊 {: #admin-rest-registration }
 
-```bash
-# Register via admin API (no YAML config required)
-POST /admin/sources/neo4j
-{
-  "source_id": "graph",
-  "host": "neo4j",
-  "port": 7474,
-  "database": "neo4j"
-}
-
-# Register a table (preview + validate before persisting)
-POST /admin/sources/neo4j/graph/tables
-{
-  "table_name": "person_skills",
-  "cypher": "MATCH (p:Person)-[:HAS_SKILL]->(s:Skill) RETURN p.name AS name, s.skill AS skill, p.experience AS years",
-  "ttl": 300
+```graphql
+# POST /admin/graphql
+mutation {
+  createSource(input: {
+    id: "graph"
+    type: "neo4j"
+    host: "neo4j"
+    port: 7474
+    database: "neo4j"
+    cacheTtl: 300
+  }) {
+    success
+    message
+  }
+  registerTable(input: {
+    sourceId: "graph"
+    domainId: "people"
+    schemaName: "neo4j"
+    tableName: "person_skills"
+    queryTemplate: "MATCH (p:Person)-[:HAS_SKILL]->(s:Skill) RETURN p.name AS name, s.skill AS skill, p.experience AS years"
+    cacheTtl: 300
+    columns: [
+      { name: "name", dataType: "text", visibleTo: ["analyst"] }
+      { name: "skill", dataType: "text", visibleTo: ["analyst"] }
+      { name: "years", dataType: "integer", visibleTo: ["analyst"] }
+    ]
+  }) {
+    success
+    message
+  }
 }
 ```
 
@@ -1805,21 +1819,35 @@ POST /admin/sources/neo4j/graph/tables
 
 查詢必須是 `SELECT` 查詢。`SELECT` 子句中的變數名稱自動成為資料行名稱。
 
-```bash
-# Register via admin API
-POST /admin/sources/sparql
-{
-  "source_id": "knowledge-graph",
-  "endpoint_url": "http://fuseki:3030/ds/sparql",
-  "default_graph_uri": "http://example.org/graph"
-}
-
-# Register a table (executes LIMIT 5 probe to validate and infer columns)
-POST /admin/sources/sparql/knowledge-graph/tables
-{
-  "table_name": "product_categories",
-  "sparql_query": "SELECT ?product ?label ?category WHERE { ?product a :Product ; rdfs:label ?label ; :hasCategory ?category . }",
-  "ttl": 600
+```graphql
+# POST /admin/graphql
+mutation {
+  createSource(input: {
+    id: "knowledge-graph"
+    type: "sparql"
+    host: "http://fuseki:3030/ds/sparql"
+    federationHintsJson: "{\"default_graph_uri\": \"http://example.org/graph\"}"
+    cacheTtl: 600
+  }) {
+    success
+    message
+  }
+  registerTable(input: {
+    sourceId: "knowledge-graph"
+    domainId: "catalog"
+    schemaName: "sparql"
+    tableName: "product_categories"
+    queryTemplate: "SELECT ?product ?label ?category WHERE { ?product a :Product ; rdfs:label ?label ; :hasCategory ?category . }"
+    cacheTtl: 600
+    columns: [
+      { name: "product", dataType: "text", visibleTo: ["analyst"] }
+      { name: "label", dataType: "text", visibleTo: ["analyst"] }
+      { name: "category", dataType: "text", visibleTo: ["analyst"] }
+    ]
+  }) {
+    success
+    message
+  }
 }
 ```
 

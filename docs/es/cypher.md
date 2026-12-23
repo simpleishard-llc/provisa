@@ -210,7 +210,57 @@ Cypher llega al mismo pipeline gobernado a través de dos transportes:
 
 ### Analítica de grafos {: #graph-analytics }
 
-`POST /data/graph-analytics` ejecuta una consulta Cypher, construye un grafo NetworkX en memoria a partir de los nodos y aristas resultantes, ejecuta un algoritmo con nombre y combina un diccionario `_analytics` en cada nodo y arista antes de devolverlos como JSON con un campo `elapsed_ms`. Las claves de `_analytics` varían según el algoritmo: la centralidad produce `score`; la detección de comunidades produce `cluster`; k-core produce `core_number`; la centralidad de grado añade `in_degree` y `out_degree`. El endpoint rechaza grafos por encima de un tamaño configurable (10.000 nodos / 50.000 aristas de forma predeterminada) con HTTP 413; Girvan-Newman está limitado a 500 nodos salvo que quien llama pase `force=true`.
+Los algoritmos de grafos se ejecutan con los procedimientos de la biblioteca Graph Data Science de Neo4j, que se llaman con `CALL` por HTTP o Bolt con sus nombres de Neo4j. Proyecte un grafo con nombre, ejecute un algoritmo sobre él y relacione después la respuesta con sus nodos.
+
+| Procedimiento | Qué hace |
+| --- | --- |
+| [`gds.graph.project.cypher`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project-cypher-legacy/) | Proyecta un grafo a partir de dos consultas Cypher: una devuelve el `id` de cada nodo y la otra el `source` y el `target` de cada relación |
+| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | Proyecta todos los nodos de las etiquetas que indique y las relaciones de los tipos que indique entre ellos. Escriba la etiqueta con su dominio, como en `'PetStore:Pets'` |
+| [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Lista sus grafos proyectados |
+| [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Elimina un grafo proyectado |
+| [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Puntúa cada nodo según las relaciones que llegan a él |
+| [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Encuentra los componentes débilmente conexos: grupos de nodos sin ninguna relación entre un grupo y otro |
+| `gds.util.asNode` | Devuelve el nodo que representa un `nodeId` |
+
+Cada algoritmo tiene tres modos. `gds.pageRank.stream` devuelve una fila por nodo, `gds.pageRank.stats` devuelve un resumen de la ejecución y `gds.pageRank.mutate` guarda el resultado como propiedad en el grafo proyectado. `gds.wcc` tiene los mismos tres. Un procedimiento de GDS que no está en la tabla se rechaza por su nombre.
+
+Este ejemplo ordena las mascotas de la demo según sus compañeros. Envíe cada instrucción por separado. Primero, proyecte el grafo:
+
+```cypher
+CALL gds.graph.project.cypher(
+  'companions',
+  'MATCH (p:PetStore:Pets) RETURN id(p) AS id',
+  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN id(a) AS source, id(b) AS target'
+)
+YIELD graphName, nodeCount, relationshipCount
+```
+
+Responde 7 nodos y 6 relaciones. Obtenga las puntuaciones:
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+```
+
+`nodeId` es un entero: el mismo id que los clientes de Neo4j reciben para el nodo. En las dos consultas, `id(p)` lo representa. Las puntuaciones siguen la fórmula de Neo4j, por lo que no se escalan para sumar 1. Pase `nodeId` a `gds.util.asNode` para leer las propias mascotas:
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
+```
+
+| name | score |
+| --- | --- |
+| Rabbit 1 | 0.478 |
+| Lion 3 | 0.395 |
+| Dog 1 | 0.386 |
+
+Elimine el grafo cuando termine:
+
+```cypher
+CALL gds.graph.drop('companions') YIELD graphName
+```
+
+Una proyección se lee con su rol, así que contiene solo los nodos y las relaciones que usted puede ver. Es solo suya y dura lo mismo que su [sesión de grafo](#graph-session). Contiene la estructura del grafo: los pesos de las relaciones, las propiedades semilla y el PageRank personalizado (`sourceNodes`) se rechazan.
 
 ---
 

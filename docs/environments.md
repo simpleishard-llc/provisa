@@ -98,7 +98,7 @@ byte-identical trees.
 
 Merging one environment's model into another updates by identity: every object the source has is created or updated in the target. Objects the source no longer has are removed only when the caller explicitly asks for removals. A merge is one transaction, so if it fails partway the target is left as it was.
 
-Before applying, call the preview endpoint (`GET /{name}/merge-preview`) or pass `dry_run: true`.
+Before applying, call the preview endpoint (`GET /admin/orgs/{org_id}/environments/{name}/merge-preview`) or pass `dry_run: true`.
 The preview runs the same code path the merge uses; it is a `GET` endpoint so a CI script that
 gets the flag wrong cannot accidentally apply the merge it meant to inspect.
 

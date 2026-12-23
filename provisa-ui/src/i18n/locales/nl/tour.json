@@ -1903,12 +1903,12 @@
         "description": "De woorden van de regel staan gedefinieerd in 31 CFR 1010.100: persoon, werkdag, financiële instelling, opsplitsen. Elke definitie is een eigen passage, dus elk begrip komt met de alinea die het definieert."
       },
       "banksecrecyLibrary": {
-        "title": "Bij het model bewaard",
-        "description": "De build van de demo heeft elk gescand document bewaard, zodat de regelgeving als beheerde referentie bij het model blijft: Polly en de agenten van de organisatie citeren de passages wanneer ze antwoorden."
+        "title": "De regelgeving, bewaard als document",
+        "description": "Begrippen zoeken heeft elke gelezen regelgeving bewaard onder Documenten; dit is 31 CFR 1010.311. In dit verhaal is een document de bron: in de passages ervan werden de begrippen van de wet gevonden, Polly citeert die passages wanneer het antwoordt, en het document wordt opnieuw gelezen wanneer de regelgeving verandert."
       },
       "banksecrecyGrounded": {
         "title": "De woorden van de wet, verankerd",
-        "description": "Transaction in currency is het begrip van de regelgeving. De contante transactie van de bank is daar een soort van, dus het begrip bereikt de tabel cash_transactions. Persoon bereikt zo de klanten, en financiële instelling bereikt de filialen van de bank."
+        "description": "Transaction in currency is een begrip dat de scan in de regelgeving vond. De contante transactie van de bank is daar een soort van, dus het begrip bereikt de tabel cash_transactions. Persoon bereikt zo de klanten, en financiële instelling bereikt de filialen van de bank."
       },
       "banksecrecyBusinessDay": {
         "title": "Werkdag, op zijn kolom",

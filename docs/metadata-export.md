@@ -415,7 +415,7 @@ contract for each of its member tables.
 
 ```http
 GET /data-products/{product id}/odps.yaml
-GET /data-products/{product id}/contracts/{source}.{schema}.{table}.yaml
+GET /data-products/{product id}/offers/{offer}/contracts/{source}.{schema}.{table}.yaml
 GET /data-products/{product id}/ontology.ossie.yaml
 ```
 

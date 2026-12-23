@@ -1181,6 +1181,11 @@ class TranslatorExprContext:
         if name == "keys":
             if nm is None and var in t._domain_nodes:
                 return self._union_keys(var)
+            if nm is None and var in t._all_rels_node_vars:
+                # An end of a read of every relationship: those its value holds set.
+                held = self.resolve_element_properties(var)
+                assert held is not None, f"{var} is a node held as its value"
+                return self._set_keys(held)
             if nm is None and var in t._all_rels_rel_vars:
                 # A relationship of a read of every relationship: the properties it holds set.
                 return self._set_keys(exp.column(edge_properties_column(var)), of_relationship=True)
@@ -1290,6 +1295,9 @@ class TranslatorExprContext:
             # A relationship of a read of every relationship: its own properties, held beside
             # its JSON (translator_union._build_all_rels_union).
             return exp.column(edge_properties_column(name))
+        if name in self._t._all_rels_node_vars:
+            # An end of a read of every relationship: the properties its value holds.
+            return _anon("JSON_EXTRACT", exp.column(name), exp.Literal.string("$.properties"))
         return self._properties_object(name)
 
     def _union_keys(self, var: str) -> exp.Expression:

@@ -169,6 +169,12 @@
   font-size: 0.95rem;
   line-height: 1.45;
 }
+.tour-status-waited-on {
+  margin: 8px 0 0;
+  font-size: 0.75rem;
+  opacity: 0.7;
+  overflow-wrap: anywhere;
+}
 .tour-status-spinner {
   width: 26px;
   height: 26px;

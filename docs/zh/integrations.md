@@ -10,7 +10,7 @@
 | Spark、DuckDB、高吞吐量管道 | Arrow Flight（ADBC） | 无限制列式流式传输，直接进入 Arrow 内存 |
 | 服务到服务（类型化契约） | Protobuf gRPC | 按角色生成的 proto；流式行数据；类型安全 |
 | Web 应用、脚本 | HTTP（`/data/graphql`、`/data/sql`） | 无需驱动；标准 HTTP；查询语言可自由选择 |
-| REST 客户端（JSON:API 标准） | `GET /data/jsonapi/{table}` | JSON:API v1.0 信封；通过查询参数提供稀疏字段集、分页、过滤；无需驱动 |
+| REST 客户端（JSON:API 标准） | `GET /data/jsonapi/{domain_id}/{table_name}` | JSON:API v1.0 信封；通过查询参数提供稀疏字段集、分页、过滤；无需驱动 |
 
 ---
 

@@ -234,7 +234,7 @@ Les violations de gouvernance sur `POST /data/sql` renvoient un statut HTTP 403.
 
 Un seul point de terminaison pour tous les langages de requête. Il accepte GraphQL, SQL ou Cypher et détecte lequel il a reçu.
 
-Les requêtes Cypher peuvent aussi être soumises au point de terminaison dédié `POST /query/cypher`.
+Les requêtes Cypher peuvent aussi être soumises au point de terminaison dédié `POST /data/cypher`.
 
 **Corps de la requête :**
 
@@ -366,7 +366,7 @@ Les réponses sont des objets ressource avec `type`/`id`/`attributes`. Aucune ta
 3. Une colonne nommée `id`.
 4. La position de la ressource dans la réponse.
 
-Une recherche de ressource unique (`GET /{type}/{id}`) n'est proposée que lorsque l'id est un vrai identifiant (l'un des trois premiers), pas lorsqu'il s'agit d'une position. Une table identifiée seulement par position répond aux requêtes de liste et aux `include`, mais pas aux recherches de ressource unique.
+Une recherche de ressource unique (`GET /data/jsonapi/{domain_id}/{table_name}/{id}`) n'est proposée que lorsque l'id est un vrai identifiant (l'un des trois premiers), pas lorsqu'il s'agit d'une position. Une table identifiée seulement par position répond aux requêtes de liste et aux `include`, mais pas aux recherches de ressource unique.
 
 Pour `include`, une ressource atteinte par une relation plusieurs-à-un est identifiée par la colonne vers laquelle cette relation pointe. Une ressource atteinte par une relation un-à-plusieurs est identifiée par sa clé primaire quand il y en a une déclarée, sinon par sa position parmi les ressources incluses de son parent. Chaque ligne enfant reste sa propre ressource.
 

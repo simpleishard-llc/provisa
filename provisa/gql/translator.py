@@ -103,6 +103,7 @@ from provisa.gql.translator_helpers import (
     RelEndpoints,
     edge_properties_column,
     oriented_rel,
+    read_as_value,
     via_column,
 )
 from provisa.compiler.sql_types import LeftOut
@@ -614,10 +615,10 @@ def _reads_before_with(with_clause: WithClause) -> set[str]:  # REQ-347
 
 def _properties_read(node: Any, var: str) -> bool:
     """Whether ``node`` (an IR tree) reads the variable ``var``'s properties by name at run
-    time: keys(var), or var[key] of a key that is not a literal."""
+    time: keys(var), properties(var), or var[key] of a key that is not a literal."""
     if (
         isinstance(node, FunctionCall)
-        and node.name.lower() == "keys"
+        and node.name.lower() in ("keys", "properties")
         and len(node.args) == 1
         and isinstance(node.args[0], Variable)
         and node.args[0].name == var
@@ -926,6 +927,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # under the name it now has, with its union's columns (__label, __id, __node and the
         # properties read of it): read where a MATCH draws it, or from a WITH carrying them.
         self._union_columns: dict[str, list[str]] = {}
+        #: A node drawn from a union of types -> the types of its arms, in the union's order.
+        self._union_arms: dict[str, list[NodeMapping]] = {}
+        #: Such a node a hop goes on from -> the one type this reading of the stage reads it as
+        #: (_every_rel_hop).
+        self._union_types: dict[str, NodeMapping] = {}
         # Which of its candidates (_choose) each hop of several is read by here, in the order the
         # stage reads them; the first of each where none is named. And how many each has.
         self._choice: tuple[int, ...] = ()
@@ -1216,6 +1222,21 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 self._split_carried,
                 self._union_columns,
             )
+            # What each name is before the WITH, which reading it from the wrapped stage changes in
+            # place: a node or relationship carried under another name is still found under its own.
+            named = {
+                held: getattr(self, held).copy()
+                for held in (
+                    "_all_rels_node_vars",
+                    "_all_rels_rel_vars",
+                    "_rel_var_types",
+                    "_rel_var_endpoints",
+                    "_rel_var_forward_when",
+                    "_path_vars",
+                    "_path_step_either_way",
+                    "_optional_paths",
+                )
+            }
             self._update_var_table_for_with(with_clause.items, "_inner")
             with_where_expr = self._build_where(with_clause.where)
             exposed = self._split_node_joins()
@@ -1225,6 +1246,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 self._split_carried,
                 self._union_columns,
             ) = before
+            for held, value in named.items():
+                setattr(self, held, value)
             if with_where_expr:
                 # The stage's own columns: a carried node read beside them adds its own (#293).
                 star = (
@@ -2805,6 +2828,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._element_list_labels = element_types
         self._var_table = new_var_table
         self._union_columns = union_columns
+        # The unions a stage draws nodes from, and the type it reads each as, are that stage's.
+        self._union_arms, self._union_types = {}, {}
         self._cte_sources = set(new_var_table.keys())
         self._temporal_kinds = kinds
         self._temporal_zones = zones
@@ -2895,8 +2920,21 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
 
     def _referenced_var_props(self, var: str) -> list[str]:
         """The property names referenced as ``var.prop`` in the statement, in order: in a
-        statement embedded in it (EXISTS { ... }) too, which reads them from this one's row."""
-        return _properties_of(var, _statement_exprs(self._ast))
+        statement embedded in it (EXISTS { ... }) too, which reads them from this one's row; and
+        those read of it under each name a WITH carries it on by (WITH n AS m ... m.prop)."""
+        exprs = _statement_exprs(self._ast)
+        names = [var]
+        for step in self._ast.pipeline:
+            if isinstance(step, WithClause):
+                names += [
+                    i.alias
+                    for i in step.items
+                    if i.alias
+                    and i.alias not in names
+                    and isinstance(i.expression, Variable)
+                    and i.expression.name in names
+                ]
+        return list(dict.fromkeys(p for name in names for p in _properties_of(name, exprs)))
 
     def _required_var_props(self, var: str) -> list[str]:
         """The properties of ``var`` a MATCH's WHERE filters its rows on (_required_properties):
@@ -2953,31 +2991,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             and m.pattern.nodes[0].variable
         }
 
-    def _collect_var_props(self, var: str) -> list[str]:
-        """Return ordered list of property names referenced as var.prop in the AST.
-
-        When the var appears bare in RETURN (e.g. ``RETURN n``) with no explicit
-        property projections, all properties from the domain's node types are
-        included, for a union over its relationships to carry its ends with.
-        """
-        props = self._referenced_var_props(var)
-        returned_bare = self._ast.return_clause is not None and any(
-            isinstance(item.expression, Variable) and item.expression.name == var
-            for item in self._ast.return_clause.items
-        )
-        if var in self._domain_nodes and returned_bare and not props:
-            domain = self._domain_nodes[var]
-            type_labels = (
-                list(self._lm.nodes.keys())
-                if domain == "__all__"
-                else self._lm.domains.get(domain, [])
-            )
-            _reserved = {"id", "label"}
-            all_props: set[str] = set()
-            for label in type_labels:
-                nm = self._lm.nodes.get(label)
-                if nm:
-                    all_props.update(k for k in nm.properties.keys() if k not in _reserved)
-            props = sorted(all_props)
-
-        return props
+    def _reads_value(self, var: str | None) -> bool:
+        """Whether the statement reads ``var`` as a value (read_as_value)."""
+        return var is not None and read_as_value(var, self._ast)

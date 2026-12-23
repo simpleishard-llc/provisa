@@ -22,7 +22,7 @@ import { ONTOLOGY_SETTINGS, savedGraphSettings } from "../pages/tables/profile3d
 const LISTED = { shown: ["3", "7"], leftOut: () => null };
 
 function Page() {
-  const { ontology, selectedId } = useGlossaryPanel(false, LISTED);
+  const { ontology, selectedId } = useGlossaryPanel(false, LISTED, []);
   return <div data-testid="page">{`${ontology ? "graph" : "terms"}:${selectedId}`}</div>;
 }
 

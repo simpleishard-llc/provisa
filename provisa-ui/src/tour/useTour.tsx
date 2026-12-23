@@ -74,7 +74,7 @@ import { getStored, getStoredJson, removeStored, setStored } from "../lib/browse
 import { readBulk, removeBulk, writeBulk } from "../lib/bulkStorage";
 import { kept } from "../lib/resultWithQuery";
 import { runUiActions } from "../mcp/uiActions";
-import { ANCHOR_WAIT_MS, waitForElement, watchStepStops } from "./waitForElement";
+import { ANCHOR_WAIT_MS, ElementNotFound, waitForElement, watchStepStops } from "./waitForElement";
 import { keepClearOf } from "./clearOfGraph";
 import { TourRunningContext } from "./tourRunning";
 import { TourStatusOverlay } from "./TourStatusOverlay";
@@ -422,7 +422,7 @@ export type TourStatus =
   | { kind: "waiting"; step: number }
   // `reason`: what the page said of a step whose object does not exist (REQ-2052), or the error
   // of a page read that failed.
-  | { kind: "stuck"; step: number; reason?: string }
+  | { kind: "stuck"; step: number; reason?: string; waitedOn?: string }
   // A launch whose read of what the org has failed: `error` is the read's own message, shown in
   // the stuck card; Retry runs `launch` again with the same arguments.
   | { kind: "startFailed"; error: string; launch: LaunchArgs }
@@ -886,7 +886,14 @@ export function TourProvider({ children }: { children: ReactNode }) {
               document.body.classList.remove(ACTING_CLASS);
             }
             if (cancelled) return;
-            if (!acted.success) throw new Error(`Tour: ${acted.steps[acted.steps.length - 1]}`);
+            if (!acted.success) {
+              // REQ-2052: a step whose action could not be done stops naming why (the element the
+              // screen never drew), not as a page still loading. A reason the page gave first
+              // (its refusal, its failed read) stands: it is what stopped the action.
+              const why = acted.steps[acted.steps.length - 1];
+              absentReason ??= why;
+              throw new Error(`Tour: ${why}`);
+            }
           }
         }
         // Gate on the destination page's own content, not just `step.element` — that selector
@@ -1111,18 +1118,21 @@ export function TourProvider({ children }: { children: ReactNode }) {
         // Next is clicked, which is the delay that makes an advance feel dead on a loaded machine.
         // The NEXT step on this itinerary, which is not i + 1 when a step between them was dropped.
         if (!isLast) warmStep(steps[pos + 1]);
-      } catch {
+      } catch (failed) {
         settle();
         // The anchor never appeared: the page is still working, or this step's target is gone
         // (layout changed / gated by permission). The two are indistinguishable from here, so
         // hand the choice to the visitor — Retry re-enters the step, Skip moves past it, Exit
         // leaves with the position saved. The tour is not ended and progress is not discarded.
         if (cancelled) return;
-        setStatus(
-          absentReason === null
-            ? { kind: "stuck", step: i }
-            : { kind: "stuck", step: i, reason: absentReason },
-        );
+        // REQ-2052: a wait that timed out names the selector it waited on (a step's clickBefore,
+        // readySelector or anchor), so a stop says which of them never came.
+        setStatus({
+          kind: "stuck",
+          step: i,
+          ...(absentReason === null ? {} : { reason: absentReason }),
+          ...(failed instanceof ElementNotFound ? { waitedOn: failed.selector } : {}),
+        });
       }
     })();
     return () => {

@@ -95,7 +95,7 @@
     "ownLogHelp": "在此数据源上运行了什么、何时运行、由谁运行，存为单独的表。关闭后，已读取的行会保留。",
     "ownLogTable": "日志表",
     "neverRead": "{{table}}：尚未读取",
-    "lastRead": "{{table}}：{{rows}} 行，上次读取 {{at}}",
+    "lastRead": "{{table}}：{{rows}} 行，上次读取 <at/>",
     "offer": "数据源 {{source}} 正在读取此数据库的日志。将日志附加到此数据源，可保留其表、行和读取位置。",
     "attach": "附加日志",
     "linePrefix": "行前缀",
