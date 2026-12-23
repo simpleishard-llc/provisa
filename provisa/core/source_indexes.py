@@ -54,6 +54,7 @@ that form, and its landing makes them again. A build of the model reads no quiet
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -165,6 +166,8 @@ Indexes = Mapping[tuple[str, str], TableIndexes | tuple[tuple[str, ...], ...]]
 
 #: How often the indexes are read again (REQ-2404, amended 2026-12-13).
 MINUTES = 5
+#: Names another period, in minutes, for a test of what the schedule does over several of them.
+MINUTES_ENV = "PROVISA_SOURCE_INDEXES_MINUTES"
 JOB_ID = "source_indexes"
 
 #: The turn of Provisa's own copies, beside each source's by its id.
@@ -737,10 +740,19 @@ def schedule(scheduler: Any) -> None:
 
     scheduler.add_job(
         read_every_runtime,
-        trigger=IntervalTrigger(minutes=MINUTES),
+        trigger=IntervalTrigger(seconds=period_s()),
         id=JOB_ID,
         name="sources:indexes",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
     )
+
+
+def period_s() -> int:
+    """The seconds the indexes are read again after: :data:`MINUTES`, which REQ-2404 states,
+    unless :data:`MINUTES_ENV` names another number of minutes for a test."""
+    named = os.environ.get(MINUTES_ENV)
+    # REQ-2404 (amended 2026-12-13) states 5 minutes; the setting exists only for a test to run
+    # several periods in its time (REQ-2404, amended 2026-12-23).
+    return round((MINUTES if named is None else float(named)) * 60)
