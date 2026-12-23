@@ -12,7 +12,8 @@
 
 Used on the SQL Polly hands on (provisa/api/mcp/chat.py): a model writes reserved words as
 column names (``order``, ``user``) unquoted, and the query then fails. Unquoted names are folded to
-lower case first, as Postgres folds them, so quoting changes no name's meaning.
+lower case first, as Postgres folds them, so quoting changes no name's meaning. A function's name
+stays as written: a command is called by its own name, which the generator would write in capitals.
 """
 
 from __future__ import annotations
@@ -35,7 +36,9 @@ def quote_identifiers(sql: str) -> tuple[str, str | None]:
         return sql, str(exc)
     return (
         ";\n".join(
-            normalize_identifiers(s, dialect=_DIALECT).sql(dialect=_DIALECT, identify=True)
+            normalize_identifiers(s, dialect=_DIALECT).sql(
+                dialect=_DIALECT, identify=True, normalize_functions=False
+            )
             for s in statements
         ),
         None,
