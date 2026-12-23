@@ -244,7 +244,7 @@ def test_a_landed_input_wires_only_its_own_orgs_waiting_views(two_orgs):
 
     state, _drained = two_orgs
     jobs: list[str] = []
-    sched = SimpleNamespace(add_job=lambda _fn, id, replace_existing: jobs.append(id))
+    sched = SimpleNamespace(add_job=lambda _fn, id, replace_existing, **_kw: jobs.append(id))
     for org in (_ACME, _GLOBEX):  # each org's views wait on its own crm.orders
         with _in(org):
             state.views_awaiting_input = {f"{org}.mv_view_daily": {"crm/api.orders"}}

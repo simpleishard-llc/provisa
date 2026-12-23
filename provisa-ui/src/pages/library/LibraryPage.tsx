@@ -62,6 +62,7 @@ import { useViewDomains } from "../../lib/viewDomains";
 import { useUrlFilter } from "../../components/list/useUrlFilter";
 import { useListSortGroup, type ListColumn } from "../../components/list/useListSortGroup";
 import { CountStrip } from "../../components/list/CountStrip";
+import { FilterLine } from "../../components/list/FilterLine";
 import { statusNarrowing, useStatusFilter } from "../../components/list/statusFilter";
 import { PageLoading } from "../../components/PageLoading";
 import { useCapability } from "../../hooks/useCapability";
@@ -340,12 +341,36 @@ export function LibraryPage() {
   return (
     <div className="page page-sticky-head" data-tour="reference-library">
       <div className="page-header">
-        <FilterInput
-          value={search}
-          onChange={setSearch}
-          placeholder={t("referenceLibrary.filterPlaceholder")}
-          testId="reflib-filter"
-          remember="library"
+        {/* REQ-2277 (amended 2026-12-22): the status pills on the filter's line. */}
+        <FilterLine
+          filter={
+            <FilterInput
+              value={search}
+              onChange={setSearch}
+              placeholder={t("referenceLibrary.filterPlaceholder")}
+              testId="reflib-filter"
+              remember="library"
+            />
+          }
+          counts={
+            <CountStrip
+              items={counted}
+              status={{
+                of: documentStatusOf,
+                values: [
+                  { value: "kept", label: t("referenceLibrary.statusKept"), color: "green" },
+                  {
+                    value: "proposed",
+                    label: t("referenceLibrary.statusProposed"),
+                    color: "yellow",
+                  },
+                ],
+                active: documentStatus,
+                onSelect: setDocumentStatus,
+              }}
+              testId="reflib-counts"
+            />
+          }
         />
         <PageActions>
           <PageCommand
@@ -454,23 +479,6 @@ export function LibraryPage() {
                   setOpenCollection(openCollection === id ? null : id);
                 })
               }
-            />
-            <CountStrip
-              items={counted}
-              status={{
-                of: documentStatusOf,
-                values: [
-                  { value: "kept", label: t("referenceLibrary.statusKept"), color: "green" },
-                  {
-                    value: "proposed",
-                    label: t("referenceLibrary.statusProposed"),
-                    color: "yellow",
-                  },
-                ],
-                active: documentStatus,
-                onSelect: setDocumentStatus,
-              }}
-              testId="reflib-counts"
             />
             <ListTable testId="reflib-table">
               <ListHead

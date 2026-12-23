@@ -53,7 +53,14 @@ on:
         type: number
         default: 30
       java:
-        description: Java 21 with the Maven cache (the JDBC driver's integration test).
+        description: Java 21 (the JDBC driver's integration test).
+        type: boolean
+        default: false
+      jdbc-driver-maven:
+        description: >-
+          Restore the Maven repository the JDBC driver's verify needs into ~/.m2/repository; the
+          caller fills it in a job this one needs (integration-suite-lanes.yml jdbc-driver-maven),
+          so no lane asks Maven Central for it.
         type: boolean
         default: false
       trino-plugins:
@@ -322,7 +329,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: maven
+
+      # Not setup-java's `cache: maven`: that entry is the unit job's `mvn test` set, without the
+      # package- and verify-phase plugins (release 520 run 51126072038: HTTP 429 fetching them).
+      # A miss fails here, naming the key, rather than sending every core lane to Maven Central.
+      - name: Restore the JDBC driver's Maven repository
+        if: inputs.jdbc-driver-maven
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository
+          key: jdbc-driver-verify-m2-${{ hashFiles('jdbc-driver/pom.xml') }}
+          fail-on-cache-miss: true
 
       - name: Restore Trino plugins
         id: trino-plugins

@@ -276,6 +276,7 @@ class AppState:
     _hot_refresh_task: LongLived | None = None
     _replica_hot_task: LongLived | None = None  # REQ-826: the Hot promotion evaluation
     _temp_keeper_task: LongLived | None = None  # REQ-1926: the keeper of sessions' temp tables
+    _replica_facts_task: LongLived | None = None  # REQ-2404: re-reads replica records
     _graph_session_task: LongLived | None = None  # REQ-2176: the sweep of graph sessions
     _resume_watch_task: LongLived | None = None  # REQ-2006: reconnects after a VM resume
     _term_scan_task: LongLived | None = None  # REQ-2179: the watch over document scans
@@ -1365,6 +1366,15 @@ class AppState:
         self._active_runtime().role_chains = value
 
     @property
+    def inactivity_rule(self) -> bool:
+        # REQ-2077: a role of this build sets inactivity_days (GovernedModel.inactivity_rule).
+        return self._active_runtime().inactivity_rule
+
+    @inactivity_rule.setter
+    def inactivity_rule(self, value: bool) -> None:
+        self._active_runtime().inactivity_rule = value
+
+    @property
     def compiled_query_cache(self) -> "CompiledQueryCache":
         # REQ-1877: per-org compiled-query-outcome cache — see provisa/compiler/compiled_query_cache.py.
         return self._active_runtime().compiled_query_cache
@@ -1949,12 +1959,8 @@ async def _load_and_build(
     # REQ-2095: a ${secret:NAME} its demo declares, before the org's vault is bound.
     with resolving(launched_directory(_launch_config), state.org_id):
         config = parse_config_dict(raw_config)
-    # A configured embedding model whose provider library is not installed stops the start here,
-    # naming the model and the extra, rather than failing at its first embedding in a background
-    # task (the glossary's term embeddings, catalog search, the reference library).
-    from provisa.vector.providers import require_provider_libraries
-
-    require_provider_libraries(config.vector_models)
+    # REQ-2443: an embedding model whose provider library is not installed does not stop the
+    # start; its use is refused naming the extra (vector.providers.require_provider_library).
     state.config = config
     state.multitenancy = config.multitenancy
     # REQ-1337: org_admin holds the platform_settings right only in a single-tenant deployment.
@@ -3678,6 +3684,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.relationships = model.relationships
     _rt.roles = model.roles
     _rt.role_chains = model.role_chains
+    _rt.inactivity_rule = model.inactivity_rule
     _rt.withdrawn_table_ids = prod_rt.withdrawn_table_ids
     _rt.view_context = model.view_context
     _rt.view_path_map = model.view_path_map
@@ -3943,6 +3950,8 @@ async def _load_roles(conn: Any) -> list[dict[str, Any]]:
                     # REQ-005, REQ-1919: the role's own ceiling and join guard, as stored.
                     _roles_t.c.max_rows,
                     _roles_t.c.relationship_guard,
+                    # REQ-2077: whether a grant of the role is removed for going unused.
+                    _roles_t.c.inactivity_days,
                 )
             )
         ).fetchall()
@@ -4348,6 +4357,10 @@ async def _rebuild_schemas_impl(
         expand_meta_grants(tables, roles)  # REQ-1132
         expand_write_grants(tables, role_parents_by_id)  # REQ-2074
         state.role_chains = role_chains_by_id
+        # REQ-2077 (amended 2026-12-21): whether a grant's use has a reader at all.
+        from provisa.auth.role_grants import inactivity_rule
+
+        state.inactivity_rule = inactivity_rule(roles)
 
         # Merge PG-stored allowed_domains into state; inject source naming into table dicts.
         for src_id, src_row in sources.items():
@@ -5485,6 +5498,8 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
         await _stop_long_lived(state._term_scan_task)
     if state._temp_keeper_task:
         await _stop_long_lived(state._temp_keeper_task)
+    if state._replica_facts_task:
+        await _stop_long_lived(state._replica_facts_task)
     if state._request_rates_task:
         await _stop_long_lived(state._request_rates_task)
     if state.hot_manager is not None:
@@ -5775,6 +5790,17 @@ def create_app() -> FastAPI:
     async def _function_refused_handler(_req: _Request, exc: _FunctionRefused):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
         """REQ-2167: a function the routed dialect neither has nor has a form of: refused by name,
         never an engine's error."""
+        return _JSONResponse(
+            status_code=422,
+            content={"detail": str(exc), "code": exc.code, "params": exc.params},
+        )
+
+    from provisa.vector.providers import EmbeddingLibraryMissing as _EmbeddingLibraryMissing
+
+    @app.exception_handler(_EmbeddingLibraryMissing)
+    async def _embedding_library_missing_handler(_req: _Request, exc: _EmbeddingLibraryMissing):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
+        """REQ-2443: a use of an embedding model whose provider library is not installed (a bare
+        pip install has no vector extra): refused by name, naming the extra that installs it."""
         return _JSONResponse(
             status_code=422,
             content={"detail": str(exc), "code": exc.code, "params": exc.params},

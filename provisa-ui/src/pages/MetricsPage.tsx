@@ -58,6 +58,7 @@ import {
   ListPager,
 } from "../components/list/ListTable";
 import { CountStrip } from "../components/list/CountStrip";
+import { FilterLine } from "../components/list/FilterLine";
 import { useListSortGroup, type ListColumn } from "../components/list/useListSortGroup";
 import { PageLoading } from "../components/PageLoading";
 import { listGlossaryTerms } from "../api/glossary";
@@ -596,11 +597,23 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
     // The list and its panel share the height the heading leaves; each scrolls by itself.
     <div className="page page-sticky-head">
       <div className="page-header">
-        <FilterInput
-          value={search}
-          onChange={setSearch}
-          placeholder={t("metricsPage.filterPlaceholder")}
-          testId="metrics-filter"
+        {/* REQ-2277 (amended 2026-12-22): the count on the filter's line. Rule 12: the total alone.
+            The list holds only metrics in service (a retired metric is not listed, REQ-2248), so
+            it has no status to count. */}
+        <FilterLine
+          filter={
+            <FilterInput
+              value={search}
+              onChange={setSearch}
+              placeholder={t("metricsPage.filterPlaceholder")}
+              testId="metrics-filter"
+            />
+          }
+          counts={
+            !(loading && metrics.length === 0) && (
+              <CountStrip items={shownMetrics} testId="metrics-counts" />
+            )
+          }
         />
         <PageActions>
           {/* The opener is hidden while a metric form is open (the form ends in Save, Cancel). */}
@@ -656,9 +669,6 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
           }}
           list={
             <>
-              {/* REQ-2277 rule 12: the total alone. The list holds only metrics in service (a
-                  retired metric is not listed, REQ-2248), so it has no status to count. */}
-              <CountStrip items={shownMetrics} testId="metrics-counts" />
               {!readOnly && (
                 <ListBulkBar
                   selection={selection}

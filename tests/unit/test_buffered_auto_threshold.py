@@ -101,6 +101,7 @@ def _plan(auto_deliver):
     from provisa.transpiler.router import Route
 
     return P._Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.ENGINE,
         sql="SELECT n FROM t",

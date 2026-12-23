@@ -102,13 +102,15 @@ def runtime_key(org_id: str, env: str | None = None) -> str:
     return f"{org_id}_env_{env}"
 
 
-#: What a request or a listing fills in from the model, which changes no plan.
+#: What a request or a listing fills in from the model, or the push wiring notes of its slots for
+#: its next run, which changes no plan.
 _DECIDES_NO_PLAN = frozenset(
     {
         "attach_failures",
         "grpc_descriptor",
         "index_stamp",
         "json_form_change",
+        "logical_slot_sources",
         "mcp_catalog_index",
         "source_rows",
         "unreached_retry_at",
@@ -399,6 +401,7 @@ class OrgRuntime:
     roles = ModelPart[dict[str, dict]]()
     surfaces = ModelPart[dict[str, RoleSurface | LazySurface]]()
     role_chains = ModelPart[dict[str, list[str]]]()
+    inactivity_rule = ModelPart[bool]()
     meta_roles = ModelPart[dict]()
     meta_qualifiers = ModelPart[dict]()
     masking_rules = ModelPart[dict[Any, Any]]()

@@ -37,7 +37,7 @@ import time
 import pytest
 
 from provisa.core import config_watch, settings_registry
-from tests.integration.cross_worker_evidence import Worker
+from tests.integration.cross_worker_evidence import Worker, one_connection_per_worker
 from tests.integration.worker_boot_harness import WorkerBoot
 
 pytestmark = [pytest.mark.integration]
@@ -86,34 +86,6 @@ def _every_worker(workers: list[Worker], key: str, expect: dict) -> None:
     raise AssertionError(f"{key}: not every worker reports {expect} — {shown}")
 
 
-def _one_connection_per_worker(port: int, workers: int) -> list[Worker]:
-    """One keep-alive connection pinned to each worker process.
-
-    Connections are opened in simultaneous bursts and all held until every worker is found: the
-    workers share one listening socket, and the kernel hands a lone connection to whichever
-    worker it woke last — opened one at a time, hundreds can land on the same few workers.
-    """
-    from concurrent.futures import ThreadPoolExecutor
-
-    seen: dict[str, Worker] = {}
-    spare: list[Worker] = []
-    try:
-        for _ in range(25):
-            with ThreadPoolExecutor(max_workers=32) as pool:
-                burst = list(pool.map(lambda _i: Worker(port), range(32)))
-            for w in burst:
-                if w.boot_id in seen:
-                    spare.append(w)
-                else:
-                    seen[w.boot_id] = w
-            if len(seen) == workers:
-                break
-    finally:
-        for w in spare:
-            w.conn.close()
-    return list(seen.values())
-
-
 # The boot org named "default" and a named one (ORG_ID): a reload of a named boot org once looked
 # for "default" and reloaded nothing (REQ-1914), which a launch on "default" alone cannot see.
 @pytest.fixture(
@@ -137,7 +109,7 @@ def launch(request):
 
 @pytest.fixture
 def workers(launch):
-    pinned = _one_connection_per_worker(launch.ports["http"], _WORKERS)
+    pinned = one_connection_per_worker(launch.ports["http"], _WORKERS)
     assert len(pinned) == _WORKERS, f"reached {len(pinned)} of {_WORKERS} workers"
     yield pinned
     for w in pinned:
@@ -256,7 +228,7 @@ def test_a_restart_setting_is_pending_on_every_worker_and_in_force_after_the_res
     try:
         relaunched.start()
         relaunched.wait_all_ready(timeout=300)
-        after = _one_connection_per_worker(relaunched.ports["http"], _WORKERS)
+        after = one_connection_per_worker(relaunched.ports["http"], _WORKERS)
         assert len(after) == _WORKERS
         for w in after:
             by_key, payload, _ = _get(w)

@@ -23,13 +23,13 @@ The package comes from one of two places, each with its own test file:
   PROVISA_QUICKSTART_WHEEL (.github/workflows/pip-quickstart.yml builds it with
   scripts/build-wheel.sh). It runs only in that workflow, the one place the wheel is built.
 
-Three requirements are installed: the documented one (commands.REQUIREMENT) and the two shorter
-ones the pages gave before it. ``provisa[embedded]`` starts the demo too (docs/cli.md gives it for
-``provisa run``); the bare ``provisa`` stops at startup, because the default config's embedding
-model needs the ``embedded`` extra's sentence-transformers, so the check holds that refusal.
+Three requirements are installed, and each starts the demo: the documented bare ``provisa``
+(commands.REQUIREMENT, REQ-2443) and the two with extras the pages gave before it. The bare install
+has no embedding library (the vector extra's sentence-transformers), so on it a use of the default
+config's embedding model, a catalog search, is refused naming the extra.
 """
 
-# Requirements: REQ-1126
+# Requirements: REQ-1126, REQ-2443
 
 from __future__ import annotations
 
@@ -38,12 +38,16 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
 
 from provisa.core.port_lease import lease_ports
+from provisa.runtime_deps.stage_pgwire_bundles import SEED_ENV
 from tests.quickstart import commands
 
 _INSTALL_SECONDS = 1800
@@ -52,11 +56,19 @@ _REQUEST_SECONDS = 120.0
 
 #: The requirements that start the demo: the documented one first.
 STARTING = {
-    "embedded-demo": commands.REQUIREMENT,
+    "bare": commands.REQUIREMENT,
+    "embedded-demo": "provisa[embedded,demo]",
     "embedded": "provisa[embedded]",
 }
-#: The bare package: no embedding library, so the default config's model is refused at startup.
-BARE = "provisa"
+#: The requirements without the vector extra: a catalog search is refused naming it.
+WITHOUT_VECTOR = {commands.REQUIREMENT}
+#: The bare package as the current PyPI release has it: v0.1.0-alpha.519 predates REQ-2443 and
+#: refuses the default config's embedding model at startup (run 51149019128), so the PyPI file
+#: checks that refusal and starts the demo with the extras only. The wheel built from this
+#: checkout starts the demo bare (STARTING). The PyPI file moves to STARTING with the first
+#: release that carries REQ-2443.
+BARE = commands.REQUIREMENT
+STARTING_RELEASED = {name: req for name, req in STARTING.items() if req != BARE}
 
 
 def _tail(path: Path, chars: int = 6000) -> str:
@@ -72,15 +84,21 @@ def _run_logged(args: list[str], log: Path, env: dict[str, str], timeout: float)
         ).returncode
 
 
-def _clean_env(home: Path) -> dict[str, str]:
-    """A new user's shell: PATH, a locale and a HOME of its own. The licensing sandbox and the
-    session's discarding telemetry receiver (tests/conftest.py) are kept, so the installed Provisa
-    writes no licensing state and exports nowhere outside the test."""
+def _clean_env(home: Path, tmp: Path) -> dict[str, str]:
+    """A new user's shell: PATH, a locale, and a HOME and TMPDIR of its own. The licensing sandbox
+    and the session's discarding telemetry receiver (tests/conftest.py) are kept, so the installed
+    Provisa writes no licensing state and exports nowhere outside the test.
+
+    The runner's pgwire bundle seed (``SEED_ENV``) is kept when the session names one: the
+    quick start workflow restores the bundles its priming job staged and names them, so the
+    install's real stager copies them and asks Maven Central nothing (run 51115934409: HTTP 429).
+    Without one the stager fetches as a user's install does: the design, as tests/pgwire_bundles.py
+    gives an image build its bundles only when named, not a fallback."""
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": str(home),
         "LANG": "C.UTF-8",
-        "TMPDIR": str(home / "tmp"),
+        "TMPDIR": str(tmp),
     }
     for kept in (
         "PROVISA_LICENSING_SANDBOX_DIR",
@@ -88,6 +106,8 @@ def _clean_env(home: Path) -> dict[str, str]:
         "OTEL_EXPORTER_OTLP_PROTOCOL",
     ):
         env[kept] = os.environ[kept]
+    if SEED_ENV in os.environ:
+        env[SEED_ENV] = os.environ[SEED_ENV]
     return env
 
 
@@ -169,50 +189,82 @@ def _stop(process: subprocess.Popen) -> None:
             process.wait()
 
 
-def _installed(requirement: str, tmp_path: Path) -> tuple[Path, dict[str, str]]:
+@contextmanager
+def case_env(tmp_path: Path) -> Iterator[dict[str, str]]:
+    """The case's shell: HOME in ``tmp_path``, and a TMPDIR of its own outside it, as short as a
+    login's /tmp. The embedded PostgreSQL opens its unix socket in its data directory under HOME,
+    or in TMPDIR when that path is too long for a socket (107 bytes on Linux). A CI case directory
+    is long enough to rule out both under ``tmp_path`` (pip quick start run 51110256406)."""
     home = tmp_path / "home"
-    (home / "tmp").mkdir(parents=True)
-    env = _clean_env(home)
-    return _install(tmp_path, requirement, env), env
+    home.mkdir()
+    tmp = Path(tempfile.mkdtemp(prefix="pq-"))
+    try:
+        yield _clean_env(home, tmp)
+    finally:
+        shutil.rmtree(tmp)
 
 
 def check_starts_the_demo(requirement: str, tmp_path: Path) -> None:
     """``pip install <requirement>`` starts the demo: the UI's page and the first query answer."""
-    bin_dir, env = _installed(requirement, tmp_path)
-    process, api, ui = _start(tmp_path, bin_dir, env)
-    log = tmp_path / "provisa.log"
-    try:
-        _wait_for_ready(process, api, log)
-        # What a browser asks for: the UI port answers other clients (Neo4j's discovery) too.
-        page = httpx.get(
-            f"http://127.0.0.1:{ui}/", headers={"Accept": "text/html"}, timeout=_REQUEST_SECONDS
-        )
-        assert page.status_code == 200, f"the UI answered {page.status_code}:\n{page.text[:2000]}"
-        assert "<html" in page.text.lower(), f"the UI's page is not HTML:\n{page.text[:2000]}"
-        # The quick start's curl, as given: no headers but the content type.
-        resp = httpx.post(
-            f"http://127.0.0.1:{api}/data/sql",
-            json={"sql": commands.FIRST_QUERY},
-            timeout=_REQUEST_SECONDS,
-        )
-        assert resp.status_code == 200, (
-            f"the first query answered {resp.status_code}: {resp.text[:2000]}\n{_tail(log)}"
-        )
-        rows = resp.json()["data"]["sql"]
-        assert len(rows) == 5, f"the first query returned {rows!r}"
-    finally:
-        _stop(process)
+    with case_env(tmp_path) as env:
+        bin_dir = _install(tmp_path, requirement, env)
+        process, api, ui = _start(tmp_path, bin_dir, env)
+        log = tmp_path / "provisa.log"
+        try:
+            _wait_for_ready(process, api, log)
+            # What a browser asks for: the UI port answers other clients (Neo4j's discovery) too.
+            page = httpx.get(
+                f"http://127.0.0.1:{ui}/", headers={"Accept": "text/html"}, timeout=_REQUEST_SECONDS
+            )
+            assert page.status_code == 200, (
+                f"the UI answered {page.status_code}:\n{page.text[:2000]}"
+            )
+            assert "<html" in page.text.lower(), f"the UI's page is not HTML:\n{page.text[:2000]}"
+            # The quick start's curl, as given: no headers but the content type.
+            resp = httpx.post(
+                f"http://127.0.0.1:{api}/data/sql",
+                json={"sql": commands.FIRST_QUERY},
+                timeout=_REQUEST_SECONDS,
+            )
+            assert resp.status_code == 200, (
+                f"the first query answered {resp.status_code}: {resp.text[:2000]}\n{_tail(log)}"
+            )
+            rows = resp.json()["data"]["sql"]
+            assert len(rows) == 5, f"the first query returned {rows!r}"
+            if requirement.split(" @ ", 1)[0] in WITHOUT_VECTOR:
+                _check_search_refused_naming_the_extra(api, log)
+        finally:
+            _stop(process)
 
 
 def check_bare_install_refuses(requirement: str, tmp_path: Path) -> None:
-    """``pip install provisa`` carries no embedding library; startup names what to install."""
-    bin_dir, env = _installed(requirement, tmp_path)
-    process, _, _ = _start(tmp_path, bin_dir, env)
-    log = tmp_path / "provisa.log"
-    try:
-        code = process.wait(timeout=_BOOT_SECONDS)
-    finally:
-        _stop(process)
-    text = _tail(log, 20000)
-    assert code != 0, f"provisa run --demo exited 0:\n{text}"
-    assert "EmbeddingLibraryMissing" in text and "sentence_transformers" in text, text
+    """The current PyPI release: ``pip install provisa`` carries no embedding library, and startup
+    stops naming what to install."""
+    with case_env(tmp_path) as env:
+        bin_dir = _install(tmp_path, requirement, env)
+        process, _, _ = _start(tmp_path, bin_dir, env)
+        log = tmp_path / "provisa.log"
+        try:
+            code = process.wait(timeout=_BOOT_SECONDS)
+        finally:
+            _stop(process)
+        text = _tail(log, 20000)
+        assert code != 0, f"provisa run --demo exited 0:\n{text}"
+        assert "EmbeddingLibraryMissing" in text and "sentence_transformers" in text, text
+
+
+def _check_search_refused_naming_the_extra(api: int, log: Path) -> None:
+    """A catalog search embeds with the default config's local model; without the vector extra
+    it is refused by name, naming the extra that installs the library (REQ-2443)."""
+    resp = httpx.post(
+        f"http://127.0.0.1:{api}/admin/mcp/search-catalog",
+        json={"query": "pet inquiries", "k": 3},
+        timeout=_REQUEST_SECONDS,
+    )
+    assert resp.status_code == 422, (
+        f"the catalog search answered {resp.status_code}: {resp.text[:2000]}\n{_tail(log)}"
+    )
+    body = resp.json()
+    assert body["code"] == "ai_models.embedding_library_missing", body
+    assert body["params"]["extra"] == "vector", body
+    assert "pip install 'provisa[vector]'" in body["detail"], body

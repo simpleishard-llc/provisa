@@ -47,6 +47,14 @@
     "port": "Porta",
     "database": "Banco de dados",
     "username": "Nome de usuário",
-    "password": "Senha"
+    "password": "Senha",
+    "textProposalsHeading": "Colunas em linguagem natural propostas ({{count}})",
+    "textProposalsHelp": "Uma amostra de cada tabela que esta importação registrou pela primeira vez propõe quais de suas colunas de texto se leem como linguagem natural. Nada é marcado por isso: marque uma coluna com natural_language em sua tabela para que seu texto seja incorporado e pesquisado.",
+    "textProposalTable": "Tabela",
+    "textProposalColumns": "Colunas em linguagem natural",
+    "textProposalFailed": "Não foi possível ler a amostra: {{error}}",
+    "textProposalNotRead": "Esta fonte não fornece amostra, portanto nada é proposto.",
+    "textProposalSourceDeclares": "Sua fonte declara as próprias colunas em linguagem natural.",
+    "textProposalSuggestsKey": "A amostra sugere {{column}}."
   }
 }

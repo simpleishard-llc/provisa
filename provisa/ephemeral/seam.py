@@ -29,7 +29,7 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.compiler.temp_tables import TempSession
-from provisa.cypher.parser import CypherParseError, writes_in
+from provisa.cypher.parser import CypherParseError, has_write_clause
 from provisa.ephemeral import read, store, then
 from provisa.ephemeral.delete import Deleted, delete, delete_bound
 from provisa.ephemeral.indexes import Indexed, index_statement, is_index_statement
@@ -95,7 +95,7 @@ async def _write(
 ) -> Created | Deleted | Labelled | Propertied | Indexed | Answered | None:
     if session is None:
         return None
-    if not writes_in(statement) and not is_index_statement(statement):
+    if not has_write_clause(statement) and not is_index_statement(statement):
         # A read: every write below is named by its write clause (CREATE, MERGE, DELETE, SET,
         # REMOVE), so a statement holding none is the surface's own read, never parsed here.
         return None
@@ -125,7 +125,9 @@ async def _write(
             return await write_labels_bound(
                 split.head, params, model, session, state, run_read, keep
             )
-        return await write_props(split.head, params, model, session, state, run_read, keep)
+        return await write_props(
+            split.head, params, model, session, state, run_read, run_write, keep
+        )
 
     async def again(statement: str, values: dict[str, Any]) -> Any:
         return await write(statement, values, model, session, state, run_read, run_write)
@@ -145,7 +147,7 @@ async def _write(
     labelled = await write_labels(statement, params, model, session, state, run_read)
     if labelled is not None:
         return labelled
-    done = await write_props(statement, params, model, session, state, run_read)
+    done = await write_props(statement, params, model, session, state, run_read, run_write)
     return None if done is None else done[0]
 
 

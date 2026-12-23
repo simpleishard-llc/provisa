@@ -257,6 +257,12 @@
       "role_grant_notice_days": {
         "label": "Aviso antes que uma concessão de função ou suas entradas terminem",
         "help": "Quantos dias antes que uma concessão de função, ou uma de suas entradas de direito, termine, ou que a concessão seja removida por falta de uso, o titular e os administradores da organização recebem um e-mail."
+      },
+      "approval_hook": {
+        "remember_s": {
+          "label": "Lembrar aprovações durante",
+          "help": "Quantos segundos a resposta do serviço de aprovação a uma consulta é reutilizada para a mesma consulta da mesma pessoa; 0, o padrão, pergunta ao serviço todas as vezes. Ativado, o serviço deixa de ver cada consulta, e uma alteração no serviço leva até este tempo para ter efeito. Comandos e gravações são sempre perguntados. Uma alteração vale a partir da próxima consulta, sem reiniciar."
+        }
       }
     },
     "server": {

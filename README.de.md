@@ -227,11 +227,11 @@ Eine Rolle mit Domänenzugriff, RLS und maskierten Spalten hat alle Schichten zu
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install "provisa[embedded,demo]"
+pip install provisa
 provisa run --demo
 ```
 
-Fügen Sie unter Linux der Installation `--extra-index-url https://download.pytorch.org/whl/cpu` hinzu, um das reine CPU-Torch zu erhalten. `provisa run --demo` startet die API auf Port 8000 und die UI auf Port 3000, stellt die mitgelieferte Pet-Store-Demo bereit und öffnet Ihren Browser. Führen Sie eine erste Abfrage dagegen aus:
+Extras fügen Fähigkeiten hinzu: `provisa[vector]` bringt die Bibliothek, auf der lokale Embedding-Modelle laufen (Katalogsuche, die Referenzbibliothek), und `provisa[demo]` den Prüfer, den der Datenqualitäts-Scan der Demo ausführt. Fügen Sie unter Linux einer Installation mit `vector` `--extra-index-url https://download.pytorch.org/whl/cpu` hinzu, um das reine CPU-Torch zu erhalten. `provisa run --demo` startet die API auf Port 8000 und die UI auf Port 3000, stellt die mitgelieferte Pet-Store-Demo bereit und öffnet Ihren Browser. Führen Sie eine erste Abfrage dagegen aus:
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \

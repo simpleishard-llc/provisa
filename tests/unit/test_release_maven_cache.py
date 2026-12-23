@@ -183,3 +183,61 @@ def test_every_docker_maven_build_has_a_persistent_cache(workflow, job, spec, wi
         str(step.get("uses", "")).startswith("docker/setup-buildx-action@")
         for step in spec["steps"]
     ), f"{where}: the gha cache needs a buildx builder"
+
+
+def _run_docker_builds(text: str) -> list[Path]:
+    """The Dockerfile of every `docker build` / `docker buildx build` command in a run text."""
+    found = []
+    for line in text.replace("\\\n", " ").splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        match = re.search(r"\bdocker\s+(?:buildx\s+)?build\s+(.*)", line)
+        if not match:
+            continue
+        file_arg = re.search(r"(?:^|\s)(?:-f|--file)[\s=](\S+)", match.group(1))
+        context = match.group(1).split()[-1]
+        found.append(REPO / file_arg.group(1) if file_arg else REPO / context / "Dockerfile")
+    return found
+
+
+def _run_docker_maven_builds() -> list[tuple[str, str, Path]]:
+    """Every release job that builds a Dockerfile running Maven with a bare docker build."""
+    found = []
+    for path in _called_workflows(ENTRY):
+        for name, job in (_load(path).get("jobs") or {}).items():
+            for step in job.get("steps", []):
+                for dockerfile in _run_docker_builds(step.get("run", "")):
+                    if dockerfile.is_file() and _dockerfile_runs_maven(dockerfile):
+                        found.append((path.name, name, dockerfile))
+    return found
+
+
+def test_no_release_job_builds_a_maven_dockerfile_without_the_layer_cache():
+    """Build Provisa Packages run 51221218493 (release 520): "Pull core Docker images (amd64)"
+    built ./zaychik with a bare `docker build`, so its `mvn go-offline` layer asked Maven Central
+    for every plugin afresh and was refused with HTTP 429 for maven-dependency-plugin 3.11.0. A
+    release job builds a Dockerfile that runs Maven only through docker/build-push-action, whose
+    gha layer cache (test_every_docker_maven_build_has_a_persistent_cache) keeps the resolved
+    plugins between runs."""
+    bare = _run_docker_maven_builds()
+    assert not bare, f"bare docker builds of a Dockerfile that runs Maven: {bare}"
+
+
+def test_the_release_core_image_jobs_build_zaychik_through_the_layer_cache():
+    names = {(w, j) for w, j, _, _ in _docker_maven_steps()}
+    assert {
+        ("release-prebuilt.yml", "pull-images-core"),
+        ("release-prebuilt.yml", "pull-images-core-amd64"),
+    } <= names
+
+
+def test_docker_maven_builds_sharing_a_cache_scope_build_one_platform():
+    """A gha cache scope holds one manifest: an arm64 and an amd64 build writing one scope would
+    each overwrite the other's layers, and each would miss and ask Maven Central again."""
+    platforms: dict[str, set[str]] = {}
+    for workflow, job, _, with_ in _docker_maven_steps():
+        scope = re.search(r"scope=([^,\s]+)", str(with_.get("cache-to", "")))
+        assert scope, f"{workflow}:{job}: cache-to names no scope"
+        platforms.setdefault(scope.group(1), set()).add(str(with_.get("platforms", "")))
+    shared = {scope: p for scope, p in platforms.items() if len(p) > 1}
+    assert not shared, f"one gha scope written for several platforms: {shared}"

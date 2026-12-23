@@ -132,10 +132,13 @@ async def _settle_by(
     for mv in mvs:
         now = mv.definition
         if mv.id in versions and versions[mv.id] is None:
-            # Copied in with their record: of the definition the first model here gives the view.
+            # Copied in with their record: of the definition the first model here gives the view,
+            # which a carried view's registration took (app_rebuild._restate_definitions); a later
+            # model may define it otherwise.
+            first = now if mv.built is None else mv.built
             if ours:
-                await record_copied_definition(store, mv.id, now.version)
-            versions[mv.id] = now.version
+                await record_copied_definition(store, mv.id, first.version)
+            versions[mv.id] = first.version
         if versions.get(mv.id) != now.version:
             if mv.id in versions:
                 mv.recorded, mv.built = versions[mv.id], None

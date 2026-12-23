@@ -39,6 +39,12 @@ test("REQ-1008: a system command's roles are edited on its panel, its definition
 }) => {
   await fetch(GRANT, { method: "DELETE" });
   await page.goto(`/commands?command=${encodeURIComponent(COMMAND)}`);
+  // REQ-2277 (amended 2026-12-18): a system domain is not in view by default, so the link to a
+  // command in `meta` names it as left out of the list; bringing its domain in opens its panel.
+  const outOfList = page.getByTestId("detail-out-of-list");
+  await expect(outOfList).toContainText(COMMAND, { timeout: 15000 });
+  await expect(outOfList).toContainText("(meta)");
+  await outOfList.getByTestId("detail-out-of-list-show").click();
   const panel = page.getByTestId("commands-split-panel");
   await expect(panel.getByTestId("command-system-note")).toBeVisible({ timeout: 15000 });
   await expect(panel.getByRole("button", { name: `Edit ${COMMAND}` })).toHaveCount(0);

@@ -791,6 +791,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ops_freshness"
+version = "0.1.0"
+dependencies = [
+ "pyo3",
+]
+
+[[package]]
 name = "ops_http_graphql"
 version = "0.1.0"
 dependencies = [
@@ -867,6 +874,14 @@ dependencies = [
  "base64",
  "pyo3",
  "ring",
+]
+
+[[package]]
+name = "ops_trace"
+version = "0.1.0"
+dependencies = [
+ "arrow",
+ "pyo3",
 ]
 
 [[package]]
@@ -977,6 +992,7 @@ dependencies = [
  "json_encoder",
  "ops_audit",
  "ops_bind",
+ "ops_freshness",
  "ops_http_graphql",
  "ops_listener",
  "ops_mysqlexec",
@@ -985,6 +1001,7 @@ dependencies = [
  "ops_redis",
  "ops_runtime",
  "ops_token",
+ "ops_trace",
  "pgwire_encoder",
  "pyo3",
 ]

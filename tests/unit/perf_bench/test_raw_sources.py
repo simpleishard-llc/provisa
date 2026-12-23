@@ -392,8 +392,8 @@ def test_a_kept_result_reads_compressed_or_plain(tmp_path: Path) -> None:
     plain, packed = tmp_path / "raw.json", tmp_path / "raw.json.xz"
     plain.write_text(json.dumps(result))
     packed.write_bytes(lzma.compress(json.dumps(result).encode()))
-    assert rs.read_result(plain) == result
-    assert rs.read_result(packed) == result
+    assert rb.read_result(plain) == result
+    assert rb.read_result(packed) == result
 
 
 def test_an_audited_text_loses_its_terminating_nul_only() -> None:

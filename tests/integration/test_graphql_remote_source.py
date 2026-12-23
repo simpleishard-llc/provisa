@@ -459,7 +459,7 @@ class TestGitHubBrandedSource:
 
         # A process that never took the registration rebuilds it from the registry: the token
         # from the vault, how the table is read from the shipped schema.
-        del state.graphql_remote_sources[_GITHUB_SOURCE]
+        state.graphql_remote_sources.drop(_GITHUB_SOURCE)
         await _load_graphql_remote_sources_from_db()
         reg = state.graphql_remote_sources[_GITHUB_SOURCE]
         assert reg["auth"] == {"type": "bearer", "token": "ghp_integration"}

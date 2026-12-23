@@ -219,14 +219,15 @@ def test_a_grpc_remote_refresh_keeps_its_tables_their_rules_and_its_import_paths
     assert added["success"], added["message"]
 
     # The table's virtual name (its alias when the registration gave it one) is what a rule
-    # names and what SQL reads.
-    tables = _admin_gql(instance, "{ tables { sourceId tableName alias } }")["tables"]
+    # names, and SQL reads it qualified by its domain (REQ-641): the physical schema qualifies
+    # only its stored name, and a qualified name never falls back to the bare one (REQ-1366).
+    tables = _admin_gql(instance, "{ tables { sourceId domainId tableName alias } }")["tables"]
     (row,) = [t for t in tables if t["sourceId"] == source_id]
     virtual = row["alias"] or row["tableName"]
     _rule_outlives_refresh(
         instance,
         virtual,
-        f"SELECT name, species FROM grpc_remote.{virtual}",
+        f"SELECT name, species FROM {row['domainId']}.{virtual}",
         "species",
         f"/admin/grpc-remote/refresh/{source_id}",
     )

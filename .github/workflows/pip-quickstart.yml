@@ -7,6 +7,13 @@
 # the release recipe (scripts/build-wheel.sh), so a change on main that breaks the quick start
 # shows up before it is released. Each leg installs the documented requirement and the two shorter
 # ones the pages gave before it.
+#
+# Each install's `provisa run --demo` stages every pgwire connector bundle (stage_assets). From a
+# shared runner Maven Central refused pgwire-shared-linux-x86_64 with HTTP 429 before the demo
+# started (run 51115934409), so one job primes the bundles from main's cache
+# (.github/actions/pgwire-bundles), each quick start job restores them, and the install's real
+# stager copies them from that seed (PROVISA_PGWIRE_BUNDLE_SEED) instead of fetching. A user's
+# install names no seed and fetches as before.
 
 name: "Pip quick start"
 
@@ -24,6 +31,19 @@ defaults:
     shell: bash
 
 jobs:
+  pgwire-bundles:
+    name: pgwire bundles
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: prime
+
   wheel:
     name: Build the provisa wheel (linux-x86_64)
     runs-on: ubuntu-latest
@@ -73,6 +93,7 @@ jobs:
 
   pypi:
     name: Quick start from PyPI
+    needs: pgwire-bundles
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -81,7 +102,13 @@ jobs:
       - name: Set up Python
         uses: ./.github/actions/setup-python
 
+      - uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
+
       - name: Install the three requirements and start the demo with each
+        env:
+          PROVISA_PGWIRE_BUNDLE_SEED: ${{ env.PROVISA_PGWIRE_BUNDLES }}
         run: >-
           uv run --no-sync pytest tests/quickstart/test_pip_quickstart.py
           --no-cov -v -n 3 --basetemp="$RUNNER_TEMP/quickstart" -o faulthandler_timeout=2400
@@ -96,7 +123,7 @@ jobs:
 
   main-wheel:
     name: Quick start from this commit's wheel
-    needs: wheel
+    needs: [wheel, pgwire-bundles]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -110,7 +137,13 @@ jobs:
           name: provisa-quickstart-wheel
           path: ${{ runner.temp }}/wheel
 
+      - uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
+
       - name: Install the three requirements and start the demo with each
+        env:
+          PROVISA_PGWIRE_BUNDLE_SEED: ${{ env.PROVISA_PGWIRE_BUNDLES }}
         run: |
           set -euo pipefail
           wheels=("$RUNNER_TEMP"/wheel/provisa-*.whl)

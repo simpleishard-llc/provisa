@@ -353,3 +353,31 @@ def test_a_replicas_new_generation_moves_the_epoch_and_reading_it_again_does_not
     at = model_epochs.current()
     view.await_definition("default", key, "e")
     assert model_epochs.current() == at
+
+
+def test_the_background_readers_new_generation_moves_no_epoch_until_a_read_answers_from_it():
+    """The background reader's publish of a replica's new generation keeps the facts current and
+    moves no epoch: a replica rebuilt while nothing reads it ends no kept read of another table.
+    The first read that answers from the new generation moves it, as a read that re-read the
+    record itself does, and the next read from it does not (REQ-2404)."""
+    view = ReplicaStateView()
+    key = ("fares-pg", "public", "brief_trips")
+    built = datetime(2026, 12, 16, 12, tzinfo=UTC)
+    view.read("default", key, _record(built))
+    view.answered_from("default", key, _record(built))
+    at = model_epochs.current()
+    view.read("default", key, _record(built + timedelta(seconds=6)), by_read=False)
+    assert model_epochs.current() == at
+    view.answered_from("default", key, _record(built + timedelta(seconds=6)))
+    assert model_epochs.current() != at
+    at = model_epochs.current()
+    view.answered_from("default", key, _record(built + timedelta(seconds=6)))
+    assert model_epochs.current() == at
+    # A read that re-reads the record the reader already published still moves it.
+    view.read("default", key, _record(built + timedelta(seconds=12)), by_read=False)
+    assert model_epochs.current() == at
+    view.read("default", key, _record(built + timedelta(seconds=12)))
+    assert model_epochs.current() != at
+    at = model_epochs.current()
+    view.answered_from("default", key, _record(built + timedelta(seconds=12)))
+    assert model_epochs.current() == at

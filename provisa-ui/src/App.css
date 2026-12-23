@@ -580,19 +580,21 @@ main {
 .page-header {
   display: grid;
   /* Equal side tracks keep the filter on the header's centerline
-   * (relationships-header.spec.ts measures that); the middle track must be a
-   * fraction, not `auto`, or the filter collapses to its content width.
+   * (relationships-header.spec.ts, filter-line-centred.spec.ts measure that); the middle
+   * track must be a fraction, not `auto`, or the filter collapses to its content width.
    *
-   * A side track floors at its content's min-content width, so once the actions
-   * outgrow their share the extra comes out of the LEFT track and the middle stops
-   * being centred. /tables carries the widest action row (Add table, Add view, Model,
+   * The side tracks floor at 0, not at their content's min-content width (a bare `1fr`
+   * does), so an action row wider than its share cannot take the extra from the LEFT
+   * track and move the filter off centre: the row overflows the header's right edge
+   * instead (.page-actions below), and PageActions moves its buttons into the (...) menu
+   * until it fits. /tables carries the widest action row (Add table, Add view, Model,
    * the help bubble, the ERD icon) at 380px. So the filter is a third of the header
    * while a third holds that row, gives way to it below that (beside the section's
    * list a 1280px window leaves a 1032px header), and stays near a quarter after. */
   grid-template-columns:
-    1fr
+    minmax(0, 1fr)
     minmax(var(--page-filter-min), clamp(23.5%, 100% - 49.5rem, (100% - 1.5rem) / 3))
-    1fr;
+    minmax(0, 1fr);
   align-items: center;
   gap: 0.75rem;
   margin-bottom: 1rem;
@@ -605,8 +607,11 @@ main {
   margin-bottom: 0;
   justify-self: start;
 }
+/* At the right edge; a row wider than its track starts at the track and overflows the header's
+ * right edge, which is what PageActions reads to move buttons into its menu (an auto margin falls
+ * to 0 when there is no room, where `justify-self: end` would overflow left, over the filter). */
 .page-header .page-actions {
-  justify-self: end;
+  margin-inline-start: auto;
 }
 /* The filter is what gives first as the header narrows: its track floors at --page-filter-min, and
  * only once it is there do the actions move into their (...) menu (PageActions), which they do
@@ -818,6 +823,13 @@ main {
 .split-pane__list > .table-scroll {
   flex: 1 1 auto;
   min-height: 0;
+  overflow: auto;
+}
+/* A list whose tables are set further in, each under a heading of its own (Context Sync's three
+ * lists, one a section): the list itself scrolls, both ways. Otherwise a table wider than the
+ * list hangs out over the panel, where its sticky header row covers the panel's fields and takes
+ * their clicks. */
+.split-pane__list:has(> :not(.table-scroll) .table-scroll) {
   overflow: auto;
 }
 /* Several lists stacked in one pane (Commands: DB functions, webhooks): the pane's list scrolls, and

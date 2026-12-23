@@ -46,6 +46,7 @@ import cores
 import margin as mg
 import nested_forms as nf
 from nested_report import table
+from raw_bench import read_result
 from statements import planless
 
 Step = Mapping[str, Any]
@@ -89,9 +90,11 @@ def _number(value: float, limit_s: float) -> str:
 
 
 def read(directories: Iterable[Path], part: str) -> list[dict[str, Any]]:
-    """Part ``part`` of every round that played it, each named in ``run`` by the part and its count."""
-    files = [d / f"nested-{part}.json" for d in directories]
-    held = [json.loads(f.read_text()) for f in files if f.exists()]
+    """Part ``part`` of every round that played it, each named in ``run`` by the part and its count.
+    A results page keeps a round's part as ``.json.xz``: its every request's time makes it tens of
+    megabytes plain."""
+    files = [d / f"nested-{part}.json{xz}" for d in directories for xz in ("", ".xz")]
+    held = [read_result(f) for f in files if f.exists()]
     return [p | {"run": f"{part} {n}"} for n, p in enumerate(held, 1)]
 
 
@@ -441,6 +444,59 @@ def plan_rows(parts: Mapping[str, Sequence[Mapping[str, Any]]]) -> Rows:
     return sorted(out, key=lambda r: (r[0].rpartition("_")[0], int(r[0].rpartition("_")[2])))
 
 
+_BUFFERS = re.compile(r"Buffers: shared((?: \w+=\d+)+)")
+
+
+def plan_buffers(plan: str) -> tuple[int, int]:
+    """The shared buffers a statement's run found in memory and read, from its top node: the
+    buffers of its planning are left out."""
+    run = plan.split("\nPlanning", 1)[0]
+    found = _BUFFERS.search(run)
+    said = dict(kv.split("=") for kv in found.group(1).split()) if found else {}
+    return int(said.get("hit", 0)), int(said.get("read", 0))
+
+
+def plan_ms(plan: str) -> float:
+    took = _TIME.search(plan)
+    return float(took.group(1)) if took else math.inf
+
+
+# The forms whose PostgreSQL work a request is set side by side for every product, so that a
+# difference in the SQL each product writes shows (nested-bench-rerun, 2026-12-15).
+SIDE_BY_SIDE = ("two_lists_100", "three_levels_100")
+
+
+def postgresql_rows(
+    played: Mapping[str, Mapping[Case, Played]],
+    plans: Mapping[str, Sequence[Mapping[str, Any]]],
+    limit_s: float,
+    products: Sequence[str],
+) -> Rows:
+    """Each product's PostgreSQL CPU a request over the rounds, beside the statements it sent
+    for one request, their time of one run and the shared buffers they found and read."""
+    out: Rows = []
+    for database, held in played.items():
+        planned = {(r["form"], r["product"]): r for part in plans[database] for r in part["rows"]}
+        for (form, values_in, clients), case in sorted(held.items(), key=lambda c: c[0][2]):
+            if form not in SIDE_BY_SIDE or values_in != "variables":
+                continue
+            for product in products:
+                cpu = case.figure(product, "postgresql").said(limit_s)
+                head = [database, form, clients, NAMED[product], cpu]
+                row = planned.get((form, product))
+                if row is None:
+                    # the rounds of this database read no plan of the form (a run of the many
+                    # parents alone reads theirs)
+                    out.append([*head, *["not planned"] * 4])
+                    continue
+                read = [plan for _, _, plan in read_plans(row)]
+                hit = sum(plan_buffers(p)[0] for p in read)
+                fetched = sum(plan_buffers(p)[1] for p in read)
+                ms = _number(sum(plan_ms(p) for p in read), limit_s)
+                out.append([*head, len(read), ms, f"{hit:,}", f"{fetched:,}"])
+    return sorted(out, key=lambda r: (DATABASES.index(r[0]), SIDE_BY_SIDE.index(r[1]), r[2]))
+
+
 def plan_texts(part: Mapping[str, Any]) -> str:
     """Every statement with its values and PostgreSQL's plan of it."""
     out = []
@@ -545,6 +601,10 @@ def report(
         "Sequential scans, by loops (a parallel scan counts each process)",
     ]
     out += table(head, plan_rows(plans))
+    out += ["## PostgreSQL a request, side by side", ""]
+    head = ["Database", "Form", "Clients", "Product", "PostgreSQL CPU ms a request"]
+    head += ["Statements", "Time of one run ms", "Shared buffers hit", "Shared buffers read"]
+    out += table(head, postgresql_rows(played, plans, limit_s, products))
     out += ["## The SQL Provisa sends as the tables' owner and as a role that may only read", ""]
     readers = {d: read(directories[d], "reader") for d in DATABASES}
     out += table(["Database", "Form", "Children are read", "The same SQL"], reader_rows(readers))

@@ -58,7 +58,7 @@
     "relationshipsPairRolledUp": "{{from}} – {{to}}（下位の用語を含む）",
     "relationshipsUnstated": "テーブルリレーションシップで裏付けられていない用語エッジ",
     "relationshipsNoEntityEdges": "エンティティエッジのないエンティティ間の用語エッジ",
-    "relationshipsWaiting": "用語の承認待ちのテーブルリレーションシップ",
+    "relationshipsWaiting": "テーブルの用語がまだ下書きのテーブルリレーションシップ",
     "relationshipsProposed": "確認待ちの提案された用語エッジ",
     "relationshipsKeyed": "キー型エンティティ（疑わしいとはみなしません）",
     "relationshipsScheduled": "{{when}} のスケジュール実行での検出",

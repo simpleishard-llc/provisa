@@ -46,10 +46,10 @@ def label_clause(statement: str) -> LabelClause | None:
     """The statement's label SET or REMOVE, read from the graph IR, or None when it is anything
     else (a property SET, a read, a CREATE): only one SET or REMOVE of label items alone, ending
     the statement, is one. (One followed by reads is then.py's, which gives this its head.)"""
-    from provisa.cypher.parser import parse_cypher_statement, writes_in
+    from provisa.cypher.parser import parse_cypher_statement, has_write_clause
     from provisa.gql.ir import RemoveClause, SetClause
 
-    if not writes_in(statement):
+    if not has_write_clause(statement):
         return None
     ast = parse_cypher_statement(statement)
     writes = ast.writes

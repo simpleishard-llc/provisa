@@ -80,6 +80,9 @@ class GovernedModel:
     surfaces: dict[str, RoleSurface | LazySurface] = field(default_factory=dict)
     # REQ-1677: role id → [role, parent, grandparent, …], the chain folded into the build.
     role_chains: dict[str, list[str]] = field(default_factory=dict)
+    # REQ-2077 (amended 2026-12-21): a role of this build sets inactivity_days, the one reader of a
+    # grant's use. With the query audit log off, a grant's use is recorded only while one does.
+    inactivity_rule: bool = False
     # meta-role id → the held roles it acts as (security/meta_role.py), this generation.
     meta_roles: dict = field(default_factory=dict)
     # meta-role id -> the derived roles it was named with (REQ-2057), which enter its grants only.

@@ -25,11 +25,17 @@ from tests.unit.test_approval_hook_every_path import _PATHS, _no_response_cache,
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def _remembering_for_5_seconds(monkeypatch):
+    """The operator's remembering time (auth.approval_hook.remember_s), set by its variable."""
+    monkeypatch.setenv("PROVISA_APPROVAL_HOOK_REMEMBER_S", "5")
+
+
 class _Remembering(approval_hook._ServiceHook):
     """A service hook whose service answers ``answer``, remembering for 5 seconds."""
 
     def __init__(self, answer: ApprovalResponse) -> None:
-        super().__init__(ApprovalHookConfig(remember_s=5))
+        super().__init__(ApprovalHookConfig())
         self.asked: list[ApprovalRequest] = []
         self.answer = answer
 

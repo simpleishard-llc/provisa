@@ -353,11 +353,13 @@ def _read_names(
     tally = reads if reads is not None else _Reads(tree)
     if tally.method_joins > 0:
         return None
-    holder = relation.parent
-    outer = holder.parent if isinstance(holder, (exp.From, exp.Join)) else None
+    outer = relation.parent
+    while isinstance(outer, (exp.From, exp.Join, exp.Table, exp.Subquery)):
+        # A join nested in another (``a JOIN b JOIN c ON .. ON ..``) hangs on that one's relation.
+        outer = outer.parent
     if isinstance(outer, exp.Select) and any(isinstance(p, exp.Star) for p in outer.expressions):
         return None
-    inside = _Reads(relation)
+    inside = _Reads(relation.this)  # not what the statement hangs on it, a nested join's ON
     own = alias.lower()
 
     def outside(qualifier: str, name: str) -> int:

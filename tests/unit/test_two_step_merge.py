@@ -117,16 +117,26 @@ async def test_the_plan_reads_the_using_query_first_and_carries_the_statements_o
     read_plan = stand_in_plan(sources=frozenset({"er-code"}), audit="read-audit")
     captured: dict = {}
 
-    async def route(gov, *, params=None, as_of=None):
-        captured.update(sql=gov.governed_semantic, parsed=gov.parsed, memo=gov.memo)
+    async def route(gov, *, params=None, as_of=None, approval_asked):
+        captured.update(
+            sql=gov.governed_semantic, parsed=gov.parsed, memo=gov.memo, asked=approval_asked
+        )
         return read_plan
 
     monkeypatch.setattr(_pipeline, "route_governed", route)
     monkeypatch.setattr("provisa.compiler.write_admission.written_table_id", lambda *_a, **_k: 1)
     state = SimpleNamespace(source_dialects={"er-pg": "postgres"})
     plan = await _pipeline._two_step_plan(
-        governed, two, params=None, as_of=None, audit="the-audit", state=state
+        governed,
+        two,
+        params=None,
+        as_of=None,
+        audit="the-audit",
+        state=state,
+        approval_asked=True,
     )
+    # REQ-203: the read is a step of the statement the hook was asked for, and says so.
+    assert captured["asked"] is True and plan.approval_asked is True
     # The read is the governed USING query: the code table's row rule in it.
     assert captured["sql"] == (
         'SELECT "m"."id" AS "id", "m"."org" AS "org" FROM "code"."matches" AS "m" '

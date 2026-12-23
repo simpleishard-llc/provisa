@@ -139,6 +139,7 @@ import {
 } from "../components/list/leftOut";
 import { useListSelection } from "../components/list/listSelection";
 import { CountStrip } from "../components/list/CountStrip";
+import { FilterLine } from "../components/list/FilterLine";
 import { statusNarrowing, useStatusFilter } from "../components/list/statusFilter";
 import { ListBulkBar } from "../components/list/ListBulkBar";
 import { assignableDomainIds } from "../lib/internalDomains";
@@ -1261,13 +1262,35 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       {/* Anchor the tour waits on before highlighting a step whose element lives in the shell —
           tables-add is absent in viewsOnly, so the header is the one marker both modes render. */}
       <div className="page-header" data-tour="tables-header">
-        <FilterInput
-          value={tableSearch}
-          onChange={setTableSearch}
-          placeholder={
-            viewsOnly
-              ? translate("tablesPage.filterPlaceholderViews")
-              : translate("tablesPage.filterPlaceholderTables")
+        {/* REQ-2277 (amended 2026-12-22): the status pills on the filter's line; none over the ERD. */}
+        <FilterLine
+          filter={
+            <FilterInput
+              value={tableSearch}
+              onChange={setTableSearch}
+              placeholder={
+                viewsOnly
+                  ? translate("tablesPage.filterPlaceholderViews")
+                  : translate("tablesPage.filterPlaceholderTables")
+              }
+            />
+          }
+          counts={
+            !erd.on && (
+              <CountStrip
+                items={countedTables}
+                status={{
+                  of: tableStatusOf,
+                  values: [
+                    { value: "active", label: translate("tablesPage.active") },
+                    { value: "withdrawn", label: translate("tablesPage.withdrawn"), color: "gray" },
+                  ],
+                  active: tableStatus,
+                  onSelect: setTableStatus,
+                }}
+                testId="tables-counts"
+              />
+            )
           }
         />
         <RegionSelector
@@ -1460,19 +1483,6 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
             />
           ) : (
             <>
-              <CountStrip
-                items={countedTables}
-                status={{
-                  of: tableStatusOf,
-                  values: [
-                    { value: "active", label: translate("tablesPage.active") },
-                    { value: "withdrawn", label: translate("tablesPage.withdrawn"), color: "gray" },
-                  ],
-                  active: tableStatus,
-                  onSelect: setTableStatus,
-                }}
-                testId="tables-counts"
-              />
               {/* REQ-1327: the bulk bar and the row checkboxes are for the page's editor. */}
               {tableEditor && (
                 <ListBulkBar
