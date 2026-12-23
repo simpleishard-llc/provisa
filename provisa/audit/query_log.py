@@ -145,7 +145,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_start_tenant_time
 CREATE INDEX IF NOT EXISTS idx_audit_start_user_time
     ON query_audit_start (user_id, started_at DESC);
 
--- REQ-2410: a period the log is missing records for, and how many (Best effort).
+-- A period the log is missing records for, and how many (Best effort).
 CREATE TABLE IF NOT EXISTS query_audit_gap (
     id BIGSERIAL PRIMARY KEY,
     tenant_id TEXT,
