@@ -54,6 +54,9 @@ _IMPLICIT_HEAD_RE = re.compile(
 # Neo4j's own procedure namespaces and Provisa's metric read, answered before a command call is
 # read. Every other provisa.<name> is a system command (REQ-1008, amended 2026-12-02).
 _ANSWERED_ELSEWHERE = ("db.", "dbms.")
+# Neo4j's procedures under those namespaces that are shipped commands, read here as any command
+# call (REQ-2167, amended 2026-12-22: the full-text index queries).
+_DB_COMMANDS = ("db.index.fulltext.querynodes", "db.index.fulltext.queryrelationships")
 _PROVISA_METRIC = "provisa.metric"
 _ITEM_RE = re.compile(r"^\s*([A-Za-z_]\w*)\s*(?:\s+AS\s+([A-Za-z_]\w*))?\s*$", re.IGNORECASE)
 _YIELD_RE = re.compile(r"^\s*YIELD\s+(.+?)(?=\s+RETURN\b|$)", re.IGNORECASE | re.DOTALL)
@@ -242,7 +245,10 @@ def parse_command_call(query: str, params: dict) -> CommandCall | None:
     if head is None and implicit is None:
         return None
     name = (head or implicit).group(1)  # type: ignore[union-attr]
-    if name.lower().startswith(_ANSWERED_ELSEWHERE) or name.lower() == _PROVISA_METRIC:
+    lowered = name.lower()
+    if (
+        lowered.startswith(_ANSWERED_ELSEWHERE) and lowered not in _DB_COMMANDS
+    ) or lowered == _PROVISA_METRIC:
         return None
     if implicit is not None:
         rest = text[implicit.end() :]

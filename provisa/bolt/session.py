@@ -1767,14 +1767,12 @@ def _system_query(
             ],
         ]
 
-    # SHOW TRANSACTIONS / SHOW SETTINGS / SHOW INDEXES / SHOW CONSTRAINTS. In a graph session
-    # SHOW INDEXES lists the session's own (REQ-2176, provisa.ephemeral.indexes).
-    from provisa.compiler import temp_tables
-
+    # SHOW TRANSACTIONS / SHOW SETTINGS / SHOW CONSTRAINTS. SHOW INDEXES lists the role's
+    # full-text indexes (REQ-2167, provisa.bolt.fulltext), and in a graph session the session's
+    # own (REQ-2176, provisa.ephemeral.indexes).
     if (
         q_upper.startswith("SHOW TRANSACTIONS")
         or q_upper.startswith("SHOW SETTINGS")
-        or (q_upper.startswith("SHOW INDEXES") and temp_tables.current() is None)
         or q_upper.startswith("SHOW CONSTRAINTS")
     ):
         _dbg.warning(
@@ -1816,8 +1814,11 @@ def _system_query(
         _dbg.warning("[BOLT] _system_query: intercepted dbms.showCurrentUser()")
         return ["username", "roles", "flags"], [[role_id, list(roles or [role_id]), []]]
 
-    # CALL dbms.* catch-all (must be after specific handlers above)
-    if q_upper.startswith("CALL DBMS.") or q_upper.startswith("CALL DB."):
+    # CALL dbms.* catch-all (must be after specific handlers above). The full-text index queries
+    # are shipped commands, called as any command is (REQ-2167, provisa.bolt.fulltext).
+    if q_upper.startswith("CALL DBMS.") or (
+        q_upper.startswith("CALL DB.") and not q_upper.startswith("CALL DB.INDEX.FULLTEXT.QUERY")
+    ):
         _dbg.warning("[BOLT] _system_query: intercepted CALL DBMS/DB.*")
         return [], []
 
@@ -2001,8 +2002,12 @@ def _list_commands(app_state, role_id: str | None) -> list[dict]:
 def _command_signature(cmd: dict) -> str:
     """A Neo4j-style procedure signature for a command (REQ-1156): the one Cypher over HTTP
     lists too (cypher/command_call.command_signature), ``:: ()`` for a VOID one (REQ-2001)."""
+    from provisa.bolt.fulltext import SIGNATURES
     from provisa.cypher.command_call import command_signature
 
+    # REQ-2167: Neo4j's own procedures are listed with Neo4j's signatures.
+    if cmd["name"] in SIGNATURES:
+        return SIGNATURES[cmd["name"]]
     return command_signature(cmd)
 
 
@@ -2169,6 +2174,16 @@ async def _execute_cypher(
         refuse_multiple_statements(cypher)
     except CypherParseError as exc:
         raise ValueError(str(exc)) from exc
+
+    # REQ-2167: outside a graph session (which lists its own, provisa.ephemeral.indexes), an
+    # index listing is the role's full-text indexes (provisa.bolt.fulltext).
+    from provisa.bolt import fulltext
+    from provisa.compiler import temp_tables
+
+    if temp_tables.current() is None:
+        listed = await fulltext.listing(cypher, app_state, role_id)
+        if listed is not None:
+            return (*listed, None)
 
     result = _system_query(cypher, ctx, role_id, include_ops, app_state, roles, orgs)
     if result is not None:

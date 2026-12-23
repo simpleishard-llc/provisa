@@ -116,7 +116,11 @@ def client_failure(exc: BaseException, engine: Any) -> tuple[str, str] | None:
     from starlette.exceptions import HTTPException
 
     from provisa.bolt.databases import DatabaseCommandError
+    from provisa.bolt.fulltext import FulltextCallFailed
 
+    if isinstance(exc, FulltextCallFailed):
+        # REQ-2167: a full-text procedure call Neo4j fails, with Neo4j's code.
+        return exc.code, str(exc)
     if isinstance(exc, HTTPException):
         # The shared executor's answer (a command call), and the app's coded errors (ApiError).
         return _BOLT_CODE_FOR_STATUS.get(exc.status_code, ARGUMENT_ERROR), str(exc.detail)

@@ -948,3 +948,65 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: db_index_fulltext_query_nodes
+  description: 'Neo4j''s full-text query of a node index, answered by Provisa''s text search over the columns the model indexes for text: one row per node found (node, score), best first; options skip and limit.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: db_index_fulltext_query_nodes
+  returns: ''
+  binding:
+    callable: db.index.fulltext.queryNodes
+  arguments:
+  - name: indexName
+    type: text
+  - name: queryString
+    type: text
+  - name: options
+    type: json
+    default: {}
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: db.index.fulltext.queryNodes
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: db_index_fulltext_query_relationships
+  description: 'Neo4j''s full-text query of a relationship index. No relationship type has a full-text index, so every index name is refused as Neo4j refuses one.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: db_index_fulltext_query_relationships
+  returns: ''
+  binding:
+    callable: db.index.fulltext.queryRelationships
+  arguments:
+  - name: indexName
+    type: text
+  - name: queryString
+    type: text
+  - name: options
+    type: json
+    default: {}
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: db.index.fulltext.queryRelationships
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
