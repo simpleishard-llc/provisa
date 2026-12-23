@@ -88,6 +88,7 @@ import { sparqlCredentials, sparqlMappingJson } from "./sources/sparqlReasoner";
 import { GOOGLE_WORKSPACE, gwMapping } from "./sources/googleWorkspace";
 import { MICROSOFT_365, m365Mapping } from "./sources/microsoft365";
 import { LOGS, logsMapping } from "./sources/logs";
+import { HeldLogOffer } from "./sources/HeldLogOffer";
 import { holdsLog, mappingWithHeldLog } from "./sources/heldLog";
 import { COSMOSDB, cosmosHints } from "./sources/cosmosdb";
 import { JDBC_SOURCE, jdbcSourceHints } from "./sources/jdbcSource";
@@ -1436,10 +1437,6 @@ export function SourcesPage() {
     // A source read is a registered source, as one being edited is.
     editingSourceId: editingSourceId ?? (showForm ? null : readSeeded),
     takenSourceIds: new Set(sources.map((s) => s.id)),
-    onLogAttached: () => {
-      handleCancelForm(); // the source is no longer as the form holds it
-      load();
-    },
     onOpenHolder: (id) => {
       handleCancelForm();
       detail.open(id, { tab: "settings" });
@@ -1891,6 +1888,9 @@ export function SourcesPage() {
                   }
                 />
               </PanelStrip>
+            )}
+            {editingSourceId !== s.id && holdsLog(s.type) && !s.isSystem && (
+              <HeldLogOffer key={s.id} sourceId={s.id} onAttached={load} />
             )}
             {/* REQ-2366: a panel with one section fits as it is, without tabs. */}
             {shown.length > 1 && (

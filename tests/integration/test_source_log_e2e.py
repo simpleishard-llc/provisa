@@ -190,12 +190,14 @@ def _wait(condition, what: str, srv) -> None:
 
 
 def _refreshed_often(srv, table: str) -> None:
-    """``table`` checks its log every second, not the minutes a log is given."""
+    """``table`` checks its log every second, not the minutes a log is given: its check keeps the
+    interval it was started with, so the server is restarted."""
     document = (
         "mutation($id: Int!) { updateTableCache(tableId: $id, cacheTtl: 1) { success message } }"
     )
     done = _admin(srv, document, id=_tables(srv)[table]["id"])["updateTableCache"]
     assert done["success"], done
+    srv.restart()
 
 
 def test_a_registered_source_holds_its_own_log(server, orders, logs):
@@ -277,9 +279,9 @@ def test_a_log_read_before_its_database_was_registered_is_attached_to_it(server,
     assert (saved := _save(server, "createSource", given))["success"], saved
     columns = _admin(
         server,
-        '{ availableColumns(sourceId: "billing-files", schemaName: "default", '
+        '{ availableColumnsMetadata(sourceId: "billing-files", schemaName: "default", '
         'tableName: "billing-files") { name dataType isPrimaryKey } }',
-    )["availableColumns"]
+    )["availableColumnsMetadata"]
     registered = _admin(
         server,
         "mutation($input: TableInput!) { registerTable(input: $input) { success message } }",

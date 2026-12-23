@@ -97,7 +97,6 @@ export function SourceFormFieldsExtended({
   connector,
   heldBy,
   editingSourceId,
-  onLogAttached,
   onOpenHolder,
   essential,
   cdc,
@@ -706,9 +705,7 @@ export function SourceFormFieldsExtended({
       {form.type === LOGS && (
         <LogsFields fields={authFields} setFields={setAuthFields} onOpenHolder={onOpenHolder} />
       )}
-      {!essential && (
-        <HeldLogSection {...{ form, setForm, sourceId: editingSourceId, onLogAttached }} />
-      )}
+      {!essential && <HeldLogSection {...{ form, setForm, sourceId: editingSourceId }} />}
       {form.type === "cloudops" && <CloudopsFields fields={authFields} setFields={setAuthFields} />}
       {form.type === "salesforce" && <SalesforceFields {...typed} />}
       {form.type === "servicenow" && <ServiceNowFields form={form} setForm={setForm} />}

@@ -8,8 +8,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { fireEvent, renderInForm, screen, waitFor } from "../../../test-utils/render";
+import { fireEvent, render, renderInForm, screen, waitFor } from "../../../test-utils/render";
+import { FormRead } from "../../../components/form/FormLayout";
 import { HeldLogFields } from "../HeldLogFields";
+import { HeldLogOffer } from "../HeldLogOffer";
 import { heldLogFields, holdsLog, mappingWithHeldLog } from "../heldLog";
 import { duplicateSeed } from "../sourceDuplicate";
 import { seedSource } from "../sourceSeed";
@@ -73,7 +75,6 @@ function Form({ type, start }: { type: string; start: LogFieldsOf }) {
         log = changed;
         setFields(changed);
       }}
-      onAttached={onAttached}
     />
   );
 }
@@ -170,16 +171,32 @@ describe("HeldLogFields", () => {
   it("says how the log stands, and why its last read failed", async () => {
     held.logs = [{ ...STATUS, error: "the query log of orders-pg: no privilege" }];
     await open("postgresql", { logs_on: "true", logs_glob: "/pg/*.csv" });
-    const status = await screen.findByTestId("held-log-status");
-    expect(status).toHaveTextContent("orders_pg_query_log: 1,234 rows, last read");
+    expect(
+      await screen.findByText(/orders_pg_query_log: 1,234 rows, last read/),
+    ).toBeInTheDocument();
     expect(screen.getByTestId("held-log-error")).toHaveTextContent("no privilege");
   });
 
+  it("says it where the source is read, without its edit form", async () => {
+    held.logs = [{ ...STATUS, error: "no privilege" }];
+    render(
+      <FormRead testId="read">
+        <Form type="postgresql" start={{ logs_on: "true", logs_glob: "/pg/*.csv" }} />
+      </FormRead>,
+    );
+    const hint = await screen.findByText(
+      /orders_pg_query_log: 1,234 rows, last read.*no privilege/,
+    );
+    expect(hint.closest(".form-field")?.parentElement).toBe(screen.getByTestId("read"));
+  });
+});
+
+describe("HeldLogOffer", () => {
   it("offers the log a Logs source reads, and attaches it", async () => {
     held.offers = [{ logs_source: "billing-files", kind: "query" }];
     attachLog.mockResolvedValueOnce({ success: false, message: "not now" });
     attachLog.mockResolvedValueOnce({ success: true, message: "" });
-    await open("postgresql");
+    render(<HeldLogOffer sourceId="orders-pg" onAttached={onAttached} />);
     const offer = await screen.findByTestId("held-log-offer");
     expect(offer).toHaveTextContent("billing-files reads the log of this database");
     fireEvent.click(screen.getByTestId("held-log-attach"));
@@ -188,9 +205,8 @@ describe("HeldLogFields", () => {
     held = { logs: [STATUS], offers: [] };
     fireEvent.click(screen.getByTestId("held-log-attach"));
     await waitFor(() => expect(onAttached).toHaveBeenCalledOnce());
-    // It is this source's now: how it stands is shown, and nothing is offered.
-    await screen.findByTestId("held-log-status");
-    expect(screen.queryByTestId("held-log-offer")).not.toBeInTheDocument();
+    // It is this source's now: nothing is offered.
+    await waitFor(() => expect(offer).not.toBeInTheDocument());
     expect(attachLog).toHaveBeenLastCalledWith("orders-pg", "billing-files");
   });
 });

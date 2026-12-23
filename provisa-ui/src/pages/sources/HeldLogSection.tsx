@@ -14,12 +14,10 @@ export function HeldLogSection({
   form,
   setForm,
   sourceId,
-  onLogAttached,
 }: {
   form: SourceFormState;
   setForm: (form: SourceFormState) => void;
   sourceId: string | null;
-  onLogAttached: () => void;
 }) {
   if (!holdsLog(form.type)) return null;
   return (
@@ -29,7 +27,6 @@ export function HeldLogSection({
         sourceId={sourceId}
         log={form.log ?? {}}
         setLog={(log) => setForm({ ...form, log })}
-        onAttached={onLogAttached}
       />
     </FormSection>
   );

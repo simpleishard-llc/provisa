@@ -115,6 +115,7 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("logs-held-note")).toBeVisible({ timeout: 90_000 });
     await expect(page.getByTestId("logs-held-note").getByRole("link")).toHaveCount(3);
     await expect(page.getByTestId("logs-preset")).toBeVisible();
+    await expect(page.getByPlaceholder("Loading formats…")).toHaveCount(0);
     await shot("files-add");
     await page.getByTestId("logs-preset").click();
     await page.getByRole("option", { name: "PostgreSQL statement log" }).click();
@@ -125,10 +126,11 @@ for (const width of [1280, 1900]) {
     // The note's link opens the source at the section that holds its log.
     await page.getByTestId("logs-held-note").getByRole("link", { name: "orders-pg" }).click();
     await expect(page.getByTestId("source-read")).toBeVisible({ timeout: 90_000 });
-    await expect(page.getByTestId("held-log-status")).toContainText("128,340 rows");
+    await expect(page.getByText(/128,340 rows, last read/)).toBeVisible();
     await shot("held-read-postgresql");
     await clickHeadAction(page.getByTestId("source-detail-edit"));
     await expect(page.getByTestId("held-log-glob")).toBeVisible();
+    await expect(page.getByPlaceholder("Loading formats…")).toHaveCount(0);
     await shot("held-edit-postgresql");
 
     await page.goto("/sources?expanded=billing-pg&section=settings");
@@ -136,9 +138,13 @@ for (const width of [1280, 1900]) {
     await shot("held-offer");
 
     await page.goto("/sources?expanded=warehouse&section=settings");
-    await expect(page.getByTestId("held-log-error")).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByText(/warehouse_query_log: not read yet.*no privilege/)).toBeVisible({
+      timeout: 90_000,
+    });
+    await shot("held-read-snowflake");
     await clickHeadAction(page.getByTestId("source-detail-edit"));
     await expect(page.getByTestId("held-log-username")).toHaveValue("LOG_READER");
+    await expect(page.getByTestId("held-log-error")).toBeVisible();
     await shot("held-edit-snowflake");
     expect(wide).toEqual([]);
   });

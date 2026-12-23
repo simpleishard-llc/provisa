@@ -5,25 +5,16 @@
 
 // REQ-2451: a registered source's own log, in that source's form -- the switch, how the log
 // stands, and what it is read with: the files its server writes it to, or, for one the source
-// keeps, a login of the log's own where it has one -- and, where a Logs source has been reading
-// this database's log, the offer to attach it.
+// keeps, a login of the log's own where it has one.
 
-import { useEffect, useState } from "react";
-import { Alert, Button, Checkbox, Switch, Text, TextInput } from "@mantine/core";
+import { Alert, Checkbox, Switch, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { FieldGroup, FormChecks, FormField } from "../../components/form/FormLayout";
-import { useAttachLog } from "../../hooks/useAdminQueries";
+import { useFormRead } from "../../components/form/formRead";
 import { LogFields } from "./LogFields";
+import { useHeldLogs } from "./useHeldLogs";
 import { useLogCatalog } from "./useLogCatalog";
-import {
-  fetchHeldLogs,
-  hasOwnLogin,
-  heldInFiles,
-  heldLogOn,
-  heldLoginKeys,
-  type HeldLogOffer,
-  type HeldLogStatus,
-} from "./heldLog";
+import { hasOwnLogin, heldInFiles, heldLogOn, heldLoginKeys } from "./heldLog";
 import type { LogFieldsOf } from "./logs";
 
 /** A line of its own among the fields. */
@@ -36,38 +27,15 @@ interface Props {
   sourceId: string | null;
   log: LogFieldsOf;
   setLog: (log: LogFieldsOf) => void;
-  /** Called once a log was attached: the source as it stands is read again. */
-  onAttached: () => void;
 }
 
-export function HeldLogFields({ type, sourceId, log, setLog, onAttached }: Props) {
+export function HeldLogFields({ type, sourceId, log, setLog }: Props) {
   const { t, i18n } = useTranslation();
   const on = heldLogOn(log);
   const files = heldInFiles(type);
   const catalog = useLogCatalog();
-  const { attachLog, loading: attaching } = useAttachLog();
-  const [held, setHeld] = useState<{
-    of: string;
-    status?: HeldLogStatus;
-    offer?: HeldLogOffer;
-    error?: string;
-  } | null>(null);
-  const [attached, setAttached] = useState(0); // read again once a log is this source's
-  const [attachError, setAttachError] = useState<string | null>(null);
-  useEffect(() => {
-    if (sourceId === null) return;
-    let live = true;
-    fetchHeldLogs(sourceId).then(
-      (found) => live && setHeld({ of: sourceId, status: found.logs[0], offer: found.offers[0] }),
-      (failed: Error) => live && setHeld({ of: sourceId, error: failed.message }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [sourceId, attached]);
-  const here = held !== null && held.of === sourceId ? held : null;
-  const status = here?.status;
-  const offer = here?.offer;
+  const read = useFormRead();
+  const { status, error } = useHeldLogs(sourceId);
   const set = (key: string, value: string) => setLog({ ...log, [key]: value });
   const text = (key: string, required = false) => ({
     required,
@@ -77,40 +45,27 @@ export function HeldLogFields({ type, sourceId, log, setLog, onAttached }: Props
       set(`logs_${key}`, e.currentTarget.value),
     "data-testid": `held-log-${key}`,
   });
-  const attach = async () => {
-    if (!sourceId || !offer) return;
-    setAttachError(null);
-    const said = await attachLog(sourceId, offer.logs_source);
-    if (!said.success) {
-      setAttachError(said.message);
-      return;
-    }
-    setAttached((n) => n + 1);
-    onAttached();
-  };
+  const failed = status?.error ?? error;
+  const stands =
+    status &&
+    (status.read_at === null
+      ? t("logsFields.neverRead", { table: status.table })
+      : t("logsFields.lastRead", {
+          table: status.table,
+          at: new Date(status.read_at).toLocaleString(i18n.language),
+          rows: (status.rows ?? 0).toLocaleString(i18n.language),
+        }));
+  // Read, a form shows its fields and their hints alone: why the last read failed is said there.
+  const said = [stands, read && failed].filter(Boolean).join(". ");
   return (
     <>
-      {offer && (
-        <Alert color="blue" style={FULL} data-testid="held-log-offer">
-          <Text size="sm">{t("logsFields.offer", { source: offer.logs_source })}</Text>
-          <Button
-            size="xs"
-            mt="xs"
-            onClick={attach}
-            loading={attaching}
-            data-testid="held-log-attach"
-          >
-            {t("logsFields.attach")}
-          </Button>
-          {attachError && (
-            <Text size="sm" c="red" mt="xs">
-              {attachError}
-            </Text>
-          )}
-        </Alert>
-      )}
       <FormChecks>
-        <FormField size="long" docs="sources/#logs" help={t("logsFields.ownLogHelp")}>
+        <FormField
+          size="long"
+          docs="sources/#logs"
+          help={t("logsFields.ownLogHelp")}
+          hint={said || undefined}
+        >
           <Switch
             label={t("logsFields.ownLog")}
             checked={on}
@@ -119,20 +74,9 @@ export function HeldLogFields({ type, sourceId, log, setLog, onAttached }: Props
           />
         </FormField>
       </FormChecks>
-      {status && (
-        <Text size="sm" c="dimmed" style={FULL} data-testid="held-log-status">
-          {status.read_at === null
-            ? t("logsFields.neverRead", { table: status.table })
-            : t("logsFields.lastRead", {
-                table: status.table,
-                at: new Date(status.read_at).toLocaleString(i18n.language),
-                rows: (status.rows ?? 0).toLocaleString(i18n.language),
-              })}
-        </Text>
-      )}
-      {(status?.error || here?.error) && (
+      {failed && (
         <Alert color="red" style={FULL} data-testid="held-log-error">
-          {status?.error ?? here?.error}
+          {failed}
         </Alert>
       )}
       {on && files && (

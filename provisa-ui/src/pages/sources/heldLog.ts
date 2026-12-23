@@ -22,8 +22,6 @@ export interface WithHeldLog {
 
 /** What the form is given for it. */
 export interface OfHeldLog {
-  /** Called once a log was attached, to read the source again. */
-  onLogAttached: () => void;
   /** Opens a source at the section that holds its log, in place of the form. */
   onOpenHolder: (sourceId: string) => void;
 }
