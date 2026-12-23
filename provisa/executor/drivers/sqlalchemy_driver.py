@@ -26,9 +26,11 @@ target dialect's own paramstyle.
 from __future__ import annotations
 
 import asyncio
+import os
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX, kept_pool
@@ -37,6 +39,9 @@ from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
 from provisa.executor.result import QueryResult
 from provisa.executor.statement_cancel import sqlalchemy_cancel
+
+if TYPE_CHECKING:
+    from provisa.executor.drivers.sqlite_file import SQLiteFile
 
 
 def _executable(statement: BoundStatement, style: BindStyle) -> tuple[Any, dict[str, Any]]:
@@ -88,6 +93,8 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         self._drivername = drivername
         self._engine: Any = None  # sqlalchemy.Engine (sync)
         self._shown = ""  # the database as the source names it, for messages
+        self._file: SQLiteFile | None = None  # what the compiled adapter reads it through
+        self._file_lock = threading.Lock()
 
     async def connect(
         self,
@@ -193,20 +200,59 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         """REQ-1997, the maintainer's ruling on writes to file databases: "just error them out
         when they can't a lock on it". A SQLite file is locked by a write transaction: this one
         does not wait for another (busy_timeout 0), and when the file is locked the write is
-        refused as that, named where the source is known (``executor.pool``)."""
+        refused as that, named where the source is known (``executor.pool``). REQ-2444: the
+        compiled adapter's connections are closed meanwhile; its SQLite sees none of the locks
+        taken here."""
         from sqlalchemy import exc
 
-        from provisa.federation.file_locks import FileLocked, refuse_unprotected
+        from provisa.federation.file_locks import FileLocked, paused, refuse_unprotected
 
-        refuse_unprotected(engine.url.database or "", self._shown)
+        database = engine.url.database or ""
+        refuse_unprotected(database, self._shown)
         try:
-            with engine.begin() as conn:
+            with paused(database), engine.begin() as conn:
                 conn.exec_driver_sql("PRAGMA busy_timeout = 0")
                 yield conn
         except exc.OperationalError as failed:
             if "database is locked" in str(failed.orig):
                 raise FileLocked(self._shown) from None
             raise
+
+    # -- REQ-2444: the file as the compiled adapter reads it ---------------------------------------
+
+    @property
+    def reads_sqlite_file(self) -> bool:
+        """Whether the source is a SQLite database file, which the compiled adapter can read."""
+        engine = self._engine
+        if engine is None or self._drivername != "sqlite":
+            return False
+        return bool(engine.url.database) and engine.url.database != ":memory:"
+
+    @property
+    def pool_name(self) -> str:
+        """What a kept read names the source's connections by (REQ-2404)."""
+        return self._shown
+
+    def sqlite_file(self) -> SQLiteFile | None:
+        """The file as the compiled adapter reads it, until the source is closed. None for one in
+        WAL mode, whose readers must all share one SQLite, and while a write has the file."""
+        from provisa.executor.drivers.sqlite_file import SQLiteFile
+        from provisa.federation.file_locks import being_written
+
+        with self._file_lock:
+            engine = self._engine
+            if self._file is not None or engine is None:
+                return self._file
+            with engine.connect() as conn:
+                if conn.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal":
+                    return None
+            path = os.path.abspath(engine.url.database)
+            opened = SQLiteFile(path)
+            if being_written(path):
+                opened.close()
+                return None
+            self._file = opened
+            return opened
 
     # -- REQ-1190: a DIRECT read a batch at a time ------------------------------------------------
 
@@ -227,11 +273,14 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         return SqlAlchemyResultStream(engine, executable, bind)
 
     async def close(self) -> None:
-        engine = self._engine
+        with self._file_lock:
+            file, self._file = self._file, None
+            engine, self._engine = self._engine, None
+        if file is not None:
+            file.close()
         if engine is not None:
             loop = asyncio.get_running_loop()
             await loop.run_in_executor(None, engine.dispose)
-            self._engine = None
 
     @property
     def is_connected(self) -> bool:

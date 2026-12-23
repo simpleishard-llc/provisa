@@ -67,7 +67,7 @@ mod here {
     use std::sync::{Arc, Condvar, Mutex, PoisonError};
     use std::time::{Duration, Instant, UNIX_EPOCH};
 
-    use json_encoder::kept::{KeptField, KeptWriter, Kind};
+    use json_encoder::kept::{KeptField, KeptWriter, Kind, Plain};
     use ops_audit::python::{haste, PyQueue};
     use ops_audit::{Bounded, Event, Haste, Queue};
     use ops_bind::python::{given_back, PyTemplate};
@@ -80,6 +80,8 @@ mod here {
     use ops_plans::python::PyEpochs;
     use ops_plans::{Destination, Kept, Room};
     use ops_redis::python::PyStore;
+    use ops_sqliteexec::python::PyFile;
+    use ops_sqliteexec::Cell;
     use ops_token::python::{PyPrincipals, PyWatch};
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
@@ -88,7 +90,7 @@ mod here {
 
     use super::PyRates;
     use crate::{
-        json, Adapter, Answers, Ask, Cached, Cancel, Connection, Connections, Encoder, Fault, Field, Front, Judges, Org, Piece,
+        json, Adapter, Answers, Ask, Cached, Cancel, CellEncoder, CellWriting, Connection, Connections, Encoder, Fault, Field, FileRead, Front, Judges, Org, Piece,
         Part, Pending, Rate, Reads, Recorder, Replica, Run, Said, Secured, Seen, Served, Started, Statement, Statements,
         Surface, Tracer, Unwritten, Writing,
     };
@@ -578,6 +580,48 @@ mod here {
         }
     }
 
+    impl Writer {
+        /// The rest of the answer, and what its rows said.
+        fn said(&mut self, python: bool, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
+            let said = self.rows.finish(python, out)?;
+            let warnings = said
+                .truncated
+                .iter()
+                .map(|path| self.to_one.get(path).cloned().ok_or_else(|| Unwritten::Refused(format!("{path} has no warning"))))
+                .collect::<Result<_, _>>()?;
+            Ok(Said { rows: said.rows.unwrap_or(0), warnings })
+        }
+    }
+
+    /// REQ-2444: a SQLite file's cells, each written as the value Python's sqlite3 gives for it.
+    impl CellEncoder for Written {
+        fn rows_at_a_time(&self) -> usize {
+            self.field.rows_at_a_time() as usize
+        }
+
+        fn open(&self) -> Box<dyn CellWriting> {
+            Box::new(Writer { rows: self.field.clone().open(None), to_one: self.to_one.clone() })
+        }
+    }
+
+    impl CellWriting for Writer {
+        fn push(&mut self, columns: Vec<Vec<Cell>>, out: &mut Vec<u8>) -> Result<(), Unwritten> {
+            let value = |cell| match cell {
+                Cell::Null => Plain::None,
+                Cell::Int(n) => Plain::Int(n.into()),
+                Cell::Float(x) => Plain::Float(x),
+                Cell::Text(text) => Plain::Str(text.into()),
+                Cell::Blob(bytes) => Plain::Bytes(bytes.into()),
+            };
+            let columns = columns.into_iter().map(|cells| cells.into_iter().map(value).collect()).collect();
+            Ok(self.rows.push_values(columns, out)?)
+        }
+
+        fn finish(&mut self, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
+            self.said(false, out)
+        }
+    }
+
     impl Encoder for Written {
         fn rows_at_a_time(&self) -> i32 {
             self.field.rows_at_a_time()
@@ -606,13 +650,7 @@ mod here {
         }
 
         fn finish(&mut self, python: bool, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
-            let said = self.rows.finish(python, out)?;
-            let warnings = said
-                .truncated
-                .iter()
-                .map(|path| self.to_one.get(path).cloned().ok_or_else(|| Unwritten::Refused(format!("{path} has no warning"))))
-                .collect::<Result<_, _>>()?;
-            Ok(Said { rows: said.rows.unwrap_or(0), warnings })
+            self.said(python, out)
         }
 
         fn is_long(&self, rows: &RawResult) -> bool {
@@ -694,6 +732,7 @@ mod here {
     enum Runner {
         Pg { lender: Py<PyLender>, encoder: Arc<dyn Encoder> },
         Python { line: Arc<Runs>, reader: Arc<Py<PyAny>>, list: bool },
+        File { read: Arc<FileRead>, list: bool },
     }
 
     /// The replica facts of the org environment a read was kept in.
@@ -782,6 +821,33 @@ mod here {
             let field = Arc::new(KeptField::of_statement(columns, exact, read));
             let encoder = Arc::new(Written { field, to_one: Arc::default() });
             Self { open, template, runs: Runner::Pg { lender, encoder }, cut_at, replicas: self::replicas(replicas), record }
+        }
+
+        /// A root field read from a SQLite `file` (REQ-2444) with `sql`, whose values are `$1`,
+        /// `$2` ... as `template` holds them; the rest as the constructor's.
+        #[staticmethod]
+        #[pyo3(signature = (open, template, file, sql, columns, *, kind, limit, alias, to_one, cut_at, replicas, record))]
+        #[allow(clippy::too_many_arguments)]
+        fn of_file(
+            open: Vec<u8>,
+            template: Py<PyTemplate>,
+            file: &PyFile,
+            sql: &str,
+            columns: &Bound<'_, PyAny>,
+            kind: &str,
+            limit: Option<usize>,
+            alias: Option<String>,
+            to_one: HashMap<String, String>,
+            cut_at: Option<u64>,
+            replicas: Vec<ReplicaParts>,
+            record: Option<Py<PyAny>>,
+        ) -> PyResult<Self> {
+            let field = Arc::new(KeptField::new(columns, kind, limit, alias, Vec::new())?);
+            let list = field.is_list();
+            let to_one = Arc::new(to_one.into_iter().map(|(path, warning)| (path, warning.into())).collect());
+            let encoder = Arc::new(Written { field, to_one });
+            let read = Arc::new(FileRead::new(file.0.clone(), sql.into(), encoder));
+            Ok(Self { open, template, runs: Runner::File { read, list }, cut_at, replicas: self::replicas(replicas), record })
         }
 
         /// A root field whose statement the source's Python driver runs, taken from `line`
@@ -876,6 +942,7 @@ mod here {
                             statements: Arc::new(Lined { line: line.clone(), reader: reader.clone() }),
                             list: *list,
                         },
+                        Runner::File { read, list } => Run::Python { statements: read.clone(), list: *list },
                     };
                     Ok(Field {
                         open: field.open.clone().into(),

@@ -6,6 +6,7 @@
 // the queue before the first byte is sent. It names no protocol: each front reads its own
 // requests and writes its own documents around the rows.
 
+pub mod file;
 pub mod org;
 pub mod out;
 pub mod record;
@@ -13,6 +14,7 @@ pub mod replicas;
 pub mod run;
 pub mod source;
 
+pub use file::{param, CellEncoder, CellWriting, FileRead};
 pub use org::{Caller, Named, Org, Servable};
 pub use out::{Frame, Out};
 pub use record::{pending, record, Meter, Pending, Recorder};
