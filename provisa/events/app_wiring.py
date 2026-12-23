@@ -573,15 +573,18 @@ class RegistryMarking:
     def started(self, mv: Any) -> Callable[[], Awaitable[bool]]:
         """``() -> whether the rows held are of another definition``, told as each refresh of
         ``mv`` starts: as the build that ended here left them, else as this region's record says
-        (a save or a restart leaves the process knowing nothing of them)."""
+        (a save or a restart leaves the process knowing nothing of them); or, in a store that
+        keeps versions, are not known to be of this one (REQ-844)."""
         from provisa.mv.refresh import started_definition
 
         async def begin() -> bool:
             from provisa.api.app import state
             from provisa.mv.view_rebuild import holds_another
+            from provisa.mv.warehouse_travel import begins_anew
 
             self._started[mv.id] = now = started_definition(mv)
-            return await holds_another(state, self._build_state, mv, now)
+            another = await holds_another(state, self._build_state, mv, now)
+            return another or begins_anew(state.federation_engine, mv, now)
 
         return begin
 

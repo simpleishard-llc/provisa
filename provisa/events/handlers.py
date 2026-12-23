@@ -292,6 +292,7 @@ def make_mv_generate(
     output matches ``prior_hash`` (REQ-981 gate). ``persist`` is validated in ``persist_land``; an
     invalid outcome, or ``upsert`` without a PK, raises (never a silent replace)."""
     from provisa.events.outcomes import validate_persist
+    from provisa.mv.warehouse_travel import begin_history
 
     validate_persist(persist)
 
@@ -315,6 +316,10 @@ def make_mv_generate(
         # Rows held of another definition (``whole``) are never compared, kept or added to.
         if not forced and not whole and digest == prior_hash:
             return None  # recomputed output identical → no land, no downstream ripple
+        if whole:  # REQ-844: rows of another definition are no part of the view's history
+            await begin_history(
+                engine, schema=schema, table=table, columns=columns, pk_columns=pk_columns
+            )
         loc = await engine.persist_mv_table(
             schema=schema,
             table=table,
@@ -402,6 +407,7 @@ def make_mv_incremental(
     explicit, commented fallback on the INPUT shape, distinct from the infeasible-declaration error."""
     from provisa.events.lineage import is_incrementalizable
     from provisa.events.outcomes import validate_persist
+    from provisa.mv.warehouse_travel import begin_history
 
     validate_persist(persist)
     if not pk_columns:
@@ -452,6 +458,10 @@ def make_mv_incremental(
         digest = content_hash(rows, pk_columns)
         if not forced and not whole and digest == prior_hash:
             return None
+        if whole:  # REQ-844: rows of another definition are no part of the view's history
+            await begin_history(
+                engine, schema=schema, table=table, columns=columns, pk_columns=pk_columns
+            )
         loc = await engine.persist_mv_table(
             schema=schema,
             table=table,

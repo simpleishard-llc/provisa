@@ -5030,7 +5030,8 @@ async def route_governed(
         from provisa.api.data.materialization import _lookup_gql_remote_table as _lookup_gql
         import sqlglot.expressions as _exp
 
-        refuse_engine_read(_tree, ctx, decision.reason)  # REQ-372
+        # REQ-372: a direct read reaches this only to land a result past the inline threshold.
+        refuse_engine_read(_tree, ctx, "its result is past the inline threshold")
         try:
             for _tbl in _tree.find_all(_exp.Table):
                 if _tbl.catalog and _tbl.catalog not in _known_cats_pgwire:
@@ -5128,6 +5129,7 @@ async def route_governed(
     # sends that tree; one the source does not answer itself is refused by name.
     if await settle_sources(_timed_sources, _qualified, decision, state, ctx):
         _optimized = True
+        _routed_out = None  # its lowering is this request's own, never kept
     if decision.route == Route.ENGINE:
         from provisa.api.data.materialization import land_direct_reads, tables_landed_direct
 
@@ -9415,7 +9417,8 @@ async def _route_compiled(
         import sqlglot.expressions as _exp2
         from provisa.api.data.materialization import _lookup_gql_remote_table as _lookup_gql2
 
-        refuse_engine_read(_tree2, ctx, decision.reason)  # REQ-372
+        # REQ-372: a direct read reaches this only to land a result past the inline threshold.
+        refuse_engine_read(_tree2, ctx, "its result is past the inline threshold")
         try:
             for _tbl2 in _tree2.find_all(_exp2.Table):
                 if _tbl2.catalog and _tbl2.catalog not in _known_cats:
@@ -9500,6 +9503,7 @@ async def _route_compiled(
     # REQ-372: as on the raw-SQL stage (route_governed).
     if await settle_sources(_timed_sources, _exec_tree, decision, state, ctx):
         _optimized = True
+        _routed_out = None  # its lowering is this request's own, never kept
     if decision.route == Route.ENGINE:
         from provisa.api.data.materialization import land_direct_reads, tables_landed_direct
 

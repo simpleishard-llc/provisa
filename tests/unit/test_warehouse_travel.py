@@ -265,12 +265,30 @@ async def test_a_view_read_at_no_time_reads_its_rows_now(stored):
     assert "AT (" not in stored.engine.ran_sql[0]
 
 
-async def test_one_statement_reads_a_view_then_and_now(stored):
+@pytest.mark.parametrize(
+    ("role", "rows"),
+    [
+        ("analyst", sorted(_NOW_ROWS + _THEN_ROWS)),
+        ("ruled", [(7, "Ada"), (7, "Ada v1")]),
+        ("masked", [(7, "XXX"), (7, "XXX"), (8, "XXX"), (8, "XXX")]),
+    ],
+)
+async def test_one_statement_reads_a_view_then_and_now(stored, role, rows):
     sql = (
         "SELECT n.id, n.customer_name FROM sales.customer AS n UNION ALL "
         f"SELECT t.id, t.customer_name FROM sales.customer(as_recorded => '{_THEN}') AS t"
     )
-    assert await stored.sql("analyst", sql) == sorted(_NOW_ROWS + _THEN_ROWS)
+    assert await stored.sql(role, sql) == rows
+
+
+async def test_each_read_of_a_view_is_at_its_own_time(stored):
+    """One statement read at a time, at another, then at none: none answers for another."""
+    later = _READ_THEN.replace(_THEN, "2024-01-16T00:00:00")
+    for sql in (_READ_THEN, later, _READ_NOW, _READ_THEN):
+        await stored.sql("analyst", sql)
+    first, second, now, again = stored.engine.ran_sql
+    assert "2024-01-15 12:00:00" in first and first == again
+    assert "2024-01-16 00:00:00" in second and "AT (" not in now
 
 
 @each_way
@@ -403,6 +421,24 @@ async def test_a_requests_time_reaches_the_source(sourced, entry):
 
 
 @each_entry
+async def test_each_read_of_a_source_is_at_its_own_time(sourced, entry):
+    now = "SELECT id, name FROM sales.people"
+    later = _PEOPLE_THEN.replace(_THEN, "2024-01-16T00:00:00")
+    first, second, none, again = [
+        (await _plan(sourced, entry, sql)).sql for sql in (_PEOPLE_THEN, later, now, _PEOPLE_THEN)
+    ]
+    assert "2024-01-15 12:00:00" in first and first == again
+    assert "2024-01-16 00:00:00" in second and "AT (" not in none
+
+
+@each_entry
+async def test_a_clients_own_clause_never_reaches_the_source(sourced, entry):
+    """The time a source is read at is as_recorded's alone, checked against its history."""
+    plan = await _plan(sourced, entry, "SELECT id, name FROM sales.people AT (OFFSET => -60)")
+    assert "OFFSET =>" not in plan.sql
+
+
+@each_entry
 async def test_a_reader_rule_still_filters_the_source_read_then(sourced, entry):
     plan = await _plan(sourced, entry, _PEOPLE_THEN, role="ruled")
     assert _AT in plan.sql and "= 7" in plan.sql
@@ -425,7 +461,9 @@ async def test_a_source_read_before_its_retention_is_refused(sourced, entry):
 # -- the refresh -----------------------------------------------------------------------------
 
 
-async def test_a_refresh_on_snowflake_replaces_the_content_in_one_statement(monkeypatch):
+@pytest.fixture
+def refreshed(monkeypatch):
+    """A view's refresh on a stand-in Snowflake over DuckDB, and the statements it writes."""
     import duckdb
 
     from provisa.mv.refresh import refresh_mv
@@ -462,13 +500,64 @@ async def test_a_refresh_on_snowflake_replaces_the_content_in_one_statement(monk
         sql="SELECT id, region, amount FROM base",
     )
     registry.register(mv)
-    await refresh_mv(engine, mv, registry)
-    assert mv.status == MVStatus.FRESH, mv.last_error
-    written.clear()
-    await refresh_mv(engine, mv, registry)
-    assert mv.status == MVStatus.FRESH, mv.last_error
-    [statement] = written
+
+    async def refresh() -> list[str]:
+        written.clear()
+        await refresh_mv(engine, mv, registry)
+        assert mv.status == MVStatus.FRESH, mv.last_error
+        return list(written)
+
+    return SimpleNamespace(refresh=refresh, mv=mv)
+
+
+async def test_a_refresh_on_snowflake_replaces_the_content_in_one_statement(refreshed):
+    await refreshed.refresh()
+    [statement] = await refreshed.refresh()
     assert statement.startswith("INSERT OVERWRITE ")
+
+
+async def test_a_redefined_views_table_is_made_anew(refreshed):
+    """Rows of another definition are not read under the rules of this one: its history begins
+    with its own first build."""
+    await refreshed.refresh()
+    refreshed.mv.built = refreshed.mv.definition._replace(sql="SELECT ssn AS region FROM base")
+    first, *rest = await refreshed.refresh()
+    assert first.startswith("DROP TABLE IF EXISTS") and rest
+    [statement] = await refreshed.refresh()
+    assert statement.startswith("INSERT OVERWRITE ")
+
+
+@pytest.mark.parametrize("whole", [False, True])
+async def test_the_event_loop_begins_a_redefined_views_history_anew(whole):
+    from provisa.events.handlers import make_mv_generate
+
+    did: list[str] = []
+
+    class _Loop:
+        engine = SimpleNamespace(native_store="snowflake")
+
+        def bound(self, tree, _values):
+            return SimpleNamespace(text=tree.sql(dialect="snowflake"))
+
+        async def execute_engine(self, statement, **_kwargs):
+            did.append(statement.text)
+
+        async def reconcile_mv_table(self, **_kwargs):
+            did.append("reconcile")
+
+        async def persist_mv_table(self, *, persist, **_kwargs):
+            did.append(persist)
+            return "mvs.orders"
+
+    async def rows():
+        return [{"id": 1}]
+
+    generate = make_mv_generate(
+        _Loop(), schema="mvs", table="orders", columns=[("id", "integer")], run_query=rows
+    )
+    await generate([], whole=whole)
+    anew = ['DROP TABLE IF EXISTS "mvs"."orders"', "reconcile"] if whole else []
+    assert did == [*anew, "replace"]
 
 
 def test_the_overwrite_is_snowflakes():

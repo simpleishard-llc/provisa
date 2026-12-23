@@ -54,7 +54,7 @@ from provisa.mv.store_sql import (
 from provisa.mv.bitemporal_inherit import InheritedBuild, inherited_build
 from provisa.mv.models import Definition, MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
-from provisa.mv.warehouse_travel import versioned_store
+from provisa.mv.warehouse_travel import begins_anew, versioned_store
 from provisa.observability.ops_schema import MV_REFRESH_LINEAGE_SPAN
 from provisa.otel_compat import detached_trace_context
 from provisa.otel_compat import get_tracer as _get_tracer
@@ -1156,6 +1156,13 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             return
 
         refuse_moved_inputs()
+        if begins_anew(engine, mv, started):
+            # REQ-844: before the build is recorded as begun, so one that fails here is still of
+            # the definition the table's versions are.
+            await run_as_system(
+                engine, _create_schema_tree(engine, mv.target_catalog, mv.target_schema), reason
+            )
+            await run_as_system(engine, drop_table(mv.stored_table(), if_exists=True), reason)
         written = writes()
         broker = _mv_store_broker(engine)
         if broker is not None:

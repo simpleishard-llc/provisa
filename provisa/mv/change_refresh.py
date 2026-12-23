@@ -354,10 +354,13 @@ async def refresh_by_change(
         and (now - rebuilt_at).total_seconds() >= mv.rebuild_every
     )
     from provisa.mv.view_rebuild import holds_another
+    from provisa.mv.warehouse_travel import begin_history, begins_anew
 
     # A save or a restart leaves what the rows are of to the region's record: a cursor kept for
     # rows of another definition is never added to.
     redefined = await holds_another(state, ledger, mv, mv.definition)
+    anew = begins_anew(engine, mv, mv.definition)  # REQ-844
+    redefined = redefined or anew
     whole = delta_build_reason(
         has_delta=True,
         has_cursor=cursor is not None,
@@ -374,6 +377,15 @@ async def refresh_by_change(
     landed: str | None = None
     if whole is not None:
         kept_rows = [_landed(kept, e.row) for e in events if e.operation == "upsert"]
+        if anew:
+            assert mv.target_table is not None  # set by __post_init__
+            await begin_history(
+                engine,
+                schema=mv.target_schema,
+                table=mv.target_table,
+                columns=columns,
+                pk_columns=key,
+            )
         landed = await engine.persist_mv_table(
             schema=mv.target_schema,
             table=mv.target_table,

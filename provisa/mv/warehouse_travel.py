@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
     from provisa.compiler.stage2 import GovernanceContext
-    from provisa.mv.models import MVDefinition
+    from provisa.mv.models import Definition, MVDefinition
 
 
 def _snowflake_at(node: "exp.Table", at: datetime) -> None:
@@ -60,7 +60,10 @@ WAREHOUSES: Mapping[str, "Callable[[exp.Table, datetime], None]"] = {"snowflake"
 def read_at(node: "exp.Table", warehouse: str, at: datetime) -> None:
     """The reference ``node``, changed in place to read its table as ``warehouse`` recorded it at
     ``at`` (UTC)."""
+    from provisa.compiler.sql_rewrite import READS_AT  # noqa: PLC0415
+
     WAREHOUSES[warehouse](node, at)
+    node.meta[READS_AT] = True
 
 
 def reads_at_a_time(tree: "exp.Expr") -> bool:
@@ -100,6 +103,45 @@ def versioned_views(state: Any) -> "dict[str, MVDefinition]":
         and mv.bitemporal is None
         and builds_here(mv.region)
     }
+
+
+def begins_anew(engine: Any, mv: "MVDefinition", now: "Definition") -> bool:
+    """Whether the stored table of ``mv``, whose rows a build of ``now`` is to replace, is to be made
+    anew first: on a warehouse that keeps versions, unless its rows are known to be of ``now``. A
+    reader's rules are applied to the rows of any time through the view's definition as it is now,
+    so rows of another definition are no part of the view's history. ``unfinished``: a build of
+    ``now`` that failed had begun the history before it wrote."""
+    from provisa.mv.coordination import unfinished_build  # noqa: PLC0415
+
+    if versioned_store(engine) is None or mv.bitemporal is not None or mv.entity_view is not None:
+        return False
+    if mv.built is not None:
+        return mv.built != now
+    return mv.recorded not in (now.version, unfinished_build(now.version))
+
+
+async def begin_history(
+    engine: Any,
+    *,
+    schema: str,
+    table: str,
+    columns: list[tuple[str, str]],
+    pk_columns: list[str] | None,
+) -> None:
+    """A view's stored table made anew, empty, where the store keeps versions
+    (:func:`begins_anew`): what it held before is out of reach of a read at any time."""
+    if versioned_store(engine) is None:
+        return
+    from sqlglot import exp  # noqa: PLC0415
+
+    from provisa.federation.execution_auth import run_as_system  # noqa: PLC0415
+    from provisa.mv.store_sql import drop_table  # noqa: PLC0415
+
+    stored = exp.table_(table, db=schema, quoted=True)
+    await run_as_system(engine, drop_table(stored, if_exists=True), f"mv_history:{schema}.{table}")
+    await engine.reconcile_mv_table(
+        schema=schema, table=table, columns=columns, pk_columns=pk_columns
+    )
 
 
 def _recorded(key: str | None) -> datetime | None:

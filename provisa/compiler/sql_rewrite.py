@@ -776,10 +776,11 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
             # REQ-1934: a TABLESAMPLE on the ref is part of what it reads; rebuilt without it, a
             # block-sampled profile statement became a whole-table read.
             sample=node.args.get("sample"),
-            # REQ-372, REQ-844: so is the time it reads its table at; without it the read is of now.
-            when=node.args.get("when"),
-            version=node.args.get("version"),
         )
+        if node.meta.get(READS_AT):
+            # REQ-372, REQ-844: so is the time Provisa has it read its table at.
+            new_tbl.set("when", node.args["when"])
+            new_tbl.meta[READS_AT] = True
         if isinstance(node.parent, exp.Join):
             # The JOINs written on a joined ref: ``a JOIN b JOIN c ON .. ON ..`` hangs ``c`` on
             # ``b``. Those of a parenthesised group (a row rule's: a statement's is flattened or
@@ -1458,6 +1459,10 @@ def catalog_folded_into_schema(tree: exp.Expr) -> exp.Expr:  # REQ-1730, REQ-913
 # convention and has nothing to resolve against on the wire (REQ-1361).
 FLAT_NAMESPACE_SOURCES: frozenset[str] = frozenset({"sqlite"})
 _SQLITE_MAIN = "main"
+
+#: The mark (``meta``) on a table reference Provisa has read at a recorded time in its warehouse's
+#: own form (``mv.warehouse_travel.read_at``): its ``when`` is Provisa's, never a client's.
+READS_AT = "provisa_reads_at"
 
 # REQ-1671: source types with no SQLGlot dialect of their own (their statements are written as
 # PostgreSQL) whose database folds an unquoted name to UPPER CASE. A statement's own unquoted

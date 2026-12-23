@@ -115,6 +115,7 @@ def _change(conn) -> None:
 
 
 async def test_a_view_refreshed_twice_is_read_at_its_first_refresh(account, monkeypatch):
+    from provisa.federation import snowflake_store
     from provisa.federation.engine import build_snowflake_engine
     from provisa.federation.execution_auth import run_as_system
     from provisa.federation.runtime import EngineRuntime
@@ -175,6 +176,22 @@ async def test_a_view_refreshed_twice_is_read_at_its_first_refresh(account, monk
         assert await read(await _between(account)) == [(1, 11), (2, 20), (3, 30)]
         with pytest.raises(ValueError, match="orders keeps its history for"):
             await read(_LONG_AGO)
+
+        # As the event loop lands it, rows past one statement's binds: one version still.
+        before = await _between(account)
+        monkeypatch.setattr(snowflake_store, "_BIND_CAP", 4)
+        many = [{"id": i, "amount": i} for i in range(5)]
+        await engine.persist_mv_table(
+            schema="mv",
+            table="orders",
+            columns=[("id", "integer"), ("amount", "integer")],
+            rows=many,
+            persist="replace",
+        )
+        assert await read(await _between(account)) == [(i, i) for i in range(5)]
+        assert await read(before) == [(1, 11), (2, 20), (3, 30)]
+        tables = _run(account, f'SHOW TABLES IN SCHEMA "{_DB}"."mv"')
+        assert [t[1] for t in tables] == ["orders"]
     finally:
         engine.close()
 
@@ -233,7 +250,11 @@ async def test_a_source_table_is_read_as_it_was_before_a_change(account):
         from provisa.compiler.sql_rewrite import strip_catalog_tree
 
         table = exp.table_(
-            meta.table_name, db=meta.schema_name, catalog=meta.catalog_name, quoted=True
+            meta.table_name,
+            db=meta.schema_name,
+            catalog=meta.catalog_name,
+            quoted=True,
+            alias="o",
         )
         tree = exp.select("id", "amount").from_(table)
         tree = read_snapshots(tree, ctx, request_as_of(None, at))
