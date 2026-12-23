@@ -1206,6 +1206,8 @@ def _registered_column_types(state) -> dict[str, "TableTypes"]:
     shared: set[str] = set()
     for table in state.tables:
         columns = table.get("columns", [])
+        if not columns:
+            continue  # its columns are not held yet: a call of one is judged when it is read
         declared: dict[str, str] = {c["column_name"]: c.get("data_type") or "" for c in columns}
         served = {c["column_name"] for c in columns if not c.get("native_filter_type")}
         said = published.get(table["id"], {})

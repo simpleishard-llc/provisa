@@ -318,25 +318,29 @@ def _unread_arguments(node: exp.Expr) -> list[str]:  # pyright: ignore[reportPri
 
 
 def untraced_form(tree: exp.Expr) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
-    """The first form in ``tree`` the trace does not read, as a refusal names it; None when it
-    reads every one: an argument of a node it reads by name (:data:`_READ`), a ``*`` or a bare
-    word where neither stands for what it knows."""
+    """The first of :func:`untraced_forms`; None when the trace reads every form of ``tree``."""
+    return next(untraced_forms(tree), None)
+
+
+def untraced_forms(tree: exp.Expr) -> Iterator[str]:  # pyright: ignore[reportPrivateImportUsage]
+    """Each form in ``tree`` the trace does not read, as a refusal names it: an argument of a node
+    it reads by name (:data:`_READ`), a ``*`` or a bare word where neither stands for what it
+    knows."""
     for node in tree.walk():
-        unread = _unread_arguments(node)
-        if unread:
-            if isinstance(node, (exp.Table, exp.Subquery)) and unread[0] == "joins":
-                return "a nested or a parenthesized join"
-            said = unread[0].strip("_").replace("_", " ").upper()
-            return f"{said} ({type(node).__name__})"
+        for unread in _unread_arguments(node):
+            if isinstance(node, (exp.Table, exp.Subquery)) and unread == "joins":
+                yield "a nested or a parenthesized join"
+                continue
+            said = unread.strip("_").replace("_", " ").upper()
+            yield f"{said} ({type(node).__name__})"
         if isinstance(node, exp.Star) and not isinstance(node.parent, _STAR_HOLDERS):
-            return f"* ({type(node.parent).__name__})"
+            yield f"* ({type(node.parent).__name__})"
         if (
             isinstance(node, exp.Var)
             and node.arg_key != "unit"
             and not isinstance(node.parent, _WORD_HOLDERS)
         ):
-            return f"{node.name} ({type(node.parent).__name__})"
-    return None
+            yield f"{node.name} ({type(node.parent).__name__})"
 
 
 def _given_names(select: exp.Select) -> dict[str, list[exp.Alias]]:
@@ -371,12 +375,22 @@ def _own_column(item: exp.Alias, relations: Collection[str]) -> bool:
     )
 
 
+#: Why a form of :func:`untraced_forms` is refused.
+_UNREAD = "a form the trace does not read"
+
+
+@functools.lru_cache(maxsize=1024)
+def _forms_of(definition: str) -> tuple[str, ...]:
+    """:func:`untraced_forms` of ``definition``, read once per text."""
+    return tuple(untraced_forms(_written_tree(definition)))
+
+
 @functools.lru_cache(maxsize=4096)
 def _refused_form(definition: str) -> tuple[str, str] | None:
     """The form in ``definition`` the trace refuses (:func:`untraced_form`), and why, as a refusal
     says them; None when it reads every one. Read once per text."""
-    form = untraced_form(_written_tree(definition))
-    return None if form is None else (form, "a form the trace does not read")
+    form = next(iter(_forms_of(definition)), None)
+    return None if form is None else (form, _UNREAD)
 
 
 class ViewOutputUntraced(PermissionError):
@@ -1505,8 +1519,10 @@ class _Types:
         if key not in self.tables:
             key = name
         table = self.tables.get(key)
-        if not table or not any(table.values()):
+        if table is None or not (isinstance(table, TableTypes) or any(table.values())):
             return [], _NOT_HELD
+        if not table:
+            return [], _UNTYPED  # registered with no column: none of its types is known
         listed = table.exposed if starred and isinstance(table, TableTypes) else table
         found: list[tuple[str, int | None]] = [
             (column, _declared_type(table[column])) for column in listed
@@ -2899,13 +2915,12 @@ def _command_of(relation: exp.Table, commands: Mapping[str, dict]) -> dict | Non
 
 
 def lost_form(view: str, written: str, resolved: str) -> ViewRelationUntraced | None:
-    """The refusal of ``view`` when its SQL as ``written`` holds what the trace refuses
-    (:func:`_refused_form`) and its ``resolved`` text, rendered from it, does not; None when the
-    text the trace reads shows it, or there is none."""
-    refused = _refused_form(written)
-    if refused is None or _refused_form(resolved) is not None:
-        return None
-    return ViewRelationUntraced(view, *refused)
+    """The refusal of ``view`` when its SQL as ``written`` holds a form the trace does not read
+    (:func:`untraced_forms`) that its ``resolved`` text, rendered from it, does not: nothing that
+    reads the text sees what that form reads, whatever other form is left in it. None when the
+    text shows each."""
+    lost = Counter(_forms_of(written)) - Counter(_forms_of(resolved))
+    return ViewRelationUntraced(view, next(iter(lost)), _UNREAD) if lost else None
 
 
 def output_lineage(

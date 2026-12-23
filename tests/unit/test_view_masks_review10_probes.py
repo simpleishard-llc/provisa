@@ -130,6 +130,85 @@ def test_a_pivot_lost_in_the_models_text_is_refused_at_read():
         )
 
 
+def _stored_reader(definition: str, below: dict[str, str] | None = None, masked=("raw_address",)):
+    """What a reader masked on ``masked`` gets of the stored view, defined over ``below``: each a
+    materialized view, in the view map as the model build renders it."""
+    import sqlglot
+
+    from provisa.core.view_builds import build_id
+    from provisa.mv.models import MVDefinition, MVStatus
+    from tests.unit.test_transform_view_read import _answered, _items, _reader
+    from tests.unit.test_transform_view_read import _state as _stored_state
+
+    state = _stored_state(MVStatus.FRESH, definition=definition)
+    gov = _reader(masked=masked)
+    for number, (view, sql) in enumerate((below or {}).items(), 20):
+        schema, name = view.split(".")
+        state.mv_registry.register(
+            MVDefinition(
+                id=build_id(view),
+                source_tables=[],
+                target_catalog="mat_store",
+                target_schema="org_default_mv_cache",
+                target_table=f"mv_{name}",
+                sql=sql,
+                semantic_sql=sql,
+                status=MVStatus.FRESH,
+                view_schema=schema,
+                view_table=name,
+            )  # fmt: skip
+        )
+        state.view_sql_map[view] = sqlglot.parse_one(sql, read="postgres").sql(dialect="postgres")
+        state.role_build_inputs["tables"].append(
+            {"id": number, "source_id": "fx", "domain_id": "fx"}
+        )
+        gov.table_map |= {view: number, name: number}
+        gov.all_columns[number] = [("id", "integer"), ("region", "varchar")]
+    return _items(_answered("SELECT id, city FROM clean_suppliers", state, gov))
+
+
+_PIVOTED = "(SELECT id, raw_address, region FROM fx.suppliers) AS q PIVOT(max(raw_address) FOR id IN (1 AS region))"
+
+
+def test_a_pivot_lost_beside_a_form_left_in_the_text_is_refused_to_every_reader():
+    """The text left names no table the PIVOT alone reads: a reader masked on that table alone is
+    one nothing narrows, as far as the text says."""
+    definition = f"SELECT id, clean_address(region) FROM {_PIVOTED} GROUP BY ALL"
+    with pytest.raises(PermissionError, match="V003.*PIVOT"):
+        _stored_reader(definition, masked=())
+
+
+def test_a_pivot_of_a_materialized_view_below_is_refused():
+    """The view below is built from its SQL, PIVOT and all; its entry in the view map is a
+    rendering without it."""
+    below = {"fx.below": f"SELECT id, region FROM {_PIVOTED}"}
+    with pytest.raises(PermissionError, match="V003.*PIVOT"):
+        _stored_reader("SELECT id, clean_address(region) FROM fx.below", below)
+
+
+def test_a_materialized_view_below_of_forms_the_trace_reads_is_read():
+    below = {"fx.below": "SELECT id, raw_address AS region FROM fx.suppliers"}
+    items = _stored_reader("SELECT id, clean_address(region) FROM fx.below", below)
+    assert items["city"] != '"clean_suppliers"."city"'
+    assert items["id"] == '"clean_suppliers"."id"'
+
+
+# --- a table whose columns' types are not known -----------------------------------------------------
+
+
+@pytest.mark.parametrize("columns", [[("id", None), ("emp_id", None), ("label", None)], []])
+def test_a_call_of_a_column_of_no_known_type_is_unknown_at_read(columns):
+    """A user's ``initcap(integer)`` may read any table: the reader a mask narrows is refused."""
+    from provisa.mv.transform_view_rules import column_types, table_reads
+
+    gov = _gov(_named("x"), ("ssn",))
+    gov.all_columns[3] = columns
+    calls: list[str] = []
+    definition = "SELECT initcap(emp_id) AS x, count(emp_id) AS n FROM fx.dept"
+    table_reads(definition, gov.table_map, {}, {}, calls=calls, columns=column_types(gov))
+    assert calls == ["initcap"]
+
+
 # --- a name another output of the select list is given ----------------------------------------------
 
 _LATERAL_ALIAS = (

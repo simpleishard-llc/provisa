@@ -684,6 +684,10 @@ class _Definitions(dict[str, str]):
             raise self._refused[view]
         return super().__getitem__(view)
 
+    def also_refused(self, refused: Mapping[str, Exception]) -> "_Definitions":
+        """These, ``refused`` too."""
+        return _Definitions(dict(self.items()), {**refused, **self._refused})
+
     def of(self, views: Collection[str]) -> "_Definitions":
         """Those of ``views`` alone."""
         return _Definitions(
@@ -973,6 +977,24 @@ def read_views_at(tree: "exp.Expr", state: Any, travel: Any) -> "exp.Expr":  # R
     return tree
 
 
+def _traced_definitions(state: Any) -> dict[str, str]:
+    """:func:`_definitions` as the lineage trace of a stored view reads them: a materialized view
+    below it whose rows its own build holds is refused too when its entry in the view map, a
+    rendering, no longer shows a form its SQL has (``transform_view_rules.lost_form``)."""
+    from provisa.mv.transform_view_rules import lost_form  # noqa: PLC0415
+
+    definitions = _built_definitions(state.view_sql_map, state)
+    stored = {*_bitemporal_reads(state), *_stored_reads(state)}
+    refused: dict[str, Exception] = {}
+    for view, resolved in definitions.items():
+        mv = None if view in stored else build_of(view, state)
+        if mv is None or mv.semantic_sql is None:
+            continue  # its one text is its entry in the map
+        if (lost := lost_form(view, mv.semantic_sql.rstrip().rstrip(";"), resolved)) is not None:
+            refused[view] = lost
+    return definitions.also_refused(refused)
+
+
 def _stored_views(state: Any) -> dict[str, str]:
     """The stored views -- applying a column transform (REQ-2131) or calling a code command
     (REQ-2249), or keeping its history (REQ-1163; REQ-2131, amended 2026-12-13) -- each with its
@@ -1052,7 +1074,7 @@ async def read_stored_view_tree(
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
     commands = view_commands(state)
-    definitions = _definitions(state.view_sql_map, state)
+    definitions = _traced_definitions(state)
     histories = _bitemporal_reads(state)
     for column in tree.find_all(exp.Column):
         if column.name.startswith(RULE_INPUT_PREFIX):
