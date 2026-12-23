@@ -42,6 +42,7 @@ does not serve are reported in the health report for as long as they last
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -53,6 +54,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from provisa.core import request_deadline
 
 log = logging.getLogger(__name__)
 
@@ -110,7 +113,11 @@ class OwnFile:
             self._path.unlink(missing_ok=True)
             return
         self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if not self._lock.held and not self._lock.try_acquire():
+        shield = request_deadline.shielded()
+        with shield.lock:  # held past this call: release() gives it back
+            shield.settle()
+            mine = self._lock.held or self._lock.try_acquire()
+        if not mine:
             raise OSError(f"{self._lock.path} is held by another process")
         said = {
             "gaps": [{**gap, **{at: gap[at].isoformat() for at in _GAP_TIMES}} for gap in gaps],
@@ -278,17 +285,15 @@ def taken(path: Path) -> Iterator[Left | None]:
     """What ``path`` holds, for the block to enter in the log: once it is ``done`` the file is
     removed. None: its owner still runs, another process is entering it, or it is gone."""
     lock = _lock_of(path)
-    if not lock.try_acquire():
-        yield None
-        return
-    try:
+    with request_deadline.holding(lock.try_acquire, functools.partial(_let_go, path, lock)) as mine:
+        if not mine:
+            yield None
+            return
         _finish_save(path)
         left = _read(path)
         yield left
         if left is not None and left.done:
             path.unlink(missing_ok=True)
-    finally:
-        _let_go(path, lock)
 
 
 def clear_locks(at: Path) -> None:
@@ -310,8 +315,8 @@ def clear_locks(at: Path) -> None:
             continue  # its owner, or another process, removed it
         path = lock_path.with_suffix(".json")
         lock = _lock_of(path)
-        if lock.try_acquire():
-            _let_go(path, lock)
+        with request_deadline.holding(lock.try_acquire, functools.partial(_let_go, path, lock)):
+            pass  # letting it go removes its file
 
 
 def left_in(at: Path) -> "tuple[dict[str, list[Path]], int]":
