@@ -11,9 +11,10 @@
 """The columns a MERGE names, by where each stands (REQ-039).
 
 A WHEN writes the columns its UPDATE assigns and its INSERT lists; every other column in it is
-read, and is the source's. ON and RETURNING read the target's served columns, masked. Each
-statement runs on PostgreSQL and on DuckDB, over tables that differ in the columns the role does
-not read alone: what it does is the same over both."""
+read: the source's, or one of the target's the role is served as it is. ON and RETURNING read the
+target's served columns, masked, as every write's RETURNING does. Each statement runs on PostgreSQL
+and on DuckDB, over tables that differ in the columns the role does not read alone: what it does is
+the same over both."""
 
 # Requirements: REQ-039
 
@@ -23,7 +24,6 @@ from typing import Any
 
 import duckdb
 import pytest
-import sqlglot
 
 from provisa.compiler.rls import RuleMap, read_rule
 from provisa.compiler.stage2 import GovernanceContext
@@ -64,9 +64,11 @@ def _gov(
     hidden: bool = True,
     mask: MaskingRule = _MASKED,
     rules: dict[int, str] | None = None,
+    dialect: str | None = None,
 ) -> GovernanceContext:
     """A role that may write customers. ``name`` is masked; ``ssn`` and ``pin`` are not served,
-    or with ``hidden=False`` are served masked, no column of either table being withheld."""
+    or with ``hidden=False`` are served masked, no column of either table being withheld.
+    ``dialect``: the one both tables' source speaks."""
     gov = GovernanceContext(role_id="writer")
     gov.can_write = True
     gov.full_names = dict(_NAMES)
@@ -79,6 +81,8 @@ def _gov(
         tid: frozenset(c for c, _ in _COLUMNS[tid] if c != column) if hidden else None
         for tid, column in private.items()
     }
+    if dialect is not None:
+        gov.dialects = dict.fromkeys(_NAMES, dialect)
     gov.masking_rules = {(1, "name"): (mask, "varchar")}
     if not hidden:
         gov.masking_rules |= {(t, c): (_MASKED, "varchar") for t, c in private.items()}
@@ -111,10 +115,8 @@ class _Duck:
         with duckdb.connect() as con:
             for name, rows in tables.items():
                 con.execute(f"CREATE SCHEMA IF NOT EXISTS {name.split('.')[0]}")
-                kinds = ", ".join(
-                    f"{c} {'BIGINT' if isinstance(v, int) else 'VARCHAR'}"
-                    for c, v in rows[0].items()
-                )
+                types = {int: "BIGINT", str: "VARCHAR", dict: "STRUCT(v VARCHAR)"}
+                kinds = ", ".join(f"{c} {types[type(v)]}" for c, v in rows[0].items())
                 con.execute(f"CREATE TABLE {name} ({kinds})")
                 con.executemany(
                     f"INSERT INTO {name} VALUES ({', '.join('?' * len(rows[0]))})",
@@ -136,6 +138,10 @@ def pg(embedded_postgres):
 @pytest.fixture(params=["postgres", "duckdb"])
 def engine(request):
     return request.getfixturevalue("pg") if request.param == "postgres" else _Duck()
+
+
+def _dialect(engine) -> str:
+    return "duckdb" if isinstance(engine, _Duck) else "postgres"
 
 
 def _after(engine, sql: str, gov: GovernanceContext, tables=_TABLES) -> list[tuple]:
@@ -171,6 +177,8 @@ _CONDITIONS = {
     "in a query": "EXISTS (SELECT 1 FROM hr.badge AS x WHERE {c} = '{v}')",
 }
 _PRIVATE = {"ssn": "x2", "name": "s2"}
+#: A column the role may not read there, or a qualifier that names no relation of the statement.
+_NOT_READ = r"V003|V006\] .* names no relation of the statement"
 
 
 @pytest.mark.parametrize("hidden", [True, False], ids=["not served", "masked"])
@@ -182,7 +190,7 @@ def test_a_when_condition_reads_the_source_and_constants(
 ):
     said = condition.format(c=spelled.format(column), v=_PRIVATE[column])
     sql = f"{_ON}WHEN MATCHED AND {said} {_SETS}"
-    with pytest.raises(PermissionError, match="V003"):
+    with pytest.raises(PermissionError, match=_NOT_READ):
         apply_governance(sql, _gov(hidden=hidden))
     assert _seen(engine, sql, _gov(hidden=hidden), _TABLES) == "refused"
 
@@ -211,7 +219,7 @@ _WHENS = {
 def test_every_when_reads_the_source_and_constants(head, q, bare, when, column, hidden):
     c = column if bare else f"{q}.{column}"
     sql = head + when.format(c=c, q=q, n=column, v=_PRIVATE[column])
-    with pytest.raises(PermissionError, match="V003"):
+    with pytest.raises(PermissionError, match=_NOT_READ):
         apply_governance(sql, _gov(hidden=hidden))
 
 
@@ -304,20 +312,13 @@ def test_on_and_returning_refuse_a_faked_column():
             apply_governance(sql, _gov(mask=fake))
 
 
+@pytest.mark.parametrize("column", ["id", "name", "ssn"])
 @pytest.mark.parametrize("version", ["old", "OLD", "new"])
-def test_returning_reads_the_old_and_new_rows_as_the_targets(version):
-    head = f"{_ON}WHEN MATCHED {_SETS} RETURNING "
-    [read, served] = (
-        sqlglot.parse_one(
-            apply_governance(f"{head}{version}.name, {version}.id", _gov()), read="postgres"
-        )
-        .args["returning"]
-        .expressions
-    )
-    assert (read.alias, read.this.sql()) == ("name", "'M'")
-    assert served.sql() == f"{version}.id"
-    with pytest.raises(PermissionError, match="V003"):
-        apply_governance(f"{head}{version}.ssn", _gov())
+def test_returning_names_no_old_or_new_row(version, column):
+    """``old`` and ``new`` are no relation of the statement."""
+    sql = f"{_ON}WHEN MATCHED {_SETS} RETURNING {version}.{column}"
+    with pytest.raises(PermissionError, match="names no relation of the statement"):
+        apply_governance(sql, _gov())
 
 
 @pytest.mark.parametrize("source", ["b", "ssn"])
@@ -334,7 +335,7 @@ def test_returning_reads_the_old_and_new_rows_as_the_targets(version):
 def test_a_field_of_a_column_is_read_as_the_column(target, merge, source):
     """Whatever the source is called: a name is a relation's, or it is the column's."""
     head = f"MERGE INTO sales.customer AS t USING hr.badge AS {source} ON t.id = {source}.id "
-    with pytest.raises(PermissionError, match="V003"):
+    with pytest.raises(PermissionError, match=_NOT_READ):
         apply_governance(head + merge.format(target), _gov())
 
 
@@ -440,3 +441,264 @@ def test_a_conflict_update_and_an_update_read_a_comparison_as_any_value(engine, 
             apply_governance(sql, _gov())
     sql = f"UPDATE sales.customer AS t SET region = {value}"
     assert _seen(engine, sql, _gov(), _TABLES) == _seen(engine, sql, _gov(), _OTHER)
+
+
+_WRITES = {
+    "update": "UPDATE sales.customer AS t SET region = 'z' WHERE t.id = 2",
+    "update from": (
+        "UPDATE sales.customer AS t SET region = b.code FROM hr.badge AS b WHERE t.id = b.id"
+    ),
+    "delete": "DELETE FROM sales.customer AS t WHERE t.id = 2",
+    "insert": "INSERT INTO sales.customer AS t (id, region) VALUES (9, 'q')",
+    "upsert": (
+        "INSERT INTO sales.customer AS t (id, region) VALUES (2, 'q') "
+        "ON CONFLICT (id) DO UPDATE SET region = excluded.region"
+    ),
+    "merge": f"{_ON}WHEN MATCHED {_SETS}",
+}
+_FAKED = MaskingRule(MaskType.fake, fake="name")
+_NAMED = ["name", "t.name", "T.NAME", "customer.name", "upper(name)", "name.upper()"]
+_WHOLE = ["*", "t.*", "to_json(t)", "CAST(t AS text)", "ROW(t.*)", "COLUMNS('name')", "to_json(*)"]
+
+
+@pytest.mark.parametrize("hidden", [True, False], ids=["column list", "no column list"])
+@pytest.mark.parametrize("write", list(_WRITES.values()), ids=list(_WRITES))
+@pytest.mark.parametrize(
+    "read",
+    [
+        *_NAMED,
+        *_WHOLE,
+        "(SELECT t.name)",
+        "(SELECT name)",
+        "(SELECT max(x.id) FROM hr.badge AS x WHERE x.code = t.name)",
+    ],
+)
+def test_no_write_returns_a_faked_column(write, read, hidden):
+    """Its value is computed where it is served: the row's own is not the role's to read."""
+    with pytest.raises(PermissionError, match=f"V006|{_NOT_READ}"):
+        apply_governance(f"{write} RETURNING {read}", _gov(mask=_FAKED, hidden=hidden))
+
+
+@pytest.mark.parametrize("write", ["update", "delete", "insert"])
+@pytest.mark.parametrize("read", ["id, region", "(SELECT t.region) AS region, t.id"])
+def test_a_write_returns_the_other_columns_of_a_table_with_a_faked_one(engine, write, read):
+    sql = f"{_WRITES[write]} RETURNING {read}"
+    governed = apply_governance(sql, _gov(mask=_FAKED, dialect=_dialect(engine)))
+    if _dialect(engine) == "duckdb" and "SELECT" in read:
+        return  # DuckDB takes no write in a WITH, which this form is read through
+    [row] = engine.written(governed, _TABLES).returned
+    assert (
+        sorted(row, key=str)
+        == {
+            "update": [2, "z"],
+            "delete": [2, "w"],
+            "insert": [9, "q"],
+        }[write]
+    )
+
+
+def _with_secret(tables: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
+    """``tables``, each customer with a column ``secret`` the model does not know."""
+    kept = dict(tables)
+    kept["sales.customer"] = [
+        {**row, "secret": {"v": row["ssn"]}} for row in tables["sales.customer"]
+    ]
+    return kept
+
+
+@pytest.mark.parametrize("hidden", [True, False], ids=["column list", "no column list"])
+@pytest.mark.parametrize("write", list(_WRITES.values()), ids=list(_WRITES))
+@pytest.mark.parametrize(
+    "read", ["secret", "SECRET", "t.secret", "secret.v", "CAST(secret AS text)", "to_json(secret)"]
+)
+def test_no_write_returns_a_column_the_model_does_not_know(engine, write, read, hidden):
+    gov = lambda: _gov(hidden=hidden, dialect=_dialect(engine))  # noqa: E731
+    sql = f"{write} RETURNING {read}"
+    with pytest.raises(PermissionError, match=_NOT_READ):
+        apply_governance(sql, gov())
+    assert _seen(engine, sql, gov(), _with_secret(_TABLES)) == "refused"
+
+
+_NAMED_SECRET = "MERGE INTO sales.customer AS t USING {} AS secret ON t.id = secret.id "
+_SOURCES = {
+    "table": "hr.badge",
+    "query": "(SELECT 2 AS id, 'q' AS w)",
+    "joined": "(SELECT x.id, y.code FROM hr.badge AS x JOIN hr.badge AS y ON x.id = y.id)",
+}
+
+
+@pytest.mark.parametrize("hidden", [True, False], ids=["column list", "no column list"])
+@pytest.mark.parametrize("source", list(_SOURCES.values()), ids=list(_SOURCES))
+@pytest.mark.parametrize(
+    "merge",
+    [
+        "AND secret.v = 'x2' WHEN MATCHED THEN DELETE",
+        "WHEN MATCHED AND secret.v = 'x2' THEN DELETE",
+        "WHEN MATCHED THEN UPDATE SET region = secret.v",
+        "WHEN MATCHED THEN UPDATE SET region = (SELECT max(secret.v) FROM hr.badge AS secret)",
+        "WHEN MATCHED THEN UPDATE SET region = 'z' RETURNING secret.v",
+    ],
+)
+def test_a_sources_alias_is_not_a_column_of_the_target(engine, merge, source, hidden):
+    sql = _NAMED_SECRET.format(source) + merge
+    gov = lambda: _gov(hidden=hidden, dialect=_dialect(engine))  # noqa: E731
+    assert _seen(engine, sql, gov(), _with_secret(_TABLES)) == "refused"
+
+
+def test_a_sources_column_is_read_under_an_alias_the_target_has_a_column_by(engine):
+    sql = (
+        _NAMED_SECRET.format("(SELECT 2 AS id, 'q' AS v)")
+        + "AND secret.v = 'q' WHEN MATCHED AND secret.v = 'q' THEN UPDATE SET region = secret.v"
+    )
+    after = _after(engine, sql, _gov(dialect=_dialect(engine)), _with_secret(_TABLES))
+    assert [r[3] for r in after] == ["w", "q", "w"]
+
+
+#: A MERGE that reads what the role is served, and each customer's region after it, by engine
+#: where they differ; None: refused, as DuckDB may read the name as a column's.
+_ANSWERED: dict[str, tuple[str, list[str] | None, list[str] | None]] = {
+    "bare source column": ("WHEN MATCHED THEN UPDATE SET region = code", *[["w", "b2", "b3"]] * 2),
+    "bare source column in a condition": (
+        f"WHEN MATCHED AND 'b2' = code {_SETS}",
+        *[["w", "z", "w"]] * 2,
+    ),
+    "bare column of a query": (
+        "WHEN MATCHED THEN UPDATE SET region = (SELECT max(code) FROM hr.badge)",
+        *[["w", "b4", "b4"]] * 2,
+    ),
+    "bare column of a query's condition": (
+        f"WHEN MATCHED AND b.id IN (SELECT id FROM hr.badge WHERE code = 'b2') {_SETS}",
+        *[["w", "z", "w"]] * 2,
+    ),
+    "output a query orders by": (
+        "WHEN MATCHED THEN UPDATE SET region = "
+        "(SELECT x.code AS c FROM hr.badge AS x ORDER BY c LIMIT 1)",
+        *[["w", "b2", "b2"]] * 2,
+    ),
+    "relation of an outer query": (
+        "WHEN MATCHED THEN UPDATE SET region = (SELECT max(x.code) FROM hr.badge AS x "
+        "WHERE EXISTS (SELECT 1 FROM hr.badge AS y WHERE y.id = x.id AND x.id = b.id))",
+        *[["w", "b2", "b3"]] * 2,
+    ),
+    "relation named as the target": (
+        f"WHEN MATCHED AND EXISTS (SELECT 1 FROM hr.badge AS t WHERE t.code = 'b9') {_SETS}",
+        *[["w", "w", "w"]] * 2,
+    ),
+    "named window": (
+        "WHEN MATCHED THEN UPDATE SET region = (SELECT max(q.c) FROM (SELECT "
+        "first_value(x.code) OVER win AS c FROM hr.badge AS x WINDOW win AS (ORDER BY x.id)) AS q)",
+        *[["w", "b2", "b2"]] * 2,
+    ),
+    "target column in a condition": (
+        f"WHEN MATCHED AND t.region = 'w' AND b.id = 2 {_SETS}",
+        *[["w", "z", "w"]] * 2,
+    ),
+    "target column in a value": (
+        "WHEN MATCHED THEN UPDATE SET region = T.region || b.code",
+        *[["w", "wb2", "wb3"]] * 2,
+    ),
+    "comparison of target columns": (
+        "WHEN MATCHED THEN UPDATE SET region = CASE WHEN t.id = 2 THEN 'q' ELSE t.region END",
+        *[["w", "q", "w"]] * 2,
+    ),
+    "lambda": (
+        f"WHEN MATCHED AND len(list_filter([b.id], x -> x > 2)) = 1 {_SETS}",
+        None,
+        ["w", "w", "z"],
+    ),
+    "function of a schema": (
+        f"WHEN MATCHED AND public.initcap(b.code) = 'B2' {_SETS}",
+        ["w", "z", "w"],
+        None,
+    ),
+}
+
+
+@pytest.mark.parametrize("hidden", [True, False], ids=["column list", "no column list"])
+@pytest.mark.parametrize("merge,on_pg,on_duck", list(_ANSWERED.values()), ids=list(_ANSWERED))
+def test_a_merge_reads_what_the_role_is_served(engine, merge, on_pg, on_duck, hidden):
+    dialect = _dialect(engine)
+    expected = on_pg if dialect == "postgres" else on_duck
+    gov = _gov(hidden=hidden, dialect=dialect)
+    merge = merge.replace("public.initcap", "pg_catalog.initcap") if expected else merge
+    if expected is None:
+        with pytest.raises(PermissionError, match="V003"):
+            apply_governance(_ON + merge, gov)
+        return
+    assert [r[3] for r in _after(engine, _ON + merge, gov, _with_secret(_TABLES))] == expected
+
+
+def test_a_schemas_function_is_called_where_postgresql_runs_the_write():
+    """On DuckDB ``name.f(x)`` may read a column ``name``; of a source no one names, too."""
+    for merge in (
+        "WHEN MATCHED AND fn.up(b.code) = 'B2' THEN DELETE",
+        "AND fn.up(b.code) = 'B2' WHEN MATCHED THEN DELETE",
+        "WHEN MATCHED THEN UPDATE SET region = fn.up(b.code)",
+    ):
+        assert "fn.UP(" in apply_governance(_ON + merge, _gov(dialect="postgres")).replace(
+            "fn.up(", "fn.UP("
+        )
+        for dialect in ("duckdb", None):
+            with pytest.raises(PermissionError, match="V003"):
+                apply_governance(_ON + merge, _gov(dialect=dialect))
+        with pytest.raises(PermissionError, match=_NOT_READ):
+            apply_governance(_ON + merge.replace("b.code", "t.ssn"), _gov(dialect="postgres"))
+
+
+@pytest.mark.parametrize("column", ["name", "t.name"])
+@pytest.mark.parametrize(
+    "merge", ["WHEN MATCHED AND {} = 's2' THEN DELETE", "WHEN MATCHED THEN UPDATE SET region = {}"]
+)
+def test_a_when_reads_no_faked_column(merge, column):
+    with pytest.raises(PermissionError, match="V006"):
+        apply_governance(_ON + merge.format(column), _gov(mask=_FAKED))
+
+
+@pytest.mark.parametrize("hidden", [True, False], ids=["column list", "no column list"])
+def test_a_whens_where_is_its_condition(engine, hidden):
+    gov = lambda: _gov(hidden=hidden, dialect=_dialect(engine))  # noqa: E731
+    update = f"{_ON}WHEN MATCHED {{}}THEN UPDATE SET region = 'z' WHERE {{}}"
+    for sql, regions in (
+        (update.format("", "b.code = 'b2'"), ["w", "z", "w"]),
+        (update.format("AND b.id > 2 ", "b.code = 'b2' OR b.code = 'b3'"), ["w", "w", "z"]),
+        (update.format("", "t.id = 3"), ["w", "w", "z"]),
+        (
+            f"{_ON}WHEN NOT MATCHED THEN INSERT (id, region) VALUES (b.id, 'n') WHERE b.id = 2",
+            ["w", "w", "w"],
+        ),
+        (
+            f"{_ON}WHEN NOT MATCHED THEN INSERT (id, region) VALUES (b.id, 'n') WHERE b.id = 4 "
+            "WHEN MATCHED THEN DELETE",
+            ["w", "n"],
+        ),
+    ):
+        assert [r[3] for r in _after(engine, sql, gov())] == regions
+    with pytest.raises(PermissionError, match="V003"):
+        apply_governance(update.format("", "t.ssn = 'x2'"), gov())
+
+
+def test_a_whens_where_is_refused_where_a_later_when_would_take_its_row():
+    sql = f"{_ON}WHEN MATCHED THEN UPDATE SET region = 'z' WHERE b.id = 2 WHEN MATCHED THEN DELETE"
+    with pytest.raises(PermissionError, match=r"V006\] a MERGE's UPDATE or INSERT may not hold"):
+        apply_governance(sql, _gov())
+
+
+def test_a_context_names_the_dialect_of_each_tables_source():
+    from provisa.compiler.rls import RLSContext
+    from provisa.compiler.sql_gen import CompilationContext
+    from provisa.compiler.stage2 import build_governance_context
+
+    tables = [
+        {"id": i, "source_id": source, "columns": [], "schema_name": "s", "table_name": f"t{i}"}
+        for i, source in enumerate(("pg", "duck", "gone"), 1)
+    ]
+    gov = build_governance_context(
+        "writer",
+        RLSContext.empty(),
+        {},
+        CompilationContext(),
+        tables,
+        role={"id": "writer", "capabilities": [], "domain_access": ["*"]},
+        source_types={"pg": "postgresql", "duck": "duckdb"},
+    )
+    assert gov.dialects == {1: "postgres", 2: "duckdb"}
