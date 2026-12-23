@@ -67,6 +67,7 @@ def _staged_amd64_images() -> set[str]:
     images = {ref.split("@")[0] for ref in re.findall(r'"([^"]+)"', pulled.group(1))}
     images |= set(re.findall(r"docker build [^\n]*?-t (\S+)", step))
     images |= set(re.findall(r"^\s*-t (\S+) \.$", step, re.M))
+    images |= set(re.findall(r"^\s*tags: (\S+)$", step, re.M))
     return images
 
 

@@ -1012,7 +1012,14 @@ def _core_assets(tmp_path: Path, arch: str, zaychik: bytes, part_bytes: int | No
     jobs = _prebuilt_jobs()
     core = jobs[pull_job]
     build = _step(core, build_step)["run"]
-    assert f"docker build --platform linux/{arch} -t provisa/zaychik:local ./zaychik" in build
+    zaychik_build = _step(core, "Build the zaychik image")
+    assert zaychik_build["uses"].startswith("docker/build-push-action@")
+    assert zaychik_build["with"]["context"] == "./zaychik"
+    assert zaychik_build["with"]["platforms"] == f"linux/{arch}"
+    assert zaychik_build["with"]["tags"] == "provisa/zaychik:local"
+    assert zaychik_build["with"]["load"] is True
+    names = [s.get("name") for s in core["steps"]]
+    assert names.index("Build the zaychik image") < names.index(build_step)
     assert (
         f"docker save --platform linux/{arch} provisa/zaychik:local | gzip -9 > "
         "images/zaychik-local.tar.gz"
