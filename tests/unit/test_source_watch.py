@@ -28,9 +28,12 @@ import pytest_asyncio
 from sqlalchemy import func, select, update
 
 from provisa.core import source_version, source_watch
+from provisa.core.db import init_schema
+from provisa.core.org_forget import forget_org
 from provisa.core.repositories import source as source_repo
 from provisa.core.schema_org import source_watchers, sources
 from provisa.core.source_watch import SourceWatch
+from tests.pg_control_plane import SCHEMA_SQL
 
 pytestmark = pytest.mark.source_watch
 
@@ -365,6 +368,35 @@ async def test_the_worker_is_told_by_its_own_thread_and_leaves_when_it_stops(
     assert await _recorded(db) == {}
     assert not watch.in_force()
     assert source_watch.watch(model, db).in_force()
+
+
+async def test_a_deleted_orgs_environments_are_watched_no_more(
+    control_plane, monkeypatch, clocks, caplog
+) -> None:
+    """REQ-2006: every demo sandbox reaped logged "the sources of org_sbx... cannot be checked for
+    changes": its watch outlived its schema (Docker Image run 51394797013)."""
+    monkeypatch.setattr(source_watch, "POLL_S", 0.05)
+    deleted, kept = control_plane.org("sbxgone"), control_plane.org("sbxkept")
+    gone, stays = _Model(), _Model()
+    for org_id, plane in (("sbxgone", deleted), ("sbxkept", kept)):
+        await init_schema(plane, SCHEMA_SQL, org_id=org_id)
+    watch = source_watch.watch(gone, deleted)
+    source_watch.watch(stays, kept)
+    try:
+        # As destroy_org does: its runtime is retired, its schemas go, and what is held for it.
+        watch.retire(gone)
+        async with deleted.acquire() as conn:
+            await conn.execute("DROP SCHEMA org_sbxgone CASCADE")
+        forget_org("sbxgone")
+        clocks.ahead += source_watch.LEASE_S + 1  # what it knew stops counting
+        ends = time.monotonic() + 10
+        while not source_watch.watch(stays, kept).in_force() and time.monotonic() < ends:
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)  # several polls more
+        assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
+        assert set(await _recorded(kept)) == {source_watch.NODE_ID}
+    finally:
+        await asyncio.to_thread(source_watch.stop)
 
 
 async def test_a_failover_of_a_minute_refuses_nothing_and_a_dead_worker_costs_one_wait() -> None:
