@@ -892,3 +892,62 @@ def test_the_no_index_stage_times_the_nested_forms_on_the_database_without_the_c
 def test_timing_args_are_left_out_when_not_given(tmp_path: Path) -> None:
     steps = _timing_steps(tmp_path, "--stages", "observed")
     assert steps[-1] == "observed bench competitor_timing.py observed --configuration observed"
+
+
+# --------------------------------------------------------------------------------------------
+# The rounds (REQ-2396, amended 2026-12-15: a margin of error from at least 3 rounds on one VM)
+# --------------------------------------------------------------------------------------------
+
+
+def test_a_step_keeps_a_seeded_sample_of_its_answers_for_the_margin() -> None:
+    few = [3.0, 1.0, 2.0]
+    assert ct.kept_samples(few) == [1.0, 2.0, 3.0]
+    many = [float(i) for i in range(10_000)]
+    kept = ct.kept_samples(many, cap=500)
+    assert len(kept) == 500 and kept == sorted(kept)
+    assert kept == ct.kept_samples(many, cap=500)
+    assert set(kept) <= set(many)
+
+
+def test_a_throughput_step_keeps_its_answers_times_and_timeouts(server) -> None:
+    step = ct.throughput_step(
+        _url(server), {"query": "{ x }"}, {}, len(ANSWER), 2, 2, 0.1, 0.4, cpu={}
+    )
+    assert step["timeouts"] == 0
+    assert len(step["took_ms"]) == min(step["requests"], ct.KEPT_SAMPLES)
+    assert step["took_ms"] == sorted(step["took_ms"])
+    import margin
+
+    assert margin.round_of(step).p50 == step["p50_ms"]
+
+
+ROUND_ARGS = "--configuration lean --restarts 0 --modes uncached --compile-shapes 0"
+
+
+def test_the_rounds_stages_play_each_round_as_a_step_of_its_own(tmp_path: Path) -> None:
+    steps = _timing_steps(tmp_path, "--stages", "lean-rounds no-index-rounds")
+    names = [s.split()[0] for s in steps]
+    assert names == [
+        "setup",
+        "smoke-lean-rounds",
+        "lean-1",
+        "lean-2",
+        "lean-3",
+        "smoke-no-index-rounds",
+        "no-index-1",
+        "no-index-2",
+        "no-index-3",
+    ]
+    for line in steps[1:]:
+        words = line.split()
+        assert words[1:4] == ["bench", "competitor_timing.py", words[0]]
+        assert ROUND_ARGS in line
+        assert "--harness-cores 10 --service-cores 1" in line
+        assert ("--no-child-index" in line) == ("no-index" in words[0])
+        assert "--no-mix" not in line
+    assert "--sizes 1 10" in steps[1] and "--sizes" not in steps[2]
+
+
+def test_the_rounds_stage_plays_the_rounds_asked(tmp_path: Path) -> None:
+    steps = _timing_steps(tmp_path, "--stages", "lean-rounds", "--rounds", "2 3")
+    assert [s.split()[0] for s in steps] == ["setup", "smoke-lean-rounds", "lean-2", "lean-3"]

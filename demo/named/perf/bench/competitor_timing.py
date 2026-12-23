@@ -28,9 +28,16 @@ What is timed, after the same-rows gate passes for every form (``gate``; nothing
 * throughput: each form at each of ``CONCURRENCY`` concurrent connections for ``WINDOW_S``
   seconds after ``WARMUP_S`` seconds discarded, requests a second and p50/p95/p99, uncached and
   (Provisa) cached. A step whose load generator nearly fills its cores is marked client-limited;
-* the seeded mixed workload (mixed_workload, internal analysis): one seeded request sequence of
-  flat reads, filters and joins at 1 to 10k rows, the same on every product, then each cell
-  alone: p50, p99 and CPU per request per shape and bucket, and the interference ratio.
+* the seeded mixed workload (mixed_workload): one seeded request sequence of flat reads, filters
+  and joins at 1 to 10k rows, every request's value drawn from its connection's stream (a zone, a
+  first trip id) so that the variables change from request to request, the same on every
+  product, then each cell alone: p50, p99 and CPU per request per shape and bucket, and the
+  interference ratio. Every distinct drawn value is gated on every product before timing; the
+  result counts them (``distinct_variable_sets``).
+
+Each throughput step keeps a seeded sample of its answers' times (``KEPT_SAMPLES``, all of them when
+fewer) and its timeouts, which the margin of error of the rounds resamples (timing_rounds.py,
+margin.py); a sample in place of every answer only widens the interval.
 
 Every product is started in one published configuration (configurations.py, ``--configuration``):
 lean, or observed, with its query log and OpenTelemetry export on. The result names it.
@@ -53,6 +60,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
 import subprocess
 import sys
@@ -88,6 +96,8 @@ COMPILE_SIZE = 10
 CLIENT_LIMIT_SHARE = 0.9
 REQUEST_TIMEOUT = httpx.Timeout(600.0, connect=30.0)
 ERROR_SAMPLES = 3
+# The answers' times a throughput step keeps for the margin of error, drawn with a seed.
+KEPT_SAMPLES = 2000
 # The bytes of an answer's ends read for a GraphQL ``errors`` member, which a product may put
 # before or after ``data``.
 ERRORS_SCAN = 4096
@@ -214,6 +224,7 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
     lock = threading.Lock()
     latencies: list[float] = []
     errors: list[str] = []
+    timeouts = [0]
     # every answer finished from the go time on, the warm-up's and the window's: the requests the
     # product's and PostgreSQL's CPU over the whole step is shared by
     answered = [0]
@@ -227,6 +238,9 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
                 failure = answer_failure(status, body, spec["expect_bytes"])
             except httpx.HTTPError as exc:
                 ms, failure = 0.0, f"connection: {type(exc).__name__}: {exc}"
+                if isinstance(exc, httpx.TimeoutException) and measure_at <= time.monotonic():
+                    with lock:
+                        timeouts[0] += 1
             done = time.monotonic()
             with lock:
                 answered[0] += 1
@@ -250,7 +264,22 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
         t.join()
     for c in clients:
         c.close()
-    return {"latencies_ms": latencies, "errors": errors, "cpu_s": cpu_s, "answered": answered[0]}
+    return {
+        "latencies_ms": latencies,
+        "errors": errors,
+        "cpu_s": cpu_s,
+        "answered": answered[0],
+        "timeouts": timeouts[0],
+    }
+
+
+def kept_samples(latencies: Sequence[float], cap: int = KEPT_SAMPLES, seed: int = 2396) -> list:
+    """Up to ``cap`` of a step's answer times, drawn without replacement by a fixed seed, ascending
+    and rounded to the microsecond: every one of them when there are no more."""
+    chosen = (
+        list(latencies) if len(latencies) <= cap else random.Random(seed).sample(latencies, cap)
+    )
+    return sorted(round(ms, 3) for ms in chosen)
 
 
 def throughput_step(
@@ -328,6 +357,9 @@ def throughput_step(
         },
         "errors": len(errors),
         "error_samples": sorted(set(errors))[:ERROR_SAMPLES],
+        "timeouts": sum(r["timeouts"] for r in results),
+        # the margin of error's resampled answers (margin.round_of)
+        "took_ms": kept_samples(latencies),
         "rps": len(latencies) / window_s,
         "p50_ms": cv.percentile(latencies, 50) if measured else None,
         "p95_ms": cv.percentile(latencies, 95) if measured else None,
@@ -563,7 +595,7 @@ def measure_product(
                     if not step["alive_after"]:
                         product.restart()
                     steps.append(step)
-                    log(row | {"step": step})
+                    log(row | {"step": {k: v for k, v in step.items() if k != "took_ms"}})
                 throughput.append(row | {"steps": steps})
     if restarts == 0:
         for row in latency:
@@ -646,12 +678,16 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
     startup = fc.startup_form(args.compile_size)
     shapes = fc.compile_shapes(zone, args.compile_size, args.compile_shapes)
     endpoints = cc.Endpoints(**{p: stack.urls[p] for p in cc.PRODUCTS})
-    mixed_forms = {} if args.no_mix else mw.mix_forms(zone, args.mix_buckets)
+    mixed_seqs: list[list[mw.Drawn]] = []
+    if not args.no_mix:
+        # every request's value drawn (REQ-2396, amended 2026-12-13): the same on every product
+        keys = mw.read_mix_keys(stack.dsn, args.mix_buckets)
+        mixed_seqs = mw.drawn_sequences(
+            args.mix_seed, args.mix_concurrency, args.mix_requests, keys, args.mix_buckets
+        )
+    mixed_forms = mw.drawn_forms(mixed_seqs)
     measured_ids = {f.id for f in [*forms, startup, *shapes]}
     mixed_new = [f for f in mixed_forms.values() if f.id not in measured_ids]
-    mixed_seqs = mw.sequences(
-        args.mix_seed, args.mix_concurrency, args.mix_requests, args.mix_buckets
-    )
     outcomes = gate(
         [*forms, startup, *shapes, *mixed_new], lambda fs: cc.check(endpoints, 600.0, fs)
     )
@@ -707,6 +743,7 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
                         settle_s=args.settle_s,
                     )
                     | cc.report_fields(name)
+                    | {"distinct_variable_sets": mw.distinct_sets(mixed_seqs)}
                 )
             result = {
                 "configuration": args.configuration,
@@ -777,7 +814,7 @@ def settings(args: argparse.Namespace, startup: cc.Form) -> dict[str, Any]:
         "warm_discarded": cv.WARMUP,
         "mem_limit": args.mem_limit,
         "months": args.months,
-        "mixed": mw.settings(args),
+        "mixed": mw.drawn_settings(args),
     }
 
 
