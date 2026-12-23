@@ -157,6 +157,10 @@ def _launched(postgres: Any, database: str) -> Iterator[WorkerBoot]:
             "PROVISA_REDIRECT_ENABLED": "false",
             "PROVISA_ENGINE_URL": postgres.dsn(database),
             "PROVISA_MATERIALIZE_URL": postgres.dsn(database),
+            # No scheduled read of the sources' indexes while these tests count what the adapter
+            # answers: it drops those of a source no read has asked since the one before, which
+            # ends every kept read (``source_indexes.read_answered``), at an instant none chooses.
+            "PROVISA_SOURCE_INDEXES_MINUTES": "1440",
         },
     )
     boot.create_database()

@@ -159,13 +159,13 @@ Four reads stay Python's, because more than the facts decides them: one of a sou
 
 What a 1-row read of a replicated table costs `[measured]`, server process only, `audit.query_log` off, on the Linux development server (2026-12-23). `tests/unit/test_http_graphql_adapter_pg_engine.py` prints it. "Before" is `main` at 4177633572:
 
-| The replica | CPU before | CPU after | Requests a second before | After | The adapter's share before | After, at least |
+| The replica | CPU before | CPU after | Requests a second before | After | The adapter's share before, at least | After, at least |
 |---|---|---|---|---|---|---|
-| Fresh | 0.29 ms | 0.28 to 0.36 ms | 4992 | 3953 to 5722 | 100.0% | 100.0% |
-| Refreshed every few seconds under the reads | 0.40 ms | 0.30 to 0.35 ms | 3041 | 3760 to 4947 | 99.6% | 100.0% |
-| Old, its refresh failed | 20.54 ms | 0.32 to 0.35 ms | 59 | 2778 to 3492 | 0.0% | 100.0% |
+| Fresh | 0.26 to 0.29 ms | 0.28 to 0.36 ms | 4992 to 6052 | 3953 to 5722 | 100.0% | 100.0% |
+| Refreshed every few seconds under the reads | 0.40 to 0.47 ms | 0.30 to 0.35 ms | 2643 to 3041 | 3611 to 4947 | 99.0% | 100.0% |
+| Old, its refresh failed | 18.53 to 20.54 ms | 0.32 to 0.35 ms | 59 to 70 | 2778 to 3492 | 0.0% | 100.0% |
 
-Before is one run, after the range of 4, on a host other jobs share. A fresh copy was the adapter's before too; one run before cannot tell whether judging it adds a few hundredths of a millisecond.
+Before is two runs and after is five, on a host other jobs share. The refreshed table had a primary key in the first run before and the first three after, and none in the others. A fresh copy was the adapter's before too, and may cost a few hundredths of a millisecond more now that each request judges it.
 
 **What a `Kept` holds.** Its `served` part is the adapter's: for HTTP GraphQL, each root field's `bind::Template`, `pgexec::Statement`, encoder plan and row bound, and the request's audit constant. A buffered read runs with the threshold bound of REQ-1224. An answer past it is discarded and the request goes to Python.
 
