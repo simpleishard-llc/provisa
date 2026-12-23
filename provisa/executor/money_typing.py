@@ -69,6 +69,12 @@ async def decimal_arrays(result: Any, result_shape: Any) -> list[bool]:  # REQ-2
     ]
 
 
+async def decimal_array_names(result: Any, result_shape: Any) -> frozenset[str]:  # REQ-2171
+    """The names of the columns :func:`decimal_arrays` says."""
+    flags = await decimal_arrays(result, result_shape)
+    return frozenset(n for n, held in zip(result.column_names, flags, strict=True) if held)
+
+
 def decimal_elements(value: Any) -> Any:  # REQ-2171
     """An array of decimals with each element its digits as what writes the answer writes a
     decimal (:class:`DecimalText`); a NaN or an infinity stays its string."""

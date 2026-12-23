@@ -249,6 +249,7 @@ def _check_plan(plan: Any, result: Any, state: Any) -> None:
     from provisa.transpiler.router import Route
 
     kept_reads.check_answer(plan, cached=False, probed=True)
+    _check_shared(plan)
     if plan.route != Route.DIRECT or plan.source_id == "provisa-admin":
         raise kept_reads.Pythons(f"its route is {plan.route}, its source {plan.source_id}")
     # What a front checks of itself or the adapter judges on each request; pgwire's kept plans,
@@ -264,11 +265,19 @@ def _check_plan(plan: Any, result: Any, state: Any) -> None:
     kept_reads.check_route(plan, result.libpq_columns, state)
 
 
+def _check_shared(plan: Any) -> None:
+    """Whether the plan is one the role's callers share: a statement that names a registered
+    command holds the rows it gave its caller (REQ-1159, REQ-1679)."""
+    if not plan.shared:
+        raise kept_reads.Pythons("its answer is its caller's own: it runs a registered command")
+
+
 def _check_hit(plan: Any) -> None:
     """Whether the response cache's answer is every caller's of the role."""
     from provisa.transpiler.router import Route
 
     kept_reads.check_answer(plan, cached=True, hit_planned=True)
+    _check_shared(plan)
     if plan.route != Route.CACHE:
         raise kept_reads.Pythons(f"its answer was the cache's, its route {plan.route}")
     if own := plan.session_read - _decided_by_role():

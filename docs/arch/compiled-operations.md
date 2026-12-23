@@ -546,7 +546,7 @@ Two things follow for the fronts still to build:
 - **An answer of the response cache.** A request that asks for the cache (`-- @provisa cache=true`) is Python's until the cache has answered Python once. The read is then kept with the Redis key of that entry and the name its encoded answer has beside it (`provisa/cache/encoded.py`). Every value is in both. On each request the adapter reads the entry's presence, its `:meta` and the encoded answer in one `MULTI`, and Python answers when one of them is gone. A statement that reads a session value its caller decides is Python's here: its answer is that caller's. So is an answer over 1 MiB, whose encoded form is not kept, and one with a warning.
 - **Its row bound** is the lower of the row limit and the threshold over which a result is delivered elsewhere (REQ-1224). An answer that reaches it is discarded and the request is Python's.
 
-**How it is written.** As one message, with its length. Nothing is sent before the last row is read, so a source's failure is answered with its status. A float is spelled as `json_response` spells it (`5.0`), which is not GraphQL's spelling (`5`). One that is no number is the text GraphQL has for it (`"NaN"`, `"Infinity"`, `"-Infinity"`, REQ-2396).
+**How it is written.** As one message, with its length. Nothing is sent before the last row is read, so a source's failure is answered with its status. A float is spelled as `json_response` spells it (`5.0`), which is not GraphQL's spelling (`5`). One that is no number is the text GraphQL has for it (`"NaN"`, `"Infinity"`, `"-Infinity"`, REQ-1908, REQ-2171).
 
 **What stays Python's**, beyond what section 7 lists for every front:
 

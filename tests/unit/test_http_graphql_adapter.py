@@ -102,6 +102,7 @@ def _launched(
     setup: str = _TRIPS_TABLE,
     columns: tuple[dict[str, Any], ...] = (),
     tables: tuple[dict[str, Any], ...] = (),
+    workers: int = 1,
     **more: Any,
 ) -> Iterator[WorkerBoot]:
     config = _config("127.0.0.1", postgres.port, database)
@@ -137,7 +138,7 @@ def _launched(
         + [{**column, "visible_to": ["org_admin", "analyst", "masked"]} for column in columns],
     }
     boot = WorkerBoot(
-        1,
+        workers,
         pg_host="127.0.0.1",
         pg_port=postgres.port,
         pg_user=ROLE,

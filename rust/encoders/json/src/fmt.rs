@@ -100,7 +100,8 @@ pub fn fixed(out: &mut Vec<u8>, d: &[u8], e10: i32) {
 /// (JSON.stringify) lays them out: fixed notation for a decimal exponent in [-6, 21), else
 /// `d[.ddd]e±x`; `0`, and `-0` for a negative zero, which reads back as itself. NaN and the
 /// infinities, which no JSON number spells, are the strings `"NaN"`, `"Infinity"`, `"-Infinity"`
-/// (REQ-1908, REQ-2171: never null, which no client could tell from NULL). pgwire keeps float8out's text.
+/// (REQ-1908, REQ-2171: never null, which no client could tell from NULL). pgwire keeps
+/// float8out's text.
 pub fn write_f64(out: &mut Vec<u8>, f: f64) {
     if special(out, f) {
         return;

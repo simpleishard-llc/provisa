@@ -459,6 +459,10 @@ class _Plan:
     # REQ-2404: the session variables the governed statement names, whose values -- this caller's --
     # are written in it (_bound_to_session).
     session_read: frozenset[str] = field(default=frozenset())
+    # REQ-2404: whether the governed statement is one its role's callers share. One that ran a
+    # registered command as it was prepared holds that caller's rows of it, and no text of it says
+    # so. False until the planner says it is.
+    shared: bool = field(default=False)
     # REQ-1914: the sources as the model this plan is governed by was read with them
     # (``org_runtime.SourcesRead``). None for a plan minted under no model.
     sources_read: "SourcesRead | None" = field(default_factory=_sources_read, repr=False)
@@ -2711,6 +2715,8 @@ class _Governed:
     # with (_narrowed_by_approval): never kept. None: it added none. A step cut from the statement
     # as admitted is governed with them too (KeptMutation).
     approval_rules: Mapping[int, Any] | None = None
+    # Whether another caller of the role may be given it (_govern_anew): said by it alone.
+    shared: bool = False
 
 
 def _calls_a_registered_command(tree: Any, state: Any) -> bool:
@@ -3523,11 +3529,15 @@ async def _govern_anew(
         product_statement=product_statement,
         relation_argument=relation_argument,
         front=_front if _front.localized else None,
+        # Not kept: a write (its admission checks run per call) and a statement that runs a
+        # registered command while it is prepared, whose rows -- this caller's, now -- are in the
+        # statement. The slot itself refuses one governed while a schema rebuild was moving the
+        # state it read.
+        shared=not (
+            _writes or _front.localized or _calls_a_registered_command(_parsed_input, state)
+        ),
     )
-    # Not kept: a write (its admission checks run per call) and a statement that runs a registered
-    # command while it is prepared, whose rows -- this caller's, now -- are in the statement. The
-    # slot itself refuses one governed while a schema rebuild was moving the state it read.
-    if _writes or _front.localized or _calls_a_registered_command(_parsed_input, state):
+    if not governed.shared:
         return await _bound_to_session(governed, session_vars(), state), False
     if not governed.settings_read:
         governed = await _bound_to_session(governed, {}, state)
@@ -3595,6 +3605,7 @@ async def _route_bounded(
         plan.row_limit = governed.gov_ctx.row_limit
         plan.list_limit = governed.gov_ctx.list_limit
     plan.session_read = governed.settings_read  # REQ-2404
+    plan.shared = governed.shared  # REQ-2404
     plan.embedded = governed.memo.get("embed")  # REQ-2002
     plan.columns = governed.memo.get("columns")  # REQ-2131
     return plan
@@ -3671,7 +3682,7 @@ async def _narrowed_by_approval(
         again = await _bound_to_session(again, values, state)
     await _refuse_unheld(rules, again, governed.sql, governed.role_id, state, step=step)
     return dataclasses.replace(
-        again, session_vars=given, reading=governed.reading, approval_rules=rules
+        again, session_vars=given, reading=governed.reading, approval_rules=rules, shared=False
     )
 
 
@@ -4768,6 +4779,7 @@ async def route_governed(
         )
     )
     _cache_missed: tuple[tuple[int, ...] | None, ...] = ()
+    _embedded, _columns = governed.memo.get("embed"), governed.memo.get("columns")
     if serve_cached and _raw_cacheable and _row_level.unbound is None:
         from provisa.pgwire import request_prekey
 
@@ -4778,6 +4790,7 @@ async def route_governed(
         _hit, _cache_missed = await _cached_before_routing(
             state,
             sql=governed_semantic,
+            computed=_computed_of(_embedded, _columns),
             params=_cache_params,
             role_id=role_id,
             cache_hint=_cache_hint,
@@ -4801,6 +4814,10 @@ async def route_governed(
                 result_shape=_result_shape,
                 ctx=ctx,
                 session_read=governed.settings_read,
+                shared=governed.shared,
+                bounds=(gov_ctx.row_limit, gov_ctx.list_limit),
+                embedded=_embedded,
+                columns=_columns,
             ),
         )
         if _hit is not None:
@@ -4820,6 +4837,10 @@ async def route_governed(
                 result_shape=_result_shape,
                 ctx=ctx,
                 session_read=governed.settings_read,
+                shared=governed.shared,
+                bounds=(gov_ctx.row_limit, gov_ctx.list_limit),
+                embedded=_embedded,
+                columns=_columns,
                 approval_asked=approval_asked,
             )
 
@@ -6081,13 +6102,26 @@ async def _execute_plan_bound(plan: _Plan, state: Any) -> QueryResult:
 
             # REQ-1986: a TTL-0 table's scratch rows are this statement's alone.
             await drop_scratch(plan.scratch, state)
-    if plan.embedded is not None and plan.embedded.rows and plan.two_step is None:
+    if plan.temp is not None:
+        from provisa.pgwire.temp_exec import apply
+
+        return await apply(plan.temp, result, state, plan.role_id)
+    return result
+
+
+async def _rows_computed(plan: _Plan, result: QueryResult, state: Any) -> QueryResult:
+    """``result``, the rows its terminal read, as the statement answers them: with each
+    ``embed()`` of rows (REQ-2002) and column transform (REQ-2131) it selects computed. A two-step
+    write computed them of its own read."""
+    if plan.two_step is not None:
+        return result
+    if plan.embedded is not None and plan.embedded.rows:
         from provisa.vector.embed_fn import embed_rows
 
         result = await embed_rows(
             result, plan.embedded.rows, await vector_registry(state), embedding_provider
         )
-    if plan.columns is not None and plan.two_step is None:
+    if plan.columns is not None:
         from provisa.codesource.columns_fold import apply as _apply_columns
 
         # REQ-2131: each call's input columns become the outputs its function returned per row,
@@ -6095,10 +6129,6 @@ async def _execute_plan_bound(plan: _Plan, state: Any) -> QueryResult:
         # is not streamable), so the answered batches are gathered here: the read itself is never
         # held whole beside them.
         result = (await _apply_columns(result, plan.columns.calls, state)).materialize()
-    if plan.temp is not None:
-        from provisa.pgwire.temp_exec import apply
-
-        return await apply(plan.temp, result, state, plan.role_id)
     return result
 
 
@@ -6372,6 +6402,8 @@ async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-0
     # that is stored was whole.
     await _warn_if_cut(plan, result, state)
     await finalize_audit(plan, 200, state)
+    # REQ-1897: what is kept is the answer, so a hit -- answered above -- computes nothing again.
+    result = await _rows_computed(plan, result, state)
     # REQ-1897: the buffered chokepoint writes its row result to the raw-SQL namespace.
     await store_executed_result(plan, state, result)
     # REQ-1517: record this statement against the request's stats accumulator (opt-in via
@@ -6432,12 +6464,15 @@ def _response_cache_key(plan: _Plan, *, wire_formats: list[int] | None) -> str |
     else:
         sql, params = plan.sql, plan.exec_params or []
     travel = plan.cache_travel
-    if travel is None:
-        return _raw_cache_key(
-            sql, params, plan.role_id, wire_formats, plan.cache_as_of, plan.cache_zone
-        )
     return _raw_cache_key(
-        sql, params, plan.role_id, wire_formats, travel.default, plan.cache_zone, travel.by_alias
+        sql,
+        params,
+        plan.role_id,
+        wire_formats,
+        plan.cache_as_of if travel is None else travel.default,
+        plan.cache_zone,
+        None if travel is None else travel.by_alias,
+        _computed_of(plan.embedded, plan.columns),
     )
 
 
@@ -6467,8 +6502,10 @@ def _raw_cache_key(
     as_of: str | None = None,
     zone: str | None = None,
     travel: Mapping[str, str] | None = None,
+    computed: list[Any] | None = None,
 ) -> str | None:
-    """The raw-SQL namespace key for governed ``sql``, its bound values, the request's as-of, the
+    """The raw-SQL namespace key for governed ``sql``, what is computed of its rows
+    (:func:`_computed_of`), its bound values, the request's as-of, the
     times its references say their own at (``travel``, REQ-1163), the reader's entitlement mask
     (REQ-2219) and the zone it is answered in (REQ-2171), or None when the text depends on
     unresolved session state (REQ-866)."""
@@ -6494,6 +6531,7 @@ def _raw_cache_key(
         session=temp_tables.slot_key(),
         mask_hash=current_mask_hash(state, role_id),  # REQ-2219
         zone=zone,
+        computed=computed,
     )
 
 
@@ -6501,10 +6539,24 @@ def _entry_kind(wire_formats: list[int] | None) -> tuple[int, ...] | None:
     return None if wire_formats is None else tuple(wire_formats)
 
 
+def _computed_of(embedded: Any, columns: Any) -> list[Any]:  # REQ-1897
+    """What is computed of a statement's rows once they are read, for its entry's key: its governed
+    text no longer says it -- an ``embed()`` of rows (REQ-2002) is folded to the texts it embeds, a
+    column transform (REQ-2131) to its input columns -- so an answer of one would be another's."""
+    computed: list[Any] = []
+    if embedded is not None and embedded.rows:
+        # Its models as its audit record names them, their versions among it.
+        computed.append(["embed", [[r.position, r.model] for r in embedded.rows], embedded.audit])
+    if columns is not None:
+        computed.append(["columns", [[c.command, c.inputs, c.outputs] for c in columns.calls]])
+    return computed
+
+
 async def _cached_before_routing(
     state: Any,
     *,
     sql: str,
+    computed: list[Any],
     params: list | None,
     role_id: str,
     cache_hint: CacheHint,
@@ -6537,6 +6589,7 @@ async def _cached_before_routing(
             travel.default,
             zone_cache_key(),
             travel.by_alias,
+            computed,
         )
         if key is None:
             return None, ()
@@ -6580,6 +6633,13 @@ class _PreKeyed:  # REQ-1897 (amended 2026-11-23, REQUEST PRE-KEY)
     ctx: Any
     # The session variables the governed statement reads (_Plan.session_read).
     session_read: frozenset[str]
+    # What else its plan says, as the full path's does: whether its role's callers share it
+    # (_Plan.shared), the row and list limits it was bounded at, and what is computed of its rows
+    # once read.
+    shared: bool
+    bounds: tuple[Any, Any]
+    embedded: Any
+    columns: Any
 
 
 def _pre_key_recorder(pending: Any, **entry: Any) -> Callable[[tuple], None] | None:
@@ -6634,6 +6694,10 @@ async def _pre_keyed_plan(pending: Any, state: Any, role_id: str) -> _Plan | Non
             result_shape=kept.result_shape,
             ctx=kept.ctx,
             session_read=kept.session_read,
+            shared=kept.shared,
+            bounds=kept.bounds,
+            embedded=kept.embedded,
+            columns=kept.columns,
             # REQ-203: a request is pre-keyed only while no approval hook is set
             # (``_asks_approval``), so none was asked for it.
             approval_asked=False,
@@ -6673,6 +6737,10 @@ def _cached_plan(
     result_shape: _KeptResultShape,
     ctx: Any,
     session_read: frozenset[str],
+    shared: bool,
+    bounds: tuple[Any, Any],
+    embedded: Any,
+    columns: Any,
     approval_asked: bool,
 ) -> _Plan:
     """The plan of a request answered from the response cache before routing: it names no source
@@ -6689,6 +6757,11 @@ def _cached_plan(
         route=Route.CACHE,
         approval_asked=approval_asked,
         session_read=session_read,
+        shared=shared,
+        row_limit=bounds[0],
+        list_limit=bounds[1],
+        embedded=embedded,
+        columns=columns,
         sql=governed_sql,
         result_shape=result_shape,
         ctx=ctx,
@@ -8350,6 +8423,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             _session_vars(),
         )
         exec_params = statement.exec_params
+        _shared = False
         await _refuse_unheld(_rules, _governed, sql, role_id, state)
         sql, _compiled_tree, gov_ctx = _governed.sql, _governed.parsed, _governed.gov_ctx
         _table_ids, governed_sql = _governed.table_ids, _governed.governed_sql
@@ -8418,6 +8492,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             )
         plan.scratch = tuple(_scratch)
         plan.reads_session = _reads_session
+        plan.shared = _shared  # REQ-2404
         plan.approval_remembered = _remembered  # REQ-203
         if explain is None:  # an EXPLAIN of the statement is no read of its rows and carries none
             plan.row_limit = gov_ctx.row_limit  # REQ-1949
@@ -8443,6 +8518,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             _hit, _cache_missed = await _cached_before_routing(
                 state,
                 sql=governed_sql,
+                computed=[],
                 params=_cache_params,
                 role_id=role_id,
                 cache_hint=cache_hint,
@@ -8466,6 +8542,10 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                     result_shape=_result_shape,
                     ctx=_ctx,
                     session_read=_governed.settings_read,
+                    shared=_shared,
+                    bounds=(None, None),
+                    embedded=None,
+                    columns=None,
                 ),
             )
         if _held or _hit is not None:
@@ -8485,6 +8565,10 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 result_shape=_result_shape,
                 ctx=_ctx,
                 session_read=_governed.settings_read,
+                shared=_shared,
+                bounds=(None, None),
+                embedded=None,
+                columns=None,
                 approval_asked=_asked,
             )
             _cached.approval_remembered = _remembered  # REQ-203

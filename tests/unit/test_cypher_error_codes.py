@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import json
 import math
+from decimal import Decimal
+from unittest.mock import MagicMock
 
 import duckdb
 import pytest
@@ -169,7 +171,14 @@ def test_an_answer_holding_a_number_json_cannot_carry_is_400_naming_it():
 
     rows = [{"v": 1.5}, {"v": math.inf}]
     refused = _serialize_rows(
-        rows, {}, lambda r, _graph_vars: r, lambda r: r, ["v"], numbered={}, numbered_edges={}
+        rows,
+        {},
+        lambda r, _graph_vars: r,
+        lambda r: r,
+        ["v"],
+        numbered={},
+        numbered_edges={},
+        digits=(),
     )
 
     assert not isinstance(refused, tuple) and refused.status_code == 400
@@ -454,5 +463,90 @@ def test_an_answer_of_no_rows_names_its_columns():
         _answered_columns(result),
         numbered={},
         numbered_edges={},
+        digits=(),
     )
     assert answered == (["empty"], [])
+
+
+_NOT_NUMBERS = {
+    "a decimal's NaN": (Decimal("NaN"), "NaN"),
+    "a decimal's infinity": (Decimal("Infinity"), "Infinity"),
+    "a decimal's negative infinity": (Decimal("-Infinity"), "-Infinity"),
+    "a float's NaN": (math.nan, "NaN"),
+    "one in a list": ([Decimal("1.5"), Decimal("NaN")], "NaN"),
+}
+
+
+async def _over_http(monkeypatch, surface: str, value: object):
+    """The answer of ``surface`` to a read whose one value, ``amount``, is ``value``."""
+    from provisa.executor.result import QueryResult
+    from tests.unit.graph_session_double import empty_graph_sessions
+    from tests.unit.test_cypher_kept_plan import _Pipeline, _state
+    from tests.unit.test_http_cache_opt_in import _CYPHER_SURFACES
+
+    empty_graph_sessions(monkeypatch)
+    pipe = _Pipeline(monkeypatch, _state())
+    monkeypatch.setattr("provisa.pgwire.governed_plan.role_governance", MagicMock())
+    monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", MagicMock(return_value=[]))
+    pipe.terminal.return_value = QueryResult(rows=[(value,)], column_names=["amount"])
+    answer = await _CYPHER_SURFACES[surface]("", {})
+    return answer.status_code, json.loads(bytes(answer.body))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", _NOT_NUMBERS)
+async def test_cypher_over_http_refuses_a_number_json_cannot_carry(monkeypatch, name):
+    """REQ-778: whichever kind of number holds it."""
+    value, said = _NOT_NUMBERS[name]
+    assert await _over_http(monkeypatch, "data_cypher", value) == (
+        400,
+        {
+            "detail": f"The answer holds a number JSON cannot carry: amount is {said}",
+            "code": "cypher.non_finite_number",
+            "params": {"column": "amount", "value": said},
+        },
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", _NOT_NUMBERS)
+async def test_the_neo4j_query_api_refuses_a_number_json_cannot_carry(monkeypatch, name):
+    """REQ-778: as Cypher over HTTP does, in its own error format."""
+    value, said = _NOT_NUMBERS[name]
+    message = f"The answer holds a number JSON cannot carry: amount is {said}"
+    assert await _over_http(monkeypatch, "neo4j", value) == (
+        400,
+        {"errors": [{"message": message, "code": "Neo.ClientError.Statement.ArgumentError"}]},
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("surface", ["data_cypher", "neo4j"])
+@pytest.mark.parametrize("value", ["NaN", "Infinity", Decimal("1.50"), 1.5, None])
+async def test_a_text_that_reads_as_no_number_is_answered(monkeypatch, surface, value):
+    status, _body = await _over_http(monkeypatch, surface, value)
+    assert status == 200
+
+
+@pytest.mark.parametrize("where", ["a node", "a relationship", "an end of one", "a path", "a map"])
+def test_a_number_json_cannot_carry_is_found_wherever_it_is_held(where):
+    from provisa.gql.assembler import Edge, Node, Path, non_finite
+
+    def node(value: object) -> Node:
+        return Node(id="T:1", label="T", table_label="t", properties={"v": value})
+
+    def edge(value: object, end: object) -> Edge:
+        return Edge(
+            id="e", type="R", start_node=node(1), end_node=node(end), properties={"w": value}
+        )
+
+    bad = Decimal("NaN")
+    held = {
+        "a node": lambda v: node(v),
+        "a relationship": lambda v: edge(v, 1),
+        "an end of one": lambda v: edge(1, v),
+        "a path": lambda v: Path(nodes=[node(1)], edges=[edge(1, v)]),
+        "a map": lambda v: {"a": [{"b": v}]},
+    }[where]
+    assert non_finite([{"n": 1, "x": held(Decimal("1.5"))}]) is None
+    assert non_finite([{"n": 1, "x": held(bad)}]) == ("x", "NaN")

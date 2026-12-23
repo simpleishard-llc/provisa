@@ -14,13 +14,15 @@ Deserializes JSON columns from raw rows into typed Node, Edge, and Path objects.
 Groups path rows sharing the same _path_id into a single Path per group.
 """
 
-# Requirements: REQ-349, REQ-350, REQ-394
+# Requirements: REQ-349, REQ-350, REQ-394, REQ-778
 
 from __future__ import annotations
 
 import json
+import math
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
-from collections.abc import Callable
+from decimal import Decimal
 from typing import Any, TypeVar
 
 from sqlalchemy import bindparam, select, update
@@ -693,6 +695,49 @@ async def register_node_ids(  # REQ-394
     id_map = await _register_ids(model_db, node_ids, "label", nodes)
     for i, row in enumerate(serializable_rows):
         serializable_rows[i] = {k: _apply_id_map(v, id_map) for k, v in row.items()}
+
+
+def non_finite(rows: list[dict], digits: Collection[str] = ()) -> tuple[str, str] | None:
+    """The first column of ``rows`` holding Infinity or NaN anywhere in its value, and which it is
+    (REQ-778): JSON has neither. ``digits``: the columns whose texts are numbers' digits, an array
+    of decimals as an engine writes it. Read before ``to_serializable``, which writes a decimal as
+    text."""
+
+    def _in(value: Any, texts: bool) -> str | None:
+        if isinstance(value, float):
+            if math.isfinite(value):
+                return None
+            return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
+        if isinstance(value, Decimal) or (texts and isinstance(value, str)):
+            number = Decimal(value)
+            if number.is_finite():
+                return None
+            return "NaN" if number.is_nan() else ("Infinity" if number > 0 else "-Infinity")
+        if isinstance(value, Node):
+            held: Iterable[Any] = value.properties.values()
+        elif isinstance(value, Edge):
+            held = (value.start_node, value.end_node, *value.properties.values())
+        elif isinstance(value, Path):
+            held = (*value.nodes, *value.edges)
+        elif isinstance(value, dict):
+            held = value.values()
+        elif isinstance(value, (list, tuple)):
+            held = value
+        else:
+            return None
+        return next((v for v in (_in(each, texts) for each in held) if v is not None), None)
+
+    for row in rows:
+        for column, value in row.items():
+            found = _in(value, column in digits)
+            if found is not None:
+                return column, found
+    return None
+
+
+def non_finite_message(column: str, value: str) -> str:  # REQ-778
+    """What a refusal of an answer holding :func:`non_finite` says, on every Cypher HTTP surface."""
+    return f"The answer holds a number JSON cannot carry: {column} is {value}"
 
 
 def to_serializable(obj: Any, *, keep_values: bool = False) -> Any:  # REQ-349, REQ-350

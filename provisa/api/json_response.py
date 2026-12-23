@@ -17,8 +17,8 @@ what ``orjson.dumps(content, default=..., option=OPT_NON_STR_KEYS | OPT_SERIALIZ
 compact separators, UTF-8 text, orjson's float spelling (``1e-7``, ``0.00001``, ``1e+16``),
 orjson's UUID, enum, dataclass and numpy forms, non-string keys
 written as strings, and orjson's nesting limit. A float that is no number is not orjson's ``null``:
-it is the string PostgreSQL writes of it, ``"NaN"``, ``"Infinity"`` or ``"-Infinity"`` (REQ-1908, REQ-2171),
-as GraphQL writes it.
+it is the string PostgreSQL writes of it, ``"NaN"``, ``"Infinity"`` or ``"-Infinity"``
+(REQ-1908, REQ-2171), as GraphQL writes it.
 
 A data route returns this response directly, built from its rows. FastAPI otherwise runs
 ``jsonable_encoder`` over a returned dict before any response class sees it: a full Python walk of

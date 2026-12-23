@@ -12,12 +12,17 @@
 adapter as Python answers it: the bytes, the headers, the rights and the audit record, for as long
 as the cache holds it. As tests/unit/test_http_graphql_cached_reads.py does for GraphQL."""
 
-# Requirements: REQ-2404, REQ-1867, REQ-544, REQ-2171, REQ-1682
+# Requirements: REQ-2404, REQ-1867, REQ-544, REQ-2171, REQ-1682, REQ-1159, REQ-1679, REQ-2002
 
 from __future__ import annotations
 
 import json
+import socket
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
@@ -56,15 +61,52 @@ from tests.unit.test_http_sql_adapter import (
     _ids,
     _role,
     _rule,
+    _sent,
 )
+
+
+class _Embeds(BaseHTTPRequestHandler):
+    """An embedding server: a text's vector is its length, 1.5 and 0."""
+
+    def _say(self, answer: dict[str, Any]) -> None:
+        body = json.dumps(answer).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:  # noqa: N802 -- the base class's name
+        self._say({"models": [{"name": "mini", "digest": "d1"}]})
+
+    def do_POST(self) -> None:  # noqa: N802 -- the base class's name
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self._say({"embeddings": [[float(len(t)), 1.5, 0.0] for t in asked["input"]]})
+
+    def log_message(self, *_args: Any) -> None:
+        pass
 
 
 @pytest.fixture(scope="module")
 def server(postgres, store):  # noqa: F811
+    embeds = ThreadingHTTPServer(("127.0.0.1", 0), _Embeds)
+    threading.Thread(target=embeds.serve_forever, daemon=True).start()
+    mini = {
+        "id": "mini",
+        "provider": "ollama",
+        "dimensions": 3,
+        "base_url": f"http://127.0.0.1:{embeds.server_port}",
+    }
     with _launched(
-        postgres, "provisa_cached_sql", setup=_SETUP, tables=_TABLES, env=_env(store.url(4))
+        postgres,
+        "provisa_cached_sql",
+        setup=_SETUP,
+        tables=_TABLES,
+        env=_env(store.url(4)),
+        vector_models=[mini],
     ) as boot:
         yield boot
+    embeds.shutdown()
 
 
 @pytest.fixture(scope="module")
@@ -232,37 +274,215 @@ def test_an_answer_too_large_to_be_kept_encoded_is_never_kept(server):
     assert _state(server)["kept"] == kept
 
 
+def test_a_repeat_of_embedded_rows_answers_what_the_first_did(server):
+    """REQ-2002: what is kept is the answer, its texts embedded; another statement that reads the
+    texts themselves under the same name is another answer. Every repeat is Python's."""
+    vectors = _cached("SELECT id, embed('mini', region) AS vec FROM sales.orders ORDER BY id")
+    texts = _cached("SELECT id, region AS vec FROM sales.orders ORDER BY id")
+    expected = {
+        vectors: [{"id": 1, "vec": [4, 1.5, 0]}, {"id": 2, "vec": [4, 1.5, 0]}],
+        texts: [{"id": 1, "vec": "east"}, {"id": 2, "vec": "west"}],
+    }
+    firsts = {sql: _ask(server, sql) for sql in expected}
+    for sql, rows in expected.items():
+        assert _said(firsts[sql]) == "MISS"
+        assert json.loads(firsts[sql].body)["data"]["sql"] == rows
+        for how in ({}, _PYTHONS, {}, {}):
+            again = _is_pythons(server, sql, **how) if sql == vectors else _ask(server, sql, **how)
+            assert (_said(again), again.body) == ("HIT", firsts[sql].body)
+
+
 # -- callers whose answers are their own ----------------------------------------------------------
+
+_COMMANDS = {
+    "a command under a row rule": (
+        "SELECT b.id FROM badges() b WHERE b.id > 0 ORDER BY b.id",
+        {
+            "name": "badges",
+            "function_name": "badges",
+            "arguments": [],
+            "binding": {"callable": "tests.kept_reads_commands:badges"},
+            "output_columns": [
+                {"name": "id", "type": "integer"},
+                {"name": "owner", "type": "text"},
+            ],
+        },
+    ),
+    "a relation argument": (
+        "SELECT e.id FROM echoed('SELECT id FROM sales.kinds') e WHERE e.id > 0 ORDER BY e.id",
+        {
+            "name": "echoed",
+            "function_name": "echoed",
+            "arguments": [
+                {
+                    "name": "given",
+                    "type": "text",
+                    "arg_kind": "result_set",
+                    "columns": [{"name": "id", "type": "integer"}],
+                }
+            ],
+            "binding": {"callable": "tests.kept_reads_commands:echoed"},
+            "output_columns": [{"name": "id", "type": "integer"}],
+        },
+    ),
+}
+
+
+@contextmanager
+def _of_callers(postgres, url: str, database: str, workers: int) -> Iterator[WorkerBoot]:  # noqa: F811
+    """A server whose callers sign in, and whose roles' rows are the caller's own."""
+    given = {
+        "description": "Test command.",
+        "domain_id": "sales",
+        "kind": "query",
+        "impl_kind": "python",
+        "source_id": "",
+        "returns": "",
+        "visible_to": ["owner"],
+    }
+    whose = "owner = current_setting('provisa.user_id')"
+    with _launched(
+        postgres,
+        database,
+        setup=_SETUP,
+        tables=_TABLES,
+        auth=_AUTH,
+        env={
+            **_env(url),
+            "PROVISA_CONFIG_RELOAD_INTERVAL": "600",
+            "PROVISA_COMMANDS_ALLOW_HOST_CODE": "true",  # REQ-2134: the commands are Python's
+        },
+        workers=workers,
+        roles=[
+            _role("owner", capabilities=["query_development", "command_execution"]),
+            _role("member", session_vars={"team": "7"}),
+        ],
+        rls_rules=[
+            _rule("owner", whose),
+            _rule("member", "team = CAST(current_setting('provisa.team') AS INTEGER)"),
+            {
+                "description": "Test rule.",
+                "action_name": "badges",
+                "role_id": "owner",
+                "filter": whose,
+            },
+        ],
+        functions=[{**given, **command} for _sql, command in _COMMANDS.values()],
+    ) as boot:
+        yield boot
 
 
 @pytest.fixture(scope="module")
 def secured(postgres, store):  # noqa: F811
-    with _launched(
-        postgres,
-        "provisa_cached_sql_secured",
-        setup=_SETUP,
-        tables=_TABLES,
-        auth=_AUTH,
-        env={**_env(store.url(5)), "PROVISA_CONFIG_RELOAD_INTERVAL": "600"},
-        roles=[_role("owner"), _role("member", session_vars={"team": "7"})],
-        rls_rules=[
-            _rule("owner", "owner = current_setting('provisa.user_id')"),
-            _rule("member", "team = CAST(current_setting('provisa.team') AS INTEGER)"),
-        ],
-    ) as boot:
+    with _of_callers(postgres, store.url(5), "provisa_cached_sql_secured", 1) as boot:
         yield boot
+
+
+@pytest.fixture(scope="module")
+def secured_pair(postgres, store):  # noqa: F811
+    """The same, by two workers."""
+    with _of_callers(postgres, store.url(7), "provisa_cached_sql_pair", 2) as boot:
+        yield boot
+
+
+_callers: dict[str, dict[str, dict[str, str]]] = {}
+
+
+def _owners(boot: WorkerBoot) -> list[tuple[dict[str, str], list[int]]]:
+    """Two callers of one role, each with the ids of its own rows of ``kinds``."""
+    if boot.database not in _callers:
+        _callers[boot.database] = {n: _signed_in(boot, n, "owner") for n in ("alice", "bob")}
+    held = _callers[boot.database]
+    return [(held["alice"], [1, 3]), (held["bob"], [2])]
+
+
+@contextmanager
+def _to_each_worker(boot: WorkerBoot) -> Iterator[list[socket.socket]]:
+    """A connection to each of the server's workers."""
+    held: dict[int, socket.socket] = {}
+    deadline = time.monotonic() + 60
+    try:
+        while len(held) < boot.workers:
+            assert time.monotonic() < deadline, f"{len(held)} workers answered"
+            sock = _connect(boot)
+            pid = json.loads(_send(sock, "GET", "/test/state", b"", {}).body)["pid"]
+            if pid in held:
+                sock.close()  # one worker may accept many in a row
+            else:
+                held[pid] = sock
+        yield list(held.values())
+    finally:
+        for sock in held.values():
+            sock.close()
+
+
+@pytest.mark.parametrize("cached", [True, False], ids=["cached", "not cached"])
+@pytest.mark.parametrize("name", _COMMANDS)
+@pytest.mark.parametrize("workers", ["secured", "secured_pair"])
+def test_one_callers_command_rows_are_never_anothers(request, workers, name, cached):
+    """REQ-1679, REQ-1159: a command's rows are filtered, and its relation argument read, as the
+    caller, while the statement is prepared: no text of it says whose they are."""
+    boot = request.getfixturevalue(workers)
+    sql = _COMMANDS[name][0]
+    body = _sent(_cached(sql) if cached else sql, None, {})
+    owners = _owners(boot)
+    with _to_each_worker(boot) as sockets:
+        said = []
+        for sock in sockets:
+            for who, ids in owners:
+                for _ in range(3):
+                    sent = {"X-Provisa-Role": "owner", **who}
+                    answer = _send(sock, "POST", "/data/sql", body, sent)
+                    assert answer.status == 200, answer
+                    assert _ids(answer) == ids
+                    said.append(_said(answer))
+        repeats = "HIT" if cached else "MISS"
+        first, others = ["MISS", repeats, repeats], [repeats] * 6 * (boot.workers - 1)
+        assert " ".join(said) == " ".join(first * len(owners) + others)
+        for sock in sockets:
+            assert _reads_kept(sock, body, owners) == 0
+
+
+def test_a_plan_not_shared_between_callers_is_refused_by_name():
+    """Whether its rows were the cache's or its source's, and however many records it owes."""
+    from provisa.api import http_sql, kept_reads
+    from provisa.transpiler.router import Route
+    from tests.helpers import stand_in_plan
+
+    own = "its answer is its caller's own"
+    for shared, why in ((False, own), (True, None)):
+        plan = stand_in_plan(route=Route.CACHE, cache_hit=(None, object()), shared=shared)
+        if why is None:
+            http_sql._check_hit(plan)
+            continue
+        with pytest.raises(kept_reads.Pythons, match=why):
+            http_sql._check_hit(plan)
+        with pytest.raises(kept_reads.Pythons, match=why):
+            http_sql._check_plan(stand_in_plan(route=Route.DIRECT, shared=False), None, None)
+
+
+def _reads_kept(sock: socket.socket, body: bytes, owners: list[Any]) -> int:
+    """How many of the callers' next requests the adapter itself answers."""
+
+    def served() -> int:
+        return json.loads(_send(sock, "GET", "/test/state", b"", {}).body)["served"]
+
+    before = served()
+    for who, ids in owners:
+        answer = _send(sock, "POST", "/data/sql", body, {"X-Provisa-Role": "owner", **who})
+        assert _ids(answer) == ids
+    return served() - before
 
 
 def test_one_callers_cached_answer_is_never_anothers(secured):
     """Two callers of one role, whose rule reads who they are. Each repeats the same request, so
     each is answered from the cache; no answer of either is ever the adapter's to give."""
     sql = _cached("SELECT id FROM sales.kinds ORDER BY id")
-    alice = _signed_in(secured, "alice", "owner")
-    bob = _signed_in(secured, "bob", "owner")
+    owners = _owners(secured)
     served = _state(secured)["served"]
     said = []
     for _ in range(6):
-        for who, ids in ((alice, [1, 3]), (bob, [2])):
+        for who, ids in owners:
             answer = _ask(secured, sql, role="owner", **who)
             assert _ids(answer) == ids
             said.append(_said(answer))
