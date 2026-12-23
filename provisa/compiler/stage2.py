@@ -1500,7 +1500,7 @@ _GOVERNED = trusted_mark("provisa_governed")  # REQ-039: keyed, as every trusted
 _RELATION = trusted_mark("provisa_relation")  # REQ-039
 
 
-@dataclass
+@dataclass(frozen=True)
 class _Relation:  # REQ-039
     """What a governed relation exposes: each column by the name it is exposed under, with its
     physical name, in the table's order; which of them the reader is not served (exposed only
@@ -1515,6 +1515,11 @@ class _Relation:  # REQ-039
     hidden: frozenset[str] = frozenset()
     keys: dict[str, str] = field(default_factory=dict)
     types: dict[str, str] = field(default_factory=dict)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> _Relation:
+        """Itself (REQ-2403): nothing writes to it once built, and a copy of a statement copies
+        what its nodes carry, every column of each table it reads."""
+        return self
 
     @cached_property
     def physical(self) -> dict[str, str]:

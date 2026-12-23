@@ -21,6 +21,7 @@ from __future__ import annotations
 import duckdb
 import pytest
 import sqlglot
+import sqlglot.expressions as exp
 
 from provisa.compiler import stage2
 from provisa.compiler.stage2 import GovernanceContext
@@ -82,6 +83,20 @@ def test_the_columns_built_do_not_grow_with_the_table(monkeypatch, sql):
 )
 def test_a_star_or_a_whole_row_builds_every_column(monkeypatch, sql):
     assert _masks_built(monkeypatch, sql, _WIDE) == _WIDE
+
+
+def test_a_copy_of_a_governed_statement_copies_no_relations_columns():
+    """Every stage after governance copies the statement; a relation knows its table's every column."""
+    governed = stage2.governed_tree(
+        sqlglot.parse_one("SELECT a.c1 FROM s.t a", read="postgres"), _wide(_WIDE)
+    )
+
+    def relations(tree) -> list:
+        return [r for s in tree.find_all(exp.Subquery) if (r := stage2._relation(s)) is not None]
+
+    (held,) = relations(governed)
+    (copied,) = relations(governed.copy())
+    assert copied is held
 
 
 # -- the same statement as the relation built whole ---------------------------------------------------
