@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: a0aeca85-9544-4ac5-aa42-134353d75e47
 #
 # This source code is licensed under the Business Source License 1.1
 """REQ-2451: the Snowflake preset against a live account: QUERY_HISTORY has the columns the

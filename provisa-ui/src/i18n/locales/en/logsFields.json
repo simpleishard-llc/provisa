@@ -88,7 +88,7 @@
     "name": "Name",
     "nameHint": "The name of the log's table.",
     "newLog": "New log",
-    "addLog": "Add a log",
+    "addLog": "Log",
     "removeLog": "Remove this log",
     "preset": "Log",
     "presetHelp": "A log Provisa knows: its format or table, and which of its columns say what ran, when and by whom. Choose the first entry for any other log.",

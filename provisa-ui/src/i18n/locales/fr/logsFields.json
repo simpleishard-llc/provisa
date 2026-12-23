@@ -88,7 +88,7 @@
     "name": "Nom",
     "nameHint": "Le nom de la table du journal.",
     "newLog": "Nouveau journal",
-    "addLog": "Ajouter un journal",
+    "addLog": "Journal",
     "removeLog": "Retirer ce journal",
     "preset": "Journal",
     "presetHelp": "Un journal que Provisa connaît : son format ou sa table, et les colonnes qui disent ce qui a été exécuté, quand et par qui. Choisissez la première entrée pour tout autre journal.",

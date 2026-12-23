@@ -88,7 +88,7 @@
     "name": "Name",
     "nameHint": "Der Name der Tabelle des Logs.",
     "newLog": "Neues Log",
-    "addLog": "Log hinzufügen",
+    "addLog": "Log",
     "removeLog": "Dieses Log entfernen",
     "preset": "Log",
     "presetHelp": "Ein Log, das Provisa kennt: sein Format oder seine Tabelle und welche seiner Spalten sagen, was wann und von wem ausgeführt wurde. Wählen Sie für jedes andere Log den ersten Eintrag.",

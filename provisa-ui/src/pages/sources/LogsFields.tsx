@@ -8,8 +8,9 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@mantine/core";
-import { Plus, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { CreateButton } from "../../components/CreateButton";
 import { FieldGroup, FormFold, FormFolds } from "../../components/form/FormLayout";
 import { LogFields } from "./LogFields";
 import {
@@ -100,14 +101,12 @@ export function LogsFields({ sourceId, fields, setFields }: Props) {
         </FormFolds>
       )}
       <FieldGroup>
-        <Button
+        <CreateButton
           variant="light"
-          leftSection={<Plus size={14} />}
+          label={t("logsFields.addLog")}
           onClick={add}
           data-testid="logs-add"
-        >
-          {t("logsFields.addLog")}
-        </Button>
+        />
       </FieldGroup>
     </>
   );

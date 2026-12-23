@@ -88,7 +88,7 @@
     "name": "名称",
     "nameHint": "该日志的表名。",
     "newLog": "新日志",
-    "addLog": "添加日志",
+    "addLog": "日志",
     "removeLog": "移除此日志",
     "preset": "日志",
     "presetHelp": "Provisa 已知的日志：它的格式或表，以及哪些列说明运行了什么、何时、由谁运行。其他日志请选择第一项。",

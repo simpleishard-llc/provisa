@@ -88,7 +88,7 @@
     "name": "Nombre",
     "nameHint": "El nombre de la tabla del registro.",
     "newLog": "Registro nuevo",
-    "addLog": "Añadir un registro",
+    "addLog": "Registro",
     "removeLog": "Quitar este registro",
     "preset": "Registro",
     "presetHelp": "Un registro que Provisa conoce: su formato o tabla, y qué columnas indican qué se ejecutó, cuándo y quién lo hizo. Elija la primera opción para cualquier otro registro.",

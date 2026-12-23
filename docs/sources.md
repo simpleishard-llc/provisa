@@ -484,7 +484,7 @@ A mapping without `logs` is a source of one log, whose table is named for the so
 
 A refresh goes on from the latest `END_TIME` it has read, less 45 minutes, because Snowflake may add a statement to the view that long after it ended. A statement read twice is one row, by its `QUERY_ID`. If the view lacks a column the preset reads, the refresh fails and names the column.
 
-When you save the source, each log read via a source is tried once. If one cannot be read, the source is still saved, and the answer names the log and the reason. It says the same when two logs match the same file.
+Saving the source tries each such log once. The source is saved even when a log cannot be read, and a message names that log and the reason. You also get a message for two logs that match the same file.
 
 **Kind, describes and columns.** `kind`, `describes` and the column mapping belong to the table, so a table of any other source can carry them, under `log` in the configuration file:
 
@@ -500,7 +500,7 @@ tables:
         executed_at: ran_at
 ```
 
-In the Sources form, a Logs source is "Log files" under File. **Add a log** lists another log beside the first. Each log's **Preview** button shows the files the glob matches, the columns the format gives, and the first 20 rows from the newest file, before anything is saved. For a log read via a source it shows that log's columns and up to 20 of its rows.
+In the Sources form, a Logs source is "Log files" under File. **+ Log** lists another log beside the first. Each log's **Preview** button shows the files the glob matches, the columns the format gives, and the first 20 rows from the newest file, before anything is saved. For a log read via a source it shows that log's columns and up to 20 of its rows.
 
 **The glob.** It must be a full path; `~` is expanded, and a relative path is refused ("name the files by their full path"). It is matched with Python's `glob` in non-recursive mode, so `**` behaves like `*` and matches within one directory level. Only regular files are taken, in name order. An empty file is skipped until it has bytes. The glob may name an environment variable, as in `${env:LOG_DIR}/*.log`. The source keeps the reference as written and resolves it each time the files are read; a variable that is not set is refused by name.
 

@@ -12866,7 +12866,7 @@
   "zh/logsFields.json::logsFields.name": "Name",
   "zh/logsFields.json::logsFields.nameHint": "The name of the log's table.",
   "zh/logsFields.json::logsFields.newLog": "New log",
-  "zh/logsFields.json::logsFields.addLog": "Add a log",
+  "zh/logsFields.json::logsFields.addLog": "Log",
   "zh/logsFields.json::logsFields.removeLog": "Remove this log",
   "zh/logsFields.json::logsFields.preset": "Log",
   "zh/logsFields.json::logsFields.presetHelp": "A log Provisa knows: its format or table, and which of its columns say what ran, when and by whom. Choose the first entry for any other log.",

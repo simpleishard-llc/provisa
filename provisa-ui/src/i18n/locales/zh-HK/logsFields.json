@@ -88,7 +88,7 @@
     "name": "名稱",
     "nameHint": "此日誌的資料表名稱。",
     "newLog": "新日誌",
-    "addLog": "新增日誌",
+    "addLog": "日誌",
     "removeLog": "移除此日誌",
     "preset": "日誌",
     "presetHelp": "Provisa 已知的日誌：其格式或資料表，以及哪些欄位說明執行了甚麼、何時、由誰執行。其他日誌請選擇第一項。",
