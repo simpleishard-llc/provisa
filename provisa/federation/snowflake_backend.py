@@ -23,6 +23,8 @@ from provisa.transpiler.bind_style import PYFORMAT
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
+    from provisa.federation.placed_rows import PlacedRows
+
 
 class SnowflakeBackend(NativeEngineBackend):
     """A self-only MPP warehouse: sources land into Snowflake and governed SQL runs against it, with
@@ -90,6 +92,13 @@ class SnowflakeBackend(NativeEngineBackend):
         a Snowflake table is ordered by its own micro-partitions and clustering, and has no secondary index to build."""
         del state, address
         return None
+
+    async def place_rows(
+        self, state: Any, runtime: Any, placed: Sequence[PlacedRows], *, reason: str
+    ) -> None:
+        """One ``MERGE`` a table: the warehouse commits a statement as one."""
+        del state
+        await self._merge_rows(runtime, placed, reason=reason)
 
     def replica_target(self, state: Any, *, address: Any, args: Any, engine: Any) -> Any:
         """A replica in this engine's own Snowflake database: Arrow batches ingested into a

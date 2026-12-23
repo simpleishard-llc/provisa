@@ -31,6 +31,7 @@ from provisa.entities.build import (
 )
 from provisa.entities.crosswalk import REFUSED_ROLE, Crosswalk, CrosswalkMapping
 from provisa.entities.model import Entity
+from tests.helpers import finishing
 
 TARGETS = BuildTargets(
     obs_ref=lambda domain: exp.table_(f"obs_{domain}", quoted=True),
@@ -164,7 +165,7 @@ def _refresh(con, groundings=(CUSTOMERS, SUPPLIERS), crosswalks=None):
         else:
             raise resolution.not_converged()
         statements = resolution.next_stage()
-    _run(con, resolution.finish())
+    _run(con, finishing(resolution))
 
 
 def _hub_of(con, domain, raw_value):

@@ -264,6 +264,22 @@ def system_rows(backend: "_CHBackend", listing: str, column: str, **match: str) 
     return rows
 
 
+def table_like_ddl(parts: Parts, like: Parts) -> str:
+    """``CREATE TABLE "database"."table" AS "database"."like"``: an empty table of the columns,
+    engine and partitioning of ``like``."""
+    return _ch(exp.Create(this=table_node(*parts), kind="TABLE", expression=table_node(*like)))
+
+
+def replace_partition_ddl(parts: Parts, value: str, source: Parts) -> str:
+    """``ALTER TABLE "database"."table" REPLACE PARTITION 'value' FROM "database"."source"``: the
+    partition's rows become ``source``'s in one step, none when it holds none."""
+    replaced = exp.ReplacePartition(
+        expression=exp.Partition(expressions=[exp.Literal.string(value)]),
+        source=table_node(*source),
+    )
+    return _ch(exp.Alter(this=table_node(*parts), kind="TABLE", actions=[replaced]))
+
+
 def drop_table_ddl(parts: Parts) -> str:
     """``DROP TABLE IF EXISTS "database"."table"``, written for ClickHouse."""
     return _ch(drop_table(table_node(*parts)))

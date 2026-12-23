@@ -21,6 +21,7 @@ from provisa.federation import store_writer
 from provisa.pgwire._pipeline import _Plan, resolve_settings
 from provisa.security.rights import PLATFORM_RIGHTS, Capability
 from provisa.transpiler.router import Route
+from provisa.transpiler.transpile import transpile
 from tests.role_state import RoleState
 from tests.bound_statements import held_remote
 
@@ -773,6 +774,26 @@ def addressed_sql(pg_sql: str, routes) -> str:
         return pg_sql
     tree = sqlglot.parse_one(pg_sql, read="postgres")
     return tree.sql(dialect="postgres") if addressed_replicas(tree, routes) else pg_sql
+
+
+def finishing(resolution: Any) -> list[Any]:
+    """Every statement of an entity ``resolution`` after its labels settle, in the order a store
+    that commits an entity's links together runs them (``runner._resolve``)."""
+    placed = [s for rows in resolution.placed() for s in rows.statements()]
+    return [*resolution.aside(), *resolution.served(), *placed, *resolution.cleared()]
+
+
+def place_in_duckdb(con: Any, placed: Any) -> None:
+    """``placed`` put in place in one transaction of the DuckDB connection standing in for a
+    serving engine and its store (``EngineBackend.place_rows``)."""
+    con.execute("BEGIN TRANSACTION")
+    try:
+        for statement in (s for rows in placed for s in rows.statements()):
+            con.execute(transpile(statement, "duckdb", generated=False))
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    con.execute("COMMIT")
 
 
 def store_ref(store: Any, table: Any) -> str:
