@@ -80,7 +80,8 @@ describe("the audit failure level setting", () => {
 
   it.each(["de", "es", "fr", "he", "hi", "it", "ja", "nl", "pt", "ru", "zh", "zh-HK"])(
     "names both levels in %s",
-    (lng) => {
+    async (lng) => {
+      await i18n.loadLanguages(lng);
       for (const choice of ["best_effort", "guaranteed"]) {
         const key = `settings.${KEY}.choices.${choice}`;
         expect(i18n.exists(key, { lng, fallbackLng: [] })).toBe(true);
