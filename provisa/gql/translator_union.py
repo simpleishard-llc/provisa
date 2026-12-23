@@ -225,6 +225,7 @@ class _UnionMixin:  # mixin for _Translator
         _all_rels_ends: dict[str, list[str]]
         _all_rels_mappings: list[RelationshipMapping]
         _union_columns: dict[str, list[str]]
+        _union_arms: dict[str, list[NodeMapping]]
         _graph_id_unions: set[str]
         _labels_unions: set[str]
         _ast: Any
@@ -618,8 +619,12 @@ class _UnionMixin:  # mixin for _Translator
             union = exp.Union(this=union, expression=b, distinct=False)
         return exp.alias_(exp.Subquery(this=union), alias=alias, table=True)  # pyright: ignore[reportReturnType]
 
-    def _build_domain_union(self, var: str, domain_name: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """Build UNION ALL subquery over all types in a domain."""
+    def _build_domain_union(
+        self, var: str, domain_name: str, only: "NodeMapping | None" = None
+    ) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """Build UNION ALL subquery over all types in a domain. ``only``: the one arm of that type,
+        its columns those of the whole union, beside each column of its key (``__key<i>``), which
+        a hop from the node is joined on (_every_rel_hop)."""
         type_labels = union_labels(self._lm, domain_name)
         # A node returned bare is one JSON value per arm, of that type's own properties (NODE_COLUMN),
         # beside the properties the statement reads of it (a WHERE, a WITH, an ORDER BY).
@@ -661,6 +666,8 @@ class _UnionMixin:  # mixin for _Translator
             # whose rows that WHERE would discard, so its table is never scanned. A property only
             # read (RETURN n.p) is null for a type lacking it, never a reason to skip its nodes.
             if required and not all(nm.properties.get(p) for p in required):
+                continue
+            if only is not None and nm is not only:
                 continue
             select_items: list[exp.Expr] = [
                 exp.alias_(exp.Literal.string(nm.label), alias="__label"),
@@ -760,6 +767,16 @@ class _UnionMixin:  # mixin for _Translator
             return exp.alias_(exp.Subquery(this=zero_row), alias=var, table=True)  # pyright: ignore[reportReturnType]
 
         self._union_columns[var] = branches[0].named_selects
+        if only is None:
+            self._union_arms[var] = arms
+        else:
+            branches[0].select(
+                *(
+                    exp.alias_(exp.Column(this=exp.Identifier(this=k, quoted=True)), f"__key{i}")
+                    for i, k in enumerate(key_names(only))
+                ),
+                copy=False,
+            )
         union: exp.Expression = branches[0]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         for branch in branches[1:]:
             union = exp.Union(this=union, expression=branch, distinct=False)

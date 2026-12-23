@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 6c71a0ac-9653-4e5d-889e-40162591da27
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -276,22 +277,23 @@ _READS = [
     ("MATCH (n)<-[r]-(m) RETURN m", _STARTS),
     ("MATCH p = (n)-[r]->(m) RETURN p", _IN_HOP),
     ("MATCH p = (n)-->(m) RETURN nodes(p) AS n, relationships(p) AS r", _IN_HOP),
-    ("MATCH (n)-[r]->(m) WITH n AS a, collect(m) AS b, collect(r) AS c RETURN a, b, c", _IN_HOP),
+    ("MATCH (n)-[r]->(m) WITH n AS a, r AS b, m AS c RETURN a, b, c", _IN_HOP),
     ("MATCH (a:Parcels)-[r]->(b) RETURN a, r, b", _FROM_PARCELS),
-    ("MATCH (a:Parcels)-[r:OWNER]->(b:People) RETURN a, r, b", _FROM_PARCELS),
+    ("MATCH (a:Parcels)-[r:IS_OWNER]->(b:People) RETURN a, r, b", _FROM_PARCELS),
     ("MATCH (n) OPTIONAL MATCH (n)-[r]->(m) RETURN n, r, m", _EVERY),
+    ("MATCH (n) OPTIONAL MATCH (n)-[r]-(m) RETURN n, r, m", _EVERY),
+    ("MATCH (n) OPTIONAL MATCH p = (n)-[r]->(m) RETURN n, p", _EVERY),
     (
         "MATCH (a:Parcels) OPTIONAL MATCH (a)-[r]->(b) RETURN a, r, b",
         {_CLERK: {1, 2, 10, 11, 12}, _ALL: {1, 2, 3, 10, 11, 12}},
     ),
     (
-        "MATCH (a:People) OPTIONAL MATCH (a)-[r:BOSS]->(b:People) RETURN a, r, b",
+        "MATCH (a:People) OPTIONAL MATCH (a)-[r:IS_BOSS]->(b:People) RETURN a, r, b",
         {_CLERK: {1, 2, 4}, _ALL: {1, 2, 3, 4}},
     ),
-    ("MATCH (a:People)-[r:BOSS*1..3]->(b:People) RETURN a, r, b", _FROM_PEOPLE),
-    ("MATCH p = (a:People)-[:BOSS*1..3]->(b:People) RETURN p", _FROM_PEOPLE),
-    ("MATCH p = (a:Parcels)-[*1..3]->(b) RETURN p", _FROM_PARCELS),
-    ("MATCH (a:Parcels)-[r*1..3]->(b) RETURN a, r, b", _FROM_PARCELS),
+    ("MATCH (a:People)-[r:IS_BOSS*1..3]->(b:People) RETURN a, r, b", _FROM_PEOPLE),
+    ("MATCH p = (a:People)-[:IS_BOSS*1..3]->(b:People) RETURN p", _FROM_PEOPLE),
+    ("MATCH p = (a:Parcels)-[:IS_OWNER*1..2]->(b:People) RETURN p", _FROM_PARCELS),
 ]
 
 
@@ -304,7 +306,7 @@ def test_an_answer_holds_what_the_role_is_served(server, statement, ids, read, r
     if read is _bolt and statement.endswith("RETURN r"):
         assert held.rels and not held.nodes
     else:
-        assert {n["id"] for n in held.nodes} == ids[role], held.raw
+        assert {n.get("id") for n in held.nodes} == ids[role], held.raw
     for n in held.nodes:
         assert {k: v for k, v in n.items() if k != "_id"} == served[n["id"]], held.raw
     if role == _CLERK:

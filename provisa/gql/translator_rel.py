@@ -142,7 +142,9 @@ class _RelJoinMixin:  # mixin for _Translator
             self, fv: str | None, clause: _MatchClause
         ) -> dict | None: ...
 
-        def _build_domain_union(self, var: str, domain_name: str) -> exp.Expression: ...
+        def _build_domain_union(
+            self, var: str, domain_name: str, only: "NodeMapping | None" = None
+        ) -> exp.Expression: ...
 
         def _build_all_rels_union(
             self,

@@ -925,6 +925,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # under the name it now has, with its union's columns (__label, __id, __node and the
         # properties read of it): read where a MATCH draws it, or from a WITH carrying them.
         self._union_columns: dict[str, list[str]] = {}
+        #: A node drawn from a union of types -> the types of its arms, in the union's order.
+        self._union_arms: dict[str, list[NodeMapping]] = {}
+        #: Such a node a hop goes on from -> the one type this reading of the stage reads it as
+        #: (_every_rel_hop).
+        self._union_types: dict[str, NodeMapping] = {}
         # Which of its candidates (_choose) each hop of several is read by here, in the order the
         # stage reads them; the first of each where none is named. And how many each has.
         self._choice: tuple[int, ...] = ()
