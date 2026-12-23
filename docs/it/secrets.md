@@ -127,12 +127,12 @@ Tutte le route stanno sotto `/admin/orgs/{org_id}`. Il vault dell'org richiede `
 
 | Metodo | Percorso | Che cosa fa |
 | -------- | ------ | ------------- |
-| `GET` | `/secrets` | Elenca nomi e riferimenti del vault dell'org |
-| `PUT` | `/secrets/{name}` | Crea o sostituisce un segreto dell'org |
-| `DELETE` | `/secrets/{name}` | Elimina un segreto dell'org |
-| `GET` | `/my-secrets` | Elenca i nomi e i riferimenti personali del chiamante |
-| `PUT` | `/my-secrets/{name}` | Crea o sostituisce un segreto del chiamante |
-| `DELETE` | `/my-secrets/{name}` | Elimina un segreto del chiamante |
+| `GET` | `/admin/orgs/{org_id}/secrets` | Elenca nomi e riferimenti del vault dell'org |
+| `PUT` | `/admin/orgs/{org_id}/secrets/{name}` | Crea o sostituisce un segreto dell'org |
+| `DELETE` | `/admin/orgs/{org_id}/secrets/{name}` | Elimina un segreto dell'org |
+| `GET` | `/admin/orgs/{org_id}/my-secrets` | Elenca i nomi e i riferimenti personali del chiamante |
+| `PUT` | `/admin/orgs/{org_id}/my-secrets/{name}` | Crea o sostituisce un segreto del chiamante |
+| `DELETE` | `/admin/orgs/{org_id}/my-secrets/{name}` | Elimina un segreto del chiamante |
 
 Ogni risposta restituisce metadati e mai il valore: il nome, la descrizione, `updated_at`, `updated_by` e la stringa `reference` da incollare. Il body del `PUT` porta `value` (obbligatorio) e `description` (facoltativo). Sostituire è la stessa chiamata del creare, perché il nome è l'identità e non esiste un ID separato.
 

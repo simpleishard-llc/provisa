@@ -51,9 +51,9 @@ Múltiplos endpoints sob a mesma porta, distinguidos por caminho:
 | `POST /data/graphql` | GraphQL | Leituras e mutações; hash APQ aceito via `extensions.persistedQuery` |
 | `POST /data/sql` | SQL | Somente leitura; sem gate de capacidade — governado por visibilidade de objeto + RLS + mascaramento |
 | `POST /data/query` | Cypher | Somente leitura; função padrão |
-| `GET /data/nl` | Linguagem natural | Traduz para SQL/GraphQL/Cypher com base no tipo de fonte |
+| `POST /query/nl` | Linguagem natural | Traduz para SQL/GraphQL/Cypher com base no tipo de fonte |
 | `GET /data/subscribe/{table}` | GraphQL | Stream de subscription SSE |
-| `GET /neo4j/...` | Cypher (compat Neo4j) | Shim de compatibilidade com a API HTTP do Neo4j |
+| `POST /db/{database}/query/v2` | Cypher (compat Neo4j) | Shim de compatibilidade com a API HTTP do Neo4j |
 | `POST /admin/graphql` | GraphQL | API de administração (função superuser/admin exigida) |
 
 Todos os caminhos retornam JSON por padrão. `Accept: text/csv`, `application/vnd.apache.parquet`, `application/vnd.apache.arrow.stream`, e `application/octet-stream` (binário bruto) são suportados via negociação de conteúdo. Resultados que excedem o limite de tamanho configurado são automaticamente redirecionados para uma URL S3 assinada.

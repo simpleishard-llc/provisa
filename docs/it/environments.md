@@ -99,7 +99,7 @@ producono alberi identici byte per byte.
 
 Unire il modello di un ambiente in un altro aggiorna per identità: ogni oggetto che l'origine possiede viene creato o aggiornato nella destinazione. Gli oggetti che l'origine non ha più vengono rimossi solo se chi chiama chiede esplicitamente le rimozioni. Un merge è una sola transazione, quindi se fallisce a metà la destinazione resta com'era.
 
-Prima di applicare, chiamare l'endpoint di anteprima (`GET /{name}/merge-preview`) oppure passare
+Prima di applicare, chiamare l'endpoint di anteprima (`GET /admin/orgs/{org_id}/environments/{name}/merge-preview`) oppure passare
 `dry_run: true`. L'anteprima percorre lo stesso codice usato dal merge; è un endpoint `GET` proprio
 perché uno script CI che sbagli il flag non possa applicare per errore il merge che intendeva solo
 ispezionare.

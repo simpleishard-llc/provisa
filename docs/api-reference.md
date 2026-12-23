@@ -283,7 +283,7 @@ A call refused before the first message is an ordinary HTTP error. The text of a
 
 One endpoint for every query language. It accepts GraphQL, SQL or Cypher and detects which one it got.
 
-Cypher queries can also be submitted to the Cypher-only `POST /query/cypher` endpoint.
+Cypher queries can also be submitted to the Cypher-only `POST /data/cypher` endpoint.
 
 **Request body:**
 
@@ -415,7 +415,7 @@ Responses are resource objects with `type`/`id`/`attributes`. No table is refuse
 3. A column named `id`.
 4. The resource's position in the response.
 
-A single-resource lookup (`GET /{type}/{id}`) is offered only when the id is a real identifier—one of the first three—not when it is a position. A table identified only by position responds to list requests and includes but not to single-resource lookups.
+A single-resource lookup (`GET /data/jsonapi/{domain_id}/{table_name}/{id}`) is offered only when the id is a real identifier—one of the first three—not when it is a position. A table identified only by position responds to list requests and includes but not to single-resource lookups.
 
 For `include`, a resource reached by a many-to-one relationship is identified by the column that relationship points at. A resource reached by a one-to-many relationship is identified by its primary key when one is declared, otherwise by its position among its parent's included resources. Every child row stays its own resource.
 

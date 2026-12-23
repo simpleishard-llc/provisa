@@ -1806,24 +1806,38 @@ tables:
 
 Cypher хранится вместе с таблицей как `queryTemplate`, отображается в представлении чтения таблицы и сохраняется точно так же, как при регистрации через файл конфигурации: строка `api_sources` и строка `api_endpoints`, которые гидратируются при следующем запуске. Редактирование таблицы заново сохраняет отредактированный Cypher.
 
-#### Регистрация через admin REST {: #admin-rest-registration }
+#### Регистрация через admin API {: #admin-rest-registration }
 
-```bash
-# Register via admin API (no YAML config required)
-POST /admin/sources/neo4j
-{
-  "source_id": "graph",
-  "host": "neo4j",
-  "port": 7474,
-  "database": "neo4j"
-}
-
-# Register a table (preview + validate before persisting)
-POST /admin/sources/neo4j/graph/tables
-{
-  "table_name": "person_skills",
-  "cypher": "MATCH (p:Person)-[:HAS_SKILL]->(s:Skill) RETURN p.name AS name, s.skill AS skill, p.experience AS years",
-  "ttl": 300
+```graphql
+# POST /admin/graphql
+mutation {
+  createSource(input: {
+    id: "graph"
+    type: "neo4j"
+    host: "neo4j"
+    port: 7474
+    database: "neo4j"
+    cacheTtl: 300
+  }) {
+    success
+    message
+  }
+  registerTable(input: {
+    sourceId: "graph"
+    domainId: "people"
+    schemaName: "neo4j"
+    tableName: "person_skills"
+    queryTemplate: "MATCH (p:Person)-[:HAS_SKILL]->(s:Skill) RETURN p.name AS name, s.skill AS skill, p.experience AS years"
+    cacheTtl: 300
+    columns: [
+      { name: "name", dataType: "text", visibleTo: ["analyst"] }
+      { name: "skill", dataType: "text", visibleTo: ["analyst"] }
+      { name: "years", dataType: "integer", visibleTo: ["analyst"] }
+    ]
+  }) {
+    success
+    message
+  }
 }
 ```
 
@@ -1835,21 +1849,35 @@ POST /admin/sources/neo4j/graph/tables
 
 Запросы должны быть запросами `SELECT`. Имена переменных в предложении `SELECT` автоматически становятся именами столбцов.
 
-```bash
-# Register via admin API
-POST /admin/sources/sparql
-{
-  "source_id": "knowledge-graph",
-  "endpoint_url": "http://fuseki:3030/ds/sparql",
-  "default_graph_uri": "http://example.org/graph"
-}
-
-# Register a table (executes LIMIT 5 probe to validate and infer columns)
-POST /admin/sources/sparql/knowledge-graph/tables
-{
-  "table_name": "product_categories",
-  "sparql_query": "SELECT ?product ?label ?category WHERE { ?product a :Product ; rdfs:label ?label ; :hasCategory ?category . }",
-  "ttl": 600
+```graphql
+# POST /admin/graphql
+mutation {
+  createSource(input: {
+    id: "knowledge-graph"
+    type: "sparql"
+    host: "http://fuseki:3030/ds/sparql"
+    federationHintsJson: "{\"default_graph_uri\": \"http://example.org/graph\"}"
+    cacheTtl: 600
+  }) {
+    success
+    message
+  }
+  registerTable(input: {
+    sourceId: "knowledge-graph"
+    domainId: "catalog"
+    schemaName: "sparql"
+    tableName: "product_categories"
+    queryTemplate: "SELECT ?product ?label ?category WHERE { ?product a :Product ; rdfs:label ?label ; :hasCategory ?category . }"
+    cacheTtl: 600
+    columns: [
+      { name: "product", dataType: "text", visibleTo: ["analyst"] }
+      { name: "label", dataType: "text", visibleTo: ["analyst"] }
+      { name: "category", dataType: "text", visibleTo: ["analyst"] }
+    ]
+  }) {
+    success
+    message
+  }
 }
 ```
 

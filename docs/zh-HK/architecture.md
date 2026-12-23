@@ -51,9 +51,9 @@ Config YAML → PG Metadata → Federation Catalogs
 | `POST /data/graphql` | GraphQL | 讀取及 mutation；透過 `extensions.persistedQuery` 接受 APQ 雜湊值 |
 | `POST /data/sql` | SQL | 唯讀；沒有能力閘控——由物件可視性 + RLS + 遮罩治理 |
 | `POST /data/query` | Cypher | 唯讀；標準角色 |
-| `GET /data/nl` | 自然語言 | 依來源類型轉譯為 SQL/GraphQL/Cypher |
+| `POST /query/nl` | 自然語言 | 依來源類型轉譯為 SQL/GraphQL/Cypher |
 | `GET /data/subscribe/{table}` | GraphQL | SSE 訂閱串流 |
-| `GET /neo4j/...` | Cypher（Neo4j 相容） | Neo4j HTTP API 相容墊片 |
+| `POST /db/{database}/query/v2` | Cypher（Neo4j 相容） | Neo4j HTTP API 相容墊片 |
 | `POST /admin/graphql` | GraphQL | 管理 API（需要 superuser/admin 角色） |
 
 所有路徑預設傳回 JSON。透過內容協商 (content negotiation) 支援 `Accept: text/csv`、`application/vnd.apache.parquet`、`application/vnd.apache.arrow.stream` 及 `application/octet-stream`（原始二進位）。超出所設定大小門檻的結果，會自動被重新導向至一個已簽署的 S3 網址。

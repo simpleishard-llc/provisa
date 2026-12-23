@@ -589,9 +589,10 @@
       that accept writes can be written to. Relationships cannot be written, and DETACH DELETE is refused.
       The result reports the rows affected.
   - id: cypher-and-graph-analytics-analytics
-    text: Graph analytics run over a query result in the Graph Explorer. A configurable size limit keeps
-      them in bounds, and the community detection algorithm that cost the most is allowed only on small
-      graphs.
+    text: PageRank and weakly connected components are called from Cypher under their Neo4j Graph Data
+      Science names, over a named graph projected from the model or from your own queries. The graph
+      holds only what your role may read and lasts as long as your graph session. The Graph Explorer
+      shows each node's degree and centrality and the statistics of the graph on screen.
 - id: sparql
   name: SPARQL
   section: Query it any way
