@@ -277,6 +277,9 @@ function PickerBody({ onClose, groups, value, onPick }: PickerProps) {
               size="xs"
               key={g.group}
               value={g.group}
+              // Beside a wide Polly the dialog is narrower than a long name, which then wraps.
+              maw="100%"
+              styles={{ label: { maxWidth: "100%", height: "auto", whiteSpace: "normal" } }}
               data-testid={`source-type-picker-cat-${g.group}`}
             >
               {t(`sourceTypePicker.categories.${g.group}`)} ({g.items.length})
@@ -324,7 +327,7 @@ function PickerBody({ onClose, groups, value, onPick }: PickerProps) {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))",
+                gridTemplateColumns: "repeat(auto-fill, minmax(min(200px, 100%), 1fr))",
                 gap: 2,
               }}
             >
