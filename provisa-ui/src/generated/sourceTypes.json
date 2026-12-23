@@ -3015,14 +3015,18 @@
       },
       "fields": [
         {
+          "name": "logs",
+          "at": "mappingJson",
+          "note": "a list of logs, each its own table: name; glob (with format, or preset), or via (a registered source's id) with preset; describes (the source a query log is of); kind, mapping, line_prefix, credential (GET /admin/logs/formats gives both the formats and the presets)"
+        },
+        {
           "name": "glob",
           "at": "mappingJson",
-          "required": true
+          "note": "for one log on its own, in place of logs"
         },
         {
           "name": "format",
           "at": "mappingJson",
-          "required": true,
           "note": "a server log format (GET /admin/logs/formats)"
         },
         {
@@ -3039,6 +3043,7 @@
       ],
       "note": "",
       "mapping_json": [
+        "logs",
         "glob",
         "format",
         "pattern",
