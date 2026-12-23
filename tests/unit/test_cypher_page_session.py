@@ -664,3 +664,144 @@ async def test_its_store_schema_is_one_the_replica_guard_admits_a_landing_into()
     schema = temp_schema("default", None, graph_session.session_id("ada"))
     assert is_replicas_schema(schema), schema
     assert graph_session.session_id("ada") != graph_session.session_id("bo")
+
+
+# --- a session write's answer is a read's (maintainer 2026-12-22) ----------------------------
+
+_THREE = (
+    "CREATE (a:Gizmo {name: 'g'}), (b:Wobble {name: 'w'}), (c:Sprocket {name: 's'}), "
+    "(a)-[r:FLONKS_TO]->(b), (b)-[q:ORBITS]->(c) RETURN "
+)
+
+
+def _http_session(dbs, monkeypatch, *, drawn: bool = True) -> Session:
+    """The /data/cypher route over a harness session: its own write path, each read it makes of
+    its own answered as the read path answers one (columns, rows keyed by name, graph_columns);
+    ``drawn`` False, answered naming no graph_columns, as a CALL's answer is."""
+    import provisa.api.app as appmod
+    from fastapi.responses import JSONResponse
+
+    from provisa.api.rest import cypher_router
+    from provisa.api.rest.cypher_drawing import graph_columns
+    from provisa.cypher.parser import parse_cypher
+    from provisa.gql.translator import cypher_to_sql
+
+    h = Session(monkeypatch, _MODEL)
+    monkeypatch.setattr(appmod, "state", _state(dbs, h))
+    monkeypatch.setattr(
+        cypher_router, "role_surface", lambda _s, _r: SimpleNamespace(context=object())
+    )
+    monkeypatch.setattr(cypher_router, "_build_label_map", lambda *_a: h.model)
+    real_write, real_answer = seam.write, cypher_router._answer
+
+    async def write(statement, params, label_map, session, _state, run_read, run_write):
+        h.session = session
+        return await real_write(statement, params, label_map, session, h.state, run_read, run_write)
+
+    async def answer(body, request, stats, *, internal=False, written_by=None):
+        if not internal:
+            return await real_answer(body, request, stats)
+        lm = seam.label_map(h.model, h.session)
+        _, _, graph_vars = cypher_to_sql(parse_cypher(body.query, lm), lm, body.params)
+        rows = await h.read(body.query, body.params)
+        content = {"columns": list(rows[0]) if rows else [], "rows": rows, "type": "cypher"}
+        if drawn:
+            content["graph_columns"] = graph_columns(graph_vars)
+        return JSONResponse(content=content)
+
+    monkeypatch.setattr(seam, "write", write)
+    monkeypatch.setattr(cypher_router, "_answer", answer)
+    return h
+
+
+async def _sent(query: str) -> dict:
+    from provisa.api.rest import cypher_router
+
+    return _body(
+        await cypher_router.cypher_query(
+            cypher_router.CypherRequest(query=query), _request(), None, None
+        )
+    )
+
+
+def _node_of(label: str, name: str) -> dict:
+    return {"label": label, "tableLabel": label, "properties": {"name": name}, "labels": [label]}
+
+
+async def test_a_session_writes_return_answers_rows_keyed_by_its_names_and_draws_them(
+    dbs, monkeypatch
+):
+    _http_session(dbs, monkeypatch)
+    body = await _sent(_THREE + "a, b, c")
+    assert body["columns"] == ["a", "b", "c"]
+    (row,) = body["rows"]
+    assert {k: {f: v for f, v in n.items() if f != "id"} for k, n in row.items()} == {
+        "a": _node_of("Gizmo", "g"),
+        "b": _node_of("Wobble", "w"),
+        "c": _node_of("Sprocket", "s"),
+    }
+    assert body["graph_columns"] == {"a": "node", "b": "node", "c": "node"}
+
+
+async def test_a_session_writes_returned_relationships_are_drawn_as_edges(dbs, monkeypatch):
+    _http_session(dbs, monkeypatch)
+    body = await _sent(_THREE + "r, q")
+    assert body["columns"] == ["r", "q"]
+    (row,) = body["rows"]
+    assert {k: e["type"] for k, e in row.items()} == {"r": "FLONKS_TO", "q": "ORBITS"}
+    assert row["r"]["identity"] != row["q"]["identity"]
+    # Drawn as the rest's read draws them: its translation names each column it draws.
+    assert set(body["graph_columns"]) == {"r", "q"}
+
+
+async def test_a_session_write_returning_nothing_draws_nothing(dbs, monkeypatch):
+    _http_session(dbs, monkeypatch)
+    body = await _sent("CREATE (:Gizmo {name: 'g'})")
+    assert (body["columns"], body["rows"], body["graph_columns"]) == ([], [], {})
+
+
+async def test_a_session_write_over_a_model_read_answers_its_rest_drawn(dbs, monkeypatch):
+    # Its head reads the model node first: the answer is still the rest's, the last read made.
+    _http_session(dbs, monkeypatch)
+    body = await _sent("MATCH (p:Person) WHERE p.id = 1 CREATE (g:Gizmo {name: p.name}) RETURN g")
+    assert body["columns"] == ["g"]
+    (row,) = body["rows"]
+    assert {f: v for f, v in row["g"].items() if f != "id"} == _node_of("Gizmo", "Ada")
+    assert body["graph_columns"] == {"g": "node"}
+
+
+async def test_a_session_write_whose_rest_finds_nothing_answers_its_names_and_no_rows(
+    dbs, monkeypatch
+):
+    _http_session(dbs, monkeypatch)
+    body = await _sent("CREATE (a:Gizmo {name: 'g'}) WITH a WHERE a.name = 'x' RETURN a")
+    assert (body["columns"], body["rows"], body["graph_columns"]) == (["a"], [], {"a": "node"})
+
+
+async def test_a_session_write_whose_rest_names_no_drawn_columns_names_none(dbs, monkeypatch):
+    # A read answering no graph_columns (a CALL's) draws nothing: the write's answer says the same.
+    _http_session(dbs, monkeypatch, drawn=False)
+    body = await _sent(_THREE + "a, b, c")
+    assert body["columns"] == ["a", "b", "c"] and len(body["rows"]) == 1
+    assert "graph_columns" not in body
+
+
+async def test_a_match_over_the_sessions_labels_is_drawn_as_a_read_is(monkeypatch):
+    # The read path (planned_read) draws the columns its translation over the session's overlay
+    # names, and keys each row by them.
+    from provisa.api.rest.cypher_drawing import graph_columns
+    from provisa.cypher.parser import parse_cypher
+    from provisa.gql.translator import cypher_to_sql
+
+    h = Session(monkeypatch, _MODEL)
+    await seam.write(_THREE + "a", {}, h.model, h.session, h.state, h.read, h.write)
+    query = "MATCH (n:Gizmo)-[r:FLONKS_TO]->(m:Wobble) RETURN n, r, m"
+    lm = seam.label_map(h.model, h.session)
+    _, _, graph_vars = cypher_to_sql(parse_cypher(query, lm), lm, {})
+    assert set(graph_columns(graph_vars)) == {"n", "r", "m"}
+    (row,) = seam.answered(await h.read(query, {}), h.session)
+    assert (row["n"]["label"], row["r"]["type"], row["m"]["label"]) == (
+        "Gizmo",
+        "FLONKS_TO",
+        "Wobble",
+    )
