@@ -32,7 +32,7 @@ from typing import Any
 from provisa.core import settings_registry
 from provisa.logs import KEY, LANDED_AT, SCHEMA, held
 from provisa.logs import settings as logs_settings
-from provisa.logs.files import FileState, Found, Table, identify, matched, read_file
+from provisa.logs.files import FileState, Found, Table, identify, matched, quiet, read_file
 from provisa.logs.roots import checked_glob
 from provisa.logs.kept import KeptLog, LogUnreadable
 
@@ -198,15 +198,6 @@ class _UnitsRead:
             return
         states = {of: FileState.of(token) for of, token in kept.items()}
         files, gone = await _found(settings, states)
-        import logging as _dl
-
-        _dl.getLogger("uvicorn.error").warning(
-            "DIAGX read %s kept=%s files=%s gone=%s",
-            self._source.id,
-            {k: v.offset for k, v in states.items()},
-            [(f.path, f.size, f.state.offset) for f in files],
-            gone,
-        )
         self.total = len(files)
         for file_id in gone:
             yield Unit(self._positions.account(file_id), forget=True)
@@ -282,12 +273,14 @@ class _WholeRead:
 
 def files_token(settings: logs_settings.LogsSettings) -> str:
     """What the files a log matches are now: a digest of each one's name, inode, size and last
-    write. An equal token is files nothing was written to."""
+    write, and whether it is quiet. An equal token is files with nothing more to read: the record
+    a file being written ends with is left until the file is quiet (``logs.files``)."""
     glob = checked_glob(settings.files())
     digest = hashlib.sha256()
     for path in matched(glob):
         stat = os.stat(path)
-        digest.update(f"{path}\0{stat.st_ino}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode())
+        now = f"{stat.st_ino}\0{stat.st_size}\0{stat.st_mtime_ns}\0{quiet(stat)}"
+        digest.update(f"{path}\0{now}\n".encode())
     return digest.hexdigest()
 
 
@@ -336,11 +329,7 @@ def make_logs_loader(state: Any) -> Any:
             own = await _kept(state, source, settings)
             if own is not None:
                 return await own.token()
-            _t = await asyncio.to_thread(files_token, settings)
-            import logging as _dl
-
-            _dl.getLogger("uvicorn.error").warning("DIAGX token %s %s", source.id, _t[:8])
-            return _t
+            return await asyncio.to_thread(files_token, settings)
 
         return token
 

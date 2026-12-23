@@ -1245,15 +1245,6 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
             if spec is None:
                 continue  # not a landed MATERIALIZED source (or not yet type-resolved) — skip for now
             state.poll_jobs_registered.add(node)  # never revisit, whether wired below or not
-            import logging as _dl
-
-            _dl.getLogger("uvicorn.error").warning(
-                "DIAGX spec %s poll=%s probe=%s decides=%s",
-                node,
-                spec.poll_seconds,
-                spec.probe_factory is not None,
-                spec.probe_decides,
-            )
             replica_key = getattr(spec.handle, "replica_key", None)
             if replica_key is not None:  # REQ-1915: a whole-copy source node
                 if getattr(state, "replica_nodes", None) is None:
@@ -1277,11 +1268,7 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
                 org_id=org_id,
             )
             registered_count += 1
-            import logging as _dl
-
-            _dl.getLogger("uvicorn.error").warning(
-                "DIAGX wired %s poll=%s", node, spec.poll_seconds
-            )
+            log.info("poll job wired for new node %s (source=%r)", node, src.id)
         return registered_count
     except RuntimeNotBuilt:
         raise  # the runtime this wiring is for is gone: its caller leaves it to the next one
@@ -1326,7 +1313,5 @@ async def retire_unwired_nodes(*, state: Any, log: Any) -> list[str]:
         state.poll_jobs_registered.discard(node)
     # The SAME list the tick job closed over (wire_event_loop): it drains the nodes kept.
     processors[:] = [p for p in processors if p.node in held]
-    import logging as _dl
-
-    _dl.getLogger("uvicorn.error").warning("DIAGX taken off %s", gone)
+    log.info("event loop: %s taken off, no longer in the model", ", ".join(gone))
     return gone

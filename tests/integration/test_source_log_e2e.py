@@ -315,8 +315,3 @@ def test_a_log_attached(server, billing, logs, n):
     _wait(lambda: has(one), "the rows were not kept", server)
     _run(billing, two)
     _wait(lambda: has(two), "the attached log was not read on", server)
-    if n == 7:
-        text = server.dump_stderr_debug()
-        raise AssertionError(
-            "ALLOK\n" + "\n".join(x for x in text.splitlines() if "DIAGX" in x)[-9000:]
-        )

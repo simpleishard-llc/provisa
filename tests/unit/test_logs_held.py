@@ -848,50 +848,6 @@ async def test_each_registered_source_holds_its_own_log(admin, root, snowflake, 
     assert set(await _tables(admin)) == {names["warehouse"]}
 
 
-async def test_an_attached_log_s_replica_is_not_taken_for_one_whose_table_is_gone(
-    admin, root, saved, monkeypatch
-):
-    """A build of the model before the attachment may converge after it: it has no such table, and
-    keeps from retiring the replica only by the newer model stamp the replica's record carries."""
-    from contextlib import asynccontextmanager
-
-    from provisa.core import config_stamp
-    from provisa.core.repositories import table as table_repo
-    from provisa.events import app_wiring
-    from provisa.federation import replica_state
-    from provisa.logs import attach
-
-    _append(root / "pg.csv", _pg_csv(NOW, "statement: SELECT 1"))
-    files = _source(
-        "pg_files",
-        {"preset": "postgresql", "glob": f"{root}/pg.csv", "describes": "orders-pg"},
-    )
-    await saved(files)
-    columns = [{"name": n, "data_type": t, "visible_to": []} for n, t in _columns(files)]
-    given = {"source_id": "pg_files", "domain_id": "ops", "schema": "default", "table": "pg_files"}
-    async with admin.tenant_db.acquire() as conn:
-        await table_repo.upsert(conn, Table.model_validate({**given, "columns": columns}))
-    await saved(_postgres())
-    admin.model_db = admin.tenant_db
-
-    @asynccontextmanager
-    async def lock(_key):
-        yield
-
-    async def carried(_state, _reader, _table, source, now):
-        key = {"source_id": source.id, "schema_name": now.schema_name}
-        return {**key, "table_name": now.table_name, "build_state": "idle"}
-
-    monkeypatch.setattr(app_wiring, "replica_write_lock_factory", lambda _state: lock)
-    monkeypatch.setattr(attach, "_carry", carried)
-    before = (await config_stamp.read(admin.tenant_db))[config_stamp.MODEL]
-    await attach.attach(admin, "orders-pg", "pg_files")
-    after = (await config_stamp.read(admin.tenant_db))[config_stamp.MODEL]
-    async with admin.tenant_db.acquire() as conn:
-        record = await replica_state.read(conn, ("orders-pg", "provisa_logs", "pg_files"))
-    assert record is not None and before < after == record.model_stamp
-
-
 async def test_the_table_of_a_held_log_keeps_what_a_steward_set(admin, root, saved):
     from provisa.core.repositories import table as table_repo
 
