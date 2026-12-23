@@ -102332,3 +102332,18 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2453
   - REQ-2456
   notes: 'The log settings and destinations of a cloud database are not in the inventory today; they need columns from the Calcite cloud-ops adapter, as REQ-2453 needs its endpoints. The products named are examples; what each one offers is to be checked against its documentation when built.'
+- id: REQ-2459
+  status: proposed
+  target: "2027-Q1"
+  group: 10. UI & Admin Surfaces
+  category: UI Standards
+  feature: engineering-standards-principles
+  priority: SHOULD
+  type: ui
+  value: 'One diagram serves both audiences: business entities and how they relate, and the tables behind them.'
+  description: 'Maintainer 2026-12-23 (relates to REQ-2281, REQ-2368, REQ-2450). THE ERD HAS AN ENTITIES VIEW: a switch, Tables or Entities, remembered with the diagram''s other options. (1) In Entities, the tables whose rows are an entity (the tables that resolve to it) are drawn as one box under the entity''s name, across sources and domains; the box expands to its tables and collapses again, as a domain does. (2) ONLY TABLES WHOSE ROWS ARE THE ENTITY COLLAPSE. A table that refers to an entity, such as an inquiry with a customer''s name or key, is not one, and stays a table linked to the box. (3) A table of no entity stays as it is, so the diagram gets simpler as entities are added. (4) A relationship of a collapsed table is drawn from the box, and those of one name between the same two ends are one line with their count; a relationship between two tables of the same entity is not drawn while the box is collapsed. (5) A junction table behind a relationship folds into its line, under the relationship''s name; choosing the line shows the table and its columns. A junction that is itself an entity is not folded. (6) The node limit of REQ-2368 counts what is drawn, so boxes and not the tables in them. (7) An entity a reader may see is drawn with only the tables that reader may see, and the box says nothing of the others. (8) THE MAP TAB''S DIAGRAM IS REPLACED: the Entities page has no diagram of its own for the entity map; it opens the ERD in Entities, narrowed to the entity where one is chosen. Find a record stays on the Entities page and opens the record view, and an entity''s box has the same action. The ontology graph on its own page is unchanged. (9) Entities is the same diagram as Tables, with its filter, focus, saved layouts, export and links, and not a second component.'
+  scenario: 'Given customer tables in a CRM, a billing and a web source that resolve to the entity customer, tables pets and vets that are entities joined by TREATED_BY through pet_visits, and a table inquiries with a customer key; When a user switches the ERD to Entities; Then one Customer box stands for the three tables, a TREATED_BY line joins Pet and Vet and pet_visits is not a box, and inquiries is a table linked to Customer; When they expand Customer; Then its three tables are drawn; When they choose the TREATED_BY line; Then pet_visits and its columns are shown; When a reader who may not read the billing source does the same; Then Customer holds two tables and nothing says there is a third; When the user opens the entity map from the Entities page; Then the ERD opens in Entities.'
+  related_reqs:
+  - REQ-2281
+  - REQ-2368
+  - REQ-2450

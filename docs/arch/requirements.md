@@ -29445,3 +29445,15 @@ Maintainer 2026-12-23 (relates to [REQ-2451](#REQ-2451), [REQ-2452](#REQ-2452), 
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2459 · UI Standards {#REQ-2459}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-23 (relates to [REQ-2281](#REQ-2281), [REQ-2368](#REQ-2368), [REQ-2450](#REQ-2450)). THE ERD HAS AN ENTITIES VIEW: a switch, Tables or Entities, remembered with the diagram's other options. (1) In Entities, the tables whose rows are an entity (the tables that resolve to it) are drawn as one box under the entity's name, across sources and domains; the box expands to its tables and collapses again, as a domain does. (2) ONLY TABLES WHOSE ROWS ARE THE ENTITY COLLAPSE. A table that refers to an entity, such as an inquiry with a customer's name or key, is not one, and stays a table linked to the box. (3) A table of no entity stays as it is, so the diagram gets simpler as entities are added. (4) A relationship of a collapsed table is drawn from the box, and those of one name between the same two ends are one line with their count; a relationship between two tables of the same entity is not drawn while the box is collapsed. (5) A junction table behind a relationship folds into its line, under the relationship's name; choosing the line shows the table and its columns. A junction that is itself an entity is not folded. (6) The node limit of [REQ-2368](#REQ-2368) counts what is drawn, so boxes and not the tables in them. (7) An entity a reader may see is drawn with only the tables that reader may see, and the box says nothing of the others. (8) THE MAP TAB'S DIAGRAM IS REPLACED: the Entities page has no diagram of its own for the entity map; it opens the ERD in Entities, narrowed to the entity where one is chosen. Find a record stays on the Entities page and opens the record view, and an entity's box has the same action. The ontology graph on its own page is unchanged. (9) Entities is the same diagram as Tables, with its filter, focus, saved layouts, export and links, and not a second component.
+
+**Code:** —
+
+**Tests:** —
