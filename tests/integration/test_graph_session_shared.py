@@ -16,7 +16,7 @@ over both workers: every one of them sees the node the first made, the Cypher pa
 session's label with its count, and clearing it ends it for every connection.
 """
 
-# Requirements: REQ-2176
+# Requirements: REQ-350, REQ-2176
 
 from __future__ import annotations
 
@@ -58,8 +58,21 @@ def server():
                             "visible_to": [_ROLE],
                             "is_primary_key": c == "id",
                         }
-                        for c, t in (("id", "integer"), ("name", "varchar"))
+                        for c, t in (("id", "integer"), ("name", "varchar"), ("boss_id", "integer"))
                     ],
+                }
+            ],
+            # A model with a relationship: a hop of no one type reads every one of them beside
+            # the session's.
+            "relationships": [
+                {
+                    "id": "people-boss",
+                    "source_table_id": "people",
+                    "source_column": "boss_id",
+                    "target_table_id": "people",
+                    "target_column": "id",
+                    "cardinality": "many-to-one",
+                    "graphql_alias": "boss",
                 }
             ],
             "roles": [
@@ -77,8 +90,12 @@ def server():
     try:
         engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
         with engine.connect() as conn:
-            conn.execute(sa.text("CREATE TABLE public.people (id integer PRIMARY KEY, name text)"))
-            conn.execute(sa.text("INSERT INTO public.people VALUES (1, 'ann')"))
+            conn.execute(
+                sa.text(
+                    "CREATE TABLE public.people (id integer PRIMARY KEY, name text, boss_id integer)"
+                )
+            )
+            conn.execute(sa.text("INSERT INTO public.people VALUES (1, 'ann', NULL), (2, 'bo', 1)"))
         engine.dispose()
         boot.start()
         boot.wait_all_ready(timeout=300)
@@ -130,3 +147,53 @@ def test_every_connection_and_worker_sees_one_graph_and_a_clear_ends_it_for_all(
     for _ in range(4):
         status, held = _call(server, "GET", "/data/cypher/session")
         assert (status, held) == (200, {"labels": [], "types": [], "empty": True})
+
+
+def _http_nodes(boot, statement: str) -> list[dict]:
+    """Each row's nodes over HTTP: name -> (label, properties)."""
+    status, read = _cypher(boot, statement)
+    assert status == 200, read
+    return [
+        {k: (v["label"], v["properties"]) for k, v in row.items() if "startNode" not in v}
+        for row in read["rows"]
+    ]
+
+
+def _bolt_nodes(boot, statement: str) -> list[dict]:
+    """Each row's nodes over Bolt: name -> (label, properties)."""
+    from neo4j import GraphDatabase
+    from neo4j.graph import Node
+
+    with GraphDatabase.driver(f"bolt://127.0.0.1:{boot.ports['bolt']}", auth=(_ROLE, "")) as driver:
+        with driver.session() as session:
+            return [
+                {
+                    k: (next(iter(v.labels)), dict(v.items()))
+                    for k, v in record.items()
+                    if isinstance(v, Node)
+                }
+                for record in session.run(statement)
+            ]
+
+
+@pytest.mark.parametrize("nodes", [_http_nodes, _bolt_nodes], ids=["http", "bolt"])
+def test_a_node_has_the_same_properties_alone_and_at_the_end_of_a_relationship(server, nodes):
+    gizmo = ("gizmo", {"name": "g", "x": 1, "z": 2})
+    others = {("cog", "c"), ("sprocket", "s"), ("widget", "w")}
+    try:
+        nodes(
+            server,
+            "CREATE (g:gizmo {name: 'g', x: 1}), (:cog {name: 'c'})-[:CONNECTED_TO]->(g), "
+            "(:sprocket {name: 's'})-[:CONNECTED_TO]->(g), "
+            "(:widget {name: 'w'})-[:CONNECTED_TO]->(g)",
+        )
+        assert nodes(server, "MATCH (g:gizmo) SET g.z = 2 RETURN g") == [{"g": gizmo}]
+        rows = nodes(server, "MATCH (g:gizmo)-[x]-(z) RETURN g, x, z")
+        assert [r["g"] for r in rows] == [gizmo] * 3
+        assert {(label, held["name"]) for label, held in (r["z"] for r in rows)} == others
+        # And where the node read by its label is the relationship's start.
+        rows = nodes(server, "MATCH (n:cog)-[x]-(y) RETURN n, x, y")
+        assert rows == [{"n": ("cog", {"name": "c"}), "y": gizmo}]
+    finally:
+        for label in ("gizmo", "cog", "sprocket", "widget"):
+            nodes(server, f"MATCH (n:{label}) DETACH DELETE n")

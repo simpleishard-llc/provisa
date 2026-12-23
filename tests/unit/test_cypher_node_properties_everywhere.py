@@ -95,6 +95,7 @@ _EVERY_WAY = [
     "MATCH (z)-[x]-(g:gizmo) RETURN g, x, z",
     "MATCH (z)-[x]-(g) RETURN g, x, z",
     "MATCH (z:cog)-[x]->(g) RETURN g, x, z",
+    "MATCH (z:cog)-[x]-(g) RETURN z, x, g",
     "MATCH (z:cog)-[x:CONNECTED_TO]->(g:gizmo) RETURN g, x, z",
     "MATCH (g:gizmo)-[x:CONNECTED_TO]-(z) RETURN g, x, z",
     "MATCH (g:gizmo)-[x]-(z) RETURN *",
