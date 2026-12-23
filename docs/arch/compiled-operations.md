@@ -558,12 +558,12 @@ Two things follow for the fronts still to build:
 
 What a 1-row read with one parameter costs, server process only, on the Linux development server (2026-12-23) `[measured]`. `test_the_processors_time_a_kept_read_takes` prints it:
 
-| `audit.query_log` | CPU, Python | CPU, kept | Requests a second, Python | Kept |
+| `audit.query_log` | CPU before | CPU after, kept | Requests a second before | After, kept |
 |---|---|---|---|---|
-| on | 2.46 ms | 0.30 ms | 399 | 5063 |
-| off | 2.42 ms | 0.28 ms | 381 | 5960 |
+| on | 3.78 to 4.02 ms | 0.28 to 0.34 ms | 288 to 289 | 4486 to 6880 |
+| off | 3.32 to 3.82 ms | 0.26 to 0.28 ms | 294 to 336 | 5437 to 5960 |
 
-One run, on one connection, on a host other jobs share.
+On one connection, on a host other jobs share. "Before" is one run at f554d0785f, measured twice in it, where Python answers every request. "After" is four runs. In those runs the requests Python still answered took 2.42 to 3.28 ms, at 297 to 399 a second.
 
 ## 9. What each job can rely on
 
