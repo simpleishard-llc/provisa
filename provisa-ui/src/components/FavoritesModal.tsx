@@ -167,6 +167,8 @@ export function FavoritesModal({ onClose }: { onClose: () => void }) {
                       <Button
                         variant="subtle"
                         size="compact-sm"
+                        style={{ minWidth: 0 }}
+                        styles={{ label: { display: "block", textOverflow: "ellipsis" } }}
                         onClick={() => open(favorite)}
                         data-testid={`favorite-open-${favorite.id}`}
                       >
@@ -178,7 +180,11 @@ export function FavoritesModal({ onClose }: { onClose: () => void }) {
                       </Text>
                     )}
                     {favorite.language && (
-                      <Badge size="xs" variant="light" style={{ textTransform: "none" }}>
+                      <Badge
+                        size="xs"
+                        variant="light"
+                        style={{ textTransform: "none", flexShrink: 0 }}
+                      >
                         {favorite.language.toUpperCase()}
                       </Badge>
                     )}

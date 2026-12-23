@@ -13,7 +13,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Text, TextInput } from "@mantine/core";
+import { Text, TextInput, UnstyledButton } from "@mantine/core";
 import type { Favorite } from "../../api/favorites";
 import { Tip } from "../Tip";
 
@@ -80,8 +80,7 @@ export function GraphFavorites({
               ) : (
                 <>
                   <Tip text={t("graphSidebar.run")} named>
-                    <button
-                      type="button"
+                    <UnstyledButton
                       className="graph-fav-run"
                       aria-label={t("graphSidebar.run")}
                       onClick={(e) => {
@@ -90,20 +89,18 @@ export function GraphFavorites({
                       }}
                     >
                       ▶
-                    </button>
+                    </UnstyledButton>
                   </Tip>
                   <Tip text={fav.text as string}>
-                    <button
-                      type="button"
+                    <UnstyledButton
                       className="graph-fav-label"
                       onClick={() => onSelect?.(fav.text as string)}
                     >
                       {fav.label}
-                    </button>
+                    </UnstyledButton>
                   </Tip>
                   <Tip text={t("graphSidebar.rename")} named>
-                    <button
-                      type="button"
+                    <UnstyledButton
                       className="graph-fav-rename-btn"
                       aria-label={t("graphSidebar.rename")}
                       onClick={(e) => {
@@ -113,17 +110,16 @@ export function GraphFavorites({
                       }}
                     >
                       ✎
-                    </button>
+                    </UnstyledButton>
                   </Tip>
                   <Tip text={t("graphSidebar.remove")} named>
-                    <button
-                      type="button"
+                    <UnstyledButton
                       className="graph-fav-del"
                       aria-label={t("graphSidebar.remove")}
                       onClick={() => onDelete?.(fav.id)}
                     >
                       ✕
-                    </button>
+                    </UnstyledButton>
                   </Tip>
                 </>
               )}
