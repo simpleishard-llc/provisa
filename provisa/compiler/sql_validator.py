@@ -61,7 +61,8 @@ from provisa.transpiler.node_names import pg_call_name
 from provisa.compiler.governed_relation import reserved_names_written
 from provisa.compiler.params import IMPLIED_VALUE
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.sql_rewrite import bind_schema_qualified_columns, context_derived
+from provisa.compiler.name_binding import NameNotBound, bind_schema_qualified_columns
+from provisa.compiler.sql_rewrite import context_derived
 from provisa.compiler.sql_types import key_list
 from provisa.core.domain_policy import reserved_name_message
 from provisa.core.source_type_descriptor import types_with
@@ -330,7 +331,10 @@ def _validate_sql(
     written = built_as_read(sql.copy())
     flatten_leftmost_join_groups(written)  # as stage 2 does: a leftmost group is the flat join
     # As stage 2 does, next: each column is judged at the table its schema names (REQ-2204).
-    bind_schema_qualified_columns(written)
+    try:
+        bind_schema_qualified_columns(written)
+    except NameNotBound as refused:
+        return [ValidationViolation("V006", str(refused).removeprefix("[V006] "))]
     _qualified_calls_as_calls(written)
     _view_command_columns(written, view_commands or {})
     readings = [written]

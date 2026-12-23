@@ -17,8 +17,8 @@ import duckdb
 import pytest
 import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import OptimizeError
 
+from provisa.compiler.name_binding import NameNotBound
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_rewrite import bind_schema_qualified_columns
 from provisa.compiler.sql_types import JoinMeta, TableMeta
@@ -147,10 +147,11 @@ def test_a_table_hidden_columns_stay_hidden_on_its_own_side():
 def test_a_reference_to_either_table_is_still_refused(sql, governed):
     """What PostgreSQL refuses: "table reference is ambiguous", and one table named twice."""
     ctx = _ctx(_SCHEMAS[0])
-    if governed:
-        sql = apply_governance(sql, _gov(ctx))
-    with pytest.raises(duckdb.BinderException, match="customer"):
-        _run(rewrite_semantic_to_physical(sql, ctx), _SCHEMAS[0])
+    with pytest.raises(NameNotBound, match="(?i)customer"):
+        if governed:
+            apply_governance(sql, _gov(ctx))
+        else:
+            rewrite_semantic_to_physical(sql, ctx)
 
 
 def _refused(
@@ -260,8 +261,9 @@ def test_an_unapproved_join_is_refused(first, second):
 )
 def test_one_name_for_two_relations_is_still_refused(sql):
     ctx = _related(_ctx(_SCHEMAS[0]))
-    with pytest.raises(OptimizeError, match="Alias already used"):
-        _refused(sql, ctx, _gov(ctx))
+    ((code, message),) = _refused(sql, ctx, _gov(ctx))
+    assert code == "V006"
+    assert "names more than one relation of the same FROM" in message
 
 
 def test_validating_leaves_the_statement_as_it_was():
@@ -329,9 +331,10 @@ def test_a_write_keeps_its_targets_name():
     assert tree.expressions[0].expression.table == other
 
 
-def test_a_cte_of_the_same_name_is_left_as_written():
-    sql = "WITH customer AS (SELECT 1 AS id) SELECT 1 FROM customer JOIN hr.customer ON TRUE"
-    assert _bound(sql).sql(dialect="postgres") == sql
+def test_a_cte_of_the_same_name_in_one_from_is_refused():
+    """As PostgreSQL refuses it: "table name specified more than once"."""
+    with pytest.raises(NameNotBound, match="customer"):
+        _bound("WITH customer AS (SELECT 1 AS id) SELECT 1 FROM customer JOIN hr.customer ON TRUE")
 
 
 def test_a_quoted_schema_names_only_the_table_written_so():
@@ -412,22 +415,26 @@ def test_a_delete_reads_its_nested_table_in_any_spelling(inner, said, schemas):
 
 
 @pytest.mark.parametrize(
-    "sql",
+    ("sql", "left"),
     [
-        _nested_read('"Customer"', "customer"),
-        _nested_delete('"Customer"', "customer"),
-        "SELECT sales.customer.id FROM sales.customer WHERE EXISTS "
-        "(SELECT 1 FROM hr.\"Customer\" WHERE sales.customer.name = 's1')",
+        (_nested_read('"Customer"', "customer"), []),
+        (_nested_delete('"Customer"', "customer"), [(1,)]),
+        (
+            "SELECT sales.customer.id FROM sales.customer WHERE EXISTS "
+            "(SELECT 1 FROM hr.\"Customer\" WHERE sales.customer.name = 's1')",
+            [(1,)],
+        ),
     ],
 )
-def test_a_name_that_differs_by_quoted_letter_case_is_refused(sql):
-    """PostgreSQL reads two names there and DuckDB one, so neither table is read for it."""
+def test_a_name_that_differs_by_quoted_letter_case_is_another_name(sql, left):
+    """PostgreSQL reads two names there, so the reference reads the outer table, on DuckDB too."""
     ctx = _related(_ctx(_SCHEMAS[0]))
     governed = apply_governance(sql, _deleting(ctx))
     con = _db(_SCHEMAS[0])
-    with pytest.raises(duckdb.BinderException, match="customer"):
-        _run(rewrite_semantic_to_physical(governed, ctx), _SCHEMAS[0], con)
-    assert con.execute("SELECT count(*) FROM sales.customer").fetchall() == [(2,)]
+    read = _run(rewrite_semantic_to_physical(governed, ctx), _SCHEMAS[0], con)
+    if sql.startswith("DELETE"):
+        read = con.execute("SELECT id FROM sales.customer ORDER BY id").fetchall()
+    assert read == left
 
 
 @pytest.mark.parametrize("governed", [False, True], ids=["lowered", "governed"])

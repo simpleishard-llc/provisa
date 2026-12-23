@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.helper import find_new_name
 
 from provisa.compiler.cte_utils import (
     RULE_NAME_AS_JUDGED,
@@ -43,6 +42,7 @@ from provisa.compiler.governed_relation import (
     read_name,
     read_through,
 )
+from provisa.compiler.name_binding import bind_schema_qualified_columns
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.domain_policy import trusted_mark
@@ -457,214 +457,6 @@ def make_semantic_sql(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
     return _renamed(tree, context_derived(ctx, "physical_to_semantic", _physical_to_semantic))
 
 
-def _from_sources(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """What ``node`` (a SELECT, UPDATE or DELETE) reads in its own FROM, JOINs (those hung on a
-    joined relation too), target and USING -- never a nested query's."""
-    entries = [node.this] if isinstance(node, (exp.Update, exp.Delete)) else []
-    from_ = node.args.get("from_")
-    if from_ is not None:
-        entries.append(from_.this)
-    entries.extend(j.this for j in node.args.get("joins") or [])
-    entries.extend(node.args.get("using") or [])
-    for entry in entries:  # read as it grows: a joined relation may carry JOINs of its own
-        entries.extend(j.this for j in entry.args.get("joins") or [])
-    return entries
-
-
-def _from_entries(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """The tables and derived tables of :func:`_from_sources`."""
-    return [e for e in _from_sources(node) if isinstance(e, (exp.Table, exp.Subquery))]
-
-
-def _scopes_naming(col: exp.Column) -> Iterator[list[exp.Expr]]:  # REQ-2204
-    """The relations of ``col``'s table name in each scope with one, nearest first, compared
-    without letter case: DuckDB reads every name so, quoted or not, hence a reference is never
-    bound past a scope an engine could read it at. Which of them the reference names, by the
-    statement's own rule, is :func:`_names`'s to say."""
-    said = col.table.lower()
-    scope = col.find_ancestor(exp.Select, exp.Update, exp.Delete)
-    while scope is not None:
-        named = [e for e in _from_entries(scope) if e.alias_or_name.lower() == said]
-        if named:
-            yield named
-        scope = scope.find_ancestor(exp.Select, exp.Update, exp.Delete)
-
-
-def _entries_named(col: exp.Column) -> list[exp.Expr]:  # REQ-2204
-    """The relations of ``col``'s table name in the nearest scope with one."""
-    return next(_scopes_naming(col), [])
-
-
-def _exposed_ident(entry: exp.Expr) -> exp.Identifier | None:
-    """The identifier a FROM entry is read by: its alias, or an unaliased table's own name."""
-    alias = entry.args.get("alias")
-    ident = alias.this if isinstance(alias, exp.TableAlias) else entry.this
-    return ident if isinstance(ident, exp.Identifier) else None
-
-
-def _names(col: exp.Column, entry: exp.Expr) -> bool:  # REQ-2204
-    """Whether ``col``'s table name is ``entry``'s as PostgreSQL compares them
-    (:func:`_ident_name`): unquoted without letter case, quoted as written."""
-    name = _ident_name(_exposed_ident(entry))
-    return name is not None and name == _ident_name(col.args.get("table"))
-
-
-def _spell_as(col: exp.Column, entry: exp.Expr) -> None:  # REQ-2204
-    """``col``'s table name spelled as ``entry``'s: a later step quotes each as it is spelled
-    (:func:`normalized_tables`), and quoted, two spellings of one name are two names."""
-    ident = _exposed_ident(entry)
-    if ident is not None and ident.name != col.table:
-        col.set("table", ident.copy())
-
-
-def _reads_an_unquoted_name(col: exp.Column) -> bool:  # REQ-2204
-    """Whether what ``col``'s table name reads, in the nearest scope with that name, is read by an
-    unquoted one that :func:`normalized_tables` leaves so: a CTE's, a VALUES', a function's. (A
-    derived table's it quotes with its references.)"""
-    said = col.table.lower()
-    scope = col.find_ancestor(exp.Select, exp.Update, exp.Delete)
-    while scope is not None:
-        for source in _from_sources(scope):
-            ident = _exposed_ident(source)
-            if ident is not None and ident.name.lower() == said:
-                return not (ident.quoted or isinstance(source, exp.Subquery))
-        scope = scope.find_ancestor(exp.Select, exp.Update, exp.Delete)
-    return False
-
-
-def _same_named_tables(  # REQ-2204
-    tree: exp.Expr, columns: list[exp.Column], tables: list[exp.Table]
-) -> dict[int, str]:
-    """The name to read each table by (by node id) where one FROM reads several unaliased tables
-    of one name, told apart by schema (``sales.customer JOIN hr.customer``): its schema and name
-    (``sales_customer``, which a refusal of its column then says), numbered where the statement
-    uses that already; but a write's target keeps its own. PostgreSQL reads such a FROM; under one
-    name every engine refuses it. One PostgreSQL refuses is left as written, to be refused:
-    the same table twice, a CTE, derived table or alias of that name beside it, or a column
-    qualified by the bare name, which is either table's. Names are compared without letter case, as
-    the model and DuckDB read them."""
-    schemas: dict[str, set[tuple[str, str]]] = {}
-    for table in tables:
-        if not table.alias:
-            schemas.setdefault(table.name.lower(), set()).add(
-                (table.catalog.lower(), table.db.lower())
-            )
-    if all(len(of_name) < 2 for of_name in schemas.values()):
-        return {}
-    groups: list[list[exp.Expr]] = []
-    for scope in tree.find_all(exp.Select, exp.Update, exp.Delete):
-        by_name: dict[str, list[exp.Expr]] = {}
-        for entry in _from_entries(scope):
-            by_name.setdefault(entry.alias_or_name.lower(), []).append(entry)
-        for named in by_name.values():
-            plain = [
-                (e.catalog.lower(), e.db.lower())
-                for e in named
-                if isinstance(e, exp.Table)
-                and isinstance(e.this, exp.Identifier)
-                and not e.alias
-                and not names_a_cte_in_scope(e)
-            ]
-            if len(named) > 1 and len(set(plain)) == len(named):
-                groups.append(named)
-    if not groups:
-        return {}
-    either = {
-        id(entry)
-        for col in columns
-        if col.table and col.args.get("db") is None
-        for entry in _entries_named(col)
-    }
-    taken = {identifier.name.lower() for identifier in tree.find_all(exp.Identifier)}
-    names: dict[int, str] = {}
-    for group in groups:
-        if any(id(entry) in either for entry in group):
-            continue
-        for entry in group:
-            if isinstance(entry.parent, (exp.Update, exp.Delete)) and entry.arg_key == "this":
-                names[id(entry)] = entry.name
-                continue
-            said = "_".join(entry.text(k) for k in ("catalog", "db", "this") if entry.text(k))
-            # Short of the 63 bytes PostgreSQL cuts a name at, so no two are cut to one.
-            said = said.lower().encode()[:50].decode(errors="ignore")
-            names[id(entry)] = find_new_name(taken, said)
-            taken.add(names[id(entry)])
-    return names
-
-
-def bind_schema_qualified_columns(tree: exp.Expr) -> None:  # REQ-2204
-    """Each column reference qualified by its table's schema -- ``"s"."t"."c"``, as Metabase
-    writes every data query -- rebound to the name the table has in FROM: ``"t"."c"``. While the
-    table is unaliased the two are one reference to PostgreSQL; once a later step aliases it
-    (normalize_table_refs pins its own name) or puts a governed projection in its place (stage2),
-    the schema-qualified form names nothing and PostgreSQL refuses it (42P01 "invalid reference
-    to FROM-clause entry"). Bound before those steps, the reference reads the name they keep.
-    Tables of one name in one FROM are first given a name each (:func:`_same_named_tables`).
-
-    The nearest scope with a relation of the reference's table name decides: an unaliased table
-    of that schema (and catalog, when the reference names one) binds it; anything else -- an
-    alias, another schema's table, a derived relation, a name that differs from it by quoted
-    letter case -- leaves it as written.
-
-    A reference bound so takes its relation's spelling of the name (``FROM s.Orders WHERE
-    s.orders.id = 1`` reads ``Orders.id``: :func:`_spell_as`). So does one with no schema where an
-    outer query has a relation of that name too, which it would be read at once each is quoted;
-    with none, it is left as written, for the validator to judge (REQ-039)."""
-    columns: list[exp.Column] = []
-    tables: list[exp.Table] = []
-    folded: set[str] = set()  # the names relations are read by that are unquoted, not lower case
-    for node in tree.find_all(exp.Column, exp.Table, exp.Subquery):
-        if isinstance(node, exp.Column):
-            columns.append(node)
-            continue
-        if isinstance(node, exp.Table):
-            tables.append(node)
-        ident = _exposed_ident(node)
-        if ident is not None and _ident_name(ident) != ident.name:
-            folded.add(ident.name.lower())
-    names = _same_named_tables(tree, columns, tables)
-    for col in columns:
-        db = col.args.get("db")
-        if db is None:
-            said = col.args.get("table")
-            if said is None or not (col.table.lower() in folded or _ident_name(said) != said.name):
-                continue  # spelled as its relation is
-            named, *outer = [*_scopes_naming(col)] or [[]]
-            # A CTE's name is left as written, so a reference to it is too.
-            if (
-                outer
-                and len(named) == 1
-                and _names(col, named[0])
-                and not (isinstance(named[0], exp.Table) and names_a_cte_in_scope(named[0]))
-            ):
-                _spell_as(col, named[0])
-            continue
-        catalog = col.args.get("catalog")
-        named = _entries_named(col)
-        read = [
-            e
-            for e in named
-            if isinstance(e, exp.Table)
-            and not e.alias
-            and _names(col, e)
-            and _ident_name(e.args.get("db")) == _ident_name(db)
-            and (catalog is None or _ident_name(e.args.get("catalog")) == _ident_name(catalog))
-        ]
-        if len(read) != 1 or (len(named) > 1 and id(read[0]) not in names):
-            continue
-        name = names.get(id(read[0]))
-        if name is not None and name != read[0].name:
-            col.set("table", exp.to_identifier(name, quoted=True))
-        else:
-            _spell_as(col, read[0])
-        col.set("db", None)
-        col.set("catalog", None)
-    for table in tables:
-        name = names.get(id(table))
-        if name is not None and name != table.name:
-            table.set("alias", exp.TableAlias(this=exp.to_identifier(name, quoted=True)))
-
-
 TableLookups = tuple[
     dict[str, list[tuple[str, str]]],
     dict[tuple[str, str], tuple[str, str, str]],
@@ -963,13 +755,7 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
 
     for col in tree.find_all(exp.Column):
         tbl_id = col.args.get("table")
-        if (
-            isinstance(tbl_id, exp.Identifier)
-            and tbl_id.this in quoted_aliases
-            # Quoted, a name not in lower case no longer reads a CTE's unquoted one but an outer
-            # table's. In lower case the two are one name.
-            and (_ident_name(tbl_id) == tbl_id.name or not _reads_an_unquoted_name(col))
-        ):
+        if isinstance(tbl_id, exp.Identifier) and tbl_id.this in quoted_aliases:
             tbl_id.set("quoted", True)
     # A derived table under one of those names -- governance's relation in a table's place keeps
     # the statement's alias (stage2, governed_relation.read_name) -- is bound by the
