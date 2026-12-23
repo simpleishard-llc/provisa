@@ -29341,3 +29341,13 @@ Maintainer 2026-12-22 (relates to [REQ-1387](#REQ-1387), [REQ-2281](#REQ-2281)).
 **Code:** —
 
 **Tests:** —
+
+### REQ-2450 · Entity Resolution {#REQ-2450}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-22 (relates to [REQ-2281](#REQ-2281), [REQ-2259](#REQ-2259)). THE RECORD VIEW: the entity panel has a Find a record box at its top (not only on the Map tab). Choosing a record opens its record view with four parts. (1) Golden record: each attribute value the golden record keeps, labelled with the source table and the rule that chose it (as displaySource and displayReason already label the name); where no domain has adopted golden records for the entity, the view says so and offers adoption. (2) Source records: every source row matched to the record, with its system, table, key and values, and the evidence that linked it (match rule, alias or cross-reference row, and its score). (3) Lineage: a graph from the source rows through the match to the hub and to the golden record of each adopting domain, each golden column linking to its column lineage. (4) Show on map, for the record relationships to other entities. Every part is read under the viewer rules: a source row, value or column the role cannot read is not shown, by the same rules that govern entity hub and values reads.
+
+**Code:** —
+
+**Tests:** —
