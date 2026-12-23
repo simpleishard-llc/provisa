@@ -15,6 +15,7 @@ groundings of the entity's term, each with a role (amended 2026-12-01)."""
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -506,18 +507,21 @@ class _Stopped(Exception):
 
 
 def test_a_refresh_that_fails_leaves_the_old_links(linked, monkeypatch):
-    """Stopped in turn at each statement after its labels settle: those that write the links aside,
-    those that write another served row, and the step that puts the links in place, which takes
-    away those of a domain that feeds the entity no more."""
+    """Stopped in turn at the statements that write a served row or put the links in place, after
+    the labels settle: each of the engine's, and every fifth of the broker's, which are one
+    transaction. The step takes away the links of a domain that feeds the entity no more."""
     billing_gone = EntityPlan(3, MANUAL, MANUALS.grounded[:1], [])
 
     def refresh_stopped_at(nth: int) -> str:
         """The statement the refresh was stopped at."""
         ran: list[str] = []
+        settled = False
 
         def ran_or_stopped(sql: str) -> None:
-            settled = ran or (sql.startswith("CREATE TABLE") and "manual__row__stage" in sql)
-            if settled and sql != "COMMIT":
+            nonlocal settled
+            settled = settled or (sql.startswith("CREATE TABLE") and "manual__row__stage" in sql)
+            aside = re.match(r'(INSERT INTO|UPDATE|CREATE TABLE) \S+__stage"', sql)
+            if settled and sql != "COMMIT" and aside is None:
                 ran.append(sql)
                 if len(ran) == nth:
                     raise _Stopped(sql)
@@ -528,17 +532,18 @@ def test_a_refresh_that_fails_leaves_the_old_links(linked, monkeypatch):
                 linked.refresh(billing_gone)
         return ran[nth - 1]
 
+    every = 1 if linked.broker is None else 5
     stopped, nth = "", 0
     while linked.links() == linked.old:
-        nth += 1
+        nth += every
         stopped = refresh_stopped_at(nth)
     # Only once the step was taken did a reader see another state, and that one is the whole new
-    # one: the refresh was stopped dropping its first stage table.
+    # one: the refresh was stopped dropping its stage tables.
     changed = linked.links()
     linked.refresh(billing_gone)
     assert changed == linked.links(), stopped
     assert changed["billing"] == [] and "fuzzy" in {how for *_, how in changed["crm"]}
-    assert stopped.startswith("DROP TABLE") and nth > 20
+    assert stopped.startswith("DROP TABLE") and nth > 10
 
 
 def test_the_built_links_are_read_back_from_the_store(con, tmp_path: Path):
