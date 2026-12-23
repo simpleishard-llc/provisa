@@ -455,6 +455,37 @@ def test_a_refresh_builds_the_domains_edge_table(con, built):
     assert book.edges.state == "built" and book.edges.domains == ("gleif",)
 
 
+def test_a_rebuild_never_shows_a_reader_the_domain_without_its_edges(con, tmp_path):
+    """A reader of an embedded store copies it between two operations of its broker: at none of
+    them, during a rebuild, are the edges of the build before gone and the new ones not yet
+    written."""
+    from provisa.entities.runner import BrokerStore
+    from provisa.federation.materialize_broker import get_broker
+    from tests.unit.test_entities_runner import FakeRuntime as StreamingRuntime
+
+    broker = get_broker(str(tmp_path / "store.duckdb"))
+    # The runner tests' engine: it answers the Arrow stream a broker store is written from.
+    store = BrokerStore(StreamingRuntime(con), broker, reason="test")
+    _build(store)
+    _refresh(_plan([_gleif()]), store)
+    read = f"SELECT from_key, type, to_key FROM {store_ref(store, edge_table('gleif'))}"
+    built = set(broker.execute(read))
+    assert len(built) == 3
+
+    operation = broker._run
+    seen: list[set[tuple]] = []
+
+    def observed(fn, **how):
+        result = operation(fn, **how)
+        seen.append(set(operation(lambda c: c.execute(read).fetchall())))
+        return result
+
+    broker._run = observed
+    _refresh(_plan([_gleif()]), store)
+    assert seen
+    assert [s for s in seen if s != built] == []
+
+
 def test_a_domains_observations_are_rebuilt_only_when_its_signal_moved(con, built):
     book, signals = ScanBook(), Signals()
     signals.by_domain["gleif"] = "snap-1"

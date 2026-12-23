@@ -514,6 +514,8 @@
       "parameter_set_by_source": "Un parametro di '{{table}}' mantiene ciò che la sua origine dice di lui: non si possono cambiare il modo in cui raggiunge l'origine né il fatto che l'origine lo richieda. Uno steward rende obbligatorio un parametro con il suo interruttore Obbligatorio.",
       "logs_invalid": "Sorgente Logs {{source}}: {{error}}",
       "logs_path_refused": "Sorgente Logs {{source}}: {{reason}}",
+      "logs_saved_with_notes": "Sorgente '{{source}}' salvata: {{notes}}",
+      "table_log_invalid": "Tabella '{{table}}': {{reason}}",
       "file_path_leaves_org": "Sorgente {{source}}: {{path}} esce dalla cartella dell'organizzazione.",
       "relationship_alias_taken": "L'alias '{{alias}}' è già l'alias della relazione '{{relationship}}' da '{{table}}'",
       "relationship_ambiguous_table": "Il nome di tabella '{{table}}' ({{end}}) indica una tabella in più di una sorgente ({{sources}})",

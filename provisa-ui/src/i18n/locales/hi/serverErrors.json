@@ -514,6 +514,8 @@
       "parameter_set_by_source": "'{{table}}' का पैरामीटर वही रखता है जो उसका स्रोत उसके बारे में कहता है: वह स्रोत तक कैसे पहुँचता है और क्या स्रोत को उसकी आवश्यकता है, यह बदला नहीं जा सकता। स्टीवर्ड उसके आवश्यक स्विच से पैरामीटर को आवश्यक बनाता है।",
       "logs_invalid": "Logs स्रोत {{source}}: {{error}}",
       "logs_path_refused": "Logs स्रोत {{source}}: {{reason}}",
+      "logs_saved_with_notes": "स्रोत '{{source}}' सहेजा गया: {{notes}}",
+      "table_log_invalid": "तालिका '{{table}}': {{reason}}",
       "file_path_leaves_org": "स्रोत {{source}}: {{path}} संगठन के फ़ोल्डर से बाहर जाता है।",
       "relationship_alias_taken": "उपनाम '{{alias}}' पहले से '{{table}}' से संबंध '{{relationship}}' का उपनाम है",
       "relationship_ambiguous_table": "तालिका नाम '{{table}}' ({{end}}) एक से अधिक स्रोतों ({{sources}}) में तालिका दर्शाता है",

@@ -83,6 +83,32 @@
       "zeek_json": "Zeek (JSON) – 日誌",
       "suricata_eve": "Suricata EVE JSON",
       "snort_fast": "Snort alert (fast)"
+    },
+    "formatByName": "按檔案名稱判斷",
+    "name": "名稱",
+    "nameHint": "此日誌的資料表名稱。",
+    "newLog": "新日誌",
+    "addLog": "日誌",
+    "removeLog": "移除此日誌",
+    "preset": "日誌",
+    "presetHelp": "Provisa 已知的日誌：其格式或資料表，以及哪些欄位說明執行了甚麼、何時、由誰執行。其他日誌請選擇第一項。",
+    "via": "讀取途徑",
+    "viaHelp": "保存此日誌的已註冊資料來源。透過該資料來源的連線和登入讀取。",
+    "describes": "描述對象",
+    "describesHelp": "日誌記錄其活動的已註冊資料來源。陳述式中提到的資料表屬於該資料來源。",
+    "linePrefix": "行前綴",
+    "linePrefixHelp": "伺服器的 log_line_prefix，用於其純文字日誌檔案；留空則使用 PostgreSQL 的預設值。",
+    "ownLogin": "為此日誌使用獨立登入",
+    "ownLoginHint": "只用於讀取此日誌。",
+    "username": "使用者名稱",
+    "password": "密碼",
+    "passwordHint": "對已儲存密鑰的參照。",
+    "warehouse": "倉庫",
+    "role": "角色",
+    "presets": {
+      "none": "其他：選擇格式",
+      "postgresql": "PostgreSQL 陳述式日誌",
+      "snowflake": "Snowflake 查詢記錄"
     }
   }
 }

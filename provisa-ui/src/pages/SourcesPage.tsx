@@ -50,6 +50,7 @@ import { useAuth } from "../context/AuthContext";
 import { SchemaDiscovery } from "../components/SchemaDiscovery";
 import { TagControl } from "../components/TagControl";
 import { refusalError, requestFailed, serverMessage } from "../i18n/serverMessage";
+import { showLogNotes } from "./sources/logNotes";
 import { TableMappingBuilder } from "../components/TableMappingBuilder";
 import type { TableMapping } from "../components/TableMappingBuilder";
 import type { Source } from "../types/admin";
@@ -1087,6 +1088,7 @@ export function SourcesPage() {
         }
         const result = await updateSource({ ...sourcePayload, id: effectiveId });
         if (!result.success) throw refusalError(result);
+        showLogNotes(result);
         // REQ-1921: the region its new tables start in, saved on its own when it changed.
         const savedRegion = sources.find((s) => s.id === effectiveId)?.region ?? null;
         if (form.region !== savedRegion) {
@@ -1097,6 +1099,7 @@ export function SourcesPage() {
         // REQ-1921: a new source's region is created with it.
         const createResult = await createSource({ ...sourcePayload, region: form.region });
         if (!createResult.success) throw refusalError(createResult);
+        showLogNotes(createResult);
       }
       const created = editingSourceId ? null : form.id.trim();
       if (created) keepFolderAs(created); // REQ-2121

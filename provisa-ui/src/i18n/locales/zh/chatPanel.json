@@ -60,6 +60,14 @@
       "later": "现在不行，稍后",
       "change": "修改它",
       "delete": "删除它"
+    },
+    "plan": {
+      "label": "Polly 的计划",
+      "pending": "未开始",
+      "running": "进行中",
+      "done": "已完成",
+      "failed": "失败",
+      "unfinished": "未完成"
     }
   }
 }

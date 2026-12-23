@@ -273,7 +273,8 @@ class Table:
     max_line_bytes: int
 
 
-def _value(value: Any, ir_type: str) -> Any:
+def typed(value: Any, ir_type: str) -> Any:
+    """A value as a column of ``ir_type`` holds it; a time in UTC."""
     kind = log_type(ir_type)
     coerced = coerce(value, kind)
     if isinstance(coerced, datetime) and coerced.tzinfo is not None:
@@ -331,7 +332,7 @@ def _typed(row: dict[str, Any], parsed: dict[str, Any], table: Table) -> dict[st
             continue  # a field named as the row's own: its raw text still holds it
         if name in table.columns and name != "extra":
             try:
-                row[name] = _value(value, table.columns[name])
+                row[name] = typed(value, table.columns[name])
             except (ValueError, TypeError) as exc:
                 row[name] = None
                 errors.append(f"{name}: {exc}")

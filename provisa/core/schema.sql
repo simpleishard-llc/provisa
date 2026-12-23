@@ -249,6 +249,7 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     table_name  TEXT NOT NULL,
     alias       TEXT,
     root_fields JSONB NOT NULL DEFAULT '{}',  -- REQ-194, REQ-627: Hasura custom root field -> its name
+    log         JSONB,  -- REQ-2451: the log it holds: {kind, describes, mapping}; NULL = none of its own
     description TEXT,
     cache_ttl   INTEGER,
     role_ttl    JSONB NOT NULL DEFAULT '{}',  -- REQ-1907: role -> TTL seconds; effective = max(cache_ttl, role_ttl)
@@ -334,6 +335,8 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS computed_columns JSONB NO
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS gql_naming_convention TEXT;
 -- REQ-194, REQ-627: Hasura custom root field -> its name.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS root_fields JSONB NOT NULL DEFAULT '{}';
+-- REQ-2451: the log a table holds.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS log JSONB;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS mv_hold_on_failing_checks BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS approval_hook BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS hot BOOLEAN;

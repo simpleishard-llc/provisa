@@ -229,8 +229,8 @@ async def mcp_search_catalog(  # REQ-1008, REQ-2376
 async def mcp_chat(request: Request):  # REQ-1008
     """Stream an LLM chat that drives the MCP tools, governed by the caller's role.
 
-    Server-Sent Events: each line is ``data: {json}`` with a ``type`` of text / tool_use /
-    tool_result / done / error. Role comes from ``request.state.role`` — set by AuthMiddleware
+    Server-Sent Events: each line is ``data: {json}`` with a ``type`` of text / plan /
+    tool_use / tool_result / done / error. Role comes from ``request.state.role`` — set by AuthMiddleware
     after verifying the caller actually holds it, never a raw client-supplied header/body value
     (a spoofed header here would otherwise let a caller pick which role's governance the chat
     tools run under). The real request is threaded into run_chat too, so a tool that needs the

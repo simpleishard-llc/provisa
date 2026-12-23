@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useState, useRef, useEffect, useCallback, type ReactNode } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo, type ReactNode } from "react";
 import { ActionIcon, useComputedColorScheme } from "@mantine/core";
 import { CirclePlus, Play, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -30,6 +30,10 @@ import { sparqlLanguage } from "./sparqlLanguage";
 import { Tip } from "../Tip";
 import { shortcutAriaKeys, shortcutKeymapKey, shortcutLabel } from "../shortcut/shortcuts";
 import { StopButton } from "../StopButton";
+import { OutsideDomainsNote } from "../explore/OutsideDomainsNote";
+import { outsideDomainsMarks } from "../explore/outsideDomainsMarks";
+import { useOutsideNames } from "../../hooks/useQueryDomains";
+import type { NamedObject } from "../../lib/queryNames/names";
 
 interface QueryBarProps {
   onRun: (query: string) => void;
@@ -46,6 +50,8 @@ interface QueryBarProps {
   /** REQ-2277: what stands flush at the top of the editor in the same block (SPARQL's endpoint
    * and its prefixes strip). */
   head?: ReactNode;
+  /** The objects a query names (REQ-2376): those outside the selected domains are marked. */
+  namesOf: (query: string) => readonly NamedObject[];
 }
 
 // Polyfill: @neo4j-cypher/codemirror 1.x calls view.newContentVersion() which doesn't exist on current @codemirror/view
@@ -72,6 +78,7 @@ export function QueryBar({
   onToggleAutoImpute,
   language = "cypher",
   head,
+  namesOf,
 }: QueryBarProps) {
   const sparql = language === "sparql";
   const { t } = useTranslation();
@@ -80,6 +87,7 @@ export function QueryBar({
   const placeholder = t(sparql ? "queryBar.placeholderSparql" : "queryBar.placeholderCypher");
   // REQ-2115: Polly's read_screen reads the query in the bar from here.
   useScreenEditor(sparql ? "/sparql" : "/graph", { language, text: query, tab: null });
+  const outside = useOutsideNames(useMemo(() => namesOf(query), [namesOf, query]));
   const viewRef = useRef<EditorView | null>(null);
   const [focused, setFocused] = useState(false);
   const pendingFocusRef = useRef(false);
@@ -146,7 +154,10 @@ export function QueryBar({
                 {query ? (
                   query.replace(/\s*\n\s*/g, " ")
                 ) : (
-                  <span className="gf-header-query-placeholder" data-testid="graph-query-placeholder">
+                  <span
+                    className="gf-header-query-placeholder"
+                    data-testid="graph-query-placeholder"
+                  >
                     {placeholder}
                   </span>
                 )}
@@ -167,6 +178,9 @@ export function QueryBar({
                       useAutocompleteExtensions,
                     ]),
                 EditorView.lineWrapping,
+                outsideDomainsMarks(outside, (n) =>
+                  t("queryDomains.outside", { names: n.text, domain: n.domains.join(", ") }),
+                ),
                 Prec.highest(
                   keymap.of([
                     {
@@ -253,6 +267,7 @@ export function QueryBar({
           </Tip>
         )}
       </div>
+      <OutsideDomainsNote names={outside} error={null} />
     </div>
   );
 }

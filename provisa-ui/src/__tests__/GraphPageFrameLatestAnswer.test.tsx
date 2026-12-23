@@ -26,7 +26,12 @@ vi.mock("../context/AuthContext", () => ({
 // effect that depends on it, and one whose answer re-renders the page then runs without end.
 const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../context/DomainFilterContext", () => ({
-  useDomainFilter: () => ({ checkedDomains }),
+  useDomainFilter: () => ({
+    checkedDomains,
+    domains: [],
+    domainsEnabled: true,
+    domainsPending: false,
+  }),
 }));
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),
@@ -93,11 +98,7 @@ function serve(): Held[] {
 
 function Run() {
   const navigate = useNavigate();
-  return (
-    <button onClick={() => navigate("/graph", { state: { query: FIRST } })}>
-      run
-    </button>
-  );
+  return <button onClick={() => navigate("/graph", { state: { query: FIRST } })}>run</button>;
 }
 
 describe("a frame run again while its first request is out", () => {

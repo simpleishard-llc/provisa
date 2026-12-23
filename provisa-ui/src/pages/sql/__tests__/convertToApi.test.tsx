@@ -209,6 +209,8 @@ describe("the Convert to API button", () => {
     setSqlText: noop,
     role: "analyst",
     sqlExtensions: [],
+    outside: [],
+    outsideError: null,
     editorViewRef: { current: null },
     copied: false,
     handleCopy: noop,

@@ -3294,24 +3294,26 @@ async def _qdrant_columns(source_id: str, collection: str) -> list[AvailableColu
     ]
 
 
-async def _logs_columns(source_id: str) -> list[AvailableColumnType]:
-    """REQ-1996: a Logs table's columns: the row's own (its file, offset, raw text and parse
+async def _logs_columns(source_id: str, table_name: str) -> list[AvailableColumnType]:
+    """REQ-1996, REQ-2451: the columns of one log's table: the row's own (its file, offset, raw text and parse
     error), its format's -- from the files' first lines for a format whose records name their
-    own fields -- and its landing stamp. The file and offset are its key."""
+    own fields -- and its landing stamp. The file and offset are its key. A log a
+    registered source keeps has its preset's columns and key."""
     import asyncio as _asyncio
 
     from provisa.api.app import state
     from provisa.federation.registry_view import registered_sources
-    from provisa.logs import KEY
-    from provisa.logs.loader import source_settings
+    from provisa.logs.loader import key_columns, source_settings
     from provisa.logs.preview import columns
 
     source = next((s for s in await registered_sources(state) if s.id == source_id), None)
     if source is None:
         raise LookupError(f"no Logs source {source_id!r} is registered")
-    found = await _asyncio.to_thread(columns, source_settings(source))
+    settings = source_settings(source, table_name)
+    found = await _asyncio.to_thread(columns, settings)
+    key = key_columns(settings)
     return [
-        AvailableColumnType(name=name, data_type=ir, comment=None, is_primary_key=name in KEY)
+        AvailableColumnType(name=name, data_type=ir, comment=None, is_primary_key=name in key)
         for name, ir in found
     ]
 
@@ -3696,7 +3698,7 @@ async def _introspect_available_columns(
             for name, ir_type in landing_columns(table_name)
         ]
     if source_type == "logs":
-        return await _logs_columns(source_id)
+        return await _logs_columns(source_id, table_name)
     if source_type == "jira":
         return await _jira_columns(source_id, schema_name, table_name)
     if source_type == "quickbooks":

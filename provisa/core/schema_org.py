@@ -280,6 +280,8 @@ registered_tables = Table(
     Column("alias", Text),
     # REQ-194, REQ-627: Hasura custom root field -> its name (models.Table.root_fields).
     Column("root_fields", JSON, nullable=False, default=dict, server_default="{}"),
+    # REQ-2451: the log the table holds (table_log.TableLog); NULL = none of its own.
+    Column("log", JSON(none_as_null=True)),
     Column("description", Text),
     Column("cache_ttl", Integer),
     # REQ-1907: role -> TTL seconds; effective TTL = max(cache_ttl, role_ttl(role)).

@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from provisa.core.models import BUILT_IN_SOURCE_IDS, Source
 from provisa.core.org_settings import graphql_remote_max_rows
+from provisa.core.table_log import TableLog
 
 if TYPE_CHECKING:
     from provisa.executor.pool import SourceVersions
@@ -349,6 +350,8 @@ def _build_registered_tables(registered: list[dict]) -> list[Any]:
                 query_template=rt["query_template"],
                 # REQ-2062: what of the table its replica holds (None = every row).
                 landing_filter=rt["landing_filter"],
+                # REQ-2451: the log it holds (logs.settings.log_held_by).
+                log=None if rt["log"] is None else TableLog.model_validate(rt["log"]),
                 # REQ-2224: what a read does with nothing landed.
                 read_wait=rt["read_wait"],
                 live=None if not rt["live"] else LiveDeliveryConfig.model_validate(rt["live"]),

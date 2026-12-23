@@ -2270,15 +2270,13 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
         # domains are text targets the entities' views read (documents_template builds both). Built
         # before the documents and again after them, every entity view was built twice.
         if demo_context.manifest_directory(demo.directory) is None:
+            failing = "entities not built"
             failed_entities = await build_entities(template_seed(org_id), org_id)
         else:
+            failing = "documents not loaded or entities not built"
             failed_entities = await documents_template(demo, org_id)
         if failed_entities:
-            log.error(
-                "demo template %s: documents not loaded or entities not built: %s",
-                demo.name,
-                "; ".join(failed_entities),
-            )
+            log.error("demo template %s: %s: %s", demo.name, failing, "; ".join(failed_entities))
             return False
     if not exporting and not regional():
         # REQ-2006 (amended 2026-11-30): and every view a sandbox is handed built. Nothing else

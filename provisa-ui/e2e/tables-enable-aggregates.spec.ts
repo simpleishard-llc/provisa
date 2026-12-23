@@ -6,7 +6,7 @@
 // found in the LICENSE file in the root directory of this source tree.
 
 import { test, expect } from "./coverage";
-import { openListRow } from "./source-to-query-helpers";
+import { openListRow, clickHeadAction } from "./source-to-query-helpers";
 
 // Demo mode auto-starts the guided tour in a fresh browser profile (App.tsx), which
 // navigates away from /tables — mark it seen before the app boots.
@@ -19,13 +19,14 @@ test("pets table edit shows enableAggregates and enableGroupBy checked", async (
   await page.waitForSelector(".page-header", { timeout: 15000 });
 
   // Wait for tables to render
-  await page.waitForFunction(
-    () => document.querySelectorAll("tr").length > 2,
-    { timeout: 15000 },
-  );
+  await page.waitForFunction(() => document.querySelectorAll("tr").length > 2, { timeout: 15000 });
 
   // Click the pets row to expand it (first row with pet-store-sqlite source)
-  const petsRow = page.locator("tr").filter({ hasText: "pet-store-sqlite" }).filter({ hasText: "pets" }).first();
+  const petsRow = page
+    .locator("tr")
+    .filter({ hasText: "pet-store-sqlite" })
+    .filter({ hasText: "pets" })
+    .first();
   await petsRow.waitFor({ timeout: 10000 });
   // REQ-1361 (amended 2026-12-13): the row badges the role + Model recorded. This table has
   // aggregates and group-by on (asserted below) and no recorded role, so it shows neither badge.
@@ -37,8 +38,7 @@ test("pets table edit shows enableAggregates and enableGroupBy checked", async (
 
   // Click the Edit button that appears after expansion
   const editBtn = page.getByTestId("table-read-view-edit").first();
-  await editBtn.waitFor({ timeout: 5000 });
-  await editBtn.click();
+  await clickHeadAction(editBtn, 5000);
 
   // The ticks are on the table's Query section.
   await page.getByTestId("table-section-query").click();

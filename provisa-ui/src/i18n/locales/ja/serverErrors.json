@@ -514,6 +514,8 @@
       "parameter_set_by_source": "'{{table}}' のパラメーターは、ソースが示すとおりに保たれます。ソースへの渡し方と、ソースが必須としているかどうかは変更できません。スチュワードは「必須」スイッチでパラメーターを必須にします。",
       "logs_invalid": "Logs ソース {{source}}: {{error}}",
       "logs_path_refused": "Logs ソース {{source}}: {{reason}}",
+      "logs_saved_with_notes": "ソース '{{source}}' を保存しました: {{notes}}",
+      "table_log_invalid": "テーブル '{{table}}': {{reason}}",
       "file_path_leaves_org": "ソース {{source}}: {{path}} は組織のフォルダーの外を指しています。",
       "relationship_alias_taken": "エイリアス '{{alias}}' は、すでに '{{table}}' からのリレーションシップ '{{relationship}}' のエイリアスです",
       "relationship_ambiguous_table": "テーブル名 '{{table}}' ({{end}}) は複数のソース ({{sources}}) のテーブルを指しています",
