@@ -721,3 +721,24 @@ class TestBindings:
         own = {**shipped, "name": "my_search", "system": False}
         with pytest.raises(CommandBindingRefused, match="procedure namespace db"):
             check_names([own])
+
+
+class TestGraphSession:
+    async def test_an_empty_graph_session_lists_the_text_indexes(self, state):
+        from provisa.bolt.fulltext import listing
+
+        cols, rows = await listing("SHOW INDEXES YIELD name", state, "analyst", session_held=False)
+        assert [r[0] for r in rows] == [
+            "CITES_rel_fulltext",
+            "Sales_Memos_fulltext",
+            "Sales_Notes_fulltext",
+        ]
+
+    async def test_a_session_holding_its_own_objects_lists_its_own_on_show_indexes(self, state):
+        from provisa.bolt.fulltext import listing
+
+        assert await listing("SHOW INDEXES", state, "analyst", session_held=True) is None
+        _, rows = await listing(
+            "SHOW FULLTEXT INDEXES YIELD name", state, "analyst", session_held=True
+        )
+        assert len(rows) == 3

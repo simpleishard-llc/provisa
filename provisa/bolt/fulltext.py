@@ -361,15 +361,19 @@ def _yielded(
 
 
 async def listing(
-    statement: str, state: Any, role_id: str
+    statement: str, state: Any, role_id: str, *, session_held: bool = False
 ) -> tuple[list[str], list[list[Any]]] | None:
-    """``statement``'s answer when it lists indexes outside a graph session -- ``SHOW [ALL |
-    FULLTEXT] INDEXES`` or ``CALL db.indexes()`` -- the role's full-text indexes; another kind of
-    index listed (``SHOW RANGE INDEXES``) has none. None for any other statement."""
+    """``statement``'s answer when it lists indexes -- ``SHOW [ALL | FULLTEXT] INDEXES`` or
+    ``CALL db.indexes()`` -- the role's full-text indexes; another kind of index listed (``SHOW
+    RANGE INDEXES``) has none. None for any other statement, and for ``SHOW [ALL] INDEXES`` while
+    the graph session holds objects of its own (``session_held``), which lists the session's own
+    indexes (REQ-2176, provisa.ephemeral.indexes)."""
     # REQ-913: client-statement the client's index listing, read where it enters (Cypher, not SQL)
     shown = _SHOW_RE.match(statement)
     if shown is not None:
         kind = (shown.group("kind") or "ALL").upper()
+        if session_held and kind == "ALL":
+            return None
         indexes = await text_indexes(state, role_id) if kind in ("ALL", "FULLTEXT") else []
         return _yielded(statement, shown.group("more"), SHOW_COLUMNS, show_rows(indexes))
     # REQ-913: client-statement the client's index listing, read where it enters (Cypher, not SQL)

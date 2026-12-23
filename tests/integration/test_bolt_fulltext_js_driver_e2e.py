@@ -12,8 +12,9 @@
 driver under Bloom, Browser and Linkurious -- finds a full-text index over Bolt and searches
 through it, on a real server.
 
-One isolated server (DuckDB engine, a SQLite source, a control plane of its own) registers an
-articles table whose body column is tagged ``natural_language``. The driver lists the full-text
+One isolated server (DuckDB engine, a SQLite source, a control plane of its own, a stand-in
+embedding model on loopback) registers an articles table whose body column is tagged
+``natural_language``, and waits until the column is embedded. The driver lists the full-text
 indexes (``SHOW FULLTEXT INDEXES``), finds the articles' index on its label and property, calls
 ``db.index.fulltext.queryNodes`` with a Lucene query and ``{limit: 2}``, and reads back nodes and
 float scores, best first; an unknown index fails with Neo4j's ProcedureCallFailed.
@@ -29,7 +30,13 @@ import json
 import shutil
 import sqlite3
 import subprocess
+import time
+import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 import httpx
 import pytest
@@ -62,6 +69,12 @@ const [url, role] = process.argv.slice(2);
     out.indexes = listed.records.map((r) => r.toObject());
     const index = out.indexes.find((i) => i.labelsOrTypes.includes("Articles"));
     out.index = index ? index.name : null;
+    if (!index) {
+      // What the text search says of the tagged column, for the failure's message.
+      const searched = await session.run("CALL provisa.search_text('graph', 5, '', '')");
+      console.error(JSON.stringify({ indexes: out.indexes, search: searched.records.map((r) => r.toObject()) }));
+      process.exit(2);
+    }
     const found = await session.run(
       "CALL db.index.fulltext.queryNodes($index, $query, {limit: 2}) YIELD node, score " +
         "RETURN node, score",
@@ -98,7 +111,48 @@ const [url, role] = process.argv.slice(2);
 """
 
 
-def _config(sqlite_path: str) -> dict:
+#: The stand-in embedding model's dimensions.
+_DIMENSIONS = 8
+
+
+def _meaning(text: str) -> list[float]:
+    """A text's stand-in vector: its words, each counted in the dimension its hash names."""
+    vector = [0.0] * _DIMENSIONS
+    for word in text.lower().split():
+        vector[zlib.crc32(word.strip(".,").encode()) % _DIMENSIONS] += 1.0
+    return vector if any(vector) else [1.0] + [0.0] * (_DIMENSIONS - 1)
+
+
+class _Embeddings(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        body = json.dumps({"data": [{"embedding": _meaning(t)} for t in asked["input"]]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - the base's name
+        return None
+
+
+@contextmanager
+def _embedding_model() -> Iterator[str]:
+    """The stand-in embedding model a natural_language column needs, served on loopback; yields
+    its base address."""
+    served = ThreadingHTTPServer(("127.0.0.1", 0), _Embeddings)
+    thread = Thread(target=served.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{served.server_address[1]}/v1"
+    finally:
+        served.shutdown()
+        served.server_close()
+        thread.join()
+
+
+def _config(sqlite_path: str, embedding_url: str) -> dict:
     def col(name: str, data_type: str) -> dict:
         return {
             "name": name,
@@ -108,6 +162,14 @@ def _config(sqlite_path: str) -> dict:
         }
 
     return {
+        "vector_models": [
+            {
+                "id": "stub-8d",
+                "provider": "openai",
+                "dimensions": _DIMENSIONS,
+                "base_url": embedding_url,
+            }
+        ],
         "federation_engine": "duckdb",
         "auth": {
             "provider": "none",
@@ -159,6 +221,25 @@ async def _tag_body(srv) -> None:
     assert result["success"], result["message"]
 
 
+def _searched(srv) -> list[dict]:
+    response = httpx.post(
+        f"{srv.base_url}/data/sql",
+        json={"sql": "select * from provisa.search_text('graph', 5, '', '')", "role": _ADMIN},
+        headers={"X-Provisa-Role": _ADMIN},
+        timeout=srv.request_timeout + 60,
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["data"]["sql"]
+
+
+def _await_embedded(srv) -> None:
+    """Until the tagged column is searched: tagging starts its embedding in the background."""
+    deadline = time.monotonic() + 180
+    while not [r for r in _searched(srv) if r["not_searched"] is None and r["typed"] is None]:
+        assert time.monotonic() < deadline, (_searched(srv), srv.dump_stderr_debug()[-6000:])
+        time.sleep(2)
+
+
 @pytest.fixture(scope="module")
 def driver_dir(tmp_path_factory) -> Path:
     """The Neo4j JavaScript driver, installed for this run."""
@@ -185,22 +266,24 @@ def server(tmp_path_factory):
         conn.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, body TEXT)")
         conn.executemany("INSERT INTO articles VALUES (?, ?, ?)", _ARTICLES)
     config = work / "bolt_fulltext.yaml"
-    config.write_text(yaml.safe_dump(_config(str(db))))
-    srv = IsolatedServer(
-        _ORG,
-        engine="duckdb",
-        enable_bolt=True,
-        config=str(config),
-        control_plane="own",
-        materialize_store_url=f"duckdb:///{work / 'store.duckdb'}",
-    )
-    srv.start(timeout=240)
-    try:
-        asyncio.run(_tag_body(srv))
-        yield srv
-    finally:
-        srv.stop_process()
-        asyncio.run(drop_org_schema(_ORG))
+    with _embedding_model() as embedding_url:
+        config.write_text(yaml.safe_dump(_config(str(db), embedding_url)))
+        srv = IsolatedServer(
+            _ORG,
+            engine="duckdb",
+            enable_bolt=True,
+            config=str(config),
+            control_plane="own",
+            materialize_store_url=f"duckdb:///{work / 'store.duckdb'}",
+        )
+        srv.start(timeout=240)
+        try:
+            asyncio.run(_tag_body(srv))
+            _await_embedded(srv)
+            yield srv
+        finally:
+            srv.stop_process()
+            asyncio.run(drop_org_schema(_ORG))
 
 
 @pytest.fixture(scope="module")

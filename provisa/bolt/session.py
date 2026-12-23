@@ -2171,15 +2171,18 @@ async def _execute_cypher(
     except CypherParseError as exc:
         raise ValueError(str(exc)) from exc
 
-    # REQ-2167: outside a graph session (which lists its own, provisa.ephemeral.indexes), an
-    # index listing is the role's full-text indexes (provisa.bolt.fulltext).
+    # REQ-2167: an index listing is the role's full-text indexes (provisa.bolt.fulltext); a graph
+    # session holding objects of its own lists its own indexes on SHOW INDEXES (REQ-2176,
+    # provisa.ephemeral.indexes).
     from provisa.bolt import fulltext
     from provisa.compiler import temp_tables
+    from provisa.ephemeral import read as ephemeral_read
 
-    if temp_tables.current() is None:
-        listed = await fulltext.listing(cypher, app_state, role_id)
-        if listed is not None:
-            return (*listed, None)
+    listed = await fulltext.listing(
+        cypher, app_state, role_id, session_held=ephemeral_read.involved(temp_tables.current())
+    )
+    if listed is not None:
+        return (*listed, None)
 
     result = _system_query(cypher, ctx, role_id, include_ops, app_state, roles, orgs)
     if result is not None:
