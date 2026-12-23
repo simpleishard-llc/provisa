@@ -79,6 +79,31 @@ def test_an_endpoint_change_replaces_the_log_pipeline():
     assert _otel_handlers() == []
 
 
+def _collector_log(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "no collector" in r.getMessage()]
+
+
+def test_starting_with_no_collector_says_the_traces_are_kept(monkeypatch, caplog):
+    """REQ-2442: with no endpoint the traces are written to the trace store, not dropped."""
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+    assert otel_setup.exporter_settings()[0] is None
+    with caplog.at_level(logging.DEBUG, logger=otel_setup.__name__):
+        otel_setup.setup_otel(FastAPI())
+    otel_setup.shutdown_otel()
+    (said,) = _collector_log(caplog)
+    assert "dropped" not in said
+    assert "Parquet" in said
+
+
+def test_starting_with_a_collector_does_not_say_there_is_none(monkeypatch, caplog):
+    """The support endpoint is unset too: it is not the collector."""
+    monkeypatch.delenv("PROVISA_SUPPORT_OTLP_ENDPOINT", raising=False)
+    with caplog.at_level(logging.DEBUG, logger=otel_setup.__name__):
+        otel_setup.setup_otel(FastAPI())
+    otel_setup.shutdown_otel()
+    assert _collector_log(caplog) == []
+
+
 def _export_threads() -> dict[str, int]:
     names = [t.name for t in threading.enumerate() if t.is_alive()]
     return {

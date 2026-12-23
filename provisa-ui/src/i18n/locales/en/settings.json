@@ -466,7 +466,7 @@
       },
       "endpoint": {
         "label": "Telemetry endpoint",
-        "help": "Where traces and metrics are sent."
+        "help": "Where traces, metrics and logs are sent. When this is not set, traces are kept in Parquet files on this server, and metrics and logs are not sent."
       },
       "protocol": {
         "label": "Telemetry protocol",

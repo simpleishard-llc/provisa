@@ -466,7 +466,7 @@
       },
       "endpoint": {
         "label": "Endpoint de télémétrie",
-        "help": "La destination des traces et des métriques."
+        "help": "La destination des traces, des métriques et des journaux. Si elle n'est pas définie, les traces sont conservées dans des fichiers Parquet sur ce serveur, et les métriques et les journaux ne sont pas envoyés."
       },
       "protocol": {
         "label": "Protocole de télémétrie",
