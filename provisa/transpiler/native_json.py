@@ -375,10 +375,11 @@ def _read_natively(nested: NestedColumn, dialect: str) -> bool:
 
 
 #: The subtypes held as their text whose array psycopg has no reader of (it ships no number for the
-#: type), so the array comes back as PostgreSQL's one text of it, ``{"10:20:10,14,15",NULL}``. Its
-#: source casts it to the text[] the model holds it as. No other array is cast: an inet's cast to
-#: text writes the /32 its own text leaves out, and a char(n)'s drops its padding.
-_ARRAY_CAST_TO_TEXT = frozenset({"pg_snapshot"})
+#: type, and PostGIS's have none of their own), so the array comes back as PostgreSQL's one text of
+#: it, ``{"10:20:10,14,15",NULL}``. Its source casts it to the text[] the model holds it as, each
+#: element the text its type writes. No other array is cast: an inet's cast to text writes the /32
+#: its own text leaves out, and a char(n)'s drops its padding.
+_ARRAY_CAST_TO_TEXT = frozenset({"pg_snapshot", "geometry", "geography"})
 
 
 def _array_read(column: exp.Expr, nested: NestedColumn, dialect: str) -> exp.Expr:

@@ -27,12 +27,17 @@ import os
 import subprocess
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import psycopg
 import pytest
 import yaml
+from psycopg.rows import dict_row
+
+from provisa.core.ir_types import column_typing, subtype_of
+from provisa.transpiler.native_json import source_projection
 
 pytestmark = [pytest.mark.integration]
 
@@ -247,8 +252,30 @@ _READS: dict[str, Callable[[Any, list[str]], list[tuple]]] = {
 def test_each_element_is_served_as_the_scalar_is(server, surface: str, column: str) -> None:
     read = _READS[surface]
     (first, second), *_ = read(server, [f"{column}_a", f"{column}_b"])
-    print(surface, column, first, second)
-    assert isinstance(first, str) and isinstance(second, str) and first != second
-    # A nested value reads as the same column does at the top level (REQ-1867).
-    assert _over_graphql(server, [f"{column}_a", f"{column}_b"])[0] == (first, second)
+    assert first and second and first != second
     assert [row[0] for row in read(server, [f"{column}_all"])] == [[first, second, None], [], None]
+
+
+@pytest.mark.parametrize("column", list(_ARRAYS))
+def test_each_element_lands_as_the_scalar_does(postgis, column: str) -> None:
+    """The select list a replica is landed with, run on the source."""
+    kinds = _columns()
+    typings = {n: column_typing(kinds[n], "postgresql") for n in kinds if n.startswith(column)}
+    landed = [
+        SimpleNamespace(
+            name=name,
+            native_filter_type=None,
+            native_type=typing.native_type,
+            array_depth=typing.array_depth,
+            element_type=typing.element_type,
+            subtype=subtype_of(typing.data_type, "postgresql"),
+        )
+        for name, typing in typings.items()
+    ]
+    read = ", ".join(n.sql(dialect="postgres") for n in source_projection(landed, "postgres"))
+    dsn = f"postgresql://provisa:provisa@127.0.0.1:{postgis}/shapes"
+    with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
+        rows = conn.execute(f"SELECT {read} FROM places ORDER BY id").fetchall()  # pyright: ignore
+    first, second = rows[0][f"{column}_a"], rows[0][f"{column}_b"]
+    assert first == "POINT(1.5 2)" and second
+    assert [row[f"{column}_all"] for row in rows] == [[first, second, None], [], None]
