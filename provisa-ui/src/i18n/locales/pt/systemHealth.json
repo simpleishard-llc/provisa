@@ -33,6 +33,8 @@
     "copyUrl": "Copiar URL",
     "singleAdminTitle": "Apenas um administrador da plataforma",
     "singleAdminBody": "Se essa conta ficar inacessível, apenas um operador com acesso ao host poderá restaurar a administração. Adicione um segundo: convide-o para a organização raiz e, em seguida, atribua-lhe platform_admin lá.",
+    "auditKeptTitle": "Registros de auditoria guardados na parada estão em risco",
+    "auditKeptBody": "Um servidor que parou não conseguiu salvar alguns registros de auditoria e os mantém em disco. A pasta não pode ser usada, ou alguns de seus arquivos não podem ser incluídos no log de auditoria. O log do servidor informa o motivo.",
     "auditMissingTitle": "Registros de auditoria estão sendo descartados",
     "auditMissingBody": "O armazenamento de auditoria não está dando conta ou não pode ser acessado. As consultas continuam sendo executadas. Quando ele voltar, o log de auditoria mostrará quantos registros estão faltando.",
     "auditStoreDownTitle": "Consultas estão sendo recusadas: não é possível salvar registros de auditoria",

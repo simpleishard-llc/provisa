@@ -159,8 +159,8 @@ def test_the_insert_runs_on_the_writer_thread_with_no_request_context(writer, st
         writer.enqueue(_record(1))
     assert writer.flush(2.0)
     assert store.thread_names == ["provisa-bg:audit-writer"]
-    (inside,) = store.deadlines  # the writer's own, which a shutdown ends
-    assert inside is not asked and inside.timeout == 30.0  # not the first caller's
+    # Not the first caller's. The call's own time is no request's deadline (audit/store_call.py).
+    assert asked is not None and store.deadlines == [None]
 
 
 def test_records_land_in_a_batch_within_the_interval(writer, store):

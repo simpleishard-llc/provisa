@@ -32,6 +32,8 @@
     "copyUrl": "复制 URL",
     "singleAdminTitle": "仅有一名平台管理员",
     "singleAdminBody": "如果该账户无法访问，只有拥有主机访问权限的运维人员才能恢复管理。请添加第二名：先邀请其加入根组织，再在其中为其分配 platform_admin。",
+    "auditKeptTitle": "停止时保留的审计记录有丢失风险",
+    "auditKeptBody": "已停止的服务器未能保存部分审计记录，并将其保留在磁盘上。该文件夹无法使用，或其中部分文件无法录入审计日志。原因见服务器日志。",
     "auditMissingTitle": "审计记录正在被丢弃",
     "auditMissingBody": "审计存储跟不上或无法访问。查询仍在运行。恢复后，审计日志会显示缺失的记录数。",
     "auditStoreDownTitle": "查询被拒绝：无法保存审计记录",

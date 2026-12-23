@@ -218,10 +218,13 @@ provisa:
   # on by default, so this volume is too: a pod's own disk goes with the pod. With
   # encryption.dataVolume on, the folder is on that volume and this one is not made.
   #
-  # Every pod mounts the one claim, so it must be ReadWriteMany, on storage that supports file locks
-  # between nodes (NFSv4 does): a pod takes up only the files of one that has ended. A cluster
-  # without a ReadWriteMany storage class leaves the claim, and the pods, Pending: name a class
-  # or a claim, or turn this off. Off, a pod replaced while the audit store is unreachable loses the
+  # Every pod mounts the one claim. With one API replica it is ReadWriteOnce, which any storage class
+  # gives, and an upgrade stops the pod before it starts the next. With several (replicaCount > 1 or
+  # hpa.enabled) it is ReadWriteMany, on storage that supports file locks between nodes (NFSv4
+  # does): a pod takes up only the files of one that has ended. A cluster without a ReadWriteMany
+  # storage class then leaves the claim, and the pods, Pending: name a class or a claim, or turn this
+  # off. Kubernetes does not change the access mode of a claim that exists: before going from one
+  # replica to several, or back, see "Audit records of a replaced pod" in the README. Off, a pod replaced while the audit store is unreachable loses the
   # record of what its log lacks, and the denials it had not written.
   auditGaps:
     volume:
@@ -229,7 +232,8 @@ provisa:
       # Use a claim you already have; empty creates `<release>-provisa-audit-gaps`.
       existingClaim: ""
       size: 1Gi
-      accessMode: ReadWriteMany
+      # "" is ReadWriteOnce with one API replica and ReadWriteMany with several.
+      accessMode: ""
       # "" uses global.storageClass (and that, when empty, the cluster default).
       storageClass: ""
       # The containers do not run as root, so the storage must be writable by their user or by this

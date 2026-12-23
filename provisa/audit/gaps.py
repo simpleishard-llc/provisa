@@ -8,8 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The audit records a full queue dropped (REQ-2410): counted as they are dropped, and written as
-gap entries once the store is back.
+"""The audit records a full queue dropped (REQ-2410), and those whose request failed for want of
+room in it (a denial's): counted as they are lost, and written as gap entries once the store is back.
 
 A gap entry says that the log of one org lacks a number of records between two times. The counts
 are in this process's memory until it is written. A process that stops in order keeps those not
@@ -141,9 +141,11 @@ class Drops:
             except Exception:
                 # REQ-2410: what a statement used is counted, and never stops it.
                 log.exception("role grants used not known for an audit record (%s)", record.name)
-        # A statement whose start is in the log is not missing from it: its outcome is.
-        missing = record.appends_row and record.start_id is None
-        outcome = record.appends_row and record.start_id is not None
+        # A statement whose start is in the log is not missing from it: its outcome is. A denial is
+        # missing all the same: its reports read outcomes.
+        denied = record.status_code == 403  # noqa: PLR2004 - HTTP Forbidden
+        missing = record.appends_row and (record.start_id is None or denied)
+        outcome = record.appends_row and not missing
         now = time.monotonic()
         with self._held():
             tally = self._tally

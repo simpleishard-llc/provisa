@@ -462,7 +462,7 @@ The setting `audit.failure_level` says what a statement does when its audit reco
 
 Both levels cover reads, writes, each statement of a request that holds several, and answers given from the cache, on every protocol.
 
-Guaranteed adds the time of one commit to every statement. Statements that arrive together share a commit. When the store hangs instead of failing, the first statements wait up to 6 seconds before they are refused, and later ones are refused at once. Provisa asks a store that is down once a second whether it takes records again, and the warning clears when it does. Each organization's store is judged apart, so one that is stuck refuses its own organization's statements only. Outcomes, denials and gap entries are apart in the same way: each organization's log has its own queue and its own background writer. A call to a store that never answers is ended after 30 seconds and tried again.
+Guaranteed adds the time of one commit to every statement. Statements that arrive together share a commit. When the store hangs instead of failing, the first statements wait up to 6 seconds before they are refused, and later ones are refused at once. Provisa asks a store that is down once a second whether it takes records again, and the warning clears when it does. Each organization's store is judged apart, so one that is stuck refuses its own organization's statements only. Outcomes, denials and gap entries are apart in the same way: each organization's log has its own queue and its own background writer. A call to a store that never answers is ended after 30 seconds, with its connection, and tried again. If it was ended as it committed, Provisa first asks the store whether the commit was made, so no record is saved twice. Until the store has ended that commit, nothing further is written to that log.
 
 Saved means committed in the database that holds the org's audit log. A committed record is as durable as that database is set up to be: a PostgreSQL server with `synchronous_commit` off, or a replica promoted before it had the commit, can lose it.
 
@@ -472,17 +472,27 @@ A few statements can be in the log without having run. When a request gives up w
 
 High security mode means Guaranteed. The level is Guaranteed there when none was set, and an explicit Best effort is refused by name. Guaranteed needs the query audit log on, so turning `audit.query_log` off is refused while the level is Guaranteed. The same check applies on every page and in an uploaded configuration. The mode changes at a restart and the level at once, so High security never runs at Best effort in between. That holds in a fleet too: a server that still runs in High stays at Guaranteed until it restarts, whatever has been saved since. To leave it when the level is set to Guaranteed, change the mode, restart, and then lower the level.
 
-Denials, and the engine SQL an administrator runs, are never dropped at either level. While the queue is full their request waits, and then fails. Those still in memory when a server stops with the store down are kept whole in the server's data folder and written to the log later, so no gap entry counts them. At Guaranteed an administrator's engine SQL is recorded before it runs, like any other statement, and its outcome waits for nothing. Provisa's usage counts are kept apart from the log. A failure to save them stops no statement.
+Denials, and the engine SQL an administrator runs, are never dropped at either level. While the queue is full their request waits. If it then fails, the record is counted in the gap entry, so the log says that something is missing. Those still in memory when a server stops with the store down are kept whole in the server's data folder and written to the log later, so no gap entry counts them. At Guaranteed an administrator's engine SQL is recorded before it runs, like any other statement, and its outcome waits for nothing. Provisa's usage counts are kept apart from the log. A failure to save them stops no statement.
 
 ### What a stopping server keeps
 
 A server that stops in order while an audit store is down keeps two things in the `audit-gaps` folder of its data folder: the count of missing records, and the denials it could not save. A denial is kept as the row the log would hold. Its text is redacted, and encrypted with the same key as the log's. A deployment with no encryption provider keeps the text unencrypted there, as its log does. The files can be read only by the account the server runs as.
 
-Any server that uses the same folder picks the files up, when it starts and every few seconds after that. A file is taken only once the server that wrote it has ended, and by one server. If a store comes back while servers are running, no restart is needed. A file that is damaged is renamed to end in `.damaged` and reported once in the server's log.
+The files are written as soon as the stop begins, before any step that needs a database, and again as the records change. They are complete even if a database is down or hangs and the stop never finishes.
 
-A server killed during its stop can leave a gap entry that counts a few records too many: those saved after the count was last kept.
+Any server that uses the same folder picks the files up, when it starts and every few seconds after that. A file is taken only once the server that wrote it has ended, and by one server. If a store comes back while servers are running, no restart is needed. A file kept by an older version is entered too, and one kept by a newer version waits for a server of that version.
 
-On Kubernetes a pod's own disk goes with the pod. The Helm chart therefore puts the folder on a persistent volume (`provisa.auditGaps.volume`), on by default because the query audit log is. The volume must be `ReadWriteMany` on storage that supports file locks between nodes, such as NFSv4. If your cluster has no such storage class, name a claim or turn the volume off. With it off, a pod replaced while the store is down loses the count and the unsaved denials.
+`/health` and the admin overview show a warning when kept records need attention. The server's log gives the reason:
+
+- The folder cannot be read, or nothing can be written there because it is read-only or full. Provisa tries this when it starts and every few seconds after that.
+- A file is damaged, or its writing was cut off. It is renamed to end in `.damaged`. The warning stays until you move the file away.
+- A file belongs to an organization that this server does not serve. It is entered when the organization is next used.
+
+If a person's account was removed after a file was kept, their denials are entered under the same `deleted-user-` token as the rest of their records.
+
+A server killed during its stop can leave a gap entry that counts a few records too many: those saved after the count was last kept. So can a server whose last commit the store never confirmed. A server killed while it writes the file for the first time leaves a file that is cut off, and what it would have counted is not known.
+
+On Kubernetes a pod's own disk goes with the pod. The Helm chart therefore puts the folder on a persistent volume (`provisa.auditGaps.volume`), on by default because the query audit log is. With one API replica the volume is `ReadWriteOnce`, which any storage class gives. With several, the default, it is `ReadWriteMany` and needs storage that supports file locks between nodes, such as NFSv4. If your cluster has no such storage class, name a claim or turn the volume off. With it off, a pod replaced while the store is down loses the count and the unsaved denials.
 
 When an organization or environment is deleted, records still waiting for its log are dropped. The server's log says so once for each server, with how many.
 

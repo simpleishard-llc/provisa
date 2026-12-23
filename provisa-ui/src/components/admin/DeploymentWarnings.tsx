@@ -13,7 +13,7 @@
 //   REQ-2291 (REQ-1299): while exactly one platform administrator exists, the risk and the
 //   two-step fix (invite into root, then assign).
 //   REQ-2410: while the audit store does not take records, whether queries run without one (Best
-//   effort) or are refused (Guaranteed).
+//   effort) or are refused (Guaranteed); and while records a stopping server kept cannot be entered.
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -38,6 +38,13 @@ const WARNINGS = [
     title: "systemHealth.auditMissingTitle",
     body: "systemHealth.auditMissingBody",
     testId: "audit-records-missing-warning",
+  },
+  {
+    code: "audit_kept_records",
+    color: "red",
+    title: "systemHealth.auditKeptTitle",
+    body: "systemHealth.auditKeptBody",
+    testId: "audit-kept-records-warning",
   },
   {
     code: "single_platform_admin",

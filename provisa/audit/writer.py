@@ -43,12 +43,17 @@ No record is lost quietly:
   rest of the batch lands, and neither it nor the queue waits on that record.
 - a record of an org or environment that has been deleted is dropped with the rest of its log's:
   reported once, with how many.
+- a call to a store ends when its time is up, a commit included (:mod:`provisa.audit.store_call`).
+  A write whose commit went unanswered is not sent again until the store has said whether it was
+  made (:func:`provisa.audit.query_log.log_landed`), so no record lands twice.
 - shutdown (and a worker's exit, which runs the same lifespan shutdown) writes whatever is queued
   before the control-plane pools close. A failing insert is retried only for the shutdown budget;
   records still unwritten then are logged at error with their count and the writer stops — it
   does not outlive its application retrying a store that is gone. What the log then lacks is kept in
   this node's data folder and entered by a later process (:mod:`provisa.audit.gap_files`): a denial
-  as its own row, anything else as a gap.
+  as its own row, anything else as a gap. It is kept from the moment the shutdown begins, before a
+  step that can fail or wait, by threads that wait on no store (:meth:`AuditWriter.keep_from_now`,
+  :meth:`AuditWriter.close`).
 
 The writer's lifetime is the application's: ``start_audit_writer`` at startup (the lifespan),
 ``shutdown_audit_writer`` at shutdown. A request only enqueues; it never starts the writer, and an
@@ -63,7 +68,7 @@ Each worker process has its own queues and writers; rows from every worker land 
 ``query_audit_log``, each stamped with the time its statement finished, not the time of its batch.
 """
 
-# Requirements: REQ-074, REQ-689, REQ-1386, REQ-1454, REQ-1882, REQ-2404, REQ-2410
+# Requirements: REQ-074, REQ-689, REQ-1312, REQ-1386, REQ-1454, REQ-1882, REQ-2404, REQ-2410
 
 from __future__ import annotations
 
@@ -78,9 +83,10 @@ import os
 import threading
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
+from functools import partial, wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -93,11 +99,14 @@ from provisa._encoders.audit import (  # pyright: ignore[reportMissingModuleSour
     Queue,
 )
 from provisa.audit import gap_files as kept_files
-from provisa.audit.gaps import Drops
+from provisa.audit.gaps import Drops, Gap
+from provisa.audit.query_log import committing
+from provisa.audit.store_call import CALL_S as _CALL_S, store_call
 from provisa.core import request_deadline
 
 if TYPE_CHECKING:
     from provisa.audit.gap_files import GapFiles, Left, OwnFile
+    from provisa.audit.query_log import Written
     from provisa.core.connection_loop import LongLived
     from provisa.encryption import EncryptionService
     from provisa.security.redaction import StatementLanguage
@@ -143,14 +152,13 @@ _LOOK_S = 5.0
 # Statements metered in one pass of the writer: each is a round trip, and a store that was away for
 # long leaves many. The log's rows are not held up behind them.
 _METERED_A_PASS = 2_000
-# How long one call of a writer to its store may take: well past what a whole batch does, for one cut
-# off as it commits is written again.
-_CALL_S = 30.0
 # What a writer told to stop gives its last attempt, its budget being spent already.
 _LAST_TRY_S = 1.0
 # How long a stop lets a call to a store go on that was under way: a process has often 10 seconds to
 # stop in, and what the log lacks is to be kept well within them.
 _CALL_AT_STOP_S = 2.0
+# How often what the log lacks is kept again while the application stops.
+_KEEP_S = 0.5
 
 
 class RecordRefused(Exception):
@@ -415,6 +423,20 @@ def _enforced_at(
     return {k: v for k, v in enforced.items() if k != "visible_columns"}
 
 
+def _unnamed(row: dict[str, Any], erased: dict[str, datetime]) -> dict[str, Any]:
+    """``row`` with the tombstone of its user when the account was removed after it was made."""
+    from provisa.core.org_membership import tombstone_id
+
+    at = erased.get(row["user_id"])
+    if at is None or row["logged_at"] > at:
+        return row
+    return {**row, "user_id": tombstone_id(row["user_id"])}
+
+
+def _nothing() -> None:
+    """What is left to do for a write that is done again, or found done, by itself."""
+
+
 def _say_gap(gap: dict[str, Any]) -> None:
     log.warning(
         "audit log for org %s has a gap: %d record(s) dropped between %s and %s",
@@ -464,6 +486,18 @@ async def _insert_kept(record_db: Any, rows: list[dict[str, Any]]) -> None:
     from provisa.audit.query_log import log_kept
 
     await log_kept(record_db, rows)
+
+
+async def _log_landed(record_db: Any, written: "Written") -> bool | None:
+    from provisa.audit.query_log import log_landed
+
+    return await log_landed(record_db, written)
+
+
+async def _erased(control_plane: Any, user_ids: "set[str]") -> dict[str, datetime]:
+    from provisa.core.org_membership import erased_accounts
+
+    return await erased_accounts(control_plane, user_ids)
 
 
 def _control_plane() -> Any | None:
@@ -551,6 +585,8 @@ class StoreWriter:
         mark_used: "Callable[[Any, str, list[str]], Awaitable[None]]" = _mark_used,
         insert_gaps: "Callable[[Any, list[dict[str, Any]]], Awaitable[None]]" = _insert_gaps,
         insert_kept: "Callable[[Any, list[dict[str, Any]]], Awaitable[None]]" = _insert_kept,
+        landed: "Callable[[Any, Written], Awaitable[bool | None]]" = _log_landed,
+        erased: "Callable[[Any, set[str]], Awaitable[dict[str, datetime]]]" = _erased,
         # The control plane the kept denials of an earlier process name their stage and commit from.
         control_plane: "Callable[[], Any | None]" = _control_plane,
         exists: "Callable[[Any], Awaitable[bool]]" = schema_exists,
@@ -574,6 +610,7 @@ class StoreWriter:
                 no_deadline_wait_s=_NO_DEADLINE_WAIT_S,
             )
         )
+        self._capacity = capacity
         self._batch_size = batch_size
         self._retry_s = retry_s
         self._insert = insert
@@ -586,8 +623,15 @@ class StoreWriter:
         # model, so once proven it does not change; an unproven stamp is asked once a batch.
         self._proven_commits: dict[tuple[int, str, str, int], str] = {}
         self._count = count
-        # Taken off the queue, not yet landed: rows whose insert failed.
+        # Taken off the queue, not yet landed. Read and replaced, never changed, with ``_rows`` held,
+        # which is held for no call to a store: any thread can say what the log lacks.
         self._held_rows: list[AuditRecord] = []
+        self._rows = threading.RLock()
+        # A write whose commit went unanswered, and what to do once it is known to have been made,
+        # or not. Until then nothing else is written to the log.
+        self._doubt: "tuple[Written, Callable[[], None], Callable[[], None]] | None" = None
+        self._log_landed = landed
+        self._erased = erased
         # Statements not yet metered, by (control plane, org).
         self._held_meters: dict[tuple[int, str], _Meter] = {}
         # When metering and grant use are tried again after a failure, and a gap entry is.
@@ -604,6 +648,19 @@ class StoreWriter:
         self._gap_files = gap_files
         # Its own file there, once it has something to keep.
         self._own_file: "OwnFile | None" = None
+        self._file_turn = threading.Lock()
+        # What it holds, and the held denials as it holds them (None: no row can be made of one).
+        self._said: Any = None
+        self._kept_denials: dict[int, dict[str, Any] | None] = {}
+        # Nothing more is kept: another process may have taken the file up.
+        self._finished = False
+        #: The application is stopping: what the log lacks is asked for often (:meth:`keep`).
+        self.keeping = False
+        #: Given up by a stop while its thread still runs, which then lets the file go.
+        self.given_up = False
+        #: Why what the log lacks could not be kept, or a file not entered.
+        self.file_error: str | None = None
+        self.left_error: str | None = None
         # The files of this log that other processes left, to enter; and what those hold that could
         # not be entered.
         self.left: list[Path] = []
@@ -633,21 +690,27 @@ class StoreWriter:
     def put(self, record: AuditRecord, event: Event | None) -> bool:
         """Take ``record``, as :meth:`AuditWriter.enqueue` says. False: this writer was let go."""
         wake = record.appends_row
+        shield = request_deadline.shielded()
+        settled = False
         try:
             if self._queue.try_enqueue(record, event, wake=wake):
-                return True
-            if not record.waits:
-                self._drops.add(record)
-                return True
-            budget = request_deadline.remaining()
-            wait_s = None if budget is None else max(budget, 0.0)
-            self._queue.enqueue(record, event, wait_s, wake=wake)
-        except AuditQueueFull:
-            raise
-        except RuntimeError:  # the queue is closed
-            if self.leaving:
+                settled = True
+            elif record.waits:
+                budget = request_deadline.remaining()
+                wait_s = None if budget is None else max(budget, 0.0)
+                self._queue.enqueue(record, event, wait_s, wake=wake)
+                settled = True
+        except RuntimeError as exc:  # AuditQueueFull is one too
+            if self.leaving and not isinstance(exc, AuditQueueFull):
+                settled = True
                 return False
             raise
+        finally:
+            # The log will not hold it, whether or not its request fails for that: it is counted.
+            with shield.lock:
+                shield.settle()
+                if not settled:
+                    self._drops.add(record)
         return True
 
     @property
@@ -693,16 +756,23 @@ class StoreWriter:
             pass
         return self
 
-    def _take(self) -> list[AuditRecord]:
-        """Block for the next batch: up to ``batch_size`` records gathered over one interval from
-        the first one's arrival. Fewer when rows are being held for retry. Returns early, with what
-        it has, once shutdown is requested."""
+    def _take(self) -> bool:
+        """Block for the next batch and hold it: up to ``batch_size`` records gathered over one
+        interval from the first one's arrival. Fewer when rows are being held for retry. Returns
+        early, with what it has, once shutdown is requested. Whether there were any."""
         room = self._batch_size - len(self._held_rows)
         if room <= 0:
             self._stopping.wait(self._retry_s)
-            return []
+            return False
         waits = self._held_meters or self._held_usage or self._drops.records_missing
-        return self._queue.drain(room, _STOP_POLL_S if waits else _IDLE_POLL_S)
+        idle = _STOP_POLL_S if waits else _IDLE_POLL_S
+        if self.keeping:
+            self._stopping.wait(_STOP_POLL_S)  # not while ``_rows`` is held
+            idle = 0.0
+        with self._rows:
+            batch = self._queue.drain(room, idle)
+            self._held_rows = [*self._held_rows, *batch]
+        return bool(batch)
 
     @property
     def records_missing(self) -> int:
@@ -711,26 +781,45 @@ class StoreWriter:
         return self._drops.records_missing + self._left_missing
 
     @contextlib.contextmanager
-    def _store_call(self) -> "Iterator[None]":
-        """The block calls the store. Once the writer is told to stop, what is left of its budget
-        bounds the call; one under way then is ended by :meth:`end_call`."""
+    def _store_call(self, *further: Any) -> "Iterator[None]":
+        """The block calls the store, and those of ``further``. Once the writer is told to stop, what
+        is left of its budget bounds the call; one under way then is ended by :meth:`end_call`."""
         seconds = _CALL_S
         if self._stopping.is_set():
             seconds = max(self._drain_until - time.monotonic(), 0.0)
-        with request_deadline.within(seconds) as call:
+        with store_call(seconds, self.record_db, *further) as call:
             self._call = call
             try:
                 yield
             finally:
                 self._call = None
 
-    async def _write(self, batch: list[AuditRecord], *, draining: bool = False) -> bool:
+    @contextlib.contextmanager
+    def _write_known(
+        self, landed: "Callable[[], None]", not_landed: "Callable[[], None]"
+    ) -> "Iterator[None]":
+        """The block writes to the log. When it fails with its commit asked for, whatever it fails
+        with, nothing else is written until the store has said whether it was made; then ``landed``
+        or ``not_landed`` is called (:meth:`_doubt_settled`)."""
+        asked: "list[Written]" = []
+        token = committing.set(asked)
+        try:
+            yield
+        except BaseException:
+            if asked:
+                self._doubt = (asked[-1], landed, not_landed)
+            raise
+        finally:
+            committing.reset(token)
+
+    async def _write(self, batch: Sequence[AuditRecord] = (), *, draining: bool = False) -> bool:
         """Insert held + new rows, then meter each. Whatever fails stays held for the next attempt;
         returns whether everything landed."""
         # Everything is HELD until it lands, so an interruption mid-write loses nothing.
-        self._held_rows = self._held_rows + batch
+        with self._rows:
+            self._held_rows = [*self._held_rows, *batch]
         self._env_rows = {}
-        if self._held_rows:
+        if await self._doubt_settled() and self._held_rows:
             try:
                 await self._append(self._held_rows)
             except Exception as exc:
@@ -761,7 +850,7 @@ class StoreWriter:
             for key, held in list(self._held_meters.items()):
                 while held.count and (most is None or most > 0):
                     try:
-                        with self._store_call():
+                        with self._store_call(held.pool):
                             await self._meter(held.pool, held.org_id)
                     except Exception as exc:
                         if not store_refuses(exc):
@@ -795,16 +884,45 @@ class StoreWriter:
         if pending:
             held.pending += count
 
+    async def _doubt_settled(self) -> bool:
+        """Whether every write to the log is known to have been made or not. One whose commit went
+        unanswered is asked about, and then dealt with as what it was."""
+        if self._doubt is None:
+            return True
+        written, landed, not_landed = self._doubt
+        try:
+            with self._store_call():
+                made = await self._log_landed(self.record_db, written)
+        except Exception as exc:
+            if await self._drop_gone(exc):
+                self._doubt = None
+                return True
+            self.last_error = f"insert failed: {refusal(exc)}"
+            log.error("whether an audit write was committed is not known yet: %s", refusal(exc))
+            return False
+        if made is None:
+            self.last_error = "the audit store has not ended the commit of an earlier write"
+            log.error("%s: %d record(s) held", self.last_error, len(self._held_rows))
+            return False
+        self._doubt = None
+        (landed if made else not_landed)()
+        return True
+
+    def _count_dropped(self) -> None:
+        """Count what a compiled adapter dropped since the last pass, which its queue holds."""
+        with self._rows:  # what is taken from the one is in the other when another thread looks
+            for record, user_id, served, count, first, last in self._queue.take_dropped():
+                self._drops.add(
+                    replace(record, user_id=user_id, status_code=200 if served else 500),
+                    count,
+                    first,
+                    last,
+                )
+
     def _absorb_drops(self) -> None:
-        """Take what requests dropped since the last pass: a compiled adapter's from the queue; and
-        what is owed for each whatever became of its row, to be metered and marked."""
-        for record, user_id, served, count, first, last in self._queue.take_dropped():
-            self._drops.add(
-                replace(record, user_id=user_id, status_code=200 if served else 500),
-                count,
-                first,
-                last,
-            )
+        """Take what requests dropped since the last pass, and what is owed for each whatever became
+        of its row, to be metered and marked."""
+        self._count_dropped()
         owed = self._drops.take_owed()
         for pool, org_id, count in owed.meters:
             self._hold_meter(pool, org_id, count, pending=False)
@@ -813,12 +931,25 @@ class StoreWriter:
     async def _write_gaps(self, draining: bool) -> None:
         """Write the gap entries that are due, once the store takes rows again. What is dropped
         while one is written is a gap of its own."""
-        if self._held_rows or (time.monotonic() < self._gaps_at and not draining):
+        if self._held_rows or self._doubt or (time.monotonic() < self._gaps_at and not draining):
             return
-        for gap in self._drops.due(everything=draining):
+        due = self._drops.due(everything=draining)
+        while due:
+            gap = due.pop(0)
+
+            def written(gap: Gap = gap) -> None:
+                self._drops.written(gap)
+                _say_gap(gap.row())
+
             try:
-                await self._insert_gap(gap.record_db, [gap.row()])
+                with self._write_known(written, partial(self._drops.not_written, gap)):
+                    await self._insert_gap(gap.record_db, [gap.row()])
             except Exception as exc:
+                if self._doubt:
+                    self.last_error = f"gap entry not written: {refusal(exc)}"
+                    for further in due:
+                        self._drops.not_written(further)
+                    return
                 self._drops.not_written(gap)
                 if await self._drop_gone(exc):
                     return
@@ -831,8 +962,7 @@ class StoreWriter:
                 )
                 self._gaps_at = time.monotonic() + self._retry_s
                 continue
-            self._drops.written(gap)
-            _say_gap(gap.row())
+            written()
 
     async def _insert_gap(self, record_db: Any, rows: list[dict[str, Any]]) -> None:
         with self._store_call():
@@ -844,21 +974,42 @@ class StoreWriter:
         paths, self.left = self.left, []
         self._env_rows = {}
         missing = 0
+        error = None
         for path in paths:
+            if not await self._doubt_settled():
+                return
             try:
                 with kept_files.taken(path) as left:
                     if left is not None:
                         missing += left.missing
-                        await self._enter(left)
+                        if await self._still_running(left):
+                            continue
+                        # In doubt, it is entered again, or found entered, once the store has ended
+                        # the commit.
+                        with self._write_known(_nothing, _nothing):
+                            await self._enter(left)
                         missing -= left.missing
             except Exception as exc:
                 self.last_error = f"gap entry not written: {refusal(exc)}"
+                if isinstance(exc, (OSError, kept_files.NewerFile)):
+                    error = f"{path}: {refusal(exc)}"
                 log.error("audit records kept at a stop not entered: %s", refusal(exc))
         self._left_missing = missing
+        self.left_error = error
+
+    async def _still_running(self, left: "Left") -> bool:
+        """Whether a transaction of the process that kept ``left`` may still commit some of it."""
+        if not left.running:
+            return False
+        from provisa.audit.query_log import transactions_running
+
+        with self._store_call():
+            return await transactions_running(self.record_db, left.running)
 
     def nothing_left(self) -> None:
         """The folder holds no file of this log: what could not be entered has been, elsewhere."""
         self._left_missing = 0
+        self.left_error = None
 
     async def _enter(self, left: "Left") -> None:
         try:
@@ -889,9 +1040,28 @@ class StoreWriter:
         if gaps:
             await self._insert_gap(self.record_db, gaps)
         if denials:
-            with self._store_call():
+            plane = self._control_plane()
+            with self._store_call(plane):
                 rows = [await self._named(row, env) for row, env in denials]
-                await self._insert_kept(self.record_db, rows)
+                erased = await self._erased_of(plane, rows)
+                await self._insert_kept(self.record_db, [_unnamed(row, erased) for row in rows])
+            # An account removed meanwhile looked for its rows before these were there.
+            with self._store_call(plane):
+                await self._name_erased(await self._erased_of(plane, rows))
+
+    async def _erased_of(self, plane: Any, rows: list[dict[str, Any]]) -> dict[str, datetime]:
+        """The users of ``rows`` whose account was removed, and when (REQ-1312). A deployment
+        without a control plane keeps no accounts."""
+        if plane is None:
+            return {}
+        return await self._erased(plane, {row["user_id"] for row in rows})
+
+    async def _name_erased(self, erased: dict[str, datetime]) -> None:
+        from provisa.audit.query_log import name_erased
+        from provisa.core.org_membership import tombstone_id
+
+        for user_id, at in erased.items():
+            await name_erased(self.record_db, user_id, tombstone_id(user_id), at)
 
     async def _enter_each(self, left: "Left") -> list[str]:
         """Enter each on its own, so one the store refuses keeps no other out: why each refused one
@@ -935,6 +1105,7 @@ class StoreWriter:
             log.error("whether an audit log still exists is not known: %s", refusal(failed))
             return False
         rows = [rec for rec in self._held_rows if rec.appends_row]
+        self._doubt = None
         dropped = len(rows) + self._drops.forget_gaps() + further
         self._release(self._held_rows)
         self._held_usage.clear()
@@ -958,7 +1129,9 @@ class StoreWriter:
         logged = [rec for rec in records if rec.appends_row]
         try:
             if logged:
-                with self._store_call():
+                planes = {id(p): p for rec in logged if (p := rec.meter_pool)}.values()
+                landed = partial(self._land, records)
+                with self._write_known(landed, _nothing), self._store_call(*planes):
                     stages = await self._stages(logged)
                     commits = await self._commits(logged)
                     rows = [
@@ -969,6 +1142,8 @@ class StoreWriter:
                     ]
                     await self._insert(self.record_db, rows)
         except Exception as exc:
+            if self._doubt:
+                raise
             if await self._drop_gone(exc):
                 return
             if not store_refuses(exc):
@@ -985,6 +1160,10 @@ class StoreWriter:
             # The statement ran, so it is metered; it marks and counts nothing.
             self._release(records)
             return
+        self._land(records)
+
+    def _land(self, records: list[AuditRecord]) -> None:
+        """The log holds ``records``."""
         self._release(records)
         self._count_landed(records)
         self._hold_usage(records)
@@ -993,12 +1172,13 @@ class StoreWriter:
         """Take ``records`` off the held rows, to be metered."""
         done = Counter(id(rec) for rec in records)
         held: list[AuditRecord] = []
-        for rec in self._held_rows:
-            if done[id(rec)]:
-                done[id(rec)] -= 1
-            else:
-                held.append(rec)
-        self._held_rows = held
+        with self._rows:
+            for rec in self._held_rows:
+                if done[id(rec)]:
+                    done[id(rec)] -= 1
+                else:
+                    held.append(rec)
+            self._held_rows = held
         settled = 0
         for rec in records:
             if rec.owes_meter:
@@ -1038,7 +1218,7 @@ class StoreWriter:
         for keys in by_user.values():
             db, user_id, _ = self._held_usage[keys[0]]
             try:
-                with self._store_call():
+                with self._store_call(db):
                     await self._mark_used(db, user_id, [self._held_usage[k][2] for k in keys])
             except Exception as exc:
                 if await self._drop_gone(exc):
@@ -1169,20 +1349,21 @@ class StoreWriter:
             self._reading.set()
             used = time.monotonic()
             while not self._stopping.is_set():
-                batch = self._take()
+                taken = self._take()
                 self._absorb_drops()
                 if (
-                    batch
+                    taken
                     or self._held_rows
+                    or self._doubt
                     or self._held_meters
                     or self._held_usage
                     or self._drops.records_missing
                 ):
-                    await self._write(batch)
+                    await self._write()
                     used = time.monotonic()
                     # Held rows alone are waited for: metering, grant use and gap entries are
                     # tried again by their own time, and none of them holds the log's rows.
-                    if self._held_rows:
+                    if self._held_rows or self._doubt:
                         self._stopping.wait(self._retry_s)
                 elif self.leaving and not self.pending():
                     return
@@ -1205,12 +1386,8 @@ class StoreWriter:
         # Told to stop by a cancel, or with its budget spent: one attempt.
         self._stopping.set()
         self._drain_until = max(self._drain_until, time.monotonic() + _LAST_TRY_S)
-        remaining: list[AuditRecord] = []
-        while batch := self._queue.drain(self._batch_size, 0.0):
-            remaining += batch
-        self._keep([*self._held_rows, *remaining])  # before a store that may hang is tried
-        while not await self._write(remaining, draining=True):
-            remaining = []
+        self.keep()  # which takes all that is queued, before the store is tried
+        while not await self._write(draining=True):
             if time.monotonic() + self._retry_s >= self._drain_until:
                 break
             time.sleep(self._retry_s)
@@ -1222,7 +1399,7 @@ class StoreWriter:
                 len(self._held_rows),
                 meters,
             )
-        missing, denials = self._keep(self._held_rows)
+        missing, denials = self.keep()
         if missing or denials:
             log.error(
                 "audit writer shut down with %d record(s) missing from the log and %d denial(s) "
@@ -1235,36 +1412,74 @@ class StoreWriter:
                 "audit writer shut down with %d role grant use(s) unrecorded",
                 len(self._held_usage),
             )
-        if self._own_file is not None:
-            self._own_file.release()
+        if self.leaving or self.given_up:
+            self.finish()
 
-    def _keep(self, unwritten: list[AuditRecord]) -> tuple[int, int]:
-        """Keep what the log lacks, ``unwritten`` included, for a later process to enter: how many
-        records it is missing, and how many denials are kept whole."""
-        denials: list[dict[str, Any]] = []
-        lost: list[AuditRecord] = []
-        for rec in unwritten:
-            if not rec.waits:
-                lost.append(rec)
-                continue
-            try:
-                row = rec.row(None, None)
-                denials.append(
-                    kept_files.denial(row, None if rec.meter_pool is None else rec.model_env)
-                )
-            except Exception as exc:
-                # Its text cannot be encrypted, or no row can be made of it: it is counted.
-                log.error("audit record not kept (%s): %s", rec.name, refusal(exc))
-                lost.append(rec)
-        gaps = self._drops.left(lost)
+    def keep(self) -> tuple[int, int]:
+        """Keep what the log lacks now for a later process to enter: how many records it is missing,
+        and how many denials are kept whole. Called by the writer's thread and by a thread that stops
+        the application: it asks nothing of a store and waits for no call to one."""
+        with self._file_turn:
+            if self._finished:
+                return 0, 0
+            with self._rows:
+                queued: list[AuditRecord] = []
+                while len(queued) < self._capacity and (
+                    batch := self._queue.drain(self._batch_size, 0.0)
+                ):
+                    queued += batch
+                self._held_rows = [*self._held_rows, *queued]
+                self._count_dropped()
+                held, doubt = self._held_rows, self._doubt
+            running = [] if doubt is None else [doubt[0].transaction]
+            waiting = [rec for rec in held if rec.waits]
+            known = self._kept_denials
+            self._kept_denials = {id(rec): known[id(rec)] for rec in waiting if id(rec) in known}
+            fresh = [rec for rec in waiting if id(rec) not in known]
+            if fresh:
+                # Counted first: encrypting their text may ask a key service, which may not answer.
+                self._save(held, running)
+            for rec in fresh:
+                self._kept_denials[id(rec)] = self._denial(rec)
+            return self._save(held, running)
+
+    @staticmethod
+    def _denial(rec: AuditRecord) -> dict[str, Any] | None:
+        """``rec`` as a file holds it; None when it can only be counted."""
+        try:
+            row = rec.row(None, None)
+            return kept_files.denial(row, None if rec.meter_pool is None else rec.model_env)
+        except Exception as exc:
+            log.error("audit record not kept (%s): %s", rec.name, refusal(exc))
+            return None
+
+    def _save(self, held: list[AuditRecord], running: list[int]) -> tuple[int, int]:
+        """Save ``held`` and every gap no entry holds. Called with ``_file_turn`` held."""
+        whole = {key: said for key, said in self._kept_denials.items() if said is not None}
+        denials = [whole[id(rec)] for rec in held if id(rec) in whole]
+        gaps = [gap.row() for gap in self._drops.left(r for r in held if id(r) not in whole)]
         if self._own_file is None and self._gap_files is not None and (gaps or denials):
             self._own_file = kept_files.OwnFile(self._gap_files.at, self.record_db.search_path)
-        if self._own_file is not None:
+        said = (gaps, denials, running)
+        if self._own_file is not None and said != self._said:
             try:
-                self._own_file.save([gap.row() for gap in gaps], denials)
+                self._own_file.save(*said)
             except OSError as exc:
-                log.error("what the audit log lacks could not be kept for a later start: %s", exc)
-        return sum(gap.missing for gap in gaps), len(denials)
+                if self.file_error is None:
+                    log.error(
+                        "what the audit log lacks could not be kept for a later start: %s", exc
+                    )
+                self.file_error = str(exc)
+            else:
+                self._said, self.file_error = said, None
+        return sum(gap["missing"] for gap in gaps), len(denials)
+
+    def finish(self) -> None:
+        """Nothing more will be written or kept here: let another process take the file up."""
+        with self._file_turn:
+            self._finished = True
+            if self._own_file is not None:
+                self._own_file.release()
 
     def stop(self, until: float) -> None:
         """Stop accepting records and write what is queued, trying no longer than ``until``.
@@ -1312,8 +1527,14 @@ class AuditWriter:
         self._open = False
         self._stopping = threading.Event()
         self._looker: "LongLived | None" = None
-        # When a file whose org is not served here is next asked about.
+        # When a file whose org is not served here is next asked about; and those known to wait.
         self._ask_at: dict[Path, float] = {}
+        self._waiting: set[Path] = set()
+        # What is wrong with the folder itself.
+        self._folder_error: str | None = None
+        # Ends the thread that keeps what the logs lack while the application stops.
+        self._closed = threading.Event()
+        self._keeper: threading.Thread | None = None
 
     def start(self) -> "AuditWriter":
         """Accept records. Called once, at application startup — never by a request."""
@@ -1432,11 +1653,20 @@ class AuditWriter:
         """Hand what other processes left to the writer of the log it is of, for as long as this one
         runs: a process that is being replaced may leave its file after its successor has started."""
         while not self._stopping.is_set():
+            found: dict[str, list[Path]] = {}
+            error = None
             try:
-                found = kept_files.left_in(files.at)
+                found, aside = kept_files.left_in(files.at)
+                kept_files.try_folder(files.at)
+                if aside:
+                    error = f"{aside} file(s) kept at a stop could not be entered and are set aside"
             except OSError as exc:
-                log.error("audit records kept at a stop not looked for: %s", exc)
-                found = {}
+                # What cannot be removed once it is entered is not entered.
+                error, found = f"the folder {files.at} cannot be used: {exc}", {}
+            self._say_folder(error)
+            here = {path for paths in found.values() for path in paths}
+            self._ask_at = {path: at for path, at in self._ask_at.items() if path in here}
+            self._waiting &= here
             for store in self._all():
                 if store.records_missing and store.record_db.search_path not in found:
                     store.nothing_left()
@@ -1452,9 +1682,26 @@ class AuditWriter:
             ):
                 await asyncio.sleep(0)  # a cancel of this thread's task is delivered here
 
+    def _say_folder(self, error: str | None) -> None:
+        if error is not None and error != self._folder_error:
+            log.error("ALERT: audit records a stop could not write are at risk: %s", error)
+        self._folder_error = error
+
+    @property
+    def kept_error(self) -> str | None:
+        """What is wrong with the records kept at a stop: they cannot be kept, or wait for something
+        that does not come by itself."""
+        if self._folder_error is not None:
+            return self._folder_error
+        if self._waiting:
+            return f"{len(self._waiting)} file(s) are of an organization this server does not serve"
+        errors = (s.file_error or s.left_error for s in self._all())
+        return next((error for error in errors if error is not None), None)
+
     async def _hand_over(self, files: "GapFiles", schema: str, paths: "list[Path]") -> None:
         record_db = files.record_db_of(schema)
         if record_db is not None:
+            self._waiting.difference_update(paths)
             self.store(record_db).left = paths
             return
         # Its org is not served here, now or any more. One not yet served is asked about seldom.
@@ -1464,10 +1711,17 @@ class AuditWriter:
             with kept_files.taken(path) as left:
                 if left is None:
                     continue
-                with request_deadline.within(_CALL_S):
-                    gone = await files.gone(schema, left)
+                gone = await files.gone(schema, left)
                 if gone is not None:
                     self._ask_at[path] = time.monotonic() + _STAY_S
+                if gone is False and path not in self._waiting:
+                    self._waiting.add(path)
+                    log.error(
+                        "%d audit record(s) kept at a stop wait for the organization of %s to be "
+                        "served here",
+                        left.missing,
+                        schema,
+                    )
                 if gone:
                     left.done = True
                     log.error(
@@ -1476,6 +1730,24 @@ class AuditWriter:
                         schema,
                         left.missing,
                     )
+
+    def keep_from_now(self) -> None:
+        """The application is stopping: keep what each log lacks now, and again as that changes,
+        until :meth:`close` is done. The steps of the stop before it may fail, or wait on a store
+        until the process is killed."""
+        if self._keeper is not None:
+            return
+        # A thread of its own: the threads the application starts for its work are being ended.
+        self._keeper = threading.Thread(target=self._keep_on, name="audit-keeper", daemon=True)
+        self._keeper.start()
+
+    def _keep_on(self) -> None:
+        while True:
+            for store in self._all():
+                store.keeping = True
+                _kept(store)
+            if self._closed.wait(_KEEP_S):
+                return
 
     def close(self, timeout: float) -> int:
         """Stop accepting records, write what is queued, stop the threads. Returns the number of
@@ -1489,14 +1761,22 @@ class AuditWriter:
         ends = begun + timeout
         for store in stores:
             store.stop(ends)
+        for store in stores:  # before anything here waits for a store
+            _kept(store)
         patient = begun + min(timeout, _CALL_AT_STOP_S)
         for store in stores:
             if not store.join(patient - time.monotonic()):
                 store.end_call()
         # The rest of the budget, the drain's last attempt, and what a cancelled call takes to end.
         last = max(ends, time.monotonic()) + self._retry_s + _LAST_TRY_S + 1.0
+        self._closed.set()
         for store in stores:
-            if not store.join(last - time.monotonic()):
+            ended = store.join(last - time.monotonic())
+            store.given_up = not ended
+            _kept(store)
+            if ended:
+                store.finish()
+            else:
                 log.error(
                     "audit writer did not finish within %.1fs: %d record(s) unwritten",
                     timeout,
@@ -1505,6 +1785,14 @@ class AuditWriter:
         if self._looker is not None:
             self._looker.join(last - time.monotonic())
         return sum(store.pending() for store in stores)
+
+
+def _kept(store: StoreWriter) -> None:
+    """Keep what ``store``'s log lacks; a failure of one keeps no other out."""
+    try:
+        store.keep()
+    except Exception:
+        log.exception("what the audit log in %s lacks was not kept", store.record_db.search_path)
 
 
 _writer_lock = threading.Lock()
@@ -1568,6 +1856,41 @@ def records_missing() -> int:
     return 0 if writer is None else writer.records_missing
 
 
+def kept_error() -> str | None:
+    """What is wrong with the records this node's folder keeps (:attr:`AuditWriter.kept_error`)."""
+    writer = _writer
+    return None if writer is None else writer.kept_error
+
+
+def keep_audit_records() -> None:
+    """The application begins to stop: what the audit log lacks is kept from now on, whatever
+    becomes of the stop (:meth:`AuditWriter.keep_from_now`)."""
+    writer = _writer
+    if writer is not None:
+        writer.keep_from_now()
+
+
+def audit_records_kept[**P](
+    lifespan: "Callable[P, contextlib.AbstractAsyncContextManager[None]]",
+) -> "Callable[P, contextlib.AbstractAsyncContextManager[None]]":
+    """``lifespan``, an application's, with what the audit log lacks kept from the moment it ends,
+    and the writer stopped whatever becomes of its own steps: one may fail, or wait, where the audit
+    store does, for they are often in the same server."""
+
+    @contextlib.asynccontextmanager
+    @wraps(lifespan)
+    async def kept(*args: P.args, **kwargs: P.kwargs) -> "AsyncIterator[None]":
+        try:
+            async with lifespan(*args, **kwargs):
+                yield
+                keep_audit_records()
+        finally:
+            # Nothing, when the lifespan's shutdown came to it.
+            await asyncio.to_thread(shutdown_audit_writer)
+
+    return kept
+
+
 def audit_writer_running() -> bool:
     return _writer is not None
 
@@ -1592,6 +1915,7 @@ def shutdown_audit_writer(timeout: float = 10.0) -> int:
     global _writer
     from provisa.audit.start import close_lane
 
+    keep_audit_records()
     with _writer_lock:
         # The lane first: a start it is committing may still leave an outcome with the writer.
         close_lane(min(timeout, _CALL_AT_STOP_S))

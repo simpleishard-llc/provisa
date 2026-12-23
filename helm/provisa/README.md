@@ -55,11 +55,21 @@ that the lane deploys with `ci-values.yaml`.
 A pod that stops while the audit store is unreachable keeps what it could not write (the gaps in the
 query audit log, and the denials themselves) in its data folder, and a later pod writes it. The chart
 puts that folder on a persistent volume, `<release>-provisa-audit-gaps`, on by default as the query
-audit log is. Every replica mounts it, so it needs a `ReadWriteMany` storage class on storage that
-supports file locks between nodes, such as NFSv4. The storage must also be writable by the pod's user or
-by the group `provisa.auditGaps.volume.fsGroup`; not every storage driver applies that group itself.
+audit log is. The storage must be writable by the pod's user or by the group
+`provisa.auditGaps.volume.fsGroup`; not every storage driver applies that group itself. The claim's
+access mode follows the number of API replicas:
 
-- Without such a class the claim and the pods stay `Pending`. Name a class
+| API replicas | Claim | Needs | On an upgrade |
+| --- | --- | --- | --- |
+| One (`replicaCount: 1`, `hpa.enabled: false`) | `ReadWriteOnce` | Any storage class | The pod stops before the next starts |
+| Several (the default) | `ReadWriteMany` | A shared storage class with file locks between nodes, such as NFSv4 | Pods are replaced in turn |
+
+- Kubernetes does not change the access mode of a claim that exists, so going from one replica to
+  several, or back, fails until the claim fits. If you expect to change, set
+  `provisa.auditGaps.volume.accessMode=ReadWriteMany` from the start. Otherwise wait until the health
+  report shows no missing or kept audit records, delete the claim, and upgrade.
+- Several replicas with an access mode other than `ReadWriteMany` are refused when the chart renders.
+- Without a shared class the claim and the pods of several replicas stay `Pending`. Name a class
   (`provisa.auditGaps.volume.storageClass`) or a claim you have
   (`provisa.auditGaps.volume.existingClaim`).
 - `provisa.auditGaps.volume.enabled=false` turns it off. A pod replaced while the audit store is

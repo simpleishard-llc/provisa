@@ -262,9 +262,17 @@ def test_a_kept_denial_names_the_stage_and_commit_its_environment_has(a, make, t
     async def commit(_pool: Any, _org: str, _env: str, _stamp: int) -> str:
         return "c" * 40
 
+    async def erased(_plane: Any, _users: set[str]) -> dict[str, Any]:
+        return {}
+
     files = _files(tmp_path, lambda _schema: a)
     plane = object()
-    given = {"env_stage": stage, "deployed_commit": commit, "control_plane": lambda: plane}
+    given = {
+        "env_stage": stage,
+        "deployed_commit": commit,
+        "erased": erased,
+        "control_plane": lambda: plane,
+    }
     first = make(gap_files=files, **given)
     a.fails = ConnectionError("store unreachable")
     first.enqueue(dataclasses.replace(_denied(a, 1), meter_pool=plane))

@@ -36,6 +36,7 @@ _refused = _meter.create_counter(
 )
 
 RECORDS_MISSING = "audit_records_missing"
+KEPT_RECORDS = "audit_kept_records"
 STORE_DOWN = "audit_store_down"
 
 
@@ -53,7 +54,7 @@ def count_refused() -> None:
 def audit_warnings() -> list[dict[str, str]]:
     """What this worker has to say of the audit log now; empty while it takes every record."""
     from provisa.audit.start import store_down
-    from provisa.audit.writer import records_missing
+    from provisa.audit.writer import kept_error, records_missing
 
     warnings: list[dict[str, str]] = []
     if store_down():
@@ -70,6 +71,16 @@ def audit_warnings() -> list[dict[str, str]]:
                 "message": "The audit store does not keep up or takes no record: statements have run "
                 "without one. The log will hold a gap entry with their number once the store is "
                 "back",
+            }
+        )
+    if kept_error() is not None:
+        # What it is names paths and schemas: the server's log says it.
+        warnings.append(
+            {
+                "code": KEPT_RECORDS,
+                "message": "Audit records that a stopping server could not write are at risk: the "
+                "folder they are kept in cannot be used, or files there cannot be entered in the "
+                "log. The server's log says why",
             }
         )
     return warnings

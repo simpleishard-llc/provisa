@@ -18,6 +18,12 @@ metadata:
     app: provisa
 spec:
   replicas: {{ .Values.provisa.replicaCount }}
+  {{- if and (eq (include "provisa.auditGapsVolume" .) "true") (not .Values.provisa.auditGaps.volume.existingClaim) (ne (include "provisa.auditGapsAccessMode" .) "ReadWriteMany") }}
+  # One node mounts the gap folder's claim: the pod that has it stops before its successor starts,
+  # which may be on another node.
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app: provisa

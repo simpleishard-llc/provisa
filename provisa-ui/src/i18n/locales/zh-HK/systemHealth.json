@@ -32,6 +32,8 @@
     "copyUrl": "複製 URL",
     "singleAdminTitle": "只有一名平台管理員",
     "singleAdminBody": "如果該帳戶無法存取，只有擁有主機存取權限的營運人員才能恢復管理。請新增第二名：先邀請其加入根組織，再在其中為其指派 platform_admin。",
+    "auditKeptTitle": "停止時保留的審計記錄有遺失風險",
+    "auditKeptBody": "已停止的伺服器未能儲存部分審計記錄，並將其保留在磁碟上。該資料夾無法使用，或其中部分檔案無法錄入審計記錄。原因見伺服器記錄。",
     "auditMissingTitle": "審計記錄正被捨棄",
     "auditMissingBody": "審計儲存庫跟不上或無法存取。查詢仍在執行。恢復後，審計記錄會顯示缺少多少項。",
     "auditStoreDownTitle": "查詢被拒絕：無法儲存審計記錄",

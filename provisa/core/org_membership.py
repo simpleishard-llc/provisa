@@ -26,7 +26,7 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 
 from provisa.core.schema_admin import (
     AWAITING_CHECKOUT,
@@ -614,6 +614,7 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
     """
     from provisa.auth.scram_store import delete_verifier
     from provisa.core.schema_admin import (
+        erased_accounts as erased,
         local_users,
         org_invites,
         user_profiles,
@@ -654,6 +655,10 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
 
     tombstone = tombstone_id(user_id)
     async with admin_db.acquire() as conn:
+        # First, so a record entered from here on takes the tombstone, and one entered before is
+        # there to be given it below. An id removed before, and registered again, is removed again.
+        await conn.execute_core(delete(erased).where(erased.c.tombstone == tombstone))
+        await conn.execute_core(insert(erased).values(tombstone=tombstone, erased_at=func.now()))
         # Tombstone rather than NULL: org_invites.created_by is NOT NULL, and a dangling id is
         # worse than an explicit one. The row stays referentially intact and stops naming anyone.
         await conn.execute_core(
@@ -716,6 +721,22 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
             .values(subject_id=tombstone)
         )
     return {"deleted": user_id, "tombstone": tombstone, "left_orgs": member_org_ids}
+
+
+async def erased_accounts(
+    admin_db: "Database", user_ids: "set[str]"
+) -> "dict[str, datetime]":  # REQ-1312
+    """Which of ``user_ids`` were removed (:func:`remove_account`), and when, the last time."""
+    from provisa.core.schema_admin import erased_accounts as erased
+
+    by_tombstone = {tombstone_id(user_id): user_id for user_id in user_ids}
+    async with admin_db.acquire() as conn:
+        result = await conn.execute_core(
+            select(erased.c.tombstone, erased.c.erased_at).where(
+                erased.c.tombstone.in_(by_tombstone)
+            )
+        )
+        return {by_tombstone[tombstone]: at for tombstone, at in result.fetchall()}
 
 
 def tombstone_id(user_id: str) -> str:  # REQ-1312

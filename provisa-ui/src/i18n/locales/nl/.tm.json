@@ -10633,6 +10633,8 @@
   "nl/syntheticDatasets.json::syntheticDatasets.tableScalePlaceholder": "Dataset scale",
   "nl/syntheticDatasets.json::syntheticDatasets.title": "Synthetic datasets",
   "nl/systemHealth.json::systemHealth.active": "Active",
+  "nl/systemHealth.json::systemHealth.auditKeptBody": "A server that stopped could not save some audit records and keeps them on disk. The folder cannot be used, or some of its files cannot be entered in the audit log. The server's log says why.",
+  "nl/systemHealth.json::systemHealth.auditKeptTitle": "Audit records kept at a stop are at risk",
   "nl/systemHealth.json::systemHealth.auditMissingBody": "The audit store is not keeping up or cannot be reached. Queries still run. Once it is back, the audit log will show how many records are missing.",
   "nl/systemHealth.json::systemHealth.auditMissingTitle": "Audit records are being dropped",
   "nl/systemHealth.json::systemHealth.auditStoreDownBody": "This deployment runs no query without a saved audit record, and the audit store cannot be reached. Queries run again as soon as it is back.",

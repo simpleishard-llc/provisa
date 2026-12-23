@@ -47,6 +47,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from provisa.audit.level import LEVEL_SETTING, guaranteed
+from provisa.audit.store_call import store_call
 from provisa.core import request_deadline
 from provisa.core.read_refusal import ReadRefused
 
@@ -455,7 +456,7 @@ class StartLane:
         from provisa.audit.writer import refusal
 
         try:
-            with request_deadline.within(self._commit_s):
+            with store_call(self._commit_s, store.record_db):
                 await self._insert(store.record_db, [])
         except Exception as exc:
             if not await self._is_gone(store, exc) and time.monotonic() - store.said_at >= SAY_S:
@@ -472,7 +473,7 @@ class StartLane:
         if not names_no_log(exc):
             return False
         try:
-            with request_deadline.within(self._commit_s):
+            with store_call(self._commit_s, store.record_db):
                 if await self._exists(store.record_db):
                     return False
         except Exception as failed:  # asked again with the next failure
@@ -497,7 +498,7 @@ class StartLane:
         from provisa.audit.writer import audit_writer, refusal, store_refuses
 
         try:
-            with request_deadline.within(self._commit_s):
+            with store_call(self._commit_s, store.record_db):
                 ids = await self._insert(store.record_db, [start.row for start in group])
         except Exception as exc:
             if await self._is_gone(store, exc):

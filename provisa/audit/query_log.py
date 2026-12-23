@@ -18,14 +18,16 @@ import hashlib
 import json
 import threading
 from collections.abc import Sequence
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Integer,
     LargeBinary,
     Text,
-    and_,
     bindparam,
     cast,
     column,
@@ -34,16 +36,18 @@ from sqlalchemy import (
     insert,
     literal,
     null,
-    or_,
     select,
     table,
+    update,
 )
 
 from provisa.core import identity_caches
 from provisa.core.schema_org import query_audit_gap, query_audit_log, query_audit_start
 
 if TYPE_CHECKING:
-    from sqlalchemy import Column, ColumnClause, Select, Subquery
+    from datetime import datetime
+
+    from sqlalchemy import Column, ColumnClause, Select, Subquery, Table
     from sqlalchemy.sql.dml import Insert
 
     from provisa.core.database import Database
@@ -339,7 +343,8 @@ def _append_statement(*, once: bool = False) -> "Insert":
     executemany bound, sent and read the result of each row on its own (REQ-2403). A row whose
     statement's start was recorded takes that start's id (REQ-2410), any other the next one.
     ``once``: a row the log holds already is left out. One without a start is known by its org, its
-    time to the microsecond, its role, its surface and its text's hash."""
+    time to the microsecond, its role, its surface, its text's hash, its status and its duration;
+    not by its user, whose id an erasure replaces (REQ-1312)."""
     columns = list(query_audit_log.columns)
     rows = _batch(columns)
     appended = select(
@@ -350,11 +355,19 @@ def _append_statement(*, once: bool = False) -> "Insert":
     )
     if once:
         held = query_audit_log.alias("held")
-        same = ("tenant_id", "logged_at", "role_id", "source", "query_hash")
+        same = (
+            "tenant_id",
+            "logged_at",
+            "role_id",
+            "source",
+            "query_hash",
+            "status_code",
+            "duration_ms",
+        )
+        # Two conditions, each answered by an index of its own.
         appended = appended.where(
-            ~exists().where(
-                or_(held.c.id == rows.c.id, and_(*(held.c[n] == rows.c[n] for n in same)))
-            )
+            ~exists().where(held.c.id == rows.c.id),
+            ~exists().where(*(held.c[n] == rows.c[n] for n in same)),
         )
     return insert(query_audit_log).from_select([c.name for c in columns], appended)
 
@@ -391,10 +404,35 @@ def _gap_statement() -> "Insert":
     )
 
 
-_APPEND = _append_statement()
-_APPEND_ONCE = _append_statement(once=True)
+@dataclass(frozen=True)
+class Written:
+    """What a write to the log did, for one whose commit went unanswered: its transaction, by the
+    number the server's locks know it by, and the last id it gave (None: it added no row)."""
+
+    transaction: int
+    log: "Table"
+    id: int | None
+
+
+#: The writes of the current call whose commit was asked for, when the caller keeps count: a call that
+#: then fails may have made them, and :func:`log_landed` tells.
+committing: "ContextVar[list[Written] | None]" = ContextVar(
+    "provisa_audit_committing", default=None
+)
+
+
+def _marked(append: "Insert") -> "Select[Any]":
+    """``append``, answering what :class:`Written` holds."""
+    written = append.returning(append.table.c.id).cte("written")
+    return select(
+        func.max(written.c.id), func.mod(func.txid_current(), literal(2**32, BigInteger()))
+    )
+
+
+_APPEND = _marked(_append_statement())
+_APPEND_ONCE = _marked(_append_statement(once=True))
 _START = _start_statement()
-_APPEND_GAP = _gap_statement()
+_APPEND_GAP = _marked(_gap_statement())
 ROW_KEYS = {c.name for c in query_audit_log.columns}
 _START_KEYS = {c.name for c in query_audit_start.columns} - {"id"}
 
@@ -405,28 +443,92 @@ def _checked(row: dict, keys: set[str], table: str) -> dict:
     return {**row, "query_text_enc": row["query_text_enc"].hex()}
 
 
+async def _write(pool: "Database", log: "Table", *appends: "Select[Any]") -> None:
+    """Run ``appends`` (:func:`_marked`) in one transaction, noted in :data:`committing` before it
+    is committed."""
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            ids: list[int] = []
+            transaction = 0
+            for append in appends:
+                last, transaction = (await conn.execute_core(append)).one()
+                if last is not None:
+                    ids.append(last)
+            asked = committing.get()
+            if asked is not None:
+                asked.append(Written(int(transaction), log, max(ids, default=None)))
+
+
+async def transactions_running(pool: "Database", transactions: Sequence[int]) -> bool:
+    """Whether the server still has one of ``transactions`` (:class:`Written`) open. Each holds the
+    lock on its own number until it has ended, one that waits to be replicated as it commits
+    included."""
+    locks = table(
+        "pg_locks",
+        column("locktype"),
+        column("transactionid"),
+        column("granted"),
+        schema="pg_catalog",
+    )
+    async with pool.acquire() as conn:
+        result = await conn.execute_core(
+            select(func.count())
+            .select_from(locks)
+            .where(
+                locks.c.locktype == "transactionid",
+                locks.c.granted,
+                cast(cast(locks.c.transactionid, Text()), BigInteger()).in_(transactions),
+            )
+        )
+        return bool(result.scalar())
+
+
+async def log_landed(pool: "Database", written: Written) -> bool | None:
+    """Whether ``written`` was committed. None: its transaction has not
+    ended yet, and until it has nothing it may have written is written again."""
+    if await transactions_running(pool, [written.transaction]):
+        return None
+    if written.id is None:
+        return True
+    # A statement of its own, begun once the transaction is known to have ended: it sees its rows.
+    async with pool.acquire() as conn:
+        result = await conn.execute_core(
+            select(func.count()).select_from(written.log).where(written.log.c.id == written.id)
+        )
+        return bool(result.scalar())
+
+
 async def log_queries(pool: "Database", rows: list[dict]) -> None:  # REQ-074, REQ-689
     """Append a batch of audit rows in one round of the store (the audit writer's insert,
     :mod:`provisa.audit.writer`): one prepared INSERT carrying every row (:func:`_append_statement`),
     one commit. Each row is already complete: query text encrypted, hash computed, ``logged_at``
     the time its statement finished, ``id`` its start's (REQ-2410) or None."""
-    async with pool.acquire() as conn:
-        await conn.execute_core_many(_APPEND, _row_batch(rows))
+    await _write(pool, query_audit_log, _APPEND.params(**_row_batch(rows)))
 
 
-def _row_batch(rows: list[dict]) -> list[dict[str, str]]:
+def _row_batch(rows: list[dict]) -> dict[str, str]:
     batch = [
         {**_checked(row, ROW_KEYS, "query_audit_log"), "logged_at": row["logged_at"].isoformat()}
         for row in rows
     ]
-    return [{"rows": json.dumps(batch)}]
+    return {"rows": json.dumps(batch)}
 
 
 async def log_kept(pool: "Database", rows: list[dict]) -> None:  # REQ-2410
     """Append the rows a process kept at its stop, less those the log holds already: one may have
     been committed as that process, or an earlier one entering them, was ended."""
+    await _write(pool, query_audit_log, _APPEND_ONCE.params(**_row_batch(rows)))
+
+
+async def name_erased(pool: "Database", user_id: str, tombstone: str, until: "datetime") -> None:
+    """Give the rows of ``user_id`` up to ``until`` their ``tombstone``: the one update the log
+    takes (REQ-1312)."""
     async with pool.acquire() as conn:
-        await conn.execute_core_many(_APPEND_ONCE, _row_batch(rows))
+        await conn.execute_core(
+            update(query_audit_log)
+            .where(query_audit_log.c.user_id == user_id, query_audit_log.c.logged_at <= until)
+            .values(user_id=tombstone)
+        )
 
 
 async def log_schema_exists(pool: "Database") -> bool:
@@ -496,8 +598,7 @@ def statements_run() -> "Subquery":  # REQ-2410
 async def log_gaps(pool: "Database", rows: list[dict]) -> None:  # REQ-2410
     """Append the gap entries ``rows``: a period, and how many records the log lacks for it. One the
     log holds already is left out: a process may end, or a call be cut off, as it commits."""
-    async with pool.acquire() as conn:
-        await conn.execute_core_many(_APPEND_GAP, rows)
+    await _write(pool, query_audit_gap, *(_APPEND_GAP.params(**row) for row in rows))
 
 
 async def read_query_text(  # REQ-689

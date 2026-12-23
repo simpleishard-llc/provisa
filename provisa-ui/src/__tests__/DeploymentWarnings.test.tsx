@@ -65,6 +65,7 @@ describe("DeploymentWarnings", () => {
     fetchDeploymentWarnings.mockResolvedValue([
       { code: "audit_store_down", message: "" },
       { code: "audit_records_missing", message: "" },
+      { code: "audit_kept_records", message: "" },
     ]);
     render(<DeploymentWarnings />);
     expect(await screen.findByTestId("audit-store-down-warning")).toHaveTextContent(
@@ -72,6 +73,9 @@ describe("DeploymentWarnings", () => {
     );
     expect(screen.getByTestId("audit-records-missing-warning")).toHaveTextContent(
       t("systemHealth.auditMissingBody"),
+    );
+    expect(screen.getByTestId("audit-kept-records-warning")).toHaveTextContent(
+      t("systemHealth.auditKeptBody"),
     );
     expect(screen.queryByTestId("single-platform-admin-warning")).toBeNull();
   });

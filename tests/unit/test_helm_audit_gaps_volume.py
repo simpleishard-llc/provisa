@@ -72,6 +72,43 @@ def test_by_default_the_gap_folder_is_on_a_claim_every_replica_mounts(monkeypatc
     assert pod["securityContext"]["fsGroup"] == 1000  # the containers do not run as root
 
 
+def _strategy(documents: list[dict]) -> str | None:
+    (deployment,) = [
+        d
+        for d in documents
+        if d.get("kind") == "Deployment" and d["metadata"]["name"] == "rel-provisa"
+    ]
+    return deployment["spec"].get("strategy", {}).get("type")
+
+
+def test_one_replica_needs_no_shared_storage_and_stops_before_its_successor_starts():
+    documents = _rendered("provisa.replicaCount=1,provisa.hpa.enabled=false")
+    claim = _claims(documents)["rel-provisa-audit-gaps"]
+    assert claim["spec"]["accessModes"] == ["ReadWriteOnce"]
+    assert _strategy(documents) == "Recreate"
+    assert _strategy(_rendered()) is None
+
+
+@pytest.mark.parametrize("several", ["provisa.replicaCount=3", "provisa.hpa.enabled=true"])
+def test_several_replicas_share_a_claim_and_none_only_one_node_mounts(several):
+    one = "provisa.replicaCount=1,provisa.hpa.enabled=false"
+    claim = _claims(_rendered(one, several))["rel-provisa-audit-gaps"]
+    assert claim["spec"]["accessModes"] == ["ReadWriteMany"]
+    refused = _render(*_LOCAL, several, "provisa.auditGaps.volume.accessMode=ReadWriteOnce")
+    assert refused.returncode != 0
+    assert "every replica must mount the same volume" in refused.stderr
+
+
+def test_the_access_mode_given_is_used():
+    documents = _rendered(
+        "provisa.replicaCount=1,provisa.hpa.enabled=false,"
+        "provisa.auditGaps.volume.accessMode=ReadWriteMany"
+    )
+    claim = _claims(documents)["rel-provisa-audit-gaps"]
+    assert claim["spec"]["accessModes"] == ["ReadWriteMany"]
+    assert _strategy(documents) is None
+
+
 def test_a_data_volume_holds_the_gap_folder_itself(monkeypatch):
     documents = _rendered("encryption.dataVolume.enabled=true")
     pod = _pod(documents)

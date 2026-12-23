@@ -141,12 +141,15 @@ def test_a_gap_entry_that_cannot_be_written_is_tried_again_and_loses_no_count(sm
     assert [row["missing"] for row in gaps.rows] == [1]
 
 
-def test_a_denial_and_an_admins_statement_are_not_dropped(small, store):
+def test_a_denial_and_an_admins_statement_fail_their_request_and_are_counted(small, store, gaps):
     _fill(small, store)
     for record in (_denial(3), _record(4, kind="admin")):
         with request_deadline.within(0.2), pytest.raises(AuditQueueFull):
             small.enqueue(record)
-    assert small.records_missing == 0
+    assert small.records_missing == 2
+    store.gate.set()
+    _until(lambda: small.records_missing == 0)
+    assert sum(row["missing"] for row in gaps.rows) == 2
 
 
 def test_a_dropped_record_is_still_metered_and_its_grants_marked(store, gaps):
