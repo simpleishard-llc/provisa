@@ -66,7 +66,7 @@ _COLUMNS = [
         "ARRAY[TIMESTAMPTZ '2026-10-09 12:34:56.123456+02']",
         # REQ-2050: an instant's element is timestamptz, written in the timestamp form, in UTC.
         (1, "timestamptz", "timestamp with time zone[]"),
-        ["2026-10-09T10:34:56.123456"],  # the same instant, in UTC
+        ["2026-10-09T10:34:56.123456+00:00"],  # the same instant, in UTC
     ),
     ("blobs", "bytea[]", "ARRAY['\\x00ff'::bytea]", (1, "bytea", "bytea[]"), ["\\x00ff"]),
     (
@@ -242,7 +242,7 @@ def test_a_replica_lands_every_nested_column_as_jsonb_by_the_same_expressions(pg
         cur.execute(f'SELECT amounts, seen_tz, ship_to FROM "{schema}".orders_replica WHERE id = 1')
         amounts, seen_tz, ship_to = cur.fetchone()
         assert amounts == ["12345678901234567.89", "0.10"]
-        assert seen_tz == ["2026-10-09T10:34:56.123456"]
+        assert seen_tz == ["2026-10-09T10:34:56.123456+00:00"]
         assert ship_to == {"city": "Oslo", "zip": "0150"}
         cur.execute(f'SELECT amounts::text FROM "{schema}".orders_replica WHERE id = 1')
         assert json.loads(cur.fetchone()[0]) == ["12345678901234567.89", "0.10"]
