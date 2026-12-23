@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import os
 import socket
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -112,9 +113,58 @@ INSTANCE_WRITER: str = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[
 # writer's claim is reclaimed promptly. Renewed by the heartbeat during a long refresh.
 DEFAULT_LEASE_SECONDS: int = 120
 
+#: The claims this process holds, by (state store, view): the store, the writer, and the
+#: definition version its build writes the stored rows as once it has begun to write them (None
+#: before). A process that stops releases each (:func:`release_held`): a build it abandons -- a
+#: scheduler job or background build the shutdown does not wait for -- leaves no live lease that
+#: keeps the next process from building the view until the lease runs out.
+_HELD: dict[tuple[int, str], tuple["Database", str, str | None]] = {}
+_HELD_LOCK = threading.Lock()
+
+
+def _hold(store: "Database", mv_id: str, writer: str, written: str | None) -> None:
+    with _HELD_LOCK:
+        _HELD[(id(store), mv_id)] = (store, writer, written)
+
+
+def _drop(store: "Database", mv_id: str, writer: str) -> None:
+    with _HELD_LOCK:
+        held = _HELD.get((id(store), mv_id))
+        if held is not None and held[1] == writer:
+            del _HELD[(id(store), mv_id)]
+
+
+def note_written(store: "Database", mv_id: str, writer: str, definition_version: str) -> None:
+    """The build holding ``writer``'s claim on ``mv_id`` has begun to write the stored rows, as
+    ``definition_version``: released unfinished, they are no definition's."""
+    _hold(store, mv_id, writer, definition_version)
+
+
+async def release_held(store: "Database", error: str) -> list[str]:
+    """Release every claim this process holds on ``store``, as a failed refresh releases its own
+    (:func:`release_refresh`, with ``error``): what the process stops with is built by the next
+    one at once. The ids of the views released."""
+    with _HELD_LOCK:
+        mine = [(k, v) for k, v in _HELD.items() if k[0] == id(store)]
+        for key, _ in mine:
+            del _HELD[key]
+    released: list[str] = []
+    for (_store_id, mv_id), (_store, writer, written) in mine:
+        if await release_refresh(store, mv_id, writer, error, written=written):
+            released.append(mv_id)
+    return released
+
 
 #: What the record says the stored rows are of while a build of another definition replaces them.
 _BUILDING = "building:"
+#: What the record says the stored rows are of once a build has written them and then failed: they
+#: are the view's under no definition, its own included. Never NULL, which says rows copied in.
+_UNFINISHED = "unfinished:"
+
+
+def unfinished_build(definition_version: str) -> str:
+    """What a record names the rows a build of ``definition_version`` wrote and did not finish."""
+    return f"{_UNFINISHED}{definition_version}"
 
 
 async def claim_refresh(
@@ -162,6 +212,7 @@ async def claim_refresh(
         held.is_(None),
         held == definition_version,
         held.startswith(_BUILDING, autoescape=True),
+        held.startswith(_UNFINISHED, autoescape=True),
     ]
     if replaces is not None:
         of_no_finished_build.append(held == replaces)
@@ -194,7 +245,10 @@ async def claim_refresh(
     )
     async with store.acquire() as conn:
         result = await conn.execute_core(stmt)
-    return result.rowcount == 1
+    if result.rowcount == 1:
+        _hold(store, mv_id, writer, None)
+        return True
+    return False
 
 
 async def renew_lease(
@@ -259,6 +313,8 @@ async def commit_refresh(
     )
     async with store.acquire() as conn:
         result = await conn.execute_core(stmt)
+    # Committed, or its lease lost: either way the claim is no longer this writer's to release.
+    _drop(store, mv_id, writer)
     return result.rowcount == 1
 
 
@@ -267,17 +323,26 @@ async def release_refresh(
     mv_id: str,
     writer: str,
     error: str | None,
+    *,
+    written: str | None = None,
 ) -> bool:
     """Release a claim without a successful commit (refresh failed). Clears the lease and
     marks the row stale so the next instance can reclaim immediately. Fenced on ``writer`` so
-    a superseded writer never resets a row a newer claim already owns."""
-    stmt = (
-        update(_mvt)
-        .where(_mvt.c.mv_id == mv_id, _mvt.c.writer == writer)
-        .values(status="stale", last_error=error, writer=None, lease_until=None)
-    )
+    a superseded writer never resets a row a newer claim already owns. ``written``: the definition
+    version of a build that failed after it wrote the stored rows, which are then no definition's
+    (:func:`unfinished_build`); None for one that wrote nothing, whose record stays as it was."""
+    values: dict[str, Any] = {
+        "status": "stale",
+        "last_error": error,
+        "writer": None,
+        "lease_until": None,
+    }
+    if written is not None:
+        values["materialized_definition_version"] = unfinished_build(written)
+    stmt = update(_mvt).where(_mvt.c.mv_id == mv_id, _mvt.c.writer == writer).values(**values)
     async with store.acquire() as conn:
         result = await conn.execute_core(stmt)
+    _drop(store, mv_id, writer)
     return result.rowcount == 1
 
 
@@ -346,7 +411,8 @@ async def built_at(store: Database, mv_ids: list[str]) -> dict[str, datetime]:
 async def stored_version(store: Database, mv_id: str) -> str | None:
     """The version of the definition this region's stored rows of ``mv_id`` were built from, as its
     record (``store``: the region's state store) gives it: ``building:<version>`` while a build of
-    that version replaces them; None where the record names none (no build, or rows copied in)."""
+    that version replaces them, ``unfinished:<version>`` once one has written them and failed; None
+    where the record names none (no build, or rows copied in)."""
     async with store.acquire() as conn:
         row = (
             await conn.execute_core(
@@ -360,7 +426,9 @@ def finished_build_of_another(version: str | None, definition_version: str) -> b
     """Whether a record naming ``version`` holds the finished build of another definition than
     ``definition_version``."""
     return (
-        version is not None and version != definition_version and not version.startswith(_BUILDING)
+        version is not None
+        and version != definition_version
+        and not version.startswith((_BUILDING, _UNFINISHED))
     )
 
 
