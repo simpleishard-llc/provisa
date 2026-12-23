@@ -296,9 +296,8 @@ async def documents_template(demo: "PublishedDemo", org_id: str) -> list[str]:
     record its sandbox is given held no build of it, and the sandbox was refused (hasuramigration:
     entity_links__store, run 51095907360).
 
-    Returns what kept them from loading, or the entities or entity views then not built, each
-    with why; empty when the demo ships no documents or they loaded and every entity view is
-    built."""
+    Returns what kept them from loading, or the entities then not built, each with why; empty
+    when the demo ships no documents or they loaded and every entity is built."""
     import logging
 
     from provisa.api import demo_context
@@ -322,24 +321,32 @@ async def documents_template(demo: "PublishedDemo", org_id: str) -> list[str]:
         await domain_tables.first_builds(state)
     finally:
         reset_current_org(token)
-    failed = await build_entities(template_seed(org_id), org_id)
-    if failed:
-        return failed
-    return await entity_views_unbuilt(org_id)
+    return await build_entities(template_seed(org_id), org_id)
 
 
 async def entity_views_unbuilt(org_id: str) -> list[str]:
-    """Each entity view registered in template ``org_id`` its record does not hold as built, with
-    why (REQ-2281): a failed build of one is recorded on the view, not raised, and its sandbox is
-    refused it (demo_replicas.carry_entity_view_builds). Named here, the template is not ready."""
+    """Each entity view template ``org_id``'s model registers that its record does not hold as
+    built, with why (REQ-2281): what an open asks of the record, by which its sandbox is refused
+    (demo_replicas.carry_entity_view_builds). A failed build of one is recorded on the view, not
+    raised. Named here, the template is not ready. The views are the model's, as the open's are:
+    one this process has not loaded, or a demo's entities of which none is registered, is named
+    too."""
     from provisa.api.app import state
     from provisa.api.demo_template_views import _unbuilt
     from provisa.core.request_context import reset_current_org, set_current_org
-    from provisa.entities.views import view_of_build
+    from provisa.core.view_builds import view_build_id
+    from provisa.entities.served import VIEW_SCHEMA
+    from provisa.entities.views import registered
 
+    declared = demo_entities(template_seed(org_id))
     token = set_current_org(org_id)
     try:
-        ids = {mv.id for mv in state.mv_registry.all() if view_of_build(mv) is not None}
+        assert state.model_db is not None, "a template's model store is bound with its runtime"
+        async with state.model_db.acquire() as conn:
+            held = await registered(conn)
+        ids = {view_build_id(VIEW_SCHEMA, name) for name, row in held.items() if not row["retired"]}
+        if declared and not ids:
+            return [f"no view is registered of its entities: {', '.join(declared)}"]
         return await _unbuilt(state, ids, {})
     finally:
         reset_current_org(token)
@@ -574,11 +581,20 @@ async def rebuild_template(directory: Path, seed: Any, conn: Any, engine: Any) -
     the source ids whose change feed could not be reached. The rebuild gives every table a new
     id, and its result tables name relations under those ids: a template served as built, holding
     its runs, lost them at its runtime's first build, and every sandbox cloned from it after that
-    had none. A bundle of a demo that profiles and carries no runs is refused by name."""
+    had none. A bundle of a demo that profiles and carries no runs is refused by name.
+
+    A template imported from the demo image is not rebuilt: its model is that configuration
+    already, as its preparation left it, with what the preparation added -- the record of every
+    view it built, its documents and what cites them -- and its addresses are written at each open
+    (:func:`settle_template`). Its runtime's build here loads it. Rebuilt, it lost them: an open
+    builds the runtime first, and then found no record of the entity views it carries and was
+    refused (reviews, groupexposure, hasuramigration, cloudpolicy: run 51291467491)."""
     from provisa.core.config_loader import rebuild_from_config
     from provisa.profiler.carry import results_path
     from provisa.term_finding.carry import scans_path
 
+    if from_image():
+        return []
     carried = None
     if demo_profilers(directory):
         carried = results_path(directory)
@@ -2355,6 +2371,12 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
     finally:
         reset_current_org(token)
     if not exporting:
+        # REQ-2281: the last thing asked, of the record as an open will find it: whatever ran
+        # since the entities were built, a template lacking a view's build is not ready.
+        unbuilt = await entity_views_unbuilt(org_id)
+        if unbuilt:
+            log.error("demo template %s: entity views not built: %s", demo.name, "; ".join(unbuilt))
+            return False
         # REQ-2006: the record says which demo version the template is (_templated, _built_for),
         # on every tier: a regions tier's unrecorded template read as another version's, and the
         # next open retired it and built it again. The next start serves it as it is built

@@ -118,13 +118,14 @@ async def _unbuilt(state: Any, ids: set[str], unresolved: dict[str, str]) -> lis
         if not any(r.status == "refreshing" and r.lease_until > now for r in rows):
             break
         await asyncio.sleep(_POLL_S)
-    fresh = {r.mv_id for r in rows if r.status == "fresh"}
+    recorded = {r.mv_id: r.status for r in rows}
+    fresh = {mv_id for mv_id, status in recorded.items() if status == "fresh"}
     out = []
     for mv_id in sorted(ids - fresh):
         mv = state.mv_registry.get(mv_id)
         if mv is None:
             why = "not registered"
         else:
-            why = unresolved.get(mv_id) or mv.last_error or mv.status.value
+            why = unresolved.get(mv_id) or mv.last_error or recorded.get(mv_id, "no build recorded")
         out.append(f"{mv_id}: {why}")
     return out
