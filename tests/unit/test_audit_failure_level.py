@@ -936,10 +936,10 @@ async def test_a_grpc_stream_its_client_closes_is_recorded_with_the_rows_read(mo
     assert source.count("await _record_closed(") == 3  # each of its streams
 
 
-@pytest.mark.parametrize("fails", ["residency", "execute", "first batch"])
+@pytest.mark.parametrize("fails", ["residency", "execute", "first batch", "source"])
 async def test_a_grpc_read_that_fails_before_its_first_row_has_its_outcome(monkeypatch, fails):
-    """The engine's route, past the statement's committed start: its source cannot be landed, the
-    engine refuses the statement, or its first batch fails."""
+    """Past the statement's committed start. On the engine's route its source cannot be landed, the
+    engine refuses the statement, or its first batch fails; on the direct route its source does."""
     from provisa.api import generated_plan
     from provisa.federation import live_concurrency, query_residency
     from provisa.grpc import query_ir, server
@@ -970,10 +970,16 @@ async def test_a_grpc_read_that_fails_before_its_first_row_has_its_outcome(monke
 
         return Stream()
 
+    async def open_stream(*_a: Any) -> None:
+        raise RuntimeError("no such table")
+
     plan = SimpleNamespace(
+        source_id="pg",
+        handles=lambda _state: SimpleNamespace(open_stream=open_stream),
+        bound_statement=lambda _pools: None,
         materialize=None,
         cache_hit=None,
-        route=Route.ENGINE,
+        route=Route.DIRECT if fails == "source" else Route.ENGINE,
         auto_deliver=None,
         physical_sql="s",
         physical_tree=None,
@@ -994,6 +1000,7 @@ async def test_a_grpc_read_that_fails_before_its_first_row_has_its_outcome(monke
         (_pipeline, "_govern_and_route_compiled", governed),
         (_pipeline, "require_governed_plan", lambda _plan: None),
         (_pipeline, "engine_statement", lambda *_a: None),
+        (start_mod, "commit_start", lambda _pending: None),
         (_pipeline, "response_cache_tee", lambda *_a, **_k: None),
         (query_residency, "ensure_rows_resident", land),
         (query_residency, "pushdown_row_materialize", nothing),
@@ -1029,7 +1036,8 @@ async def test_a_grpc_read_that_fails_before_its_first_row_has_its_outcome(monke
 
         def __init__(self) -> None:
             self._state = SimpleNamespace(
-                federation_engine=SimpleNamespace(execute_engine_sync=execute)
+                federation_engine=SimpleNamespace(execute_engine_sync=execute),
+                source_pools=SimpleNamespace(has=lambda _s: True, supports_stream=lambda _s: True),
             )
 
         async def _delivery_or_abort(self, _context: Any, _role: str) -> Any:
