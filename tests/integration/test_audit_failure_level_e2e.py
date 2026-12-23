@@ -301,14 +301,18 @@ def test_what_the_compiled_adapter_answers_is_dropped_and_counted_too(best_effor
         return served() == before + 1
 
     _until(kept, "the adapter never answered the read")
+    first = sum(best_effort.settled())
+    ask()
     before = sum(best_effort.settled())
+    each = before - first  # the records one such request leaves
+    assert each >= 1
     gaps = best_effort.missing()
     begun = served()
     with best_effort.down():
         for _ in range(30):
             ask()
         assert served() - begun == 30
-    assert sum(best_effort.settled()) == before + 30
+    assert sum(best_effort.settled()) == before + 30 * each
     assert best_effort.missing() > gaps
 
 
