@@ -1397,12 +1397,16 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         # A statement with no result set (a data write without RETURNING) reports how many rows
         # it changed; the server's count is the only place that is known.
         affected = None if res.status == ExecStatus.TUPLES_OK else res.command_tuples
-        return QueryResult(
+        result = QueryResult(
             rows=held.rows_read(res, shapes),
             column_names=names,
             column_types=self._column_types(held, oids, shapes),
             rowcount=affected,
         )
+        raw = None if shapes else _raw_rows(held.conn, res)
+        if raw is not None:
+            result.libpq_columns = list(zip(oids, raw.kinds, strict=True))
+        return result
 
     async def generated_columns(self, schema: str | None, table: str):  # REQ-2167
         from provisa.executor.drivers.base import GeneratedColumn

@@ -42,15 +42,17 @@ deadline, as a PostgreSQL read waits for its connection."""
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import logging
+import re
 import secrets
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from provisa.compiler.naming import POSTGRAPHILE_OPERATORS
 from provisa._encoders import bind, http_graphql, redis
@@ -75,6 +77,10 @@ _ENTRIES = 4096
 _BYTES = 64 * 1024 * 1024
 
 _FAILURE_HEADER = "x-provisa-kept-failure"
+
+_PATH = "/data/graphql"
+#: The paths whose reads the adapter answers.
+_PATHS = (_PATH, "/data/sql")
 
 #: Two values of each kind a kept read binds. A text's second is an ISO timestamp (REQ-1877,
 #: amended 2026-12-14): a place where the compiler reads a date apart from other text, a column
@@ -103,10 +109,15 @@ _COMPARISONS = frozenset(
 _BY_PK = ("_by_pk", "ByPk")
 #: Stands for the client's origin in the headers the CORS policy writes.
 _ORIGIN = "https://origin.invalid"
-#: Stands for how old the response cache's answer is.
-_AGE = b"{age}"
-#: Stands for what an answer says of itself.
-_WARNED = b"{warned}"
+#: What stands for each value an answer's headers have of its own, and what the adapter calls it.
+_AGE, _WARNED, LENGTH = b"{age}", b"{warned}", b"{length}"
+_PLACES: dict[bytes, Literal["length", "age", "warned", "origin"]] = {
+    _AGE: "age",
+    _WARNED: "warned",
+    LENGTH: "length",
+    _ORIGIN.encode(): "origin",
+}
+_PLACE = re.compile(b"(" + b"|".join(re.escape(place) for place in _PLACES) + b")")
 
 
 @dataclass(frozen=True)
@@ -118,21 +129,11 @@ class _ServerFacts:
     access_log: bool
 
 
-@dataclass(frozen=True)
-class _Headers:
-    """An answer's headers as they are written after its Date; for a page of another origin,
-    before and after that origin; and of an answer the response cache gave, both the same way
-    around its age as well, and of one that says something of itself, around that."""
-
-    own: bytes
-    to_origin: tuple[bytes, bytes]
-    hit: _Valued
-    warned: _Valued
-
-
-#: An answer's headers around a value of its own; for a page of another origin, around that value
-#: and then around the origin.
-_Valued = tuple[tuple[bytes, bytes], tuple[bytes, bytes, bytes]]
+#: An answer's headers as they are written after its Date: each stretch of text, and between them the
+#: name of the value that stands there. To its own origin's client, then to a page of another.
+_Place = Literal["text", "length", "age", "warned", "origin"]
+_Parts = list[tuple[_Place, bytes]]
+_Written = tuple[_Parts, _Parts]
 
 
 @dataclass
@@ -218,7 +219,7 @@ class _Serving:
     def settled(self, org_id: str, request: _Asked, role: str | None) -> bool:
         """Whether ``request`` is already known: its read is kept, or is not one that is."""
         org = self._orgs.get(org_id)
-        if org is not None and org.holds(request.headers, request.body, role):
+        if org is not None and org.holds(request.path, request.headers, request.body, role):
             return True
         with self._lock:
             return (
@@ -226,7 +227,7 @@ class _Serving:
                 and request.refused(org_id, role) in self._refused
             )
 
-    def refuse(self, observed: Observed, org_id: str, role: str | None) -> None:
+    def refuse(self, observed: Begun, org_id: str, role: str | None) -> None:
         """Compile the observed request no more to find that its read is not kept."""
         with self._lock:
             if self._refused_under != observed.generation or len(self._refused) >= _ENTRIES:
@@ -236,7 +237,7 @@ class _Serving:
 
     def keep(
         self,
-        observed: Observed,
+        observed: Begun,
         state: Any,
         org_id: str,
         role: str | None,
@@ -249,7 +250,7 @@ class _Serving:
         from provisa.auth.wiring import resolve_default_org_id
 
         front = _Front(observed.generation, resolve_default_org_id(state.config), role is not None)
-        headers = self._answer_headers(state)
+        answers = [self._answers_at(state, path) for path in _PATHS]
         with self._lock:
             if not self._open or model_epochs.current() != observed.generation:
                 return False
@@ -258,7 +259,7 @@ class _Serving:
                 org = self._orgs[org_id] = http_graphql.Org(org_id, _ENTRIES, _BYTES)
                 self._front = None
             if self._front != front:
-                published = self._built(state, front, headers)
+                published = self._built(state, front, *answers)
                 if published is None:
                     return False
                 self.adapter.publish(published)
@@ -267,7 +268,16 @@ class _Serving:
             org.publish(epochs)
             asked = observed.asked
             keep = org.keep if observed.hit is None else org.keep_cached
-            return keep(self.adapter, asked.headers, asked.body, role, *read, epochs=epochs, **kept)
+            return keep(
+                self.adapter,
+                asked.path,
+                asked.headers,
+                asked.body,
+                role,
+                *read,
+                epochs=epochs,
+                **kept,
+            )
 
     def answers(self, url: str) -> redis.Store | None:
         """The response cache at ``url``; None for a URL that asks for what the adapter's client
@@ -293,34 +303,44 @@ class _Serving:
         with self._lock:
             return self._answers.setdefault(url, answers)
 
-    def _answer_headers(self, state: Any) -> _Headers:
-        """What is written after an answer's Date."""
-        own, to_origin = self._headers_of(state, _ANSWER_HEADERS)
-        return _Headers(
-            own,
-            _around(to_origin, _ORIGIN.encode()),
-            _valued(self._headers_of(state, _hit_headers(_AGE)), _AGE),
-            _valued(self._headers_of(state, _ANSWER_HEADERS, warned=_WARNED), _WARNED),
+    def _answers_at(self, state: Any, path: str) -> http_graphql.Answers:
+        """How the requests to ``path`` are answered."""
+        from provisa.core.limits import http_transport_for_path, request_timeout_for
+
+        transport = http_transport_for_path(path)
+        assert transport is not None  # each of _PATHS is a transport's (core/limits.py)
+        graphql = path == _PATH
+        answer = ANSWER_HEADERS if graphql else SQL_ANSWER_HEADERS
+        return http_graphql.Answers(
+            timeout_s=request_timeout_for(transport),
+            headers=self._headers_of(state, path, answer),
+            hit=self._headers_of(state, path, _hit_headers(_AGE)) if graphql else None,
+            warned=self._headers_of(state, path, answer, warned=_WARNED),
         )
 
     def _headers_of(
-        self, state: Any, answer: list[tuple[bytes, bytes]], warned: bytes | None = None
-    ) -> tuple[bytes, bytes]:
+        self,
+        state: Any,
+        path: str,
+        answer: list[tuple[bytes, bytes]],
+        warned: bytes | None = None,
+    ) -> _Written:
         """An answer's headers, and those of one to a page of another origin: the server's, the
         route's, the response middleware's (``warned`` its warnings, when it has any), then the
         CORS policy's."""
         from provisa.api.middleware.cors import headers_to
         from provisa.api.middleware.response_headers import WARNINGS_HEADER, request_headers
 
-        own = [*self.facts.headers, *answer, *request_headers(state, "/data/graphql")]
+        own = [*self.facts.headers, *answer, *request_headers(state, path)]
         if warned is not None:
             own.append((WARNINGS_HEADER, warned))
-        return _written(own), _written(headers_to(_ORIGIN, own))
+        return _parts(own), _parts(headers_to(_ORIGIN, own))
 
-    def _built(self, state: Any, front: _Front, headers: _Headers) -> http_graphql.Front | None:
+    def _built(
+        self, state: Any, front: _Front, graphql: http_graphql.Answers, sql: http_graphql.Answers
+    ) -> http_graphql.Front | None:
         from provisa.audit.context import ANONYMOUS_USER
         from provisa.auth import kept_principals
-        from provisa.core.limits import request_timeout_for
         from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
         secured = None
@@ -345,13 +365,10 @@ class _Serving:
             home=front.home,
             secured=secured,
             anonymous=ANONYMOUS_USER,
-            timeout_s=request_timeout_for("graphql"),
+            graphql=graphql,
+            sql=sql,
             batch_rows=_STREAM_BATCH_ROWS,
             dated=self.facts.dated,
-            headers=headers.own,
-            origin_headers=headers.to_origin,
-            hit_headers=headers.hit,
-            warned_headers=headers.warned,
             access_log=self.facts.access_log,
             rates=state.request_rates.rates,
         )
@@ -409,10 +426,8 @@ class _Serving:
             egress.report(org_id, sent)
         for org_id, source_id in self.adapter.take_answered():
             source_indexes.answered_in(state, org_id, source_id)
-        for ip, port, status in self.adapter.take_log():
-            _access.info(
-                '%s - "%s %s HTTP/%s" %d', f"{ip}:{port}", "POST", "/data/graphql", "1.1", status
-            )
+        for ip, port, path, status in self.adapter.take_log():
+            _access.info('%s - "%s %s HTTP/%s" %d', f"{ip}:{port}", "POST", path, "1.1", status)
         for name, why in self.adapter.take_cut():
             log.warning("GraphQL root %r failed part way: %s", name, why)
         for traced in self.adapter.take_traces():
@@ -436,28 +451,21 @@ class _Serving:
                 # and Python's own read of the windows decides each request.
                 log.exception("the debug-trace windows were not read; no kept read is served")
                 windows = "unread"
-        seen = (request_headers(state, "/data/graphql"), windows)
+        seen = ([request_headers(state, path) for path in _PATHS], windows)
         if seen != self._unannounced:
             self._unannounced = seen
             if not first:
                 model_epochs.moved()
 
 
-def _written(headers: list[tuple[bytes, bytes]]) -> bytes:
-    return b"".join(name + b": " + value + b"\r\n" for name, value in headers)
-
-
-def _around(text: bytes, value: bytes) -> tuple[bytes, bytes]:
-    before, found, after = text.partition(value)
-    assert found  # written there; the CORS policy allows credentials, so it names the origin
-    return before, after
-
-
-def _valued(headers: tuple[bytes, bytes], value: bytes) -> _Valued:
-    """``_headers_of``'s two around ``value``."""
-    own, to_origin = headers
-    first, rest = _around(to_origin, value)
-    return _around(own, value), (first, *_around(rest, _ORIGIN.encode()))
+def _parts(headers: list[tuple[bytes, bytes]]) -> _Parts:
+    """``headers`` as they are written, each value of an answer's own by its name."""
+    text = b"".join(name + b": " + value + b"\r\n" for name, value in headers)
+    return [
+        (_PLACES[part], b"") if part in _PLACES else ("text", part)
+        for part in _PLACE.split(text)
+        if part
+    ]
 
 
 _serving: _Serving | None = None
@@ -522,21 +530,25 @@ def served() -> int:
 # -- one request, observed ------------------------------------------------------------------------
 
 
-#: An org, its principal's role, a body, and the names of the headers sent with it.
-_Refused = tuple[str, str | None, bytes, tuple[str, ...]]
+#: A path, an org, its principal's role, a body, and the names of the headers sent with it.
+_Refused = tuple[str, str, str | None, bytes, tuple[str, ...]]
+
+
+#: The headers whose values, not their presence alone, say whether the adapter reads a request.
+_READ_HEADERS = ("accept", "content-type", "x-provisa-role", "x-org-provisa")
 
 
 @dataclass(frozen=True)
 class _Asked:
+    path: str
     headers: list[tuple[str, str]]
     body: bytes
 
     def refused(self, org_id: str, role: str | None) -> _Refused:
         sent = (
-            f"{name}:{value}" if name in ("accept", "x-provisa-role", "x-org-provisa") else name
-            for name, value in self.headers
+            f"{name}:{value}" if name in _READ_HEADERS else name for name, value in self.headers
         )
-        return org_id, role, self.body, tuple(sorted(sent))
+        return self.path, org_id, role, self.body, tuple(sorted(sent))
 
 
 @dataclass(frozen=True)
@@ -551,15 +563,80 @@ class _Decided:
 
 
 @dataclass
-class Observed:
-    """A request the Python pipeline answers, and what it decided in doing so."""
+class Begun:
+    """A request the Python pipeline is to answer, whose next like the adapter may be given."""
 
     generation: int
     asked: _Asked
     secured: bool
     records: list[AuditRecord]
-    fields: list[Any] = field(default_factory=list)  # endpoint._StreamedField, as answered
     hit: Any = None  # cache.store.CachedResult, when the response cache answered
+
+    def give(
+        self,
+        serving: _Serving,
+        raw_request: Request,
+        state: Any,
+        org_id: str,
+        principal: str | None,
+        read: tuple[Any, ...],
+        *,
+        limit_s: float | None,
+        record: AuditRecord | None,
+        **more: Any,
+    ) -> None:
+        """Give the adapter the read. ``limit_s``: its role's own time limit, in place of the
+        transport's; ``record``: the whole request's, when each statement's is not the only one."""
+        from provisa.audit.writer import audit_writer
+        from provisa.security.sni import org_from_host
+
+        host = raw_request.headers.get("host", "")
+        serving.adapter.host(host, org_from_host(host))
+        if not serving.keep(
+            self,
+            state,
+            org_id,
+            principal,
+            read,
+            role_limit_ms=None if limit_s is None else int(limit_s * 1000),
+            rate=_rate_of(raw_request, state),
+            record=None if record is None else kept_reads.owed(record),
+            queue=audit_writer().queue,
+            **more,
+        ):
+            raise kept_reads.Pythons(
+                "the adapter does not read such a request, or a change overtook it"
+            )
+
+
+def serving_for(begun: Begun) -> _Serving:
+    """The adapter that may be given ``begun``'s read."""
+    from provisa.auth import kept_principals
+
+    if _serving is None or not _serving.serving:
+        raise kept_reads.Pythons("the application is stopping")
+    if begun.secured and kept_principals.opened() is None:
+        raise kept_reads.Pythons("no principal is kept here")
+    return _serving
+
+
+@contextlib.contextmanager
+def refuse_from_now(
+    serving: _Serving, begun: Begun, org_id: str, principal: str | None
+) -> Generator[None]:
+    """Compile ``begun``'s request no more when what is enclosed finds that its read is Python's."""
+    try:
+        yield
+    except kept_reads.Pythons:
+        serving.refuse(begun, org_id, principal)
+        raise
+
+
+@dataclass
+class Observed(Begun):
+    """A GraphQL request the Python pipeline answers, and what it decided in doing so."""
+
+    fields: list[Any] = field(default_factory=list)  # endpoint._StreamedField, as answered
     limit_s: float | None = None
     decided: _Decided | None = None
     warnings: list[ServerWarning] = field(default_factory=list)  # what the answer says of itself
@@ -583,18 +660,13 @@ class Observed:
             log.debug("a GraphQL read is not kept: %s", why)
 
     def _keep(self, raw_request: Request, state: Any, request: Any, response: Any) -> None:
-        from provisa.auth import kept_principals
         from provisa.core.request_context import require_current_org
 
-        serving, decided = _serving, self.decided
-        if serving is None or not serving.serving:
-            raise kept_reads.Pythons("the application is stopping")
+        serving, decided = serving_for(self), self.decided
         if decided is None or self.limit_s is None or not self.fields:
             raise kept_reads.Pythons("it was not answered as a streamed read")
         if response.status_code != 200 or not kept_reads.only_old_copies(self.warnings):
             raise kept_reads.Pythons("it was refused, or answered with a warning")
-        if self.secured and kept_principals.opened() is None:
-            raise kept_reads.Pythons("no principal is kept here")
         _check_request(decided.directives, cached=self.hit is not None)
         kept_reads.check_deployment(state)
         org_id = require_current_org()
@@ -621,23 +693,35 @@ class Observed:
         headers = [(k.lower(), v) for k, v in response.raw_headers]
         # How old the answer is, it said as it was found.
         age = dict(headers).get(b"x-provisa-cache-age", b"")
-        if headers != (_ANSWER_HEADERS if self.hit is None else _hit_headers(age)):
+        if headers != (ANSWER_HEADERS if self.hit is None else _hit_headers(age)):
             raise kept_reads.Pythons(f"its answer's headers are {headers}")
         principal = decided.role_id if self.secured else None
         if serving.settled(org_id, self.asked, principal):
             return
         trace = kept_reads.template(
-            org_id, [f.plan for f in self.fields], cached=self.hit is not None
+            org_id,
+            [f.plan for f in self.fields],
+            cached=self.hit is not None,
+            transport="graphql",
+            whole=False,
         )
-        try:
+        with refuse_from_now(serving, self, org_id, principal):
             if self.hit is not None:
                 read, more = self._cached(serving, state), {}
             else:
                 read, more = self._compiled(state, request)
-            self._give(serving, raw_request, state, org_id, principal, read, trace=trace, **more)
-        except kept_reads.Pythons:
-            serving.refuse(self, org_id, principal)
-            raise
+            self.give(
+                serving,
+                raw_request,
+                state,
+                org_id,
+                principal,
+                read,
+                limit_s=self.limit_s,
+                record=self.records[-1],
+                trace=trace,
+                **more,
+            )
 
     def _compiled(self, state: Any, request: Any) -> tuple[tuple[Any, ...], dict[str, Any]]:
         """The read as statements the adapter runs."""
@@ -680,38 +764,6 @@ class Observed:
             [kept_reads.owed(record) for record in self.records[:-1]],
         )
 
-    def _give(
-        self,
-        serving: _Serving,
-        raw_request: Request,
-        state: Any,
-        org_id: str,
-        principal: str | None,
-        read: tuple[Any, ...],
-        **more: Any,
-    ) -> None:
-        from provisa.audit.writer import audit_writer
-        from provisa.security.sni import org_from_host
-
-        assert self.limit_s is not None  # _keep()
-        host = raw_request.headers.get("host", "")
-        serving.adapter.host(host, org_from_host(host))
-        if not serving.keep(
-            self,
-            state,
-            org_id,
-            principal,
-            read,
-            role_limit_ms=int(self.limit_s * 1000),
-            rate=_rate_of(raw_request, state),
-            record=kept_reads.owed(self.records[-1]),
-            queue=audit_writer().queue,
-            **more,
-        ):
-            raise kept_reads.Pythons(
-                "the adapter does not read such a request, or a change overtook it"
-            )
-
 
 def _rate_of(raw_request: Request, state: Any) -> tuple[str, int] | None:
     """REQ-369, REQ-2404: the bucket the middleware counts the request's role in and its requests a
@@ -732,7 +784,13 @@ def _rate_of(raw_request: Request, state: Any) -> tuple[str, int] | None:
 
 
 #: An answer's headers as the route gives them, on a kept read: JSON, and no cached answer.
-_ANSWER_HEADERS = [(b"x-provisa-cache", b"MISS"), (b"content-type", b"application/json")]
+ANSWER_HEADERS = [(b"x-provisa-cache", b"MISS"), (b"content-type", b"application/json")]
+#: The same of ``/data/sql``, whose document goes whole behind its length.
+SQL_ANSWER_HEADERS = [
+    (b"x-provisa-cache", b"MISS"),
+    (b"content-length", LENGTH),
+    (b"content-type", b"application/json"),
+]
 
 
 def _hit_headers(age: bytes) -> list[tuple[bytes, bytes]]:
@@ -748,30 +806,37 @@ _observed: ContextVar[Observed | None] = ContextVar("provisa_observed_read", def
 
 
 async def observe(raw_request: Request) -> Observed | None:
-    """The current request, when the adapter may be given its next like: called before anything is
-    decided for it. Binds the failure the adapter met, when it handed this request over."""
+    """The current GraphQL request, when the adapter may be given its next like (:func:`begun`)."""
+    observed = await begun(raw_request, _PATH, Observed)
+    _observed.set(observed)
+    return observed
+
+
+async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B | None:
+    """The current request to ``path`` as ``kind``, when the adapter may be given its next like:
+    called before anything is decided for it. Binds the failure the adapter met, when it handed
+    this request over."""
     if _serving is None or not _serving.serving:
         return None
     from provisa.audit.writer import request_records
 
     scope = raw_request.scope
-    if scope["method"] != "POST" or scope["path"] != "/data/graphql" or scope["query_string"]:
+    if scope["method"] != "POST" or scope["path"] != path or scope["query_string"]:
         return None
     named = raw_request.headers.get(_FAILURE_HEADER)
     if named is not None:
         _bind_failure(named)
         return None
-    began: int | None = scope["state"].get("model_generation")
-    if began is None:
+    generation: int | None = scope["state"].get("model_generation")
+    if generation is None:
         return None  # its caller was not resolved by the authentication middleware
     headers = [(k.decode("latin-1"), v.decode("latin-1")) for k, v in scope["headers"]]
-    observed = Observed(
-        generation=began,
-        asked=_Asked(headers, await raw_request.body()),
+    observed = kind(
+        generation=generation,
+        asked=_Asked(path, headers, await raw_request.body()),
         secured=scope["state"]["secured"],
         records=[],
     )
-    _observed.set(observed)
     request_records.set(observed.records)
     return observed
 

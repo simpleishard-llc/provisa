@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
+use ops_token::SessionValue;
 use ops_plans::{Digest, Epochs, Kept, KeptPlans, Key, Registry, Room, Stage};
 
 /// The most documents with bound values held at a time. Past it they are learned again.
@@ -16,6 +17,8 @@ pub struct Caller<S> {
     pub org: Arc<Org<S>>,
     pub user_id: Arc<str>,
     pub role: Arc<str>,
+    /// The session variables the request binds for them.
+    pub session: Arc<[(Box<str>, SessionValue)]>,
 }
 
 /// How a request names its kept read. A front computes each part from the request it reads.
