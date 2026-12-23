@@ -10,13 +10,18 @@
 
 """A governed relation is built from the columns its statement reads (REQ-2403).
 
-The relation built whole and pruned at the end is the reference: the statement governed either way
-is the same text, refusals included, so no mask, row rule or hidden column depends on what was
-left out."""
+The relation built whole and pruned at the end is the reference: a statement is refused either way
+or neither, and reads the same computed columns. The text is not always the same. The closing prune
+counts an unqualified name inside another relation's chain, so a relation built whole can keep a
+column only such a chain names; one built from what its statement reads does not have it, and where
+nothing else is read keeps its first column instead. The statements compared by text here are ones
+where that does not arise."""
 
 # Requirements: REQ-2403, REQ-039
 
 from __future__ import annotations
+
+import itertools
 
 import duckdb
 import pytest
@@ -24,10 +29,13 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler import stage2
+from provisa.compiler.rls import HIDDEN, PLAIN, MemberReads, as_rule
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.compiler.view_expand import VIEW_MARK
 from provisa.fakes import digest as digest_mod
 from provisa.security.masking import MaskingRule, MaskType
+from provisa.transpiler import router
+from provisa.transpiler.computed_pushdown import computed_reads
 from tests.sql_text import apply_governance
 from tests.unit.test_governed_path_columns import _TID as _PATH_TID
 from tests.unit.test_governed_path_columns import _gov as _path_gov
@@ -246,6 +254,98 @@ def test_faked_and_stored_path_columns_are_as_built_whole(monkeypatch, sql, path
     kind, text = _outcome(sql, gov())
     assert kind == "governed", text
     assert (kind, text) == _built_whole(monkeypatch, sql, gov())
+
+
+# -- an alias that is also a column's name -------------------------------------------------------------
+
+
+def _member_gov(*, kept: bool = False) -> GovernanceContext:
+    """``emp`` and ``dept`` of :func:`_gov`, both read under member rules, whose chains name
+    ``region`` unqualified. ``part`` is a computed column SQL Server cannot write."""
+    gov = _gov()
+    gov.visible_columns = {1: None, 2: None}
+    gov.masking_rules = {}
+    gov.join_keys = set()
+    gov.rls_rules = {tid: as_rule("region = 'east' OR region = 'west'") for tid in (1, 2)}
+    flags = (as_rule("region = 'east'"), as_rule("region = 'west'"))
+    gov.member_reads = {}
+    for tid, second in ((1, "ssn"), (2, "title")):
+        columns = {name: ((PLAIN, None, dtype),) * 2 for name, dtype in gov.all_columns[tid]}
+        columns[second] = ((PLAIN, None, "varchar"), (HIDDEN, None, "varchar"))
+        gov.member_reads[tid] = MemberReads(flags=flags, columns=columns)
+    gov.computed_columns = {
+        1: [("part", sqlglot.parse_one("split_part(full_name, 'a', 1)", read="postgres"))]
+    }
+    if kept:
+        gov.kept = {1: (("s", "emp_log"), ["id"])}
+    return gov
+
+
+def _computed(text: str) -> list[str]:
+    tree = sqlglot.parse_one(text, read="postgres")
+    return sorted(read.name for read in computed_reads(text, tree))
+
+
+def test_an_unread_computed_column_does_not_move_a_read_off_its_source():
+    """``region`` is the alias and a column of ``emp`` the statement does not read, so the
+    relation does not project it; the ``region`` in ``dept``'s member rules reads no whole row."""
+    text = apply_governance(
+        "SELECT region.id, x.* FROM s.emp region JOIN s.dept x ON x.id = region.dept_id",
+        _member_gov(),
+    )
+    assert _computed(text) == []
+    decision = router.decide_route(
+        {"s1"},
+        {"s1": "sqlserver"},
+        {"s1": "tsql"},
+        statement=text,
+        tree=sqlglot.parse_one(text, read="postgres"),
+        operator_floor={},
+    )
+    assert decision.route is router.Route.DIRECT, decision.reason
+
+
+#: The first relation's alias: a plain one, then names of its own columns, registered, published
+#: under another name, and computed.
+_ALIASES = ("a", "region", "salary", "displayName", "part")
+_OTHERS = ("s.dept x", "s.emp x", "(SELECT * FROM s.dept) x", "(SELECT id, region FROM s.emp) x")
+_SELECTS = (
+    "{a}.id",
+    "{a}.id, x.*",
+    "{a}.*",
+    "{a}",
+    "{a}.part",
+    "part, x.id",
+    "x.region",
+    "count(*)",
+)
+_WHERES = ("", " WHERE {a}.salary > 1")
+
+
+def _generated() -> list[str]:
+    return [
+        f"SELECT {select} FROM s.emp {{a}} JOIN {other} ON x.id = {{a}}.dept_id{where}".format(a=a)
+        for a, other, select, where in itertools.product(_ALIASES, _OTHERS, _SELECTS, _WHERES)
+    ]
+
+
+@pytest.mark.parametrize("kept", [False, True])
+def test_the_computed_columns_read_are_those_of_the_relation_built_whole(monkeypatch, kept):
+    gov = _member_gov(kept=kept)
+    differing = []
+    seen = set()
+    for sql in _generated():
+        kind, text = _outcome(sql, gov)
+        whole_kind, whole_text = _built_whole(monkeypatch, sql, gov)
+        if kind != "governed" or whole_kind != "governed":
+            assert (kind, text) == (whole_kind, whole_text), sql
+            continue
+        read, whole = _computed(text), _computed(whole_text)
+        seen.add(tuple(whole))
+        if read != whole:
+            differing.append((sql, read, whole))
+    assert not differing, (len(differing), differing[:3])
+    assert {(), ("part",)} <= seen
 
 
 # -- a list beside other aggregates ---------------------------------------------------------------------

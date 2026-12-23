@@ -1641,7 +1641,9 @@ def _columns_read(
 
     Judged as the prune that ends governance judges it (governed_relation.keep_each_read), on the
     statement before its names are bound, so by every name :meth:`_Relation.exposed` finds a
-    column by, in any letter case: what that prune keeps is always here."""
+    column by, in any letter case: each column the statement reads is always here. That prune also
+    counts an unqualified name inside another relation's chain, which reads that chain's own
+    column: one named only there is not here."""
     from provisa.compiler.naming import apply_sql_name
 
     named = names_read_of(tbl, alias, [out for out, _ in columns], reads)
@@ -3867,7 +3869,11 @@ def govern(
         # reads no other column (a path column it does not read is not extracted at all).
         keep_each_read(
             tree,
-            [(s, r.alias) for s in tree.find_all(exp.Subquery) if (r := _relation(s)) is not None],
+            [
+                (s, r.alias, r.physical)
+                for s in tree.find_all(exp.Subquery)
+                if (r := _relation(s)) is not None
+            ],
         )
     # REQ-039: what its lowering checks it by (sql_rewrite.refuse_ungoverned_reads).
     tree.meta[GOVERNED_STATEMENT] = True

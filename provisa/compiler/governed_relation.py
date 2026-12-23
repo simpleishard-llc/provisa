@@ -398,7 +398,11 @@ def keep_read_outputs(tree: exp.Expr, relation: ReadThrough) -> None:
 
 
 def keep_read(
-    tree: exp.Expr, relation: exp.Subquery, alias: str, reads: StatementReads | None = None
+    tree: exp.Expr,
+    relation: exp.Subquery,
+    alias: str,
+    reads: StatementReads | None = None,
+    exposed: Iterable[str] = (),
 ) -> None:
     """Drop, IN PLACE, the outputs of the governed relation ``relation`` (read under ``alias``)
     that ``tree`` never reads, and then, level by level down its chain (the faked, kept and member
@@ -406,11 +410,14 @@ def keep_read(
     reads, and a live source is asked for, only the columns the statement and the relation's own
     rules use, as for a table read as itself. A SELECT keeps its first output when none is read
     (``count(*)``): it has at least one. ``reads`` is ``tree``'s tally, kept true here, for a
-    caller pruning several relations of one statement (:func:`keep_each_read`)."""
+    caller pruning several relations of one statement (:func:`keep_each_read`). ``exposed``: the
+    names of the columns the relation exposes, for one built with only some of them projected: an
+    unqualified name equal to ``alias`` reads that column, projected or not, never a whole row."""
     body = relation.this
     if not isinstance(body, exp.Select):
         return
-    read = _read_names(tree, relation, alias, [p.alias_or_name for p in body.expressions], reads)
+    names = [*exposed, *(p.alias_or_name for p in body.expressions)]
+    read = _read_names(tree, relation, alias, names, reads)
     if reads is not None:
         reads.add(relation, -1)
     _keep(body, read)
@@ -418,11 +425,14 @@ def keep_read(
         reads.add(relation, 1)
 
 
-def keep_each_read(tree: exp.Expr, relations: list[tuple[exp.Subquery, str]]) -> None:
-    """:func:`keep_read` for each ``(relation, alias)`` of ``tree``, on one tally of it."""
+def keep_each_read(
+    tree: exp.Expr, relations: list[tuple[exp.Subquery, str, Iterable[str]]]
+) -> None:
+    """:func:`keep_read` for each ``(relation, alias, exposed names)`` of ``tree``, on one tally
+    of it."""
     reads = StatementReads(tree)
-    for relation, alias in relations:
-        keep_read(tree, relation, alias, reads)
+    for relation, alias, exposed in relations:
+        keep_read(tree, relation, alias, reads, exposed)
 
 
 #: What a SELECT whose outputs may be dropped does not carry: each reads its outputs as a whole
