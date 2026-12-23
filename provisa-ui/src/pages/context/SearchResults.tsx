@@ -230,7 +230,7 @@ export function SearchResults({
       headers={[
         { col: "text" },
         { col: "place" },
-        { col: "score" },
+        { col: "score", hide: 3 },
         { col: "foundBy", hide: 1 },
         { col: "entities", hide: 2 },
       ]}
