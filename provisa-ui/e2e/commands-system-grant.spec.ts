@@ -13,6 +13,9 @@ import { test, expect, BACKEND_URL } from "./coverage";
 import { clickHeadAction } from "./source-to-query-helpers";
 
 const COMMAND = "provisa.describe";
+/** A changed grant is served once the model is rebuilt with it: 7.6s and 12.4s in run 51326300816,
+ * beside the after-answer pass of the change before it. */
+const REBUILT = { timeout: 60_000 };
 const GRANT = `${BACKEND_URL}/admin/actions/functions/${encodeURIComponent(COMMAND)}/grant`;
 
 async function served(): Promise<{ visibleTo: string[]; grantOverridden: boolean }> {
@@ -38,6 +41,7 @@ test.afterAll(async () => {
 test("REQ-1008: a system command's roles are edited on its panel, its definition is not", async ({
   page,
 }) => {
+  test.setTimeout(180_000); // three rebuilds of the model, each within REBUILT
   await fetch(GRANT, { method: "DELETE" });
   await page.goto(`/commands?command=${encodeURIComponent(COMMAND)}`);
   // REQ-2277 (amended 2026-12-18): a system domain is not in view by default, so the link to a
@@ -61,10 +65,12 @@ test("REQ-1008: a system command's roles are edited on its panel, its definition
   await page.getByRole("option", { name: "org_admin" }).click();
   await panel.getByTestId("command-grant-save").click();
 
-  await expect.poll(async () => (await served()).visibleTo.sort()).toEqual(["org_admin", "viewer"]);
+  await expect
+    .poll(async () => (await served()).visibleTo.sort(), REBUILT)
+    .toEqual(["org_admin", "viewer"]);
   expect((await served()).grantOverridden).toBe(true);
 
   await clickHeadAction(page.getByTestId(`command-grant-reset-${COMMAND}`));
-  await expect.poll(async () => (await served()).grantOverridden).toBe(false);
+  await expect.poll(async () => (await served()).grantOverridden, REBUILT).toBe(false);
   expect((await served()).visibleTo).toEqual(["viewer"]);
 });
