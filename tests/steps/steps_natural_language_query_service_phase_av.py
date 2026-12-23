@@ -375,7 +375,14 @@ def results_are_returned(shared_data: dict) -> None:
             return {"columns": ["id", "name"], "rows": [{"id": 1, "name": "Alice"}]}
 
         async def _fake_sql(
-            nl_query, role, app_state, pre_selected_types=None, check=None, *, scope=None
+            nl_query,
+            role,
+            app_state,
+            pre_selected_types=None,
+            check=None,
+            *,
+            scope=None,
+            paths="",
         ):
             return ("SELECT id, name FROM persons LIMIT 10", None)
 

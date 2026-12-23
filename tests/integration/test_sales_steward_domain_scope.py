@@ -116,11 +116,13 @@ async def plane(monkeypatch):
     # No role surface an earlier test in this process registered is held: replacing a part below
     # would otherwise build each such role against the build inputs this test puts in place.
     monkeypatch.setattr(appmod.state._active_runtime(), "surfaces", {})
-    # No schema build runs here: no draft table is compiled aside (catalog_scope reads the list).
+    # No schema build runs here: no draft table is compiled aside (catalog_scope reads the list),
+    # and a row rule's save names its table as a build with no naming rules, no domain prefix and
+    # no domain aliases serves it (REQ-1366: rule_naming reads these build inputs).
     monkeypatch.setattr(
         appmod.state,
         "role_build_inputs",
-        {"withdrawn_tables": []},
+        {"withdrawn_tables": [], "naming_rules": [], "domain_prefix": False, "domains": []},
         raising=False,
     )
     # Nor is any table compiled: every table is judged by its stored grants, whatever an earlier

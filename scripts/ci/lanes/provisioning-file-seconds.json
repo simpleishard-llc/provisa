@@ -1,0 +1,17 @@
+{
+  "run": 51126095508,
+  "note": "Seconds each core-provisioning spec file took in the run named, one worker, from each test's start to the next one's (the provisioning job's log). The shards are packed from these: provisioning_shards.py.",
+  "seconds": {
+    "askamerica-server-listening.spec.ts": 28,
+    "askamerica-table-picker.spec.ts": 34,
+    "bench-setup-ui.spec.ts": 65,
+    "demo-tour-walk.spec.ts": 498,
+    "source-to-query-community-ext.spec.ts": 337,
+    "source-to-query-exasol.spec.ts": 161,
+    "source-to-query-generic-rdbms.spec.ts": 1069,
+    "source-to-query-olap-lake.spec.ts": 141,
+    "source-to-query-special-cases.spec.ts": 88,
+    "source-to-query-streaming.spec.ts": 558,
+    "source-to-query.spec.ts": 2059
+  }
+}

@@ -11,13 +11,17 @@ description: >-
   `phase: keep` restores the jars, fetches them on a miss, and checks them whichever it was. A fetch
   waits out a 429, a 503 or a 404 a bounded number of times, then fails naming the address. main
   holds the entry every branch restores (.github/workflows/pgwire-bundle-cache.yml runs this phase
-  every hour); another ref saves what it fetched only when its `script` is not main's, so branches
-  do not fill the 10 GB cache store with copies of one entry.
-  `phase: restore` only restores: for parallel lanes, in which the one test that loads a jar checks
-  it, and fetches it the same way when the entry is gone.
+  every hour); release/* saves what it fetched too, and another ref only when its `script` is not
+  main's, so branches do not fill the 10 GB cache store with copies of one entry.
+  `phase: prime` is `keep` that also uploads the jars as the run's artifact: one job per run, which
+  every parallel lane `needs:`.
+  `phase: restore` is each parallel lane's: a cache miss takes the jars from that artifact, never
+  from Maven Central, and the one test that loads a jar checks it. Integration suite run
+  50990508638: main's entry had been evicted, the lanes restored nothing, and every test that
+  loads a jar asked Maven Central at once, past the waiter's limit (HTTP 429).
 inputs:
   phase:
-    description: keep | restore
+    description: prime | keep | restore
     required: true
   script:
     description: The script that holds the pins, from the repository's root.
@@ -40,8 +44,8 @@ runs:
         SCRIPT: ${{ inputs.script }}
       run: |
         set -euo pipefail
-        if [ "$PHASE" != keep ] && [ "$PHASE" != restore ]; then
-          echo "::error::phase must be keep or restore, not '$PHASE'"; exit 1
+        if [ "$PHASE" != prime ] && [ "$PHASE" != keep ] && [ "$PHASE" != restore ]; then
+          echo "::error::phase must be prime, keep or restore, not '$PHASE'"; exit 1
         fi
         key="$(uv run --no-sync python "$SCRIPT" --key)"
         echo "key=$key" | tee -a "$GITHUB_OUTPUT"
@@ -52,11 +56,12 @@ runs:
       with:
         path: ${{ inputs.path }}
         key: ${{ steps.pins.outputs.key }}
+        # A restoring job's miss is answered below by the run's artifact, never by a download.
         fail-on-cache-miss: false
 
     - name: Whether this ref saves its own copy
       id: own
-      if: inputs.phase == 'keep' && steps.restore.outputs.cache-hit != 'true'
+      if: inputs.phase != 'restore' && steps.restore.outputs.cache-hit != 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -66,7 +71,7 @@ runs:
 
     # On a hit too: the sums are checked on every use.
     - name: Fetch what is missing and check every jar
-      if: inputs.phase == 'keep'
+      if: inputs.phase != 'restore'
       shell: bash
       env:
         SCRIPT: ${{ inputs.script }}
@@ -79,3 +84,37 @@ runs:
       with:
         path: ${{ inputs.path }}
         key: ${{ steps.pins.outputs.key }}
+
+    - name: Pack the run's Maven jars
+      if: inputs.phase == 'prime'
+      shell: bash
+      env:
+        JARS: ${{ inputs.path }}
+      run: tar -C "${JARS/#\~/$HOME}" -cf "$RUNNER_TEMP/maven-jars.tar" .
+
+    - name: Upload the run's Maven jars
+      if: inputs.phase == 'prime'
+      uses: actions/upload-artifact@v4
+      with:
+        name: maven-jars
+        path: ${{ runner.temp }}/maven-jars.tar
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 1
+
+    - name: Download the run's Maven jars
+      if: inputs.phase == 'restore' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/download-artifact@v4
+      with:
+        name: maven-jars
+        path: ${{ runner.temp }}/maven-jars
+
+    - name: Unpack the run's Maven jars
+      if: inputs.phase == 'restore' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        JARS: ${{ inputs.path }}
+      run: |
+        mkdir -p "${JARS/#\~/$HOME}"
+        tar -C "${JARS/#\~/$HOME}" -xf "$RUNNER_TEMP/maven-jars/maven-jars.tar"
+        rm -f "$RUNNER_TEMP/maven-jars/maven-jars.tar"

@@ -369,23 +369,37 @@ async def note_stored_views(state: Any, plan: Any) -> None:
     for itself (``consistency: distributed``) has no such record: its own build is read."""
     if not plan.stored_views:
         return
-    from provisa.mv.coordination import built_at
-
     mvs = []
     for mv_id in plan.stored_views:
         mv = state.mv_registry.get(mv_id)
         if mv is None:
             raise ViewAgeUnknown(mv_id)  # removed since the statement was planned
         mvs.append(mv)
+    completed = await builds_completed(state, mvs)
+    for mv in mvs:
+        at = completed.get(mv.id)
+        if at is None:
+            raise ViewAgeUnknown(mv.name)
+        plan.views_read[mv.name] = at
+
+
+async def builds_completed(state: Any, mvs: list[Any]) -> dict[str, datetime]:
+    """REQ-1920: when the build of each of ``mvs``' stored rows completed, by view id, as a read
+    of them finds it: a ``shared`` view's by its region's record (any worker of the region may
+    have built it), any other's by this process's own build. A view with no completed build is
+    left out: its stored rows are not read (:class:`ViewAgeUnknown`)."""
+    from provisa.mv.coordination import built_at
+
     shared = [mv.id for mv in mvs if mv.consistency == "shared"]
     recorded = await built_at(state.tenant_db, shared) if shared else {}
+    out: dict[str, datetime] = {}
     for mv in mvs:
         at = recorded.get(mv.id)
         if mv.consistency != "shared" and mv.built_at is not None:
             at = datetime.fromtimestamp(mv.built_at, UTC)
-        if at is None:
-            raise ViewAgeUnknown(mv.name)
-        plan.views_read[mv.name] = at.astimezone(UTC)
+        if at is not None:
+            out[mv.id] = at.astimezone(UTC)
+    return out
 
 
 class ViewAgeUnknown(RuntimeError):

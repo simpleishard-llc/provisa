@@ -31,6 +31,7 @@ REQ-217 — batch mutations: multiple mutations in a single GraphQL request exec
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -54,6 +55,7 @@ from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import CompilationContext, TableMeta, compile_query
 from provisa.compiler.context import build_context
 from provisa.core.models import Role, ScheduledTrigger, flatten_roles
+from provisa.scheduler.executor import _due_at
 from provisa.scheduler.jobs import _run_scheduled, build_scheduler, trigger_job_id
 from tests.helpers import ALL_DATA_CAPABILITIES
 
@@ -711,11 +713,27 @@ def _when_cron_fires(shared_data: dict) -> None:
     with (
         patch("provisa.scheduler.trigger_runs.httpx.AsyncClient", _Client),
         patch("provisa.scheduler.trigger_runs.record", AsyncMock()),
+        patch("provisa.scheduler.trigger_load.log_run", AsyncMock()) as log_run,
     ):
         job = next(j for j in scheduler.get_jobs() if j.id == _NIGHTLY_JOB)
         func = job.func
         args = job.args
-        asyncio.run(func(*args))
+        # REQ-2054: the scheduler's executor binds the firing's due time for every job it runs
+        # (BackgroundJobExecutor._do_submit_job); the job is invoked directly here, so the step
+        # binds it as the executor does, to the cron's next run time.
+        due = job.trigger.get_next_fire_time(None, datetime.now(timezone.utc))
+        token = _due_at.set(due)
+        try:
+            asyncio.run(func(*args))
+        finally:
+            _due_at.reset(token)
+
+    # REQ-2054: the run is kept for the load view, due when the cron fired.
+    log_run.assert_awaited_once()
+    awaited = log_run.await_args
+    assert awaited is not None
+    run = awaited.args[1]
+    assert (run.trigger_id, run.outcome, run.due_at) == ("nightly_report", "succeeded", due)
 
     shared_data["captured"] = captured
 

@@ -30,8 +30,8 @@ domain's link and entity edge table is a registered materialized view.
   it grounds, where its inputs moved; a hub view resolves its entity from every feeding domain's
   observations into its links, the hub and its values, and maps it to its broader entities; a
   values view is written by its hub's build; an edge view rebuilds its domain's edges.
-* :func:`first_builds` -- each registered view whose stored table does not stand yet is built once,
-  after the schema build that registered it; :func:`start_first_builds` runs them detached from
+* :func:`first_builds` -- each registered view whose stored table does not stand yet, or whose build
+  is not recorded as completed, is built once, after the schema build that registered it; :func:`start_first_builds` runs them detached from
   that build's after-answer pass, as ``mv.view_rebuild.rebuild_redefined`` runs its rebuilds.
 * :func:`refresh` -- a steward's refresh, a grounding change's and a text scan's: the named
   entities' views, then the edge views, each refreshed by the materialized view machinery.
@@ -86,6 +86,7 @@ from provisa.entities.sql_tree import (
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
+    from provisa.core.repositories.integrity import ObjectRef
     from provisa.entities.plans import EdgePlan, EntityPlan
     from provisa.entities.runner import EntityStore
     from provisa.entities.text.scope import ScanTarget
@@ -422,6 +423,19 @@ async def registered(conn: "Connection") -> dict[str, dict]:
     return {r.table_name: dict(r._mapping) for r in rows}
 
 
+async def generated(conn: "Connection", refs: Iterable["ObjectRef"]) -> set["ObjectRef"]:
+    """Those of ``refs`` that are entity views: a view's registration (a table) or its storage row
+    (a materialized view). They are generated from the model, which no one deletes by hand, so
+    they never block the deletion of a table they read: :func:`sync` registers them again
+    without it (REQ-2281, REQ-2248)."""
+    from provisa.core.view_builds import view_build_id
+
+    held = (await registered(conn)).values()
+    ids = {("table", row["id"]) for row in held}
+    ids |= {("materialized_view", view_build_id(VIEW_SCHEMA, row["table_name"])) for row in held}
+    return {ref for ref in refs if (ref.kind, ref.id) in ids}
+
+
 async def sync(conn: "Connection") -> bool:
     """Register each entity view the model declares, and remove each it no longer declares. A
     view registered with the same definition, alias and domain keeps its registration, its grants
@@ -508,15 +522,24 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _physical_node(state: Any) -> Callable[[dict], Awaitable[exp.Table]]:
-    """The node the serving engine reads a registered table by (REQ-913)."""
+def _physical_node(state: Any, conn: "Connection") -> Callable[[dict], Awaitable[exp.Table]]:
+    """The node the serving engine reads a registered table by (REQ-913), the registry read on
+    ``conn``, the control-plane connection the caller holds (REQ-1900): a second checkout taken
+    while one is held waits on a pool its own holder keeps busy, and is refused ``PoolBusy``
+    when the pool is."""
+    from provisa.federation.registry_view import registered_tables
     from provisa.mv.models import TableIdentity
 
     runtime = state.federation_engine
+    registered: list[Any] | None = None
 
     async def table_node(column: dict) -> exp.Table:
+        nonlocal registered
+        if registered is None:
+            registered = await registered_tables(state, conn)
         return await runtime.read_table(
-            TableIdentity(column["source_id"], column["schema_name"], column["table_name"])
+            TableIdentity(column["source_id"], column["schema_name"], column["table_name"]),
+            registered=registered,
         )
 
     return table_node
@@ -589,7 +612,7 @@ async def _plans(state: Any, book: Any, failing: Sequence[str]) -> list["EntityP
 
     async with state.model_db.acquire() as conn:
         try:
-            return await load_plans(conn, _physical_node(state))
+            return await load_plans(conn, _physical_node(state, conn))
         except Exception as exc:
             _record_failure(book, failing, _now(), exc)
             raise
@@ -674,7 +697,7 @@ async def _build_edges(state: Any, domain_id: str, store: "EntityStore", book: A
 
     await _ensure(store, edge_table(domain_id))
     async with state.model_db.acquire() as conn:
-        plan = await load_edge_plan(conn, _physical_node(state))
+        plan = await load_edge_plan(conn, _physical_node(state, conn))
     now = _now()
     async with held(ENTITY_LOCKS, (*bound(), "")):
         try:
@@ -817,7 +840,9 @@ async def _claim_holder(state: Any, mv: "MVDefinition") -> str | None:
 
 
 async def first_builds(state: Any) -> list[str]:
-    """Each registered entity view whose stored table does not stand yet, built once through the
+    """Each registered entity view whose stored table does not stand yet, or whose build no read
+    of its stored rows finds completed (REQ-1920), or which, with no failure, holds rows known to be
+    of another definition than the view's now or stands stale, built once through the
     materialized view machinery, links first. Returns the ids of the builds run. With none
     registered the store is not asked: an engine with no store of its own (embedded ClickHouse)
     has none to answer (r516 B3).
@@ -844,13 +869,29 @@ async def first_builds(state: Any) -> list[str]:
 
 
 async def _first_builds(state: Any) -> list[str]:
+    from provisa.federation.query_residency import builds_completed
+    from provisa.mv.models import MVStatus
+
     builds = _registered_builds(state)
     if not builds:
         return []
     store = entity_store(state, "first builds")
+    # REQ-1920: a view is built once its build completed as a read of its stored rows finds it.
+    # Its stored table standing is not that: the text scanner writes a link table's mentions
+    # into it (``_entity_text``), which a read refuses until the view's build is recorded.
+    completed = await builds_completed(state, [mv for _view, mv in builds])
     ran: list[str] = []
     for view, mv in builds:
-        if await store.exists(view):
+        # A view whose rows are known to be of another definition is built again: the redefined
+        # views' rebuilds leave the entity views to this (``mv.view_rebuild._store_alone``), and
+        # a carried build is completed as its record holds it (REQ-2006). So is one a model build
+        # left stale with no failure (``app_rebuild``: not what its rows were built for) whose
+        # rows the record then settled as its own (``view_rebuild.settle``): nothing else builds
+        # it. One whose build failed is retried by its entity's refresh, whatever its rows are of:
+        # built again by every pass, a build the engine refuses each time filled the swap lane's
+        # runner until it was shut down (runs 51126112072, 51144770815).
+        again = mv.last_error is None and (mv.built_for_another or mv.status == MVStatus.STALE)
+        if mv.id in completed and await store.exists(view) and not again:
             continue
         await _refresh(state, mv)
         ran.append(mv.id)

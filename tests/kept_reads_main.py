@@ -28,7 +28,7 @@ from starlette.routing import Route, Router
 
 import main
 from provisa import otel_compat
-from provisa.api import http_graphql, otel_setup
+from provisa.api import build_after_answer, http_graphql, otel_setup
 from provisa.core import model_epochs
 
 # Why a read was not kept, in the server's log.
@@ -49,6 +49,7 @@ async def _state(_request: Request) -> JSONResponse:
             "generation": model_epochs.current(),
             "kept": sum(len(org) for org in serving._orgs.values()),
             "refused": len(serving._refused),
+            "passes": build_after_answer.pending(),
         }
     )
 

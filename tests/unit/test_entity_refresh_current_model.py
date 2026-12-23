@@ -125,3 +125,22 @@ async def test_no_record_is_seeded_without_a_state_store(refresh):
     app.state.tenant_db = None
     await refresh.tables.refresh_entities({"party"}, edges=False)
     assert not any(s[0] == "seed" for s in refresh.steps)
+
+
+async def test_a_templates_entities_are_built_on_the_model_its_seeds_stored(refresh, monkeypatch):
+    """A demo template's entities are built twice, again once its documents load: a view they
+    redefined has rows to replace, refused on a worker behind the model its own seeds moved."""
+    from provisa.api import demo_templates
+    from provisa.entities import views
+
+    async def first_builds(_state) -> list[str]:
+        return []
+
+    monkeypatch.setattr(views, "first_builds", first_builds)
+    config = SimpleNamespace(glossary_terms=[SimpleNamespace(name="party", entity=object())])
+    await demo_templates.build_entities(config, "sbxtplshop")
+    steps = refresh.steps
+    reload = steps.index(("rebuild", {"announce": False, "if_stale": True}))
+    assert sorted(s[1] for s in steps[:reload] if s[0] == "seed") == sorted(refresh.ids)
+    assert sorted(s[1] for s in steps[reload:] if s[0] == "build") == sorted(refresh.ids)
+    assert not any(s[0] == "build" for s in steps[:reload])

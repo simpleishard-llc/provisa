@@ -571,10 +571,86 @@ def test_an_entity_views_build_is_not_lowered_and_its_store_table_is_its_builds(
     assert mv.sql == "SELECT 1"
 
 
+async def _scanned(conn, table: str) -> int:
+    """A crm table whose ``body`` column a ``natural_language`` tag puts in the text scan's scope:
+    an input of crm's link view (``text.scope.load_targets``)."""
+    from provisa.core.schema_org import tag_assignments
+    from tests.unit.test_entities_store import _table
+
+    await _derived_source(conn)
+    table_id = await _table(conn, table, (("id", "integer"), ("body", "varchar")), id="primary")
+    await conn.execute_core(
+        insert(tag_assignments).values(
+            tag_id="natural_language",
+            base_tag_id="natural_language",
+            object_type="column",
+            table_id=table_id,
+            column_name="body",
+            object_key=f"column:{table_id}:body",
+        )
+    )
+    return table_id
+
+
+async def _built(conn, row: dict) -> None:
+    """The storage row the first build of the registered view ``row`` seeds
+    (``mv.coordination.ensure_mv_row``): it names the tables the view read then."""
+    from provisa.core.schema_org import materialized_views
+    from provisa.core.view_builds import view_build_id
+
+    await conn.execute_core(
+        insert(materialized_views).values(
+            id=view_build_id(row["schema_name"], row["table_name"]),
+            source_tables=[t for _, _, t in table_refs(row["view_sql"])],
+            target_catalog=_DERIVED,
+            target_schema=row["schema_name"],
+            target_table=row["table_name"],
+            custom_sql=row["view_sql"],
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_scanned_table_drops_the_link_view_generated_over_it(control_plane):
+    # REQ-2281/REQ-2248: an entity view is generated, not made by anyone, so it never blocks the
+    # deletion of a table it reads: the delete registers the views again without the table.
+    async with _conn(control_plane) as conn:
+        table_id = await _scanned(conn, "issues")
+        await views.sync(conn)
+        link = _held(await table_repo.list_all(conn))[(served.LINKS, "crm")]
+        await _built(conn, link)
+        assert await table_repo.delete(conn, table_id) is True
+        held = _held(await table_repo.list_all(conn))
+        retired = _held(await table_repo.list_all(conn, retired=True))
+        assert await views.sync(conn) is False
+    assert (served.LINKS, "crm") not in held and retired == {}
+
+
+@pytest.mark.asyncio
+async def test_deleting_one_scanned_table_registers_the_link_view_again_without_it(
+    control_plane,
+):
+    async with _conn(control_plane) as conn:
+        gone = await _scanned(conn, "issues")
+        await _scanned(conn, "tickets")
+        await views.sync(conn)
+        link = _held(await table_repo.list_all(conn))[(served.LINKS, "crm")]
+        await _built(conn, link)
+        assert await table_repo.delete(conn, gone) is True
+        after = _held(await table_repo.list_all(conn))[(served.LINKS, "crm")]
+    assert after["id"] == link["id"]
+    read = {t for _, _, t in table_refs(after["view_sql"])}
+    assert read == {"tickets"}
+
+
 def test_a_demo_templates_entity_views_are_left_out_of_the_event_loop():
-    """A template's entity views are built by its preparation alone (demo_templates.build_entities):
-    nobody reads the template, and a refresh of one would rewrite the tables its sandboxes are
-    copied from. Every other view of it, and every view of any other org, is wired."""
+    """REQ-2281: a demo template's entity views are built by its preparation alone
+    (demo_templates.build_entities). Nobody reads the template, and a refresh of one would rewrite
+    the tables its sandboxes are copied from; on its event loop every fire of one rebuilt its hub
+    and values whole, in every template already ready, for the life of the tier: the demo image's
+    preparation of 32 templates ran past its 3600s (Build Provisa Packages run 51195041756, each
+    template about twice and the later ones three times as long as alpha.519's). Every other view
+    of it, and every view of any other org, is wired."""
     from provisa.core.org_ids import TEMPLATE_PREFIX
     from provisa.events.app_wiring import _views_built_here
 
