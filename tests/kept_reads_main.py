@@ -14,7 +14,6 @@ the orgs' plan set, and the process's GIL held for a while."""
 
 from __future__ import annotations
 
-import asyncio
 import collections
 import ctypes
 import logging
@@ -31,7 +30,6 @@ import main
 from provisa import otel_compat
 from provisa.api import build_after_answer, http_graphql, otel_setup
 from provisa.core import egress, model_epochs
-from provisa.federation import replica_state
 
 # Why a read was not kept, in the server's log.
 for _front in ("http_graphql", "http_sql"):
@@ -68,18 +66,6 @@ def _recorded_move() -> None:
 
 
 model_epochs.moved = _recorded_move
-
-
-# TEMPORARY, for the proof alone: a landing's indexes are recorded as built a second after it.
-_settle = replica_state.settle_index_state
-
-
-async def _late_settle(*args: Any) -> bool:
-    await asyncio.sleep(1)
-    return await _settle(*args)
-
-
-replica_state.settle_index_state = _late_settle
 
 
 async def _epoch_moves(_request: Request) -> JSONResponse:
