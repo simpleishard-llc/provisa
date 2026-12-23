@@ -282,8 +282,16 @@ OWN_RELATIONS = frozenset(
         "parent_keys",  # a nested read's parents' values, matched once (transpiler.nested_reads)
         "target",  # a write's target while a row rule is bound to it (write_admission)
         "rule",  # a row rule's own relation in a write, numbered (write_admission)
+        "input_row",  # a stored view's input, while a reader's rule on it is qualified (mv)
     )
 )
+
+#: What the name of each input column a stored view's build keeps for the row rules on its inputs
+#: begins with (REQ-2131, ``mv.transform_view_rules``). An output of a view so named would be read
+#: for the kept column, so no administrator's SQL and no registered column uses the prefix
+#: (:func:`kept_input_name`). A build's own statement does, so a statement's names are not judged
+#: by it (:func:`reserved_name`).
+RULE_INPUT_PREFIX = "__rule_input_"
 
 #: The prefix of the internal name a governed relation carries a column's value under, for an
 #: approved join on it (REQ-603) or a write's key. It begins with :data:`RESERVED_PREFIX`, so a
@@ -346,10 +354,17 @@ def reserved_name(name: str) -> bool:  # REQ-266
     return plain.upper().lower().startswith(RESERVED_PREFIX)
 
 
+def kept_input_name(name: str) -> bool:  # REQ-2131, REQ-266
+    """Whether ``name`` begins with :data:`RULE_INPUT_PREFIX`, in any letter case: an engine that
+    compares names without case takes it for a kept input column's."""
+    return name.casefold().startswith(RULE_INPUT_PREFIX)
+
+
 def reserved_name_message(what: str, name: str) -> str:
     """Why ``name`` is refused as a ``what`` name."""
+    prefix = RULE_INPUT_PREFIX if kept_input_name(name) else RESERVED_PREFIX
     return (
-        f"{what} name {name!r} is reserved: names beginning with {RESERVED_PREFIX} are Provisa's "
+        f"{what} name {name!r} is reserved: names beginning with {prefix} are Provisa's "
         "own. Use another name."
     )
 
@@ -394,8 +409,13 @@ def refuse_reserved_column(name: str, alias: str | None) -> None:  # REQ-266
     columns as it likes (Provisa's own Neo4j export writes ``_provisa_id``), so one whose name in
     the source begins with the prefix is registered under an alias that does not
     (:class:`ReservedSourceColumn` says so) -- except under a name governance itself reads a
-    relation by (:data:`OWN_RELATIONS`), which an engine could take for that relation."""
+    relation by (:data:`OWN_RELATIONS`), which an engine could take for that relation, or one a
+    stored view's kept input columns go by (:func:`kept_input_name`), which a view that reads every
+    column of the table would give an output."""
     refuse_reserved_name("Column", alias)
+    for given in (name, alias):
+        if given and kept_input_name(given):
+            raise ReservedPrefixName("Column", given)
     # ``_provisa_source_0``: one of several relations a statement reads (mv.view_reinject).
     if name.casefold().rstrip("0123456789").rstrip("_") in OWN_RELATIONS:
         raise ReservedPrefixName("Column", name)
@@ -421,7 +441,9 @@ def refuse_reserved_names_in(sql: str, what: str = "SQL") -> None:  # REQ-266
     except TokenError as exc:
         raise ValueError(f"{what} does not parse: {exc}") from exc
     for token in tokens:
-        if token.token_type in (TokenType.VAR, TokenType.IDENTIFIER) and reserved_name(token.text):
+        if token.token_type in (TokenType.VAR, TokenType.IDENTIFIER) and (
+            reserved_name(token.text) or kept_input_name(token.text)
+        ):
             raise ReservedPrefixName(what, token.text)
 
 

@@ -1039,7 +1039,11 @@ async def read_stored_view_tree(
     (optimization answers the reference from its log at that time): its history was written
     before any reader's rules on its inputs applied. A row rule is read over the output column
     that holds its input column, and refused by name where none does (``reader_rows``'s
-    ``history``); a reader nothing narrows reads the history as before."""
+    ``history``); a reader nothing narrows reads the history as before.
+
+    REQ-1366 (amended 2026-12-18): a stored view a rule reads (``rls.rule_own_relation``) -- a
+    rule of the statement, or one put in here -- is read as its author defined it, under none of
+    the reader's rules (``transform_view_rules.rule_reads``)."""
     views = _stored_views(state)
     if not views:
         return False
@@ -1049,9 +1053,10 @@ async def read_stored_view_tree(
         RULE_INPUT_PREFIX,
         filters_rows,
         reader_rows,
+        rule_reads,
         stored_rule_inputs,
     )
-    from provisa.compiler.rls import reserved_relation_names  # noqa: PLC0415
+    from provisa.compiler.rls import reserved_relation_names, rule_own_relation  # noqa: PLC0415
     from provisa.compiler.view_expand import view_of, view_table  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
@@ -1064,17 +1069,26 @@ async def read_stored_view_tree(
             raise PermissionError(f"[V003] Column {column.name!r} is not visible to this role")
     changed = False
     names = view_names(views, gov.table_map)
-    # A reference may stand inside a rule, whose relation it then is: no reader's rule put in here
-    # reads a relation by a name another rule of the statement reads one by.
-    taken = reserved_relation_names(tree)
-    for node in list(tree.find_all(exp.Table)):
-        view = view_of(node, views, names)
-        if view is None:
-            continue
+
+    def registered(view: str) -> str:
         named = _registered_view_name(view, gov)
         if named is None:
             # Governance admitted the reference, so the reader's table map holds the view.
             raise RuntimeError(f"view {view!r} is read but registered for no table")
+        return named
+
+    def put_in(node: exp.Table, read: exp.Select) -> None:
+        alias = exp.TableAlias(this=exp.to_identifier(node.alias_or_name))
+        node.replace(exp.Subquery(this=read, alias=alias))
+
+    # No reader's rule put in here reads a relation by a name another rule of the statement
+    # reads one by.
+    taken = reserved_relation_names(tree)
+    for node in list(tree.find_all(exp.Table)):
+        view = view_of(node, views, names)
+        if view is None or rule_own_relation(node):
+            continue
+        named = registered(view)
         definition = views[view]
         history = view in histories
         # A view keeping its history that names a region stays under REQ-1921: its region's copy
@@ -1104,7 +1118,13 @@ async def read_stored_view_tree(
             taken,
             history=history,
         )
-        alias = node.alias_or_name
-        node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
+        put_in(node, read)
+        changed = True
+    for node in list(tree.find_all(exp.Table)):
+        view = view_of(node, views, names)
+        # A history keeps no column beside the view's own.
+        if view is None or view in histories or not rule_own_relation(node):
+            continue
+        put_in(node, rule_reads(gov.table_map[registered(view)], node, gov))
         changed = True
     return changed

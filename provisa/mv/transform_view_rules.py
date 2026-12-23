@@ -41,29 +41,37 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import replace
+from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
 from provisa.compiler.sql_types import key_list
 from provisa.compiler.view_expand import parsed_view, view_of
+from provisa.core.domain_policy import RULE_INPUT_PREFIX, trusted_mark
 from provisa.core.read_refusal import ReadRefused
 
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import GovernanceContext
     from provisa.mv.models import MVDefinition
 
-#: Where a kept input column is stored: the input's alias in the definition, then the column.
-_RULE_INPUT = "__rule_input_{alias}__{column}"
-RULE_INPUT_PREFIX = "__rule_input_"
+#: The mark on a column inside a subquery of a row rule that may be the row's (:func:`_as_registered`).
+_ROW_COLUMN = trusted_mark("provisa_rule_input_column")
 
 #: An output's lineage: the (table id, column name as the definition reads it) it derives from.
 Lineage = frozenset[tuple[int, str]]
 
 
 def rule_input(alias: str, column: str) -> str:
-    """The stored table's name for input ``column`` of the input read as ``alias``."""
-    return _RULE_INPUT.format(alias=alias, column=column)
+    """The stored table's name for input ``column`` of the input read as ``alias``: the alias,
+    then the column. Each pair has a name of its own to a store that compares names without case
+    (``region`` and ``Region``) or keeps them in lower case, and whichever of the two parts an
+    underscore is of (``a__b`` and ``c``, ``a`` and ``b__c``): a pair that name does not tell apart
+    is stored under a digest of it, which no other name is (it holds no double underscore)."""
+    said = f"{alias}__{column}"
+    if said != said.casefold() or "__" in alias or alias.endswith("_"):
+        said = sha256(f"{alias}\0{column}".encode()).hexdigest()[:32]
+    return f"{RULE_INPUT_PREFIX}{said}"
 
 
 class RowRuleUnheld(PermissionError):
@@ -94,19 +102,9 @@ def _top_scope(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUs
 
 
 def rule_columns(rule: exp.Expr) -> set[str]:  # pyright: ignore[reportPrivateImportUsage]
-    """The columns of its table a row rule reads: those outside any subquery of the rule, and
-    those a subquery of it qualifies by a name no relation of the rule goes by -- the row's,
-    by a name its table goes by (REQ-1676), which governance qualifies to the row
-    (``rls.qualified_filter``). A bare column inside a subquery is the subquery's here; one
-    governance judges the row's is refused by name where the build does not keep it
-    (:func:`reader_rows`)."""
-    from provisa.compiler.cte_utils import relation_named  # noqa: PLC0415
-
-    return {
-        c.name
-        for c in rule.find_all(exp.Column)
-        if _top_scope(c) or (c.table and relation_named(c) is None)
-    }
+    """The columns of its table a row rule (:func:`_as_registered`) may read: those outside any
+    subquery of the rule, and those inside one that may be the row's."""
+    return {c.name for c in rule.find_all(exp.Column) if _top_scope(c) or _ROW_COLUMN in c.meta}
 
 
 def _projection(select: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -150,14 +148,21 @@ def _as_registered(rule: exp.Expr, registered: Collection[str]) -> exp.Expr:  # 
     """A copy of ``rule`` with each column of its table it reads outside any subquery named as a
     read of the rule names it (``rls.row_column_name``: ``REGION`` is the registered ``region``),
     so the build keeps the column under the name the read asks for. One inside a subquery is the
-    row's only as it is written."""
-    from provisa.compiler.rls import row_column_name  # noqa: PLC0415
+    row's only as it is written, by a registered name (REQ-263): each that names no relation of
+    the rule is marked. Which of the bare ones a relation of the rule holds is the model's to say,
+    where the rule is applied (``rls.qualified_filter``), so the build keeps the column of each: no
+    reader is offered one (:func:`reader_rows`)."""
+    from provisa.compiler.rls import relation_of, row_column_name  # noqa: PLC0415
 
     rule = rule.copy()
     for column in rule.find_all(exp.Column):
-        if _top_scope(column) and isinstance(column.this, exp.Identifier):
+        if not isinstance(column.this, exp.Identifier):
+            continue
+        if _top_scope(column):
             name = row_column_name(column, registered)
             column.set("this", exp.to_identifier(name, quoted=True))
+        elif column.name in registered and relation_of(column) is None:
+            column.meta[_ROW_COLUMN] = True
     return rule
 
 
@@ -804,12 +809,41 @@ def reader_rows(
             value = mask_expression(rule, value, dtype)
         items.append(exp.alias_(value, name, quoted=True))
     from provisa.compiler.rls import all_of  # noqa: PLC0415
+    from provisa.mv.bitemporal_tables import read_versions  # noqa: PLC0415
 
-    stored_table = reference.copy()
-    stored_table.set("alias", exp.TableAlias(this=exp.to_identifier(held)))
-    read = exp.select(*items).from_(stored_table)
+    read = exp.select(*items).from_(_stored_table(reference))
     where = all_of(filters)
-    return read if where is None else read.where(where)
+    if where is None:
+        return read
+    read = read.where(where)
+    # REQ-2109: the statement's own versions were read before this read was put into it. What a
+    # rule reads is read as it is now (REQ-1366), and the view is no table of versions.
+    read_versions(read, state, gov, None)
+    return read
+
+
+def _stored_table(reference: exp.Table) -> exp.Table:
+    """``reference``, to a stored view, inside the read put in its place, under the same name."""
+    table = reference.copy()
+    table.set("alias", exp.TableAlias(this=exp.to_identifier(reference.alias_or_name)))
+    return table
+
+
+def rule_reads(
+    view_table_id: int, reference: exp.Table, gov: "GovernanceContext"
+) -> exp.Select:  # REQ-1366
+    """What a rule reads of a stored view, through its ``reference`` in the rule: every row and
+    every value as stored, by the view's own columns as they are registered, the names the rule
+    was judged by; never the input columns the build keeps (``SELECT *`` in a rule)."""
+    from provisa.compiler.cte_utils import RULE_NAME_AS_JUDGED  # noqa: PLC0415
+
+    held = reference.alias_or_name
+    items = [
+        exp.column(name, table=held, quoted=True) for name, _ in gov.all_columns[view_table_id]
+    ]
+    for item in items:
+        item.meta[RULE_NAME_AS_JUDGED] = True
+    return exp.select(*items).from_(_stored_table(reference))
 
 
 def filters_rows(definition: str, gov: "GovernanceContext") -> bool:

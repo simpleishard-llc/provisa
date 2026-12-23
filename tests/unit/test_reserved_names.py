@@ -246,6 +246,23 @@ def test_a_source_column_of_a_reserved_name_is_registered_under_an_alias():
                 model(name=own, alias="node_id", **given)
 
 
+@pytest.mark.parametrize("name", ["__rule_input_s__region", "__RULE_INPUT_s__region"])
+def test_a_view_output_is_not_named_as_an_input_column_a_build_keeps(name):
+    """REQ-2131: a stored view's rows are filtered over the input columns its build keeps; an
+    output of that name would be read for one, whether the view's SQL gives it or it comes of a
+    column of a table the view reads whole."""
+    view = _fields(columns=[], materialize=True)
+    for sql in (
+        f"SELECT s.id, 'east' AS \"{name}\" FROM s.trips s",
+        f"SELECT id AS {name} FROM s.trips",
+    ):
+        with pytest.raises(ValidationError, match="names beginning with __rule_input_ are Provisa"):
+            Table(**view, view_sql=sql)
+    for given in ({"name": name}, {"name": name, "alias": "fine"}, {"name": "id", "alias": name}):
+        with pytest.raises(ValidationError, match="names beginning with __rule_input_ are Provisa"):
+            Column(visible_to=["analyst"], **given)
+
+
 # Reserved names the code writes that a source's column never stands beside: a name that is no SQL
 # identifier of a statement, and the relations of the catalog's forms, which read Provisa's own tables.
 _BESIDE_NO_SOURCE_COLUMN = {

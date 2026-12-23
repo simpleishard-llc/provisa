@@ -144,7 +144,7 @@ def read_versions(
         if (tid := table_id_of(node, gov.table_map)) in tables
     ]
     for node, table in found:
-        columns = _readable_columns(table, gov)
+        columns = _readable_columns(node, table, gov)
         alias = node.alias or node.name
         bare = node.copy()
         bare.set("alias", None)
@@ -153,9 +153,17 @@ def read_versions(
     return bool(found)
 
 
-def _readable_columns(table: VersionedTable, gov: "GovernanceContext") -> list[str]:
-    """The table's columns this reader may read: the read answers no column governance would
-    refuse it."""
+def _readable_columns(
+    node: exp.Table, table: VersionedTable, gov: "GovernanceContext"
+) -> list[str]:
+    """The table's columns the reference ``node`` may read: the read answers no column governance
+    would refuse the reader. One a rule reads (``rls.rule_own_relation``) has every column: a rule
+    reads its tables as its author defined them (REQ-1366, amended 2026-12-18), and a bare name
+    of one left out would be read of the row around the rule."""
+    from provisa.compiler.rls import rule_own_relation  # noqa: PLC0415
+
     names = [name for name, _ in gov.all_columns.get(table.table_id, [])]
     visible = gov.visible_columns.get(table.table_id)
-    return names if visible is None else [n for n in names if n in visible]
+    if visible is None or rule_own_relation(node):
+        return names
+    return [n for n in names if n in visible]

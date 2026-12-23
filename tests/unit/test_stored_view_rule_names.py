@@ -102,13 +102,12 @@ def test_the_rows_a_readers_rule_is_held_through_a_relationship_by_are_read_as_t
         assert travel.of(table) is None
 
 
-def test_a_bare_column_of_the_row_inside_a_readers_rule_the_build_keeps_not_is_refused():
-    """A bare name inside the rule's subquery that governance judges the row's is a column of the
-    row; the build keeps only the columns it can tell are the row's without the model, so the
-    read is refused by name, never answered by a name the statement around it gives."""
+def test_a_bare_column_of_the_row_inside_a_readers_rule_is_the_stored_rows_kept_input():
+    """REQ-2131: the build keeps every input column a rule reads. A bare name inside the rule's
+    subquery that governance judges the row's is a column of the row."""
     state, gov = _reader("EXISTS (SELECT 1 FROM fx.regions AS _r1 WHERE _r1.region = raw_address)")
-    with pytest.raises(PermissionError, match="stored without input raw_address"):
-        stored._answered(stored.STATEMENT, state, gov)
+    answered = stored._answered(stored.STATEMENT, state, gov)
+    assert '"clean_suppliers"."__rule_input_suppliers__raw_address"' in answered
 
 
 def _rule_relations(sql: str) -> list[str]:
@@ -166,42 +165,43 @@ def _rows(sql: str) -> list[tuple]:
 
 
 @pytest.mark.parametrize("rule", [_OF_ITS_OWN_VIEW, _OF_ANOTHER_TABLE])
-def test_a_stored_view_a_rule_reads_is_filtered_by_its_own_row(rule):
-    """The reader's rule on the view's input is held inside the relation another rule reads the
-    view as: each of its columns of the row is that stored row's, never one of the relation the
-    inner rule reads."""
+def test_a_stored_view_a_rule_reads_is_read_as_it_is_defined(rule):
+    """REQ-1366 (amended 2026-12-18): a rule reads its tables as its author defined them, not
+    through the reader's own row rules."""
     state, gov = _rule_reading_the_view(rule)
     sql = _read("SELECT id FROM fx.other", state, gov)
-    assert _rows(sql) == [(1,)], sql
-    names = _rule_relations(sql)
-    assert len(names) == 2
-    assert len(set(names)) == 2, sql
+    assert _rows(sql) == [(1,), (2,)], sql
+    assert "__rule_input" not in sql
 
 
 @pytest.mark.parametrize("rule", [_OF_ITS_OWN_VIEW, _OF_ANOTHER_TABLE])
-def test_every_stored_view_of_a_statement_is_filtered_under_names_of_its_own(rule):
-    """A rule that reads the view twice, in a statement that reads it once more."""
+def test_a_stored_view_a_statement_reads_is_filtered_beside_rules_that_read_it(rule):
+    """A rule that reads the view twice as it is defined (REQ-1366, amended 2026-12-18), in a
+    statement that reads it once more, under the reader's rule: each relation a rule reads goes by
+    a name of its own."""
     outer = f"{_THROUGH_THE_VIEW} AND id IN (SELECT v.id FROM fx.clean_suppliers v)"
     state, gov = _rule_reading_the_view(rule, outer)
     sql = _read("SELECT o.id FROM fx.other o JOIN fx.clean_suppliers s ON s.id = o.id", state, gov)
     assert _rows(sql) == [(1,)], sql
     names = _rule_relations(sql)
-    assert len(names) == 5
-    assert len(set(names)) == 5, sql
+    assert len(names) == 3
+    assert len(set(names)) == 3, sql
 
 
-def test_a_view_filtered_through_a_relationship_inside_a_rule_has_names_of_its_own():
-    """A code command view a rule reads: the input's rows it is filtered through, and the
-    relations of the reader's rule on that input, each go by a name of their own."""
+def test_a_code_command_view_a_rule_reads_is_read_as_it_is_defined():
+    """REQ-1366 (amended 2026-12-18): nor is it held through its input's relationship to the
+    reader's row rule on that input."""
     rule = "region IN (SELECT r.region FROM fx.regions r WHERE r.manager = 'ann')"
     _, gov = _rule_reading_the_view(rule)
     state = stored._state(MVStatus.FRESH, definition=stored.CALLED_ONLY)
     state.relationships = [stored.SUPPLIER_TO_VIEW]
     gov.all_columns[2] = [("id", "integer"), ("score", "double")]
     sql = _read("SELECT id FROM fx.other", state, gov)
-    names = _rule_relations(sql)
-    assert len(names) == 3
-    assert len(set(names)) == 3, sql
+    assert len(_rule_relations(sql)) == 1
+    assert {t.name for t in sqlglot.parse_one(sql, read="postgres").find_all(exp.Table)} == {
+        "other",
+        "clean_suppliers",
+    }
 
 
 def test_a_relation_reserved_again_keeps_its_authors_name():
@@ -236,7 +236,7 @@ def test_a_column_stored_in_mixed_case_is_kept_and_read_by_its_stored_name():
     assert kept == [("suppliers", 1, "Region")]
     state.federation_engine.columns = [*stored._OUTPUTS, rule_input("suppliers", "Region")]
     answered = stored._answered(stored.STATEMENT, state, gov)
-    assert "\"__rule_input_suppliers__Region\" = 'east'" in answered
+    assert f"\"{rule_input('suppliers', 'Region')}\" = 'east'" in answered
 
 
 def test_roles_that_spell_a_column_differently_keep_it_once():
