@@ -206,7 +206,10 @@ def _http(boot, role: str, statement: str) -> _Held:
                 walk([value["startNode"], value["endNode"]])
                 return
             if "label" in value and "properties" in value:
-                held.nodes.append(value["properties"])
+                # HTTP with no domain filter reaches the system domains too: an ontology class's
+                # nodes are the same rows under its own names, judged by ``raw`` alone.
+                if value["label"].startswith("Sales:"):
+                    held.nodes.append(value["properties"])
                 return
             value = list(value.values())
         if isinstance(value, list):
@@ -260,8 +263,7 @@ def _served(role: str) -> dict[int, dict]:
     return {k: {p: v for p, v in n.items() if v is not None} for k, n in nodes.items()}
 
 
-# Each statement, whether it answers with nodes over Bolt too (a relationship alone holds none), and
-# the ids of the nodes each role's answer holds.
+# Each statement, and the ids of the nodes each role's answer holds.
 _EVERY = {_CLERK: {1, 2, 4, 10, 11, 12}, _ALL: {1, 2, 3, 4, 10, 11, 12}}
 _IN_HOP = {_CLERK: {1, 2, 10, 12}, _ALL: {1, 2, 3, 4, 10, 11, 12}}
 _STARTS = {_CLERK: {2, 10, 12}, _ALL: {2, 3, 4, 10, 11, 12}}
