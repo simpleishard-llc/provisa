@@ -426,7 +426,54 @@ On the DuckDB engine, `files` is read natively, with a `read_csv_auto` scanner v
 
 #### Logs {: #logs }
 
-A `logs` source turns logs into tables, one table per log. A log is a set of files on the Provisa server, or a log that a registered source keeps as a table, such as Snowflake's query history. For files, you name them by a full path or a glob, and pick the format their records are written in. Each record becomes a row. A record the format cannot read is kept, with its raw text and the reason, never dropped.
+A log is read into a table, one row per record. There are two places to set one up:
+
+- **The log of a registered source** is switched on at that source, and is one more of its tables. PostgreSQL and Snowflake sources have the switch.
+- **A `logs` source** reads one log from files on the Provisa server. Use it for the log of an application or a web server, or of a database that is not registered.
+
+**The log of a registered source.** In the Sources form, open the source's Settings tab and switch on **Read this source's statement log**. The tab then shows the log's table, how many rows it has, when it was last read, and why the last read failed if it did. In a configuration file the log is under `log` in the source's `mapping`:
+
+```yaml
+sources:
+  - id: orders-pg
+    type: postgresql
+    # host, port, database, username, password
+    mapping:
+      log:
+        query:
+          on: true
+          glob: /var/log/postgresql/*.csv   # the files the server writes its log to
+  - id: warehouse
+    type: snowflake
+    # host, database, username, password, federation_hints
+    mapping:
+      log:
+        query:
+          on: true
+          credential:                       # optional: a login for this log only
+            username: LOG_READER
+            password: ${secret:SF_LOGS}
+            role: AUDITOR
+```
+
+| Source | Reads | Takes |
+| --- | --- | --- |
+| `postgresql` | PostgreSQL's own log files: `.csv`, `.json` or plain `.log`, told by the file name in the glob, or by `format` | `glob`, `format`, `line_prefix` |
+| `snowflake` | `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY` | `credential` |
+
+The table is registered in the `ops` domain as `<source>_query_log`, with the hyphens of the source's id written as underscores: `orders-pg` gives `orders_pg_query_log`. It describes its source without being told. Its files or history are checked for new records every 5 minutes for PostgreSQL and every hour for Snowflake; set the table's Cache TTL to change that, which takes effect when the server next starts. What you set on the table stays when the log's settings change.
+
+Switched off, the log is not read, and the table keeps the rows it has. Switched on again, it is read on from where it stopped. The table cannot be deleted on its own; it goes when its source is deleted.
+
+`line_prefix` is the server's `log_line_prefix`, for its plain log files. Each part of the prefix that names something, such as `%u` for the user, becomes a column. Leave it out when the server uses PostgreSQL's default, `%m [%p] `.
+
+Snowflake's history is read over the source's own connection, with the source's login. That login needs access to the `SNOWFLAKE` database's `ACCOUNT_USAGE` schema. A `credential` gives the log a login of its own, with its own `warehouse` and `role` if you name them. It is used to read that log and for nothing else, so the source's login can go without the privilege. The password must be a reference to a secret.
+
+A refresh of Snowflake's history goes on from the latest `END_TIME` it has read, less 45 minutes, because Snowflake may add a statement to the view that long after it ended. A statement read twice is one row, by its `QUERY_ID`. If the view lacks a column Provisa reads, the refresh fails and names the column.
+
+Saving the source tries Snowflake's history once. The source is saved even when its log cannot be read, and a message gives the reason. You also get a message when the log matches a file that another log reads.
+
+**A log read from files.** A `logs` source names the files by a full path or a glob, and the format their records are written in. A record the format cannot read is kept, with its raw text and the reason, never dropped.
 
 ```yaml
 sources:
@@ -447,46 +494,20 @@ A log of files takes `glob` and `format`, and `pattern` and `record_start`, whic
       record_start: '\d{4}-\d{2}-\d{2} '   # a stack trace joins the line it follows
 ```
 
-**Many logs in one source.** List them under `logs`. Each has a `name`, which is its table's name, and is refreshed, probed and read on by itself: a log that cannot be read holds back no other.
+A `logs` source holds one log. A list of logs (`logs`) and a log read by way of another source (`via`) are refused by name, with a pointer to the source that holds the log.
+
+**The log of a database that is not registered.** Set `preset: postgresql` in place of a format, and name the database in `describes`. The preset says which columns hold the statement, when it ran, and who ran it. It takes `format` and `line_prefix` as above.
 
 ```yaml
-sources:
-  - id: activity
-    type: logs
     mapping:
-      logs:
-        - name: orders_log
-          preset: postgresql
-          glob: /var/log/postgresql/*.csv
-          describes: orders-pg          # the registered source these statements ran on
-        - name: warehouse_log
-          preset: snowflake
-          via: warehouse                # the registered Snowflake source that keeps the log
-          describes: warehouse
-          credential:                   # optional: a login for this log only
-            username: LOG_READER
-            password: ${secret:SF_LOGS}
-            role: AUDITOR
+      preset: postgresql
+      glob: /var/log/billing/*.csv
+      describes: billing        # the id the database would be registered under
 ```
 
-A mapping without `logs` is a source of one log, whose table is named for the source. To add a second log to it, list the first under the source's own name: it keeps its table and the place its reading had reached.
+When a source is registered under that id, its panel offers, above its tabs, to attach the log. **Attach the log** makes it that source's own: the table keeps its name, its settings and its rows, the log is read on from where it had reached, and the `logs` source is deleted.
 
-**Presets.** A preset is a log Provisa knows. It sets the log's kind and says which columns hold the statement, when it ran, and who ran it. A log with a preset must name, in `describes`, the registered source whose activity it records.
-
-| Preset | Reads | Takes |
-| --- | --- | --- |
-| `postgresql` | PostgreSQL's own log files: `.csv`, `.json` or plain `.log`, told by the file name in the glob, or by `format` | `glob`, `format`, `line_prefix` |
-| `snowflake` | `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY`, by way of a registered Snowflake source | `via`, `credential` |
-
-`line_prefix` is the server's `log_line_prefix`, for its plain log files. Each part of the prefix that names something, such as `%u` for the user, becomes a column. Leave it out when the server uses PostgreSQL's default, `%m [%p] `. The `postgresql_stderr` format takes it without the preset too.
-
-**A log read via a source.** Snowflake's history is read over the connection of the source named in `via`, with that source's login. That login needs access to the `SNOWFLAKE` database's `ACCOUNT_USAGE` schema. A `credential` gives the log a login of its own, with its own `warehouse` and `role` if you name them. It is used to read that log and for nothing else, so the source's login can go without the privilege. The password must be a reference to a secret. A log of files takes no credential.
-
-A refresh goes on from the latest `END_TIME` it has read, less 45 minutes, because Snowflake may add a statement to the view that long after it ended. A statement read twice is one row, by its `QUERY_ID`. If the view lacks a column the preset reads, the refresh fails and names the column.
-
-Saving the source tries each such log once. The source is saved even when a log cannot be read, and a message names that log and the reason. You also get a message for two logs that match the same file.
-
-**Kind, describes and columns.** `kind`, `describes` and the column mapping belong to the table, so a table of any other source can carry them, under `log` in the configuration file:
+**A log that already lies in a table.** `kind`, `describes` and the column mapping belong to the table, so a table of any source can carry them, under `log` in the configuration file:
 
 ```yaml
 tables:
@@ -500,7 +521,7 @@ tables:
         executed_at: ran_at
 ```
 
-In the Sources form, a Logs source is "Log files" under File. **+ Log** lists another log beside the first. Each log's **Preview** button shows the files the glob matches, the columns the format gives, and the first 20 rows from the newest file, before anything is saved. For a log read via a source it shows that log's columns and up to 20 of its rows.
+In the Sources form, a Logs source is "Log files" under File. The **Preview** button shows the files the glob matches, the columns the format gives, and the first 20 rows from the newest file, before anything is saved. A PostgreSQL source's log has the same button.
 
 **The glob.** It must be a full path; `~` is expanded, and a relative path is refused ("name the files by their full path"). It is matched with Python's `glob` in non-recursive mode, so `**` behaves like `*` and matches within one directory level. Only regular files are taken, in name order. An empty file is skipped until it has bytes. The glob may name an environment variable, as in `${env:LOG_DIR}/*.log`. The source keeps the reference as written and resolves it each time the files are read; a variable that is not set is refused by name.
 
@@ -571,7 +592,7 @@ Two checks apply. The fixed part of the glob, up to its first wildcard, must res
 /home/me/app.log resolves to /home/me/app.log, outside the directories log files may be read from: /var/log
 ```
 
-On save the code is `schema.logs_path_refused`; on preview it is a 403 with `logs.path_refused`.
+On save the code is `schema.logs_path_refused`, or `schema.log_path_refused` for a registered source's log; on preview it is a 403 with `logs.path_refused`.
 
 **Hosted (SaaS) refusal.** A deployment that holds many organisations reads no log file of its own. Every path check refuses first, on save, preview and read, with "`<path>`: a server that holds many organizations reads no log file of its own". The files are the server's, not any one organisation's, so no tenant may read them. The deployment says whether it holds many organisations from its multitenancy state.
 
@@ -1877,24 +1898,38 @@ A neo4j source has no tables to list, so the Register Table form asks for the ta
 
 The Cypher is stored with the table as `queryTemplate`, shows on the table's read view, and persists exactly as a config-file registration does: an `api_sources` row and an `api_endpoints` row the next start hydrates. Editing the table re-persists an edited Cypher.
 
-#### Admin REST registration
+#### Admin API registration {: #admin-rest-registration }
 
-```bash
-# Register via admin API (no YAML config required)
-POST /admin/sources/neo4j
-{
-  "source_id": "graph",
-  "host": "neo4j",
-  "port": 7474,
-  "database": "neo4j"
-}
-
-# Register a table (preview + validate before persisting)
-POST /admin/sources/neo4j/graph/tables
-{
-  "table_name": "person_skills",
-  "cypher": "MATCH (p:Person)-[:HAS_SKILL]->(s:Skill) RETURN p.name AS name, s.skill AS skill, p.experience AS years",
-  "ttl": 300
+```graphql
+# POST /admin/graphql
+mutation {
+  createSource(input: {
+    id: "graph"
+    type: "neo4j"
+    host: "neo4j"
+    port: 7474
+    database: "neo4j"
+    cacheTtl: 300
+  }) {
+    success
+    message
+  }
+  registerTable(input: {
+    sourceId: "graph"
+    domainId: "people"
+    schemaName: "neo4j"
+    tableName: "person_skills"
+    queryTemplate: "MATCH (p:Person)-[:HAS_SKILL]->(s:Skill) RETURN p.name AS name, s.skill AS skill, p.experience AS years"
+    cacheTtl: 300
+    columns: [
+      { name: "name", dataType: "text", visibleTo: ["analyst"] }
+      { name: "skill", dataType: "text", visibleTo: ["analyst"] }
+      { name: "years", dataType: "integer", visibleTo: ["analyst"] }
+    ]
+  }) {
+    success
+    message
+  }
 }
 ```
 
@@ -1906,21 +1941,35 @@ Register any SPARQL 1.1 compliant triplestore (Apache Jena Fuseki, Virtuoso, Sta
 
 Queries must be `SELECT` queries. Variable names in the `SELECT` clause become column names automatically.
 
-```bash
-# Register via admin API
-POST /admin/sources/sparql
-{
-  "source_id": "knowledge-graph",
-  "endpoint_url": "http://fuseki:3030/ds/sparql",
-  "default_graph_uri": "http://example.org/graph"
-}
-
-# Register a table (executes LIMIT 5 probe to validate and infer columns)
-POST /admin/sources/sparql/knowledge-graph/tables
-{
-  "table_name": "product_categories",
-  "sparql_query": "SELECT ?product ?label ?category WHERE { ?product a :Product ; rdfs:label ?label ; :hasCategory ?category . }",
-  "ttl": 600
+```graphql
+# POST /admin/graphql
+mutation {
+  createSource(input: {
+    id: "knowledge-graph"
+    type: "sparql"
+    host: "http://fuseki:3030/ds/sparql"
+    federationHintsJson: "{\"default_graph_uri\": \"http://example.org/graph\"}"
+    cacheTtl: 600
+  }) {
+    success
+    message
+  }
+  registerTable(input: {
+    sourceId: "knowledge-graph"
+    domainId: "catalog"
+    schemaName: "sparql"
+    tableName: "product_categories"
+    queryTemplate: "SELECT ?product ?label ?category WHERE { ?product a :Product ; rdfs:label ?label ; :hasCategory ?category . }"
+    cacheTtl: 600
+    columns: [
+      { name: "product", dataType: "text", visibleTo: ["analyst"] }
+      { name: "label", dataType: "text", visibleTo: ["analyst"] }
+      { name: "category", dataType: "text", visibleTo: ["analyst"] }
+    ]
+  }) {
+    success
+    message
+  }
 }
 ```
 

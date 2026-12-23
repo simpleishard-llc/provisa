@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import fields, is_dataclass
 
 import sqlglot.expressions as exp
 
@@ -132,6 +133,73 @@ def _properties_of(var: str, exprs: "list[CypherExpr]") -> list[str]:
             ):
                 seen.setdefault(node.name, None)
     return list(seen)
+
+
+#: The functions that read a node, a relationship or a path for something other than its value: its
+#: identity, its labels or type, whether it is there, or its number of hops.
+_READ_OF_NO_VALUE = frozenset({"id", "elementid", "labels", "type", "count", "exists", "length"})
+
+
+def _operands(node: object, bare: "Callable[[object], bool]") -> list[object]:
+    """What ``node`` (a statement, a clause or an expression) reads, less the variable ``bare``
+    names where ``node`` reads no value of it (:func:`read_as_value`)."""
+    from provisa.gql.expr_ast import (
+        AxiomObject,
+        Binary,
+        FunctionCall,
+        IsNull,
+        LabelPredicate,
+        Property,
+        TermIri,
+    )
+    from provisa.gql.ir import WithClause
+
+    if isinstance(node, AxiomObject):
+        return []  # an IRI built from the node's identity
+    if isinstance(node, Property):
+        return [] if bare(node.obj) else [node.obj]
+    if isinstance(node, (LabelPredicate, IsNull)):
+        return [] if bare(node.operand) else [node.operand]
+    if isinstance(node, TermIri):
+        return [] if bare(node.value) else [node.value]
+    if isinstance(node, FunctionCall):
+        identity = node.name.lower() in _READ_OF_NO_VALUE
+        return [a for a in node.args if not (identity and bare(a))]
+    if isinstance(node, Binary) and node.op in ("=", "<>"):
+        return [e for e in (node.left, node.right) if not bare(e)]
+    if isinstance(node, WithClause):
+        # Carried under its own name, it is read where the clauses after this one read that name.
+        renamed = [
+            i
+            for i in node.items
+            if not (bare(i.expression) and i.alias in (None, i.expression.name))  # type: ignore[attr-defined]
+        ]
+        return [*renamed, node.where, *node.order_by]
+    if is_dataclass(node) and not isinstance(node, type):
+        return [getattr(node, f.name) for f in fields(node)]
+    return list(node) if isinstance(node, (list, tuple)) else []
+
+
+def read_as_value(var: str, node: object) -> bool:
+    """Whether ``node`` (a statement, a clause or an expression) reads the node, relationship or
+    path ``var`` as a value, which holds every property it has: returned, carried under another
+    name, put in a list or a map, or given to a function that answers it or its properties. A read
+    of one property (``var.prop``), of its identity, labels or type, or a WITH carrying it under
+    its own name, is not."""
+    from provisa.gql.expr_ast import MapProjection, Variable
+    from provisa.gql.ir import CallSubquery
+
+    if isinstance(node, Variable):
+        return node.name == var
+    if isinstance(node, MapProjection) and node.var == var:
+        return True
+    if isinstance(node, CallSubquery) and var in node.imported_vars:
+        return True
+
+    def bare(expr: object) -> bool:
+        return isinstance(expr, Variable) and expr.name == var
+
+    return any(read_as_value(var, operand) for operand in _operands(node, bare))
 
 
 #: The comparisons that are null, and so filter the row out, when an operand is null.

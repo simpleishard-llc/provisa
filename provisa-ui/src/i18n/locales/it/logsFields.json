@@ -85,17 +85,19 @@
       "snort_fast": "Snort alert (fast)"
     },
     "formatByName": "Dal nome del file",
-    "name": "Nome",
-    "nameHint": "Il nome della tabella del log.",
-    "newLog": "Nuovo log",
-    "addLog": "Log",
-    "removeLog": "Rimuovi questo log",
     "preset": "Log",
     "presetHelp": "Un log che Provisa conosce: il suo formato o la sua tabella, e quali colonne dicono cosa è stato eseguito, quando e da chi. Scegli la prima voce per qualsiasi altro log.",
-    "via": "Leggi tramite",
-    "viaHelp": "La sorgente registrata che conserva questo log. Viene letto sulla connessione di quella sorgente, con il suo accesso.",
     "describes": "Descrive",
-    "describesHelp": "La sorgente registrata di cui il log registra l'attività. Le tabelle nominate dalle sue istruzioni sono di quella sorgente.",
+    "describesHelp": "L'id del database a cui appartiene il log. Quando un'origine viene registrata con questo id, il log le viene proposto con le sue righe.",
+    "heldNote": "Il log di un'origine registrata si attiva da quell'origine:",
+    "heldLink": "Origini",
+    "ownLog": "Leggi il log delle istruzioni di questa origine",
+    "ownLogHelp": "Che cosa è stato eseguito su questa origine, quando e da chi, in una tabella a sé. Disattivandolo, le righe già lette restano.",
+    "ownLogTable": "Tabella del log",
+    "neverRead": "{{table}}: non ancora letta",
+    "lastRead": "{{table}}: {{rows}} righe, ultima lettura <at/>",
+    "offer": "L'origine {{source}} legge il log di questo database. Collega il log a questa origine per conservarne la tabella, le righe e la posizione di lettura.",
+    "attach": "Collega il log",
     "linePrefix": "Prefisso di riga",
     "linePrefixHelp": "Il log_line_prefix del server, per i suoi file di log semplici; lascia vuoto per il valore predefinito di PostgreSQL.",
     "ownLogin": "Usa un accesso separato per questo log",
@@ -107,8 +109,7 @@
     "role": "Ruolo",
     "presets": {
       "none": "Altro: scegli il formato",
-      "postgresql": "Log delle istruzioni PostgreSQL",
-      "snowflake": "Cronologia delle query Snowflake"
+      "postgresql": "Log delle istruzioni PostgreSQL"
     }
   }
 }

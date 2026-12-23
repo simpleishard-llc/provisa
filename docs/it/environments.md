@@ -99,7 +99,7 @@ producono alberi identici byte per byte.
 
 Unire il modello di un ambiente in un altro aggiorna per identità: ogni oggetto che l'origine possiede viene creato o aggiornato nella destinazione. Gli oggetti che l'origine non ha più vengono rimossi solo se chi chiama chiede esplicitamente le rimozioni. Un merge è una sola transazione, quindi se fallisce a metà la destinazione resta com'era.
 
-Prima di applicare, chiamare l'endpoint di anteprima (`GET /{name}/merge-preview`) oppure passare
+Prima di applicare, chiamare l'endpoint di anteprima (`GET /admin/orgs/{org_id}/environments/{name}/merge-preview`) oppure passare
 `dry_run: true`. L'anteprima percorre lo stesso codice usato dal merge; è un endpoint `GET` proprio
 perché uno script CI che sbagli il flag non possa applicare per errore il merge che intendeva solo
 ispezionare.
@@ -213,6 +213,11 @@ Dentro un ambiente che avete creato, avete le capacità del ruolo Developer qual
 
 La concessione è derivata da `environments.created_by` al momento dell'autorizzazione, mai scritta
 in una tabella di concessioni. Eliminare l'ambiente la rimuove nello stesso atto.
+
+I file del modello contengono come testo gli alias dello steward di ogni entità. Come proprietario potete
+leggerli lì, anche quando non potete leggere la colonna di origine da cui proviene un alias. Altrove non cambia
+nulla: la pagina di un'entità e le vostre query mostrano i suoi alias solo se leggete tutte le origini
+dell'entità.
 
 L'appartenenza ai domini continua a limitare ciò che il proprietario può modificare. Creare un
 branch cambia ciò che un membro può fare; non cambia mai su quali domini può farlo.

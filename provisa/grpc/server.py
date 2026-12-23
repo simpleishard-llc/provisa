@@ -25,12 +25,14 @@ from __future__ import annotations
 
 from provisa.api.role_surface import role_surface
 
+import asyncio
 import functools
 import importlib.util
 import json
 import logging
 import sys
 from decimal import Decimal
+from typing import Any
 
 from provisa.federation.execution_auth import plan_authorization
 
@@ -210,6 +212,72 @@ def _audit_status(exc: BaseException) -> int:
     """The status a failed stream's audit row records: a stream ended at its tier ceiling is the
     tier's refusal (402, REQ-1044); any other failure is the server's (500)."""
     return 402 if getattr(exc, "status_code", None) == 402 else 500
+
+
+async def _record_closed(plan: Any, rows: int, state: Any) -> None:
+    """The audit row of a stream its client closed: served, with the ``rows`` read for it so far, as
+    the other surfaces record one (``pgwire._pipeline._AuditedDrain``)."""
+    from provisa.pgwire._pipeline import finalize_audit
+
+    plan.row_count = rows
+    await finalize_audit(plan, 200, state)
+
+
+async def _engine_rows(plan: Any, state: Any) -> tuple[Any, Any]:
+    """What an ENGINE plan's stream needs before its first row: what it reads landed, its permits
+    held and the statement sent. The stream, and the response cache's capture of it (None: the
+    result is not cached)."""
+    assert plan.physical_sql is not None
+    # REQ-1661/REQ-1865: this streaming terminal never reaches _execute_plan (see the audit
+    # comment there), so its own residency calls are the ONLY place a MATERIALIZED /
+    # row_materialize source this plan reads gets landed before the engine executes —
+    # mirrors the identical ENGINE-route bypass fixes in pgwire/server.py,
+    # api/flight/server.py, api/rest/cypher_router.py. (Confirmed live 2026-09-27: without
+    # ensure_rows_resident/pushdown_row_materialize, a row_materialize table reached only
+    # via JOIN — no literal predicate — read its own still-empty replica through here too,
+    # same class of bug cypher_cross_engine hit over the HTTP-cypher transport.)
+    from provisa.federation.query_residency import (
+        ensure_rows_resident,
+        make_resident,
+        pushdown_row_materialize,
+    )
+
+    await ensure_rows_resident(state, plan.pk_bounds, reader_role=plan.role_id)
+    await pushdown_row_materialize(
+        state,
+        plan.physical_tree,
+        plan.exec_params,
+        reader_role=plan.role_id,
+    )
+    await make_resident(state, plan)
+    # REQ-1897: this streaming terminal bypasses _execute_plan_in_org entirely. A HIT was
+    # served above from the plan itself; a plan that reaches here is a MISS (or did not
+    # opt in), so the engine runs and an opted-in result is written through.
+    from provisa.federation.live_concurrency import acquire_plan_permits
+    from provisa.pgwire._pipeline import (
+        engine_statement,
+        response_cache_tee,
+    )
+
+    # REQ-1909: held from execution until the stream drains, fails or closes.
+    permits = acquire_plan_permits(state, plan)
+    try:
+        stream = state.federation_engine.execute_engine_sync(
+            engine_statement(plan, state.federation_engine),
+            session_hints=plan.session_hints,
+            authorization=plan_authorization(plan),
+        )
+    except BaseException:
+        permits.release()
+        raise
+    # REQ-1897: write-through to the raw-SQL response cache — batches still stream as
+    # they arrive; this RPC is already on its loop, so the entry is committed below,
+    # after a complete drain. None when the result is not cacheable.
+    tee = response_cache_tee(plan, state, run=None)
+    if tee is not None:
+        stream = tee.rows(stream)
+    stream = permits.wrap_stream(stream)
+    return stream, tee
 
 
 def _load_module(path: str, name: str):
@@ -1188,70 +1256,31 @@ class ProvisaServicer:  # REQ-045, REQ-143
         # below, which reads at most one row past it before it decides.
         if plan.route == Route.ENGINE and plan.auto_deliver is None:
             require_governed_plan(plan)  # REQ-1176: streaming terminal verifies the stamp too
-            assert plan.physical_sql is not None
-            # REQ-1661/REQ-1865: this streaming terminal never reaches _execute_plan (see the audit
-            # comment below), so its own residency calls are the ONLY place a MATERIALIZED /
-            # row_materialize source this plan reads gets landed before the engine executes —
-            # mirrors the identical ENGINE-route bypass fixes in pgwire/server.py,
-            # api/flight/server.py, api/rest/cypher_router.py. (Confirmed live 2026-09-27: without
-            # ensure_rows_resident/pushdown_row_materialize, a row_materialize table reached only
-            # via JOIN — no literal predicate — read its own still-empty replica through here too,
-            # same class of bug cypher_cross_engine hit over the HTTP-cypher transport.)
-            from provisa.federation.query_residency import (
-                ensure_rows_resident,
-                make_resident,
-                pushdown_row_materialize,
-            )
+            from provisa.pgwire._pipeline import finalize_audit
 
-            await ensure_rows_resident(state, plan.pk_bounds, reader_role=plan.role_id)
-            await pushdown_row_materialize(
-                state,
-                plan.physical_tree,
-                plan.exec_params,
-                reader_role=plan.role_id,
-            )
-            await make_resident(state, plan)
-            # REQ-1897: this streaming terminal bypasses _execute_plan_in_org entirely. A HIT was
-            # served above from the plan itself; a plan that reaches here is a MISS (or did not
-            # opt in), so the engine runs and an opted-in result is written through.
-            from provisa.federation.live_concurrency import acquire_plan_permits
-            from provisa.pgwire._pipeline import (
-                engine_statement,
-                finalize_audit,
-                response_cache_tee,
-            )
-
-            # REQ-1909: held from execution until the stream drains, fails or closes.
-            permits = acquire_plan_permits(state, plan)
             try:
-                stream = state.federation_engine.execute_engine_sync(
-                    engine_statement(plan, state.federation_engine),
-                    session_hints=plan.session_hints,
-                    authorization=plan_authorization(plan),
-                )
-            except BaseException:
-                permits.release()
+                stream, tee = await _engine_rows(plan, state)
+            except BaseException as exc:
+                # REQ-2410: its start is in the log, so a read that fails before its first row has
+                # its outcome there too.
+                await finalize_audit(plan, _audit_status(exc), state)
                 raise
-            # REQ-1897: write-through to the raw-SQL response cache — batches still stream as
-            # they arrive; this RPC is already on its loop, so the entry is committed below,
-            # after a complete drain. None when the result is not cacheable.
-            tee = response_cache_tee(plan, state, run=None)
-            if tee is not None:
-                stream = tee.rows(stream)
-            stream = permits.wrap_stream(stream)
             _said = self._emit_trailing_metadata(
                 context, plan.warnings
             )  # REQ-1137: trailing-metadata nag before the row stream
             # REQ-074/REQ-1386: this streaming terminal never reaches _execute_plan, so the audit
             # row is written here — after the last batch, or on the way out of a failed drain.
 
+            _delivered = 0  # query_audit_log.row_count
             try:
-                _delivered = 0  # query_audit_log.row_count
                 # REQ-2194, REQ-2195: the engine's result, Arrow or rows, straight to the encoder.
                 for rows, messages in _encoded(_encoder_for(stream.column_names), stream):
                     _delivered += rows
                     for m in messages:
                         yield m
+            except (GeneratorExit, asyncio.CancelledError):
+                await _record_closed(plan, _delivered, state)
+                raise
             except Exception as exc:
                 await finalize_audit(plan, _audit_status(exc), state)
                 await context.abort(_status_for_exception(exc), str(exc))
@@ -1293,11 +1322,14 @@ class ProvisaServicer:  # REQ-045, REQ-143
                 store_executed_result,
             )
 
+            from provisa.audit.start import commit_start
             from provisa.federation.live_concurrency import acquire_plan_permits
 
-            # REQ-1909: the DIRECT source's live-read permit is held until the stream ends.
-            _live_permits = acquire_plan_permits(state, plan)
+            commit_start(plan.audit)  # REQ-2410: as the engine's stream above
+            _live_permits = None
             try:
+                # REQ-1909: the DIRECT source's live-read permit is held until the stream ends.
+                _live_permits = acquire_plan_permits(state, plan)
                 # REQ-544/REQ-1897: this terminal bypasses _execute_plan too. A HIT was served above
                 # from the plan itself; a plan that reaches here is a MISS (or did not opt in), and an
                 # opted-in result is written through the pipeline's own write after a complete drain.
@@ -1355,6 +1387,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
                                 yield m
                         for m in encoder.finish():
                             yield m
+                    except (GeneratorExit, asyncio.CancelledError):
+                        await _record_closed(plan, _delivered, state)
+                        raise
                     except Exception as exc:
                         await finalize_audit(plan, _audit_status(exc), state)
                         await context.abort(_status_for_exception(exc), str(exc))
@@ -1393,6 +1428,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
                     for _rows, messages in _encoded(_encoder_for(result.column_names), capped):
                         for m in messages:
                             yield m
+                except (GeneratorExit, asyncio.CancelledError):
+                    await _record_closed(plan, len(result.rows), state)
+                    raise
                 except Exception as exc:
                     await finalize_audit(plan, _audit_status(exc), state)
                     await context.abort(_status_for_exception(exc), str(exc))
@@ -1402,8 +1440,14 @@ class ProvisaServicer:  # REQ-045, REQ-143
                 if tee is not None:
                     await store_executed_result(plan, state, result)
                 return
+            except BaseException as exc:
+                # REQ-2410: a read that fails before its first row, as the engine's above. One whose
+                # outcome is recorded already is not written again.
+                await finalize_audit(plan, _audit_status(exc), state)
+                raise
             finally:
-                _live_permits.release()
+                if _live_permits is not None:
+                    _live_permits.release()
 
         # Bounded routes (CACHE / API) buffer via the materializing terminal — async-native, memory
         # bounded by the route's own contract -- as does a read held to the call's own redirect

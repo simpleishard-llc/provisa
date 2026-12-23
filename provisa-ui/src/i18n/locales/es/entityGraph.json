@@ -5,8 +5,7 @@
       "identity": "Una relación de identidad: alimenta la resolución de entidades y no genera aristas.",
       "lookup": "Una relación de búsqueda: alimenta los atributos de la entidad que la referencia y no genera aristas.",
       "unresolved": "Sus extremos no se resuelven ambos en entidades, así que no genera aristas.",
-      "confirmed": "De {{from}} a {{to}}, bajo su arista de término confirmada:",
-      "unconfirmed": "Sus extremos se resuelven en {{from}} y {{to}}; no produce aristas hasta que un steward confirme la arista de término {{type}} entre sus términos."
+      "states": "De {{from}} a {{to}}:"
     },
     "instance": {
       "entity": "Entidad",

@@ -591,6 +591,35 @@ def test_a_rule_change_builds_each_stored_view_whose_kept_inputs_it_changed(monk
     assert asyncio.run(transform_view_rules.rebuild_for_rules(state)) == []
 
 
+def test_a_hubs_values_view_is_not_built_again_for_the_names_its_hub_withholds(monkeypatch):
+    """REQ-2281, REQ-2282: an entity's values view reads its hub, and a hub's rows are served
+    without the names of a source the reader does not read. No reader's rule on the hub is carried
+    to the values view, which is read under its own, and its build writes its declared columns
+    alone. Judged as a stored view that keeps rule columns, it was built again after every model
+    build: a demo template's was refreshing as an open read its record, and the visitor was
+    answered 500 (opioids: entity_values__county, Docker Image run 51394797013)."""
+    from provisa.entities.governance import NAMED_BY, HeldInput
+    from provisa.mv import transform_view_rules
+
+    state = _state(MVStatus.FRESH, definition="SELECT id FROM fx.suppliers", stored=[])
+    state.model_db = state.tenant_db = None
+    state.view_context = _model()
+    state.entity_held_inputs = [HeldInput(1, NAMED_BY, "display_source IS NULL", ())]
+    started: list[str] = []
+
+    def spawn(coro, *, name):
+        coro.close()
+        started.append(name)
+
+    monkeypatch.setattr("provisa.core.connection_loop.spawn_background", spawn)
+    # A stored view no domain owns, over the same hub, keeps the names' source: built again.
+    assert asyncio.run(transform_view_rules.rebuild_for_rules(state)) == ["view-fx.clean_suppliers"]
+    started.clear()
+    state.owned_view_reads = {"fx.clean_suppliers"}
+    assert asyncio.run(transform_view_rules.rebuild_for_rules(state)) == []
+    assert started == []
+
+
 # --- REQ-2131 (amended b0823d303a): a bridge is filtered through its relationship to each input ---
 
 CALLED_ONLY = "SELECT r.supplier_id AS id, r.score FROM rank_suppliers('fx.suppliers') AS r"

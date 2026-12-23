@@ -448,7 +448,63 @@ Una fila guarda `tenant_id` (la organización), `user_id`, `role_id`, un hash SH
 
 El registro solo admite añadir, en la propia base de datos: las reglas de PostgreSQL convierten `DELETE` y `UPDATE` sobre `query_audit_log` en operaciones nulas. Dos índices, `(tenant_id, logged_at)` y `(user_id, logged_at)`, hacen rápidas las consultas de cumplimiento por organización y por usuario dentro de un intervalo de tiempo.
 
-Las filas se conservan para siempre. Provisa no tiene ajuste de retención y nunca purga el registro, y como `DELETE` no hace nada, borrar filas antiguas significa que un operador elimine o archive los datos de la tabla fuera de Provisa.
+### Cuando no se puede guardar una entrada {: #when-a-record-cannot-be-saved }
+
+El ajuste `audit.failure_level` indica qué hace una sentencia cuando no se puede guardar su entrada de auditoría. Está en la tarjeta Seguridad de la página de configuración, en la API de configuración y en el archivo de configuración como `audit.failure_level` (`PROVISA_AUDIT_FAILURE_LEVEL` en el entorno). Solo un administrador de la plataforma puede cambiarlo. Cada cambio hecho allí queda anotado en el historial administrativo, igual que un cambio del nivel que venga del modo de seguridad o de una configuración subida.
+
+| | Mejor esfuerzo (predeterminado) | Garantizado |
+|---|---|---|
+| Cuándo se crea la entrada | Cuando termina la sentencia, en memoria. Un escritor en segundo plano la guarda, normalmente en una vigésima de segundo. | Antes de que se ejecute la sentencia. Se guardan quién, qué y cuándo, y la solicitud espera a que se haga. El resultado (estado, filas, duración) llega después, en segundo plano. |
+| El almacén de auditoría está caído | Las sentencias siguen ejecutándose. Hasta 10.000 entradas del registro de cada organización esperan en la memoria de cada worker, y las posteriores se descartan y se cuentan. | Las sentencias se rechazan al instante con el error `query.audit_unavailable`. Vuelven a ejecutarse en cuanto el almacén regresa. |
+| Cómo se entera usted | Un error en el registro del servidor, la métrica `provisa.audit.records_dropped` y un aviso en `/health` y en el resumen de administración. Cuando el almacén regresa, el registro recibe una entrada de hueco: cuándo empezó y terminó el hueco y cuántas entradas faltan. | Un error en el registro del servidor, la métrica `provisa.audit.statements_refused` y un aviso en `/health` y en el resumen de administración. |
+| Un servidor se detiene o se reinicia de forma ordenada | Provisa escribe primero lo que hay en memoria. Si el almacén sigue caído, el número de entradas que faltan y las denegaciones sin guardar se conservan en la carpeta de datos del servidor. Se escriben tras el reinicio, en cuanto la organización está en uso. | Lo mismo, para los resultados que no se pudieron guardar. El inicio de una sentencia que se ejecutó nunca queda esperando en memoria. |
+| Se mata un proceso del servidor | Se pierden las entradas que seguían en memoria, y también su cuenta de entradas descartadas. Ninguna entrada de hueco lo indica. | Toda sentencia que se ejecutó está en el registro. Aquella cuyo resultado no se guardó muestra «resultado desconocido». |
+
+Ambos niveles cubren lecturas, escrituras, cada sentencia de una solicitud que contiene varias y las respuestas servidas desde la caché, en todos los protocolos.
+
+Garantizado añade a cada sentencia el tiempo de un commit. Las sentencias que llegan a la vez comparten un commit. Cuando el almacén se cuelga en lugar de fallar, las primeras sentencias esperan hasta 6 segundos antes de ser rechazadas, y las posteriores se rechazan al instante. Provisa pregunta una vez por segundo a un almacén caído si vuelve a aceptar entradas, y el aviso desaparece cuando lo hace. El almacén de cada organización se evalúa por separado, así que uno bloqueado solo rechaza las sentencias de su propia organización. Los resultados, las denegaciones y las entradas de hueco se separan del mismo modo: el registro de cada organización tiene su propia cola y su propio escritor en segundo plano. Una llamada a un almacén que nunca responde se termina a los 30 segundos, junto con su conexión, y se reintenta. Si se terminó mientras hacía el commit, Provisa pregunta primero al almacén si el commit se hizo, de modo que ninguna entrada se guarda dos veces. Hasta que el almacén haya terminado ese commit, no se escribe nada más en ese registro.
+
+Guardada significa confirmada con un commit en la base de datos que contiene el registro de auditoría de la organización. Una entrada confirmada es tan duradera como permita la configuración de esa base de datos: un servidor PostgreSQL con `synchronous_commit` desactivado, o una réplica promovida antes de tener el commit, puede perderla.
+
+En Garantizado, el registro guarda una sentencia en dos filas que comparten un id: su inicio en `query_audit_start` y su resultado en `query_audit_log`. Ninguna de las dos filas se modifica nunca, así que el registro sigue admitiendo solo añadir. Las tablas de operaciones `query_audit_log` y `queries` las unen por usted. Su columna `outcome` dice `recorded`, o `unknown` para una sentencia cuyo resultado no está en el registro: todavía se está ejecutando, o su proceso terminó antes. Las entradas de hueco están en la tabla de operaciones `query_audit_gap`.
+
+Unas pocas sentencias pueden estar en el registro sin haberse ejecutado. Cuando una solicitud desiste mientras se guarda su inicio, el resultado es el rechazo, con estado 503. Cuando desiste antes de eso, el registro no tiene inicio. Una solicitud también puede fallar entre su inicio y el origen. Ese inicio tiene un resultado cuando Provisa pudo decir cómo terminó, y muestra `unknown` en caso contrario. Lo mismo ocurre con uno cuyo commit el almacén nunca confirmó.
+
+El modo de alta seguridad implica Garantizado. Allí el nivel es Garantizado cuando no se fijó ninguno, y un Mejor esfuerzo explícito se rechaza nombrándolo. Garantizado necesita el registro de auditoría de consultas activado, así que desactivar `audit.query_log` se rechaza mientras el nivel sea Garantizado. La misma comprobación se aplica en todas las páginas y en una configuración subida. El modo cambia con un reinicio y el nivel al instante, así que el modo de alta seguridad nunca funciona entretanto en Mejor esfuerzo. Eso vale también en una flota: un servidor que aún funciona en alta seguridad permanece en Garantizado hasta que se reinicia, sea lo que sea lo que se haya guardado desde entonces. Para salir del modo cuando el nivel está fijado en Garantizado, cambie el modo, reinicie y después baje el nivel.
+
+Las denegaciones, y el SQL de motor que ejecuta un administrador, no se descartan en ninguno de los dos niveles. Mientras la cola está llena, su solicitud espera. Si después falla, la entrada se cuenta en la entrada de hueco, así que el registro dice que falta algo. Las que siguen en memoria cuando un servidor se detiene con el almacén caído se conservan íntegras en la carpeta de datos del servidor y se escriben más tarde en el registro, así que ninguna entrada de hueco las cuenta. En Garantizado, el SQL de motor de un administrador se anota antes de ejecutarse, como cualquier otra sentencia, y su resultado no espera a nada. Los recuentos de uso de Provisa se llevan aparte del registro. Que no se puedan guardar no detiene ninguna sentencia.
+
+### Qué conserva un servidor que se detiene {: #what-a-stopping-server-keeps }
+
+Un servidor que se detiene de forma ordenada mientras un almacén de auditoría está caído conserva dos cosas en la carpeta `audit-gaps` de su carpeta de datos: el número de entradas que faltan y las denegaciones que no pudo guardar. Una denegación se conserva como la fila que tendría el registro. Su texto está redactado, y cifrado con la misma clave que el del registro. Un despliegue sin proveedor de cifrado conserva allí el texto sin cifrar, igual que hace su registro. Solo la cuenta con la que se ejecuta el servidor puede leer los archivos.
+
+Los archivos se escriben en cuanto se ordena detener el servidor, antes de cualquier paso que necesite una base de datos, y de nuevo cuando cambian las entradas. Están completos aunque una base de datos esté caída o colgada, o aunque una solicitud o suscripción abierta retenga la parada hasta que se mate el servidor.
+
+Mientras espera a las solicitudes abiertas, un servidor que se detiene todavía puede aceptar sentencias. No mantiene en memoria más entradas de ellas que de costumbre: las sentencias que pasan de ahí se cuentan como faltantes, y las denegaciones esperan a que haya sitio, como hacen mientras la cola está llena.
+
+Una denegación se cuenta como faltante hasta que su texto está cifrado. Si el servicio de claves de la organización no responde, la denegación permanece en la cuenta. Las entradas de otras organizaciones se conservan de todos modos, y la parada termina igualmente.
+
+Cualquier servidor que use la misma carpeta recoge los archivos, al arrancar y cada pocos segundos después. Un archivo se toma solo cuando el servidor que lo escribió ha terminado, y lo toma un único servidor. Si un almacén regresa mientras hay servidores en marcha, no hace falta reiniciar. También se incorpora un archivo conservado por una versión anterior, y uno conservado por una versión más reciente espera a un servidor de esa versión.
+
+`/health` y el resumen de administración muestran un aviso cuando las entradas conservadas requieren atención. El registro del servidor da el motivo:
+
+- La carpeta no se puede leer, o no se puede escribir nada en ella porque es de solo lectura o está llena. Provisa lo intenta al arrancar y cada pocos segundos después.
+- Un archivo está dañado, o su escritura se interrumpió. Se le cambia el nombre para que termine en `.damaged`. El aviso permanece hasta que usted retire el archivo.
+- Un archivo pertenece a una organización que este servidor no atiende. Se incorpora la próxima vez que se use la organización.
+
+Si la cuenta de una persona se eliminó después de conservarse un archivo, sus denegaciones se incorporan bajo el mismo token `deleted-user-` que el resto de sus entradas.
+
+Un servidor al que se mata durante su parada puede dejar una entrada de hueco que cuenta algunas entradas de más: las guardadas después de conservarse la cuenta por última vez. Lo mismo puede ocurrir con un servidor cuyo último commit el almacén nunca confirmó. Una denegación se incorpora una sola vez incluso entonces: antes de pedir un commit, el archivo nombra su transacción, y nada del archivo se incorpora hasta que el almacén la ha terminado. Un servidor al que se mata mientras escribe el archivo por primera vez deja un archivo cortado, y no se sabe qué habría contado.
+
+En Kubernetes, el disco propio de un pod desaparece con el pod. Por eso el chart de Helm pone la carpeta en un volumen persistente (`provisa.auditGaps.volume`), activado de forma predeterminada porque el registro de auditoría de consultas lo está. Con una réplica de la API, el volumen es `ReadWriteOnce`, que ofrece cualquier clase de almacenamiento. Con varias, lo predeterminado, es `ReadWriteMany` y necesita un almacenamiento que admita bloqueos de archivos entre nodos, como NFSv4. Si su clúster no tiene una clase de almacenamiento así, indique un claim o desactive el volumen. Si está desactivado, un pod que se reemplaza mientras el almacén está caído pierde la cuenta y las denegaciones sin guardar.
+
+Cuando se elimina una organización o un entorno, se descartan las entradas que aún esperaban a su registro. El registro del servidor lo dice una vez por cada servidor, con la cantidad.
+
+### Conservar el registro {: #keeping-the-log }
+
+Las filas se conservan para siempre. Provisa no tiene ajuste de retención y nunca purga el registro, y como `DELETE` no hace nada, borrar filas antiguas significa que un operador elimine o archive los datos de las tablas fuera de Provisa.
+
+El registro son dos tablas, `query_audit_log` y `query_audit_start`. En Garantizado cada sentencia tiene una fila en cada una, así que el registro crece aproximadamente el doble de rápido. Archive las dos juntas y empareje sus filas por `id`. Si archiva solo `query_audit_log`, toda sentencia cuyo inicio quede atrás muestra «resultado desconocido» en los informes.
 
 ## Redacción de datos sensibles {: #redaction }
 

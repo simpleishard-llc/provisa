@@ -466,10 +466,10 @@ class EdgePlan:
 async def load_edge_plan(
     conn: "Connection", table_node: Callable[[dict], Awaitable["exp.Table"]]
 ) -> EdgePlan:
-    """The entity graph as a refresh reads it: every relationship stating edges under a confirmed
-    PART_OF or RELATED_TO term edge between its ends' entities (REQ-2281 rule 3,
-    :mod:`provisa.entities.edge_derivation`), each of one type, and every scanned text of an
-    entity's documents (rule 13, :mod:`provisa.entities.mention_edges`). ``table_node(row)`` is the table
+    """The entity graph as a refresh reads it: every relationship stating edges between its ends'
+    entities (REQ-2281 rule 3, :mod:`provisa.entities.edge_derivation`), each of one type, and every
+    scanned text of an entity's documents (rule 13, :mod:`provisa.entities.mention_edges`).
+    ``table_node(row)`` is the table
     node the serving engine reads a relationship's source table by (REQ-913)."""
     from provisa.entities import graph_store
     from provisa.entities.edge_derivation import (

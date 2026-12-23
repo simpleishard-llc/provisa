@@ -234,7 +234,7 @@ X-Provisa-Redirect-Threshold: 1000
 
 所有查詢語言共用一個端點。它接受 GraphQL、SQL 或 Cypher，並自動識別收到的是哪一種。
 
-Cypher 查詢也可以提交到僅限 Cypher 的 `POST /query/cypher` 端點。
+Cypher 查詢也可以提交到僅限 Cypher 的 `POST /data/cypher` 端點。
 
 **請求主體：**
 
@@ -366,7 +366,7 @@ OpenAPI 瀏覽器頁面（`/app/openapi`）在沙盒化的 iframe 中嵌入 Swag
 3. 名為 `id` 的欄位。
 4. 資源在回應中的位置。
 
-只有當 id 是真正的識別碼（前三者之一）而不是位置時，才提供單一資源查找（`GET /{type}/{id}`）。只靠位置識別的資料表回應列表請求和 include，但不回應單一資源查找。
+只有當 id 是真正的識別碼（前三者之一）而不是位置時，才提供單一資源查找（`GET /data/jsonapi/{domain_id}/{table_name}/{id}`）。只靠位置識別的資料表回應列表請求和 include，但不回應單一資源查找。
 
 對於 `include`，經由多對一關係到達的資源，以該關係所指向的欄位識別。經由一對多關係到達的資源，宣告了主鍵時以其主鍵識別，否則以它在其父項所包含的資源中的位置識別。每個子資料列仍是它自己的資源。
 

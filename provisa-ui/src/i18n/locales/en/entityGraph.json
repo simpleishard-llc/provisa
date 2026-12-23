@@ -5,8 +5,7 @@
       "identity": "An identity relationship: it feeds entity resolution and yields no edges.",
       "lookup": "A lookup relationship: it feeds the referencing entity's attributes and yields no edges.",
       "unresolved": "Its ends do not both resolve to entities, so it yields no edges.",
-      "confirmed": "From {{from}} to {{to}}, under its confirmed term edge:",
-      "unconfirmed": "Its ends resolve to {{from}} and {{to}}; it yields no edges until a steward confirms the {{type}} term edge between their terms."
+      "states": "From {{from}} to {{to}}:"
     },
     "instance": {
       "entity": "Entity",

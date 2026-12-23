@@ -1904,12 +1904,12 @@
         "description": "Le parole della norma sono definite in 31 CFR 1010.100: persona, giorno lavorativo, istituto finanziario, frazionamento. Ogni definizione è un passaggio a sé, quindi ogni termine è proposto con il paragrafo che lo definisce."
       },
       "banksecrecyLibrary": {
-        "title": "Conservato con il modello",
-        "description": "La build della demo ha conservato ogni documento scansionato, così la normativa resta con il modello come riferimento governato: Polly e gli agenti dell'organizzazione ne citano i passaggi quando rispondono."
+        "title": "La normativa, conservata come documento",
+        "description": "Trova termini ha conservato in Documenti ogni normativa letta; questa è 31 CFR 1010.311. In questa storia un documento è la fonte: nei suoi passaggi sono stati trovati i termini della legge, Polly cita quei passaggi quando risponde e il documento viene riletto quando la normativa cambia."
       },
       "banksecrecyGrounded": {
         "title": "Le parole della legge, ancorate",
-        "description": "Transaction in currency è il termine della norma. L'operazione in contanti della banca ne è un tipo, quindi il termine raggiunge la tabella cash_transactions. Persona raggiunge così i clienti, e istituto finanziario raggiunge le filiali della banca."
+        "description": "Transaction in currency è un termine che la scansione ha trovato nella norma. L'operazione in contanti della banca ne è un tipo, quindi il termine raggiunge la tabella cash_transactions. Persona raggiunge così i clienti, e istituto finanziario raggiunge le filiali della banca."
       },
       "banksecrecyBusinessDay": {
         "title": "Giorno lavorativo, sulla sua colonna",
@@ -2145,7 +2145,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "Le controllanti secondo GLEIF",
-        "description": "<strong>CONSOLIDATED_BY</strong> collega ogni entità GLEIF all'entità che la consolida direttamente, dal LEI della controllata al LEI della controllante. Il suo tipo è gerarchia: HSBC Bank USA risale attraverso HSBC USA Inc. e due holding fino a HSBC Holdings plc."
+        "description": "<strong>CHILD_OF</strong> collega ogni entità GLEIF all'entità che la consolida direttamente, dal LEI della controllata al LEI della controllante. Il suo tipo è gerarchia: HSBC Bank USA risale attraverso HSBC USA Inc. e due holding fino a HSBC Holdings plc."
       },
       "realcustomersGlobalId": {
         "title": "Il LEI, un identificativo globale",

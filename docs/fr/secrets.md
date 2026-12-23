@@ -127,12 +127,12 @@ Toutes les routes se trouvent sous `/admin/orgs/{org_id}`. Le coffre-fort de l'o
 
 | Méthode | Chemin | Ce qu'elle fait |
 | -------- | ------ | ------------- |
-| `GET` | `/secrets` | Lister les noms et références du coffre-fort de l'organisation |
-| `PUT` | `/secrets/{name}` | Créer ou remplacer un secret de l'organisation |
-| `DELETE` | `/secrets/{name}` | Supprimer un secret de l'organisation |
-| `GET` | `/my-secrets` | Lister les noms et références personnels de l'appelant |
-| `PUT` | `/my-secrets/{name}` | Créer ou remplacer un des secrets de l'appelant |
-| `DELETE` | `/my-secrets/{name}` | Supprimer un des secrets de l'appelant |
+| `GET` | `/admin/orgs/{org_id}/secrets` | Lister les noms et références du coffre-fort de l'organisation |
+| `PUT` | `/admin/orgs/{org_id}/secrets/{name}` | Créer ou remplacer un secret de l'organisation |
+| `DELETE` | `/admin/orgs/{org_id}/secrets/{name}` | Supprimer un secret de l'organisation |
+| `GET` | `/admin/orgs/{org_id}/my-secrets` | Lister les noms et références personnels de l'appelant |
+| `PUT` | `/admin/orgs/{org_id}/my-secrets/{name}` | Créer ou remplacer un des secrets de l'appelant |
+| `DELETE` | `/admin/orgs/{org_id}/my-secrets/{name}` | Supprimer un des secrets de l'appelant |
 
 Chaque réponse renvoie des métadonnées, jamais la valeur : le nom, la description, `updated_at`, `updated_by` et la chaîne `reference` à coller. Le corps du `PUT` porte `value` (obligatoire) et `description` (facultatif). Remplacer est le même appel que créer, car le nom est l'identité et il n'existe pas d'ID distinct.
 

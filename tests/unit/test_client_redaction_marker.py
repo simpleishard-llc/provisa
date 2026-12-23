@@ -388,6 +388,7 @@ RECORDS = {
     ("observability/redaction_otel.py", "filter"),
     ("audit/writer.py", "row"),
     ("audit/query_log.py", "log_query"),
+    ("audit/start.py", "open_start"),  # the record that a statement started (REQ-2410)
     ("core/org_membership.py", "record_admin_action"),
     ("codesource/service_ops.py", "_keys_redacted"),
     ("codesource/service_ops.py", "audit"),

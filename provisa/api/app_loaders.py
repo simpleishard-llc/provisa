@@ -58,7 +58,7 @@ from provisa.core.models import ProvisaConfig, Source  # noqa: F401
 from typing import TYPE_CHECKING, Any, cast  # noqa: F401
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from provisa.api.app import AppState
     from provisa.api.org_runtime import OrgRuntime
@@ -204,12 +204,16 @@ def _apply_server_and_engine_config(
     """
     from provisa.api.app import state
 
-    state.server_cfg = raw_config.get("server", {}) if isinstance(raw_config, dict) else {}
     # REQ-1913: the operator settings resolve their config-file values from this config. A config
     # that is not a mapping (an empty file) states none.
     from provisa.core import settings_registry
 
     _config = raw_config if isinstance(raw_config, dict) else {}
+    if settings_registry.booted():
+        # REQ-2410: a reload's live settings are in force at once, beside the security mode this
+        # process booted in. A boot judges its own below (freeze).
+        settings_registry.check_audit_level(config=_config)
+    state.server_cfg = _config.get("server", {})
     settings_registry.bind_config(_config)
     # A stored secret setting is sealed by the deployment's encryption provider, and may be a
     # reference into its secrets service: both are configured before the first one is read.
@@ -2315,9 +2319,14 @@ _WARM_SLOW_S = 2.0
 
 
 async def warm_role_surfaces(
-    runtime: Any, inputs: Any, *, build: "rebuild_trace.BuildRecord | None"
+    runtime: Any,
+    inputs: Any,
+    *,
+    build: "rebuild_trace.BuildRecord | None",
+    serving: Callable[[], bool] = lambda: True,
 ) -> None:
-    """Build every role's surface, at low priority (at most ``_WARM_SHARE`` of the loop): the
+    """Build every role's surface, at low priority (at most ``_WARM_SHARE`` of the loop once this
+    worker is ``serving``; before it reports ready it waits for this, so the least pause): the
     last phase of a build's after-answer pass (``build_after_answer``). A role whose build fails
     is found (logged as an ERROR naming it) within seconds of the change, not at someone's first
     request, and later requests find their role built. Until it has run a role's surface is built by the first request that reads it.
@@ -2346,7 +2355,8 @@ async def warm_role_surfaces(
                 took = time.perf_counter() - began
                 warmed.roles += 1
                 warmed.busy_s += took
-            await asyncio.sleep(max(_WARM_PAUSE_S, took * (1 - _WARM_SHARE) / _WARM_SHARE))
+            rest = took * (1 - _WARM_SHARE) / _WARM_SHARE if serving() else 0.0
+            await asyncio.sleep(max(_WARM_PAUSE_S, rest))
     finally:
         rebuild_trace.warm_up_ended(build, runtime.org_id, warmed, slow_s=_WARM_SLOW_S)
 

@@ -210,7 +210,57 @@ Cypher מגיעה לאותו צינור מנוהל על פני שתי תעבור
 
 ### אנליטיקת גרף {: #graph-analytics }
 
-`POST /data/graph-analytics` מריצה שאילתת Cypher, בונה גרף NetworkX בזיכרון מה-nodes וה-edges המתקבלים, מריצה אלגוריתם בעל-שם, וממזגת מילון `_analytics` לתוך כל node ו-edge לפני החזרתם כ-JSON עם שדה `elapsed_ms`. מפתחות ה-`_analytics` משתנים לפי אלגוריתם: centrality מניב `score`; זיהוי קהילה מניב `cluster`; k-core מניב `core_number`; degree centrality מוסיף `in_degree` ו-`out_degree`. נקודת הקצה דוחה גרפים מעל גודל הניתן-לתצורה (ברירת מחדל 10,000 nodes / 50,000 edges) עם HTTP 413; Girvan-Newman מוגבל ל-500 nodes אלא אם הקורא מעביר `force=true`.
+אלגוריתמים על גרפים רצים דרך הפרוצדורות של ספריית Graph Data Science של Neo4j, שנקראות עם `CALL` ב-HTTP או ב-Bolt בשמות שלהן ב-Neo4j. הטילו גרף בעל שם, הריצו עליו אלגוריתם, ואז התאימו את התשובה לצמתים שלכם.
+
+| פרוצדורה | מה היא עושה |
+| --- | --- |
+| [`gds.graph.project.cypher`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project-cypher-legacy/) | מטילה גרף משתי שאילתות Cypher: אחת מחזירה את ה-`id` של כל צומת, והשנייה את ה-`source` וה-`target` של כל קשר |
+| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | מטילה את כל הצמתים של התוויות שציינתם ואת הקשרים מהסוגים שציינתם ביניהם. כתבו תווית עם הדומיין שלה, כמו `'PetStore:Pets'` |
+| [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | מציגה את רשימת הגרפים שהטלתם |
+| [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | מסירה גרף מוטל |
+| [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | נותנת ציון לכל צומת לפי הקשרים שמובילים אליו |
+| [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | מוצאת את הרכיבים הקשירים בחולשה: קבוצות של צמתים שאין קשר בין קבוצה אחת לאחרת |
+
+לכל אלגוריתם שלושה מצבים. `gds.pageRank.stream` מחזירה שורה לכל צומת, `gds.pageRank.stats` מחזירה סיכום של הריצה, ו-`gds.pageRank.mutate` שומרת את התוצאה כמאפיין בגרף המוטל. ל-`gds.wcc` אותם שלושה מצבים. פרוצדורת GDS שאינה בטבלה נדחית בשמה.
+
+הדוגמה הזו מדרגת את חיות המחמד של הדמו לפי בני הלוויה שלהן. שלחו כל פקודה בנפרד. תחילה הטילו את הגרף:
+
+```cypher
+CALL gds.graph.project.cypher(
+  'companions',
+  'MATCH (p:PetStore:Pets) RETURN p.id AS id',
+  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN a.id AS source, b.id AS target'
+)
+YIELD graphName, nodeCount, relationshipCount
+```
+
+התשובה היא 7 צמתים ו-6 קשרים. קראו את הציונים:
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+```
+
+`nodeId` הוא ה-`id` שהחזירה שאילתת הצמתים שלכם, כטקסט. בגרף שנוצר עם `gds.graph.project` הוא התווית והמפתח, למשל `PetStore:Pets|1`. התאימו לפיו כדי לקרוא את חיות המחמד עצמן:
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+MATCH (p:PetStore:Pets) WHERE toString(p.id) = nodeId
+RETURN p.name AS name, score ORDER BY score DESC LIMIT 3
+```
+
+| name | score |
+| --- | --- |
+| Rabbit 1 | 0.233 |
+| Lion 3 | 0.193 |
+| Dog 1 | 0.188 |
+
+הסירו את הגרף כשתסיימו:
+
+```cypher
+CALL gds.graph.drop('companions') YIELD graphName
+```
+
+הטלה נקראת תחת התפקיד שלכם, ולכן היא מכילה רק את הצמתים והקשרים שמותר לכם לראות. היא שייכת לכם בלבד ונשמרת כל עוד [סשן הגרף](#graph-session) שלכם קיים. היא מכילה את מבנה הגרף: משקלי קשרים, מאפייני התחלה ו-PageRank מותאם אישית (`sourceNodes`) נדחים.
 
 ---
 

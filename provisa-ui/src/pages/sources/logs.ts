@@ -8,9 +8,8 @@
 // span lines, what a record's first line starts with. All of it rides in the source's mapping
 // (provisa/logs/settings.py).
 //
-// REQ-2451: a source holds many logs, each its own table. The form holds each log as a set of
-// fields; a source of one log holds them at its top, and one that lists its logs holds the list
-// in one field, as JSON. A log is files, or, by its preset, a table a registered source keeps.
+// REQ-2451: a Logs source holds one log, read from files. The log of a registered source is that
+// source's own: a switch and its few settings in that source's form (heldLog.ts).
 
 import { requestFailed, serverMessage } from "../../i18n/serverMessage";
 import { mappingKey, whenChoices } from "./descriptor";
@@ -64,8 +63,10 @@ export interface LogPreset {
   name: string;
   /** The formats its files are in; none for a log a source keeps. */
   formats: string[];
-  /** The type of the registered source that keeps it, or null for files. */
-  source_type: string | null;
+  /** The type of source whose log it is. */
+  source_type: string;
+  /** Whether it is files; else the source keeps it as a table. */
+  files: boolean;
   /** What its own credential may hold beside a login. */
   credential: string[];
 }
@@ -73,63 +74,30 @@ export interface LogPreset {
 /** One log's fields, by `logs_<key>`. */
 export type LogFieldsOf = Record<string, string>;
 
-const LIST = field(mappingKey(LOGS, "logs"));
 /** What a log's mapping holds that the form has no field for (a mapping of its own), kept. */
 const KEPT = field("kept");
-const CREDENTIAL = ["username", "password", "warehouse", "role"];
 
 const trimmed = (value: string | undefined) => (value ?? "").trim();
 
-/** Whether the log signs in with a login of its own. */
-export const hasOwnLogin = (log: LogFieldsOf): boolean => log.logs_own_login === "true";
-
-/** The source's logs when it lists them; null for a source of one log, written on its own. */
-export function listedLogs(fields: LogFieldsOf): LogFieldsOf[] | null {
-  return fields[LIST] ? (JSON.parse(fields[LIST]) as LogFieldsOf[]) : null;
-}
-
-export function withListedLogs(logs: LogFieldsOf[]): LogFieldsOf {
-  return { [LIST]: JSON.stringify(logs) };
-}
-
 /** The fields still needed before the log can be saved. */
-export function logMissing(log: LogFieldsOf, viaSource: boolean): string[] {
-  const needed: string[] = [];
-  if (viaSource) needed.push("logs_via");
-  else {
-    needed.push(field(GLOB));
-    if (!log.logs_preset) needed.push(field(FORMAT));
-    if (log[field(FORMAT)] === LOGS_REGEX) needed.push(field(PATTERN));
-  }
+export function logsMissing(log: LogFieldsOf): string[] {
+  const needed = [field(GLOB)];
   if (log.logs_preset) needed.push("logs_describes");
-  if (viaSource && hasOwnLogin(log)) needed.push("logs_username", "logs_password");
+  else needed.push(field(FORMAT));
+  if (log[field(FORMAT)] === LOGS_REGEX) needed.push(field(PATTERN));
   return needed.filter((key) => !trimmed(log[key]));
 }
 
-/** The fields still needed before a source of one log can be saved. */
-export const logsMissing = (fields: LogFieldsOf): string[] =>
-  logMissing(fields, Boolean(fields.logs_via));
-
-/** One log's settings for what its fields say. */
-export function logMapping(log: LogFieldsOf): Record<string, unknown> {
+/** The source's mapping for what the fields say. */
+export function logsMapping(log: LogFieldsOf): Record<string, unknown> {
   const mapping: Record<string, unknown> = {
     ...(log[KEPT] ? (JSON.parse(log[KEPT]) as Record<string, unknown>) : {}),
   };
   const put = (key: string, value: string) => {
     if (value) mapping[key] = value;
   };
-  put("name", trimmed(log.logs_name));
   put("preset", trimmed(log.logs_preset));
   put("describes", trimmed(log.logs_describes));
-  if (log.logs_via) {
-    mapping.via = log.logs_via;
-    if (hasOwnLogin(log)) {
-      mapping.credential = Object.fromEntries(
-        CREDENTIAL.map((key) => [key, trimmed(log[field(key)])]).filter(([, value]) => value),
-      );
-    }
-    return mapping;
-  }
   mapping[GLOB] = trimmed(log[field(GLOB)]);
   if (log.logs_preset) put(FORMAT, trimmed(log[field(FORMAT)]));
   else mapping[FORMAT] = trimmed(log[field(FORMAT)]);
@@ -142,13 +110,9 @@ export function logMapping(log: LogFieldsOf): Record<string, unknown> {
   return mapping;
 }
 
-/** The source's mapping for what the fields say. */
-export function logsMapping(fields: LogFieldsOf): Record<string, unknown> {
-  const logs = listedLogs(fields);
-  return logs ? { [mappingKey(LOGS, "logs")]: logs.map(logMapping) } : logMapping(fields);
-}
-
-function logFields(mapping: Record<string, unknown>): LogFieldsOf {
+/** The fields an existing source's mapping fills in. */
+export function logsFieldsFromMapping(mappingJson: string): LogFieldsOf {
+  const mapping = JSON.parse(mappingJson) as Record<string, unknown>;
   const own = Object.fromEntries(
     [GLOB, FORMAT, PATTERN, RECORD_START].map((key) => [
       field(key),
@@ -156,29 +120,17 @@ function logFields(mapping: Record<string, unknown>): LogFieldsOf {
     ]),
   );
   const rest = Object.fromEntries(
-    ["name", "preset", "describes", "via", "line_prefix"]
+    ["preset", "describes", "line_prefix"]
       .filter((key) => mapping[key])
       .map((key) => [field(key), mapping[key] as string]),
   );
-  const login = mapping.credential as Record<string, string> | undefined;
-  const known = new Set([...Object.keys({ ...own, ...rest }), "logs_credential"]);
+  const known = new Set(Object.keys({ ...own, ...rest }));
   const kept = Object.entries(mapping).filter(([key]) => !known.has(field(key)));
   return {
     ...own,
     ...rest,
-    ...(login && {
-      logs_own_login: "true",
-      ...Object.fromEntries(Object.entries(login).map(([key, value]) => [field(key), value])),
-    }),
     ...(kept.length > 0 && { [KEPT]: JSON.stringify(Object.fromEntries(kept)) }),
   };
-}
-
-/** The fields an existing source's mapping fills in. */
-export function logsFieldsFromMapping(mappingJson: string): LogFieldsOf {
-  const mapping = JSON.parse(mappingJson) as Record<string, unknown>;
-  const listed = mapping[mappingKey(LOGS, "logs")] as Record<string, unknown>[] | undefined;
-  return listed ? withListedLogs(listed.map(logFields)) : logFields(mapping);
 }
 
 async function answered<T>(res: Response, op: string): Promise<T> {

@@ -519,10 +519,14 @@ def entity_store(state: Any, reason: str) -> "EntityStore":
 
 async def _ensure(store: "EntityStore", view: ServedTable) -> None:
     """The view's stored table, created empty when it does not stand yet."""
+    from provisa.entities.build import create_links
     from provisa.entities.sql_tree import create_table
 
     await store.prepare()
-    await store.run(create_table(store.node(view), view.columns))
+    table = store.node(view)
+    await store.run(
+        create_links(table) if view.kind == LINKS else create_table(table, view.columns)
+    )
 
 
 def _now() -> str:
@@ -884,7 +888,9 @@ async def first_builds(state: Any) -> list[str]:
             if running is None:
                 mine = _FIRST_BUILDS[key] = concurrent.futures.Future()
                 break
-        await asyncio.wrap_future(running)
+        # Shielded: cancelling a wrapped future cancels the one it wraps, so a waiter cancelled (a
+        # shutdown) would cancel the run under way's own future, and every other waiter with it.
+        await asyncio.shield(asyncio.wrap_future(running))
     try:
         return await _first_builds(state)
     finally:

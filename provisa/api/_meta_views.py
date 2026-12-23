@@ -1709,6 +1709,7 @@ _META_TABLE_VIEWS: dict[str, str] = {
 # plaintext is only reachable via the authorised admin decrypt path (REQ-689).
 _OPS_LOG_TABLE_ALIAS: dict[str, str] = {
     "query_audit_log": "query_audit_log_ops",
+    "query_audit_gap": "query_audit_gap_ops",
     "replica_build_log": "replica_build_log_ops",
     "sla_breach_log": "sla_breach_log_ops",
     # REQ-2216: ops.requests -- one row per request, over the creation-request queue.
@@ -1728,8 +1729,26 @@ _OPS_LOG_BASE_TABLE: dict[str, str] = {
     "entitlement_expiries": "entitlement_expiries",
 }
 
+# REQ-2410: what a report on the statements run reads as the query audit log: every row, and every
+# statement whose start is recorded with no outcome (Guaranteed: running, or its process ended
+# before the outcome was saved), shown at the time it started with no status or duration.
+_STATEMENTS_RUN = """(
+            SELECT r.id, r.user_id, r.role_id, r.query_hash, r.table_ids, r.table_names, r.source,
+                   r.status_code, r.duration_ms, r.logged_at, r.trace_id, r.route, r.row_count,
+                   r.route_reason, r.sources, r.data_age, r.region, r.model_stamp, r.model_commit,
+                   r.enforced, r.as_of, r.as_recorded, r.stage, 'recorded' AS outcome
+            FROM query_audit_log r
+            UNION ALL
+            SELECT s.id, s.user_id, s.role_id, s.query_hash, s.table_ids, s.table_names, s.source,
+                   NULL, NULL, s.started_at, s.trace_id, NULL, NULL,
+                   NULL, NULL, NULL, s.region, s.model_stamp, NULL,
+                   NULL, NULL, NULL, NULL, 'unknown'
+            FROM query_audit_start s
+            WHERE NOT EXISTS (SELECT 1 FROM query_audit_log o WHERE o.id = s.id)
+        )"""
+
 _OPS_LOG_TABLE_VIEWS: dict[str, str] = {
-    "query_audit_log": """
+    "query_audit_log": f"""
         CREATE OR REPLACE VIEW query_audit_log_ops AS
         SELECT q.id, q.user_id, ud.display_name AS user_name, q.role_id, q.query_hash,
                q.table_ids, q.table_names, q.source, q.status_code, q.duration_ms, q.logged_at,
@@ -1739,9 +1758,17 @@ _OPS_LOG_TABLE_VIEWS: dict[str, str] = {
                q.as_of, q.as_recorded,
                -- The environment's stage when the statement ran; appended last for the
                -- same reason.
-               q.stage
-        FROM query_audit_log q
+               q.stage,
+               -- Recorded, or unknown; last for the same reason.
+               q.outcome
+        FROM {_STATEMENTS_RUN} q
         LEFT JOIN user_directory ud ON ud.user_id = q.user_id
+    """,
+    # REQ-2410: every period the log lacks records for, and how many (Best effort).
+    "query_audit_gap": """
+        CREATE OR REPLACE VIEW query_audit_gap_ops AS
+        SELECT g.id, g.region, g.started_at, g.ended_at, g.missing, g.recorded_at
+        FROM query_audit_gap g
     """,
     # Every replica build that ended, completed or failed: its last builds a replica
     # (federation/replica_state.REPLICA_BUILD_LOG_KEEP).
@@ -1821,11 +1848,11 @@ _OPS_LOG_TABLE_VIEWS: dict[str, str] = {
 # per (audit row, table id) -- the join spine for the report views below. Not registered in the
 # catalog -- internal only.
 def _ops_table_usage_ddl() -> str:
-    return """CREATE OR REPLACE VIEW ops_table_usage AS
+    return f"""CREATE OR REPLACE VIEW ops_table_usage AS
         SELECT q.id, q.user_id, q.role_id, q.source,
                q.status_code, q.duration_ms, q.logged_at,
                CAST(j.elem AS BIGINT) AS table_id
-        FROM query_audit_log q,
+        FROM {_STATEMENTS_RUN} q,
              jsonb_array_elements_text(q.table_ids) AS j(elem)
         """
 
@@ -1966,21 +1993,22 @@ _OPS_REPORT_VIEWS: dict[str, str] = {
     # ops_table_usage. ``trace_id`` joins to ops ``traces`` (the request's record: stage timings,
     # route, engine, cache result, rows). The statement text is encrypted (REQ-689) and is not a
     # column: it is read per statement through GET /admin/audit/queries/{id}/text.
-    "queries": """
+    "queries": f"""
         CREATE OR REPLACE VIEW queries AS
         SELECT q.id AS id, q.trace_id, q.logged_at, q.duration_ms, q.status_code,
                q.user_id, q.role_id, q.source, q.route, q.row_count, q.query_hash,
                q.region,
                t.table_id, rt.table_name, rt.domain_id, t.table_count,
-               q.stage  -- last, so an existing view is replaced in place
-        FROM query_audit_log q
+               q.stage,  -- last, so an existing view is replaced in place
+               q.outcome  -- recorded, or unknown; last for the same reason
+        FROM {_STATEMENTS_RUN} q
         LEFT JOIN (SELECT u.id AS audit_id, MIN(u.table_id) AS table_id,
                           COUNT(*) AS table_count
                    FROM ops_table_usage u
                    GROUP BY u.id) t ON t.audit_id = q.id
         LEFT JOIN registered_tables rt ON rt.id = t.table_id
     """,
-    "surface_mix": """
+    "surface_mix": f"""
         CREATE OR REPLACE VIEW surface_mix AS
         SELECT source || ':' || SUBSTR(CAST(logged_at AS TEXT), 1, 10)
                    || ':' || COALESCE(stage, '') AS id,
@@ -1988,12 +2016,12 @@ _OPS_REPORT_VIEWS: dict[str, str] = {
                COUNT(*) AS query_count,
                COUNT(DISTINCT user_id) AS distinct_users,
                stage
-        FROM query_audit_log
+        FROM {_STATEMENTS_RUN} q
         GROUP BY source, SUBSTR(CAST(logged_at AS TEXT), 1, 10), stage
     """,
     # Daily latency/error profile per protocol surface. Portable aggregates only
     # (percentile_cont is PG-only); p95 arrives with the REQ-1386 rollup tables.
-    "query_health": """
+    "query_health": f"""
         CREATE OR REPLACE VIEW query_health AS
         SELECT source || ':' || SUBSTR(CAST(logged_at AS TEXT), 1, 10)
                    || ':' || COALESCE(stage, '') AS id,
@@ -2002,8 +2030,10 @@ _OPS_REPORT_VIEWS: dict[str, str] = {
                SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END) AS error_count,
                AVG(duration_ms) AS avg_duration_ms,
                MAX(duration_ms) AS max_duration_ms,
-               stage
-        FROM query_audit_log
+               stage,
+               -- Statements whose outcome is not recorded; last for the same reason.
+               SUM(CASE WHEN outcome = 'unknown' THEN 1 ELSE 0 END) AS unknown_count
+        FROM {_STATEMENTS_RUN} q
         GROUP BY source, SUBSTR(CAST(logged_at AS TEXT), 1, 10), stage
     """,
     # Governance-completeness gaps: tables/columns missing a description,

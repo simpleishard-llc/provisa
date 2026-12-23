@@ -62,6 +62,8 @@ export function duplicateSeed(seed: SourceSeed): { seed: SourceSeed; credentials
       ...seed.form,
       id: duplicateId(seed.form.id),
       password: carried(seed.form.password, dropped),
+      // REQ-2451: a log is one source's; read under two, its rows would count twice.
+      log: undefined,
     },
     authFields: carryReferences(seed.authFields, dropped),
     sharepoint: {

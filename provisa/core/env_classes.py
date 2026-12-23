@@ -183,6 +183,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "node_ids",
         "rel_ids",
         "query_audit_log",
+        "query_audit_start",  # REQ-2410: the statements started, at Guaranteed
+        "query_audit_gap",  # REQ-2410: the periods the log lacks records for
         "sla_breach_log",
         "source_catalog_cache",
         "events",

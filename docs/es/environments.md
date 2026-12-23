@@ -99,7 +99,7 @@ producen árboles idénticos byte a byte.
 
 Fusionar el modelo de un entorno en otro actualiza por identidad: cada objeto que tiene el origen se crea o actualiza en el destino. Los objetos que el origen ya no tiene solo se eliminan cuando quien llama pide eliminaciones de forma explícita. Una fusión es una sola transacción, así que si falla a medias el destino queda como estaba.
 
-Antes de aplicarlo, llame al endpoint de vista previa (`GET /{name}/merge-preview`) o pase
+Antes de aplicarlo, llame al endpoint de vista previa (`GET /admin/orgs/{org_id}/environments/{name}/merge-preview`) o pase
 `dry_run: true`. La vista previa recorre la misma ruta de código que usa el merge; es un endpoint
 `GET` para que un script de CI que se equivoque con el flag no pueda aplicar por accidente el merge
 que pretendía inspeccionar.
@@ -213,6 +213,11 @@ Dentro de un entorno que creó, usted tiene las capacidades del rol Developer se
 
 La concesión se deriva de `environments.created_by` en el momento de autorizar, nunca se escribe en
 una tabla de concesiones. Eliminar el entorno la retira en el mismo acto.
+
+Los archivos del modelo contienen como texto los alias de steward de cada entidad. Como propietario puede
+leerlos ahí, incluso cuando no pueda leer la columna de origen de la que procede un alias. En los demás
+lugares nada cambia: la página de una entidad y sus consultas muestran sus alias solo si usted lee todos los
+orígenes de la entidad.
 
 La pertenencia a dominios sigue limitando lo que el propietario puede cambiar. Crear una rama cambia
 lo que un miembro puede hacer; nunca cambia sobre qué dominios puede hacerlo.

@@ -52,6 +52,7 @@ from provisa.api.governed_model import governed_on
 from provisa.api.org_runtime import sources_read as _sources_read
 from provisa.api.role_surface import built_surface
 from provisa.audit.pipeline import PendingAudit
+from provisa.audit.start import commit_start
 from provisa.core import handed_failure, source_indexes
 from provisa.core.session_time_zone import zone_cache_key
 from provisa.executor.result import ArrowResult, QueryResult
@@ -496,6 +497,7 @@ class _Plan:
         assert self.direct is not None, "a DIRECT plan without its lowered statement"
         assert self.source_id is not None  # a DIRECT plan names its source
         self.refuse_moved()
+        commit_start(self.audit)  # REQ-2410: no statement is written for a source before it
         given = self.exec_params if values is None else values
         style = pools.bind_style(self.source_id)
         analyze = self.direct_explain
@@ -529,6 +531,7 @@ def engine_statement(
     driver at execute time (``EngineRuntime.bound``), inside its EXPLAIN when the plan
     explains."""
     plan.refuse_moved()
+    commit_start(plan.audit)  # REQ-2410: no statement is written for the engine before it
     given = plan.exec_params if values is None else values
     if given is None:
         given = []
@@ -602,12 +605,16 @@ def require_governed_plan(plan: "_Plan") -> None:
     COPY) and the Cypher/CTAS paths run ``plan.physical_sql`` / ``plan.sql`` on the engine directly.
     EVERY such sink MUST call this first, so the single-chokepoint guarantee (no ungoverned egress)
     holds universally, not only for the materialized _execute_plan path. A side-door or hand-built
-    plan has no valid stamp and is rejected here before a single row leaves the engine."""
+    plan has no valid stamp and is rejected here before a single row leaves the engine.
+
+    REQ-2410: and here, at Guaranteed, the record that the statement started is committed. The
+    call waits for that commit, and refuses the plan when it cannot be made."""
     if not stamp_is_valid(plan.stamp):
         raise PermissionError(
             "ungoverned plan rejected: missing/invalid pipeline stamp — every executed plan MUST be "
             "produced by the one governed pipeline (_govern_and_route / _govern_and_route_compiled)"
         )
+    commit_start(plan.audit)
 
 
 def _no_retry(state: Any, sources: Any, *, writes: bool) -> bool:
@@ -5932,6 +5939,8 @@ async def finalize_audit(
     """
     if plan.audit_written:
         return
+    if cache_hit:
+        commit_start(plan.audit)  # REQ-2410: a kept answer ran nothing, and is given once recorded
     plan.audit_written = True
     from provisa.audit.pipeline import write_audit
 
@@ -6057,6 +6066,13 @@ async def _execute_plan_bound(plan: _Plan, state: Any) -> QueryResult:
     then what the statement does to a temporary table of its session with the rows (REQ-615)."""
     try:
         result = await _execute_plan_with_secrets(plan, state)
+    except BaseException:
+        # REQ-2410: the log holds that this statement started, so it gets its outcome wherever it
+        # failed: waking its engine and landing what it reads come before the terminal's own
+        # record. One the terminal has recorded is not written again.
+        if plan.audit is not None and plan.audit.start is not None:
+            await finalize_audit(plan, 500, state)
+        raise
     finally:
         if plan.scratch:
             from provisa.api.data.materialization import drop_scratch

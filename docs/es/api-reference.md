@@ -234,7 +234,7 @@ Las violaciones de gobierno en `POST /data/sql` devuelven HTTP 403.
 
 Un solo endpoint para todos los lenguajes de consulta. Acepta GraphQL, SQL o Cypher y detecta cuál ha recibido.
 
-Las consultas Cypher también pueden enviarse al endpoint exclusivo de Cypher `POST /query/cypher`.
+Las consultas Cypher también pueden enviarse al endpoint exclusivo de Cypher `POST /data/cypher`.
 
 **Cuerpo de la solicitud:**
 
@@ -366,7 +366,7 @@ Las respuestas son objetos de recurso con `type`/`id`/`attributes`. Ninguna tabl
 3. Una columna llamada `id`.
 4. La posición del recurso en la respuesta.
 
-La búsqueda de un solo recurso (`GET /{type}/{id}`) solo se ofrece cuando el id es un identificador real (uno de los tres primeros), no cuando es una posición. Una tabla identificada solo por posición responde a solicitudes de lista y a inclusiones, pero no a búsquedas de un solo recurso.
+La búsqueda de un solo recurso (`GET /data/jsonapi/{domain_id}/{table_name}/{id}`) solo se ofrece cuando el id es un identificador real (uno de los tres primeros), no cuando es una posición. Una tabla identificada solo por posición responde a solicitudes de lista y a inclusiones, pero no a búsquedas de un solo recurso.
 
 En `include`, un recurso al que se llega por una relación muchos-a-uno se identifica por la columna a la que apunta esa relación. Un recurso al que se llega por una relación uno-a-muchos se identifica por su clave primaria cuando hay una declarada y, si no, por su posición entre los recursos incluidos de su padre. Cada fila hija sigue siendo su propio recurso.
 

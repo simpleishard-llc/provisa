@@ -13,7 +13,7 @@
 // views' passes_through, which the server reads off the model's column lineage; the UI never
 // reads a view's SQL for it.
 
-import { relationName } from "../../naming";
+import { tableSqlRef, type SqlNamedTable } from "../../naming";
 import { DERIVED_SOURCE_ID } from "../../types/admin";
 
 /** The column the server marks a pass-through by, on a table and on a column. */
@@ -32,11 +32,11 @@ export interface ViewFacts {
  * a table that is no view, or whose source was not read. */
 export function viewOf(
   row: ViewFacts | null | undefined,
-  name: { domainId: string; tableName: string },
+  name: SqlNamedTable,
 ): { view?: string; passesThrough?: true } {
   if (row?.sourceId !== DERIVED_SOURCE_ID) return {};
   return {
-    view: relationName(name),
+    view: tableSqlRef(name),
     ...(row.passesThrough === true ? { passesThrough: true } : {}),
   };
 }

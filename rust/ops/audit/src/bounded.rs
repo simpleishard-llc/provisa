@@ -1,11 +1,11 @@
 // The queue: one lock, held only to move a record in or a batch out. Nothing of Python's is read,
 // made or dropped under it, so a caller holding the GIL never waits on a thread that wants it.
 
-use std::collections::VecDeque;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::{Haste, Limits, Progress, Queue, Record, Refused};
+use crate::{Dropped, Event, Haste, Limits, Progress, Queue, Record, Refused};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -28,8 +28,13 @@ struct State<C> {
     held: usize,
 }
 
+/// What was dropped, by the plan's constant part (its address: the `Arc` is held), the caller and
+/// whether it was served. As many entries as plans and callers, however many records.
+type Tally<C> = HashMap<(usize, Arc<str>, bool), Dropped<C>>;
+
 pub struct Bounded<C> {
     limits: Limits,
+    dropped: Mutex<Tally<C>>,
     state: Mutex<State<C>>,
     /// The writer: the records it sleeps for have come, or the queue has closed.
     arrived: Condvar,
@@ -50,6 +55,7 @@ impl<C> Bounded<C> {
     pub fn new(limits: Limits) -> Self {
         Self {
             limits,
+            dropped: Mutex::default(),
             state: Mutex::new(State {
                 records: VecDeque::new(),
                 phase: Phase::New,
@@ -165,6 +171,38 @@ impl<C: Send + Sync> Queue<C> for Bounded<C> {
         self.offer(record, haste, Instant::now())
     }
 
+    fn accept_or_drop(&self, constant: &Arc<C>, event: Event, haste: Haste) -> Result<(), Refused> {
+        let Err(refused) = self.try_enqueue(Record::Parts(constant.clone(), event), haste) else {
+            return Ok(());
+        };
+        let (Record::Parts(constant, event), Refused::Full { .. }) = *refused else {
+            return Err(Refused::NotRunning);
+        };
+        let key = (
+            Arc::as_ptr(&constant) as usize,
+            event.user_id.clone(),
+            event.status < 400,
+        );
+        let mut tally = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = tally.entry(key).or_insert_with(|| Dropped {
+            constant,
+            user_id: event.user_id,
+            served: event.status < 400,
+            count: 0,
+            first: event.logged_at,
+            last: event.logged_at,
+        });
+        entry.count += 1;
+        entry.first = entry.first.min(event.logged_at);
+        entry.last = entry.last.max(event.logged_at);
+        Ok(())
+    }
+
+    fn take_dropped(&self) -> Vec<Dropped<C>> {
+        let taken = std::mem::take(&mut *self.dropped.lock().unwrap_or_else(PoisonError::into_inner));
+        taken.into_values().collect()
+    }
+
     fn drain(&self, most: usize, idle: Duration) -> Vec<Record<C>> {
         let most = most.min(self.limits.batch);
         let mut state = self.lock();
@@ -275,9 +313,47 @@ mod tests {
     }
 
     #[test]
+    fn a_full_queue_drops_and_counts_what_must_not_wait() {
+        let queue = queue(1, 1, SOON);
+        let (one, other) = (Arc::new(1), Arc::new(2));
+        let at = |seconds: u64, status: u16| Event {
+            status,
+            logged_at: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
+            ..event(0)
+        };
+        let from = Instant::now();
+        queue.accept_or_drop(&one, at(1, 200), Haste::Wake).unwrap(); // there is room
+        for second in [5, 3, 4] {
+            queue.accept_or_drop(&one, at(second, 200), Haste::Wake).unwrap();
+        }
+        queue.accept_or_drop(&one, at(9, 500), Haste::Wake).unwrap();
+        queue.accept_or_drop(&other, at(6, 200), Haste::Wake).unwrap();
+        assert!(from.elapsed() < LONG);
+        assert_eq!(queue.progress().accepted, 1);
+        let mut dropped = queue.take_dropped();
+        dropped.sort_by_key(|entry| entry.last);
+        let seconds = |at: SystemTime| at.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
+        let said: Vec<_> = dropped
+            .iter()
+            .map(|d| (*d.constant, d.served, d.count, seconds(d.first), seconds(d.last)))
+            .collect();
+        assert_eq!(said, [(1, true, 3, 3, 5), (2, true, 1, 6, 6), (1, false, 1, 9, 9)]);
+        assert!(queue.take_dropped().is_empty());
+        queue.close();
+        assert_eq!(
+            queue.accept_or_drop(&one, at(1, 200), Haste::Wake),
+            Err(Refused::NotRunning)
+        );
+        assert!(queue.take_dropped().is_empty());
+    }
+
+    #[test]
     fn a_queue_accepts_only_between_open_and_close() {
         let queue = Bounded::new(queue(1, 1, SOON).limits());
-        assert_eq!(queue.enqueue(Record::Whole(1), Haste::Wake, None), Err(Refused::NotRunning));
+        assert_eq!(
+            queue.enqueue(Record::Whole(1), Haste::Wake, None),
+            Err(Refused::NotRunning)
+        );
         assert!(queue.open() && queue.is_open());
         queue.enqueue(Record::Whole(2), Haste::Wake, None).unwrap();
         queue.close();
@@ -411,7 +487,11 @@ mod tests {
                 let (queue, accepted) = (Arc::clone(&queue), Arc::clone(&accepted));
                 thread::spawn(move || {
                     for n in 0..EACH {
-                        match queue.enqueue(Record::Whole(caller * EACH + n), Haste::Wake, Some(Instant::now() + LONG)) {
+                        match queue.enqueue(
+                            Record::Whole(caller * EACH + n),
+                            Haste::Wake,
+                            Some(Instant::now() + LONG),
+                        ) {
                             Ok(()) => accepted.fetch_add(1, Ordering::Relaxed),
                             Err(refused) => {
                                 assert_eq!(refused, Refused::NotRunning);

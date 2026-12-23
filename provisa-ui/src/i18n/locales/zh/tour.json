@@ -1903,12 +1903,12 @@
         "description": "规则中的词语在 31 CFR 1010.100 中定义：人、营业日、金融机构、拆分交易。每条定义都是独立的段落，因此每个术语都附有定义它的那一段。"
       },
       "banksecrecyLibrary": {
-        "title": "与模型一起保留",
-        "description": "演示的构建保留了每份扫描的文档，因此法规作为受管控的参考与模型一起保留：Polly 和组织的代理在回答时会引用其中的段落。"
+        "title": "作为文档保留的法规",
+        "description": "查找术语把读过的每份法规保留在“文档”中；这就是 31 CFR 1010.311。在这个故事里，文档就是来源：法律的术语是在它的段落中找到的，Polly 回答时引用这些段落，法规变更时会重新读取该文档。"
       },
       "banksecrecyGrounded": {
         "title": "法律的词语，落实到数据",
-        "description": "Transaction in currency 是法规的术语。银行的现金交易是它的一种，因此该术语可以到达 cash_transactions 表。同样，“人”到达客户，“金融机构”到达银行的网点。"
+        "description": "Transaction in currency 是扫描在法规中找到的术语。银行的现金交易是它的一种，因此该术语可以到达 cash_transactions 表。同样，“人”到达客户，“金融机构”到达银行的网点。"
       },
       "banksecrecyBusinessDay": {
         "title": "营业日，落在它的列上",
@@ -2144,7 +2144,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "GLEIF 中的母公司",
-        "description": "<strong>CONSOLIDATED_BY</strong> 将每个 GLEIF 实体连接到直接合并它的实体，从子公司的 LEI 到母公司的 LEI。其类型为层级：HSBC Bank USA 经由 HSBC USA Inc. 和两家控股公司上溯至 HSBC Holdings plc。"
+        "description": "<strong>CHILD_OF</strong> 将每个 GLEIF 实体连接到直接合并它的实体，从子公司的 LEI 到母公司的 LEI。其类型为层级：HSBC Bank USA 经由 HSBC USA Inc. 和两家控股公司上溯至 HSBC Holdings plc。"
       },
       "realcustomersGlobalId": {
         "title": "LEI，全球标识符",

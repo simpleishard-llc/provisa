@@ -22,9 +22,9 @@ from provisa.logs.settings import LogsSettings
 
 def columns(settings: LogsSettings) -> list[tuple[str, str]]:
     """The table's columns, as (name, IR type): the row's own, its format's, and its landing
-    stamp. A format column named as one of the row's own is the row's. A log a registered source
-    keeps has its preset's columns."""
-    if settings.via is not None:
+    stamp. A format column named as one of the row's own is the row's. A log its source keeps as
+    a table has its preset's columns."""
+    if not settings.of_files:
         return [*settings.source_preset().columns.items(), (LANDED_AT, "timestamp")]
     glob = checked_glob(settings.files())
     lines = first_lines(glob, int(settings_registry.value("logs.preview_lines")))

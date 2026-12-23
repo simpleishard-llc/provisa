@@ -12,6 +12,7 @@
 // and not overflowing it, with the current step highlighted.
 
 import { test, expect } from "./coverage";
+import { clickHeadAction } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -22,7 +23,8 @@ for (const width of [1280, 1900]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/tables");
     await page.waitForSelector(".page-header", { timeout: 60000 });
-    await page.getByTestId("tables-model-menu").click();
+    // At 1280 the page header has no room for + Model, which is then in its (...) menu.
+    await clickHeadAction(page.getByTestId("tables-model-menu"));
     await page.getByTestId("tables-model-vault").click();
 
     const strip = page.getByTestId("wizard-steps");

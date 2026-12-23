@@ -52,6 +52,7 @@ declare module "*.graphql" {
   export const KaggleTokenValid: DocumentNode;
   export const KaggleDatasets: DocumentNode;
   export const StageKaggleDataset: DocumentNode;
+  export const AttachLog: DocumentNode;
   export const RefreshKaggleSource: DocumentNode;
   export const AvailableColumns: DocumentNode;
   export const AvailableColumnsMetadata: DocumentNode;
@@ -231,6 +232,7 @@ declare module "*.gql" {
   export const KaggleTokenValid: DocumentNode;
   export const KaggleDatasets: DocumentNode;
   export const StageKaggleDataset: DocumentNode;
+  export const AttachLog: DocumentNode;
   export const RefreshKaggleSource: DocumentNode;
   export const AvailableColumns: DocumentNode;
   export const AvailableColumnsMetadata: DocumentNode;

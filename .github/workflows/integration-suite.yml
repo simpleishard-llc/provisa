@@ -4,7 +4,7 @@ name: Integration suite (containers)
 # integration-suite-lanes.yml, called below as one job so that one concurrency group can hold a
 # whole run.
 #
-# Two rules, at two levels because a level takes one concurrency group:
+# The rules, at two levels because a level takes one concurrency group:
 #   * A newer push to a branch replaces that branch's older run, running or waiting (the
 #     workflow-level group, per ref, cancel-in-progress). It never touches another branch's run.
 #   * Full runs of different branches do not overlap: the account's concurrent-job limit is
@@ -16,6 +16,12 @@ name: Integration suite (containers)
 #     takes a group of its own ref instead and runs beside other runs (maintainer 2026-10-23).
 #     A targeted warehouse UI run (`ui_specs` named, not with `tests`) runs only the warehouse
 #     UI job on the named specs; it queues as a full run (REQ-1742).
+#   * A run of the live warehouse lane alone (the nightly, or a dispatch of lanes=warehouse with
+#     include_warehouse and no other live lane) is one job at a time for about 3 hours, so it
+#     takes one group of its own for every ref: such runs go one at a time and neither hold a
+#     full run nor wait for one (on 2026-12-23 the nightly, run 51337461471, kept release 520's
+#     run 51362336062 waiting). The live jobs themselves still go one at a time across all runs
+#     (live-cloud-warehouses in integration-suite-lanes.yml, REQ-254).
 
 on:
   # Runs on dispatch for a release (gh workflow run integration-suite.yml --ref <release branch>):
@@ -205,5 +211,13 @@ jobs:
       include_microsoft_365: ${{ inputs.include_microsoft_365 || false }}
       include_google_workspace: ${{ inputs.include_google_workspace || false }}
     concurrency:
-      group: ${{ (inputs.tests || '') == '' && 'integration-suite' || format('integration-suite-targeted-{0}', github.ref) }}
+      # In order: a targeted run; the warehouse lane alone; every other run, a full one.
+      group: >-
+        ${{ (inputs.tests || '') != '' && format('integration-suite-targeted-{0}', github.ref)
+        || (github.event_name == 'schedule'
+        || (inputs.lanes == 'warehouse' && inputs.include_warehouse && (inputs.ui_specs || '') == ''
+        && !(inputs.include_salesforce || inputs.include_athena || inputs.include_servicenow
+        || inputs.include_microsoft_365 || inputs.include_google_workspace)))
+        && 'integration-suite-warehouse'
+        || 'integration-suite' }}
       queue: max

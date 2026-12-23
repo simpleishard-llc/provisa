@@ -32,6 +32,7 @@ from pathlib import Path
 from fastapi import FastAPI, Response
 from starlette.requests import HTTPConnection
 
+from provisa.audit.writer import audit_records_kept, keep_audit_records
 from provisa.api.engine_error_names import client_text
 from provisa.federation.colocation import colocation_key
 from provisa.federation.registry_view import read_registry
@@ -4020,6 +4021,11 @@ async def _rebuild_schemas_impl(
         from provisa.reference_library.domain_tables import sync as _sync_library_tables
 
         await _sync_library_tables(cast("Connection", _names_conn))
+        # REQ-2451: the log a registered source holds is one more of its tables, registered here,
+        # so one switched on by a save, a configuration or another worker is served as it stands.
+        from provisa.logs.held import sync as _sync_held_logs
+
+        await _sync_held_logs(cast("Connection", _names_conn))
         # REQ-2281 (amended 2026-12-01): each entity's hub and values view, and each domain's link
         # and edge view, registered as the model now declares them. Before the stamp read for the
         # same reason: a registration advances it, and a build loaded at the stamp before its own
@@ -4817,7 +4823,8 @@ async def _rebuild_schemas_impl(
         # the process loop before any request is served, the pass runs here so boot is ordered
         # (listeners, ingest engines and scheduler jobs are wired before the next startup step)
         # and a step that fails is the boot build's failure (J743). The warm-up is never waited
-        # for: the entry hands it to a background worker with every other build's pass.
+        # for here: the entry hands it to a background worker with every other build's pass, and
+        # readiness waits for that (REQ-2403, app_startup._warmup_readiness).
         await build_after_answer.run(_after, before=rebuild_trace.WARM_UP)
 
 
@@ -5007,7 +5014,7 @@ def _after_answer_steps(
             # that serves them all in one process; a sandbox's tour roles are built by its tour's
             # warm-up (demo_warmup).
             return
-        await warm_role_surfaces(runtime, warm_inputs, build=build)
+        await warm_role_surfaces(runtime, warm_inputs, build=build, serving=lambda: state.is_warm)
 
     return {
         rebuild_trace.DERIVED_WRITES: functools.partial(_as_the_system, derived_writes),
@@ -5238,6 +5245,7 @@ async def boot_sandbox_tier(log: logging.Logger, platform_url: str) -> None:  # 
             await _deployment_boot(log)
 
 
+@audit_records_kept  # REQ-2410: whatever becomes of the shutdown below
 @asynccontextmanager
 async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, reportUnusedVariable]
     """App lifespan: load config and build schemas at startup."""
@@ -5432,7 +5440,9 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     from provisa.api import http_graphql
 
     await http_graphql.start(state)
-    with expire_on_stop_signals():
+    # REQ-2410: what the audit log lacks is kept from the signal on. The steps after the yield are
+    # reached only once every connection is done.
+    with expire_on_stop_signals(keep_audit_records):
         yield
 
     # REQ-1900: stop accepting on this worker's own HTTP socket and let its in-flight requests
@@ -6361,7 +6371,7 @@ def create_app() -> FastAPI:
             await ensure_serving_runtime(env_org, selected_env)
             from provisa.api.sandbox_tier import is_sandbox_tier_org, is_template_org
 
-            from provisa.api.demo_warmup import WARMING
+            from provisa.core.request_thread import WARMING
 
             if is_sandbox_tier_org(env_org) and not is_template_org(env_org) and not WARMING.get():
                 # REQ-2006, REQ-1600: a request to a demo sandbox restarts its idle expiry -- the

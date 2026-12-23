@@ -85,17 +85,19 @@
       "snort_fast": "Snort alert (fast)"
     },
     "formatByName": "Pelo nome do arquivo",
-    "name": "Nome",
-    "nameHint": "O nome da tabela do log.",
-    "newLog": "Novo log",
-    "addLog": "Log",
-    "removeLog": "Remover este log",
     "preset": "Log",
     "presetHelp": "Um log que o Provisa conhece: seu formato ou tabela, e quais colunas dizem o que foi executado, quando e por quem. Escolha a primeira opção para qualquer outro log.",
-    "via": "Ler por",
-    "viaHelp": "A fonte registrada que guarda este log. Ele é lido pela conexão dessa fonte, com o login dela.",
     "describes": "Descreve",
-    "describesHelp": "A fonte registrada cuja atividade o log registra. As tabelas que suas instruções nomeiam são dessa fonte.",
+    "describesHelp": "O id do banco de dados a que o log pertence. Quando uma fonte for registrada com este id, o log será oferecido a ela com suas linhas.",
+    "heldNote": "O log de uma fonte registrada é ativado nessa fonte:",
+    "heldLink": "Fontes",
+    "ownLog": "Ler o log de instruções desta fonte",
+    "ownLogHelp": "O que foi executado nesta fonte, quando e por quem, em uma tabela própria. Ao desativar, as linhas já lidas permanecem.",
+    "ownLogTable": "Tabela do log",
+    "neverRead": "{{table}}: ainda não lida",
+    "lastRead": "{{table}}: {{rows}} linhas, última leitura <at/>",
+    "offer": "A fonte {{source}} lê o log deste banco de dados. Anexe o log a esta fonte para manter sua tabela, suas linhas e sua posição de leitura.",
+    "attach": "Anexar o log",
     "linePrefix": "Prefixo da linha",
     "linePrefixHelp": "O log_line_prefix do servidor, para seus arquivos de log simples; deixe vazio para o padrão do PostgreSQL.",
     "ownLogin": "Usar um login separado para este log",
@@ -107,8 +109,7 @@
     "role": "Papel",
     "presets": {
       "none": "Outro: escolha o formato",
-      "postgresql": "Log de instruções do PostgreSQL",
-      "snowflake": "Histórico de consultas do Snowflake"
+      "postgresql": "Log de instruções do PostgreSQL"
     }
   }
 }

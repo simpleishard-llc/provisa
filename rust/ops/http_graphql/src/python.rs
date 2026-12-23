@@ -69,7 +69,7 @@ mod here {
 
     use json_encoder::kept::{KeptField, KeptWriter, Kind};
     use ops_audit::python::{haste, PyQueue};
-    use ops_audit::{Bounded, Event, Haste, Queue, Record, Refused};
+    use ops_audit::{Bounded, Event, Haste, Queue};
     use ops_bind::python::{given_back, PyTemplate};
     use ops_bind::Value;
     use ops_freshness::python::{PyRule, PyTable};
@@ -638,9 +638,9 @@ mod here {
     }
 
     impl Recorder for Records {
-        fn record(&self, record: Pending) -> Result<(), Option<Pending>> {
+        fn record(&self, record: Pending) -> bool {
             let event = Event {
-                user_id: record.user_id.clone(),
+                user_id: record.user_id,
                 status: record.status,
                 duration_ms: record.duration.as_millis() as u64,
                 logged_at: record.at,
@@ -648,13 +648,10 @@ mod here {
                 rows: record.rows,
                 region: None,
                 cache_age: record.cache_age,
-                cache_reads: record.cache_reads.clone(),
-                replicas: record.replicas.clone(),
+                cache_reads: record.cache_reads,
+                replicas: record.replicas,
             };
-            match self.queue.try_enqueue(Record::Parts(self.constant.clone(), event), self.haste) {
-                Ok(()) => Ok(()),
-                Err(refused) => Err(matches!(refused.1, Refused::Full { .. }).then_some(record)),
-            }
+            self.queue.accept_or_drop(&self.constant, event, self.haste).is_ok()
         }
     }
 

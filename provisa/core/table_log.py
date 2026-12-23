@@ -5,7 +5,10 @@
 """What a table that holds a log says of itself (REQ-2451): the kind of log it is, the registered
 source whose activity it records, and which of its columns give each value of the common views
 (REQ-2452). Properties of the table: a table of a Logs source has them from its log, and any
-other registered table may carry its own."""
+other registered table may carry its own.
+
+A registered source holds its own log as one more of its tables (``logs.held``), registered under
+a schema of its own, :data:`HELD_SCHEMA`: :func:`held_kind` tells it from the source's others."""
 
 from __future__ import annotations
 
@@ -38,6 +41,9 @@ STATEMENT_VALUES: frozenset[str] = frozenset(
         "outcome",
     }
 )
+#: The schema the tables of a source's own logs are registered under: no schema of the source.
+HELD_SCHEMA = "provisa_logs"
+
 #: Without these a row is no statement.
 STATEMENT_REQUIRED: tuple[str, ...] = ("executed_at", "statement_text")
 
@@ -110,6 +116,18 @@ class TableLog(BaseModel):
             found = re.search(given.pattern, text, re.DOTALL) if text is not None else None
             out[name] = None if found is None else found.group(1)
         return out
+
+
+def held_kind(table: Any) -> LogKind | None:
+    """The kind of the log its source holds that ``table`` is, or None for every other table.
+    ``table`` is a registered table, as a model or as its registry row."""
+    row = isinstance(table, dict)
+    if (table["schema_name"] if row else getattr(table, "schema_name", None)) != HELD_SCHEMA:
+        return None
+    log = table["log"] if row else table.log
+    if log is None:
+        return None
+    return log["kind"] if isinstance(log, dict) else log.kind
 
 
 def problem(log: TableLog, columns: list[str]) -> str | None:

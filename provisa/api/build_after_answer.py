@@ -43,7 +43,8 @@ import concurrent.futures
 import logging
 import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
 from provisa.api import rebuild_trace
@@ -217,3 +218,46 @@ def draining(key: str) -> concurrent.futures.Future[None] | None:
     """The worker running the runtime's passes now, done once none is left; None when idle."""
     with _guard:
         return _draining.get(key)
+
+
+@asynccontextmanager
+async def quiesced(org_id: str, env: str) -> AsyncIterator[None]:  # REQ-2006, REQ-2068
+    """Held while work must meet no write of one environment's runtime of an org: its rebuild
+    lock, taken once the pass of the last build published has run. No rebuild starts while it is
+    held, so no pass is published after it; one the config watcher began before finishes first.
+
+    * An org being destroyed drops its schemas under it: dropped under a running rebuild, the
+      rebuild's notify-trigger install (CREATE OR REPLACE FUNCTION in the org's schema) and DROP
+      SCHEMA ... CASCADE deadlocked on the catalog.
+    * A demo template's seed is written under it (demo_replicas.export_seed): the pass's entity
+      view builds drop and make their stage tables in the replica store the seed is copied from,
+      so a table listed for the copy was gone when it was read (ui-core-provisioning, e2e-core
+      runs 50559335304 and 50668446453)."""
+    import asyncio
+
+    from provisa.api.app import _rebuild_lock
+    from provisa.api.org_runtime import runtime_key
+    from provisa.core.request_context import (
+        reset_current_env,
+        reset_current_org,
+        set_current_env,
+        set_current_org,
+    )
+
+    # The lock is the runtime's, keyed by the org and environment bound (``_rebuild_lock``).
+    org_token = set_current_org(org_id)
+    env_token = set_current_env(env)
+    try:
+        lock = _rebuild_lock()
+    finally:
+        reset_current_env(env_token)
+        reset_current_org(org_token)
+    async with lock:
+        # The pass of the last build published, started here if its build has not started it yet,
+        # and awaited either way.
+        key = runtime_key(org_id, env)
+        start(key)
+        running = draining(key)
+        if running is not None:
+            await asyncio.wrap_future(running)
+        yield

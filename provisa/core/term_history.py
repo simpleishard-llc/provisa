@@ -257,6 +257,12 @@ def ontology_rows(tree: Mapping[str, Mapping[str, Any]]) -> dict[str, list[dict[
                 "entity_kind": None if entity is None else entity["kind"],
             }
         )
+    # Absent where none is set, and a ref may outlive its column (the view's LEFT JOIN).
+    column_aliases = {
+        (path, c["column_name"]): c.get("alias")
+        for path in table_paths
+        for c in tree[path].get("columns", [])
+    }
     term_refs = [
         {
             "id": rid,
@@ -270,6 +276,8 @@ def ontology_rows(tree: Mapping[str, Mapping[str, Any]]) -> dict[str, list[dict[
             "domain_id": tree[path]["domain_id"],
             "tenant_id": None,
             "term_domains": scope[term],
+            "table_alias": tree[path].get("alias"),
+            "column_alias": column_aliases.get((path, column)),
         }
         for rid, (path, column, term) in enumerate(refs, 1)
     ]

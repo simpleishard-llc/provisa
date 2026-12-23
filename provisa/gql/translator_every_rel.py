@@ -89,9 +89,20 @@ class _EveryRelMixin:  # mixin for _Translator
         _all_rels_node_vars: set[str]
         _rel_var_types: dict[str, str]
         _held_end_conditions: list[exp.Expression]
+        _union_arms: dict[str, list[NodeMapping]]
+        _union_types: dict[str, NodeMapping]
+        _cte_sources: set[str]
+        _lateral_bound: set[str]
+
+        def _choose(self, candidates: list) -> NodeMapping: ...
+
+        def _build_domain_union(
+            self, var: str, domain_name: str, only: NodeMapping | None = None
+        ) -> exp.Expression: ...
 
         def _typed_rel_value(self, name: str) -> exp.Expression: ...  # pyright: ignore[reportPrivateImportUsage]
 
+        _all_rels_alias: str | None
         _all_rels_src_col: str | None
         _all_rels_rel_col: str | None
         _all_rels_tgt_col: str | None
@@ -114,6 +125,7 @@ class _EveryRelMixin:  # mixin for _Translator
             loop: bool = False,
             src_keys: bool = False,
             tgt_keys: bool = False,
+            path_var: str | None = None,
         ) -> exp.Expression: ...
 
         def _node_alias(self, node, nm: NodeMapping, *, as_source: bool) -> str: ...
@@ -136,6 +148,15 @@ class _EveryRelMixin:  # mixin for _Translator
         #: The hops of the clause being read, and the union columns they introduced.
         self._every_rel_hops: list[_Hop] = getattr(self, "_every_rel_hops", [])
         self._every_rel_clause_cols: set[str] = getattr(self, "_every_rel_clause_cols", set())
+
+    def _hold_union_path(self, path_var: str, hop: tuple[str, str, str]) -> None:
+        """The path ``path_var`` of one hop, read from the statement's one union of every
+        relationship: its first node's, its edge's and its last node's columns."""
+        self._every_rel_state()
+        assert self._all_rels_alias is not None, "the union the path is read from is built"
+        for col in hop:
+            self._all_rels_var_alias[col] = self._all_rels_alias
+        self._every_rel_paths[path_var] = [hop]
 
     def _start_every_rel_match(self) -> None:
         """A new MATCH: its relationships are unique among themselves, not against earlier ones."""
@@ -208,6 +229,33 @@ class _EveryRelMixin:  # mixin for _Translator
             return self._lm.nodes.get(type_label) if type_label else None
         return None
 
+    def _read_as_one_type(
+        self,
+        node: "NodePattern",
+        from_expr: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        joins: "list[dict]",
+    ) -> "NodeMapping | None":
+        """The one type this reading of the stage reads ``node`` as, where the statement holds it
+        as a row of a union of types: the stage is read once per type (readings), its union that
+        type's arm alone, so the hop from it is joined on that table's key, along the relationships
+        of that table, never on a value two tables are compared by (REQ-603). None for a node held
+        any other way, or by an OPTIONAL MATCH, whose one null row is no type's."""
+        var = node.variable
+        if var is None or var in self._cte_sources or var in self._lateral_bound:
+            return None
+        if var in self._union_types:
+            return self._union_types[var]
+        if var not in self._domain_nodes or var not in self._union_arms:
+            return None
+        reads = [from_expr, *(j["table"] for j in joins if j["join_type"] != "LEFT")]
+        read = next((r for r in reads if r is not None and r.alias_or_name == var), None)
+        if read is None:
+            return None
+        nm = self._choose(self._union_arms[var])
+        read.set("this", self._build_domain_union(var, self._domain_nodes[var], nm).this)
+        self._union_types[var] = nm
+        return nm
+
     def _held_row(
         self, node: "NodePattern", nm: "NodeMapping | None", *, as_source: bool
     ) -> "tuple[str, NodeMapping] | None":
@@ -220,6 +268,8 @@ class _EveryRelMixin:  # mixin for _Translator
             if id(node) in self._every_rel_anon:
                 return None
             return self._node_alias(node, nm, as_source=as_source), nm
+        if var in self._union_types:
+            return var, self._union_types[var]
         if var in self._all_rels_node_vars or var in self._domain_nodes:
             return None
         held = self._var_table.get(var)
@@ -305,6 +355,11 @@ class _EveryRelMixin:  # mixin for _Translator
             ends = [(src_node, held_source, src_nm, True), (tgt_node, False, src_nm, False)]
         elif backward:
             ends.reverse()
+        if not session:
+            ends = [
+                (node, held, (held and self._read_as_one_type(node, from_expr, joins)) or nm, first)
+                for node, held, nm, first in ends
+            ]
         inner: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         outer: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         cols: list[str] = []
@@ -328,10 +383,13 @@ class _EveryRelMixin:  # mixin for _Translator
                     # second read of its row (REQ-603), never on a value built from it.
                     held_alias, held_nm = held_row
                     keyed[-1] = True
+                    of_union = var in self._union_types
                     keys = [
                         exp.EQ(
                             this=exp.column(f"{col}__key{i}"),
-                            expression=exp.column(k, table=held_alias, quoted=True),
+                            expression=exp.column(f"__key{i}", table=held_alias)
+                            if of_union
+                            else exp.column(k, table=held_alias, quoted=True),
                         )
                         for i, k in enumerate(key_names(held_nm))
                     ]
@@ -418,6 +476,7 @@ class _EveryRelMixin:  # mixin for _Translator
                 loop=loop,
                 src_keys=keyed[0],
                 tgt_keys=keyed[1],
+                path_var=clause.variable,
             )
         for var in new_vars:
             self._domain_nodes.pop(var, None)

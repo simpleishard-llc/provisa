@@ -89,8 +89,9 @@ UNKNOWN = Columns()
 
 def model_columns(gov_ctx: GovernanceContext) -> RegisteredColumns:  # REQ-2204
     """The columns of each table a statement names, as the role is served them: under their
-    physical and published names, in order. A column not served, and one served with every table,
-    has no place among them; its own rule judges it. None for a name of no registered table."""
+    physical and published names, in order. A column not served, one served with every table, and a
+    parameter (an argument of the read, REQ-2099) has no place among them; its own rule judges
+    it. None for a name of no registered table."""
     from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE  # sql_where reads this module
 
     held: dict[int, Columns] = {}
@@ -114,6 +115,7 @@ def model_columns(gov_ctx: GovernanceContext) -> RegisteredColumns:  # REQ-2204
                     folded(n)
                     for n in (
                         *SERVED_WITH_EVERY_TABLE,
+                        *(name for name, _ in gov_ctx.parameter_columns.get(table_id, [])),
                         *chain.from_iterable(names[c] for c in hidden),
                     )
                 ),

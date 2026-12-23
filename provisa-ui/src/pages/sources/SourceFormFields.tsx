@@ -27,9 +27,10 @@ import { UPLOAD_TYPES, fileLocationOf } from "./sourceUpload";
 import { AthenaFields } from "./AthenaFields";
 import { SPARK, SPARK_CLUSTER } from "./spark";
 import { SparkSourceCluster } from "../../components/spark/SparkClusterFields";
+import type { OfHeldLog, WithHeldLog } from "./heldLog"; // REQ-2451
 import { SourceUriField } from "./SourceUriField";
 
-export interface SourceFormState {
+export interface SourceFormState extends WithHeldLog {
   id: string;
   type: string;
   host: string;
@@ -75,7 +76,7 @@ export interface CdcState {
   consumerGroupId: string;
 }
 
-export interface SourceFormFieldsProps {
+export interface SourceFormFieldsProps extends OfHeldLog {
   form: SourceFormState;
   setForm: (f: SourceFormState) => void;
   /** The connector the organization offers that this source is being made from, if any. */

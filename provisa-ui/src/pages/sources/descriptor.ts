@@ -77,6 +77,11 @@ export function descriptorField(type: string, at: FieldAt, name: string): Descri
 /** The mapping keys a type is saved with. */
 export const mappingKeys = (type: string): string[] => typeDescriptor(type).mapping_json;
 
+/** The types whose mapping has the key `name`. A source may be of a type the descriptor offers no
+ * one (the system's own): it is not among them. */
+export const typesWithMappingKey = (name: string): Set<string> =>
+  new Set([...TYPES.values()].filter((t) => t.mapping_json.includes(name)).map((t) => t.name));
+
 /** The federation hint keys a type is saved with. */
 export const hintKeys = (type: string): string[] => typeDescriptor(type).federation_hints;
 

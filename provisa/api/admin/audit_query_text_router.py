@@ -49,17 +49,14 @@ async def _reads_its_tables(request: Request, audit_id: int) -> bool:
     from provisa.api.admin.catalog_scope import catalog_scope
     from provisa.api.admin.read_rights import serves_every_column
     from provisa.api.app import state
-    from provisa.core.schema_org import query_audit_log
+    from provisa.audit.query_log import statements_run
 
     scope = catalog_scope(types.SimpleNamespace(context={"request": request}))
     if scope.whole:
         return True
+    run = statements_run().c
     async with _record_pool().acquire() as conn:
-        row = (
-            await conn.execute_core(
-                select(query_audit_log.c.table_ids).where(query_audit_log.c.id == audit_id)
-            )
-        ).fetchone()
+        row = (await conn.execute_core(select(run.table_ids).where(run.id == audit_id))).fetchone()
     if row is None:
         return True  # no such row: answered as missing by the read itself
     assert state.model_db is not None, "the org's model store is bound with its runtime"

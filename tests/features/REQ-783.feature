@@ -1,6 +1,6 @@
 # Generated from docs/arch/requirements.yaml. Do not hand-edit.
 Feature: REQ-783 — Graph Explorer
-  # Graph Explorer Favorites: delete button removes a favorite from the panel and localStorage immediately.
+  # Graph Explorer Favorites: delete button removes a favorite from the panel and localStorage immediately. (Amended 2026-12…
 
   Scenario: REQ-783 default behaviour
     Given the Favorites panel with at least one visible favorite

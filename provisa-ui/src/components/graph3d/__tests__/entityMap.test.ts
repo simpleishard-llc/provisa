@@ -10,8 +10,8 @@
 
 // REQ-2281 (amended 2026-12-03, THE ENTITY MAP IS THE ONTOLOGY GRAPH FLIPPED): the Entities map is
 // the ontology's lane diagram with its lanes reversed and filtered -- the terms that have an entity
-// block, then the other terms, then columns, then tables; between two entities only their PART_OF
-// and RELATED_TO links; no products. (AN ENTITY IS A PROPERTY OF ITS TERM:) a term with an entity
+// block, then the other terms, then columns, then tables; between two entities their table
+// relationships alone (amended 2026-12-23); no products. (AN ENTITY IS A PROPERTY OF ITS TERM:) a term with an entity
 // block carries its entity badge, a key line naming its kind.
 
 import { describe, expect, it } from "vitest";
@@ -22,8 +22,13 @@ import {
   connectedTo,
   entitiesOnly,
   laneDiagram,
+  entityLinks,
   laneMermaid,
+  relatedEntities,
+  type EntityLink,
+  type LaneDiagram,
 } from "../laneDiagram";
+import type { StatingRelationship } from "../../../api/entityGraph";
 import { laneGraph } from "../laneGraph";
 
 const DATA: GraphData = {
@@ -47,7 +52,19 @@ const DATA: GraphData = {
   ],
 };
 
-const flipped = () => laneDiagram(DATA, DATA, new Set(), true);
+const LINKS: EntityLink[] = [
+  { name: "DEALS_WITH", from: "term:1", to: "term:2", hierarchical: false },
+  { name: "OWNS", from: "term:2", to: "term:1", hierarchical: true },
+];
+
+const flipped = () => laneDiagram(DATA, DATA, new Set(), LINKS);
+
+/** The names of the lines between two entities. */
+const between = (d: LaneDiagram) =>
+  [...d.links, ...d.arcs]
+    .filter((k) => d.lane.get(k.from) === "entity" && d.lane.get(k.to) === "entity")
+    .map((k) => k.label)
+    .sort();
 
 describe("the entity map", () => {
   it("lays the ontology's lanes out reversed: entities, terms, columns, tables", () => {
@@ -72,13 +89,11 @@ describe("the entity map", () => {
     ]);
   });
 
-  it("joins two entities only by PART_OF and RELATED_TO, and an entity to the terms it reaches", () => {
+  // REQ-2281 (amended 2026-12-23, TABLE RELATIONSHIPS ARE THE ENTITY EDGES).
+  it("joins two entities by their table relationships alone, each by its name", () => {
     const d = flipped();
-    const between = [...d.links, ...d.arcs]
-      .filter((k) => d.lane.get(k.from) === "entity" && d.lane.get(k.to) === "entity")
-      .map((k) => k.label)
-      .sort();
-    expect(between).toEqual(["PART_OF", "RELATED_TO"]);
+    // The PART_OF, RELATED_TO and SYNONYM_OF term links between them draw no line.
+    expect(between(d)).toEqual(["DEALS_WITH", "OWNS"]);
     // The term an entity reaches stands in the next lane, its line running across.
     expect(d.links.some((k) => k.from === "term:1" && k.to === "term:3")).toBe(true);
     // Links among the other terms are the ontology's, not the map's.
@@ -87,22 +102,79 @@ describe("the entity map", () => {
     );
   });
 
-  // REQ-2281 rule 3 (amended 2026-12-03): a link between two entities is named by its alias when
-  // one is set; its type still decides that it is drawn, and the ontology's diagram keeps the type.
-  it("names a link between two entities by its alias, the ontology by its type", () => {
-    const aliased: GraphData = {
-      ...DATA,
-      edges: DATA.edges.map((e) => (e.id === "e1" ? { ...e, alias: "DEALS_WITH" } : e)),
+  it("draws no line between two entities no table relationship joins", () => {
+    expect(between(laneDiagram(DATA, DATA, new Set(), []))).toEqual([]);
+  });
+
+  it("runs a relationship from its source to its target, a hierarchy's parent above", () => {
+    const d = flipped();
+    expect(d.arcs).toEqual([
+      expect.objectContaining({ from: "term:1", to: "term:2", label: "DEALS_WITH" }),
+    ]);
+    expect(d.links).toContainEqual(
+      expect.objectContaining({ from: "term:1", to: "term:2", label: "OWNS" }),
+    );
+    expect(d.graph.edges.filter((e) => e.kind === "relationship")).toEqual([
+      expect.objectContaining({ a: "term:1", b: "term:2", label: "DEALS_WITH" }),
+      expect.objectContaining({ a: "term:2", b: "term:1", label: "OWNS" }),
+    ]);
+  });
+
+  it("keeps two relationships of one entity with itself two lines", () => {
+    const within = (name: string, hierarchical = false): EntityLink => ({
+      name,
+      from: "term:1",
+      to: "term:1",
+      hierarchical,
+    });
+    const d = laneDiagram(DATA, DATA, new Set(), [
+      within("LITTERMATE"),
+      within("BONDED_PAIR"),
+      within("CHILD_OF", true),
+    ]);
+    expect(d.arcs.map((k) => k.label)).toEqual(["LITTERMATE", "BONDED_PAIR", "CHILD_OF"]);
+    expect(new Set(d.arcs.map((k) => k.id)).size).toBe(3);
+  });
+
+  it("reads its edges from the table relationships, by the entities' names", () => {
+    const states = (name: string, from: string, to: string, id = name) =>
+      ({
+        relationship_id: id,
+        edge_type: name,
+        from_entity: from,
+        to_entity: to,
+        hierarchical: false,
+      }) as StatingRelationship;
+    expect(
+      entityLinks(DATA, [
+        states("DEALS_WITH", "party", "organization"),
+        // Another relationship of the name between the same two is the same edge.
+        states("DEALS_WITH", "party", "organization", "second"),
+        // An entity the reader's graph lacks, and a term that is no entity.
+        states("LIVES_IN", "party", "country"),
+        states("REACHED_AT", "party", "email_address"),
+      ]),
+    ).toEqual([LINKS[0]]);
+  });
+
+  it("brings a focus's related entities, by hops, and no other", () => {
+    const all: GraphData = {
+      nodes: ["1", "2", "5"].map((n) => ({
+        id: `term:${n}`,
+        type: "term",
+        label: n,
+        entity: "resolved",
+      })),
+      edges: [],
     };
-    const d = laneDiagram(aliased, aliased, new Set(), true);
-    const between = [...d.links, ...d.arcs]
-      .filter((k) => d.lane.get(k.from) === "entity" && d.lane.get(k.to) === "entity")
-      .map((k) => k.label)
-      .sort();
-    expect(between).toEqual(["DEALS_WITH", "PART_OF"]);
-    const ontology = laneDiagram(aliased, aliased, new Set());
-    expect([...ontology.links, ...ontology.arcs].map((k) => k.label)).toContain("RELATED_TO");
-    expect([...ontology.links, ...ontology.arcs].map((k) => k.label)).not.toContain("DEALS_WITH");
+    const links = [
+      LINKS[0],
+      { name: "BASED_IN", from: "term:2", to: "term:5", hierarchical: false },
+    ];
+    const ids = (depth: number) => relatedEntities(all, ["term:1"], links, depth).map((n) => n.id);
+    expect(ids(1)).toEqual(["term:2"]);
+    expect(ids(2)).toEqual(["term:2", "term:5"]);
+    expect(ids(Infinity)).toEqual(["term:2", "term:5"]);
   });
 
   it("brings an entity's terms, their columns and those columns' tables forward", () => {
@@ -125,12 +197,12 @@ describe("the entity map", () => {
     expect(lanes).toEqual(["lane_entity", "lane_term", "lane_column", "lane_table"]);
   });
 
-  it("opens on the entities alone, with the links between them", () => {
+  it("opens on the entities alone", () => {
     const only = entitiesOnly(DATA);
     expect(only.nodes.map((n) => n.id)).toEqual(["term:1", "term:2"]);
-    expect(only.edges.map((e) => e.id)).toEqual(["e1", "e2", "e3"]);
-    const d = laneDiagram(only, DATA, new Set(), true);
+    const d = laneDiagram(only, DATA, new Set(), LINKS);
     expect(d.graph.nodes.map((n) => n.id)).toEqual(["term:1", "term:2"]);
+    expect(between(d)).toEqual(["DEALS_WITH", "OWNS"]);
   });
 
   it("leaves the ontology's diagram as it was", () => {

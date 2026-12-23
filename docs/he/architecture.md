@@ -51,9 +51,9 @@ Config YAML → PG Metadata → Federation Catalogs
 | `POST /data/graphql` | GraphQL | קריאות וכתיבות; hash של APQ מתקבל דרך `extensions.persistedQuery` |
 | `POST /data/sql` | SQL | לקריאה בלבד; אין שער יכולת — הממשל נשען על נראות אובייקטים + RLS + מיסוך |
 | `POST /data/query` | Cypher | לקריאה בלבד; תפקיד סטנדרטי |
-| `GET /data/nl` | שפה טבעית | מתורגם ל-SQL/GraphQL/Cypher בהתאם לסוג המקור |
+| `POST /query/nl` | שפה טבעית | מתורגם ל-SQL/GraphQL/Cypher בהתאם לסוג המקור |
 | `GET /data/subscribe/{table}` | GraphQL | זרם מנוי SSE |
-| `GET /neo4j/...` | Cypher (תאימות Neo4j) | שכבת תאימות ל-Neo4j HTTP API |
+| `POST /db/{database}/query/v2` | Cypher (תאימות Neo4j) | שכבת תאימות ל-Neo4j HTTP API |
 | `POST /admin/graphql` | GraphQL | API ניהול (נדרש תפקיד superuser/admin) |
 
 כל הנתיבים מחזירים JSON כברירת מחדל. `Accept: text/csv`, `application/vnd.apache.parquet`, `application/vnd.apache.arrow.stream`, ו-`application/octet-stream` (בינארי גולמי) נתמכים דרך משא ומתן תוכן (content negotiation). תוצאות החורגות מסף הגודל המוגדר מנותבות באופן אוטומטי לכתובת S3 חתומה.

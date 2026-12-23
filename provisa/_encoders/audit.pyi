@@ -68,6 +68,9 @@ class Queue:
     def drain(self, most: int, idle_s: float) -> list[Any]:
         """Up to ``most`` records (never more than a batch) in the order accepted, waiting
         ``idle_s`` for the first. A record that came with an event is ``record.with_event(...)``."""
+    def take_dropped(self) -> list[tuple[Any, str, bool, int, datetime, datetime]]:
+        """What an adapter's requests dropped at a full queue since the last call, each as (the
+        plan's record, the user, whether served, how many, the first's time, the last's)."""
     def settle(self, n: int) -> None:
         """``n`` drained records are dealt with."""
     @property

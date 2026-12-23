@@ -88,6 +88,8 @@ const EMAIL: TermGrounding = {
   table_id: 1,
   table_name: "customers",
   column_name: "email",
+  alias: null,
+  column_alias: null,
   data_type: "varchar",
   integer: false,
   text: true,
@@ -136,7 +138,15 @@ const PARTY: EntityDetail = {
       attribute: "nickname",
       survivorship: "most_complete",
       columns: [
-        { domain_id: "crm", table_id: 1, table_name: "customers", column_name: "nick", term_id: 7 },
+        {
+          domain_id: "crm",
+          table_id: 1,
+          table_name: "customers",
+          column_name: "nick",
+          alias: null,
+          column_alias: null,
+          term_id: 7,
+        },
       ],
       hidden_columns: 0,
     },
@@ -221,6 +231,9 @@ describe("EntityPanel Sources tab", () => {
         relationship: "pets-in-playgroups",
         table_name: "pets",
         column_name: "id",
+        alias: null,
+        column_alias: null,
+        table_id: 1,
       },
     };
     const { panel } = await sourcesTab({ ...PARTY, groundings: [EMAIL, FK] });
@@ -232,6 +245,56 @@ describe("EntityPanel Sources tab", () => {
     const groundingsSection = within(panel).getByTestId("entity-groundings");
     expect(within(groundingsSection).queryByTestId("entity-grounding-3.pet_id")).toBeNull();
     expect(within(panel).queryByTestId("entity-not-a-source-toggle")).toBeNull();
+  });
+
+  it("names each table and column as SQL serves them: by the alias where one is set", async () => {
+    const aliased: TermGrounding = {
+      ...EMAIL,
+      table_id: 4,
+      table_name: "get_owners",
+      column_name: "eml",
+      alias: "owners",
+      column_alias: "email_address",
+    };
+    const FK: TermGrounding = {
+      ...aliased,
+      column_name: "ref_id",
+      column_alias: "referrer",
+      source: false,
+      not_a_source: "foreign_key",
+      references: {
+        entity: "party",
+        relationship: "referred_by",
+        table_id: 4,
+        table_name: "get_owners",
+        column_name: "eml",
+        alias: "owners",
+        column_alias: "email_address",
+      },
+    };
+    const [attribute] = PARTY.attributes;
+    const { panel } = await sourcesTab({
+      ...PARTY,
+      groundings: [EMAIL, aliased, FK],
+      attributes: [
+        {
+          ...attribute,
+          columns: [
+            { ...attribute.columns[0], alias: "buyers", column_alias: "nickname" },
+            ...attribute.columns,
+          ],
+        },
+      ],
+    });
+    const shown = (id: string) => within(panel).getByTestId(id).textContent;
+    expect(shown("entity-grounding-4.eml")).toContain("crm.owners.email_address");
+    expect(shown("entity-grounding-1.email")).toContain("crm.customers.email");
+    expect(shown("entity-referenced-by-4.ref_id")).toContain("crm.owners.referrer");
+    expect(shown("entity-referenced-by-4.ref_id")).toContain(
+      "via referred_by (owners.email_address)",
+    );
+    expect(shown("entity-attributes")).toContain("buyers.nickname");
+    expect(shown("entity-attributes")).toContain("customers.nick");
   });
 
   it("draws no Referenced by section when no foreign key references the entity", async () => {
