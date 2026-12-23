@@ -96,7 +96,12 @@ def test_resolve_entity_normalizes_a_value_to_its_hub_key(graph):  # noqa: F811
 
 def test_resolve_entity_matches_no_row_of_a_source_the_role_does_not_read(graph):  # noqa: F811
     # REQ-2281 (amended 2026-12-14): the hub's names and identifiers are GLEIF's.
-    for asked in ({"value": "Alpha Ltd"}, {"value": "A1", "kind": "lei"}, {"value": "Nobody"}):
+    for asked in (
+        {"value": "Alpha Ltd"},
+        {"value": "A1", "kind": "lei"},
+        {"value": "Alpho", "min_score": 0.75},
+        {"value": "Nobody"},
+    ):
         found = _ok(graph, "resolve_entity", {"entity": "lei", "role": "hub_reader", **asked})
         assert found["matches"] == [], asked
 

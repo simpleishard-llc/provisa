@@ -433,8 +433,9 @@ async def test_near_names_are_reviewed_as_aliases_and_a_decision_ends_the_sugges
         review = await _send(srv, "GET", "/admin/entity-alias-review")
         return {s["alias"]: s for s in review["suggestions"] if s["entity"] == "manual"}
 
-    # Tagging the manuals' text redefined their domain's link view, which is built again detached
-    # from the schema build, and a build writes the entity's scored candidates last: wait for them.
+    # Tagging the manuals' text redefined their domain's link view and so the hub that reads it
+    # (``mv.view_read.defined_through``). The hub is built again detached from the schema build
+    # (``views.first_builds``), and its build writes the scored candidates last: wait for them.
     deadline = asyncio.get_running_loop().time() + _FIRST_BUILD_SECONDS
     while not (found := await suggested()):
         assert asyncio.get_running_loop().time() < deadline, (
