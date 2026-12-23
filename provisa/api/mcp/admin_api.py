@@ -27,12 +27,15 @@ relationship discovery the Relationships page runs, as a run of that table's dom
 own route.
 """
 
-# Requirements: REQ-2114
+# Requirements: REQ-2114, REQ-2246
 
 from __future__ import annotations
 
 import inspect
+from collections.abc import Iterator
 from typing import Any
+
+from provisa.api.mcp import admin_rights
 
 #: REST routes that are not the UI's actions: the admin GraphQL endpoint itself (reached through
 #: the schema tools) and the chat that is asking.
@@ -69,18 +72,29 @@ def _field(name: str, field: Any) -> dict:
     }
 
 
-def schema_fields(kind: str, search: str | None = None) -> list[dict]:
-    """The admin schema's root fields of ``kind`` ("query" or "mutation"), each as its SDL
-    signature and description, narrowed to those whose name or description holds ``search``."""
+def root_fields(kind: str) -> dict[str, Any]:
+    """The admin schema's root fields of ``kind`` ("query" or "mutation"), by name."""
     schema = _graphql_schema()
     root = schema.query_type if kind == "query" else schema.mutation_type
     if root is None:
         raise ValueError(f"the admin schema has no {kind} type")
+    return root.fields
+
+
+def schema_fields(
+    kind: str, search: str | None = None, *, rights: frozenset[str] | None = None
+) -> list[dict]:
+    """The admin schema's root fields of ``kind`` ("query" or "mutation"), each as its SDL
+    signature and description, narrowed to those whose name or description holds ``search``, and
+    to those ``rights`` may use when given (REQ-2246)."""
+    fields = root_fields(kind)
+    may = fields.keys() if rights is None else admin_rights.fields_of(kind, rights)
     needle = (search or "").lower()
     return [
         _field(name, field)
-        for name, field in sorted(root.fields.items())
-        if not needle or needle in name.lower() or needle in (field.description or "").lower()
+        for name, field in sorted(fields.items())
+        if name in may
+        and (not needle or needle in name.lower() or needle in (field.description or "").lower())
     ]
 
 
@@ -168,33 +182,45 @@ def _body_schema(route: Any) -> dict | None:
     }
 
 
-def rest_routes(app: Any, search: str | None = None) -> list[dict]:
-    """The REST routes the UI's admin screens call, each with its method, path, what it does
-    (its docstring's first line), its query parameters and its body, narrowed to those whose path
-    or summary holds ``search``. An upload route reads the file's bytes as its body, so it shows
-    none: its summary and its ``filename`` parameter say what it takes."""
-    needle = (search or "").lower()
-    found = []
+def action_routes(app: Any) -> Iterator[tuple[str, Any]]:
+    """The REST routes the UI's admin screens call, each with one of its methods."""
     for route in app.routes:
         path = getattr(route, "path", "")
         methods = getattr(route, "methods", None)
         if not methods or not path.startswith(_ADMIN_PREFIXES) or path.startswith(_NOT_ACTIONS):
             continue
+        for method in sorted(methods - {"HEAD", "OPTIONS"}):
+            yield method, route
+
+
+def rest_routes(
+    app: Any, search: str | None = None, *, rights: frozenset[str] | None = None
+) -> list[dict]:
+    """The REST routes the UI's admin screens call, each with its method, path, what it does
+    (its docstring's first line), its query parameters and its body, narrowed to those whose path
+    or summary holds ``search``. An upload route reads the file's bytes as its body, so it shows
+    none: its summary and its ``filename`` parameter say what it takes. ``rights``: only the
+    routes these may use (REQ-2246)."""
+    needle = (search or "").lower()
+    may = None if rights is None else admin_rights.routes_of(app, rights)
+    found = []
+    for method, route in action_routes(app):
+        path = route.path
+        if may is not None and (method, path) not in may:
+            continue
         doc = inspect.getdoc(getattr(route, "endpoint", None)) or ""
         summary = doc.split("\n\n", 1)[0].replace("\n", " ")
         if needle and needle not in path.lower() and needle not in summary.lower():
             continue
-        query = [p.name for p in route.dependant.query_params]
-        for method in sorted(methods - {"HEAD", "OPTIONS"}):
-            found.append(
-                {
-                    "method": method,
-                    "path": path,
-                    "summary": summary,
-                    "query": query,
-                    "body": _body_schema(route),
-                }
-            )
+        found.append(
+            {
+                "method": method,
+                "path": path,
+                "summary": summary,
+                "query": [p.name for p in route.dependant.query_params],
+                "body": _body_schema(route),
+            }
+        )
     return sorted(found, key=lambda r: (r["path"], r["method"]))
 
 

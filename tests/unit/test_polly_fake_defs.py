@@ -34,6 +34,7 @@ from sqlalchemy import insert, select
 
 from provisa.api.mcp import chat
 from provisa.core import secrets_store
+from tests.polly_people import APP
 from tests.unit.gate_identity import serve_every_column
 from tests.unit.test_mcp_chat import _block, _install_fake_anthropic
 
@@ -104,6 +105,8 @@ async def demo(control_plane, monkeypatch):
         "roles",
         {
             "org_admin": {
+                "id": "org_admin",
+                "description": "Runs the organization.",
                 "capabilities": sorted(STANDARD_ROLE_RIGHTS["org_admin"]),
                 "domain_access": ["*"],
                 "own_domain_access": ["*"],
@@ -144,6 +147,7 @@ async def demo(control_plane, monkeypatch):
 def _request():
     identity = SimpleNamespace(user_id="u1", roles=["org_admin"], acting_roles=["org_admin"])
     return SimpleNamespace(
+        app=APP,
         headers={},
         state=SimpleNamespace(identity=identity, active_org_id="default", role="org_admin"),
     )

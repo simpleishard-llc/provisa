@@ -363,7 +363,7 @@ def list_commands(state: Any, role: str) -> list[dict]:
     ]
 
 
-def _described_role(state: Any, role_id: str) -> dict:  # REQ-2082
+def described_role(state: Any, role_id: str) -> dict:  # REQ-2082
     """One role as an agent may know it: its id and what it is for. A derived value role's line is
     generated (REQ-2076); a derived parent's is its declaration's."""
     from provisa.auth.derived_roles import SEPARATOR, declared_derived_role_entries
@@ -378,17 +378,31 @@ def _described_role(state: Any, role_id: str) -> dict:  # REQ-2082
     return {"id": role_id, "description": declared[role_id]}
 
 
+def described_members(state: Any, role: str) -> list[dict] | None:
+    """The roles a meta-role acts as, its derived roles included; None for any other role."""
+    members = getattr(state, "meta_roles", {}).get(role)
+    if members is None:
+        return None
+    qualifiers = getattr(state, "meta_qualifiers", {}).get(role, ())
+    return [described_role(state, m) for m in (*members, *qualifiers)]
+
+
 def describe_role(state: Any, role: str, switchable: set[str]) -> dict:  # REQ-2082
     """The role the caller acts as -- a meta-role with its members -- and the roles it may switch
-    to, each with its description. Nothing about what any role is granted or denied: no row rule,
-    mask, grant or condition, and no reason a result was narrowed. A role's data is its whole view,
-    so an agent is told who it is, never what it cannot see."""
-    out: dict[str, Any] = {"role": _described_role(state, role)}
-    members = getattr(state, "meta_roles", {}).get(role)
+    to, each with its description; and what the caller can do, by domain and across the org, read
+    now from the rights of the roles it acts as. Nothing about data it is not served: no row rule,
+    mask, hidden table or column, and no reason a result was narrowed. A role's data is its whole
+    view, so an agent is told who it is and what it may do, never what it cannot see."""
+    from provisa.api.mcp.server import session_owned_rights
+    from provisa.security.can_do import can_do
+    from provisa.security.meta_role import acting_roles
+
+    out: dict[str, Any] = {"role": described_role(state, role)}
+    members = described_members(state, role)
     if members is not None:
-        qualifiers = getattr(state, "meta_qualifiers", {}).get(role, ())
-        out["members"] = [_described_role(state, m) for m in (*members, *qualifiers)]
-    out["can_switch_to"] = [_described_role(state, r) for r in sorted(switchable)]
+        out["members"] = members
+    out["can_do"] = can_do(state, acting_roles(state, role), session_owned_rights())
+    out["can_switch_to"] = [described_role(state, r) for r in sorted(switchable)]
     return out
 
 
@@ -442,12 +456,13 @@ def commands_from_rows(rows: list[dict]) -> list[dict]:
     return [{k: (json.loads(v) if k in _COMMAND_LISTS else v) for k, v in r.items()} for r in rows]
 
 
-_ROLE_PARTS = ("role", "members", "can_switch_to")
+_ROLE_PARTS = ("role", "members", "can_do", "can_switch_to")
 
 
 async def describe_role_command(_args: dict, state: Any, role: str) -> list[dict]:
     """The built-in ``provisa.describe_role()``: one row, the caller's role, its members (JSON
-    null for a role that is not a meta-role) and the roles it may switch to, each as JSON."""
+    null for a role that is not a meta-role), what it can do and the roles it may switch to, each
+    as JSON."""
     from provisa.api.mcp.server import call_may_name
 
     described = describe_role(state, role, call_may_name(state, role))

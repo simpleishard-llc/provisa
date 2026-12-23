@@ -333,10 +333,88 @@ RIGHTS_OF: dict[str, frozenset[str]] = {
 }
 
 
+# Polly's own tools: those her chat has and the MCP server does not. A tool the two share is in
+# ``RIGHTS_OF`` alone, so what she is given and what an MCP client is listed cannot differ.
+POLLY_RIGHTS_OF: dict[str, frozenset[str]] = {
+    # The person's own screen, files and choices.
+    "navigate": _NONE,
+    "read_screen": _NONE,
+    "present_choice": _NONE,
+    "read_attachment": _NONE,
+    "offer_download": _NONE,
+    "show_plan": _NONE,
+    # The product's own documentation and source-type registry.
+    "search_docs": _NONE,
+    "read_doc": _NONE,
+    "source_types": _NONE,
+    # What may be subscribed to, and the open web.
+    "search_govdata_subjects": _NONE,
+    "search_kaggle_datasets": _NONE,
+    "web_search": _NONE,
+    "web_fetch": _NONE,
+    # A command is admitted by the roles assigned to it, as each command's own MCP tool is.
+    "call_command": _NONE,
+    # admin_api.discover_relationships and schema_mutation.refresh_mv check these themselves.
+    "discover_relationships": frozenset({"create_relationship"}),
+    "refresh_mv": _TABLE_EDITOR,
+    # code_uploads_router._guard
+    "upload_code": frozenset({"source_registration"}),
+}
+
+# Polly's tools that cover many actions, and the kinds of admin action each reaches. Offered when
+# the person may do at least one of them, which the resolvers' and routes' own checks say
+# (``admin_rights``); no right is named here.
+POLLY_ADMIN_TOOLS: dict[str, frozenset[str]] = {
+    "admin_query": frozenset({"query"}),
+    "admin_mutation": frozenset({"mutation"}),
+    "admin_schema": frozenset({"query", "mutation"}),
+    "admin_request": frozenset({"route"}),
+    "admin_rest_routes": frozenset({"route"}),
+}
+
+
 def offered(name: str, rights: set[str] | frozenset[str]) -> bool:
     """Whether the tool ``name`` is offered to a principal whose roles carry ``rights``."""
     needs = RIGHTS_OF[name]
     return not needs or bool(needs & rights)
+
+
+def offered_to_polly(name: str, rights: frozenset[str], kinds: frozenset[str]) -> bool:
+    """Whether Polly is given the tool ``name`` for a person holding ``rights`` who may do admin
+    actions of ``kinds`` ("query", "mutation", "route")."""
+    if name in POLLY_ADMIN_TOOLS:
+        return bool(POLLY_ADMIN_TOOLS[name] & kinds)
+    if name in POLLY_RIGHTS_OF:
+        needs = POLLY_RIGHTS_OF[name]
+        return not needs or bool(needs & rights)
+    return offered(name, rights)
+
+
+def check_polly(tools: set[str]) -> None:
+    """Refuse a build in which Polly's tools and these tables differ, as ``check_registered``
+    refuses a server's: a tool of hers with no entry, an entry of her own for a tool she does not
+    have or that a second table also names, or a right that does not exist."""
+    from provisa.security.rights import Capability
+
+    own = [*POLLY_RIGHTS_OF, *POLLY_ADMIN_TOOLS]
+    twice = sorted(
+        (POLLY_RIGHTS_OF.keys() | POLLY_ADMIN_TOOLS.keys()) & RIGHTS_OF.keys()
+        | POLLY_RIGHTS_OF.keys() & POLLY_ADMIN_TOOLS.keys()
+    )
+    if twice:
+        raise RuntimeError(f"Polly's tools with two rights entries: {twice}")
+    unrighted = sorted(tools - RIGHTS_OF.keys() - set(own))
+    if unrighted:
+        raise RuntimeError(
+            f"Polly's tools with no rights entry (tool_groups.POLLY_RIGHTS_OF): {unrighted}"
+        )
+    stale = sorted(set(own) - tools)
+    if stale:
+        raise RuntimeError(f"Polly's tool rights name tools she does not have: {stale}")
+    named = {r for need in POLLY_RIGHTS_OF.values() for r in need}
+    unknown_rights = sorted(named - {c.value for c in Capability})
+    if unknown_rights:
+        raise RuntimeError(f"Polly's tool rights name rights that do not exist: {unknown_rights}")
 
 
 def check_registered(registered: set[str]) -> None:

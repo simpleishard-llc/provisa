@@ -35,6 +35,7 @@ from provisa.api.mcp import chat
 from provisa.api.mcp import code_upload
 from provisa.api import catalog_commands
 from provisa.codesource import bundle
+from tests.polly_people import APP
 from tests.unit.test_mcp_chat import _block, _install_fake_anthropic, _state
 
 pytestmark = pytest.mark.asyncio
@@ -50,7 +51,7 @@ def _a_configured_vendor_key(monkeypatch):
 
 
 def _request(org_id: str | None = "acme"):
-    return SimpleNamespace(state=SimpleNamespace(active_org_id=org_id))
+    return SimpleNamespace(app=APP, state=SimpleNamespace(active_org_id=org_id))
 
 
 def _call(name: str, call_id: str, **input_):

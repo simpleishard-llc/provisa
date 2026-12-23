@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+from provisa.api.mcp.prompt_guide import CUT, about
+
 FIELDS = "visible fields"
 
 
@@ -452,17 +454,22 @@ TAG_CONTROLS = (
     "inherited from the glossary term a column means, or derived from the object's own "
     "registration), citationGap (the tag requires a citation and the assignment cites "
     "nothing), needsReview (a place it cites changed) and expired. Weigh these to evaluate the "
-    'tags. The controls, each named with "within": <control> since every object has its own: '
+    "tags. "
+    + about("assign_tag")
+    + 'The controls, each named with "within": <control> since every object has its own: '
     "the chip tag-pill-<tag id> opens the assignment form, filled; tag-picker-toggle opens the "
     "picker, where tag-option-<tag id> checks or clears a tag and tag-edit-<tag id> opens an "
     "assigned one's form. The form: tag-param-<tag id>, tag-reason-<tag id>, "
     "tag-expires-<tag id>, its citations tag-citations-<tag id> (added to with "
     "tag-citations-<tag id>-picker-document, tag-citations-<tag id>-picker-section and "
     "tag-citations-<tag id>-picker-add), then Save tag-apply-<tag id> or Cancel "
-    "tag-cancel-<tag id>. To learn more about a tag, what cites it, or which objects a document "
+    "tag-cancel-<tag id>. "
+    + CUT
+    + "To learn more about a tag, what cites it, or which objects a document "
     "covers, query the meta views (SQL, GraphQL or Cypher, as the user): meta.tag_instances, "
-    "meta.tag_citations, meta.section_tags, meta.policy_coverage and meta.library_documents. An "
-    "edit is a proposal the user confirms before it is written: through the form (its Save waits "
+    "meta.tag_citations, meta.section_tags, meta.policy_coverage and meta.library_documents. "
+    + CUT
+    + "An edit is a proposal the user confirms before it is written: through the form (its Save waits "
     "for their yes) or with assign_tag, unassign_tag, cite_tag_assignment, "
     "uncite_tag_assignment, cite_tag_definition or uncite_tag_definition."
 )
@@ -475,8 +482,10 @@ CATALOG_READS = (
     "READING THE CATALOG AND THE ONTOLOGY: there is no information_schema, and run_sql refuses it "
     "as an unregistered relation. Schemas, tables and columns are read with list_schemas, "
     "list_tables and describe_table (the provisa.list_schemas, provisa.list_tables and "
-    "provisa.describe_table catalog commands), and found with search_catalog. Glossary terms are "
-    "read with list_glossary_terms (id, name, status, grounding, ref_count). A term's grounded "
+    "provisa.describe_table catalog commands), and found with search_catalog. "
+    + CUT
+    + "Glossary terms are read with list_glossary_terms (id, name, status, grounding, "
+    "ref_count). " + CUT + "A term's grounded "
     "columns are read with run_sql over the ontology system schema: "
     "SELECT term_id, table_id, column_name, schema_name, table_name FROM ontology._term_refs "
     "(add WHERE term_id IN (...)), ontology._terms has each term's id and name, and "
@@ -525,6 +534,7 @@ SYSTEM_SECTION = (
     "collapses with collapsed=<domain id>. Its Layout menu (erd-layout-menu) chooses "
     "erd-layout-automatic or erd-layout-choose-<name>, saves with erd-layout-save, saves under "
     "a new name with erd-layout-save-as (fill erd-layout-name, press erd-layout-save-as-ok) and "
-    "deletes with erd-layout-delete, then erd-layout-delete-confirm-confirm.\n"
-    + "\n".join(f"- {_row(route, page)}" for route, page in PAGES.items())
+    "deletes with erd-layout-delete, then erd-layout-delete-confirm-confirm."
+    + "".join(f"{CUT}\n- {_row(route, page)}" for route, page in PAGES.items())
+    + CUT
 )
