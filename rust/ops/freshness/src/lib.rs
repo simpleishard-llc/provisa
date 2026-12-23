@@ -86,7 +86,7 @@ pub enum Verdict {
 /// load-protected (REQ-1141: a read never refreshes the replica, and any copy it holds answers
 /// it), the identity of the store its engine reads, and when it asks.
 #[derive(Clone, Copy, Debug)]
-pub struct Ask<'a> {
+pub struct Read<'a> {
     pub rule: Rule,
     pub protected: bool,
     pub store: &'a str,
@@ -104,7 +104,7 @@ pub struct Ask<'a> {
 /// 4. Otherwise: Python.
 ///
 /// Resident: a copy built in the store the read's engine reads, fitting the model.
-pub fn verdict(facts: &Facts, old: Option<&Old>, ask: Ask<'_>) -> Verdict {
+pub fn verdict(facts: &Facts, old: Option<&Old>, ask: Read<'_>) -> Verdict {
     let resident = facts.resident(ask.store);
     let fresh = match ask.rule {
         Rule::Python => return Verdict::Python,
@@ -142,10 +142,20 @@ struct Held<P> {
     judged_at: f64,
 }
 
+/// The copy a read is answered from: when the build it came from completed, and as of when it is
+/// known to hold what its source holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Copied {
+    pub completed_at: f64,
+    pub current_at: f64,
+}
+
 struct Inner<P> {
     held: HashMap<Key, Held<P>>,
     /// The number of the last publish.
     published: u64,
+    /// Nobody re-reads its records any more (`Table::retire`).
+    retired: bool,
 }
 
 /// The replica facts of one org environment in one worker.
@@ -165,6 +175,7 @@ impl<P> Table<P> {
             inner: Mutex::new(Inner {
                 held: HashMap::new(),
                 published: 0,
+                retired: false,
             }),
         }
     }
@@ -213,7 +224,7 @@ impl<P> Table<P> {
 
     /// The verdict on the read `ask` of `key` (`verdict`), with the entry it was judged on. No
     /// entry: Python. The read is remembered as recent.
-    pub fn judge(&self, key: &[String], ask: Ask<'_>) -> (Verdict, Option<Arc<Entry<P>>>) {
+    pub fn judge(&self, key: &[String], ask: Read<'_>) -> (Verdict, Option<Arc<Entry<P>>>) {
         let mut inner = self.inner();
         match inner.held.get_mut(key) {
             None => (Verdict::Python, None),
@@ -222,6 +233,37 @@ impl<P> Table<P> {
                 (verdict(&h.entry.facts, h.old.as_ref(), ask), Some(Arc::clone(&h.entry)))
             }
         }
+    }
+
+    /// The verdict on the read `ask` of `key`, as `judge` gives it, with the copy that answers it
+    /// unless Python decides. For a caller without the GIL: no hold on the record is taken, whose
+    /// release may need it. A retired table has every read Python's.
+    pub fn answers(&self, key: &[String], ask: Read<'_>) -> (Verdict, Option<Copied>) {
+        let mut inner = self.inner();
+        if inner.retired {
+            return (Verdict::Python, None);
+        }
+        let Some(h) = inner.held.get_mut(key) else { return (Verdict::Python, None) };
+        h.judged_at = ask.now;
+        let facts = &h.entry.facts;
+        match (verdict(facts, h.old.as_ref(), ask), facts.completed_at, facts.current_at) {
+            (said, Some(completed_at), Some(current_at)) if said != Verdict::Python => {
+                (said, Some(Copied { completed_at, current_at }))
+            }
+            _ => (Verdict::Python, None),
+        }
+    }
+
+    /// The table is held for no org environment any more, so nobody re-reads its records: whoever
+    /// still holds it (a kept read) is to ask Python, which reads another. Its entries are dropped.
+    pub fn retire(&self) {
+        let mut inner = self.inner();
+        inner.retired = true;
+        inner.held.clear();
+    }
+
+    pub fn is_retired(&self) -> bool {
+        self.inner().retired
     }
 
     /// The entry of `key` and the number of the publish that put it in place, if one is held.
@@ -307,8 +349,8 @@ mod tests {
         }
     }
 
-    fn ask(rule: Rule, protected: bool, now: f64) -> Ask<'static> {
-        Ask {
+    fn ask(rule: Rule, protected: bool, now: f64) -> Read<'static> {
+        Read {
             rule,
             protected,
             store: HERE,
@@ -366,7 +408,7 @@ mod tests {
 
     #[test]
     fn a_copy_in_another_store_answers_nothing() {
-        let there = Ask {
+        let there = Read {
             store: "store-b",
             ..ask(Rule::Standing, true, 1.0)
         };
@@ -515,5 +557,41 @@ mod tests {
         let replaced = table.publish(key("a"), entry_read(5.0, "reader", 4.0), None, None, Some(newer));
         assert_eq!(replaced.map(|e| e.record), Some("newer"));
         assert_eq!(table.known(&key("a")).map(|(e, _)| e.record), Some("reader"));
+    }
+
+    fn holding(facts: Facts) -> Entry<()> {
+        Entry { facts, read_at: 0.0, record: () }
+    }
+
+    #[test]
+    fn a_read_without_python_is_told_the_copy_it_is_answered_from() {
+        let table = Table::new();
+        let verified = Facts { current_at: Some(150.0), ..landed(100.0) };
+        table.publish(key("t"), holding(verified), None, None, None);
+        let copy = Copied { completed_at: 100.0, current_at: 150.0 };
+        let timed = |now| ask(Rule::Timed(60.0), false, now);
+        assert_eq!(table.answers(&key("t"), timed(210.0)), (Verdict::Fresh, Some(copy)));
+        assert_eq!(table.recent(210.0), [key("t")]);
+        assert_eq!(table.answers(&key("t"), timed(211.0)), (Verdict::Python, None));
+        assert_eq!(table.answers(&key("other"), timed(100.0)), (Verdict::Python, None));
+        assert_eq!(table.answers(&key("t"), ask(Rule::Python, true, 100.0)), (Verdict::Python, None));
+        // The old copy, until the permission lapses.
+        let (_, seq) = table.known(&key("t")).unwrap();
+        table.grant_old(&key("t"), seq, Old { until: 211.2, warn: true, state: "failed".into() });
+        assert_eq!(table.answers(&key("t"), timed(211.0)), (Verdict::Old { warn: true }, Some(copy)));
+        assert_eq!(table.answers(&key("t"), timed(211.2)), (Verdict::Python, None));
+    }
+
+    #[test]
+    fn a_retired_table_answers_nothing_whatever_is_published_in_it_later() {
+        let table = Table::new();
+        table.publish(key("t"), holding(landed(100.0)), None, None, None);
+        let standing = ask(Rule::Standing, false, 100.0);
+        assert_eq!(table.answers(&key("t"), standing).0, Verdict::Fresh);
+        assert!(!table.is_retired());
+        table.retire();
+        assert!(table.is_retired() && table.is_empty());
+        table.publish(key("t"), holding(landed(100.0)), None, None, None);
+        assert_eq!(table.answers(&key("t"), standing), (Verdict::Python, None));
     }
 }

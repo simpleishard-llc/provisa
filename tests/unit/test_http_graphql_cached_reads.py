@@ -42,6 +42,8 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 
 from provisa.api import kept_reads
 from provisa.cache.store import RedisCacheStore
+from provisa.executor.serialize import to_one_truncated
+from provisa.federation.query_residency import old_copy_warning
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.served_redis import ServedRedis
 from tests.unit.test_http_graphql_adapter import (
@@ -926,17 +928,18 @@ def test_no_answer_leaves_the_table_its_rows_were_landed_in(federated):
 
 def _plan(**held: Any) -> SimpleNamespace:
     names = kept_reads.MORE_THAN_A_READ
-    # As the pipeline's plan (_pipeline._Plan): its replicas are fresh by their age alone until
-    # its residency says otherwise (REQ-2404).
-    return SimpleNamespace(**{**dict.fromkeys(names, ()), "replicas_aged": True, **held})
+    # As the pipeline's plan (_pipeline._Plan): the replica facts alone judge it until its
+    # residency says otherwise (REQ-2404).
+    return SimpleNamespace(**{**dict.fromkeys(names, ()), "replicas_by_facts": (), **held})
 
 
 @pytest.mark.parametrize("name", kept_reads.MORE_THAN_A_READ)
 def test_what_says_only_how_the_rows_are_read_says_nothing_of_a_cached_answer(name):
-    plan = _plan(**{name: ("hot-table inline: hubs",)})
+    said = to_one_truncated("a") if name == "warnings" else "hot-table inline: hubs"
+    plan = _plan(**{name: (said,)})
     if name == "replicas_read":
-        # REQ-2404: replicas fresh for their reader by their age alone are one statement's read,
-        # kept until the first is not.
+        # REQ-2404: replicas the facts alone judge are one statement's read, judged on each
+        # request.
         kept_reads.check_answer(plan, cached=False)
     else:
         with pytest.raises(kept_reads.Pythons):
@@ -949,12 +952,24 @@ def test_what_says_only_how_the_rows_are_read_says_nothing_of_a_cached_answer(na
             kept_reads.check_answer(plan, cached=True)
 
 
-def test_replicas_fresh_by_more_than_their_age_keep_an_uncached_read_pythons():
-    """REQ-2404: a replica refreshed while read, kept elsewhere, gated on freshness or a probe,
-    or landed row by row is not fresh by its age alone, so no kept read of it is made."""
-    plan = _plan(replicas_read=("s.sch.orders",), replicas_aged=False)
-    with pytest.raises(kept_reads.Pythons, match="their age"):
+def test_replicas_more_than_the_facts_judge_keep_an_uncached_read_pythons():
+    """REQ-2404: a replica kept elsewhere, gated on freshness or a probe, or landed row by row is
+    not judged by the facts alone, so no kept read of it is made."""
+    plan = _plan(replicas_read=("s.sch.orders",), replicas_by_facts=None)
+    with pytest.raises(kept_reads.Pythons, match="more than the replica facts"):
         kept_reads.check_answer(plan, cached=False)
+
+
+def test_only_the_warning_the_adapter_says_itself_leaves_a_read_kept():
+    """REQ-860, REQ-2404: the old copy's warning is said on each request it is so for; any other
+    is of the one answer. A cached answer has neither."""
+    old = old_copy_warning(
+        ("s", "sch", "orders"), datetime.datetime(2026, 12, 14, tzinfo=datetime.UTC)
+    )
+    kept_reads.check_answer(_plan(warnings=[old]), cached=False)
+    for warnings, cached in (([old, to_one_truncated("a")], False), ([old], True)):
+        with pytest.raises(kept_reads.Pythons, match="its plan has warnings"):
+            kept_reads.check_answer(_plan(warnings=warnings), cached=cached)
 
 
 def test_an_answer_a_materialized_view_gave_stays_pythons():

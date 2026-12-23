@@ -76,6 +76,7 @@ from provisa.pgwire.governed_plan import (
 if TYPE_CHECKING:
     from provisa.api.org_runtime import SourcesRead
     from provisa.executor.pool import SourceHandles
+    from provisa.federation.query_residency import JudgedReplica
     from provisa.compiler.directives import CacheHint
     from provisa.compiler.params import EntryStatement
     from provisa.pgwire.client_statement import ClientStatement
@@ -261,10 +262,9 @@ class _Plan:
     # its read was answered from (``query_residency.Residency.replicas_read``) — the audit
     # record's data age. Empty: no replica was read (a live read, or residency never ran).
     replicas_read: dict[tuple[str, str, str], datetime] = field(default_factory=dict)
-    # REQ-2404: whether those replicas are fresh by their age alone, and until when
-    # (``query_residency.Residency.aged``, ``fresh_until``): how long a kept read of it lasts.
-    replicas_aged: bool = True
-    replicas_fresh_until: datetime | None = None
+    # REQ-2404: how the replica facts judge each of those replicas, when they alone decide a read
+    # like this one (``query_residency.Residency.by_facts``); None when more does.
+    replicas_by_facts: tuple[JudgedReplica, ...] | None = ()
     # REQ-860 (amended 2026-12-14): those of them read from their last completed copy because
     # the build that was to refresh it failed, each with the time that copy is current as of
     # (``Residency.past_freshness``): the audit record says the copy was past its freshness.
@@ -462,7 +462,7 @@ class _Plan:
     def read_live(self) -> None:
         """The source itself answers: its rows are no replica's and no stored view's."""
         self.replicas_read, self.views_read = {}, {}
-        self.replicas_aged, self.replicas_fresh_until = True, None
+        self.replicas_by_facts = ()
         self.replicas_past_freshness = {}
 
     def refuse_moved(self) -> None:

@@ -208,6 +208,13 @@ def _served_after(boot: WorkerBoot, *asked: Any, **how: Any) -> int:
     return _state(boot)["served"] - served
 
 
+def _moves(boot: WorkerBoot, since: float) -> str:
+    """Where each move of the epochs from ``since`` on came from: what ended the kept reads."""
+    with _connect(boot) as sock:
+        moves = json.loads(_send(sock, "GET", "/test/moves", b"", {}).body)
+    return "\n".join(where for at, where in moves if at >= since)
+
+
 def _until_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> None:
     """Ask until the adapter has answered without a break for longer than the server takes to see
     a write (tests/unit/test_http_graphql_adapter.py ``_stays_kept``): what the launch still
@@ -293,7 +300,7 @@ def test_a_kept_engine_read_outlives_the_refreshes_of_its_replica(server, record
     query, variables = _read("brief_trips")
     _query_log(server, True)
     _until_kept(server, query, variables, role=role)
-    generation = _state(server)["generation"]
+    since, generation = time.time(), _state(server)["generation"]
     built = set()
     for _ in range(3):
         _alike(server, records, query, variables, role=role)
@@ -305,7 +312,7 @@ def test_a_kept_engine_read_outlives_the_refreshes_of_its_replica(server, record
         _until(lambda: _served_after(server, query, variables, role=role) == 1, server)
         records.settled()
     assert len(built) == 3, built
-    assert _state(server)["generation"] == generation
+    assert _state(server)["generation"] == generation, _moves(server, since)
 
 
 @pytest.mark.parametrize("role", ["analyst", "masked"])
@@ -324,11 +331,11 @@ def test_an_old_copy_answers_while_its_refresh_runs(server, records, postgres, r
         answer = _alike(server, records, query, variables, role=role)
         assert "warnings" not in json.loads(answer.body)["extensions"]
         # A burst past the copy's freshness is the adapter's, all but what asks Python again.
-        served = _state(server)["served"]
+        since, served = time.time(), _state(server)["served"]
         with ThreadPoolExecutor(8) as many:
             burst = list(many.map(lambda _: _ask(server, query, variables, role=role), range(200)))
         assert set(map(lambda a: a.body, burst)) == {answer.body}
-        assert _state(server)["served"] - served >= 190
+        assert _state(server)["served"] - served >= 190, _moves(server, since)
     _until(lambda: _served_after(server, query, variables, role=role) == 1, server)
 
 
@@ -408,9 +415,11 @@ def test_one_copy_is_judged_by_each_roles_own_tolerance(server, postgres):
     query, variables = _read("patient_trips")
     for role in ("analyst", "masked"):
         _until_kept(server, query, variables, role=role)
+    since = time.time()
     time.sleep(_BRIEF_TTL + 1)
     for _ in range(10):
-        assert _served_after(server, query, variables, role="masked") == 1
+        served = _served_after(server, query, variables, role="masked")
+        assert served == 1, _moves(server, since)
     assert _served_after(server, query, variables, role="analyst") == 0
 
 

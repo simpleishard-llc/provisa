@@ -140,11 +140,24 @@ Python's plans are Python objects of unknown size, so their registry is bounded 
 
 A request with no GIL does not wait: a miss goes to Python, and Python waits.
 
-**Eligible reads.** A single PostgreSQL source on the DIRECT route, or one statement on the PostgreSQL federation engine that states it returns at most one batch, buffered, with a raw-readable result. The plan has no response-cache opt-in, redirect, materialization, scratch table, code source, vector call, time travel, catalog setting or engine landing. Its answer raised no warning, and its org's plan sets no ceiling the engine must enforce. Any other read is not kept here, and Python keeps its own plan as it does now.
+**Eligible reads.** A single PostgreSQL source on the DIRECT route, or one statement on the PostgreSQL federation engine that states it returns at most one batch, buffered, with a raw-readable result. The plan has no response-cache opt-in, redirect, materialization, scratch table, code source, vector call, time travel, catalog setting or engine landing. Its answer raised no warning but that of an old copy (below), and its org's plan sets no ceiling the engine must enforce. Any other read is not kept here, and Python keeps its own plan as it does now.
 
 **A read on the PostgreSQL engine** (amended 2026-12-16) is read by Python as a direct PostgreSQL read is, so the adapter can keep it. psycopg2, which reads every other engine statement, loads a libpq of its own, and pgexec cannot run on its connections. So the engine runtime also opens psycopg's pool on the engine's database, with a `Lender` of its own (`PgFederationRuntime.lent_pool`, at most 10 connections, as the psycopg2 pool). A GraphQL field whose engine statement fits one batch, has no session settings and no tier ceiling, and names no in-place Databricks view is read through that pool (`_lent_plan_rows`, `EngineRuntime.execute_engine_lent`). The adapter is lent the same connections, and Python gives them back to that lender. Every table the statement reads is attached first, as for every read, and the read is refused when the engine must be woken or a code source's sidecar started for it `[code]`.
 
-A replica it reads is fresh for its reader by its age alone, or the read is not kept. A replica answered while it is rebuilt, one kept in another region, and one of a source gated on freshness or on a probe all make the read Python's. A kept read lasts until the first replica it reads is past its reader's TTL (`valid_until`, from `Residency.fresh_until`), and a new generation of any replica this process reads ends it at once (`ReplicaStateView.read` moves the epoch). Measured 2026-12-16 on a 1-row read of a replicated table, with the probe pg-engine-request-cost used: a kept engine read takes 0.12 ms of server CPU a request, against 2.01 to 2.13 ms through the Python pipeline.
+**Replica facts** (amended 2026-12-14). A kept read holds no verdict on the replicas it reads `[code]`. For each one it holds what a read of it asks (`query_residency.JudgedReplica`): the org environment's facts table (`ops_freshness::Table`), the replica's key, the reader's rule of age, whether the read is load-protected, and the store it reads. The adapter asks the table on every request, before the request is counted, run or answered (`core/replicas.rs`), and Python's own reads take their verdict from the same table:
+
+| Verdict | The request |
+|---|---|
+| Every replica is fresh for the reader | Answered |
+| One is past its freshness, and its refresh has been asked for | Answered from the old copy while the permission Python gave lasts (0.2 s, extended by the background reader) |
+| The same, and that refresh failed | Answered from the old copy, with the warning in `extensions.warnings` and in `X-Provisa-Warnings` |
+| Anything else | Python's, which asks for the refresh |
+
+A refresh moves no epoch and ends no kept read. The next request reads the new copy, and its audit records name the build the facts give at that moment (`provenance.answered_from`). A copy that stops fitting the model still ends the kept reads of it (`ReplicaStateView.await_definition`). A table nobody has read for a minute is retired: a kept read that holds it is Python's, which keeps the read again with a new table.
+
+Four reads stay Python's, because more than the facts decides them: one of a source gated on freshness, one of a replica kept in another region, one of a table landed row by row, and one of a table read live while its replica is built (`Residency.by_facts` is None).
+
+@@MEASURED@@
 
 **What a `Kept` holds.** Its `served` part is the adapter's: for HTTP GraphQL, each root field's `bind::Template`, `pgexec::Statement`, encoder plan and row bound, and the request's audit constant. A buffered read runs with the threshold bound of REQ-1224. An answer past it is discarded and the request goes to Python.
 
@@ -159,7 +172,7 @@ A replica it reads is fresh for its reader by its age alone, or the read is not 
 | `views` | `mv_registry.generation` |
 | `sources` | a source attached, detached, rebound or given new credentials |
 | `engine` | the federation engine replaced |
-| `valid_until` | a load window opening or closing, a freshness bound |
+| `valid_until` | a load window opening |
 
 A change made on another worker arrives when the config watcher reloads, within `config.reload_interval` (2 seconds by default) `[code]`. That is today's rule and stays. A role's own definition and row filters are part of the model and arrive this way; who holds the role does not (section 2).
 
@@ -346,7 +359,7 @@ Memory of the process per 1,000 connections, without the kernel's socket buffers
 `provisa/api/http_graphql.py` is the Python half `[code]`.
 
 - The GraphQL route observes a request the adapter could have answered. Once it has been answered by one statement on a PostgreSQL source per root field, the route hands the adapter the read: the text and slots of each statement, the encoder's plan, the answer's headers, the audit records it left, its deadline, and what its server span and metrics are written from.
-- A read is kept under one process generation, `provisa/core/model_epochs.py`. Anything that could decide a request differently moves it: a model change, a setting, a key, a connection pool, a replica, a materialized view's refresh. The request after the move is Python's, which keeps the read again. Answering requests moves nothing.
+- A read is kept under one process generation, `provisa/core/model_epochs.py`. Anything that could decide a request differently moves it: a model change, a setting, a key, a connection pool, a replica that stops fitting the model, a materialized view's refresh. A replica's refresh moves nothing (section 3, "Replica facts"). The request after the move is Python's, which keeps the read again. Answering requests moves nothing.
 - A setting needs no mention in a kept read for that reason. Turning `audit.query_log` on or off ends every kept read, so the next request leaves the records the new value asks for. With it off, and no metering, grant marking or Hot count to feed, a kept read holds no record and enqueues none.
 - A variable is bound when the document only compares a column with it, and compiling the request with two other values changes that one parameter and nothing else. Every other variable's value is part of the read's key. `Int`, `String` and `ID` variables are bound; a `BigInt` variable is part of the key, because the binder does not refuse the values its parser refuses.
 - A thread drains what the adapter leaves for Python: connections whose state psycopg must settle, the metered bytes, the access log, the spans and the metrics.
@@ -361,7 +374,8 @@ Every request of these is Python's too:
 |---|---|
 | A root field read from anything but one PostgreSQL source or one statement on the PostgreSQL engine, or from several, unless the response cache answers it | There is one executor, pgexec. A cached answer runs no statement, so its sources do not matter. |
 | A read that a row limit may cut, when one of its root fields may give more rows than a batch | The warning belongs in the answer's head, which is sent before the last row is read. |
-| A plan that reads a session value, a view within its load window, or a replica whose age alone does not say it is fresh for the reader | More than the plan decides the answer. |
+| A plan that reads a session value, a view within its load window, or a replica that more than the replica facts judge (section 3) | More than the plan decides the answer. |
+| A request for which the replica facts say neither that a copy is fresh nor that its old copy may answer | Python asks for the refresh. |
 | A read that asks for the response cache, until the cache holds its answer; every one of them when the cache is off, embedded in the process, or at a URL with options of redis-py's | Python lands an answer and keeps it. The adapter reads a Redis over TCP or TLS, by host, port, login and database. |
 | An org with a person's own entitlement lists, a sandbox, an open debug-trace window | Python narrows or records each request. |
 | A deployment with an approval hook, high security, or detailed traces | Each request passes a step Python owns. |
@@ -425,7 +439,7 @@ Fields run one after another, as they do now.
 | Query UI gate, coordinator refusing `/data/*` | A node or setting that refuses `/data/graphql` publishes no epochs, so nothing is found. |
 | Base URI, transport deadline, 504, client disconnect | Same setting and same cancel. A closed client socket ends the exchange. |
 | Model change committed before the answer | A kept plan is a read and changes no model. |
-| License notice and warnings headers | The notice is in the published header block. An answer with warnings is Python's, unless it was already being sent: they are then at the document's end alone. |
+| License notice and warnings headers | The notice is in the published header block. The warnings of a served answer are written in `X-Provisa-Warnings` after it, where the middleware writes them. A to-one path found cut once the answer was being sent is at the document's end alone. |
 | Egress meter: body bytes per org, as sent, none for no org | One counter per org, added to after each write and drained by the Python meter. |
 | Authentication, `WWW-Authenticate` on 401 | Section 2. Python writes the 401. |
 | Org from the host, environment header, sandbox touch, trace scope | The host is part of the principal's lookup. The environment header goes to Python. A sandbox's requests go to Python, which records the touch. |
