@@ -344,7 +344,7 @@ def test_v006_does_not_rest_on_governances_own_test(monkeypatch):
         _physical(_READS["one deep"], _gov("mask"))
 
 
-def _only_the_first(tree: exp.Expr, gov: GovernanceContext) -> None:
+def _only_the_first(tree: exp.Expr, gov: GovernanceContext, *, only_read: bool) -> None:
     """Governance as it was: a table hung on a governed one is taken for governance's own."""
     for table in list(tree.find_all(exp.Table)):
         if not isinstance(table.parent.parent, exp.Subquery):

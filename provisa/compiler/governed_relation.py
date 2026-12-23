@@ -307,7 +307,7 @@ def read_outputs(tree: exp.Expr, relation: ReadThrough) -> set[str] | None:
     return _read_names(tree, relation.relation, relation.alias, relation.columns)
 
 
-class _Reads:
+class StatementReads:
     """What a statement's columns and joins name, tallied in one scan: a statement of many
     governed relations (an unlabelled Cypher MATCH has one per table) is asked of each, and a scan
     of the whole statement per relation spent the request's time budget in this pass."""
@@ -337,12 +337,26 @@ class _Reads:
                     self.using[name] = self.using.get(name, 0) + sign
 
 
+def names_read_of(
+    table: exp.Table, alias: str, outputs: Iterable[str], reads: StatementReads
+) -> set[str] | None:
+    """Each name, in lower case, the statement ``reads`` tallies may read a column of ``table``
+    by, where ``table`` stands under ``alias`` before its governed relation, exposing
+    ``outputs``, takes its place: qualified by ``alias``, unqualified, or in a USING. None when it
+    may read every output, as the prune judges it (:func:`_read_names`)."""
+    if _read_names(table, table, alias, outputs, reads) is None:
+        return None
+    qualifiers = ("", alias.lower())
+    named = {name for (of, name), count in reads.columns.items() if count > 0 and of in qualifiers}
+    return named | {name for name, count in reads.using.items() if count > 0}
+
+
 def _read_names(
     tree: exp.Expr,
-    relation: exp.Subquery,
+    relation: exp.Subquery | exp.Table,
     alias: str,
     names: Iterable[str],
-    reads: _Reads | None = None,
+    reads: StatementReads | None = None,
 ) -> set[str] | None:
     """The ``names`` of ``relation``'s outputs that ``tree`` reads outside it (see
     :func:`read_outputs`); None when it reads them all. ``reads`` is ``tree``'s tally, when the
@@ -350,7 +364,7 @@ def _read_names(
     exposed: dict[str, list[str]] = {}
     for name in names:
         exposed.setdefault(name.lower(), []).append(name)
-    tally = reads if reads is not None else _Reads(tree)
+    tally = reads if reads is not None else StatementReads(tree)
     if tally.method_joins > 0:
         return None
     outer = relation.parent
@@ -359,7 +373,7 @@ def _read_names(
         outer = outer.parent
     if isinstance(outer, exp.Select) and any(isinstance(p, exp.Star) for p in outer.expressions):
         return None
-    inside = _Reads(relation.this)  # not what the statement hangs on it, a nested join's ON
+    inside = StatementReads(relation.this)  # not what the statement hangs on it, a nested join's ON
     own = alias.lower()
 
     def outside(qualifier: str, name: str) -> int:
@@ -384,7 +398,7 @@ def keep_read_outputs(tree: exp.Expr, relation: ReadThrough) -> None:
 
 
 def keep_read(
-    tree: exp.Expr, relation: exp.Subquery, alias: str, reads: _Reads | None = None
+    tree: exp.Expr, relation: exp.Subquery, alias: str, reads: StatementReads | None = None
 ) -> None:
     """Drop, IN PLACE, the outputs of the governed relation ``relation`` (read under ``alias``)
     that ``tree`` never reads, and then, level by level down its chain (the faked, kept and member
@@ -406,7 +420,7 @@ def keep_read(
 
 def keep_each_read(tree: exp.Expr, relations: list[tuple[exp.Subquery, str]]) -> None:
     """:func:`keep_read` for each ``(relation, alias)`` of ``tree``, on one tally of it."""
-    reads = _Reads(tree)
+    reads = StatementReads(tree)
     for relation, alias in relations:
         keep_read(tree, relation, alias, reads)
 
