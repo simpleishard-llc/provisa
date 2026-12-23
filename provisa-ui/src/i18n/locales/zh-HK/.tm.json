@@ -4241,7 +4241,7 @@
   "zh-HK/importTab.json::importTab.textProposalSuggestsKey": "The sample suggests {{column}}.",
   "zh-HK/importTab.json::importTab.textProposalTable": "Table",
   "zh-HK/importTab.json::importTab.textProposalsHeading": "Natural language columns proposed ({{count}})",
-  "zh-HK/importTab.json::importTab.textProposalsHelp": "A sample of each table this import registered for the first time proposes which of its text columns read as natural language. Nothing is tagged by it: tag a column natural_language on its table to have its text embedded and searched.",
+  "zh-HK/importTab.json::importTab.textProposalsHelp": "A sample of each table registered for the first time proposes which of its text columns read as natural language. Nothing is tagged by it: tag a column natural_language on its table to have its text embedded and searched.",
   "zh-HK/importTab.json::importTab.username": "Username",
   "zh-HK/importTab.json::importTab.warningCategory": "Feature",
   "zh-HK/importTab.json::importTab.warningLocation": "Location",

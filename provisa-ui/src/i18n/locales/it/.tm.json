@@ -4241,7 +4241,7 @@
   "it/importTab.json::importTab.textProposalSuggestsKey": "The sample suggests {{column}}.",
   "it/importTab.json::importTab.textProposalTable": "Table",
   "it/importTab.json::importTab.textProposalsHeading": "Natural language columns proposed ({{count}})",
-  "it/importTab.json::importTab.textProposalsHelp": "A sample of each table this import registered for the first time proposes which of its text columns read as natural language. Nothing is tagged by it: tag a column natural_language on its table to have its text embedded and searched.",
+  "it/importTab.json::importTab.textProposalsHelp": "A sample of each table registered for the first time proposes which of its text columns read as natural language. Nothing is tagged by it: tag a column natural_language on its table to have its text embedded and searched.",
   "it/importTab.json::importTab.username": "Username",
   "it/importTab.json::importTab.warningCategory": "Feature",
   "it/importTab.json::importTab.warningLocation": "Location",
