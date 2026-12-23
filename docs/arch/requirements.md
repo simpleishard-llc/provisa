@@ -29433,3 +29433,15 @@ Maintainer 2026-12-23 (relates to [REQ-2114](#REQ-2114)). POLLY ASKS FOR CREDENT
 **Code:** —
 
 **Tests:** —
+
+## 4. Source Connectors
+
+### REQ-2458 · Enterprise Sources {#REQ-2458}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-23 (relates to [REQ-2451](#REQ-2451), [REQ-2452](#REQ-2452), [REQ-2453](#REQ-2453)). LOGS ARE FOUND, NOT ASKED FOR: for each database of a registered cloud inventory source, and for each registered source, Provisa states whether statements are recorded and where, and gives one standing. (1) queryable history: the database keeps a statement history that is read over its own connection (such as Snowflake, BigQuery, Redshift or Databricks); it is offered as a via log, and a missing privilege is named. (2) logs kept elsewhere: the database writes its statement log to a destination (such as Amazon CloudWatch, Google Cloud Logging, an Azure diagnostic setting, or files); the destination is named and offered as a log. (3) logging off: the exact setting to change is given for that database type and platform, with whether it needs a restart, and what it costs: speed, storage and personal data in the logs. A lighter choice (sampling, or slow statements only) is offered where the database has one, with what it would miss. Provisa never changes the setting itself. (4) no statement log: the database keeps only counters, or nothing, and is listed as not covered. (5) not known: the settings could not be read; the permission or error is given, and it never reads as off. TWO WAYS TO LOOK: the log settings and destinations in the cloud account's inventory, which needs the right to read settings and not data; and, for a registered source, the database's own settings read over its connection, which also covers a database outside any cloud. Where both are known and disagree, both are shown. A tool that reads the database and keeps its own usage history (such as Looker, Tableau or Power BI), when it is registered, is shown beside a database with no log as the part of its use that can still be seen. ACCEPTING an offer creates the log of [REQ-2451](#REQ-2451) with its preset, its describes set to the source, and no second credential where the source or the cloud account already gives access. The list is a table in the ops domain, database_logging, one row for each database with its standing, destination, the setting to change and when it was last checked; it is checked again on the inventory's schedule, so a log switched off later is reported. A database that nobody registered is listed too, since its standing needs no connection to it. No model is asked for a standing.
+
+**Code:** —
+
+**Tests:** —
