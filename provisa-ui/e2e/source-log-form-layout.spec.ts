@@ -117,7 +117,7 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("logs-preset")).toBeVisible();
     await shot("files-add");
     await page.getByTestId("logs-preset").click();
-    await page.getByRole("option", { name: /PostgreSQL/ }).click();
+    await page.getByRole("option", { name: "PostgreSQL statement log" }).click();
     await page.getByTestId("logs-glob").fill("/var/log/billing/*.log");
     await page.getByTestId("logs-describes").fill("billing");
     await shot("files-preset");

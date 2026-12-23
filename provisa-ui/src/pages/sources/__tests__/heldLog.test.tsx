@@ -185,8 +185,12 @@ describe("HeldLogFields", () => {
     fireEvent.click(screen.getByTestId("held-log-attach"));
     await waitFor(() => expect(offer).toHaveTextContent("not now"));
     expect(onAttached).not.toHaveBeenCalled();
+    held = { logs: [STATUS], offers: [] };
     fireEvent.click(screen.getByTestId("held-log-attach"));
     await waitFor(() => expect(onAttached).toHaveBeenCalledOnce());
+    // It is this source's now: how it stands is shown, and nothing is offered.
+    await screen.findByTestId("held-log-status");
+    expect(screen.queryByTestId("held-log-offer")).not.toBeInTheDocument();
     expect(attachLog).toHaveBeenLastCalledWith("orders-pg", "billing-files");
   });
 });

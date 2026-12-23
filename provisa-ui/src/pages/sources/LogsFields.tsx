@@ -21,9 +21,10 @@ import type { LogFieldsOf } from "./logs";
 interface Props {
   fields: LogFieldsOf;
   setFields: (fields: LogFieldsOf) => void;
+  onOpenHolder: (sourceId: string) => void;
 }
 
-export function LogsFields({ fields, setFields }: Props) {
+export function LogsFields({ fields, setFields, onOpenHolder }: Props) {
   const { t } = useTranslation();
   const catalog = useLogCatalog();
   const { sources } = useSources();
@@ -54,6 +55,11 @@ export function LogsFields({ fields, setFields }: Props) {
                 component={Link}
                 to={`/sources?expanded=${encodeURIComponent(s.id)}&section=settings`}
                 size="sm"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey) return; // to a tab of its own
+                  e.preventDefault();
+                  onOpenHolder(s.id);
+                }}
               >
                 {s.id}
               </Anchor>

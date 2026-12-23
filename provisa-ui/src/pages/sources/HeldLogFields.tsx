@@ -52,6 +52,7 @@ export function HeldLogFields({ type, sourceId, log, setLog, onAttached }: Props
     offer?: HeldLogOffer;
     error?: string;
   } | null>(null);
+  const [attached, setAttached] = useState(0); // read again once a log is this source's
   const [attachError, setAttachError] = useState<string | null>(null);
   useEffect(() => {
     if (sourceId === null) return;
@@ -63,7 +64,7 @@ export function HeldLogFields({ type, sourceId, log, setLog, onAttached }: Props
     return () => {
       live = false;
     };
-  }, [sourceId]);
+  }, [sourceId, attached]);
   const here = held !== null && held.of === sourceId ? held : null;
   const status = here?.status;
   const offer = here?.offer;
@@ -80,8 +81,12 @@ export function HeldLogFields({ type, sourceId, log, setLog, onAttached }: Props
     if (!sourceId || !offer) return;
     setAttachError(null);
     const said = await attachLog(sourceId, offer.logs_source);
-    if (said.success) onAttached();
-    else setAttachError(said.message);
+    if (!said.success) {
+      setAttachError(said.message);
+      return;
+    }
+    setAttached((n) => n + 1);
+    onAttached();
   };
   return (
     <>

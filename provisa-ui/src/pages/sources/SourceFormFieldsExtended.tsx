@@ -98,6 +98,7 @@ export function SourceFormFieldsExtended({
   heldBy,
   editingSourceId,
   onLogAttached,
+  onOpenHolder,
   essential,
   cdc,
   setCdc,
@@ -702,7 +703,9 @@ export function SourceFormFieldsExtended({
       {form.type === "wikipedia" && (
         <WikipediaFields fields={authFields} setFields={setAuthFields} /> // REQ-1960
       )}
-      {form.type === LOGS && <LogsFields fields={authFields} setFields={setAuthFields} />}
+      {form.type === LOGS && (
+        <LogsFields fields={authFields} setFields={setAuthFields} onOpenHolder={onOpenHolder} />
+      )}
       {!essential && (
         <HeldLogSection {...{ form, setForm, sourceId: editingSourceId, onLogAttached }} />
       )}

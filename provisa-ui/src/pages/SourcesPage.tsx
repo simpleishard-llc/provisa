@@ -1440,6 +1440,10 @@ export function SourcesPage() {
       handleCancelForm(); // the source is no longer as the form holds it
       load();
     },
+    onOpenHolder: (id) => {
+      handleCancelForm();
+      detail.open(id, { tab: "settings" });
+    },
     cdc,
     setCdc,
     domainsEnabled,

@@ -51,6 +51,8 @@ vi.mock("../../../hooks/useAdminQueries", async (original) => ({
   }),
 }));
 
+const onOpenHolder = vi.fn();
+
 const PREVIEW = {
   files: [{ path: "/var/log/system.log", bytes: 120, modified: "2026-10-12T12:00:00+00:00" }],
   columns: [
@@ -151,11 +153,21 @@ describe("LogsFields", () => {
       vi.fn(() => answer(CATALOG)),
     );
     const { rerender } = renderInForm(
-      <LogsFields fields={{ logs_format: "jsonl" }} setFields={vi.fn()} />,
+      <LogsFields
+        fields={{ logs_format: "jsonl" }}
+        setFields={vi.fn()}
+        onOpenHolder={onOpenHolder}
+      />,
     );
     expect(screen.getByTestId("logs-glob")).toBeInTheDocument();
     expect(screen.queryByTestId("logs-pattern")).not.toBeInTheDocument();
-    rerender(<LogsFields fields={{ logs_format: "regex" }} setFields={vi.fn()} />);
+    rerender(
+      <LogsFields
+        fields={{ logs_format: "regex" }}
+        setFields={vi.fn()}
+        onOpenHolder={onOpenHolder}
+      />,
+    );
     expect(screen.getByTestId("logs-pattern")).toBeInTheDocument();
     expect(screen.getByTestId("logs-record-start")).toBeInTheDocument();
   });
@@ -167,6 +179,7 @@ describe("LogsFields", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderInForm(
       <LogsFields
+        onOpenHolder={onOpenHolder}
         fields={{ logs_glob: "/var/log/system.log*", logs_format: "rfc3164" }}
         setFields={vi.fn()}
       />,
@@ -206,6 +219,7 @@ describe("LogsFields", () => {
     );
     renderInForm(
       <LogsFields
+        onOpenHolder={onOpenHolder}
         fields={{ logs_glob: "/etc/*.log", logs_format: "rfc3164" }}
         setFields={vi.fn()}
       />,
@@ -223,7 +237,13 @@ describe("LogsFields", () => {
       "fetch",
       vi.fn(() => answer(CATALOG)),
     );
-    renderInForm(<LogsFields fields={{ logs_glob: "/var/log/x" }} setFields={vi.fn()} />);
+    renderInForm(
+      <LogsFields
+        fields={{ logs_glob: "/var/log/x" }}
+        setFields={vi.fn()}
+        onOpenHolder={onOpenHolder}
+      />,
+    );
     expect(screen.getByTestId("logs-preview")).toBeDisabled();
   });
 });
@@ -240,7 +260,7 @@ describe("a Logs source's one log (REQ-2451)", () => {
   function Form({ mapping }: { mapping: object }) {
     const [fields, setFields] = useState(logsFieldsFromMapping(JSON.stringify(mapping)));
     saved = fields;
-    return <LogsFields fields={fields} setFields={setFields} />;
+    return <LogsFields fields={fields} setFields={setFields} onOpenHolder={onOpenHolder} />;
   }
   const open = async (mapping: object) => {
     vi.stubGlobal(
@@ -282,6 +302,8 @@ describe("a Logs source's one log (REQ-2451)", () => {
       ["orders-pg", "/sources?expanded=orders-pg&section=settings"],
       ["warehouse", "/sources?expanded=warehouse&section=settings"],
     ]);
+    fireEvent.click(links[1]);
+    expect(onOpenHolder).toHaveBeenCalledExactlyOnceWith("warehouse");
   });
 
   it("describes a database that is not registered, by the id it will have", async () => {
