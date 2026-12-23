@@ -124,3 +124,122 @@ describe("useMcpChat streaming text accumulation", () => {
     });
   });
 });
+
+// Anthropic refuses a message with empty content, and OpenAI-wire endpoints may. A round that only
+// calls tools has no text: the next question resends the round's calls and their results instead.
+describe("useMcpChat history of turns without text", () => {
+  type Turn = { role: string; content: unknown };
+
+  const blank = (turn: Turn) =>
+    typeof turn.content === "string"
+      ? !turn.content.trim()
+      : (turn.content as { type: string; text?: string }[]).length === 0 ||
+        (turn.content as { type: string; text?: string }[]).some(
+          (b) => b.type === "text" && !b.text?.trim(),
+        );
+
+  /** Answers each POST with the next of `replies`; returns the messages each POST sent. */
+  function answering(...replies: (() => Response | Promise<Response>)[]): Turn[][] {
+    const posted: Turn[][] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      posted.push(JSON.parse((init as RequestInit).body as string).messages);
+      return replies[posted.length - 1]();
+    });
+    return posted;
+  }
+
+  const chat = () =>
+    renderHook(() =>
+      useMcpChat("analyst", {
+        navigate: vi.fn(),
+        confirm: vi.fn(),
+        runMutation: vi.fn(),
+        presentChoice: vi.fn(),
+        runAdminMutation: vi.fn(),
+        chooseFile: vi.fn(),
+        changed: vi.fn(),
+      }),
+    );
+
+  const searched = [
+    {
+      role: "assistant",
+      content: [{ type: "tool_use", id: "s1", name: "search_catalog", input: { query: "orders" } }],
+    },
+    {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "s1", content: "[]", is_error: false }],
+    },
+  ];
+  const opened = { type: "tool_use", id: "n1", name: "navigate", input: { route: "/sources" } };
+  const paused = () =>
+    sseResponse([
+      { type: "tool_use", name: "navigate", input: opened.input, client: true },
+      {
+        type: "awaiting_client_tools",
+        assistant_content: [opened],
+        server_tool_results: [],
+        pending: [{ id: "n1", name: "navigate", input: opened.input }],
+        prior_messages: searched,
+      },
+      { type: "done" },
+    ]);
+  const says = (text: string) => () => sseResponse([{ type: "text", text }, { type: "done" }]);
+
+  it("resends a tool-only round as its calls and results, never as empty content", async () => {
+    const posted = answering(paused, says("Sources is open."), says("You are welcome."));
+    const { result } = chat();
+    await act(async () => {
+      await result.current.send("open the sources page");
+    });
+    await act(async () => {
+      await result.current.send("thanks");
+    });
+
+    const [, resumed, next] = posted;
+    expect(next.filter(blank)).toEqual([]);
+    // What the turn did is resent exactly as it was resumed with, then its answer.
+    expect(next).toEqual([
+      ...resumed,
+      { role: "assistant", content: "Sources is open." },
+      { role: "user", content: "thanks" },
+    ]);
+    expect(resumed.slice(1, 3)).toEqual(searched);
+    expect(resumed[3]).toEqual({ role: "assistant", content: [opened] });
+    expect(resumed[4].content).toMatchObject([{ type: "tool_result", tool_use_id: "n1" }]);
+  });
+
+  it("keeps what a turn did when the turn fails after its tool round", async () => {
+    const posted = answering(
+      paused,
+      () => sseResponse([{ type: "error", error: "overloaded" }, { type: "done" }]),
+      says("Sources."),
+    );
+    const { result } = chat();
+    await act(async () => {
+      await result.current.send("open the sources page");
+    });
+    await act(async () => {
+      await result.current.send("what did you open?");
+    });
+    expect(posted[2]).toEqual([...posted[1], { role: "user", content: "what did you open?" }]);
+  });
+
+  it("sends no turn for a reply that failed before saying or doing anything", async () => {
+    const posted = answering(
+      () => sseResponse([{ type: "error", error: "overloaded" }, { type: "done" }]),
+      says("Hello."),
+    );
+    const { result } = chat();
+    await act(async () => {
+      await result.current.send("hi");
+    });
+    await act(async () => {
+      await result.current.send("hello?");
+    });
+    expect(posted[1]).toEqual([
+      { role: "user", content: "hi" },
+      { role: "user", content: "hello?" },
+    ]);
+  });
+});

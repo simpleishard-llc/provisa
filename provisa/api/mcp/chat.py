@@ -3860,6 +3860,15 @@ class _TurnLog:
         )
 
 
+def _said_nothing(message: dict) -> bool:
+    """Whether a turn of the browser's history is an assistant reply with nothing in it: blank
+    text, or no content blocks."""
+    content = message["content"]
+    if message["role"] != "assistant":
+        return False
+    return not (content.strip() if isinstance(content, str) else content)
+
+
 async def run_chat(
     state: Any,
     role: str,
@@ -3918,7 +3927,9 @@ async def run_chat(
         return
 
     vendor = await _resolve_vendor(state)
-    convo: list[Any] = list(messages)
+    # A reply that was stopped or failed before it said anything comes back as a blank assistant
+    # turn. It holds nothing to tell the model, and Anthropic refuses a message with empty content.
+    convo: list[Any] = [m for m in messages if not _said_nothing(m)]
     # REQ-2246: what the person may do, read as the turn begins. Off the event loop: the first turn
     # with a set of rights reads the admin API's own checks for it.
     person = await asyncio.to_thread(person_of, state, role, request)
