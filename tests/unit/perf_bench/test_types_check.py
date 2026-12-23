@@ -680,6 +680,51 @@ def test_a_column_the_product_returns_is_graded_value_by_value_and_a_refused_one
     assert len(results) == len(fam.cases)
 
 
+@pytest.mark.parametrize(
+    ("column", "label", "expected", "returned", "grade"),
+    [
+        ("c_money", "amount", "$1,234.56", '"$1,234.56"', tc.Grade(tc.EXACT)),
+        ("c_money", "amount", "$1,234.56", "1234.56", tc.Grade(tc.CHANGED, "1234.56")),
+        ("c_money", "amount", "$1,234.56", '"1234.56"', tc.Grade(tc.CHANGED, '"1234.56"')),
+        ("c_float4", "above_2_24", "1.6777216e+07", "1.6777216e+07", tc.Grade(tc.EXACT)),
+        ("c_float4", "above_2_24", "1.6777216e+07", "16777216", tc.Grade(tc.CHANGED, "16777216")),
+        (
+            "c_float8",
+            "above_2_53",
+            "9.007199254740992e+15",
+            "9.007199254740992e+15",
+            tc.Grade(tc.EXACT),
+        ),
+        (
+            "c_float8",
+            "above_2_53",
+            "9.007199254740992e+15",
+            "9007199254740992",
+            tc.Grade(tc.CHANGED, "9007199254740992"),
+        ),
+    ],
+)
+def test_the_same_answer_is_graded_the_same_on_every_product(
+    column: str, label: str, expected: str, returned: str, grade: tc.Grade
+) -> None:
+    """One rule, whichever product answers: the text of the value against PostgreSQL's."""
+    fam = pt.family("ty_number")
+    case = next(c for c in fam.cases if (c.column, c.label) == (column, label))
+    key = fam.key_of(case)
+    texts = {(fam.key_of(c), c.column): None for c in fam.cases} | {(key, column): expected}
+    graded = {}
+    for product in tc.PRODUCTS:
+        nodes = product == "postgraphile"  # its rows are a connection's
+        names = tc.Names("rows", nodes, pt.KEY, {column: "v"}, None)
+        rows = f'[{{"{pt.KEY}": {key}, "v": {returned}}}]'
+        body = f'{{"data": {{"rows": {f'{{"nodes": {rows}}}' if nodes else rows}}}}}'
+        with graphql_client(lambda _request, body=body: httpx.Response(200, text=body)) as client:
+            values = tc._check_values(client, ENDPOINTS, product, fam, names, texts)
+        got = next(v for v in values if (v.column, v.label) == (column, label))
+        graded[product] = tc.Grade(got.grade, got.detail)
+    assert graded == dict.fromkeys(tc.PRODUCTS, grade)
+
+
 def test_an_unresolved_table_refuses_every_value_with_the_reason() -> None:
     fam = JSON_FAMILY
     expected = {(fam.key_of(c), c.column): None for c in fam.cases}

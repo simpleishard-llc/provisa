@@ -374,19 +374,38 @@ def _read_natively(nested: NestedColumn, dialect: str) -> bool:
     return typed is not None and read_natively(typed, dialect)
 
 
+#: The subtypes held as their text whose array psycopg has no reader of (it ships no number for the
+#: type), so the array comes back as PostgreSQL's one text of it, ``{"10:20:10,14,15",NULL}``. Its
+#: source casts it to the text[] the model holds it as. No other array is cast: an inet's cast to
+#: text writes the /32 its own text leaves out, and a char(n)'s drops its padding.
+_ARRAY_CAST_TO_TEXT = frozenset({"pg_snapshot"})
+
+
+def _array_read(column: exp.Expr, nested: NestedColumn, dialect: str) -> exp.Expr:
+    """``column``, a typed array read as the engine's own array value: a list of its elements."""
+    from provisa.core.ir_types import element_subtype
+
+    if dialect not in ("postgres", "postgresql"):
+        return column
+    if element_subtype(nested.native_type, nested.platform or None) not in _ARRAY_CAST_TO_TEXT:
+        return column
+    return exp.Cast(this=column, to=exp.DataType.build("TEXT[]", dialect="postgres"))
+
+
 def resolve_native_json(tree: exp.Expr, dialect: str, product: str | None = None) -> exp.Expr:
     """``tree`` (to be written in ``dialect``) with every marker replaced by that backend's to-JSON
     expression, in place -- except a result column that is a typed array the backend holds
-    natively (``ir_arrays.read_natively``), which is read as the bare column. ``product``: the one
-    the statement is written for, where several share the dialect."""
+    natively (``ir_arrays.read_natively``), which is read as that array (``_array_read``).
+    ``product``: the one the statement is written for, where several share the dialect."""
     for node in list(tree.find_all(exp.Anonymous)):
         marked = marked_column(node)
         if marked is None:
             continue
         column, nested = marked
-        if (_projected(node) and _read_natively(nested, dialect)) or reads_its_array(
-            node, dialect, product
-        ):
+        if _projected(node) and _read_natively(nested, dialect):
+            node.replace(_array_read(column, nested, dialect))
+            continue
+        if reads_its_array(node, dialect, product):
             node.replace(column)
             continue
         # The backend's form, its column a hole the column's node takes.
