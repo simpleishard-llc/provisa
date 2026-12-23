@@ -262,7 +262,7 @@ async def _governed_sql(monkeypatch, sql: str, provider) -> tuple[str, Any]:
 
     with patch.object(_pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_routing)):
         with pytest.raises(_Routed) as routed:
-            await _pipeline.route_governed(governed)
+            await _pipeline.route_governed(governed, approval_asked=False)
     return routed.value.sql, governed.memo.get("embed")
 
 
@@ -323,7 +323,12 @@ async def test_the_audit_row_names_the_models_without_a_row_limit(monkeypatch):
     monkeypatch.setattr("provisa.audit.pipeline.write_audit", write_audit)
     monkeypatch.setattr("provisa.observability.request_facts.observe_plan", lambda *_a, **_k: None)
     plan = _pipeline._Plan(
-        read_table_ids=(), route=Route.DIRECT, sql="SELECT 1", source_id="pg", dialect="postgres"
+        approval_asked=False,
+        read_table_ids=(),
+        route=Route.DIRECT,
+        sql="SELECT 1",
+        source_id="pg",
+        dialect="postgres",
     )
     plan.audit = PendingAudit(
         user_id="u",

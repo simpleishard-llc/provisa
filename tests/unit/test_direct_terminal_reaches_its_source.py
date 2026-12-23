@@ -84,6 +84,7 @@ def _state(store: _ModelStore):
 
 def _plan(source_id: str, sql: str) -> _Plan:
     return _Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.DIRECT,
         sql=sql,
@@ -128,6 +129,7 @@ async def test_the_admin_source_receives_the_statements_bound_values():
         "WHERE id > $1 AND domain_id = ANY($2)"
     )
     plan = _Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.DIRECT,
         sql=sql,
