@@ -43,6 +43,8 @@ import {
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useDomainFilter } from "../context/DomainFilterContext";
+import { useBringDomains } from "../hooks/useQueryDomains";
+import { domainInPath } from "../lib/queryNames/names";
 import { useAllRelationships, useDomains, useTables } from "../hooks/useAdminQueries";
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
 import { parseHandedUrl } from "./jsonapi/handedUrl";
@@ -77,7 +79,7 @@ export function JsonApiPage() {
   const { actingRoles } = useAuth();
   // REQ-1620: the ACTIVE roles — one, or under "Role: All" the set served as their meta-role.
   const roleId = actingRoles ?? "";
-  const { checkedDomains } = useDomainFilter();
+  const { checkedDomains, domains: roleDomains } = useDomainFilter();
   // REQ-1159: a command's call handed over by its Query it line replaces the table explorer.
   const command = useCommandCall(roleId, (name) => t("jsonApiPage.commandNotJson", { name }));
   // A JSON:API URL handed to the page (NL "Open in JSON:API", Polly), whether the page was just
@@ -99,6 +101,13 @@ export function JsonApiPage() {
       seq: (prev?.seq ?? 0) + 1,
     }));
   });
+  // REQ-2376: the domain a handed URL names, in its path.
+  const handedNames = useMemo(() => {
+    if (nav === null) return null;
+    const said = parseHandedUrl(nav.url, [])?.domainId;
+    return { seq: nav.seq, names: said === undefined ? [] : domainInPath(said, roleDomains) };
+  }, [nav, roleDomains]);
+  useBringDomains(handedNames);
   const navUrl = nav?.url ?? "";
   const navAutoRun = nav?.autoRun === true;
   const { tables, loading } = useTables();

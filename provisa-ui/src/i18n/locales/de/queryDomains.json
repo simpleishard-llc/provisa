@@ -1,0 +1,9 @@
+{
+  "queryDomains": {
+    "brought": "Für diese Abfrage zu den ausgewählten Domänen hinzugefügt: {{domains}}",
+    "undo": "Rückgängig",
+    "outside": "{{names}} liegt außerhalb der ausgewählten Domänen (Domäne: {{domain}})",
+    "add": "{{domain}} hinzufügen",
+    "lookupFailed": "Die Domänen der Namen in dieser Abfrage konnten nicht ermittelt werden: {{message}}"
+  }
+}

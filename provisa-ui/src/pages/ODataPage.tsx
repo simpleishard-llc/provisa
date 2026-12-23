@@ -29,6 +29,7 @@ import { useListSortGroup, type ListColumn } from "../components/list/useListSor
 import { useAuth } from "../context/AuthContext";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { useNavPayload } from "../hooks/useNavPayload";
+import { useBringDomains, type HandedNames } from "../hooks/useQueryDomains";
 import { useScreenInputs } from "../mcp/screenState";
 import { fetchODataMetadata, SERVICE_ROOT } from "../api/odata";
 import { parseMetadata, setsInDomains, type ODataEntitySet } from "./odata/metadata";
@@ -105,7 +106,7 @@ export function ODataPage() {
   const role = actingRoles ?? "";
   const root = `${window.location.origin}${SERVICE_ROOT}`;
   const model = useODataModel(role);
-  const { checkedDomains, ensureDomainChecked } = useDomainFilter();
+  const { checkedDomains } = useDomainFilter();
   const allSets = model.state === "read" ? model.sets : [];
   // The navbar's domain selection narrows the sets listed, as it narrows every Explore page.
   const sets = setsInDomains(allSets, checkedDomains);
@@ -138,6 +139,9 @@ export function ODataPage() {
     setHandoff((prev) => ({ url, autoRun, seq: (prev?.seq ?? 0) + 1 }));
   });
   const appliedSeq = useRef<number | null>(null);
+  // The sets the last read taken names: the one it reads and those it expands.
+  const [handed, setHanded] = useState<HandedNames | null>(null);
+  useBringDomains(handed);
   useEffect(() => {
     if (!handoff || model.state !== "read" || appliedSeq.current === handoff.seq) return;
     appliedSeq.current = handoff.seq;
@@ -146,10 +150,16 @@ export function ODataPage() {
       const target = model.sets.find((s) => s.name === handed.set);
       if (!target) throw new HandoffRefused("odataPage.handoffNoSet", { set: handed.set });
       checkHandedRead(handed, target);
-      // A set of a domain the selection hides is shown, as the SQL page shows a handed table's.
-      if (target.domain) ensureDomainChecked(target.domain);
       // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a hand-off once the role's model has loaded, once per hand-off; it cannot be applied before the model is read
       setSelectedSet(target.name);
+      const expanded = target.navigations.filter((n) => handed.query.expand.includes(n.name));
+      const named = [target.name, ...expanded.map((n) => n.targetSet)];
+      setHanded({
+        seq: handoff.seq,
+        names: model.sets
+          .filter((s) => named.includes(s.name) && s.domain !== null)
+          .map((s) => ({ text: s.name, from: 0, to: 0, domains: [s.domain as string] })),
+      });
       setStart({ query: handed.query, autoRun: handoff.autoRun, seq: handoff.seq });
       setEdited(true);
       setHandoffError(null);
@@ -157,7 +167,7 @@ export function ODataPage() {
       if (!(e instanceof HandoffRefused)) throw e;
       setHandoffError(t(e.key, e.values));
     }
-  }, [handoff, model, ensureDomainChecked, t]);
+  }, [handoff, model, t]);
 
   // REQ-2115: what read_screen reports of the page itself; the open panel adds its read.
   useScreenInputs("/odata", {

@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavPayload } from "../../hooks/useNavPayload";
+import { useBringDomains } from "../../hooks/useQueryDomains";
 import { serverMessage } from "../../i18n/serverMessage";
 import type { JsonApiDocument } from "./document";
 
@@ -75,6 +76,17 @@ export function useCommandCall(roleId: string, notJson: (name: string) => string
       seq: (prev?.seq ?? 0) + 1,
     }));
   });
+
+  useBringDomains(
+    useMemo(
+      () =>
+        handed && {
+          seq: handed.seq,
+          names: [{ text: handed.name, from: 0, to: 0, domains: [handed.domainId] }],
+        },
+      [handed],
+    ),
+  );
 
   const path = handed ? `/data/jsonapi/${handed.domainId}/commands/${handed.name}` : "";
   const url = useMemo(() => {
