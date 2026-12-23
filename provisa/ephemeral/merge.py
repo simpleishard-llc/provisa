@@ -136,10 +136,10 @@ def set_text(items: tuple[Any, ...]) -> str:
 def merge_of(statement: str, keep: tuple[str, ...] = ()) -> MergeOf | None:
     """The statement's MERGE, or None when it merges nothing. ``keep``: the variables of its
     leading clauses its reads also return (a read after it names them)."""
-    from provisa.cypher.parser import parse_cypher_statement, writes_in
+    from provisa.cypher.parser import parse_cypher_statement, has_write_clause
     from provisa.gql.ir import MergeClause, UnwindClause
 
-    if not writes_in(statement):
+    if not has_write_clause(statement):
         return None
     ast = parse_cypher_statement(statement)
     merges = [i for i, step in enumerate(ast.pipeline) if isinstance(step, MergeClause)]
@@ -377,7 +377,16 @@ async def merge_bound(
         chosen = [row for row, f in zip(bound_rows, fresh, strict=True) if f == made_them]
         if items and chosen:
             await _set_properties(
-                items, when, chosen, scope, params, label_map, session, state, read
+                items,
+                when,
+                chosen,
+                scope,
+                params,
+                label_map,
+                session,
+                state,
+                read,
+                governed_write,
             )
     return created, [{var: row[var] for var in keep} for row in bound_rows]
 
@@ -422,6 +431,7 @@ async def _set_properties(
     session: TempSession,
     state: Any,
     read: Read,
+    governed_write: Write,
 ) -> None:
     """The MERGE's ON ``when`` SET of ``items``, for each of ``rows`` (each one's bindings of
     ``scope``): a SET of the session's objects (props), its objects found again as a read after a
@@ -434,15 +444,21 @@ async def _set_properties(
     session.extensions[then._FLAG] = True
     try:
         done = await props.write_props(
-            tail, {**params, then.PARAM: bound}, label_map, session, state, read
+            tail,
+            {**params, then.PARAM: bound},
+            label_map,
+            session,
+            state,
+            read,
+            governed_write,
         )
     finally:
         if held is None:
             session.extensions.pop(then._FLAG, None)
     if done is None:
         raise CypherParseError(
-            f"ON {when} SET writes a model node's property in a MERGE of the session's objects: "
-            f"a model node's property is a governed column; write it in a statement of its own"
+            f"ON {when} SET writes a model node's governed column in a MERGE of the session's "
+            f"objects: write it in a statement of its own"
         )
 
 
@@ -450,10 +466,10 @@ def _governed(statement: str, label_map: Any, graph: store.Graph) -> bool:
     """Whether the statement's MERGE is the governed path's (REQ-2176, amended 2026-10-28): its
     patterns all model data, and a model relationship, more than one MERGE clause, or a property
     ON CREATE / ON MATCH SET -- what the session layer does not write of model data."""
-    from provisa.cypher.parser import parse_cypher_statement, writes_in
+    from provisa.cypher.parser import parse_cypher_statement, has_write_clause
     from provisa.gql.ir import MergeClause
 
-    if not writes_in(statement):
+    if not has_write_clause(statement):
         return False
     ast = parse_cypher_statement(statement)
     merges = [step for step in ast.pipeline if isinstance(step, MergeClause)]
