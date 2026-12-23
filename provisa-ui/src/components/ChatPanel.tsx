@@ -35,7 +35,7 @@ import {
   Title,
 } from "@mantine/core";
 import { ModalLayout } from "./modal/ModalLayout";
-import { POLLY_ATTR, POLLY_Z } from "./modal/pollyLayer";
+import { POLLY_ATTR, POLLY_Z, usePollyRoom } from "./modal/pollyLayer";
 import { useApolloClient } from "@apollo/client/react";
 import {
   Check,
@@ -152,6 +152,8 @@ export function ChatPanel() {
     min: MIN_WIDTH,
     max: MAX_WIDTH,
   });
+  // REQ-2277 (amended 2026-12-21): every dialog lays out beside the open panel.
+  usePollyRoom(open ? width : null);
 
   // A single pending confirmation at a time — refresh_mv (and future confirm-gated tools) await
   // this Promise before the client tool executor returns its result.
@@ -565,6 +567,8 @@ export function ChatPanel() {
           // REQ-2277 (amended 2026-12-16): above any open dialog's overlay, so a click in Polly
           // lands on her and she takes focus and typing while the dialog stays open.
           zIndex: POLLY_Z,
+          // REQ-2277: opaque, so a dialog's overlay never shows through her.
+          background: "var(--bg)",
           flex: `0 0 ${width}px`,
           // Without this, a flex item's min-height defaults to its content's natural height, so
           // a tall message list grows the panel (and the whole `.app-body` row) taller than the

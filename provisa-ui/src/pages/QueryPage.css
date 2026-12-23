@@ -11,6 +11,16 @@
   --color-error: 0, 84%, 60%;
 }
 
+/* REQ-2277 (amended 2026-12-21): GraphiQL's own dialogs (settings, short keys) are centred in the
+ * window less the room Polly's open panel takes, and no wider than it. */
+body .graphiql-dialog {
+  inset-inline: 0 var(--polly-room);
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc((100vw - var(--polly-room)) * 0.8);
+  transform: translateY(-50%);
+}
+
 /* query-page fills remaining height via #root flex layout; it is an Explore shell (REQ-2277), whose
  * body holds the notices and GraphiQL in a column. */
 .query-page-root {
