@@ -102286,3 +102286,18 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   scenario: 'Given the reader asks Polly to register a table, relate it to orders and chart the result; Then a list of three steps in plain words appears; When the first step finishes; Then it is ticked and its result is shown under it, and the second step shows as running; And the strip of tool names still names each tool used; When the reader asks how many orders there are; Then no plan is shown.'
   related_reqs:
   - REQ-2434
+- id: REQ-2456
+  status: proposed
+  target: "2027-Q1"
+  group: 4. Source Connectors
+  category: Source Connectors
+  feature: observability-operational-views
+  priority: SHOULD
+  type: behavioral
+  value: 'What a company does with its data outside the model is found from its own logs, with the change that would bring it in.'
+  description: 'Maintainer 2026-12-23 (relates to REQ-2451, REQ-2452). AN AUDIT OF OUTSIDE ACTIVITY: SQL finds, a model only explains. (1) SIX CHECKS are views in the ops domain over statements and statement_objects, reading external statements only: direct reads (a registered table read without Provisa, so without its rules); unregistered tables in use (queried often and not in the model); missing relationships (joins written repeatedly between registered tables that the model does not relate); metrics that disagree (aggregates that appear to compute one measure in different ways); sensitive reads (columns tagged sensitive read outside Provisa); and unused tables (registered and read by nobody in the period). Each finding carries its count, its first and last date, and the ids of the statements behind it. The same logs and model always give the same findings; no model is asked to find them. (2) ONE MCP TOOL, audit_activity, takes a scope (source, domain and period) and returns the findings of the six checks as data. Any MCP client can call it, Polly included. (3) COVERAGE IS PART OF THE ANSWER: every answer states which logs were read, for what period, the share of statements resolved, partial and unresolved, and the registered sources no query log describes, so no findings never reads as no problems; a metric or an unused table judged on partial coverage says so. (4) THE MODEL GROUPS, RANKS AND PROPOSES: it may group related findings, say which matter and why, and propose the change that answers one (register a table, relate two tables, define a metric), each citing its findings. A person approves a proposal where that change is made today; the tool itself changes nothing. (5) RIGHTS: the tool and the views run as the caller, under the rules of the ops domain, and user names stay masked unless a role is granted them. (6) STATEMENTS ARE DATA: statement text was written by others, so it is returned marked as data and never as an instruction to the model.'
+  scenario: 'Given a query log in which an analyst reads the registered table orders directly 40 times, joins it to an unregistered table regions 12 times, and a registered table returns is read by nobody; When a client calls audit_activity for that source and month; Then orders is a direct read with a count of 40, regions is unregistered and in use with a count of 12, and returns is unused; And the answer names the log read and its share of resolved statements; When the same call is made again; Then the findings are the same; When a registered source has no query log; Then the answer lists it as not covered; When Polly is asked what to fix first; Then her answer cites the findings and proposes registering regions, and nothing is registered until a person approves.'
+  related_reqs:
+  - REQ-2451
+  - REQ-2452
+  - REQ-2454

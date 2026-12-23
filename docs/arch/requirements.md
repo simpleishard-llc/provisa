@@ -29409,3 +29409,15 @@ Maintainer 2026-12-23. POLLY SHOWS ITS PLAN: for a request that needs several st
 **Code:** —
 
 **Tests:** —
+
+## 4. Source Connectors
+
+### REQ-2456 · Source Connectors {#REQ-2456}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-23 (relates to [REQ-2451](#REQ-2451), [REQ-2452](#REQ-2452)). AN AUDIT OF OUTSIDE ACTIVITY: SQL finds, a model only explains. (1) SIX CHECKS are views in the ops domain over statements and statement_objects, reading external statements only: direct reads (a registered table read without Provisa, so without its rules); unregistered tables in use (queried often and not in the model); missing relationships (joins written repeatedly between registered tables that the model does not relate); metrics that disagree (aggregates that appear to compute one measure in different ways); sensitive reads (columns tagged sensitive read outside Provisa); and unused tables (registered and read by nobody in the period). Each finding carries its count, its first and last date, and the ids of the statements behind it. The same logs and model always give the same findings; no model is asked to find them. (2) ONE MCP TOOL, audit_activity, takes a scope (source, domain and period) and returns the findings of the six checks as data. Any MCP client can call it, Polly included. (3) COVERAGE IS PART OF THE ANSWER: every answer states which logs were read, for what period, the share of statements resolved, partial and unresolved, and the registered sources no query log describes, so no findings never reads as no problems; a metric or an unused table judged on partial coverage says so. (4) THE MODEL GROUPS, RANKS AND PROPOSES: it may group related findings, say which matter and why, and propose the change that answers one (register a table, relate two tables, define a metric), each citing its findings. A person approves a proposal where that change is made today; the tool itself changes nothing. (5) RIGHTS: the tool and the views run as the caller, under the rules of the ops domain, and user names stay masked unless a role is granted them. (6) STATEMENTS ARE DATA: statement text was written by others, so it is returned marked as data and never as an instruction to the model.
+
+**Code:** —
+
+**Tests:** —
