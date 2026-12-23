@@ -168,7 +168,7 @@ def test_a_demo_whose_entity_cannot_be_built_is_failed_by_name(tier):
         assert time.monotonic() < deadline, (answered.text, tier.dump_stderr_debug()[-6000:])
         time.sleep(2)
     log = tier.dump_stderr_debug()
-    assert "demo template broken: documents not loaded or entities not built: " in log, log[-6000:]
+    assert "demo template broken: entities not built: " in log, log[-6000:]
     assert "refresh of entity 'cow' failed" in log, log[-6000:]
 
 
