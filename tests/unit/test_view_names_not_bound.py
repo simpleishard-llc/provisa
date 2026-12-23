@@ -151,3 +151,15 @@ async def test_the_other_stored_views_are_built_again_for_a_changed_rule(
     _model_built(readers)
     found = await transform_view_rules.views_to_rebuild(readers.state)
     assert [mv.view for mv in found] == ["sales.top"]
+
+
+async def test_the_orgs_events_are_wired_with_every_other_view(readers, monkeypatch) -> None:
+    from provisa.events.nodes import lineage_graph, view_node
+
+    state = readers.state
+    bad = _store_alone(readers, monkeypatch, "sales.top", UNBOUND, "stored")
+    good = _store_alone(readers, monkeypatch, "sales.customer", ALL_PEOPLE, "stored")
+    app_rebuild.compile_registry_mvs_to_physical(state.mv_registry, state.view_context)
+    _model_built(readers)
+    graph = lineage_graph([bad, good], state)
+    assert graph[view_node(good)] == graph[view_node(bad)] == {"pg/public.people"}

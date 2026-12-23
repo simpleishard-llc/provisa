@@ -605,6 +605,22 @@ def test_a_write_whose_reference_names_no_relation_is_refused(sql, postgres):
         postgres.execute(sql)
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM sales.customer C WHERE EXISTS (SELECT 1 FROM hr.badge b WHERE \"C\".name = 's2')",
+        'UPDATE sales.customer C SET region = (SELECT "C".name FROM hr.badge b WHERE b.id = 1)',
+        "DELETE FROM sales.customer WHERE EXISTS (SELECT 1 WHERE \"Customer\".name = 's2')",
+    ],
+)
+def test_so_is_one_in_a_query_of_the_write(sql, postgres):
+    ctx, role = _ctx(), {"id": "writer", "capabilities": [], "domain_access": ["*"]}
+    judged = validate_sql(sql, ctx, _gov(ctx), role, [], bypass_relationship_guard=True)
+    assert {v.code for v in judged} == {"V003"}
+    with pytest.raises(psycopg.Error), postgres.transaction():
+        postgres.execute(sql)
+
+
 _NAMES_SOMETHING = [
     ("DELETE FROM sales.customer C WHERE c.id = 2", _left("1e 3e 4w")),
     ('DELETE FROM sales.customer C WHERE "c".id = 2', _left("1e 3e 4w")),

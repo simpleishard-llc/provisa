@@ -378,8 +378,7 @@ def _told_apart(reads: list[_Read]) -> None:
 def _named_in_a_write(read: _Read, registered: RegisteredColumns) -> None:
     """Refuses ``read``, which stands in a write itself, where it names nothing there: neither a
     relation, as PostgreSQL compares names, nor a row, nor a value a derived relation gives (a
-    field of which it then reads). An engine that compares names without letter case may find the
-    write's target by it, whose columns the write is judged by."""
+    field of which it then reads), as PostgreSQL refuses it."""
     said = read.column.args["table"]
     if read.unsure or not isinstance(read.column.this, (exp.Identifier, exp.Star)):
         return  # a call qualified by its schema parses as a column
