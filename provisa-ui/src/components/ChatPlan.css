@@ -1,0 +1,83 @@
+/* REQ-2455: Polly's plan. While her turn runs, the running step's mark turns, a finished step's tick
+   pops in and a new step slides in; under reduced motion nothing moves. */
+.chat-plan {
+  list-style: none;
+  margin: 0 0 var(--mantine-spacing-xs);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chat-plan-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.chat-plan-words {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-plan-mark {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--mantine-color-dimmed);
+}
+
+[data-status="running"] .chat-plan-mark {
+  color: var(--mantine-color-grape-text);
+  animation: chat-plan-turn 1s linear infinite;
+}
+
+[data-status="done"] .chat-plan-mark {
+  color: var(--mantine-color-teal-text);
+}
+
+[data-status="failed"] .chat-plan-mark {
+  color: var(--mantine-color-red-text);
+}
+
+[data-live="true"] .chat-plan-step {
+  animation: chat-plan-in 0.25s ease-out;
+}
+
+[data-live="true"] [data-status="done"] .chat-plan-mark,
+[data-live="true"] [data-status="failed"] .chat-plan-mark {
+  animation: chat-plan-pop 0.35s ease-out;
+}
+
+@keyframes chat-plan-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes chat-plan-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.35);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes chat-plan-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-plan .chat-plan-step,
+  .chat-plan .chat-plan-step .chat-plan-mark {
+    animation: none;
+  }
+}
