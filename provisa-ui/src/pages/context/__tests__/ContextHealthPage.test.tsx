@@ -289,7 +289,7 @@ beforeEach(() => {
         rel_type: "RELATED_TO",
       },
     ],
-    waiting: { count: 2, relationships: ["o-d"] },
+    waiting: { count: 2, relationships: [{ id: "o-d", terms: [{ id: 6, name: "Shipment" }] }] },
     proposed: [
       {
         from_term_id: 4,

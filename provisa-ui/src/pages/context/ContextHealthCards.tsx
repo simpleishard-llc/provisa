@@ -11,7 +11,7 @@
 // REQ-2259: Context Health's cards, each built only from a signal already specified and each
 // number linked to the page it counts, drawn as a link only for a viewer holding that page's right.
 
-import { useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Alert,
@@ -53,6 +53,7 @@ import {
   type ScheduledRelationshipChecks,
   type SuspiciousRelationship,
   type TagLoss,
+  type WaitingRelationship,
 } from "../../api/contextViews";
 import { RelationshipListCount } from "../../components/relationships/RelationshipListCount";
 import {
@@ -801,6 +802,26 @@ function TermEdgeRow({ edge, testId }: { edge: ConsistencyTermEdge; testId: stri
   );
 }
 
+/** A relationship waiting on term approval: the relationship linked, then each draft class term of
+ * its tables linked to its glossary entry. */
+function WaitingRow({ rel, testId }: { rel: WaitingRelationship; testId: string }) {
+  return (
+    <Text size="xs" pl="sm" data-testid={testId}>
+      <EntityLink kind="relationship" id={rel.id}>
+        {rel.id}
+      </EntityLink>
+      {rel.terms.map((term, i) => (
+        <Fragment key={term.id}>
+          {i === 0 ? ": " : ", "}
+          <EntityLink kind="term" id={term.id} testId={`${testId}-term-${term.id}`}>
+            {term.name}
+          </EntityLink>
+        </Fragment>
+      ))}
+    </Text>
+  );
+}
+
 /** A counted signal of the consistency section: its label and its number, unlinked. */
 function CountLine({ label, count, testId }: { label: string; count: number; testId: string }) {
   return (
@@ -925,14 +946,21 @@ function ConsistencySection({
         edges={c.no_entity_edges}
         testId={`${T}-no-entity-edges`}
       />
-      <Group justify="space-between" wrap="nowrap" gap="sm">
-        <Text size="sm">{t("contextHealth.relationshipsWaiting")}</Text>
-        <RelationshipListCount
-          count={c.waiting.count}
-          relationships={c.waiting.relationships}
-          testId={`${T}-waiting`}
-        />
-      </Group>
+      <Stack gap={2}>
+        <Group justify="space-between" wrap="nowrap" gap="sm">
+          <Text size="sm" data-testid={`${T}-waiting-label`}>
+            {t("contextHealth.relationshipsWaiting")}
+          </Text>
+          <RelationshipListCount
+            count={c.waiting.count}
+            relationships={c.waiting.relationships.map((r) => r.id)}
+            testId={`${T}-waiting`}
+          />
+        </Group>
+        {c.waiting.relationships.map((r) => (
+          <WaitingRow key={r.id} rel={r} testId={`${T}-waiting-${r.id}`} />
+        ))}
+      </Stack>
       <TermEdgeList
         label={t("contextHealth.relationshipsProposed")}
         edges={c.proposed}

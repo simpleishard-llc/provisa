@@ -63,7 +63,7 @@
     "relationshipsPairRolledUp": "{{from}} – {{to}}, avec les termes plus spécifiques",
     "relationshipsUnstated": "Arêtes de terme qu'aucune relation de table n'établit",
     "relationshipsNoEntityEdges": "Arêtes de terme entre entités sans arêtes d'entité",
-    "relationshipsWaiting": "Relations de table en attente d'approbation du terme",
+    "relationshipsWaiting": "Relations de table dont les termes des tables sont encore des brouillons",
     "relationshipsProposed": "Arêtes de terme proposées à confirmer",
     "relationshipsKeyed": "Entités par clé, jamais suspectes",
     "relationshipsScheduled": "Constats de l'exécution planifiée du {{when}}",

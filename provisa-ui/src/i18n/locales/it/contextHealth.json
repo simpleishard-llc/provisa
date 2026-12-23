@@ -63,7 +63,7 @@
     "relationshipsPairRolledUp": "{{from}} – {{to}}, con i termini più specifici",
     "relationshipsUnstated": "Archi di termine non stabiliti da alcuna relazione di tabella",
     "relationshipsNoEntityEdges": "Archi di termine tra entità senza archi di entità",
-    "relationshipsWaiting": "Relazioni di tabella in attesa di approvazione del termine",
+    "relationshipsWaiting": "Relazioni di tabella i cui termini delle tabelle sono ancora bozze",
     "relationshipsProposed": "Archi di termine proposti da confermare",
     "relationshipsKeyed": "Entità per chiave, mai sospette",
     "relationshipsScheduled": "Risultati dell'esecuzione pianificata del {{when}}",

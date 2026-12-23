@@ -10,7 +10,7 @@
 # (pgwire, grpc, json), the compiled operations (rust/ops) and the module's threads (rust/ops/runtime).
 # One lock, this one, for every crate's build and tests (rust/test.sh); each crate still builds
 # and tests on its own (`cargo test -p <crate>`).
-members = ["../pgwire", "grpc", "json", "../ops/token", "../ops/plans", "../ops/bind", "../ops/pgexec", "../ops/audit", "../ops/redis", "../ops/http_graphql", "../ops/listener", "../ops/mysqlexec", "../ops/runtime"]
+members = ["../pgwire", "grpc", "json", "../ops/token", "../ops/plans", "../ops/bind", "../ops/pgexec", "../ops/audit", "../ops/redis", "../ops/http_graphql", "../ops/listener", "../ops/mysqlexec", "../ops/runtime", "../ops/trace"]
 # pgwire's vendored crates (rust/pgwire/third_party: chrono-tz, chrono-tz-build, ryu-pg) are
 # members through it, on this lock too.
 
@@ -44,6 +44,8 @@ ops_listener = { path = "../ops/listener", features = ["python"] }
 ops_mysqlexec = { path = "../ops/mysqlexec", features = ["python"] }
 # REQ-2445: the module's shared pool and background thread, provisa._encoders.runtime.
 ops_runtime = { path = "../ops/runtime", features = ["python"] }
+# REQ-2442: the span recorder, provisa._encoders.trace, on the module's background thread.
+ops_trace = { path = "../ops/trace", features = ["python"] }
 
 [profile.release]
 lto = "fat"
