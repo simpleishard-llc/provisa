@@ -91,6 +91,8 @@ describe("a source's own log in its mapping", () => {
   it("is kept by the types that have one Provisa reads", () => {
     expect([holdsLog("postgresql"), holdsLog("snowflake")]).toEqual([true, true]);
     expect([holdsLog("mysql"), holdsLog("logs")]).toEqual([false, false]);
+    // The system's own source is of a type the form does not offer.
+    expect(holdsLog("derived")).toBe(false);
   });
 
   it("is saved as it was opened, beside what else the mapping holds", () => {

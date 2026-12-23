@@ -8,7 +8,7 @@
 // (provisa/logs/settings.py). What the log is follows from the source's type.
 
 import { requestFailed, serverMessage } from "../../i18n/serverMessage";
-import { descriptorFields, mappingKeys } from "./descriptor";
+import { descriptorFields, mappingKeys, typesWithMappingKey } from "./descriptor";
 import type { LogFieldsOf } from "./logs";
 
 const KIND = "query";
@@ -36,7 +36,9 @@ function settings(type: string): string[] {
     .map((name) => name.slice(under.length));
 }
 
-export const holdsLog = (type: string): boolean => settings(type).includes("on");
+const HOLDERS = typesWithMappingKey(`log.${KIND}.on`);
+
+export const holdsLog = (type: string): boolean => HOLDERS.has(type);
 
 /** Whether the log is files its server writes; else the source keeps it as a table. */
 export const heldInFiles = (type: string): boolean => settings(type).includes("glob");
