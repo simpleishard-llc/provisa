@@ -56,7 +56,8 @@ A pod that stops while the audit store is unreachable keeps what it could not wr
 query audit log, and the denials themselves) in its data folder, and a later pod writes it. The chart
 puts that folder on a persistent volume, `<release>-provisa-audit-gaps`, on by default as the query
 audit log is. Every replica mounts it, so it needs a `ReadWriteMany` storage class on storage that
-supports file locks between nodes, such as NFSv4.
+supports file locks between nodes, such as NFSv4. The storage must also be writable by the pod's user or
+by the group `provisa.auditGaps.volume.fsGroup`; not every storage driver applies that group itself.
 
 - Without such a class the claim and the pods stay `Pending`. Name a class
   (`provisa.auditGaps.volume.storageClass`) or a claim you have

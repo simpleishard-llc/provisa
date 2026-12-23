@@ -232,7 +232,8 @@ provisa:
       accessMode: ReadWriteMany
       # "" uses global.storageClass (and that, when empty, the cluster default).
       storageClass: ""
-      # The group the volume is made writable for, since the containers do not run as root.
+      # The containers do not run as root, so the storage must be writable by their user or by this
+      # group. Kubernetes gives a volume to the group only where the storage driver supports it.
       fsGroup: 1000
   image:
     repository: provisa

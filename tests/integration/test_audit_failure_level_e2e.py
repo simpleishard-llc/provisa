@@ -597,9 +597,22 @@ def restarted() -> Iterator[_Deployment]:
 
 @pytest.mark.parametrize("away", ["down", "hanging"])
 def test_a_gap_open_at_a_stop_is_in_the_log_after_the_restart(restarted, away):
+    def denials() -> int:
+        return restarted.rows(
+            f'SELECT count(*) FROM "{restarted.schema}".query_audit_log WHERE status_code = 403'
+        )[0][0]
+
+    def denied() -> None:
+        ungranted = "INSERT INTO sales.orders (id, region) VALUES (90, 'north')"
+        assert _told(lambda: _sql(restarted.boot, "analyst", ungranted)) is not None
+
+    denied()
+    _until(lambda: denials() == 1, "a denial has no row in the log")
     before = sum(restarted.settled())
     assert restarted.missing() == 0
     with getattr(restarted, away)():
+        # First, while the queue has room: a denial is never dropped, so it waits for some.
+        denied()
         for _ in range(30):
             _sql(restarted.boot, _ROLE, "SELECT id FROM sales.orders")
         begun = time.monotonic()
@@ -613,6 +626,9 @@ def test_a_gap_open_at_a_stop_is_in_the_log_after_the_restart(restarted, away):
     _sql(restarted.boot, _ROLE, "SELECT id FROM sales.orders")  # its org is served
     _until(lambda: restarted.missing() > 0, "the gap was never entered")
     rows, missing = restarted.settled()
+    # The denial is there itself, once, and the gap does not count it.
+    _until(lambda: denials() > 1, "the denial was never written")
+    assert denials() == 2
     assert missing == before + 30 - logged
     assert rows > logged and not any(path.exists() for path in kept)
 

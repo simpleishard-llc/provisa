@@ -335,7 +335,8 @@ def test_of_several_processes_one_takes_a_file_up(a, make, tmp_path):
 @pytest.mark.parametrize(
     "said",
     [
-        '{"gaps": [{"tenant_id": "a", "mis',
+        b'{"gaps": [{"tenant_id": "a", "mis',
+        b"\xff\xfe\x00 not text",
         json.dumps(
             {
                 "gaps": [
@@ -349,16 +350,16 @@ def test_of_several_processes_one_takes_a_file_up(a, make, tmp_path):
                 ],
                 "denials": [],
             }
-        ),
-        json.dumps({"gaps": [], "denials": [{"row": {"id": None}, "env": None}]}),
-        "[]",
+        ).encode(),
+        json.dumps({"gaps": [], "denials": [{"row": {"id": None}, "env": None}]}).encode(),
+        b"[]",
     ],
 )
 def test_a_damaged_file_is_set_aside_and_said_once_and_ends_no_writer(
     a, make, tmp_path, caplog, said
 ):
     _kept(tmp_path, 3, db=a, tenant="a")
-    (tmp_path / f"{a.search_path}.0.json").write_text(said)
+    (tmp_path / f"{a.search_path}.0.json").write_bytes(said)
     with caplog.at_level(logging.ERROR):
         writer = make(gap_files=_files(tmp_path, lambda _schema: a))
         _until(lambda: not list(tmp_path.glob("*.json")))
@@ -368,6 +369,48 @@ def test_a_damaged_file_is_set_aside_and_said_once_and_ends_no_writer(
     assert [gap["missing"] for gap in a.gaps] == [3]
     assert [p.suffix for p in tmp_path.iterdir()] == [".damaged"]
     assert sum("damaged" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_what_stops_one_logs_files_from_being_read_stops_no_others(a, b, make, tmp_path):
+    async def gone(schema: str, _left: Any) -> bool:
+        raise ConnectionError(f"{schema} cannot be asked about")
+
+    _kept(tmp_path, 1, db=a, tenant="a")
+    kept = tmp_path / "org_a.1.json"
+    kept.write_bytes(b"\xff")
+    _kept_b = tmp_path / "b"
+    (_kept(_kept_b, 2, db=b, tenant="b")).rename(tmp_path / "org_b.0.json")
+    make(gap_files=_files(tmp_path, lambda schema: b if schema == "org_b" else None, gone))
+    _until(lambda: b.gaps)
+    assert [gap["missing"] for gap in b.gaps] == [2]
+
+
+def test_one_kept_denial_the_store_refuses_keeps_no_other_out(a, make, tmp_path):
+    from tests.unit.test_audit_writer import _not_null
+
+    async def insert(db: _Org, rows: list[dict[str, Any]]) -> None:
+        if any(row["duration_ms"] == 1 for row in rows):
+            raise _not_null()
+        db.kept += [row for row in rows if row not in db.kept]
+
+    _kept(tmp_path, 3, [_denied(a, n) for n in range(3)], db=a, tenant="a")
+    make(gap_files=_files(tmp_path, lambda _schema: a), insert_kept=insert)
+    _until(lambda: list(tmp_path.glob("*.damaged")))
+    assert [row["duration_ms"] for row in a.kept] == [0, 2]
+    assert not list(tmp_path.glob("*.json"))
+
+
+def test_a_file_is_asked_about_until_the_control_plane_can_answer(a, make, tmp_path):
+    """The writer starts before the control plane is connected."""
+    answers: list[bool | None] = [None, None, True]
+
+    async def gone(_schema: str, _left: Any) -> bool | None:
+        return answers.pop(0)
+
+    _kept(tmp_path, 4, db=a, tenant="a")
+    make(gap_files=_files(tmp_path, lambda _schema: None, gone))
+    _until(lambda: not list(tmp_path.iterdir()))
+    assert answers == []
 
 
 # -- an org that was deleted ------------------------------------------------------------------------
@@ -504,25 +547,29 @@ def test_a_dropped_org_schema_is_told_from_a_store_that_fails(control_plane):
         assert writer.close(1.0) == 0
 
 
-def test_the_control_plane_says_which_orgs_kept_records_are_of_no_org(control_plane, monkeypatch):
+def test_whether_a_kept_files_org_was_deleted(control_plane, monkeypatch):
     from pathlib import Path
 
     from provisa.audit.gap_files import Left, org_is_gone
-
-    monkeypatch.setattr("provisa.api.app.state", SimpleNamespace(admin_db=control_plane.platform))
+    from provisa.core import process_region
 
     def left(org: str, region: str = "default") -> Left:
         return Left(Path("x"), [{"tenant_id": org, "region": region, "missing": 1}], [])
 
-    async def ask() -> list[bool]:
-        return [
-            await org_is_gone("org_default", left("default")),
-            await org_is_gone("org_default_env_qa", left("default")),
-            await org_is_gone("org_other", left("other")),
-            await org_is_gone("org_other_rg_eu", left("other", "eu")),  # that region's to say
-        ]
+    def ask(schema: str, org: str, region: str = "default") -> bool | None:
+        return asyncio.run(org_is_gone(schema, left(org, region)))
 
-    assert asyncio.run(ask()) == [False, True, True, False]
+    state = SimpleNamespace(admin_db=None, tenant_engine=None)
+    monkeypatch.setattr("provisa.api.app.state", state)
+    assert ask("org_other", "other") is None  # still starting
+    state.admin_db, state.tenant_engine = control_plane.platform, control_plane.org().engine
+    assert ask("org_default", "default") is False
+    assert ask("org_default", "the id it had before") is False  # its log is there
+    assert ask("org_other", "other") is True
+    assert ask("org_other_rg_eu", "other", "eu") is False  # that region's to say
+    monkeypatch.setattr(process_region, "region", lambda: "eu")
+    assert ask("org_default_rg_eu", "default", "eu") is False
+    assert ask("org_other_rg_eu", "other", "eu") is True
 
 
 # -- the level --------------------------------------------------------------------------------------

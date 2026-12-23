@@ -862,20 +862,17 @@ class StoreWriter:
 
     async def _enter(self, left: "Left") -> None:
         try:
-            if left.gaps:
-                await self._insert_gap(self.record_db, left.gaps)
-            if left.denials:
-                with self._store_call():
-                    rows = [await self._named(row, env) for row, env in left.denials]
-                    await self._insert_kept(self.record_db, rows)
+            await self._enter_rows(left.gaps, left.denials)
         except Exception as exc:
             if await self._drop_gone(exc, left.missing):
                 left.done = True
                 return
-            if store_refuses(exc):
-                left.set_aside(refusal(exc))
+            if not store_refuses(exc):
+                raise
+            refused = await self._enter_each(left)
+            if refused:
+                left.set_aside(f"{len(refused)} of its entries refused: {refused[0]}")
                 return
-            raise
         left.done = True
         for gap in left.gaps:
             _say_gap(gap)
@@ -885,6 +882,30 @@ class StoreWriter:
                 len(left.denials),
                 left.org_id,
             )
+
+    async def _enter_rows(
+        self, gaps: list[dict[str, Any]], denials: "list[tuple[dict[str, Any], str | None]]"
+    ) -> None:
+        if gaps:
+            await self._insert_gap(self.record_db, gaps)
+        if denials:
+            with self._store_call():
+                rows = [await self._named(row, env) for row, env in denials]
+                await self._insert_kept(self.record_db, rows)
+
+    async def _enter_each(self, left: "Left") -> list[str]:
+        """Enter each on its own, so one the store refuses keeps no other out: why each refused one
+        was. One the log holds already is not entered again."""
+        refused: list[str] = []
+        alone = [([gap], []) for gap in left.gaps] + [([], [denial]) for denial in left.denials]
+        for gaps, denials in alone:
+            try:
+                await self._enter_rows(gaps, denials)
+            except Exception as exc:
+                if not store_refuses(exc):
+                    raise
+                refused.append(refusal(exc))
+        return refused
 
     async def _named(self, row: dict[str, Any], env: str | None) -> dict[str, Any]:
         """``row`` with its environment's stage, and the commit its model equals when proven."""
@@ -1291,6 +1312,8 @@ class AuditWriter:
         self._open = False
         self._stopping = threading.Event()
         self._looker: "LongLived | None" = None
+        # When a file whose org is not served here is next asked about.
+        self._ask_at: dict[Path, float] = {}
 
     def start(self) -> "AuditWriter":
         """Accept records. Called once, at application startup — never by a request."""
@@ -1408,45 +1431,51 @@ class AuditWriter:
     async def _look(self, files: "GapFiles") -> None:
         """Hand what other processes left to the writer of the log it is of, for as long as this one
         runs: a process that is being replaced may leave its file after its successor has started."""
-        unserved: set[Path] = set()  # those of a deleted org have been looked for among these
         while not self._stopping.is_set():
             try:
                 found = kept_files.left_in(files.at)
-                for store in self._all():
-                    if store.records_missing and store.record_db.search_path not in found:
-                        store.nothing_left()
-                for schema, paths in found.items():
-                    record_db = files.record_db_of(schema)
-                    if record_db is not None:
-                        self.store(record_db).left = paths
-                        continue
-                    for path in paths:
-                        if path not in unserved and await self._still_owed(files, schema, path):
-                            unserved.add(path)
-            except Exception as exc:
-                if not self._stopping.is_set():
-                    log.error("audit records kept at a stop not looked for: %s", refusal(exc))
+            except OSError as exc:
+                log.error("audit records kept at a stop not looked for: %s", exc)
+                found = {}
+            for store in self._all():
+                if store.records_missing and store.record_db.search_path not in found:
+                    store.nothing_left()
+            for schema, paths in found.items():
+                try:
+                    await self._hand_over(files, schema, paths)
+                except Exception as exc:  # the other logs' files are handed over all the same
+                    if not self._stopping.is_set():
+                        log.error("audit records kept in %s not entered: %s", schema, refusal(exc))
             waited = time.monotonic() + self._look_s
             while time.monotonic() < waited and not self._stopping.wait(
                 min(self._look_s, _IDLE_POLL_S)
             ):
                 await asyncio.sleep(0)  # a cancel of this thread's task is delivered here
 
-    async def _still_owed(self, files: "GapFiles", schema: str, path: Path) -> bool:
-        """Whether ``path`` waits for its org to be served; one of a deleted org is removed."""
-        with kept_files.taken(path) as left:
-            if left is None:
-                return False
-            with request_deadline.within(_CALL_S):
-                left.done = await files.gone(schema, left)
-            if left.done:
-                log.error(
-                    "the audit log in %s is gone: its organization or environment has been "
-                    "deleted. %d record(s) kept for it at a stop dropped",
-                    schema,
-                    left.missing,
-                )
-            return not left.done
+    async def _hand_over(self, files: "GapFiles", schema: str, paths: "list[Path]") -> None:
+        record_db = files.record_db_of(schema)
+        if record_db is not None:
+            self.store(record_db).left = paths
+            return
+        # Its org is not served here, now or any more. One not yet served is asked about seldom.
+        for path in paths:
+            if time.monotonic() < self._ask_at.get(path, 0.0):
+                continue
+            with kept_files.taken(path) as left:
+                if left is None:
+                    continue
+                with request_deadline.within(_CALL_S):
+                    gone = await files.gone(schema, left)
+                if gone is not None:
+                    self._ask_at[path] = time.monotonic() + _STAY_S
+                if gone:
+                    left.done = True
+                    log.error(
+                        "the audit log in %s is gone: its organization or environment has been "
+                        "deleted. %d record(s) kept for it at a stop dropped",
+                        schema,
+                        left.missing,
+                    )
 
     def close(self, timeout: float) -> int:
         """Stop accepting records, write what is queued, stop the threads. Returns the number of

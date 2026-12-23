@@ -182,12 +182,10 @@ def _denial(said: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
 
 def _read(path: Path) -> Left | None:
     try:
-        text = path.read_text()
+        said = json.loads(path.read_text())
+        return Left(path, [_gap(g) for g in said["gaps"]], [_denial(d) for d in said["denials"]])
     except FileNotFoundError:
         return None  # its entries are written
-    try:
-        said = json.loads(text)
-        return Left(path, [_gap(g) for g in said["gaps"]], [_denial(d) for d in said["denials"]])
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         _set_aside(path, f"it is damaged: {exc!r}")
         return None
@@ -229,18 +227,30 @@ def served_record_db(schema: str) -> Any | None:
     return None
 
 
-async def org_is_gone(schema: str, left: Left) -> bool:
-    """Whether the org or environment whose log was in ``schema`` has been deleted: the control
-    plane names every environment of every org. False where that cannot be told: a deployment
-    without a control plane, and the log of another region."""
+async def org_is_gone(schema: str, left: Left) -> bool | None:
+    """Whether the org or environment whose log was in ``schema`` has been deleted. None: that cannot
+    be told yet, for the application is still starting."""
     from provisa.api.app import state
+    from provisa.audit.query_log import log_schema_exists
     from provisa.core import process_region
+    from provisa.core.database import Database
     from provisa.core.env_store import list_envs
     from provisa.core.environments import org_schema
+    from provisa.core.regions import DEFAULT_REGION
 
     region = process_region.region()
-    if state.admin_db is None or left.org_id is None or left.region != region:
-        return False
+    if left.region != region or left.org_id is None:
+        return False  # another region's log: that region's servers say
+    if region == DEFAULT_REGION:
+        # The log is in the control plane's tenant database, and its schema goes with its org.
+        if state.tenant_engine is None:
+            return None
+        log_db = Database(state.tenant_engine, name="org-record", search_path=schema)
+        return not await log_schema_exists(log_db)
+    # The store a region's log was in is named by the org's model, which went with the org: the
+    # control plane says which environments there are.
+    if state.admin_db is None:
+        return None
     envs = await list_envs(state.admin_db, left.org_id)
     return schema not in {org_schema(left.org_id, env["name"], region=region) for env in envs}
 
@@ -251,4 +261,4 @@ class GapFiles:
 
     at: Path
     record_db_of: Any = served_record_db  # Callable[[str], Any | None]
-    gone: Any = org_is_gone  # Callable[[str, Left], Awaitable[bool]]
+    gone: Any = org_is_gone  # Callable[[str, Left], Awaitable[bool | None]]
