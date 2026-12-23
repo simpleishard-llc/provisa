@@ -1,0 +1,240 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 4d7e2a91-6c3b-4f58-9e10-b2a85c7f3d46
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Favorites, each person's own, in the org's model store (REQ-2425).
+
+- A favorite is a query (its language and text) or a reference to a view, metric or report: a
+  view's or report's registered table id, a metric's name (``object_id``).
+- Every act names the person (``user_id``): :func:`mine` reads only their favorites, and
+  :func:`rename` and :func:`remove` reach only their own. Another person's favorite does not exist
+  for them (``favorite.not_found``), so its id confirms nothing.
+- A favorite grants nothing: :func:`targets` answers which favorites the person can still open -- a
+  query always; a view, report or metric only while it is in service and the person reads it. A
+  favorite whose target was withdrawn, retired or deleted stays, and is shown as unavailable.
+"""
+
+# Requirements: REQ-2425
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import delete, insert, select, update
+
+from provisa.core.schema_org import favorites, metrics, registered_tables
+
+if TYPE_CHECKING:
+    from provisa.core.database import Connection
+
+QUERY = "query"
+VIEW = "view"
+METRIC = "metric"
+REPORT = "report"
+KINDS = (QUERY, VIEW, METRIC, REPORT)
+#: The languages a query favorite is kept in: one per authoring surface that keeps one.
+LANGUAGES = ("sql", "graphql", "cypher", "sparql")
+
+
+class FavoriteRefused(ValueError):
+    """An act on a favorite that is refused: ``code`` names why."""
+
+    def __init__(self, code: str, message: str, **params: Any) -> None:
+        super().__init__(message)
+        self.code = code
+        self.params = params
+
+
+@dataclass(frozen=True)
+class Favorite:
+    id: int
+    kind: str
+    label: str
+    language: str | None
+    text: str | None
+    object_id: str | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class FavoriteReader:
+    """What the person reads: ``table(id)`` a registered table (a view or report);
+    ``metric(row)`` a metric, by its stored row."""
+
+    table: Callable[[int], bool]
+    metric: Callable[[dict], bool]
+
+
+def _favorite(row: Any) -> Favorite:
+    return Favorite(
+        id=row.id,
+        kind=row.kind,
+        label=row.label,
+        language=row.language,
+        text=row.text,
+        object_id=row.object_id,
+        created_at=row.created_at,
+    )
+
+
+def _label(raw: str) -> str:
+    label = raw.strip()
+    if not label:
+        raise FavoriteRefused("favorite.label_required", "a favorite needs a label")
+    return label
+
+
+async def create(
+    conn: "Connection",
+    user_id: str,
+    kind: str,
+    label: str,
+    *,
+    language: str | None = None,
+    text: str | None = None,
+    object_id: str | None = None,
+    copied_from: str | None = None,
+    reader: FavoriteReader,
+) -> Favorite:
+    """Keep a query (``language`` and ``text``) or an object (``object_id``) for ``user_id``. An
+    object the person does not read is refused as not found: a favorite never names what it cannot
+    open. ``copied_from`` is the id a browser kept the favorite under: one sent again, by another
+    tab or visit, answers the favorite already copied."""
+    if kind == QUERY:
+        if language not in LANGUAGES or not (text or "").strip() or object_id is not None:
+            raise FavoriteRefused(
+                "favorite.target_invalid",
+                f"a query favorite keeps a language ({', '.join(LANGUAGES)}) and its text",
+                kind=kind,
+            )
+    elif kind in KINDS:
+        if object_id is None or language is not None or text is not None:
+            raise FavoriteRefused(
+                "favorite.target_invalid", f"a {kind} favorite names the {kind} it keeps", kind=kind
+            )
+        probe = Favorite(0, kind, "", None, None, object_id, datetime.min)
+        if not (await targets(conn, [probe], reader)).get(0):
+            raise FavoriteRefused(
+                "favorite.target_not_found", f"there is no {kind} {object_id!r}", kind=kind
+            )
+    else:
+        raise FavoriteRefused(
+            "favorite.target_invalid", f"{kind!r} is no kind of favorite", kind=kind
+        )
+    values = {
+        "user_id": user_id,
+        "kind": kind,
+        "label": _label(label),
+        "language": language,
+        "text": text,
+        "object_id": object_id,
+    }
+    if copied_from is None:
+        stmt = insert(favorites).values(**values).returning(favorites)
+    else:
+        await conn.upsert(
+            favorites,
+            {**values, "copied_from": copied_from},
+            index_elements=["user_id", "copied_from"],
+            update_columns=[],
+        )
+        stmt = select(favorites).where(
+            favorites.c.user_id == user_id, favorites.c.copied_from == copied_from
+        )
+    return _favorite((await conn.execute_core(stmt)).one())
+
+
+async def mine(conn: "Connection", user_id: str) -> list[Favorite]:
+    """``user_id``'s favorites, oldest first."""
+    rows = await conn.execute_core(
+        select(favorites)
+        .where(favorites.c.user_id == user_id)
+        .order_by(favorites.c.created_at, favorites.c.id)
+    )
+    return [_favorite(r) for r in rows.fetchall()]
+
+
+def _not_found(favorite_id: int) -> FavoriteRefused:
+    return FavoriteRefused(
+        "favorite.not_found", f"you have no favorite {favorite_id}", favorite=favorite_id
+    )
+
+
+async def rename(conn: "Connection", user_id: str, favorite_id: int, label: str) -> Favorite:
+    """Give ``user_id``'s favorite ``favorite_id`` the label ``label``."""
+    row = (
+        await conn.execute_core(
+            update(favorites)
+            .where(favorites.c.id == favorite_id, favorites.c.user_id == user_id)
+            .values(label=_label(label))
+            .returning(favorites)
+        )
+    ).first()
+    if row is None:
+        raise _not_found(favorite_id)
+    return _favorite(row)
+
+
+async def remove(conn: "Connection", user_id: str, favorite_id: int) -> None:
+    """Remove ``user_id``'s favorite ``favorite_id``."""
+    gone = (
+        await conn.execute_core(
+            delete(favorites)
+            .where(favorites.c.id == favorite_id, favorites.c.user_id == user_id)
+            .returning(favorites.c.id)
+        )
+    ).first()
+    if gone is None:
+        raise _not_found(favorite_id)
+
+
+def _table_id(object_id: str | None) -> int | None:
+    return int(object_id) if object_id is not None and object_id.isdigit() else None
+
+
+async def targets(
+    conn: "Connection", held: list[Favorite], reader: FavoriteReader
+) -> dict[int, str]:
+    """The favorites of ``held`` the person can open, by favorite id, each with the name of what it opens:
+    a query's label, a view's or report's table name, a metric's name. A favorite left out is
+    unavailable: its target is gone, retired, or not read by the person."""
+    table_ids = {
+        t for p in held if p.kind in (VIEW, REPORT) and (t := _table_id(p.object_id)) is not None
+    }
+    metric_names = {p.object_id for p in held if p.kind == METRIC and p.object_id is not None}
+    tables: dict[int, str] = {}
+    if table_ids:
+        rows = await conn.execute_core(
+            select(registered_tables.c.id, registered_tables.c.table_name).where(
+                registered_tables.c.id.in_(table_ids), registered_tables.c.retired.is_(False)
+            )
+        )
+        tables = {r.id: r.table_name for r in rows.fetchall() if reader.table(r.id)}
+    readable_metrics: set[str] = set()
+    if metric_names:
+        rows = await conn.execute_core(
+            select(metrics.c.name, metrics.c.visible_to).where(
+                metrics.c.name.in_(metric_names), metrics.c.retired.is_(False)
+            )
+        )
+        readable_metrics = {r.name for r in rows.fetchall() if reader.metric(dict(r._mapping))}
+    opens: dict[int, str] = {}
+    for p in held:
+        if p.kind == QUERY:
+            opens[p.id] = p.label
+        elif p.kind in (VIEW, REPORT):
+            table_id = _table_id(p.object_id)
+            if table_id is not None and table_id in tables:
+                opens[p.id] = tables[table_id]
+        elif p.object_id in readable_metrics:
+            opens[p.id] = p.object_id
+    return opens

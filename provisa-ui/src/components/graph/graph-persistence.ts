@@ -21,8 +21,6 @@ import {
 import { readBulk, writeBulk } from "../../lib/bulkStorage";
 import { stableNodeIdsLoaded } from "./stableNodeId";
 
-export type Favorite = { id: string; query: string; label: string; ts: number };
-
 // ── localStorage-backed state ─────────────────────────────────────────────────
 export function useLocalStorage<T>(
   key: string,
@@ -142,9 +140,11 @@ function deserializeFrame(s: SerializedFrame): FrameData {
     ...s,
     nodes: new Map(s.nodes),
     edges: new Map(s.edges),
-    statements: s.statements?.map(
-      (p): FrameStatement => ({ ...p, nodes: new Map(p.nodes), edges: new Map(p.edges) }),
-    ),
+    statements: s.statements?.map((p): FrameStatement => ({
+      ...p,
+      nodes: new Map(p.nodes),
+      edges: new Map(p.edges),
+    })),
   };
 }
 

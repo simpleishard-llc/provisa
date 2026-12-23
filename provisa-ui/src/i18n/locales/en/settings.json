@@ -128,7 +128,7 @@
       },
       "trino_coordinator_ip": {
         "label": "Coordinator address",
-        "help": "The coordinator's pinned address on the engine network, in its lower half: Trino finds its coordinator by IP alone when traffic between nodes is encrypted. Applies at the next start."
+        "help": "The coordinator's fixed address on the engine network, in its lower half: Trino finds its coordinator by IP alone when traffic between nodes is encrypted. Applies at the next start."
       }
     },
     "ui": {
@@ -666,49 +666,49 @@
       "cloudops": {
         "bundle_dir": {
           "label": "Cloud Inventory server bundle folder",
-          "help": "A folder holding a Cloud Inventory server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a Cloud Inventory server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       },
       "file": {
         "bundle_dir": {
           "label": "File Crawler server bundle folder",
-          "help": "A folder holding a File Crawler server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a File Crawler server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       },
       "govdata": {
         "bundle_dir": {
           "label": "AskAmerica server bundle folder",
-          "help": "A folder holding a AskAmerica server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a AskAmerica server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       },
       "jira": {
         "bundle_dir": {
           "label": "Jira server bundle folder",
-          "help": "A folder holding a Jira server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a Jira server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       },
       "salesforce": {
         "bundle_dir": {
           "label": "Salesforce server bundle folder",
-          "help": "A folder holding a Salesforce server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a Salesforce server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       },
       "servicenow": {
         "bundle_dir": {
           "label": "ServiceNow server bundle folder",
-          "help": "A folder holding a ServiceNow server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a ServiceNow server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       },
       "sharepoint": {
         "bundle_dir": {
           "label": "SharePoint server bundle folder",
-          "help": "A folder holding a SharePoint server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a SharePoint server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       },
       "splunk": {
         "bundle_dir": {
           "label": "Splunk server bundle folder",
-          "help": "A folder holding a Splunk server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a Splunk server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       }
     },

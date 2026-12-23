@@ -208,8 +208,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         # REQ-2266: the access reviews of this environment's grants, and their decisions.
         "access_reviews",
         "access_review_rows",
-        # REQ-2425: each person's pins in this environment, naming its own tables and metrics.
-        "pins",
+        # REQ-2425: each person's favorites in this environment, naming its own tables and metrics.
+        "favorites",
         # REQ-2411: this environment's shared channels: members, invitations and posts.
         "channels",
         "channel_members",

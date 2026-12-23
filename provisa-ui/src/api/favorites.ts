@@ -8,30 +8,30 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2425: the signed-in person's pins, kept on the server (provisa/api/admin/pins_router.py), so
-// they follow the person to any machine and browser.
+// REQ-2425: the signed-in person's favorites, kept on the server
+// (provisa/api/admin/favorites_router.py), so they follow the person to any machine and browser.
 
 import { serverMessage, requestFailed } from "../i18n/serverMessage";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
-export type PinKind = "query" | "view" | "metric" | "report";
-export type PinLanguage = "sql" | "graphql" | "cypher" | "sparql";
+export type FavoriteKind = "query" | "view" | "metric" | "report";
+export type FavoriteLanguage = "sql" | "graphql" | "cypher" | "sparql";
 
-/** What a pin keeps: a query with its language, or a view, metric or report by its id. */
-export type PinTarget =
-  | { kind: "query"; language: PinLanguage; text: string }
+/** What a favorite keeps: a query with its language, or a view, metric or report by its id. */
+export type FavoriteTarget =
+  | { kind: "query"; language: FavoriteLanguage; text: string }
   | { kind: "view" | "metric" | "report"; objectId: string };
 
-export interface Pin {
+export interface Favorite {
   id: number;
-  kind: PinKind;
+  kind: FavoriteKind;
   label: string;
-  language: PinLanguage | null;
+  language: FavoriteLanguage | null;
   text: string | null;
   objectId: string | null;
   createdAt: string;
-  /** Whether the person can open it now: a pin grants nothing. */
+  /** Whether the person can open it now: a favorite grants nothing. */
   available: boolean;
   /** The name of the view's or report's table, or the metric, while it opens; null otherwise. */
   target: string | null;
@@ -55,13 +55,16 @@ async function call<T>(
   return resp.json() as Promise<T>;
 }
 
-export const fetchPins = () => call<{ pins: Pin[] }>("fetchPins", "/admin/pins");
+export const fetchFavorites = () =>
+  call<{ favorites: Favorite[] }>("fetchFavorites", "/admin/favorites");
 
-export const createPin = (label: string, target: PinTarget) =>
-  call<Pin>("createPin", "/admin/pins", "POST", { label, ...target });
+/** Keep `target` under `label`. `copiedFrom` is the id this browser kept it under before the server
+ *  did: the server keeps one favorite per such id, however often it is sent. */
+export const createFavorite = (label: string, target: FavoriteTarget, copiedFrom?: string) =>
+  call<Favorite>("createFavorite", "/admin/favorites", "POST", { label, ...target, copiedFrom });
 
-export const renamePin = (id: number, label: string) =>
-  call<Pin>("renamePin", `/admin/pins/${id}`, "PATCH", { label });
+export const renameFavorite = (id: number, label: string) =>
+  call<Favorite>("renameFavorite", `/admin/favorites/${id}`, "PATCH", { label });
 
-export const deletePin = (id: number) =>
-  call<{ deleted: number }>("deletePin", `/admin/pins/${id}`, "DELETE");
+export const deleteFavorite = (id: number) =>
+  call<{ deleted: number }>("deleteFavorite", `/admin/favorites/${id}`, "DELETE");
