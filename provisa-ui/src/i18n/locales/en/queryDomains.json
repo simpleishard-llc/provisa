@@ -2,7 +2,7 @@
   "queryDomains": {
     "brought": "Added to the selected domains for this query: {{domains}}",
     "undo": "Undo",
-    "outside": "{{names}} is outside the selected domains (domain: {{domain}})",
+    "outside": "Outside the selected domains: {{names}} (domain: {{domain}})",
     "add": "Add {{domain}}",
     "lookupFailed": "Domains of the names in this query could not be looked up: {{message}}"
   }

@@ -6747,7 +6747,7 @@
   "zh-HK/queryDomains.json::queryDomains.add": "Add {{domain}}",
   "zh-HK/queryDomains.json::queryDomains.brought": "Added to the selected domains for this query: {{domains}}",
   "zh-HK/queryDomains.json::queryDomains.lookupFailed": "Domains of the names in this query could not be looked up: {{message}}",
-  "zh-HK/queryDomains.json::queryDomains.outside": "{{names}} is outside the selected domains (domain: {{domain}})",
+  "zh-HK/queryDomains.json::queryDomains.outside": "Outside the selected domains: {{names}} (domain: {{domain}})",
   "zh-HK/queryDomains.json::queryDomains.undo": "Undo",
   "zh-HK/queryPage.json::queryPage.dismissRedirect": "Dismiss redirect notice",
   "zh-HK/queryPage.json::queryPage.download": "Download",

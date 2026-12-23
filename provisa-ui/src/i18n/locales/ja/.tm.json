@@ -6747,7 +6747,7 @@
   "ja/queryDomains.json::queryDomains.add": "Add {{domain}}",
   "ja/queryDomains.json::queryDomains.brought": "Added to the selected domains for this query: {{domains}}",
   "ja/queryDomains.json::queryDomains.lookupFailed": "Domains of the names in this query could not be looked up: {{message}}",
-  "ja/queryDomains.json::queryDomains.outside": "{{names}} is outside the selected domains (domain: {{domain}})",
+  "ja/queryDomains.json::queryDomains.outside": "Outside the selected domains: {{names}} (domain: {{domain}})",
   "ja/queryDomains.json::queryDomains.undo": "Undo",
   "ja/queryPage.json::queryPage.dismissRedirect": "Dismiss redirect notice",
   "ja/queryPage.json::queryPage.download": "Download",

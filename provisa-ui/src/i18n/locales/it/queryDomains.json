@@ -2,7 +2,7 @@
   "queryDomains": {
     "brought": "Aggiunto ai domini selezionati per questa query: {{domains}}",
     "undo": "Annulla",
-    "outside": "{{names}} è al di fuori dei domini selezionati (dominio: {{domain}})",
+    "outside": "Al di fuori dei domini selezionati: {{names}} (dominio: {{domain}})",
     "add": "Aggiungi {{domain}}",
     "lookupFailed": "Impossibile cercare i domini dei nomi in questa query: {{message}}"
   }

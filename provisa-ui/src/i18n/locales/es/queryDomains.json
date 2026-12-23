@@ -2,7 +2,7 @@
   "queryDomains": {
     "brought": "Añadido a los dominios seleccionados para esta consulta: {{domains}}",
     "undo": "Deshacer",
-    "outside": "{{names}} está fuera de los dominios seleccionados (dominio: {{domain}})",
+    "outside": "Fuera de los dominios seleccionados: {{names}} (dominio: {{domain}})",
     "add": "Añadir {{domain}}",
     "lookupFailed": "No se pudieron buscar los dominios de los nombres de esta consulta: {{message}}"
   }

@@ -2,7 +2,7 @@
   "queryDomains": {
     "brought": "已為此查詢加入所選領域：{{domains}}",
     "undo": "復原",
-    "outside": "{{names}} 不在所選領域內（領域：{{domain}}）",
+    "outside": "不在所選領域內：{{names}}（領域：{{domain}}）",
     "add": "加入 {{domain}}",
     "lookupFailed": "無法查找此查詢中名稱所屬的領域：{{message}}"
   }

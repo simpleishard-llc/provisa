@@ -122,7 +122,9 @@ vi.mock("../../components/TagControl", () => ({ TagControl: () => null }));
 
 const kindCell = (id: string) => screen.getByTestId(`relationship-kind-${id}`);
 const listedKinds = () =>
-  [...document.querySelectorAll("[data-testid^='relationship-kind-']")].map((el) => el.textContent);
+  [...document.querySelectorAll("[data-testid^='relationship-kind-']")].map(
+    (el) => el.textContent,
+  );
 
 describe("the Kind column of the Relationships list", () => {
   it("has a Kind header beside Rel type", async () => {

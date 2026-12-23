@@ -2,7 +2,7 @@
   "queryDomains": {
     "brought": "Voor deze query toegevoegd aan de geselecteerde domeinen: {{domains}}",
     "undo": "Ongedaan maken",
-    "outside": "{{names}} valt buiten de geselecteerde domeinen (domein: {{domain}})",
+    "outside": "Buiten de geselecteerde domeinen: {{names}} (domein: {{domain}})",
     "add": "{{domain}} toevoegen",
     "lookupFailed": "De domeinen van de namen in deze query konden niet worden opgezocht: {{message}}"
   }
