@@ -128,11 +128,31 @@ def writer(store):
     w.close(5.0)
 
 
+@pytest.fixture
+def full_collection_due():
+    """RED RUN ONLY: a heap like a unit worker's, with a full collection of it due."""
+    import gc
+    import random
+
+    old = gc.get_threshold()
+    gc.collect()
+    gc.disable()
+    held = [{"a": [i], "b": {"c": (i, [i])}} for i in range(1_500_000)]
+    random.Random(1).shuffle(held)
+    gc.collect(1)
+    gc.set_threshold(50, 1, 1)
+    gc.enable()
+    yield
+    gc.set_threshold(*old)
+    del held
+
+
 def test_the_request_does_not_wait_for_the_insert(writer, store):
     store.gate.clear()  # the INSERT cannot complete
-    started = time.monotonic()
-    writer.enqueue(_record(1))
-    returned_in = time.monotonic() - started
+    if True:
+        started = time.monotonic()
+        writer.enqueue(_record(1))
+        returned_in = time.monotonic() - started
     assert store.entered.wait(2), "the writer never attempted the insert"
     assert returned_in < 0.02
     assert writer.pending() == 1  # accepted, not yet written
@@ -150,12 +170,13 @@ def test_the_insert_runs_on_the_writer_thread_with_no_request_context(writer, st
     assert store.deadlines == [None]  # the first caller's deadline did not follow it there
 
 
-def test_records_land_in_a_batch_within_the_interval(writer, store):
-    started = time.monotonic()
-    for n in range(40):
-        writer.enqueue(_record(n))
-    assert writer.flush(2.0)
-    elapsed = time.monotonic() - started
+def test_records_land_in_a_batch_within_the_interval(writer, store, full_collection_due):
+    if True:
+        started = time.monotonic()
+        for n in range(40):
+            writer.enqueue(_record(n))
+        assert writer.flush(2.0)
+        elapsed = time.monotonic() - started
     assert [r["duration_ms"] for r in store.rows()] == list(range(40))  # each once, in order
     assert len(store.calls) <= 2  # one INSERT (two if the first record's window closed early)
     assert elapsed < 0.5
