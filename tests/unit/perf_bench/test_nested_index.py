@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -515,3 +517,69 @@ def test_a_round_kept_compressed_is_read_like_one_kept_plain(tmp_path: Path) -> 
     (plain / "nested-lean.json").write_text(json.dumps(part))
     (kept / "nested-lean.json.xz").write_bytes(lzma.compress(json.dumps(part).encode()))
     assert nr.read([plain, kept], "lean") == [part | {"run": "lean 1"}, part | {"run": "lean 2"}]
+
+
+def _more_rounds(
+    tmp_path: Path, *products: str, stage: str = "nested-index-more"
+) -> subprocess.CompletedProcess[str]:
+    env = os.environ | {"SPOT_BENCH": "true", "OUT": str(tmp_path / "out")}
+    asked = ["--ref", "366348cffa", "--stages", stage]
+    asked += [a for p in products for a in ("--product", p)]
+    command = ["bash", str(BENCH / "timing.sh"), *asked]
+    return subprocess.run(command, capture_output=True, text=True, env=env, check=False)
+
+
+def test_the_more_rounds_of_2026_12_14_play_its_bench_with_its_windows(tmp_path: Path) -> None:
+    """``timing.sh --stages nested-index-more``: on one VM, the rounds the run of 2026-12-14 did
+    not fit (two more of the table by CPUs, more without the child keys' indexes), with the window
+    of its rounds 2 and 3 (1.5 s, warm-up 1 s). The bench it plays (366348cffa) takes no
+    --product, so none reaches a step."""
+    home = tmp_path / "home"
+    home.mkdir()
+    assert _more_rounds(tmp_path, "hasura").returncode == 0
+    (home / "step.sh").write_text('step() { echo "$* |$PRODUCTS" >> ~/steps; }; finish() { :; }\n')
+    job = ["bash", str(tmp_path / "out" / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    steps = [s.split(" |") for s in (home / "steps").read_text().splitlines()]
+    names = [s[0].split()[0] for s in steps]
+    assert names[:5] == ["setup", "smoke-nested-scaling", "scaling-2", "no-index-2", "scaling-3"]
+    assert names[5:] in ([], ["no-index-3"])  # the third without the index while time is left
+    for step, products in steps[2:]:
+        assert products == ""
+        # after the stage's own 2.5 s, so it wins
+        assert step.index("--window-s 2.5") < step.index("--window-s 1.5 --warm-s 1")
+        assert "--limit-s 30" in step and "--mix-warm-s 5" in step
+    timed = dict((s[0].split()[0], s[0]) for s in steps)
+    for name in ("scaling-2", "scaling-3"):
+        assert (
+            "--parts scaling --postgresql-cores 7 --product-cores 4 --harness-cores 4"
+            in timed[name]
+        )
+        assert "--no-child-index" not in timed[name]
+    no_index = timed["no-index-2"]
+    assert "--parts lean --gate-draws 1" in no_index
+    assert "--no-child-index --mix-window-s 35" in no_index
+
+
+def test_the_third_round_of_the_table_by_cpus_is_a_stage_of_its_own(tmp_path: Path) -> None:
+    """``timing.sh --stages nested-index-cpus``: the third round of the table by CPUs, whole, on a
+    VM of its own, as nested-index-more plays it."""
+    home = tmp_path / "home"
+    home.mkdir()
+    assert _more_rounds(tmp_path, "hasura", stage="nested-index-cpus").returncode == 0
+    (home / "step.sh").write_text('step() { echo "$* |$PRODUCTS" >> ~/steps; }; finish() { :; }\n')
+    job = ["bash", str(tmp_path / "out" / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    steps = [s.split(" |") for s in (home / "steps").read_text().splitlines()]
+    assert [s[0].split()[0] for s in steps] == ["setup", "scaling-3"]
+    step, products = steps[1]
+    assert products == ""
+    assert "--parts scaling --postgresql-cores 7 --product-cores 4 --harness-cores 4" in step
+    assert step.index("--window-s 2.5") < step.index("--window-s 1.5 --warm-s 1")
+
+
+@pytest.mark.parametrize("stage", ["nested-index-more", "nested-index-cpus"])
+def test_the_more_rounds_are_of_hasura_alone(tmp_path: Path, stage: str) -> None:
+    assert _more_rounds(tmp_path, stage=stage).returncode == 2
+    refused = _more_rounds(tmp_path, "postgraphile", stage=stage)
+    assert refused.returncode == 2 and "of Hasura alone" in refused.stdout

@@ -20,7 +20,7 @@ The interface each compiled operation of REQ-2404 offers, and how an adapter com
 | `rust/ops/redis` | `provisa._encoders.redis` | reads of the response cache's Redis, on the listener's event loop | cached-read-compiled |
 | `rust/encoders/json` | `provisa._encoders.json` | the answer's JSON (exists) | done, REQ-2194 |
 | `rust/ops/listener` | `provisa._encoders.listener` | the worker's HTTP socket, TLS, and the hand-over of a connection to uvicorn | rust-ops-listener |
-| `rust/ops/http_graphql` | `provisa._encoders.http_graphql` | HTTP framing and the order of the calls | rust-ops-http-graphql |
+| `rust/ops/http_graphql` | `provisa._encoders.http_graphql` | the core every front uses (section 8), HTTP framing, and the GraphQL front | rust-ops-http-graphql, adapter-shared-core |
 | `rust/ops/mysqlexec` | `provisa._encoders.mysqlexec` | the MySQL driver: its pool, sign-in, TLS, one statement up to the deadline, its raw result (REQ-2415) | mysql-rust-driver |
 
 Each crate has two halves. `src/lib.rs` is the core. It does not name pyo3, so it cannot take the GIL, and `cargo test -p ops_<name>` in `rust/encoders` runs it with no Python. `src/python.rs`, behind the `python` feature, is the module Python imports. `tests/unit/test_compiled_operations.py` holds both rules and runs the crates' tests.
@@ -268,7 +268,7 @@ A kept request enqueues `Record::Parts`: the shared constant and an `Event` of u
 - Records leave in the order they were accepted, across both kinds and all callers.
 - A full queue holds the caller until its deadline, or 30 s without one, then refuses with today's text. The statement fails with it.
 - An event loop must not block, so the adapter calls `try_enqueue`. When the queue is full it waits on a worker thread with the request's deadline.
-- The record is accepted before the first byte of the answer is sent, as now.
+- The record is accepted before the first byte of the answer is sent, as now, except in an answer streamed as its rows are read: the compiled adapter hands its records over once every root field is read, after the part of the document already sent (section 7).
 - `accepted` and `settled` count as they do in the writer. `flush`, `close`, the shutdown budget, the retry of held rows and the exit hook keep their meaning.
 - The writer's thread opens the queue before it reads and closes it before its last drain. A record is accepted before that drain and written, or refused with `NotRunning`. A caller held by a full queue when it closes is refused too.
 - A caller wakes the writer for a batch's first record and for the one that fills it, and for no other.
@@ -363,7 +363,7 @@ Every request of these is Python's too:
 | A read that a row limit may cut, when one of its root fields may give more rows than a batch | The warning belongs in the answer's head, which is sent before the last row is read. |
 | A plan that reads a session value, a view within its load window, or a replica whose age alone does not say it is fresh for the reader | More than the plan decides the answer. |
 | A read that asks for the response cache, until the cache holds its answer; every one of them when the cache is off, embedded in the process, or at a URL with options of redis-py's | Python lands an answer and keeps it. The adapter reads a Redis over TCP or TLS, by host, port, login and database. |
-| An org with a role's `requests_per_second`, a person's own entitlement lists, a sandbox, an open debug-trace window | Python counts, narrows or records each request. |
+| An org with a person's own entitlement lists, a sandbox, an open debug-trace window | Python narrows or records each request. |
 | A deployment with an approval hook, high security, or detailed traces | Each request passes a step Python owns. |
 
 ### A read the response cache answers
@@ -430,7 +430,7 @@ Fields run one after another, as they do now.
 | Authentication, `WWW-Authenticate` on 401 | Section 2. Python writes the 401. |
 | Org from the host, environment header, sandbox touch, trace scope | The host is part of the principal's lookup. The environment header goes to Python. A sandbox's requests go to Python, which records the touch. |
 | High security needs `X-Provisa-KMS-Key` | Part of `Epochs.governance`. With high security on, requests go to Python. |
-| Rate limit per org and role, 429 and `Retry-After` | A role with `requests_per_second` goes to Python, which holds the one shared counter. A role without one has no counter to update. |
+| Rate limit per org and role, 429 and `Retry-After` | Python's middleware and the adapter count in one count per worker, held in memory (`rate.rs`). Every 200 ms Python adds the worker's admitted requests to the bucket's Redis sorted set and reads back what every worker admitted in the window. A request over the limit goes to Python, which writes the 429. A request the adapter admitted and then handed to Python is taken out of the count, so Python counts it once. |
 | `X-Provisa-Cache`, `Cache-Control`, `Date`, `Server`, content type with charset | Written as Python writes them. A served answer is `MISS`, as a request with no cache opt-in is now, or `HIT` with its age. |
 | Access log line | The same line, logged in batches by the drain thread. |
 | Server span, request facts | With tracing off nothing is recorded (REQ-2403). With it on, the drain thread emits the same span with the request's own start and end, with the rows it answered, without the times of the pipeline's stages, which it does not run, and counts each statement with its own time. An answer of the response cache has the times of its two stages: finding it (`stage.cache.ms`) and writing it (`stage.encode.ms`). A request in a debug-trace window goes to Python. |
@@ -459,7 +459,58 @@ What a parent by id with its first N children in order costs `[measured]`, serve
 
 PostgreSQL takes most of what is left. On an Apple laptop a kept read took 0.95 ms at 1,000 children and 69.8 ms at 90,000, and its statement alone, sent through libpq, 0.59 ms and 56.3 ms. The statement's outermost sort is over half of PostgreSQL's own time at both sizes, though the rows reach it in order already.
 
-## 8. What each job can rely on
+## 8. The core and its fronts
+
+The adapter of section 7 answers `POST /data/graphql` alone. The maintainer asked on 2026-12-14 for the same path to serve SQL, Cypher and SPARQL (REQ-2404). What does not depend on GraphQL is one core in `rust/ops/http_graphql/src/core/`, and each endpoint is a front that uses it. GraphQL over HTTP is the first front. pgwire and Bolt are to use the same core next, so its interface names no HTTP: the caller comes in already resolved, and rows go out to an encoder the front gives. `[design]`
+
+### What the core does
+
+| Step | The core's part | Module |
+|---|---|---|
+| The caller | takes a `Caller` (org, user, role) the front resolved | `core/org.rs` |
+| The kept read and its versions | finds the plan in the org's registry by the key the front computes, and refuses a stale one | `core/org.rs` |
+| The deadline | holds the request's deadline and watches for the client leaving (`Limits`); the front sets the deadline: the transport's, then the role's own (REQ-1980) | `core/run.rs`; set in `answer.rs` |
+| Binding | binds each statement's `Template` from the values the front reads (`ops_bind::Inputs`) | `core/source.rs` |
+| The run on a source | lends a connection, runs the statement in chunks, or has Python's driver run it, and keeps the connection from one statement to the next | `core/source.rs`, `core/run.rs` |
+| The reply | holds what is written until it can no longer be taken back, then sends it in frames the front writes | `core/out.rs` |
+| The audit record | hands each record to the queue once every statement is read: before the first byte of an answer held whole, after the bytes already sent of one streamed as its rows are read | `core/record.rs` |
+| Metering | counts the bytes of each org's answers for Python's meter (`Meter`) | `core/record.rs` |
+
+`[code]` `tests/unit/test_http_graphql_core_boundary.py` holds that no file under `core/` names the HTTP request, its framing or GraphQL, and that no other file of the crate defines five of the core's names again: `struct Running`, `struct Source`, `async fn record(`, `struct Limits` and `fn off_the_loop`. `core::tests` serves a kept read through a front of the test's own, which names a statement by its text, takes values by their place and frames its reply as length-prefixed parts.
+
+The Python half of the core is `provisa/api/kept_reads.py` `[code]`. Whether any front's read may be kept is decided there, by the deployment, the org, the plan, its route and its row bound. It decides which records a served request owes: `owed` passes a record on or drops it. It also runs the statements of a source whose Python driver runs them, through the front's `Reader`. GraphQL's request, its variables and its fields' text stay in `provisa/api/http_graphql.py`.
+
+### What a front gives
+
+A front gives the core six things. Each is a trait or a type in `core/`:
+
+1. **Which requests are its own.** The listener reads a request's head (`http::next`), which says whether its method, path and length are a front's; today only GraphQL's path is. Everything else goes to Python as it was sent. The HTTP fronts share the head's reading and `http::Headers`: the headers only Python knows (`X-Provisa-*`, `X-Forwarded-*`, `Cache-Control`, a trace parent), the forms of answer an `Accept` may ask for, and the bearer credential the caller is resolved from.
+2. **The kept read's name** (`core::Named`). Its `Stage` (`ops_plans::Stage` has one for each endpoint), the digest of the document without the values written in it, and the shape: each value by its text, or by its kind for a value the plan binds. A front whose requests narrow wildcards by the domains selected (REQ-2253) puts their digest in `Key.domains`.
+3. **Its values** (`ops_bind::Inputs`). The binder asks for a variable by name; a value written in the text is a variable named by its number (section 7, `written.rs`).
+4. **The encoder of each statement** (`core::Encoder`, `core::Writing`). It is chosen when the plan is kept and writes a chunk of rows as they arrive. The JSON crate's kept writer (`json_encoder::kept`) is the HTTP fronts' encoder.
+5. **The document around the rows.** The front writes what comes before the first statement's rows, between statements, and after the last, including the errors and warnings of statements that failed part way.
+6. **The frames of the reply** (`core::Frame`). The head, the framing of each part and the end. HTTP's head and chunked framing are written once for every HTTP front (`sending.rs`).
+
+### The SQL, Cypher and SPARQL endpoints against it
+
+Checked on main at `7b6009921a` `[code]`:
+
+| | SQL, `POST /data/sql` | Cypher, `POST /data/cypher` | SPARQL, `GET` or `POST /data/sparql` |
+|---|---|---|---|
+| Its request | JSON: `sql`, `params`, `paged`, `role`, `results` (`endpoint_dev.SQLRequest`) | JSON: `query`, `params`, `results` (`cypher_router.CypherRequest`); the query string's `domains` | the query string's `query` on GET; on POST an `application/sparql-query` body or the `query` field of a form; the query string's `domains` |
+| How it names its kept read | `Stage::Sql` and the statement's text | `Stage::Cypher` and the statement's text, with `domains` | `Stage::Sparql` and the query's text, with `domains` |
+| Its values | `params`, by position, `$1` first (REQ-1937). The binder's `bind_values` takes them in that order | `params`, by name, as the binder's variables are | none in the protocol. A value is written in the text, so the front needs a reader of SPARQL's literals, as `written.rs` reads GraphQL's |
+| Its answer form | `{"data":{"sql":[{column: value}]},"columns":[...],"column_types":[...]}`, warnings in `extensions`. A registered integer column's type is `integer` (REQ-1961) | `{"columns":[...],"rows":[[...]],"type":"cypher","graph_columns":[...]}`. A node or relationship is an object Python assembles from several columns (`gql.assembler.assemble_rows`) | SELECT as `application/sparql-results+json`: `head.vars` and `results.bindings`, each value an RDF term (IRI, literal with its datatype, blank node) minted by `sparql_query.results.rdf_term`. ASK is one boolean. rdflib writes both |
+| The JSON crate today | writes rows as objects (`surfaces::rest`). The envelope, `columns` and `column_types` are the front's | writes no row as an array and builds no node: both are missing | writes no SPARQL result: missing |
+| What stays Python's | an `Accept` other than JSON, `X-Provisa-Stats`, `results: "each"`, a redirect, a batch of several statements, a write | a write, a read that writes into the principal's graph session (REQ-2176), a session that holds anything, `results: "each"`, `query_id` | an update, an `Accept` other than SPARQL JSON, CONSTRUCT and DESCRIBE, a session that holds anything |
+
+Three things follow for the fronts still to build:
+
+- SQL fits the core as it is. Its body may name the role: when a role is also established, one that differs is refused by Python (`acting_role`), so the front treats a body `role` as Python's.
+- Cypher and SPARQL read the principal's graph session (REQ-2176). A kept read of either is served only while that session holds nothing. Python knows that today; the front needs a stamp of it that the core can compare, as it compares the access stamps (section 2).
+- The JSON crate needs a writer for Cypher's rows, its nodes included, and one for SPARQL's results, before either front can serve a read. Each is the front's job.
+
+## 9. What each job can rely on
 
 | Job | Needs from another crate | Can start |
 |---|---|---|
@@ -472,7 +523,7 @@ PostgreSQL takes most of what is left. On an Apple laptop a kept read took 0.95 
 
 Two pairs share files. Token and audit both touch `api/admin/engine_auth.py`. Bind and pgexec both touch `executor/drivers/postgresql.py`, where bind changes how a `BoundStatement` is made and pgexec how it is run.
 
-## 9. Open questions
+## 10. Open questions
 
 None is open.
 

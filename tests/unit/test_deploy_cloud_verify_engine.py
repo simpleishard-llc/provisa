@@ -257,13 +257,9 @@ def test_no_deploy_reads_an_account_token(path):
 
 
 def test_every_hot_patch_arm_runs_the_one_engine_check():
-    # The commerce arm (REQ-2424) brings only the node's STRIPE_ values over and checks the
-    # commercial seam; it changes no engine setting, so it has no engine to check.
-    arms = [
-        line
-        for line in _HOTPATCH.read_text().splitlines()
-        if "verify_api;" in line and "push_commerce_replace;" not in line
-    ]
+    # The commerce arm (REQ-2424) is one of them: it verifies the API after it may recreate the
+    # stack.
+    arms = [line for line in _HOTPATCH.read_text().splitlines() if "verify_api;" in line]
     assert arms
     for arm in arms:
         assert re.search(r"\bverify_engine;", arm), arm

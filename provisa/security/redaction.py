@@ -784,7 +784,11 @@ def _prose_values(text: str) -> list[tuple[int, int]]:
         after_word = (
             not parted
             and not _counts_tokens(text, start, end)
-            and any(m["marker"] is None for m in _CREDENTIAL_WORD.finditer(word))
+            and any(
+                m["marker"] is None
+                and not _in_url_path(text, token.start() + m.start(), token.start() + m.end())
+                for m in _CREDENTIAL_WORD.finditer(word)
+            )
         )
         bare = text[start:end].lower()
         after_mark = bare in _PROSE_VALUE_MARKS or (in_clause and bare.endswith("="))
@@ -1949,6 +1953,41 @@ def _counts_tokens(text: str, start: int, end: int) -> bool:
     return any(m.end() == end for m in _COUNTED_TOKENS.finditer(text, window, end))
 
 
+#: A URL path, written at the start of a word (after a space, a quote or a parenthesis): ``/`` then
+#: what runs to a space, a quote, the query or the fragment, after a scheme and authority or not
+#: (``/admin/orgs/e2e/secrets``, ``https://host/secrets``). Group ``path`` is the path.
+_URL_PATH = re.compile(
+    r"(?i)(?<![^\s\"'`(])(?:[a-z][a-z0-9+.\-]*+://[^/\s\"'`?#]*+)?(?P<path>/[^\s\"'`?#]*+)"
+)
+#: A segment of a URL path: what lies between two of its slashes.
+_PATH_SEGMENT = re.compile(r"[^/]++")
+
+
+@lru_cache(maxsize=8)
+def _url_path_segments(text: str) -> tuple[list[int], list[int]]:
+    """Where each segment of each URL path of ``text`` begins, and where it ends, in order; a
+    segment holding ``=`` is left out. Read once for a text, in one pass."""
+    starts: list[int] = []
+    ends: list[int] = []
+    for path in _URL_PATH.finditer(text):
+        for segment in _PATH_SEGMENT.finditer(text, path.start("path"), path.end("path")):
+            if "=" not in segment.group():
+                starts.append(segment.start())
+                ends.append(segment.end())
+    return starts, ends
+
+
+def _in_url_path(text: str, start: int, end: int) -> bool:
+    """Whether the word from ``start`` to ``end`` lies in a segment of a URL path
+    (:data:`_URL_PATH`; ``GET /admin/orgs/e2e/secrets HTTP/1.1``). Such a segment names a resource,
+    not a credential's field, so no value follows it (REQ-2087; a uvicorn access line's client
+    address, HTTP version and status are shown whole). A query string's key (``?token=x``) and a
+    segment holding ``=`` are no such segment: each is still read."""
+    starts, ends = _url_path_segments(text)
+    i = bisect_right(starts, start) - 1
+    return i >= 0 and end <= ends[i]
+
+
 def _credential_word_statements(
     sql: _Statements, keys: set[int], named: set[int]
 ) -> list[tuple[int, int]]:
@@ -1987,7 +2026,7 @@ def _credential_word_statements(
     at = sql.begin
     while (word := _CREDENTIAL_WORD.search(text, at, sql.stop)) is not None:
         at = word.end()
-        if word["marker"] is not None:
+        if word["marker"] is not None or _in_url_path(text, word.start(), word.end()):
             continue
         region = sql.region_at(word.start())
         if region is not None:
@@ -2169,6 +2208,23 @@ def _key_literal(sql: _Statements, literal: _Literal) -> bool:
     return sql.in_property_list(literal.start)
 
 
+#: A literal's whole text that is one identifier-shaped word (``secret``, ``password_hash``).
+_IDENTIFIER_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*+")
+
+
+def _names_field(sql: _Statements, literal: _Literal) -> bool:
+    """Whether ``literal`` names a credential field: its whole text is one identifier-shaped word
+    holding a credential word (``'secret'`` in ``[V003] Column 'secret' is not visible to this
+    role``). It names the field and stays shown, as an identifier does; every other literal of its
+    statement or line is still hidden (REQ-2087, amended 2026-12-21)."""
+    value = sql.text[literal.opened : literal.closed]
+    return (
+        literal.closed - literal.opened <= 128
+        and _IDENTIFIER_WORD.fullmatch(value) is not None
+        and any(word["marker"] is None for word in _CREDENTIAL_WORD.finditer(value))
+    )
+
+
 def _is_assignment(text: str, at: int) -> bool:
     """Whether the ``=`` at ``at`` stands alone, no part of ``==``, ``=>`` or ``=<``."""
     return not text.startswith(("==", "=>", "=<"), at)
@@ -2323,7 +2379,13 @@ def _sql_credential_positions(
     triggers.sort()
     read_to = 0  # a word inside a value already read is part of that value
     named: set[int] = set()  # the statements that name a credential field, read once each
-    keys = {literal.opened for literal in parts.literals if _key_literal(sql, literal)}
+    # An option's key written as a string, and a literal that only names a credential field, name
+    # the field and stay shown (REQ-2087, amended 2026-12-16 and 2026-12-21).
+    keys = {
+        literal.opened
+        for literal in parts.literals
+        if _key_literal(sql, literal) or _names_field(sql, literal)
+    }
     found += _credential_word_statements(sql, keys, named)
     for start, end, name, first, whole, bare in triggers:
         if start < read_to or (bare and sql.region_at(start) is not None):

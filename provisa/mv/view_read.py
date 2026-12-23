@@ -496,12 +496,13 @@ def semantic_trees(
     definitions = _class_bodies(tree, _definitions(view_sql_map, state), state, gov)
     # REQ-2282: an owned view is held like another region's copy: the registered table it is, in
     # both statements, its inputs not read here.
+    read = views_read(tree, definitions, names)
+    if not read:
+        # REQ-2403: a statement that reads no view is governed and judged as it is: neither
+        # expansion below would read one, so no copy of it is made only to be dropped.
+        return None
     owned = _owned_reads(state)
-    home_copies = {
-        view
-        for view in views_read(tree, definitions, names)
-        if _home_copy(view, state) or view in owned
-    }
+    home_copies = {view for view in read if _home_copy(view, state) or view in owned}
     bodies: dict[str, str | exp.Expr] = {}
     for view, view_sql in _views_read_here(tree, definitions, home_copies, names).items():
         require_inputs_in_service(view_sql, state)

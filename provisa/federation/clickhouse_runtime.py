@@ -76,7 +76,7 @@ from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.sql_nodes import insert_select, select_all
 from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
-from provisa.executor.drivers import clickhouse_condition_cache
+from provisa.federation import clickhouse_condition_cache
 from provisa.executor.drivers.clickhouse import read_rows
 from provisa.executor.result import QueryResult, ResultStream
 
@@ -122,7 +122,9 @@ def _parameter_type(value: Any) -> str:
     if isinstance(value, _dt.datetime):  # before date: a datetime is a date
         return "DateTime64(6)"
     if isinstance(value, _dt.date):
-        return "Date"
+        # Date32: Date holds 1970-01-01..2149-06-06 alone and saturates a day outside it
+        # (REQ-1877, amended 2026-12-21).
+        return "Date32"
     if isinstance(value, str):
         return "String"
     if isinstance(value, (list, tuple)):
@@ -773,6 +775,17 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         from provisa.transpiler import clickhouse_case_fold
 
         if isinstance(self._backend, _EmbeddedBackend):
+            return clickhouse_case_fold.EMBEDDED
+        return clickhouse_case_fold.SERVER
+
+    @staticmethod
+    def engine_kind_of(url: str | None) -> str:
+        """The :attr:`engine_kind` of the runtime the ClickHouse engine builds for its engine URL
+        ``url`` (``ClickHouseBackend._new_runtime``): chDB with none or a ``chdb`` one
+        (:meth:`embedded`, :meth:`from_url`), a ClickHouse server otherwise."""
+        from provisa.transpiler import clickhouse_case_fold
+
+        if not url or urlparse(url).scheme == "chdb":
             return clickhouse_case_fold.EMBEDDED
         return clickhouse_case_fold.SERVER
 

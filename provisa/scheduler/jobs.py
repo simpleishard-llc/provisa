@@ -150,20 +150,21 @@ async def compact_otel_signals() -> None:  # REQ-302, REQ-303
 
     from provisa.api.app import state
 
-    # The Parquet is compacted into the Iceberg ``otel.signals`` tables, which only an engine that
-    # declares the ``otel`` catalog has (Trino) (REQ-302, REQ-303). A native engine that lands its
-    # own traces (REQ-862, observability.native_traces) has each day's small batch files merged
-    # into files of up to 64 MB instead; one that lands none has nothing to compact.
-    if state.shared_federation_engine is None:
-        return
-    if not state.shared_federation_engine.has_otel_catalog:
-        if state.shared_federation_engine.landed_signals:
-            from provisa.observability import native_traces
+    from provisa.observability import native_traces
 
-            # A merged file is kept past any listing begun before its merged copy was in place
-            # (native_traces.MERGED_GRACE_S), and the folder stays within day_file_bound (#338).
-            merged = await asyncio.to_thread(native_traces.compact, native_traces.traces_dir())
-            logger.debug("compact_otel: merged %d native trace files", merged)
+    # The native trace lane (REQ-862, observability.native_traces) lands wherever the engine reads
+    # it and, REQ-2442, wherever no collector is configured, Trino included: each tick merges each
+    # day's small batch files into files of up to 64 MB, whatever the engine. A folder no lane has
+    # landed in is left as it is (native_traces.compact). A merged file is kept past any listing
+    # begun before its merged copy was in place (native_traces.MERGED_GRACE_S), and the folder
+    # stays within day_file_bound (#338).
+    merged = await asyncio.to_thread(native_traces.compact, native_traces.traces_dir())
+    logger.debug("compact_otel: merged %d native trace files", merged)
+
+    # The collector's Parquet is compacted into the Iceberg ``otel.signals`` tables, which only an
+    # engine that declares the ``otel`` catalog has (Trino) (REQ-302, REQ-303).
+    engine = state.shared_federation_engine
+    if engine is None or not engine.has_otel_catalog:
         return
 
     # None = compact every date present, oldest first. A backfill pins one date.
@@ -188,7 +189,6 @@ async def compact_otel_signals() -> None:  # REQ-302, REQ-303
     otel_bucket = os.environ.get("PROVISA_OTEL_BUCKET", "provisa-otel")
     file_chunk = state.otel_compact_file_chunk
     max_files = state.otel_compact_max_files_per_run
-    engine = state.shared_federation_engine
 
     loop = asyncio.get_event_loop()
     if loop.is_closed() or not loop.is_running():

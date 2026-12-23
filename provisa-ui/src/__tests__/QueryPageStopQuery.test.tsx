@@ -79,8 +79,7 @@ const graphiql = vi.hoisted(() => {
         };
         try {
           const value = (await g.fetcher!({ query: "{ orders { id } }" }, { headers: {} })) as
-            | AsyncIterable<unknown>
-            | unknown;
+            AsyncIterable<unknown> | unknown;
           if (value && typeof value === "object" && Symbol.asyncIterator in value) {
             const iterable = value as AsyncIterable<unknown>;
             g.set({
@@ -207,7 +206,11 @@ async function startRun(honorAbort = true): Promise<Held[]> {
   return held;
 }
 
-const LATE = () => json({ data: { orders: [{ id: "late" }] } });
+const LATE = () =>
+  json({
+    data: { orders: [{ id: "late" }] },
+    extensions: { timings: { prep_ms: 1, query_ms: 1, audit_ms: 0, stats_ms: 0 } },
+  });
 
 describe("stopping a running GraphQL query", () => {
   beforeEach(() => {

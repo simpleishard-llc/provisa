@@ -23,6 +23,7 @@
     "columnEntities": "Mentions",
     "meaning": "Meaning",
     "keyword": "Keyword",
+    "corrected": "Also searched for {{names}}, the closest known name to “{{typed}}”.",
     "nothingTagged": "No column you may read is tagged natural_language and you may read no library document, so there is nothing to search. Tag a text column in its table's columns.",
     "openTables": "Open Tables",
     "nothingInDomains": "The domains ticked in the navbar's Domains picker hold no text you may search.",

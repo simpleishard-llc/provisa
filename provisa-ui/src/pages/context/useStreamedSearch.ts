@@ -19,6 +19,7 @@ import {
   ranked,
   SearchCut,
   streamSearch,
+  type Correction,
   type NotSearched,
   type SearchAsk,
   type SearchHit,
@@ -42,6 +43,8 @@ export interface StreamedSearch {
   showWaiting: () => void;
   /** The columns not searched, with the server's reasons. */
   notSearched: NotSearched[];
+  /** The words of the question searched for as names close to them as well (REQ-2282). */
+  corrected: Correction[];
   /** The sources that never answered. */
   unfinished: UnfinishedSource[];
   /** The sources still searching; null before the search has said which it searches. */
@@ -57,6 +60,7 @@ interface Held {
   hits: SearchHit[];
   held: SearchHit[];
   notSearched: NotSearched[];
+  corrected: Correction[];
   unfinished: UnfinishedSource[];
   running: SearchSource[] | null;
   state: StreamedSearch["state"];
@@ -68,6 +72,7 @@ const fresh = (of: string): Held => ({
   hits: [],
   held: [],
   notSearched: [],
+  corrected: [],
   unfinished: [],
   running: null,
   state: "searching",
@@ -108,6 +113,8 @@ export function useStreamedSearch(
             ...h,
             running: message.sources,
             notSearched: [...h.notSearched, ...message.answer.notSearched],
+            // The server says which words it corrected before any source answers.
+            corrected: message.answer.corrected,
           }));
           return;
         case "source":
@@ -170,6 +177,7 @@ export function useStreamedSearch(
     waiting,
     showWaiting,
     notSearched: now.notSearched,
+    corrected: now.corrected,
     unfinished: now.unfinished,
     running: now.running,
     state: now.state,

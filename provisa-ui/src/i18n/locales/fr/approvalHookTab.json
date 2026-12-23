@@ -7,7 +7,6 @@
     "rememberWarning": "Lorsque cette option est activée, le service d'approbation ne voit plus chaque requête : la même requête de la même personne reçoit sa dernière réponse pendant {{seconds}} secondes, et une modification du service peut mettre jusqu'à {{seconds}} secondes à s'appliquer. Les commandes et les écritures sont toujours soumises à chaque fois, et une réponse donnée pendant une indisponibilité du service n'est jamais mémorisée.",
     "loading": "Chargement...",
     "saved": "Enregistré.",
-    "savedRestartRequired": "Enregistré. Redémarrez Provisa pour que la modification prenne effet.",
     "secondsRequired": "Saisissez le nombre de secondes de mémorisation, de 1 à {{max}}."
   }
 }

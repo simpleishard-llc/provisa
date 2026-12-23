@@ -343,7 +343,9 @@ def test_the_request_timeout_is_each_transports_own():
 
     * as shipped, Flight has 3600 s and pgwire 300 s; everything else the 60 s default;
     * with the DEFAULT lowered to 2 s, a GraphQL scan is cut at 2 s naming graphql and the
-      setting, while the same scan over Flight — which has its own value — completes;
+      setting, while the same scan over Flight — which has its own value — completes. The scan's
+      answer is already streaming then (REQ-2399), so it ends as a well-formed document at 200,
+      its errors naming the timeout (REQ-1905, amended 2026-12-22);
     * with Flight's own value set to 2 s, the Flight scan is cut at 2 s naming Flight's setting,
       and the server keeps serving."""
     import json
@@ -391,7 +393,8 @@ def test_the_request_timeout_is_each_transports_own():
                 ticket = fl.Ticket(json.dumps({"query": sql, "role": "org_admin"}).encode())
                 return client.do_get(ticket).read_all()
 
-            def _graphql_big() -> tuple[int, str, float]:
+            def _graphql_big() -> tuple[int, bytes, float]:
+                """The whole body, read to its end: an unterminated one is IncompleteRead."""
                 req = urllib.request.Request(
                     f"http://127.0.0.1:{boot.ports['http']}/data/graphql",
                     data=json.dumps({"query": "{ s__big { id region } }"}).encode(),
@@ -400,18 +403,27 @@ def test_the_request_timeout_is_each_transports_own():
                 started = time.monotonic()
                 try:
                     with urllib.request.urlopen(req, timeout=120) as resp:
-                        return resp.status, resp.read()[:200].decode(), time.monotonic() - started
+                        return resp.status, resp.read(), time.monotonic() - started
                 except urllib.error.HTTPError as exc:
-                    return exc.code, exc.read().decode(), time.monotonic() - started
+                    return exc.code, exc.read(), time.monotonic() - started
 
             # The default at 2 s: GraphQL is cut, Flight (its own 3600 s) is not.
             assert _put_settings(boot, {"limits": {"request_timeout": 2}})["updated"] == [
                 "limits.request_timeout"
             ]
             status, body, elapsed = _graphql_big()
-            assert status == 504, (status, f"{elapsed:.1f}s", body)
-            assert "graphql" in body and "limits.request_timeout" in body, body
-            assert 1.5 < elapsed < 8.0
+            assert status == 200, (status, f"{elapsed:.1f}s", body[:200])
+            document = json.loads(body)
+            rows = document["data"]["s__big"]
+            assert 0 < len(rows) < 6_000_000, len(rows)
+            assert document["errors"] == [
+                {
+                    "message": "graphql request exceeded its 2s request timeout "
+                    "(limits.request_timeout)",
+                    "path": ["s__big"],
+                }
+            ], document["errors"]
+            assert 1.5 < elapsed < 8.0, f"{elapsed:.1f}s"
             assert _flight("SELECT id, region FROM sales.big").num_rows == 6_000_000
 
             # Flight's own value at 2 s: the Flight scan is cut, naming Flight's setting.

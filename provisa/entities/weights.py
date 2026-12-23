@@ -9,7 +9,8 @@
 # permission from the copyright holder.
 
 """REQ-2372: name matches weighted by how common the name is, as probabilistic record linkage
-(Fellegi-Sunter) weights agreement.
+(Fellegi-Sunter) weights agreement. REQ-2282: the same similarity corrects a search's word to a
+name Provisa holds (:data:`CORRECTION_SIMILARITY`).
 
 Two rows agreeing on a name are compared in bands. ``exact``: equal normalized names (an alias
 matched as the name it stands for). A near band: names that differ, by their Levenshtein
@@ -30,7 +31,7 @@ match weight is ``log2(m / u)`` bits; a pair's score is ``m / (m + u)``.
 :func:`explain` states a pair's bands and weights from the same constants the build's SQL uses.
 """
 
-# Requirements: REQ-2372
+# Requirements: REQ-2372, REQ-2282
 
 from __future__ import annotations
 
@@ -55,6 +56,13 @@ NEAR_BANDS: tuple[tuple[str, float, float], ...] = (
     ("far", 0.0, 0.05),
 )
 EXACT_BAND = "exact"
+#: REQ-2282 (KEYWORD SEARCH): the least Levenshtein similarity (:func:`similarity`) at which a word
+#: of a search's question is corrected to a name Provisa holds. One stated number, chosen on these
+#: cases (tests/unit/test_text_search_name_correction.py): one edit is corrected from four letters
+#: (acmee to acme, 0.8; globx to globex, 0.83) and a swapped pair from seven (hubspto to hubspot,
+#: 0.71; mircosoft to microsoft, 0.78); a three-letter word one edit off is not (ibn to ibm, 0.67),
+#: nor a six-letter word two edits off (globus to globex, 0.67; stirpe to stripe, 0.67).
+CORRECTION_SIMILARITY = 0.7
 
 
 def m_expr(agree: exp.Expr, pairs: exp.Expr) -> exp.Expr:

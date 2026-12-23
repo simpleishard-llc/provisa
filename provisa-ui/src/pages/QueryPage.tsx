@@ -37,7 +37,13 @@ import { useAuth } from "../context/AuthContext";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { provisaToolsPlugin } from "../plugins/provisa-tools";
 import { ResponseTableOverlay } from "../plugins/table-view";
-import { setLastQueryElapsedMs, subscribeQueryTiming } from "../query-timing";
+import {
+  serverTimingsOf,
+  setLastQueryTiming,
+  subscribeQueryTiming,
+  type QueryTiming,
+} from "../query-timing";
+import { RunTimings } from "../components/QueryTimings";
 import { noteRun } from "../plugins/graphqlResponseStore";
 import { prewarmEngine } from "../lib/engineWake";
 import { HeadersQuickInsert } from "../plugins/headers-quick-insert";
@@ -480,7 +486,6 @@ function createProvisaFetch(settingsRef: React.RefObject<RedirectSettings>): (
     const _t0 = performance.now();
     try {
       res = await fetch(input, { ...init, headers, signal: controller.signal });
-      setLastQueryElapsedMs(performance.now() - _t0);
     } finally {
       clearTimeout(timeoutId);
     }
@@ -488,6 +493,12 @@ function createProvisaFetch(settingsRef: React.RefObject<RedirectSettings>): (
 
     if (contentType.includes("application/json")) {
       const body = await res.json();
+      // REQ-2441: the round trip ends with the whole answer read; the server's own phases come
+      // with every document it answers. An error it raised (not ok) carries none.
+      setLastQueryTiming({
+        roundTripMs: performance.now() - _t0,
+        server: res.ok ? serverTimingsOf(body) : null,
+      });
       // Single-field redirect
       if (body.redirect) {
         settings.onRedirect({
@@ -554,6 +565,7 @@ function createProvisaFetch(settingsRef: React.RefObject<RedirectSettings>): (
     }
 
     const body = await res.text();
+    setLastQueryTiming({ roundTripMs: performance.now() - _t0, server: null });
     return new Response(
       JSON.stringify({
         errors: [{ message: body || `HTTP ${res.status}` }],
@@ -679,9 +691,9 @@ export function QueryPage() {
   const [statsEnabled, setStatsEnabled] = useState(
     () => getStored("query:statsEnabled") === "true",
   );
-  const [queryElapsedMs, setQueryElapsedMs] = useState<number | null>(null);
+  const [queryTiming, setQueryTiming] = useState<QueryTiming | null>(null);
   const [redirectResult, setRedirectResult] = useState<RedirectInfo | null>(null);
-  useEffect(() => subscribeQueryTiming(setQueryElapsedMs), []);
+  useEffect(() => subscribeQueryTiming(setQueryTiming), []);
 
   // Stop browser/OS password managers (iCloud Passwords, 1Password, LastPass, Bitwarden) from
   // popping saved-credential autofill when the CodeMirror editors gain focus — GraphiQL's editable
@@ -1023,17 +1035,13 @@ export function QueryPage() {
             >
               {t("queryPage.redirectHint")}
             </Text>
-            {queryElapsedMs !== null && (
-              <Text className="query-elapsed" size="xs" ml="auto">
-                {Math.round(queryElapsedMs)} ms
-              </Text>
-            )}
+            {queryTiming !== null && <RunTimings timing={queryTiming} />}
             <Checkbox
               label={t("queryPage.queryStats")}
               checked={statsEnabled}
               onChange={onStatsChange}
               data-testid="query-stats-checkbox"
-              ml={queryElapsedMs !== null ? undefined : "auto"}
+              ml={queryTiming !== null ? undefined : "auto"}
             />
           </Group>
         }

@@ -92,6 +92,10 @@ SLOW_DRAW_MS = 2_000.0
 LONGEST_WINDOW_S = 40.0
 # How long a request that fails is sampled.
 FAILED_TRACE_S = 10.0
+# The part sent: the runs of each measure, and the seconds PostgreSQL's CPU is read with nothing
+# sent, what the server and its control plane spend on their own meanwhile.
+SENT_RUNS = 30
+IDLE_S = 5.0
 # The draws of the mix whose statements are timed alone.
 MIX_STATEMENTS = 40
 MIX = "mix"
@@ -111,9 +115,10 @@ PARTS = (
     "reader",
     "aggregate",
     "pools",
+    "sent",
 )
 # Those of the run beside the one without the child keys' indexes, or asked for by name alone.
-ASKED_FOR = ("wide", "plans", "reader", "aggregate", "pools")
+ASKED_FOR = ("wide", "plans", "reader", "aggregate", "pools", "sent")
 # The parts only some comparisons have: the products each is played with, and why no other.
 ONLY_WITH: dict[str, tuple[tuple[str, ...], str]] = {
     "flags": (
@@ -1272,6 +1277,71 @@ class Run:
         log = st.Log(self.stack.container("postgresql"), self.stack.dsn)
         return log.of(send, begun=True), late
 
+    # ---- what PostgreSQL spends on a request through Provisa, and on its statements replayed
+    def sent(self) -> None:
+        """One draw of each form sent through Provisa alone, one request after another, against the
+        statements PostgreSQL ran for it replayed over libpq: PostgreSQL's CPU a request each way,
+        the statements begun and ended for a request, and the plan of each way (nested-after-bench,
+        open question 5: 68 ms alone against 166 ms of CPU through the server)."""
+        how, stack, n = self.setup("lean"), self.stack, self.args.sent_runs
+        self.up(how)
+        keys, cpu, rows = self.keys(False), stack.postgresql_cpu_seconds, []
+        for cell in self.cells():
+            (asked,) = nf.alone(cell, keys, "timed", 1)
+            body = nf.spelled("provisa", how.forms[cell.kind], asked.values, False)
+            headers = how.headers("provisa")
+
+            def send(body: Mapping[str, Any] = body) -> None:
+                ask(stack, "provisa", body, headers)
+
+            stack.run_alone("provisa")
+            try:
+                for _ in range(n):  # every pooled connection past its first, custom, plans
+                    send()
+                log = st.Log(stack.container("postgresql"), stack.dsn)
+                ended = log.of(send)
+                begun = log.of(send, begun=True)
+                idle_ms, _ = st.cpu_per_run(cpu, lambda: time.sleep(IDLE_S), 1)
+                through = st.cpu_per_run(cpu, send, n)
+                with st.Replay(stack.dsn, ended, prepared=False) as unnamed:
+                    replayed = st.cpu_per_run(cpu, unnamed, n)
+                with st.Replay(stack.dsn, ended, prepared=True) as named:
+                    kept = st.cpu_per_run(cpu, named, n)
+                    kept_plans = named.plans()
+                custom_plans = st.plans(stack.dsn, ended)
+            finally:
+                stack.thaw()
+            rows.append(
+                {
+                    "form": cell.key,
+                    "values": asked.values,
+                    "runs": n,
+                    "begun": [s.sql for s in begun],
+                    "ended": [s.sql for s in ended],
+                    "named": [s.named for s in ended],
+                    "parameters": [s.values for s in ended],
+                    "idle_cpu_ms_per_s": idle_ms / IDLE_S,
+                    "through_cpu_ms": through[0],
+                    "through_wall_ms": through[1],
+                    "replayed_cpu_ms": replayed[0],
+                    "replayed_wall_ms": replayed[1],
+                    "prepared_cpu_ms": kept[0],
+                    "prepared_wall_ms": kept[1],
+                    "custom_plans": custom_plans,
+                    "prepared_plans": kept_plans,
+                    "same_shape": [
+                        st.shape(a) == st.shape(b)
+                        for a, b in zip(custom_plans, kept_plans, strict=False)
+                    ],
+                }
+            )
+            print(
+                f"sent {cell.key}: PostgreSQL CPU through Provisa {through[0]:.2f} ms, "
+                f"replayed {replayed[0]:.2f} ms, prepared {kept[0]:.2f} ms",
+                flush=True,
+            )
+            self.write("sent", {"facts": stack.facts(), "rows": rows})
+
     # ---- a source Provisa may only read
     def reader(self) -> None:
         """The SQL Provisa sends as the owner of the tables and as a role that may only read them:
@@ -1408,6 +1478,7 @@ def run_all(args: argparse.Namespace) -> int:
             "reader": run.reader,
             "aggregate": run.aggregate,
             "pools": run.pools,
+            "sent": run.sent,
         }
         for part in args.parts:
             began = time.monotonic()
@@ -1443,6 +1514,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--trace-s", type=float, default=3.0)
     run.add_argument("--earlier", nargs="*", default=[], help="runs of competitor_timing.py")
     run.add_argument("--statement-s", type=float, default=1.0)
+    run.add_argument("--sent-runs", type=int, default=SENT_RUNS, help="of each measure of sent")
     run.add_argument(
         "--cores-s",
         type=float,

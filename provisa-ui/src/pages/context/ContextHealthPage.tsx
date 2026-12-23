@@ -29,6 +29,7 @@ import {
   UnresolvableCard,
   VetoesCard,
 } from "./ContextHealthCards";
+import { CrosswalkRefusalsCard } from "./CrosswalkRefusalsCard";
 
 /** REQ-2259: Context Health, the first page of the Context group -- the steward summary with its
  * bulk approval as the page's one action, and a card per health signal already specified. The
@@ -71,6 +72,7 @@ export function ContextHealthPage() {
           {stewardsEntities && <VetoesCard />}
           {stewardsEntities && <UnresolvableCard />}
           {stewardsEntities && <OversizedBlocksCard />}
+          {stewardsEntities && <CrosswalkRefusalsCard />}
           {stewardsEntities && <SuspiciousRelationshipsCard />}
         </SimpleGrid>
       </Stack>

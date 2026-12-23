@@ -358,6 +358,33 @@ def open_demo(
         sleep(_OPEN_POLL_S)
 
 
+def _timed_open(
+    client: httpx.Client,
+    demo: str,
+    deadline: float,
+    *,
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> tuple[dict, float]:
+    """``demo`` opened (:func:`open_demo`) and the seconds from its first open request to ready,
+    the waits on its template included, as the visitor waits them."""
+    started = clock()
+    opened = open_demo(client, demo, deadline, clock=clock, sleep=sleep)
+    return opened, clock() - started
+
+
+def _close(client: httpx.Client, token: dict[str, str]) -> str | None:
+    """What sandboxClosing.ts sends as the visitor's tab unloads: why it was refused, or None."""
+    closed = client.post("/sandboxes/closing", headers=token, timeout=60)
+    if closed.status_code != 204:
+        return f"close: answered {closed.status_code}: {closed.text[:600]}"
+    return None
+
+
+def _token(opened: dict) -> dict[str, str]:
+    return {"Authorization": f"Bearer {opened['token']}", "x-org-provisa": opened["org_id"]}
+
+
 def verify_demo(
     client: httpx.Client,
     demo: str,
@@ -366,11 +393,20 @@ def verify_demo(
     *,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    times: dict[str, dict[str, float]] | None = None,
 ) -> list[str]:
-    """``demo`` opened, its tour walked and closed again: the failures, each naming the step."""
-    opened = open_demo(client, demo, deadline, clock=clock, sleep=sleep)
-    token = {"Authorization": f"Bearer {opened['token']}", "x-org-provisa": opened["org_id"]}
+    """``demo`` opened, its tour walked and closed again: the failures, each naming the step.
+
+    Then it is opened a second time and closed, as the next visitor opens it. Each open's seconds
+    to ready are printed and kept in ``times[demo]`` (``first``, ``second``). The second open is
+    measured only: its refusal is printed, never a failure (soft-launch open times, 2026-12-22)."""
+    opened, first = _timed_open(client, demo, deadline, clock=clock, sleep=sleep)
+    token = _token(opened)
+    measured = {"first": first}
+    if times is not None:
+        times[demo] = measured
     print(f"   {demo}: opened as {opened['org_id']}", flush=True)
+    print(f"   {demo}: first open ready in {first:.1f} s", flush=True)
     failures: list[str] = []
     try:
         walk = Walk(client, token, all_roles(client, token), StepFailed, clock=clock, sleep=sleep)
@@ -379,11 +415,27 @@ def verify_demo(
     except (StepFailed, Unanswered) as failed:
         failures.append(str(failed))
     finally:
-        # What sandboxClosing.ts sends as the visitor's tab unloads.
-        closed = client.post("/sandboxes/closing", headers=token, timeout=60)
-        if closed.status_code != 204:
-            failures.append(f"close: answered {closed.status_code}: {closed.text[:600]}")
+        if refused := _close(client, token):
+            failures.append(refused)
+    try:
+        again, second = _timed_open(client, demo, deadline, clock=clock, sleep=sleep)
+    except StepFailed as not_ready:
+        print(f"   {demo}: second open not ready: {not_ready}", flush=True)
+        return failures
+    measured["second"] = second
+    print(f"   {demo}: second open ready in {second:.1f} s", flush=True)
+    if refused := _close(client, _token(again)):
+        print(f"   {demo}: second open's {refused}", flush=True)
     return failures
+
+
+def _slowest(times: dict[str, dict[str, float]], which: str) -> str:
+    """The demo whose ``which`` open took longest, with its seconds; ``none`` when none opened."""
+    taken = [(seconds[which], demo) for demo, seconds in times.items() if which in seconds]
+    if not taken:
+        return "none"
+    seconds, demo = max(taken)
+    return f"{demo} {seconds:.1f} s"
 
 
 def verify(
@@ -397,18 +449,25 @@ def verify(
 ) -> list[str]:
     """Every demo of ``demos`` verified in turn (:func:`verify_demo`): each failure as
     ``<demo>: <step>: <why>``. The templates prepare beside one another, so one deadline from
-    the start bounds the wait for all of them."""
+    the start bounds the wait for all of them. Ends by printing the slowest first and second open."""
     deadline = clock() + open_deadline_s
     failures: list[str] = []
+    times: dict[str, dict[str, float]] = {}
     for i, demo in enumerate(demos, 1):
         print(f"== demo {i}/{len(demos)}: {demo}", flush=True)
         try:
-            failed = verify_demo(client, demo, deadline, named, clock=clock, sleep=sleep)
+            failed = verify_demo(
+                client, demo, deadline, named, clock=clock, sleep=sleep, times=times
+            )
         except (StepFailed, httpx.TimeoutException, httpx.TransportError) as refused:
             failed = [str(refused)]
         for why in failed:
             print(f"   {demo}: FAILED {why[:300]}", flush=True)
         failures.extend(f"{demo}: {why}" for why in failed)
+    print(
+        f"== slowest open: first {_slowest(times, 'first')}, second {_slowest(times, 'second')}",
+        flush=True,
+    )
     return failures
 
 

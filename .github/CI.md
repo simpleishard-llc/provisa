@@ -40,7 +40,6 @@ its setup from the action and never repeats the commands.
 **The lane workflow** (`.github/workflows/lane.yml`) — one job with a fixed order of steps. Any
 job that runs the container suite or Playwright is a call to it. The order: checkout, the setups
 the caller asked for (`odbc`, `python-extras`, `ui`, `java`, `trino-plugins`, `pyodide-downloads`,
-`image-cache`,
 `splunk-cim-cache`), the caller's `env`, the sampler, `prepare`, `run`, `after`, `on-failure`
 when the lane failed, the cache saves, the uploads. A lane's own logic lives in
 `scripts/ci/lanes/`, not in the call.

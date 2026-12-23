@@ -33,12 +33,15 @@ import {
   previewImport,
   type ImportFlavor,
   type ImportPreview,
+  type ImportTextProposal,
   type SourceOverride,
 } from "../../api/importer";
 import { useDomains } from "../../hooks/useAdminQueries";
 import { FieldGroup, FormField, FormLayout } from "../form/FormLayout";
 import { assignableDomainIds } from "../../lib/internalDomains";
 import { notifySuccess } from "../../lib/notifySuccess";
+import { ListHead, ListItems, ListPager, ListRow, ListTable } from "../list/ListTable";
+import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 
 const EMPTY_OVERRIDE: SourceOverride = {
   host: "",
@@ -94,6 +97,8 @@ export function ImportTab() {
   const [yamlText, setYamlText] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  // REQ-2282: what the last apply's newly registered tables propose for their text.
+  const [proposals, setProposals] = useState<ImportTextProposal[] | null>(null);
 
   const runPreview = async (
     map: Record<string, string>,
@@ -103,6 +108,7 @@ export function ImportTab() {
     setBusy("preview");
     setError("");
     setPreview(null);
+    setProposals(null);
     try {
       // Only renames travel to the server; a name left as it arrived is not a mapping.
       const domain_map: Record<string, string> = {};
@@ -144,6 +150,7 @@ export function ImportTab() {
     setError("");
     try {
       const result = await applyImport(yamlText);
+      setProposals(result.text_proposals);
       notifySuccess(
         t("importTab.applied", {
           sources: result.summary.sources,
@@ -401,6 +408,8 @@ export function ImportTab() {
               {t("importTab.apply")}
             </Button>
           </Group>
+
+          {proposals !== null && proposals.length > 0 && <TextProposals proposals={proposals} />}
         </Stack>
       )}
     </Stack>
@@ -453,6 +462,100 @@ function ReportSection({
           </Table.Tbody>
         </Table>
       )}
+    </Stack>
+  );
+}
+
+const proposalKey = (p: ImportTextProposal) => `${p.source_id}.${p.schema_name}.${p.table_name}`;
+
+/**
+ * REQ-2282: what a sample of each table the apply registered for the first time proposes for its
+ * text, as the registration form proposes it. Nothing is tagged by it.
+ */
+function TextProposals({ proposals }: { proposals: ImportTextProposal[] }) {
+  const { t, i18n } = useTranslation();
+  const number = (n: number | null, options: Intl.NumberFormatOptions = {}) =>
+    n?.toLocaleString(i18n.language, { maximumFractionDigits: 1, ...options });
+  // Why a table that was not sampled proposes nothing: a failed sample says its error.
+  const unsampled = (said: ImportTextProposal["proposal"]) =>
+    said.status === "failed"
+      ? t("importTab.textProposalFailed", { error: said.error })
+      : said.status === "not_read"
+        ? t("importTab.textProposalNotRead")
+        : t("importTab.textProposalSourceDeclares");
+  const columns: ListColumn<ImportTextProposal>[] = [
+    { key: "table", label: t("importTab.textProposalTable"), sortValue: proposalKey },
+    {
+      key: "columns",
+      label: t("importTab.textProposalColumns"),
+      sortValue: (p) => p.proposal.columns.filter((c) => c.ticked).length,
+    },
+  ];
+  const sortGroup = useListSortGroup(proposals, columns, "import-text-proposals");
+  return (
+    <Stack gap="xs" data-testid="import-text-proposals">
+      <Title order={4}>{t("importTab.textProposalsHeading", { count: proposals.length })}</Title>
+      <Text size="xs" c="dimmed">
+        {t("importTab.textProposalsHelp")}
+      </Text>
+      <ListTable testId="import-text-proposals-list">
+        <ListHead sortGroup={sortGroup} columns={[{ col: "table" }, { col: "columns" }]} />
+        <Table.Tbody>
+          <ListItems
+            state={sortGroup}
+            colSpan={2}
+            rowKey={proposalKey}
+            render={(p) => {
+              const said = p.proposal;
+              const ticked = said.columns.filter((c) => c.ticked);
+              return (
+                <ListRow testId={`import-text-proposal-${proposalKey(p)}`}>
+                  <Table.Td>
+                    <Code>{proposalKey(p)}</Code>
+                  </Table.Td>
+                  <Table.Td>
+                    {said.status !== "sampled" ? (
+                      <Text fz="sm" c={said.status === "failed" ? "red" : "dimmed"}>
+                        {unsampled(said)}
+                      </Text>
+                    ) : said.key.length === 0 ? (
+                      <Text fz="sm" c="dimmed">
+                        {t("proseColumns.noKey")}{" "}
+                        {said.suggested_key === null
+                          ? t("proseColumns.noKeySuggested")
+                          : t("importTab.textProposalSuggestsKey", {
+                              column: said.suggested_key,
+                            })}
+                      </Text>
+                    ) : ticked.length === 0 ? (
+                      <Text fz="sm" c="dimmed">
+                        {t("proseColumns.none")}
+                      </Text>
+                    ) : (
+                      <Stack gap={4}>
+                        {ticked.map((c) => (
+                          <Stack gap={0} key={c.name}>
+                            <Text fz="sm">{c.name}</Text>
+                            <Text fz="xs" c="dimmed">
+                              {t(`proseColumns.reason.${c.reason}`, {
+                                words: number(c.words),
+                                different: number(c.different, { style: "percent" }),
+                                values: number(c.values),
+                                found: c.found,
+                              })}
+                            </Text>
+                          </Stack>
+                        ))}
+                      </Stack>
+                    )}
+                  </Table.Td>
+                </ListRow>
+              );
+            }}
+          />
+        </Table.Tbody>
+      </ListTable>
+      <ListPager state={sortGroup} />
     </Stack>
   );
 }

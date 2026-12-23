@@ -234,3 +234,86 @@ def test_graphql_part_keep_names_the_entry_its_life_and_tables(monkeypatch):
     assert P.graphql_part_keep(_plan(Route.ENGINE, warnings=["cut"]), state) is None
     monkeypatch.setattr(P, "_response_cache_key", lambda plan, wire_formats: None)
     assert P.graphql_part_keep(_plan(Route.ENGINE), state) is None
+
+
+# --------------------------------------------------------------------------- the tier ceiling
+
+
+class _Ceiling:
+    """The commercial plugin's contract (REQ-1044): the stream re-wrapped, ended with the tier
+    refusal at the row past the ceiling -- never a short result."""
+
+    def __init__(self, ceiling: int) -> None:
+        self.ceiling = ceiling
+
+    def enforce_output_cap(self, result, caps, plan):
+        from provisa.api.errors import ApiError
+        from provisa.executor.result import StreamingQueryResult
+
+        ceiling = self.ceiling
+
+        def _batches():
+            seen = 0
+            for batch in result.batches():
+                seen += len(batch)
+                if seen > ceiling:
+                    raise ApiError(
+                        402,
+                        "billing.tier_cap_exceeded",
+                        f"The {plan} plan answers at most {ceiling} rows",
+                        plan=plan,
+                    )
+                yield batch
+
+        return StreamingQueryResult(
+            _batches(), column_names=list(result.column_names), column_types=result.column_types
+        )
+
+
+def _capped_plan(route: Route, **fields: Any) -> P._Plan:
+    return _plan(route, tier_caps=object(), tier_plan="trial", **fields)
+
+
+@pytest.mark.parametrize("ceiling", [2, 4], ids=["first-batch", "after-first-batch"])
+async def test_a_direct_read_past_the_tier_ceiling_is_refused_402(audits, monkeypatch, ceiling):
+    from provisa.api.errors import ApiError
+
+    monkeypatch.setattr("provisa.core.commerce.load", lambda: _Ceiling(ceiling))
+    cursor = _Cursor(7)  # batches of 3
+    rows = await P.open_plan_rows(
+        _capped_plan(Route.DIRECT, direct=_DIRECT), _state(pools=_Pools(cursor))
+    )
+    sent = []
+    with pytest.raises(ApiError) as refused:
+        async for batch in rows.batches:
+            sent.append(batch)
+    assert refused.value.status_code == 402
+    assert refused.value.code == "billing.tier_cap_exceeded"
+    assert sum(len(b) for b in sent) <= ceiling  # never a row past the ceiling
+    assert len(sent) == (0 if ceiling < 3 else 1)
+    assert cursor.closed
+    assert audits == [402]
+
+
+async def test_an_engine_read_past_the_tier_ceiling_is_refused_402_the_same(audits, monkeypatch):
+    from provisa.api.errors import ApiError
+
+    monkeypatch.setattr("provisa.core.commerce.load", lambda: _Ceiling(4))
+    stream = _EngineStream(7, 3)
+    rows = await P.open_plan_rows(_capped_plan(Route.ENGINE), _state(_Engine(stream)))
+    assert await anext(rows.batches) == [(0,), (1,), (2,)]
+    with pytest.raises(ApiError) as refused:
+        await anext(rows.batches)
+    assert (refused.value.status_code, refused.value.code) == (402, "billing.tier_cap_exceeded")
+    assert audits == [402]
+
+
+async def test_a_direct_read_under_the_tier_ceiling_is_whole(audits, monkeypatch):
+    monkeypatch.setattr("provisa.core.commerce.load", lambda: _Ceiling(7))
+    cursor = _Cursor(7)
+    plan = _capped_plan(Route.DIRECT, direct=_DIRECT)
+    rows = await P.open_plan_rows(plan, _state(pools=_Pools(cursor)))
+    assert [r for b in [b async for b in rows.batches] for r in b] == [(i,) for i in range(7)]
+    assert cursor.closed
+    assert plan.row_count == 7
+    assert audits == [200]

@@ -26,7 +26,7 @@ import type { SavedLayout } from "../../api/erdLayouts";
 import { ProvisaGraph, type LayeredOptions } from "../provisa-graph/ProvisaGraph";
 import { GraphOptionsBar } from "../provisa-graph/GraphOptionsBar";
 import { ParameterizedToggle } from "../provisa-graph/ParameterizedToggle";
-import { useIncludeParameterized } from "../provisa-graph/useIncludeParameterized";
+import { useIncludeChoice } from "../provisa-graph/useIncludeChoice";
 import { isParameterized } from "../nativeParams";
 import type { GraphPlaces } from "../provisa-graph/places";
 
@@ -59,8 +59,13 @@ export function ErdPanel({
   const { t } = useTranslation();
   // REQ-2174 (amended 2026-12-05, PARAMETERIZED TABLES IN GRAPHS): parameterized tables are left
   // out unless the viewer includes them, and their relationships with them; a table the diagram
-  // is centred on (a focus's, or the one whose panel is open) is always drawn.
-  const [includeParameterized, setIncludeParameterized] = useIncludeParameterized();
+  // is centred on (a focus's, or the one whose panel is open) is always drawn. The choice is the
+  // ERD's own, kept per browser apart from the other graphs' (maintainer 2026-12-21), as its other
+  // options are (useErdOptions).
+  const [includeParameterized, setIncludeParameterized] = useIncludeChoice(
+    "graph.erd.includeParameterized",
+    "provisa:erd-include-parameterized",
+  );
   const tables = useMemo(
     () =>
       includeParameterized

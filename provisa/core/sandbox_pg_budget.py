@@ -131,6 +131,20 @@ def child_overflow(pool: int) -> int:
     return pool - CHILD_POOL_STEADY
 
 
+#: How long a child's plane engines keep a connection past :data:`CHILD_POOL_STEADY` unused: none.
+#: Every other pool keeps one for ``POOL_IDLE_S`` (REQ-1895); a child's are closed when returned,
+#: so the tier's idle children hold their steady few, not their whole share.
+CHILD_POOL_IDLE_S = 0.0
+
+
+def plane_idle_s() -> float:
+    """How long this process's control-plane engines keep a connection past their least unused:
+    :data:`CHILD_POOL_IDLE_S` in a sandbox child, the rule every pool follows elsewhere."""
+    from provisa.core.sync_pool import POOL_IDLE_S
+
+    return POOL_IDLE_S if this_child_pool() is None else CHILD_POOL_IDLE_S
+
+
 def idle_child_connections() -> int:
     """The connections an idle child holds on the control-plane server: each handle's steady ones
     and the sessions."""

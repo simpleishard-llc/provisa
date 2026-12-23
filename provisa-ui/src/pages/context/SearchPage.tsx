@@ -331,6 +331,7 @@ export function SearchPage() {
               <SearchResults
                 hits={found.hits}
                 question={question}
+                corrected={found.corrected}
                 columnOf={columnOf}
                 openId={detail.id}
                 onOpen={(hit) => void openHit(hit)}

@@ -35,6 +35,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import duckdb
 import fakeredis
@@ -897,3 +898,159 @@ async def test_a_client_gone_before_the_first_byte_leaves_nothing_landed(monkeyp
     assert reads.opened == ["a", "b"]
     assert scratch.dropped() == ["c"]
     assert _keys(store) == []
+
+
+# --------------------------------------------------------------------------- the tier ceiling
+
+
+class _PetCursor:
+    """A DIRECT source's server-side cursor of ``n`` pets, three to a fetch."""
+
+    def __init__(self, n: int) -> None:
+        self.column_names = ["id", "name"]
+        self.column_types = ["integer", "text"]
+        self.libpq_columns = None
+        self._left = [(i, f"p{i}") for i in range(n)]
+        self.closed = False
+
+    async def fetch(self, size: int) -> list[tuple]:
+        batch, self._left = self._left[:3], self._left[3:]
+        return batch
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class _PetStream:
+    """The engine's synchronous stream of ``n`` pets, three to a batch."""
+
+    def __init__(self, n: int) -> None:
+        self.column_names = ["id", "name"]
+        self.column_types = ["integer", "varchar"]
+        self._n = n
+        self.closed = False
+
+    def batches(self):
+        for start in range(0, self._n, 3):
+            yield [(i, f"p{i}") for i in range(start, min(start + 3, self._n))]
+
+    def close(self) -> None:
+        self.closed = True
+
+
+async def _answer_past_ceiling(
+    monkeypatch, ceiling: int, route: Route = Route.DIRECT
+) -> tuple[Any, Any, list[int]]:
+    """A trial org's GraphQL read over HTTP of a DIRECT PostgreSQL source (or, ``route`` ENGINE,
+    through the federation engine), its plan bound to an output-row ceiling of ``ceiling``
+    (REQ-1044); the real terminal (``open_plan_rows``) reads the cursor. Returns the answer (or
+    the refusal raised), the cursor and the audit statuses."""
+    from tests.helpers import RendersTrees
+    from tests.unit.test_graphql_stream_rows import _DIRECT, _Ceiling, _Pools
+
+    monkeypatch.setattr("provisa.core.commerce.load", lambda: _Ceiling(ceiling))
+    cursor: Any = _PetCursor(7) if route is Route.DIRECT else _PetStream(7)
+    engine_read: dict[str, Any] = {}
+    if route is Route.ENGINE:
+        import sqlglot
+
+        from provisa.federation import engine_wake, query_residency
+
+        # The engine is awake and nothing is landed for the read, as the stream-rows tests hold.
+        monkeypatch.setattr(engine_wake, "ensure_engine_awake", AsyncMock())
+        monkeypatch.setattr(query_residency, "prepare_engine_residency", AsyncMock())
+        engine_read = {
+            "physical_sql": "SELECT id, name FROM pets",
+            "physical_tree": sqlglot.parse_one("SELECT id, name FROM pets"),
+        }
+
+    class _PetPools(_Pools):
+        async def open_stream(self, source_id: str, statement: Any) -> Any:
+            return cursor
+
+    class _PetEngine(RendersTrees):
+        dialect = "trino"
+
+        def execute_engine_sync(
+            self, statement, params=None, *, session_hints=None, authorization=None
+        ):
+            self.ran(statement)
+            return cursor
+
+    audits: list[int] = []
+
+    async def _govern(statement: Any, role_id: str, **kw: Any) -> Any:
+        return stand_in_plan(
+            route=route,
+            source_id="pg",
+            sources={"pg"},
+            sql="SELECT id, name FROM pets",
+            direct=_DIRECT,
+            answer_parts=True,
+            tier_caps=object(),
+            tier_plan="trial",
+            stamp=P._mint_stamp(),
+            **engine_read,
+        )
+
+    async def _audit(plan: Any, status: int, state: Any = None, **kw: Any) -> None:
+        audits.append(status)
+
+    monkeypatch.setattr(P, "govern_graphql_stream", _govern)
+    monkeypatch.setattr(P, "finalize_audit", _audit)
+    monkeypatch.setattr(P, "graphql_part_keep", lambda plan, state: None)
+    monkeypatch.setattr(P, "_response_cache_org_id", lambda state: "acme")
+    monkeypatch.setattr(E, "_record_per_source_stats", lambda *a, **k: None)
+    state = SimpleNamespace(
+        response_cache_store=_store(),
+        redis_url=None,
+        source_pools=_PetPools(cursor),
+        federation_engine=_PetEngine(),
+    )
+    with collecting():
+        try:
+            response = await E._streamed_answer(
+                [_compiled("pets", _FLAT)], None, state, "r", _FIELD_ARGS
+            )
+            body = b"".join([chunk async for chunk in response.body_iterator])
+        except HTTPException as exc:
+            return exc, cursor, audits
+    return (response, json.loads(body)), cursor, audits
+
+
+async def test_a_direct_read_past_the_tier_ceiling_before_its_first_row_is_refused_402(
+    monkeypatch,
+):
+    from provisa.api.errors import ApiError
+
+    refused, cursor, audits = await _answer_past_ceiling(monkeypatch, 2)
+    assert isinstance(refused, ApiError)
+    assert (refused.status_code, refused.code) == (402, "billing.tier_cap_exceeded")
+    assert cursor.closed
+    assert audits == [402]
+
+
+@pytest.mark.parametrize("route", [Route.DIRECT, Route.ENGINE])
+async def test_a_read_past_the_tier_ceiling_after_its_first_rows_ends_with_the_refusal(
+    monkeypatch, route
+):
+    (response, document), cursor, audits = await _answer_past_ceiling(monkeypatch, 4, route)
+    assert response.status_code == 200  # the first rows were already answered
+    assert document == {
+        "data": {"pets": [{"id": i, "name": f"p{i}"} for i in range(3)]},
+        # The late frame every streamed root's failure is written as (``cache.parts._guarded``):
+        # an ApiError's code and params under ``extensions``, as a refused root field's are
+        # (``api.data.endpoint._field_error``), on every route.
+        "errors": [
+            {
+                "message": "The trial plan answers at most 4 rows",
+                "path": ["pets"],
+                "extensions": {"code": "billing.tier_cap_exceeded", "params": {"plan": "trial"}},
+            }
+        ],
+    }
+    if route is Route.DIRECT:
+        # The engine's stream is closed through the ceiling's re-wrapped stream, which the
+        # stand-in plugin (``_Ceiling``) builds without a close: only the cursor is checked.
+        assert cursor.closed
+    assert audits == [402]

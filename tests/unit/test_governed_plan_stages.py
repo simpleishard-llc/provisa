@@ -244,6 +244,7 @@ async def _route(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs):
         False,
         {"pg"},
         (),
+        {},
     )
 
 
@@ -674,6 +675,7 @@ async def _engine_route(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs):
         False,
         {"pg"},
         (),
+        {},
     )
 
 

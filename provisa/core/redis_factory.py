@@ -85,6 +85,15 @@ class SharedRedis:
     def pipeline(self, *args: Any, **kwargs: Any) -> _AsyncPipeline:
         return _AsyncPipeline(self._client.pipeline(*args, **kwargs))
 
+    # Async only to keep the awaitable call-site contract; the round trip runs synchronously here.
+    async def pipelined(self, commands: list[tuple[str, tuple, dict]]) -> list[Any]:
+        """Each ``(command, args, kwargs)`` in one round trip, not a transaction: each command's
+        answer, or the error the server gave that command. Raises when the round trip fails."""
+        pipe = self._client.pipeline(transaction=False)
+        for name, args, kwargs in commands:
+            getattr(pipe, name)(*args, **kwargs)
+        return pipe.execute(raise_on_error=False)
+
     # Async only to keep the ``async for`` call-site contract; each SCAN step is synchronous.
     async def scan_iter(self, *args: Any, **kwargs: Any) -> AsyncIterator[Any]:
         for key in self._client.scan_iter(*args, **kwargs):
@@ -274,13 +283,17 @@ def address_of(url: str) -> RedisAddress | None:
     return None if parts else address
 
 
-def make_redis(url: str | None, *, decode_responses: bool) -> SharedRedis:
+def make_redis(
+    url: str | None, *, decode_responses: bool, socket_timeout: float | None = None
+) -> SharedRedis:
     """Return the shared Redis client (sync, thread-safe, awaitable call surface).
 
     Args:
         url: Redis connection URL. When falsy, an embedded fakeredis client
             backed by the shared process-wide FakeServer is returned.
         decode_responses: Whether string responses are decoded to ``str``.
+        socket_timeout: The longest a command waits to connect or for an answer, in seconds;
+            None waits as long as the server takes. The embedded client has no socket.
     """
     if url:
         pool_class, client_class = _deadline_bounded_classes()
@@ -289,6 +302,8 @@ def make_redis(url: str | None, *, decode_responses: bool) -> SharedRedis:
             decode_responses=decode_responses,
             max_connections=POOL_MAX_CONNECTIONS,
             timeout=_POOL_WAIT_S,
+            socket_timeout=socket_timeout,
+            socket_connect_timeout=socket_timeout,
         )
         return SharedRedis(client_class(connection_pool=pool))
 

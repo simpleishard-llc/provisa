@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import nullcontext
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -33,6 +34,7 @@ from provisa.compiler.sql_types import answer_columns
 from provisa.observability.request_facts import DocumentResponse
 from provisa.otel_compat import add_stage_time
 from provisa.executor import stats as _qs_mod
+from provisa.executor.stats import PhaseClock
 from provisa.executor.mermaid_label import label as _label
 from provisa.executor.mermaid_label import node_id as _node_id
 from provisa.security.rights import Capability, InsufficientRightsError, check_capability
@@ -118,7 +120,11 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
     closing brace, as a buffered document carries it; ``after`` runs once the body has ended,
     sent or not (a landed answer is kept, or its parts deleted, there) -- a client gone before
     its first byte, whose body never started, included (REQ-1986). A hook added by
-    :meth:`when_ended` runs after ``after``, with whether the whole document was sent."""
+    :meth:`when_ended` runs after ``after``, with whether the whole document was sent.
+
+    ``clock`` (REQ-2441): the request's phase clock. The body's reads of its rows are its query
+    phase; once every row is read, ``finishing`` runs (the request's audit record), and the
+    clock's timings are written in ``extensions.timings``."""
 
     def __init__(
         self,
@@ -128,6 +134,8 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
         headers: dict[str, str] | None = None,
     ) -> None:
         self.extensions: dict = {}
+        self.clock: PhaseClock | None = None
+        self.finishing: Callable[[], None] | None = None
         self._chunks = chunks
         self._after = after
         self._ended_hooks: list[Callable[[bool], Awaitable[None]]] = []
@@ -136,6 +144,12 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
         super().__init__(self._stream, media_type="application/json", headers=headers)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        from provisa.api.request_timeout import stream_document
+
+        # REQ-1905: a deadline that passes mid-body ends the document, not the connection.
+        await stream_document(lambda: self._send(scope, receive, send))
+
+    async def _send(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
             await super().__call__(scope, receive, send)
         finally:
@@ -171,7 +185,9 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
             held: bytes | None = None
             while True:
                 began, began_cpu = time.perf_counter(), time.thread_time()
-                chunk = await anext(chunks, None)
+                # REQ-2441: a streamed document's rows are read as it is written.
+                with nullcontext() if self.clock is None else self.clock.phase("query"):
+                    chunk = await anext(chunks, None)
                 spent += time.perf_counter() - began
                 spent_cpu += time.thread_time() - began_cpu
                 if chunk is None:
@@ -183,6 +199,10 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
                 held = chunk
             if held is None or not held.endswith(b"}"):
                 raise RuntimeError("a streamed GraphQL document ended without its closing brace")
+            if self.finishing is not None:
+                self.finishing()
+            if self.clock is not None:
+                self.extensions["timings"] = self.clock.to_dict()
             if self.extensions:
                 held = held[:-1] + b',"extensions":' + dumps(self.extensions) + b"}"
             yield held
@@ -295,6 +315,31 @@ def _inject_stats_into_response(response, stats_dict: dict):
     if isinstance(response, dict):
         response.setdefault("extensions", {})["provisa_stats"] = stats_dict
     return response
+
+
+def _inject_timings_into_response(response, timings: dict):
+    """Add the request's phase timings (REQ-2441) to a JSON body's ``extensions.timings``."""
+    if isinstance(response, DocumentResponse):
+        # The encoders' answers are embedded in the document as their bytes: nothing is decoded.
+        response.document.setdefault("extensions", {})["timings"] = timings
+        return response.rebuilt()
+    if isinstance(response, JSONResponse):
+        from provisa.api.json_response import loads
+
+        body = loads(bytes(response.body))
+        body.setdefault("extensions", {})["timings"] = timings
+        skip = {"content-length", "content-type"}
+        extra = {k: v for k, v in response.headers.items() if k.lower() not in skip}
+        return type(response)(
+            content=body,
+            headers=extra,
+            status_code=response.status_code,
+            media_type=response.media_type,
+        )
+    if isinstance(response, dict):
+        response.setdefault("extensions", {})["timings"] = timings
+        return response
+    raise TypeError(f"no GraphQL document to time: {type(response).__name__}")
 
 
 def _inject_warnings_into_response(response, warnings: list):

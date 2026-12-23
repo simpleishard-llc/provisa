@@ -1760,6 +1760,26 @@ async def record_granted_roles(  # REQ-2281
     )
 
 
+async def record_source_tags(  # REQ-2281
+    conn: "Connection", table_id: int, source_tags: dict[str, Any] | None
+) -> None:
+    """Record ``source_tags`` as the tags supplied for entity view ``table_id``
+    (``registered_tables.source_tags``): derived by the sync, not authored, so no change is named
+    for it. The save passes the consequences gate (REQ-1969) as every save of a table does; it
+    neither deletes the view nor drops a column."""
+    assessment = await assess(conn, Change(ObjectRef("table", table_id)))
+    if not assessment.passes(None):
+        raise RuntimeError(
+            f"entity view {table_id}: the consequences gate did not pass recording its source "
+            f"tags ({assessment.verdict.value})"
+        )
+    await conn.execute_core(
+        update(registered_tables)
+        .where(registered_tables.c.id == table_id)
+        .values(source_tags=source_tags)
+    )
+
+
 async def save_table_row(  # REQ-1919, REQ-2308
     conn: "Connection",
     values: dict[str, Any],

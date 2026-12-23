@@ -1,0 +1,159 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 5d373b19-03a8-4d15-9012-4df5db03676c
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2281 (amended 2026-12-01): an entity view just registered gets its first build after the
+schema build that registered it, through the materialized view machinery like any view -- on a
+background worker, as the redefined views' rebuilds are (mv.view_rebuild.rebuild_redefined), so
+the build's after-answer pass, a boot's included, never waits for it. A view is built once: a
+run that finds its stored table standing, or another run building it, does not build it again."""
+
+# Requirements: REQ-2281
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+from provisa.core.request_context import reset_current_org, set_current_org
+from provisa.entities import served, views
+from provisa.mv.models import MVDefinition
+from provisa.mv.registry import MVRegistry
+
+
+def _view_mv(view: served.ServedTable) -> MVDefinition:
+    return MVDefinition(
+        id=view.mv_id,
+        source_tables=[],
+        target_catalog="mat_store",
+        target_schema="views_store",
+        target_table=f"store_{view.table_name}",
+        sql="SELECT 1",
+        view_schema=view.schema_name,
+        view_table=view.table_name,
+        entity_view=(view.kind, view.key),
+    )
+
+
+class _Store:
+    """The entity store: a view's stored table stands once its build has written it."""
+
+    def __init__(self) -> None:
+        self.standing: set[str] = set()
+
+    async def exists(self, view: served.ServedTable) -> bool:
+        return view.mv_id in self.standing
+
+
+@pytest.fixture
+def org():
+    token = set_current_org("org-entity-first-builds")
+    yield
+    reset_current_org(token)
+
+
+@pytest.fixture
+def entity_views(monkeypatch, org):
+    """A runtime holding entity party's hub and its domain crm's link view, unbuilt. Each build
+    the machinery runs is recorded in built and writes the view's stored table, after a few
+    turns of the loop (a build takes time)."""
+    store = _Store()
+    built: list[str] = []
+
+    async def _build(state, kind, key, view, book):
+        for _ in range(5):
+            await asyncio.sleep(0)
+        built.append(view.mv_id)
+        store.standing.add(view.mv_id)
+
+    async def refresh_mv(engine, mv, registry, **kw):
+        await views.build(state, *mv.entity_view)
+
+    monkeypatch.setattr(views, "entity_store", lambda state, reason: store)
+    monkeypatch.setattr(views, "_build", _build)
+    monkeypatch.setattr("provisa.mv.refresh.refresh_mv", refresh_mv)
+    registry = MVRegistry()
+    for view in (served.link_table("crm"), served.hub_table("party")):
+        registry.register(_view_mv(view))
+    state = SimpleNamespace(
+        model_db=None, tenant_db=None, mv_registry=registry, federation_engine=None
+    )
+    return SimpleNamespace(state=state, store=store, built=built)
+
+
+async def test_a_second_run_builds_nothing_the_first_built(entity_views):
+    state = entity_views.state
+    first = await views.first_builds(state)
+    assert sorted(first) == sorted(entity_views.built)
+    assert len(first) == 2
+    assert await views.first_builds(state) == []
+    assert len(entity_views.built) == 2
+
+
+async def test_a_run_started_while_another_builds_builds_nothing_again(entity_views):
+    """A pass that starts while the one before it is still building its views (the builds are
+    detached, so passes overlap) waits for that run and builds none of its views again."""
+    state = entity_views.state
+    one, two = await asyncio.gather(views.first_builds(state), views.first_builds(state))
+    assert sorted(entity_views.built) == sorted(set(entity_views.built))
+    assert len(entity_views.built) == 2
+    assert sorted(one + two) == sorted(entity_views.built)
+
+
+async def test_with_no_entity_view_registered_nothing_is_started(org):
+    state = SimpleNamespace(
+        model_db=None, tenant_db=None, mv_registry=MVRegistry(), federation_engine=None
+    )
+    assert views.start_first_builds(state) is None
+
+
+async def test_the_build_pass_does_not_wait_for_the_first_builds(monkeypatch, org):
+    """The after-answer pass's view rebuilds step (a boot's, which /health waits on) starts the
+    entity views' first builds and returns while they run; they run to the end detached."""
+    from provisa.api import app, rebuild_trace
+    from provisa.mv import transform_view_rules, view_rebuild
+    from provisa.reference_library import domain_tables
+
+    release = threading.Event()
+    started = threading.Event()
+    ended = threading.Event()
+
+    async def held_first_builds(state):
+        started.set()
+        await asyncio.to_thread(release.wait, 30)
+        ended.set()
+        return []
+
+    async def nothing(state):
+        return []
+
+    monkeypatch.setattr(view_rebuild, "rebuild_redefined", nothing)
+    monkeypatch.setattr(transform_view_rules, "rebuild_for_rules", nothing)
+    monkeypatch.setattr(domain_tables, "first_builds", nothing)
+    monkeypatch.setattr(views, "first_builds", held_first_builds)
+    monkeypatch.setattr(views, "_registered_builds", lambda state: [object()])
+
+    steps = app._after_answer_steps(
+        runtime=SimpleNamespace(role_build_inputs=None, org_id="org-entity-first-builds"),
+        env="prod",
+        announce=False,
+        checked={},
+        names=None,
+        build=None,
+    )
+    try:
+        await asyncio.wait_for(steps[rebuild_trace.VIEW_REBUILDS](), timeout=10)
+        assert await asyncio.to_thread(started.wait, 10)
+        assert not ended.is_set()
+    finally:
+        release.set()
+    assert await asyncio.to_thread(ended.wait, 10)
