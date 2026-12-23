@@ -705,7 +705,7 @@ class Observed:
             role_limit_ms=int(self.limit_s * 1000),
             rate=_rate_of(raw_request, state),
             record=kept_reads.owed(self.records[-1]),
-            queue=audit_writer().queue,
+            queue=audit_writer().queue_of(self.records[-1].record_db),
             **more,
         ):
             raise kept_reads.Pythons(

@@ -25,6 +25,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     Text,
+    and_,
     bindparam,
     cast,
     column,
@@ -33,7 +34,9 @@ from sqlalchemy import (
     insert,
     literal,
     null,
+    or_,
     select,
+    table,
 )
 
 from provisa.core import identity_caches
@@ -323,26 +326,37 @@ def _given(rows: Any, c: "Column[Any]") -> Any:
     return func.decode(rows.c[c.name], "hex") if isinstance(c.type, LargeBinary) else rows.c[c.name]
 
 
+#: What a gap entry is given; its id and when it was recorded are the store's.
+GAP_KEYS = ("tenant_id", "region", "started_at", "ended_at", "missing")
+
 #: The sequence both a statement's start and its outcome take their id from (REQ-2410).
 _NEXT_ID = func.nextval(func.pg_get_serial_sequence("query_audit_log", "id"))
 
 
-def _append_statement() -> "Insert":
+def _append_statement(*, once: bool = False) -> "Insert":
     """``INSERT INTO query_audit_log (...) SELECT ... FROM json_to_recordset(:rows)``: a batch of
     any size is this one statement with one value, so it is compiled and prepared once. An
     executemany bound, sent and read the result of each row on its own (REQ-2403). A row whose
-    statement's start was recorded takes that start's id (REQ-2410), any other the next one."""
+    statement's start was recorded takes that start's id (REQ-2410), any other the next one.
+    ``once``: a row the log holds already is left out. One without a start is known by its org, its
+    time to the microsecond, its role, its surface and its text's hash."""
     columns = list(query_audit_log.columns)
     rows = _batch(columns)
-    return insert(query_audit_log).from_select(
-        [c.name for c in columns],
-        select(
-            *(
-                func.coalesce(rows.c.id, _NEXT_ID) if c.name == "id" else _given(rows, c)
-                for c in columns
-            )
-        ),
+    appended = select(
+        *(
+            func.coalesce(rows.c.id, _NEXT_ID) if c.name == "id" else _given(rows, c)
+            for c in columns
+        )
     )
+    if once:
+        held = query_audit_log.alias("held")
+        same = ("tenant_id", "logged_at", "role_id", "source", "query_hash")
+        appended = appended.where(
+            ~exists().where(
+                or_(held.c.id == rows.c.id, and_(*(held.c[n] == rows.c[n] for n in same)))
+            )
+        )
+    return insert(query_audit_log).from_select([c.name for c in columns], appended)
 
 
 def _start_statement() -> "Select[Any]":
@@ -365,9 +379,23 @@ def _start_statement() -> "Select[Any]":
     return select(batch.c.n, batch.c.id).add_cte(written)
 
 
+def _gap_statement() -> "Insert":
+    """The insert of one gap entry, unless the log holds the same one."""
+    columns = [query_audit_gap.c[n] for n in GAP_KEYS]
+    given = {c.name: cast(bindparam(c.name, type_=c.type), c.type) for c in columns}
+    return insert(query_audit_gap).from_select(
+        [c.name for c in columns],
+        select(*given.values()).where(
+            ~exists().where(*(c.is_not_distinct_from(given[c.name]) for c in columns))
+        ),
+    )
+
+
 _APPEND = _append_statement()
+_APPEND_ONCE = _append_statement(once=True)
 _START = _start_statement()
-_ROW_KEYS = {c.name for c in query_audit_log.columns}
+_APPEND_GAP = _gap_statement()
+ROW_KEYS = {c.name for c in query_audit_log.columns}
 _START_KEYS = {c.name for c in query_audit_start.columns} - {"id"}
 
 
@@ -382,12 +410,36 @@ async def log_queries(pool: "Database", rows: list[dict]) -> None:  # REQ-074, R
     :mod:`provisa.audit.writer`): one prepared INSERT carrying every row (:func:`_append_statement`),
     one commit. Each row is already complete: query text encrypted, hash computed, ``logged_at``
     the time its statement finished, ``id`` its start's (REQ-2410) or None."""
+    async with pool.acquire() as conn:
+        await conn.execute_core_many(_APPEND, _row_batch(rows))
+
+
+def _row_batch(rows: list[dict]) -> list[dict[str, str]]:
     batch = [
-        {**_checked(row, _ROW_KEYS, "query_audit_log"), "logged_at": row["logged_at"].isoformat()}
+        {**_checked(row, ROW_KEYS, "query_audit_log"), "logged_at": row["logged_at"].isoformat()}
         for row in rows
     ]
+    return [{"rows": json.dumps(batch)}]
+
+
+async def log_kept(pool: "Database", rows: list[dict]) -> None:  # REQ-2410
+    """Append the rows a process kept at its stop, less those the log holds already: one may have
+    been committed as that process, or an earlier one entering them, was ended."""
     async with pool.acquire() as conn:
-        await conn.execute_core_many(_APPEND, [{"rows": json.dumps(batch)}])
+        await conn.execute_core_many(_APPEND_ONCE, _row_batch(rows))
+
+
+async def log_schema_exists(pool: "Database") -> bool:
+    """Whether the schema the log is in is there: an org's deletion drops it. A store without
+    schemas keeps the log of the one org it holds."""
+    schemas = table("pg_namespace", column("nspname"), schema="pg_catalog")
+    async with pool.acquire() as conn:
+        if not conn.capabilities.schemas:
+            return True
+        result = await conn.execute_core(
+            select(schemas.c.nspname).where(schemas.c.nspname == pool.search_path)
+        )
+        return result.scalar() is not None
 
 
 async def log_starts(pool: "Database", rows: list[dict]) -> list[int]:  # REQ-2410
@@ -442,9 +494,10 @@ def statements_run() -> "Subquery":  # REQ-2410
 
 
 async def log_gaps(pool: "Database", rows: list[dict]) -> None:  # REQ-2410
-    """Append the gap entries ``rows``: a period, and how many records the log lacks for it."""
+    """Append the gap entries ``rows``: a period, and how many records the log lacks for it. One the
+    log holds already is left out: a process may end, or a call be cut off, as it commits."""
     async with pool.acquire() as conn:
-        await conn.execute_core_many(insert(query_audit_gap), rows)
+        await conn.execute_core_many(_APPEND_GAP, rows)
 
 
 async def read_query_text(  # REQ-689

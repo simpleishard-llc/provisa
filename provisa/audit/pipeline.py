@@ -38,6 +38,7 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from provisa.audit.context import AuditIdentity, current_audit_identity
+from provisa.audit.level import query_log_on
 from provisa.audit.start import open_start
 from provisa.core.read_refusal import ReadRefused
 
@@ -92,16 +93,10 @@ def refuse_unlogged_reports(
     for report in unlogged_reports():
         if gov_ctx.table_map.get(semantic_relation_names("ops", report)[0]) in ids:
             if query_log is None:
-                query_log = _query_log_on()
+                query_log = query_log_on()
             if not query_log:
                 raise AuditLogOff(report)
             return
-
-
-def _query_log_on() -> bool:
-    from provisa.core import settings_registry
-
-    return bool(settings_registry.value(QUERY_LOG_SETTING))
 
 
 @dataclass
@@ -191,7 +186,7 @@ def begin_audit(
         # REQ-596: no row is ever appended without an acting principal; a report over the log
         # still says it has no data while the log is off. The setting is read first here, so a
         # statement with the log on pays no walk of its tree for it.
-        if not _query_log_on():
+        if not query_log_on():
             refuse_unlogged_reports(resolve_table_ids(tree, gov_ctx), gov_ctx, query_log=False)
         return None
     table_ids, enforced = _audited_reads(tree, gov_ctx, kept)
@@ -420,7 +415,7 @@ def build_audit_record(
     # meta-RLS ContextVar that used to be read here is set by nothing in production, so every
     # audit row carried a NULL tenant and every ops report showed a NULL tenant column.
     org_id = require_current_org()
-    query_log = _query_log_on()
+    query_log = query_log_on()
     # REQ-2077 (amended 2026-12-21): with the query audit log off, a grant's use is recorded only
     # when a role sets inactivity_days, the one reader of those marks; otherwise the record marks
     # nothing and, with nothing else owed, is never queued (REQ-2403).

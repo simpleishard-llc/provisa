@@ -26,7 +26,9 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shutil
 import signal
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -38,6 +40,7 @@ import sqlalchemy as sa
 
 from tests.helpers import config_write_grants
 from tests.integration.test_approval_hook_every_transport import _READERS, _sql
+from tests.integration.test_replica_reads_audited_e2e import _grpc
 from tests.integration.test_row_filter_every_transport import _http, _pgwire as _read_pgwire
 from tests.integration.test_write_admission_every_surface import _ALL as _WRITERS
 from tests.integration.test_write_admission_every_surface import _SURFACES, _pgwire
@@ -73,12 +76,29 @@ class _Deployment:
         orders = base["tables"][0]
         orders["columns"][0]["is_primary_key"] = True
         orders["write_grants"] = config_write_grants([_ROLE], ["id", "region"])
+        self.files = Path(tempfile.mkdtemp(prefix="provisa-audit-files-"))
+        (self.files / "parcels.csv").write_text(
+            "id,region\n" + "".join(f"{n},{region}\n" for n, region in _SEED)
+        )
+        columns = [{k: v for k, v in c.items() if k != "write_grants"} for c in orders["columns"]]
+        parcels = {
+            "source_id": "files",
+            "domain_id": "sales",
+            "schema": "main",
+            "table": "parcels",
+            "file_glob": "*.csv",
+            "columns": columns,
+        }
+        files = {"id": "files", "type": "files", "path": str(self.files)}
         self.boot = WorkerBoot(
             1,
             pg_host=_PG_HOST,
             pg_port=_PG_PORT,
             app=app,
-            extra_config={"tables": [orders]},
+            extra_config={
+                "sources": [*base["sources"], files],
+                "tables": [orders, parcels],
+            },
             env={
                 "PROVISA_REDIRECT_ENABLED": "false",
                 "PROVISA_PUBLIC_URL": "http://audit.test",
@@ -104,6 +124,7 @@ class _Deployment:
     def close(self) -> None:
         self.engine.dispose()
         self.boot.cleanup()
+        shutil.rmtree(self.files)
 
     def kill(self) -> None:
         """SIGKILL every process of the launch."""
@@ -133,6 +154,13 @@ class _Deployment:
 
     def started(self) -> int:
         return self.rows(f'SELECT count(*) FROM "{self.schema}".query_audit_start')[0][0]
+
+    def newest_route(self) -> str | None:
+        """The route of the last statement in the log."""
+        rows = self.rows(
+            f'SELECT route FROM "{self.schema}".query_audit_log ORDER BY id DESC LIMIT 1'
+        )
+        return rows[0][0] if rows else None
 
     def missing(self) -> int:
         return self.rows(f'SELECT coalesce(sum(missing), 0) FROM "{self.schema}".query_audit_gap')[
@@ -531,6 +559,30 @@ def test_a_read_that_fails_gets_its_outcome(guaranteed, surface):
     watched = _Watched(guaranteed)
     assert _told(ask) is not None
     statuses = watched.statuses()
+    assert statuses and 200 not in statuses
+
+
+@pytest.mark.parametrize("route", ["direct", "engine"])
+def test_a_grpc_read_that_fails_before_its_first_row_gets_its_outcome(guaranteed, route):
+    """What it reads is taken away under a statement both governance and the route accept: the
+    table at its PostgreSQL source, which is read there, and the file only the engine reads."""
+    table = {"direct": "orders", "engine": "parcels"}[route]
+    file = guaranteed.files / "parcels.csv"
+    assert _grpc(guaranteed.boot, table, False) == _IDS
+    _until(lambda: guaranteed.newest_route() == route, f"the read did not go {route}")
+    watched = _Watched(guaranteed)
+    if route == "direct":
+        guaranteed.run("ALTER TABLE public.orders RENAME TO orders_away")
+    else:
+        file.rename(guaranteed.files / "away")
+    try:
+        assert _told(lambda: _grpc(guaranteed.boot, table, False)) is not None
+        statuses = watched.statuses()
+    finally:
+        if route == "direct":
+            guaranteed.run("ALTER TABLE public.orders_away RENAME TO orders")
+        else:
+            (guaranteed.files / "away").rename(file)
     assert statuses and 200 not in statuses
 
 

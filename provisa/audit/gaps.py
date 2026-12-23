@@ -223,10 +223,18 @@ class Drops:
         with self._held():
             self._miss(self._tally.writing.pop(_key(gap)))
 
+    def forget_gaps(self) -> int:
+        """Their log is gone: no entry will hold these. How many records they count."""
+        with self._held():
+            missing = self.records_missing
+            self._tally.gaps, self._tally.writing = {}, {}
+        return missing
+
     def left(self, unwritten: "Iterable[AuditRecord]") -> list[Gap]:
         """What the log lacks if the process ends now: every gap no entry holds, and ``unwritten``,
         the records accepted and not in the log. A served or failed statement whose start is in the
-        log is not missing from it; a denial is, for its reports read outcomes."""
+        log is not missing from it; a denial is, for its reports read outcomes (one here could not be
+        kept whole, ``StoreWriter._keep``)."""
         now = time.monotonic()
         with self._held():
             held = [*self._tally.gaps.values(), *self._tally.writing.values()]

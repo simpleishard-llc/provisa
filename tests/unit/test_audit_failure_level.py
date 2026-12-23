@@ -41,7 +41,7 @@ from provisa.audit.start import AuditUnavailable, StartLane, commit_start
 from provisa.audit.writer import AuditQueueFull, AuditWriter
 from provisa.core import request_deadline, settings_registry
 from tests.unit.test_audit_pipeline import _CapturingState, _gov
-from tests.unit.test_audit_writer import _denial, _record, _Store
+from tests.unit.test_audit_writer import _DB, _denial, _record, _Store
 
 _SQL = "SELECT * FROM sales.orders"
 
@@ -135,7 +135,7 @@ def test_a_gap_entry_that_cannot_be_written_is_tried_again_and_loses_no_count(sm
             raise ConnectionError("store unreachable")
         await insert(db, rows)
 
-    small._insert_gaps = failing  # noqa: SLF001
+    small.store(_DB)._insert_gaps = failing  # noqa: SLF001
     store.gate.set()
     _until(lambda: small.records_missing == 0)
     assert [row["missing"] for row in gaps.rows] == [1]
@@ -247,7 +247,8 @@ def test_what_a_compiled_adapter_dropped_reaches_the_gap_entry(small, store, gap
         def take_dropped(self) -> list[Any]:
             return taken.pop() if taken else self._real.take_dropped()
 
-    small._queue = Queue(small._queue)  # noqa: SLF001
+    held = small.store(_DB)
+    held._queue = Queue(held._queue)  # noqa: SLF001
     small.enqueue(_record(1))
     _until(lambda: gaps.rows)
     assert [row["missing"] for row in gaps.rows] == [5]
@@ -611,20 +612,52 @@ class _Db(SimpleNamespace):
     search_path = "org_default"
 
 
-def _kept_writer(folder: Any, store: _Store, gaps: Any, served: Any, **given: Any) -> AuditWriter:
+def _kept(
+    folder: Any, missing: int = 4, denials: Any = (), db: Any = _Db, tenant: str = "default"
+) -> Any:
+    """The file of a process that has ended: the gap of ``missing`` records, and ``denials``."""
+    from provisa.audit.gap_files import OwnFile, denial
+
+    at = _record(0).logged_at
+    gap = {"tenant_id": tenant, "region": "default", "started_at": at, "ended_at": at}
+    own = OwnFile(folder, db.search_path)
+    own.save(
+        [{**gap, "missing": missing}] if missing else [],
+        [denial(rec.row(None, None), None) for rec in denials],
+    )
+    own.release()
+    (path,) = folder.glob("*.json")
+    return path
+
+
+def _files(folder: Any, record_db_of: Any, gone: Any = None) -> Any:
     from provisa.audit.gap_files import GapFiles
 
-    return AuditWriter(
-        capacity=2,
-        batch_size=1,
-        interval_s=0.01,
-        retry_s=0.01,
-        insert=store.insert,
-        insert_gaps=gaps.insert,
-        gap_quiet_s=0.05,
-        gap_files=GapFiles(folder, lambda schema: served.get(schema)),
+    async def stays(_schema: str, _left: Any) -> bool:
+        return False
+
+    return GapFiles(folder, record_db_of, stays if gone is None else gone)
+
+
+def _missing(path: Any) -> int:
+    said = json.loads(path.read_text())
+    return sum(gap["missing"] for gap in said["gaps"])
+
+
+def _kept_writer(folder: Any, store: _Store, gaps: Any, served: Any, **given: Any) -> AuditWriter:
+    options: dict[str, Any] = {
+        "capacity": 2,
+        "batch_size": 1,
+        "interval_s": 0.01,
+        "retry_s": 0.01,
+        "insert": store.insert,
+        "insert_gaps": gaps.insert,
+        "gap_quiet_s": 0.05,
+        "look_s": 0.02,
+        "gap_files": _files(folder, served.get),
         **given,
-    ).start()
+    }
+    return AuditWriter(**options).start()
 
 
 @pytest.mark.parametrize("hangs", [False, True])
@@ -671,11 +704,7 @@ def test_a_gap_open_at_a_stop_is_entered_after_the_restart(tmp_path, gaps, hangs
 
 
 def test_a_kept_gap_is_tried_until_it_is_entered_and_counts_as_missing(tmp_path, gaps):
-    from provisa.audit.gap_files import GapFiles
-    from provisa.audit.gaps import Gap
-
-    at = _record(0).logged_at
-    GapFiles(tmp_path).save([Gap(_Db(), "default", "default", 4, at, at, 0.0, 0.0)])
+    _kept(tmp_path)
     up = [False]
     insert = gaps.insert
 
@@ -698,45 +727,48 @@ def test_a_kept_gap_is_tried_until_it_is_entered_and_counts_as_missing(tmp_path,
 
 def test_what_a_stop_leaves_unwritten_is_kept_before_the_store_is_tried_again(tmp_path):
     """A process killed while it waits for the store has kept the count; one whose store takes the
-    rows after all keeps none. A denial counts with its start saved, another outcome does not."""
+    rows after all keeps none. A denial is kept whole and counted in no gap; the outcome of a
+    statement whose start is saved is neither."""
     db, down = _Db(), [True]
-    at_try: list[list[int]] = []
+    at_try: list[list[tuple[int, int]]] = []
     denied = dataclasses.replace(_record(1, db=db, status_code=403), start_id=7)
     served = dataclasses.replace(_record(2, db=db), start_id=8)
 
     async def insert(_db: object, _rows: list[dict[str, Any]]) -> None:
-        at_try.append([json.loads(p.read_text())["missing"] for p in tmp_path.glob("*.json")])
+        at_try.append(
+            [
+                (_missing(p), len(json.loads(p.read_text())["denials"]))
+                for p in tmp_path.glob("*.json")
+            ]
+        )
         if down[0]:
             if at_try[-1]:
                 down[0] = False
             raise ConnectionError("store unreachable")
 
-    from provisa.audit.gap_files import GapFiles
-
-    writer = AuditWriter(retry_s=0.05, insert=insert, gap_files=GapFiles(tmp_path)).start()
+    files = _files(tmp_path, lambda _schema: None)
+    writer = AuditWriter(retry_s=0.05, insert=insert, gap_files=files).start()
     for record in (_record(0, db=db), denied, served):
         writer.enqueue(record)
     _until(lambda: at_try)
     assert writer.close(5.0) == 0
-    assert [2] in at_try and not list(tmp_path.glob("*.json"))
+    assert [(1, 1)] in at_try and not list(tmp_path.iterdir())
 
 
 def test_a_folder_that_fails_stops_no_record(tmp_path, store, monkeypatch):
-    from provisa.audit.gap_files import GapFiles
-    from provisa.audit.gaps import Gap
     from provisa.core.host_lock import FileLock
 
-    at = _record(0).logged_at
-    GapFiles(tmp_path).save([Gap(_Db(), "default", "default", 4, at, at, 0.0, 0.0)])
+    _kept(tmp_path)
 
     def fails(_lock: Any) -> bool:
         raise OSError("read-only file system")
 
     monkeypatch.setattr(FileLock, "try_acquire", fails)
-    writer = _kept_writer(tmp_path, store, _Gaps(), {"org_default": _Db()})
+    db = _Db()
+    writer = _kept_writer(tmp_path, store, _Gaps(), {"org_default": db})
     try:
-        _until(lambda: "read-only" in (writer.last_error or ""))
-        writer.enqueue(_record(1))
+        _until(lambda: "read-only" in (writer.store(db).last_error or ""))
+        writer.enqueue(_record(1, db=db))
         assert writer.flush(2.0)
     finally:
         writer.close(5.0)
@@ -752,15 +784,15 @@ def test_a_kept_gap_finds_the_store_of_its_org_as_the_server_serves_it(
     from provisa.api.app import AppState
     from provisa.api.org_runtime import OrgRuntime
     from provisa.audit.gap_files import GapFiles
-    from provisa.audit.gaps import Gap
     from provisa.core.schema_org import query_audit_gap
 
     db = control_plane.org()
-    at = _record(0).logged_at
-    GapFiles(tmp_path).save([Gap(db, "default", "default", 6, at, at, 0.0, 0.0)])
+    _kept(tmp_path, 6, db=db)
     served = AppState()
     monkeypatch.setattr("provisa.api.app.state", served)
-    writer = AuditWriter(interval_s=0.01, retry_s=0.01, gap_files=GapFiles(tmp_path)).start()
+    writer = AuditWriter(
+        interval_s=0.01, retry_s=0.01, look_s=0.02, gap_files=GapFiles(tmp_path)
+    ).start()
     try:
         time.sleep(0.1)
         assert list(tmp_path.glob("*.json"))
@@ -902,6 +934,128 @@ async def test_a_grpc_stream_its_client_closes_is_recorded_with_the_rows_read(mo
     assert ended == [(200, 7)]
     source = inspect.getsource(server.ProvisaServicer._handle_query_bound)  # noqa: SLF001
     assert source.count("await _record_closed(") == 3  # each of its streams
+
+
+@pytest.mark.parametrize("fails", ["residency", "execute", "first batch"])
+async def test_a_grpc_read_that_fails_before_its_first_row_has_its_outcome(monkeypatch, fails):
+    """The engine's route, past the statement's committed start: its source cannot be landed, the
+    engine refuses the statement, or its first batch fails."""
+    from provisa.api import generated_plan
+    from provisa.federation import live_concurrency, query_residency
+    from provisa.grpc import query_ir, server
+    from provisa.pgwire import _pipeline
+    from provisa.transpiler.router import Route
+
+    ended: list[int] = []
+
+    async def finalize(_plan: Any, status: int, _state: Any = None) -> None:
+        ended.append(status)
+
+    async def nothing(*_a: Any, **_k: Any) -> None:
+        return None
+
+    async def land(*_a: Any, **_k: Any) -> None:
+        if fails == "residency":
+            raise RuntimeError("cannot be landed")
+
+    def execute(*_a: Any, **_k: Any) -> Any:
+        if fails == "execute":
+            raise RuntimeError("refused")
+
+        class Stream:
+            column_names = ("a",)
+
+            def __iter__(self) -> Any:
+                raise RuntimeError("no batch")
+
+        return Stream()
+
+    plan = SimpleNamespace(
+        materialize=None,
+        cache_hit=None,
+        route=Route.ENGINE,
+        auto_deliver=None,
+        physical_sql="s",
+        physical_tree=None,
+        pk_bounds=None,
+        role_id="r",
+        exec_params=[],
+        session_hints=None,
+        warnings=[],
+        audit=None,
+        row_limit=None,
+    )
+
+    async def governed(*_a: Any, **_k: Any) -> Any:
+        return plan
+
+    for where, name, stand_in in (
+        (_pipeline, "finalize_audit", finalize),
+        (_pipeline, "_govern_and_route_compiled", governed),
+        (_pipeline, "require_governed_plan", lambda _plan: None),
+        (_pipeline, "engine_statement", lambda *_a: None),
+        (_pipeline, "response_cache_tee", lambda *_a, **_k: None),
+        (query_residency, "ensure_rows_resident", land),
+        (query_residency, "pushdown_row_materialize", nothing),
+        (query_residency, "make_resident", nothing),
+        (query_ir, "resolve_read_mask", lambda *_a: None),
+        (query_ir, "grpc_table_to_graphql", lambda *_a, **_k: ("q", {})),
+        (
+            generated_plan,
+            "compile_generated_graphql",
+            lambda *_a: [SimpleNamespace(pipeline_statement=lambda: None, columns=[])],
+        ),
+        (server, "plan_authorization", lambda _plan: None),
+        (server, "cache_hint_from_grpc_metadata", lambda _sent: None),
+        (
+            server,
+            "role_surface",
+            lambda _state, _role: SimpleNamespace(
+                context=SimpleNamespace(with_exact_decimals=lambda: None), schema=None
+            ),
+        ),
+        (
+            live_concurrency,
+            "acquire_plan_permits",
+            lambda *_a: SimpleNamespace(release=lambda: None, wrap_stream=lambda stream: stream),
+        ),
+    ):
+        monkeypatch.setattr(where, name, stand_in)
+
+    class Servicer(server.ProvisaServicer):
+        _pb2 = SimpleNamespace(
+            Orders=SimpleNamespace(DESCRIPTOR=SimpleNamespace(fields_by_name={}, fields=[]))
+        )
+
+        def __init__(self) -> None:
+            self._state = SimpleNamespace(
+                federation_engine=SimpleNamespace(execute_engine_sync=execute)
+            )
+
+        async def _delivery_or_abort(self, _context: Any, _role: str) -> Any:
+            return True, None
+
+    request = SimpleNamespace(
+        HasField=lambda _f: False,
+        DESCRIPTOR=SimpleNamespace(fields_by_name={}),
+        read_mask=SimpleNamespace(paths=[]),
+        limit=0,
+        offset=0,
+    )
+
+    class Aborted(Exception):
+        pass
+
+    async def abort(*_a: Any) -> None:
+        raise Aborted
+
+    context = SimpleNamespace(
+        invocation_metadata=tuple, abort=abort, set_trailing_metadata=lambda _m: None
+    )
+    with pytest.raises((RuntimeError, Aborted)):
+        async for _ in Servicer()._handle_query_bound(request, context, "Orders", "r"):  # noqa: SLF001
+            pass
+    assert ended == [500]
 
 
 # -- every terminal ---------------------------------------------------------------------------------

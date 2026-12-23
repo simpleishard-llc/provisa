@@ -27,8 +27,25 @@ BEST_EFFORT = "best_effort"
 GUARANTEED = "guaranteed"
 
 
+_MODE_SETTING = "security.mode"
+_QUERY_LOG_SETTING = "audit.query_log"
+
+
 def guaranteed() -> bool:
-    """Whether statements begun now are recorded before they run."""
+    """Whether statements begun now are recorded before they run: at that level, and in high
+    security mode whatever the level says. The mode is this process's own, in force until it
+    restarts; another server that has restarted on another mode may have accepted another level."""
     from provisa.core import settings_registry
 
-    return settings_registry.value(LEVEL_SETTING) == GUARANTEED
+    return (
+        settings_registry.value(LEVEL_SETTING) == GUARANTEED
+        or settings_registry.value(_MODE_SETTING) == "high"
+    )
+
+
+def query_log_on() -> bool:
+    """Whether statements are recorded in the query audit log (REQ-596): as the setting says, and
+    always while they are recorded before they run."""
+    from provisa.core import settings_registry
+
+    return bool(settings_registry.value(_QUERY_LOG_SETTING)) or guaranteed()

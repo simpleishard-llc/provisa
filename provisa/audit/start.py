@@ -23,7 +23,8 @@ serves many requests, and none of their deadlines may end it.
 
 Requests do not pile up behind a store that is down. The first commit to fail, or to take longer
 than ``COMMIT_S``, refuses everything waiting; from then on a statement is refused at once. The
-thread itself asks the store every ``PROBE_S``, with an insert of no row, whether it answers.
+thread itself asks the store every ``PROBE_S``, with an insert of no row, whether it answers, until
+it does or its org has been deleted.
 
 A statement that gives up waiting leaves no start, or, where the store was already saving it, one
 whose outcome is the refusal.
@@ -60,6 +61,8 @@ log = logging.getLogger(__name__)
 COMMIT_S = 5.0
 #: How often a store that is down is asked whether it answers.
 PROBE_S = 1.0
+#: How often a store that stays down is reported again.
+SAY_S = 60.0
 #: Starts one commit carries.
 BATCH_SIZE = 1_000
 # How often a lane with nothing to commit looks whether its thread has been cancelled.
@@ -253,6 +256,12 @@ async def _insert(record_db: Any, rows: list[dict[str, Any]]) -> list[int]:
     return await log_starts(record_db, rows)
 
 
+async def _schema_exists(record_db: Any) -> bool:
+    from provisa.audit.writer import schema_exists
+
+    return await schema_exists(record_db)
+
+
 @dataclass(eq=False)
 class _Store:
     """One record store and the thread that commits its starts."""
@@ -260,6 +269,10 @@ class _Store:
     record_db: Any
     waiting: "queue.SimpleQueue[Start | None]" = field(default_factory=queue.SimpleQueue)
     down: bool = False
+    # When it was last said that it is still down.
+    said_at: float = 0.0
+    # Its org or environment has been deleted, and that was said.
+    gone: bool = False
     # Its thread takes no more starts.
     ended: bool = False
     thread: "LongLived | None" = None
@@ -272,10 +285,12 @@ class StartLane:
         self,
         *,
         insert: Callable[[Any, list[dict[str, Any]]], Awaitable[list[int]]] = _insert,
+        exists: Callable[[Any], Awaitable[bool]] = _schema_exists,
         commit_s: float = COMMIT_S,
         probe_s: float = PROBE_S,
     ) -> None:
         self._insert = insert
+        self._exists = exists
         self._commit_s = commit_s
         self._probe_s = probe_s
         # By the id of its record store, which the entry holds, so no id is reused meanwhile.
@@ -443,9 +458,35 @@ class StartLane:
             with request_deadline.within(self._commit_s):
                 await self._insert(store.record_db, [])
         except Exception as exc:
-            log.warning("the audit store still takes no record: %s", refusal(exc))
+            if not await self._is_gone(store, exc) and time.monotonic() - store.said_at >= SAY_S:
+                store.said_at = time.monotonic()
+                log.warning("the audit store still takes no record: %s", refusal(exc))
         else:
             self._answers(store)
+
+    async def _is_gone(self, store: _Store, exc: Exception) -> bool:
+        """Whether ``exc`` came of the org or environment of ``store`` having been deleted. Such a
+        store is not down, and is asked no more; what still names it is refused."""
+        from provisa.audit.writer import names_no_log, refusal
+
+        if not names_no_log(exc):
+            return False
+        try:
+            with request_deadline.within(self._commit_s):
+                if await self._exists(store.record_db):
+                    return False
+        except Exception as failed:  # asked again with the next failure
+            log.warning("whether an audit log still exists is not known: %s", refusal(failed))
+            return False
+        store.down = False
+        if not store.gone:
+            store.gone = True
+            log.error(
+                "the audit log in %s is gone: its organization or environment has been deleted. "
+                "What is still asked of it is refused",
+                store.record_db.search_path,
+            )
+        return True
 
     def _answers(self, store: _Store) -> None:
         if store.down:
@@ -459,7 +500,9 @@ class StartLane:
             with request_deadline.within(self._commit_s):
                 ids = await self._insert(store.record_db, [start.row for start in group])
         except Exception as exc:
-            if store_refuses(exc):
+            if await self._is_gone(store, exc):
+                self._refuse_waiting(store)
+            elif store_refuses(exc):
                 # The store works and refuses a value: the statement at fault alone is refused.
                 if len(group) > 1:
                     half = len(group) // 2

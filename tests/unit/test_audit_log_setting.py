@@ -75,9 +75,12 @@ def test_the_setting_reads_off_from_its_environment_variable(audit_off):
 # ------------------------------------------------------------------ the writer
 
 
+_DB = object()
+
+
 def _record(status_code: int, *, query_log: bool, meter_pool: object | None) -> AuditRecord:
     return AuditRecord(
-        record_db=object(),
+        record_db=_DB,
         tenant_id="default",
         user_id="alice",
         role_id="analyst",
@@ -143,7 +146,7 @@ def test_off_a_served_statement_appends_no_row_but_is_still_metered():
 @pytest.mark.parametrize("query_log", [False, True])
 def test_off_a_served_statement_does_not_wake_the_writer(query_log, monkeypatch):
     """Its thread takes the record when it next looks, or with one that appends a row."""
-    monkeypatch.setattr("provisa.audit.writer._STOP_POLL_S", 5.0)
+    monkeypatch.setattr("provisa.audit.writer._IDLE_POLL_S", 5.0)
     rows: list[dict] = []
 
     async def insert(_db: object, batch: list[dict]) -> None:
@@ -173,23 +176,23 @@ def test_off_a_served_statement_does_not_wake_the_writer(query_log, monkeypatch)
     assert [r["status_code"] for r in rows] == ([200, 403] if query_log else [403])
 
 
-class _CountingQueue:
-    """Stands in for the writer's queue: counts what a request hands the writer's thread."""
+class _CountingStore:
+    """Stands in for a store's writer: counts what a request hands its thread."""
 
     def __init__(self) -> None:
         self.taken = 0
 
-    def try_enqueue(self, _record: AuditRecord, _event: None, *, wake: bool) -> bool:
+    def put(self, _record: AuditRecord, _event: None) -> bool:
         self.taken += 1
         return True
 
 
-def test_off_a_record_nothing_comes_of_is_never_queued():
+def test_off_a_record_nothing_comes_of_is_never_queued(monkeypatch):
     """REQ-2403: with the log off, nothing metered, no grant to mark and no Hot count, the
     writer's thread is handed nothing for the statement."""
     writer = AuditWriter()
-    queue = _CountingQueue()
-    writer._queue = queue  # pyright: ignore[reportAttributeAccessIssue]
+    queue = _CountingStore()
+    monkeypatch.setattr(writer, "store", lambda _record_db: queue)
     writer.enqueue(_record(200, query_log=False, meter_pool=None))
     assert queue.taken == 0
     writer.enqueue(_record(403, query_log=False, meter_pool=None))
@@ -287,8 +290,8 @@ def _queued_per_read(monkeypatch, state: _State) -> int:
 
     assert not commerce.enabled()  # metering is not configured
     writer = AuditWriter()
-    queue = _CountingQueue()
-    writer._queue = queue  # pyright: ignore[reportAttributeAccessIssue]
+    queue = _CountingStore()
+    monkeypatch.setattr(writer, "store", lambda _record_db: queue)
     monkeypatch.setattr("provisa.audit.writer.audit_writer", lambda: writer)
     monkeypatch.setattr("provisa.encryption.runtime.encryption_service", NullEncryption)
     asyncio.run(write_audit(_pending(), 200, state))

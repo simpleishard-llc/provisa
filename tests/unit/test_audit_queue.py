@@ -29,7 +29,7 @@ from pathlib import Path
 import pytest
 
 from provisa.audit import writer as writer_mod
-from provisa.audit.writer import AuditQueueFull, AuditRecord, AuditWriter
+from provisa.audit.writer import AuditQueueFull, AuditRecord, AuditWriter, StoreWriter
 from provisa.core import request_deadline
 from provisa.encryption import NullEncryption
 
@@ -85,7 +85,7 @@ class _Store:
 def test_the_writers_queue_is_the_compiled_one():
     from provisa._encoders import audit
 
-    assert isinstance(AuditWriter()._queue, audit.Queue)  # noqa: SLF001
+    assert isinstance(StoreWriter(object()).queue, audit.Queue)
     assert AuditQueueFull is audit.AuditQueueFull and issubclass(AuditQueueFull, RuntimeError)
 
 
@@ -164,9 +164,9 @@ def test_a_writer_cancelled_before_its_first_step_accepts_nothing(monkeypatch):
 
     monkeypatch.setattr("provisa.core.connection_loop.spawn_long_lived", never_stepped)
     writer = AuditWriter().start()
-    assert not writer.running()
     with pytest.raises(RuntimeError, match="not running"):
         writer.enqueue(_record(1))
+    assert not writer.running()
     assert writer.pending() == 0
 
 

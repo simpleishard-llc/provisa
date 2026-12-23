@@ -455,14 +455,14 @@ The setting `audit.failure_level` says what a statement does when its audit reco
 | | Best effort (the default) | Guaranteed |
 |---|---|---|
 | When the record is made | When the statement finishes, in memory. A background writer saves it, usually within a twentieth of a second. | Before the statement runs. Who, what and when are saved, and the request waits for that. The outcome (status, rows, duration) follows in the background. |
-| The audit store is down | Statements keep running. Up to 10,000 records a worker wait in memory, and later ones are dropped and counted. | Statements are refused at once with the error `query.audit_unavailable`. They run again once the store is back. |
+| The audit store is down | Statements keep running. Up to 10,000 records of each organization's log wait in each worker's memory, and later ones are dropped and counted. | Statements are refused at once with the error `query.audit_unavailable`. They run again once the store is back. |
 | How you find out | An error in the server's log, the metric `provisa.audit.records_dropped`, and a warning in `/health` and on the admin overview. When the store is back, the log gets a gap entry: when the gap began and ended, and how many records are missing. | An error in the server's log, the metric `provisa.audit.statements_refused`, and a warning in `/health` and on the admin overview. |
-| A server is stopped or restarted in order | Provisa writes what is in memory first. If the store is still down, the count of missing records is kept in the server's data folder, and the gap entry is written after the restart, once the organization is in use. | The same, for outcomes that could not be saved. A start is never waiting in memory for a statement that ran. |
+| A server is stopped or restarted in order | Provisa writes what is in memory first. If the store is still down, the count of missing records and any unsaved denials are kept in the server's data folder. They are written after the restart, once the organization is in use. | The same, for outcomes that could not be saved. A start is never waiting in memory for a statement that ran. |
 | A server process is killed | The records still in memory are lost, and so is its count of dropped records. No gap entry says so. | Every statement that ran is in the log. One whose outcome was not saved reads "outcome unknown". |
 
 Both levels cover reads, writes, each statement of a request that holds several, and answers given from the cache, on every protocol.
 
-Guaranteed adds the time of one commit to every statement. Statements that arrive together share a commit. When the store hangs instead of failing, the first statements wait up to 6 seconds before they are refused, and later ones are refused at once. Provisa asks a store that is down once a second whether it takes records again, and the warning clears when it does. Each organization's store is judged apart, so one that is stuck refuses its own organization's statements only.
+Guaranteed adds the time of one commit to every statement. Statements that arrive together share a commit. When the store hangs instead of failing, the first statements wait up to 6 seconds before they are refused, and later ones are refused at once. Provisa asks a store that is down once a second whether it takes records again, and the warning clears when it does. Each organization's store is judged apart, so one that is stuck refuses its own organization's statements only. Outcomes, denials and gap entries are apart in the same way: each organization's log has its own queue and its own background writer. A call to a store that never answers is ended after 30 seconds and tried again.
 
 Saved means committed in the database that holds the org's audit log. A committed record is as durable as that database is set up to be: a PostgreSQL server with `synchronous_commit` off, or a replica promoted before it had the commit, can lose it.
 
@@ -470,9 +470,21 @@ At Guaranteed the log holds a statement in two rows that share an id: its start 
 
 A few statements can be in the log without having run. When a request gives up while its start is being saved, the outcome is the refusal, with status 503. When a request gives up before that, the log has no start. A request can also fail between its start and the source. Such a start has an outcome when Provisa could say how it ended, and reads `unknown` otherwise. So does one whose commit the store never confirmed.
 
-High security mode means Guaranteed. The level is Guaranteed there when none was set, and an explicit Best effort is refused by name. Guaranteed needs the query audit log on, so turning `audit.query_log` off is refused while the level is Guaranteed. The same check applies on every page and in an uploaded configuration. The mode changes at a restart and the level at once, so High security never runs at Best effort in between. To leave it when the level is set to Guaranteed, change the mode, restart, and then lower the level.
+High security mode means Guaranteed. The level is Guaranteed there when none was set, and an explicit Best effort is refused by name. Guaranteed needs the query audit log on, so turning `audit.query_log` off is refused while the level is Guaranteed. The same check applies on every page and in an uploaded configuration. The mode changes at a restart and the level at once, so High security never runs at Best effort in between. That holds in a fleet too: a server that still runs in High stays at Guaranteed until it restarts, whatever has been saved since. To leave it when the level is set to Guaranteed, change the mode, restart, and then lower the level.
 
-Denials, and the engine SQL an administrator runs, are never dropped at either level. While the queue is full their request waits, and then fails. Those still in memory when a server stops with the store down are counted in the gap entry. At Guaranteed an administrator's engine SQL is recorded before it runs, like any other statement, and its outcome waits for nothing. Provisa's usage counts are kept apart from the log. A failure to save them stops no statement.
+Denials, and the engine SQL an administrator runs, are never dropped at either level. While the queue is full their request waits, and then fails. Those still in memory when a server stops with the store down are kept whole in the server's data folder and written to the log later, so no gap entry counts them. At Guaranteed an administrator's engine SQL is recorded before it runs, like any other statement, and its outcome waits for nothing. Provisa's usage counts are kept apart from the log. A failure to save them stops no statement.
+
+### What a stopping server keeps
+
+A server that stops in order while an audit store is down keeps two things in the `audit-gaps` folder of its data folder: the count of missing records, and the denials it could not save. A denial is kept as the row the log would hold. Its text is redacted, and encrypted with the same key as the log's. A deployment with no encryption provider keeps the text unencrypted there, as its log does. The files can be read only by the account the server runs as.
+
+Any server that uses the same folder picks the files up, when it starts and every few seconds after that. A file is taken only once the server that wrote it has ended, and by one server. If a store comes back while servers are running, no restart is needed. A file that is damaged is renamed to end in `.damaged` and reported once in the server's log.
+
+A server killed during its stop can leave a gap entry that counts a few records too many: those saved after the count was last kept.
+
+On Kubernetes a pod's own disk goes with the pod. The Helm chart therefore puts the folder on a persistent volume (`provisa.auditGaps.volume`), on by default because the query audit log is. The volume must be `ReadWriteMany` on storage that supports file locks between nodes, such as NFSv4. If your cluster has no such storage class, name a claim or turn the volume off. With it off, a pod replaced while the store is down loses the count and the unsaved denials.
+
+When an organization or environment is deleted, records still waiting for its log are dropped. The server's log says so once for each server, with how many.
 
 ### Keeping the log
 

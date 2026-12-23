@@ -50,6 +50,21 @@ on any container killed at its limit. `test_provisa_boot_memory_leaves_headroom`
 API's measured boot peak passes 75% of the API's limit. `tests/unit/test_helm_sizing.py` checks that `values.yaml` renders the production numbers and
 that the lane deploys with `ci-values.yaml`.
 
+## Audit records of a replaced pod
+
+A pod that stops while the audit store is unreachable keeps what it could not write (the gaps in the
+query audit log, and the denials themselves) in its data folder, and a later pod writes it. The chart
+puts that folder on a persistent volume, `<release>-provisa-audit-gaps`, on by default as the query
+audit log is. Every replica mounts it, so it needs a `ReadWriteMany` storage class on storage that
+supports file locks between nodes, such as NFSv4.
+
+- Without such a class the claim and the pods stay `Pending`. Name a class
+  (`provisa.auditGaps.volume.storageClass`) or a claim you have
+  (`provisa.auditGaps.volume.existingClaim`).
+- `provisa.auditGaps.volume.enabled=false` turns it off. A pod replaced while the audit store is
+  unreachable then loses the count of missing records and its unsaved denials.
+- With `encryption.dataVolume.enabled=true` the folder is on that volume, and this one is not made.
+
 ## TLS certificate
 
 Every endpoint serves TLS from the `kubernetes.io/tls` Secret that `tls.secretName` names. Choose

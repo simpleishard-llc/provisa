@@ -137,6 +137,10 @@ def writer(store):
 
 
 def test_the_request_does_not_wait_for_the_insert(writer, store):
+    writer.enqueue(_record(0))  # the first record of a store starts its thread
+    assert writer.flush(2.0)
+    store.calls.clear()
+    store.entered.clear()
     store.gate.clear()  # the INSERT cannot complete
     started = time.monotonic()
     writer.enqueue(_record(1))
@@ -156,7 +160,7 @@ def test_the_insert_runs_on_the_writer_thread_with_no_request_context(writer, st
     assert writer.flush(2.0)
     assert store.thread_names == ["provisa-bg:audit-writer"]
     (inside,) = store.deadlines  # the writer's own, which a shutdown ends
-    assert inside is not asked and inside.timeout > 3600  # not the first caller's
+    assert inside is not asked and inside.timeout == 30.0  # not the first caller's
 
 
 def test_records_land_in_a_batch_within_the_interval(writer, store):
@@ -618,7 +622,7 @@ def test_shutdown_gives_up_on_a_store_that_is_gone_within_its_budget(store, capl
     assert unwritten == 3
     assert time.monotonic() - started < 3.0
     assert any("3 record(s) unwritten" in r.getMessage() for r in caplog.records)
-    assert writer._thread is not None and writer._thread.done()  # noqa: SLF001 - the thread ended
+    assert writer.store(_DB)._thread.done()  # noqa: SLF001 - the thread ended
     attempts = len(store.thread_names)
     time.sleep(0.3)
     assert len(store.thread_names) == attempts  # and no insert is attempted after it
@@ -873,14 +877,15 @@ def test_a_writer_whose_thread_was_stopped_from_outside_accepts_nothing(store):
     writer = AuditWriter(interval_s=0.01, retry_s=0.01, insert=store.insert).start()
     writer.enqueue(_record(1))
     assert writer.flush(2.0)
-    assert writer._thread is not None  # noqa: SLF001
-    writer._thread.cancel()  # noqa: SLF001 - what shutdown_background does to it
-    assert writer._thread.join(5.0)  # noqa: SLF001
+    thread = writer.store(_DB)._thread  # noqa: SLF001
+    assert thread is not None
+    thread.cancel()  # what shutdown_background does to it
+    assert thread.join(5.0)
     assert not writer.running()
     with pytest.raises(RuntimeError, match="not running"):
         writer.enqueue(_record(2))
     assert writer.pending() == 0
-    assert "stopped" in writer.status()
+    assert "stopped" in writer.store(_DB).status()
 
 
 def test_an_idle_writer_stops_at_once_after_the_process_clock_was_set_ahead_and_back(
@@ -890,13 +895,14 @@ def test_an_idle_writer_stops_at_once_after_the_process_clock_was_set_ahead_and_
     Its wait, begun on a clock ahead of the real one, ended only when the real one caught up, and
     a background shutdown waited its whole bound for a thread that did not see its cancel."""
     writer = AuditWriter(insert=store.insert).start()
+    thread = writer.store(_DB)._thread  # noqa: SLF001
+    assert thread is not None
     real = time.monotonic
     with monkeypatch.context() as ahead:
         ahead.setattr(time, "monotonic", lambda: real() + 3600)
-        time.sleep(0.3)  # several of the writer's waits begin on it
-    assert writer._thread is not None  # noqa: SLF001
-    writer._thread.cancel()  # noqa: SLF001 - what shutdown_background does to it
-    stopped = writer._thread.join(5.0)  # noqa: SLF001
+        time.sleep(1.2)  # some of the writer's waits begin on it
+    thread.cancel()  # what shutdown_background does to it
+    stopped = thread.join(5.0)
     writer.close(1.0)  # ends it either way
     assert stopped, "the idle writer did not see its cancel"
 

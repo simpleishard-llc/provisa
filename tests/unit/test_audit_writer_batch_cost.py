@@ -27,7 +27,7 @@ import dataclasses
 import time
 from datetime import datetime, timezone
 
-from provisa.audit.writer import AuditRecord, AuditWriter
+from provisa.audit.writer import AuditRecord, AuditWriter, StoreWriter
 from provisa.encryption import NullEncryption
 from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
 
@@ -152,7 +152,7 @@ def test_a_batch_reaches_the_audit_log_in_one_statement_execution_whatever_its_s
             sent.append((statement, len(parameters) if executemany else 1))
 
     event.listen(db.engine, "before_cursor_execute", executed)
-    writer = AuditWriter()
+    writer = StoreWriter(db)
     batches = [
         [_record(n, db, None) for n in range(size)] for size in (1, PER_BATCH, 3 * PER_BATCH)
     ]
@@ -193,12 +193,11 @@ def test_a_batch_asks_the_control_plane_once_per_model_position_not_once_per_rec
         return None
 
     plane = object()
-    writer = AuditWriter(
-        insert=insert, meter=meter, deployed_commit=deployed_commit, env_stage=env_stage
+    db = object()
+    writer = StoreWriter(
+        db, insert=insert, meter=meter, deployed_commit=deployed_commit, env_stage=env_stage
     )
-    batch = [_record(n, object(), plane) for n in range(PER_BATCH)]
-    db = batch[0].record_db
-    batch = [dataclasses.replace(rec, record_db=db) for rec in batch]
+    batch = [_record(n, db, plane) for n in range(PER_BATCH)]
     assert asyncio.run(writer._write(batch))
     assert [len(rows) for rows in inserted] == [PER_BATCH]
     assert asked == [1]
@@ -228,7 +227,7 @@ def test_a_batch_reads_its_environment_once_for_both_its_stage_and_its_commit(mo
 
     monkeypatch.setattr(env_store, "get_env", get_env)
     plane, db = object(), object()
-    writer = AuditWriter(insert=insert, meter=meter)
+    writer = StoreWriter(db, insert=insert, meter=meter)
 
     def batch(stamp: int) -> list[AuditRecord]:
         return [

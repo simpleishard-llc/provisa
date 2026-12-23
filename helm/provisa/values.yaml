@@ -213,6 +213,27 @@ provisa:
       # The data folder when encryption.dataVolume does not set one; the shared volume is mounted
       # at its orgs folder.
       dataDir: /var/lib/provisa
+  # REQ-2410: what a stopping pod could not write to the query audit log (its gaps, and the denials
+  # themselves) is kept in <data dir>/audit-gaps and written by a later pod. The query audit log is
+  # on by default, so this volume is too: a pod's own disk goes with the pod. With
+  # encryption.dataVolume on, the folder is on that volume and this one is not made.
+  #
+  # Every pod mounts the one claim, so it must be ReadWriteMany, on storage that supports file locks
+  # between nodes (NFSv4 does): a pod takes up only the files of one that has ended. A cluster
+  # without a ReadWriteMany storage class leaves the claim, and the pods, Pending: name a class
+  # or a claim, or turn this off. Off, a pod replaced while the audit store is unreachable loses the
+  # record of what its log lacks, and the denials it had not written.
+  auditGaps:
+    volume:
+      enabled: true
+      # Use a claim you already have; empty creates `<release>-provisa-audit-gaps`.
+      existingClaim: ""
+      size: 1Gi
+      accessMode: ReadWriteMany
+      # "" uses global.storageClass (and that, when empty, the cluster default).
+      storageClass: ""
+      # The group the volume is made writable for, since the containers do not run as root.
+      fsGroup: 1000
   image:
     repository: provisa
     tag: latest
