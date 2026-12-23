@@ -447,7 +447,8 @@ def _read_statement(index: TextIndex, keys: list[list[str]]) -> tuple[str, dict]
     params: dict[str, Any] = {}
 
     def side(part: KeyPart) -> str:
-        ref = f"{part.where}.`{part.prop}`"
+        # "r" is the entity read itself: a node's variable is n.
+        ref = f"{index.variable if part.where == 'r' else part.where}.`{part.prop}`"
         return ref if part.ir in _INTEGERS | _TEXTS else f"toString({ref})"
 
     if len(index.key) == 1:

@@ -520,6 +520,17 @@ class TestErrors:
             await _call(state, _q("late"))
 
 
+class TestReadStatements:
+    async def test_a_node_is_read_by_its_key_under_its_own_variable(self, state):
+        from provisa.bolt.fulltext import _read_statement, text_indexes
+
+        (index,) = [i for i in await text_indexes(state, "analyst") if i.label == "Notes"]
+        assert _read_statement(index, [["1"], ["3"]]) == (
+            "MATCH (n:Notes) WHERE n.`id` IN $keys RETURN n",
+            {"keys": [1, 3]},
+        )
+
+
 class TestQueryRelationships:
     async def test_it_answers_relationship_and_score_best_first(self, state):
         cols, rows = await _call(
