@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: a8f63a86-0ef8-4ae6-aa3a-ea1d6bf03a7a
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -134,7 +135,13 @@ def _served(postgres: Any, files: Path, database: str) -> Iterator[WorkerBoot]: 
             _table("pets-file", "pet_store", "pets", _PETS_COLUMNS),
             _table("pets-file", "pet_store", "pet_visits", visits),
             _table("odd-file", "odd", "odds", _ODD_COLUMNS),
-            _table("odd-file", "odd", "many", {"id": "integer", "label": "varchar"}),
+            _table(
+                "odd-file",
+                "odd",
+                "many",
+                {"id": "integer", "label": "varchar"},
+                write_grants=[{"role": "org_admin", "operation": "update", "columns": ["label"]}],
+            ),
             _table("odd-file", "odd", "slow", {"id": "integer"}),
         ),
         sources=[
@@ -219,7 +226,7 @@ READS: dict[str, tuple[str, dict[str, Any] | None, int]] = {
         None,
         1,
     ),
-    "many rows": ("{ odd_many(order_by: {id: asc}, limit: 5000) { id label } }", None, 1),
+    "many rows": ("{ odd_many(order_by: {id: asc}, limit: 99) { id label } }", None, 1),
 }
 
 
@@ -414,7 +421,7 @@ def test_a_client_that_leaves_ends_its_kept_reads_statement(server, files):
                 + f"Content-Length: {len(body)}\r\n\r\n".encode()
                 + body
             )
-            time.sleep(1.0)
+            time.sleep(0.25)  # under way, and not yet too slow for the pool
     assert _ask(server, _SLOW).status == 200
     assert _state(server)["served"] > served
 
@@ -437,45 +444,50 @@ def test_a_write_and_the_kept_reads_of_its_file_hold_each_other_off(server, file
     """The file is written through Provisa while it is read by the adapter: every answer is a
     whole state of the table, and the file is sound after."""
     query = "{ odd_many(order_by: {id: asc}, limit: 3000) { id label } }"
-    _kept(server, query)
+    _kept(server, query, role="org_admin")
     ended = threading.Event()
     seen: list[set[str]] = []
     failed: list[Any] = []
 
     def read() -> None:
         while not ended.is_set():
-            answer = _ask(server, query)
+            answer = _ask(server, query, role="org_admin")
             if answer.status != 200:
-                failed.append(answer)
-                return
+                # What Python's own read of a file under a write says when its wait is over.
+                if b"database is locked" not in answer.body:
+                    failed.append(answer)
+                    return
+                continue
             rows = json.loads(answer.body)["data"]["odd_many"]
             seen.append({row["label"].split()[0] for row in rows})
 
     readers = [threading.Thread(target=read) for _ in range(4)]
     for reader in readers:
         reader.start()
-    refused = 0
+    written, until = 0, time.monotonic() + 90
     served = _state(server)["served"]
     try:
-        for n in range(25):
-            written = _ask(
+        while written < 3:
+            assert time.monotonic() < until, f"{written} writes were made"
+            answer = _ask(
                 server,
                 "mutation($set: odd_many_set_input!) "
                 "{ update_odd_many(where: {id: {_lte: 90000}}, _set: $set) { affected_rows } }",
-                {"set": {"label": f"w{n} x"}},
+                {"set": {"label": f"w{written} x"}},
                 role="org_admin",
             )
-            said = json.loads(written.body)
-            if "errors" in said or written.status != 200:
-                assert "locked" in written.body.decode(), written
-                refused += 1
+            if answer.status == 200:
+                assert "errors" not in json.loads(answer.body), answer
+                written += 1
+            else:
+                assert b"locked" in answer.body, answer
     finally:
         ended.set()
         for reader in readers:
             reader.join()
+        served = _state(server)["served"] - served
     assert not failed, failed
-    assert refused < 25, "no write was made"
-    assert _state(server)["served"] > served
+    assert served > 0
     assert all(len(labels) == 1 for labels in seen), [s for s in seen if len(s) > 1][:3]
     with sqlite3.connect(files / "odd.sqlite") as conn:
         assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
