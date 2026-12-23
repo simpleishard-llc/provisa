@@ -564,6 +564,8 @@ def test_a_template_that_fails_to_prepare_fails_the_job(tmp_path, monkeypatch, c
     image_run = next(cmd for cmd in ran if cmd[:2] == ["docker", "run"])
     assert "provisa.api.demo_template_prepare" in image_run and "prepare" in image_run
     assert image_run[image_run.index("--demos") + 1] == "weblogs"
+    # The longest the preparation goes with no template changing state, not its total.
+    assert float(image_run[image_run.index("--timeout") + 1]) == 900
     # The stores it read are reported as they were when it failed: the shared Kafka's own log
     # and the end offsets it answers from inside its container among them.
     assert "the demo stores when the preparation failed" in err

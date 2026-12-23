@@ -290,10 +290,11 @@ async def documents_template(demo: "PublishedDemo", org_id: str) -> list[str]:
     library (env_copy.copy_term_scans).
 
     Once they load, the library's tables are built (REQ-2282: domain_tables.first_builds) and the
-    demo's entities built again (:func:`build_entities`, REQ-2281): a domain the documents reach is
-    a text target, whose link view the model declares only now, and it reads the domain's sections
-    table. Built by nothing in the template, the record its sandbox is given held no build of it,
-    and the sandbox was refused (hasuramigration: entity_links__store, run 51095907360).
+    demo's entities (:func:`build_entities`, REQ-2281), their one build in a template's
+    preparation: a domain the documents reach is a text target, whose link view the model declares
+    only now, and it reads the domain's sections table. Built by nothing in the template, the
+    record its sandbox is given held no build of it, and the sandbox was refused (hasuramigration:
+    entity_links__store, run 51095907360).
 
     Returns what kept them from loading, or the entities or entity views then not built, each
     with why; empty when the demo ships no documents or they loaded and every entity view is
@@ -2238,14 +2239,29 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
         visitor_region,
     )
 
+    from provisa.api import demo_context
     from provisa.api.demo_template_views import build_view, build_views
 
     if not exporting:
-        # REQ-2281: its entities, before its views: a golden record's view reads its entity's hub.
-        failed_entities = await build_entities(template_seed(org_id), org_id)
+        # REQ-2201: its scans for terms, whose documents its library's tables hold too. Scans that
+        # do not load leave the template not ready, as a replica that fails to land does.
+        failed_scans = await scan_template(demo, org_id)
+        if failed_scans:
+            log.error("demo template %s: scans not loaded: %s", demo.name, failed_scans)
+            return False
+        # REQ-2281: its entities, once, before its views: a golden record's view reads its
+        # entity's hub. REQ-1858 (amended 2026-12-18): after the documents its folder ships, whose
+        # domains are text targets the entities' views read (documents_template builds both). Built
+        # before the documents and again after them, every entity view was built twice.
+        if demo_context.manifest_directory(demo.directory) is None:
+            failed_entities = await build_entities(template_seed(org_id), org_id)
+        else:
+            failed_entities = await documents_template(demo, org_id)
         if failed_entities:
             log.error(
-                "demo template %s: entities not built: %s", demo.name, "; ".join(failed_entities)
+                "demo template %s: documents not loaded or entities not built: %s",
+                demo.name,
+                "; ".join(failed_entities),
             )
             return False
     if not exporting and not regional():
@@ -2330,20 +2346,6 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
         failed_runs = await profile_template(demo, org_id)
         if failed_runs:
             log.error("demo template %s: profile runs not loaded: %s", demo.name, failed_runs)
-            return False
-        # REQ-2201: and its scans for terms, as its profile runs.
-        failed_scans = await scan_template(demo, org_id)
-        if failed_scans:
-            log.error("demo template %s: scans not loaded: %s", demo.name, failed_scans)
-            return False
-        # REQ-1858 (amended 2026-12-18): and the documents its folder ships, as its scans.
-        failed_documents = await documents_template(demo, org_id)
-        if failed_documents:
-            log.error(
-                "demo template %s: documents not loaded or their entities not built: %s",
-                demo.name,
-                failed_documents,
-            )
             return False
     token = set_current_org(org_id)
     try:
