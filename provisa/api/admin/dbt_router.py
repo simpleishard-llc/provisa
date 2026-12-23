@@ -28,7 +28,8 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from provisa.api.admin._connection_failure import carries_credential, told
+from provisa.api.admin._connection_failure import told
+from provisa.core.connection_failure import carries_credential
 from provisa.api.admin.capabilities import (
     require_capability_request,
     require_right_in_domains_request,

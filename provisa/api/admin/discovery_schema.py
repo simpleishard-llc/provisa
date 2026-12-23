@@ -27,7 +27,8 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from provisa.api.admin._connection_failure import SourceNotRead, carries_credential, said
+from provisa.api.admin._connection_failure import SourceNotRead, said
+from provisa.core.connection_failure import carries_credential
 from provisa.api.errors import ApiError
 
 from provisa.core.schema_org import sources

@@ -29,6 +29,7 @@ import pytest
 from provisa.api.admin import _connection_failure as cf
 from provisa.api.admin.discovery_resilience import discovery_fallback
 from provisa.api.errors import ApiError
+from provisa.core.connection_failure import carries_credential
 from tests.unit.test_landing_ttl_admin import _db, _mutation, _source_input
 
 #: One no redaction could guess, and a word it lets through as common.
@@ -107,7 +108,7 @@ def test_a_source_without_a_credential_keeps_the_drivers_words():
     ],
 )
 def test_where_a_credential_may_be(settings, carries):
-    assert cf.carries_credential(settings) is carries
+    assert carries_credential(settings) is carries
 
 
 @pytest.mark.parametrize("marker", MARKERS)
@@ -360,3 +361,33 @@ async def test_a_preview_reads_the_orgs_secrets(monkeypatch, field, runs, given)
     monkeypatch.setattr(registration, runs, _preview)
     resolver = getattr(sq.Query, field)
     assert await resolver(sq.Query(), cast(Any, None), source_id="s", **given) == [True]
+
+
+@pytest.mark.parametrize("reads", ["schemas", "columns"])
+def test_an_engine_that_cannot_attach_a_source_does_not_log_its_address(monkeypatch, caplog, reads):
+    """DuckDB's error is the connection string it was given; no log record holds the exception."""
+    import duckdb
+
+    from provisa.federation import duckdb_runtime
+    from provisa.federation.connector import Mechanism
+    from provisa.federation.backend import EngineBackend
+
+    marker = MARKERS[0]
+    failed = duckdb.IOException(f'Unable to connect to Postgres at "host=h password={marker}"')
+    runtime = MagicMock(**{"introspect_columns.side_effect": failed})
+    monkeypatch.setattr(duckdb_runtime, "DuckDBFederationRuntime", lambda: runtime)
+    source = SimpleNamespace(id="s", password=marker)
+    backend = MagicMock(**{"_merged_source.return_value": source})
+    backend.engine.native_store = "duckdb"
+    backend.engine.connector_for_source.return_value.mechanism = Mechanism.ATTACH_R
+    with caplog.at_level(logging.DEBUG):
+        if reads == "schemas":
+            read = MagicMock(side_effect=failed)
+            found = EngineBackend._duckdb_introspect(
+                backend, source, "schemas", read, schema_name="", table_name=""
+            )
+        else:
+            found = EngineBackend.introspect_columns(backend, None, source, "public", "t")
+    assert not found
+    assert "duckdb introspection" in caplog.text
+    assert marker not in caplog.text + "".join(repr(vars(record)) for record in caplog.records)

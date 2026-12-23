@@ -713,7 +713,8 @@ async def register_graphql_remote_source(
     if not body.url:
         raise ApiError(422, "graphql_remote.url_required", "A GraphQL endpoint URL is required")
 
-    from provisa.api.admin._connection_failure import carries_credential, told
+    from provisa.api.admin._connection_failure import told
+    from provisa.core.connection_failure import carries_credential
     from provisa.api.admin._secret_hosts import require_saved_for
 
     await require_saved_for(request, "graphql_remote", body.model_dump())  # REQ-2457

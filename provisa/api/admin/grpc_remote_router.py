@@ -486,7 +486,8 @@ async def register_grpc_remote_source(
     # before it could compile a single proto. Every OTHER admin router (graphql_remote_router.py,
     # the sibling this one's own docstring points to) imports the singleton directly; this file
     # was the one place that never worked at all.
-    from provisa.api.admin._connection_failure import carries_credential, told
+    from provisa.api.admin._connection_failure import told
+    from provisa.core.connection_failure import carries_credential
     from provisa.api.admin._secret_hosts import require_saved_for
     from provisa.api.app import state
 

@@ -13,7 +13,8 @@ import json
 import os
 from typing import TYPE_CHECKING, Any
 
-from provisa.api.admin._connection_failure import carries_credential, said
+from provisa.api.admin._connection_failure import said
+from provisa.core.connection_failure import carries_credential
 from provisa.api.admin.types import MutationResult
 from provisa.api.engine_error_names import client_text, client_value
 

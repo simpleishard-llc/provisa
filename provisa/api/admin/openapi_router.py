@@ -442,7 +442,8 @@ async def register_openapi_source(
     if body.brand:
         body = await _branded(body, request)
     _require_credential(body.auth_config)
-    from provisa.api.admin._connection_failure import carries_credential, told
+    from provisa.api.admin._connection_failure import told
+    from provisa.core.connection_failure import carries_credential
     from provisa.api.admin._secret_hosts import require_saved_for
 
     settings = {
@@ -541,7 +542,8 @@ async def preview_openapi_spec(request: Request, body: OpenAPIPreviewRequest):  
     """Parse spec and return discovered queries/mutations without persisting."""
     require_capability_request(request, "source_registration")
     from provisa.api_source.openapi_endpoint import api_auth
-    from provisa.api.admin._connection_failure import carries_credential, told
+    from provisa.api.admin._connection_failure import told
+    from provisa.core.connection_failure import carries_credential
     from provisa.api.admin._secret_hosts import require_saved_for
     from provisa.openapi.loader import load_spec, parse_text
     from provisa.openapi.mapper import parse_spec

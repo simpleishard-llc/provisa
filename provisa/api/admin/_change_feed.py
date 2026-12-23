@@ -27,7 +27,8 @@ from typing import Any
 
 from sqlalchemy import select
 
-from provisa.api.admin._connection_failure import carries_credential, connection_refusal
+from provisa.api.admin._connection_failure import connection_refusal
+from provisa.core.connection_failure import carries_credential
 from provisa.api.admin.types import MutationResult
 from provisa.core.schema_org import registered_tables
 from provisa.mongodb.change_feed import (

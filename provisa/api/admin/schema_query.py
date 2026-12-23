@@ -3909,13 +3909,8 @@ _Read = TypeVar("_Read")
 async def _read_safely(source_id: str, reading: Awaitable[_Read]) -> _Read:
     """What ``reading`` gives. A driver's failure on a source that carries a credential is told
     without the driver's text, which may hold it (REQ-2457); Provisa's own refusals pass."""
-    from provisa.api.admin._connection_failure import (
-        SourceNotRead,
-        carries_credential,
-        own_refusal,
-        said,
-        told,
-    )
+    from provisa.api.admin._connection_failure import SourceNotRead, own_refusal, said, told
+    from provisa.core.connection_failure import carries_credential
     from provisa.api.admin.introspect import SourceNotListable
     from provisa.api.errors import ApiError
     from provisa.runtime_deps.pgwire_bundles import BundleUnavailable

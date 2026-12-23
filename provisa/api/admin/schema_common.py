@@ -1028,7 +1028,8 @@ def _register_source_on_engine(
             made_at=made_at,
         )
     except Exception as err:
-        from provisa.api.admin._connection_failure import carries_credential, told
+        from provisa.api.admin._connection_failure import told
+        from provisa.core.connection_failure import carries_credential
 
         # REQ-2457: a driver's words may hold the credential it was given.
         why = told(err, credential=carries_credential(model.model_dump()))

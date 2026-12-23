@@ -22,6 +22,7 @@ every Trino reference inside the Trino engine's own instance and out of the gene
 
 from __future__ import annotations
 
+from provisa.core.connection_failure import carries_credential, cause
 from provisa.core.read_refusal import ReadRefused
 from provisa.core.secrets import note_entered
 from provisa.core.session_time_zone import carrying_zone
@@ -1075,10 +1076,12 @@ class EngineBackend:
         runtime = DuckDBFederationRuntime()
         try:
             return read(runtime, self._merged_source(source, schema_name, table_name))
-        except duckdb.Error:
+        except duckdb.Error as exc:
             # The engine cannot reach the source right now (extension install offline, source
             # down): the listing is empty and the cause is in the log, never a silent [].
-            _log.warning("duckdb introspection of %s for %r failed", what, source.id, exc_info=True)
+            # REQ-2457: without the exception, whose text is the connection string it was given.
+            why = cause(exc, credential=carries_credential(vars(source)))
+            _log.warning("duckdb introspection of %s for %r failed: %s", what, source.id, why)
             return []
         finally:
             runtime.close()
@@ -1112,14 +1115,14 @@ class EngineBackend:
             runtime = DuckDBFederationRuntime()
             try:
                 return runtime.introspect_columns(merged)
-            except duckdb.Error:
+            except duckdb.Error as exc:
                 # Engine can't reach the source right now (e.g. offline extension install,
                 # source down): keep declared types. Introspection only augments — logged.
                 _log.warning(
-                    "duckdb introspection of %s.%s failed; keeping declared types",
+                    "duckdb introspection of %s.%s failed; keeping declared types: %s",
                     schema_name,
                     table_name,
-                    exc_info=True,
+                    cause(exc, credential=carries_credential(vars(source))),  # REQ-2457
                 )
                 return {}
             finally:

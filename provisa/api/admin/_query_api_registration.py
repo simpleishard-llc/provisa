@@ -22,7 +22,8 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from provisa.api.admin._connection_failure import carries_credential, query_failure, told
+from provisa.api.admin._connection_failure import query_failure, told
+from provisa.core.connection_failure import carries_credential
 from provisa.core.http_failure import describe_http_failure
 from provisa.codesource.languages import CODE_SOURCE_TYPES
 from provisa.core.schema_org import sources

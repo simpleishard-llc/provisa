@@ -25,7 +25,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
-from provisa.api.admin._connection_failure import carries_credential
+from provisa.core.connection_failure import carries_credential
 from provisa.api.admin.types import MutationResult
 from provisa.api.errors import ApiError
 from provisa.core.secret_hosts import (
