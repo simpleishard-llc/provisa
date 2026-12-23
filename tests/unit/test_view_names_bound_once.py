@@ -17,7 +17,9 @@ PostgreSQL, and through a registered view as a SQL client reads it."""
 
 from __future__ import annotations
 
+import json
 import uuid
+from types import SimpleNamespace
 
 import duckdb
 import psycopg
@@ -25,21 +27,25 @@ import pytest
 import sqlglot
 
 import provisa.api.app as app_mod
+from provisa.api.rest.generator import rest_read_graphql
 from provisa.compiler import stage2
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.name_binding import NameNotBound
 from provisa.compiler.parser import parse_query
 from provisa.compiler.rls import PLAIN, MemberReads, RLSContext, as_rule
-from provisa.compiler.schema_gen import SchemaInput, generate_schema
+from provisa.compiler.schema_gen import SchemaInput, build_table_path_map, generate_schema
 from provisa.compiler.sql_gen import compile_query
+from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.compiler.sql_validator import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.compiler.view_expand import VIEW_MARK
 from provisa.cypher.parser import parse_cypher
+from provisa.cypher.sql_to_cypher import semantic_sql_to_cypher
 from provisa.fakes import digest
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
+from provisa.grpc.query_ir import grpc_table_to_graphql
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.sparql_query.compiler import compile_sparql
 from provisa.sparql_query.vocabulary import (
@@ -67,6 +73,8 @@ CREATE TABLE s.place(id INT, title VARCHAR, region VARCHAR, code VARCHAR);
 CREATE TABLE s.trip(id INT, region VARCHAR);
 INSERT INTO s.place VALUES (1, 'west', 'east', 'c1'), (2, 'east', 'west', 'c2');
 INSERT INTO s.trip VALUES (1, 'east'), (2, 'west');
+CREATE TABLE s.stay(id INT, guest INT, spot INT, kind VARCHAR, note VARCHAR);
+INSERT INTO s.stay VALUES (1, 1, 2, 'STAYED', 'n1'), (2, 2, 1, 'STAYED', 'n2'), (3, 1, 1, 'LEFT', 'n3');
 CREATE TABLE s.person(id INT, town VARCHAR, home_city VARCHAR);
 INSERT INTO s.person VALUES (1, 'P-town', 'P-city');
 """
@@ -250,12 +258,14 @@ _ROLE = {
     "domain_access": ["*"],
 }
 _BASE = "https://example.test"
-_IDS = {"place": 1, "trip": 2, "person": 3}
+_IDS = {"place": 1, "trip": 2, "person": 3, "stay": 4}
 _COLUMNS = {
     "place": ("id", "title", "region", "code"),
     "trip": ("id", "region"),
     "person": ("id", "town", "home_city"),
+    "stay": ("id", "guest", "spot", "kind", "note"),
 }
+_NUMBERS = ("id", "guest", "spot")
 #: ``place.title`` is published as ``region``, and ``place.region`` as ``label``.
 _SWAPPED = {("place", "title"): "region", ("place", "region"): "label"}
 _TRIP_PLACE = {
@@ -267,6 +277,26 @@ _TRIP_PLACE = {
     "cardinality": "many-to-one",
     "alias": "IN_PLACE",
 }
+
+
+#: ``stay`` joins a person to a place: its rows of kind ``STAYED``.
+_STAYED = {
+    "id": 2,
+    "source_table_id": 3,
+    "target_table_id": 1,
+    "source_column": "id",
+    "target_column": "id",
+    "cardinality": "one-to-many",
+    "alias": "STAYED",
+    "graphql_alias": "stayed",
+    "via_table_id": 4,
+    "via_source_column": "guest",
+    "via_target_column": "spot",
+    "via_type_column": "kind",
+    "via_type_value": "STAYED",
+    "via_label_source": "column",
+}
+_RELATED = [_TRIP_PLACE, _STAYED]
 
 
 class _Served:
@@ -299,12 +329,12 @@ class _Served:
         ]
         si = SchemaInput(
             tables=self.tables,
-            relationships=[_TRIP_PLACE],
+            relationships=_RELATED,
             column_types={
                 tid: [
                     ColumnMetadata(
                         column_name=c,
-                        data_type="integer" if c == "id" else "varchar",
+                        data_type="integer" if c in _NUMBERS else "varchar",
                         is_nullable=True,
                     )
                     for c in _COLUMNS[name]
@@ -316,9 +346,10 @@ class _Served:
             domains=[{"id": "d", "description": "D"}],
         )
         self.schema = generate_schema(si)
+        self.paths = build_table_path_map(si)
         self.ctx = build_context(si)
         self.gov = stage2.build_governance_context(
-            "analyst", RLSContext(rules={}), {}, self.ctx, self.tables, _ROLE, [_TRIP_PLACE]
+            "analyst", RLSContext(rules={}), {}, self.ctx, self.tables, _ROLE, _RELATED
         )
 
     def governed(self, tree):
@@ -326,8 +357,9 @@ class _Served:
             table.set("catalog", None)  # the engines here hold one catalog
         return stage2.apply_governance(tree, self.gov)
 
-    def graphql(self, query):
-        (compiled,) = compile_query(parse_query(self.schema, query, ctx=self.ctx), self.ctx)
+    def graphql(self, query, variables=None):
+        document = parse_query(self.schema, query, variables, ctx=self.ctx)
+        (compiled,) = compile_query(document, self.ctx, variables)
         tree = sqlglot.parse_one(compiled.sql, read="postgres")
         return self.governed(
             tree.transform(
@@ -338,6 +370,24 @@ class _Served:
                 )
             )
         )
+
+    def rest(self, name, field, value):
+        surface = SimpleNamespace(schema=self.schema, context=self.ctx, table_path_map=self.paths)
+        none = dict.fromkeys(("limit", "offset", "as_of", "as_recorded"))
+        read = rest_read_graphql(
+            surface,
+            "d",
+            name,
+            {"filter": json.dumps([{"field": field, "comparator": "eq", "value": value}])},
+            fields="id",
+            **none,
+        )
+        return self.graphql(read.gql_query, read.variables.values)
+
+    def grpc(self, type_name, sent):
+        lowered = grpc_table_to_graphql(self.ctx, self.schema, type_name, 0, sent)
+        assert lowered is not None
+        return self.graphql(*lowered)
 
     @property
     def graph(self):
@@ -371,13 +421,19 @@ def test_a_column_stored_under_a_name_keeps_it(rows, alias, withheld, in_a_view)
     assert rows(served.governed(sqlglot.parse_one(said, read="postgres"))) == [("P-city",)]
 
 
-@pytest.mark.parametrize("withheld", [(), (("person", "town"),)], ids=["both served", "one served"])
-def test_two_columns_published_alike_are_two_names(rows, withheld):
+@pytest.mark.parametrize(
+    "withheld, names",
+    [
+        ((), {"place": "P-town", "home_city": "P-city"}),
+        ((("person", "town"),), {"Place": "P-city"}),
+    ],
+    ids=["both served", "one served"],
+)
+def test_two_columns_published_alike_are_two_names(rows, withheld, names):
     served = _Served({("person", "town"): "place", ("person", "home_city"): "Place"}, withheld)
-    names = stage2.exposed_names(served.gov, _IDS["person"])
-    assert len({name.lower() for name in names.values()}) == len(names)
-    said = f'SELECT p."{names["home_city"]}" AS a FROM s.person p'
-    assert rows(served.governed(sqlglot.parse_one(said, read="postgres"))) == [("P-city",)]
+    for name, value in names.items():
+        said = f'SELECT p."{name}" AS a FROM s.person p'
+        assert rows(served.governed(sqlglot.parse_one(said, read="postgres"))) == [(value,)]
 
 
 @pytest.mark.parametrize("in_a_view", [False, True], ids=["statement", "view body"])
@@ -518,6 +574,67 @@ def test_a_compiled_aggregate_reads_the_published_column(rows, withheld):
         )
     )
     assert "c1" in str(found) and "c2" not in str(found)
+
+
+@_BY
+def test_a_rest_or_grpc_read_filters_by_the_published_column(rows, withheld):
+    served = _Served(_SWAPPED, withheld)
+    assert rows(served.rest("place", "label", "east")) == [(1,)]
+    found = rows(served.grpc("D_Place", {"region": "east"}))
+    assert "c1" in str(found) and "c2" not in str(found)
+
+
+#: Each column of ``stay`` published under another's stored name, or a name of its own.
+_STAY = [
+    {
+        ("stay", "guest"): "who",
+        ("stay", "spot"): "at",
+        ("stay", "kind"): "how",
+        ("stay", "note"): "said",
+    },
+    {("stay", "kind"): "note", ("stay", "note"): "remark"},
+]
+
+
+@pytest.mark.parametrize("aliases", _STAY, ids=["renamed", "swapped"])
+def test_a_relationship_reads_its_own_tables_published_columns(rows, aliases):
+    served = _Served(aliases)
+    note = aliases[("stay", "note")]
+    read = "MATCH (p:Person)-[r:STAYED]->(q:Place)"
+    assert rows(served.cypher(f"{read} RETURN p.id, q.code, r.{note}")) == [(1, "c2", "n1")]
+    assert rows(served.cypher(f"{read} WHERE r.{note} = 'n3' RETURN q.code")) == []
+    walked = "MATCH w = shortestPath((p:Person)-[:STAYED*1..2]->(q:Place)) RETURN q.code"
+    assert rows(served.cypher(walked)) == [("c2",)]
+    for code, expected in (("c2", [(1,)]), ("c1", [])):
+        found = served.graphql(
+            f'{{ person(where: {{stayed: {{code: {{eq: "{code}"}}}}}}) {{ id }} }}'
+        )
+        assert rows(found) == expected
+
+
+def _as_cypher(served, query):
+    (compiled,) = compile_query(parse_query(served.schema, query, ctx=served.ctx), served.ctx)
+    tree = make_semantic_sql(sqlglot.parse_one(compiled.sql, read="postgres"), served.ctx)
+    params = list(compiled.params)
+    return semantic_sql_to_cypher(
+        tree.sql(dialect="postgres"), served.graph, served.ctx, params=params
+    )
+
+
+@pytest.mark.parametrize(
+    "aliases", [{}, {("trip", "region"): "area"}, _SWAPPED], ids=["as stored", "renamed", "swapped"]
+)
+def test_a_compiled_join_is_the_relationship_it_joins_on(aliases):
+    assert "-[:IN_PLACE]->" in _as_cypher(_Served(aliases), "{ trip { id place { code } } }")
+
+
+@pytest.mark.parametrize("aliases", [{}, *_STAY], ids=["as stored", "renamed", "swapped"])
+def test_a_compiled_read_of_a_junction_is_its_relationship(aliases):
+    kind, note = (aliases.get(("stay", c), c) for c in ("kind", "note"))
+    query = f'{{ stay(where: {{{kind}: {{in: ["STAYED"]}}}}) {{ {note} }} }}'
+    found = _as_cypher(_Served(aliases), query)
+    assert "(a:Person)-[r:STAYED]->(b:Place)" in found
+    assert f"r.{note} AS" in found
 
 
 @_BY

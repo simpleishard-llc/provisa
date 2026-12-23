@@ -246,6 +246,21 @@ class JunctionMapping:  # REQ-1586
         return _read_as(self.published, column)
 
     @property
+    def source_reads(self) -> tuple[str, ...]:
+        """``source_columns`` as a read writes them."""
+        return tuple(self.read_as(c) for c in self.source_columns)
+
+    @property
+    def target_reads(self) -> tuple[str, ...]:
+        """``target_columns`` as a read writes them."""
+        return tuple(self.read_as(c) for c in self.target_columns)
+
+    @property
+    def type_read(self) -> str | None:
+        """``type_column`` as a read writes it."""
+        return None if self.type_column is None else self.read_as(self.type_column)
+
+    @property
     def registered_name(self) -> str:
         """The junction's registered table name (REQ-1586): what a client knows it by, never the
         relation the model reads it through."""
@@ -988,8 +1003,19 @@ def _build_target_pk(ctx_typed: "CompilationContext") -> dict[str, str]:
 
 def _published_names(ctx_typed: "CompilationContext", table_id: int) -> Published:
     """How the table publishes its columns, where not as stored."""
-    names = (*ctx_typed.physical_to_sql.items(), *ctx_typed.withheld_to_sql.items())
-    return tuple((c, name) for (tid, c), name in names if tid == table_id and name != c)
+    from provisa.compiler.sql_rewrite import context_derived
+
+    return context_derived(ctx_typed, "published_names", _published_by_table).get(table_id, ())
+
+
+def _published_by_table(ctx_typed: "CompilationContext") -> dict[int, Published]:
+    """:func:`_published_names` of every table."""
+    by_table: dict[int, list[tuple[str, str]]] = {}
+    for names in (ctx_typed.physical_to_sql, ctx_typed.withheld_to_sql):
+        for (table_id, column), name in names.items():
+            if name != column:
+                by_table.setdefault(table_id, []).append((column, name))
+    return {table_id: tuple(names) for table_id, names in by_table.items()}
 
 
 def _published_property(ctx_typed: "CompilationContext", table_id: int, column: str) -> str:

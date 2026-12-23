@@ -13,7 +13,7 @@ using SQLGlot. Input: plain SQL string. Output: governed SQL string.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 import dataclasses
 from dataclasses import dataclass, field
@@ -59,7 +59,12 @@ from provisa.compiler.rls import (
     row_names,
     written_as_said,
 )
-from provisa.compiler.name_binding import NameNotBound
+from provisa.compiler.name_binding import (
+    NameNotBound,
+    names_its_column,
+    rename_item,
+    shown_to_each,
+)
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
@@ -2444,8 +2449,6 @@ def _found_among(
     other: list[tuple[_Relation, str, exp.Expr]] = []  # pyright: ignore[reportPrivateImportUsage]
     supplied = False
     if qualifier:
-        # Several may go by the qualifier: an engine that takes such a FROM reads the one that has
-        # the column.
         for item in items:
             if _alias_of(item) != qualifier:
                 continue
@@ -2750,7 +2753,7 @@ def bind_fields(
             c.name.lower() == name.lower() for c in renamed or []
         )
 
-    for col in list(tree.find_all(exp.Column)):
+    for col, shown in shown_to_each(tree):
         parts = [p for k in ("catalog", "db", "table", "this") if (p := col.args.get(k))]
         if len(parts) < 2 or col.meta.get(_GOVERNED) or _inside_governed(col):
             continue
@@ -2759,7 +2762,7 @@ def bind_fields(
         if col.arg_key == "this" and isinstance(col.parent, exp.EQ):
             if col.parent.arg_key == "expressions":
                 continue  # what an UPDATE sets
-        at = _field_column(col, parts, holds)
+        at = _field_column(shown, parts, holds)
         if at is None or at[1] == len(parts) - 1:
             continue
         table, column, item = at
@@ -2777,14 +2780,14 @@ def bind_fields(
 
 
 def _field_column(
-    col: exp.Column,
+    shown: list[list[exp.Expr]],  # pyright: ignore[reportPrivateImportUsage]
     parts: list[exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
     holds: Callable[[exp.Expr, str], bool | None],  # pyright: ignore[reportPrivateImportUsage]
 ) -> tuple[exp.Expr | None, int, exp.Expr] | None:  # pyright: ignore[reportPrivateImportUsage]
-    """Which of ``parts``, the names ``col`` is written as, is the registered table's column it
-    reads, after the name it qualifies that table by and before its FROM item; None when it reads
-    none."""
-    for item in (i for items in _items_around(col) for i in items):
+    """Which of ``parts``, the names a reference is written as, is the registered table's column
+    it reads, after the name it qualifies that table by and before its FROM item; None when it
+    reads none. ``shown``: the items it may read (:func:`shown_to_each`)."""
+    for item in (i for items in shown for i in items):
         table = item.this if isinstance(item, exp.Schema) else item
         alias = _alias_of(table).lower()
         at = None
@@ -2800,27 +2803,10 @@ def _field_column(
             at = 2
         if at is not None and holds(item, parts[at].name) is not False:
             return parts[at - 1], at, item
-    for item in (i for items in _items_around(col) for i in items):
+    for item in (i for items in shown for i in items):
         if holds(item, parts[0].name):
             return None, 0, item
     return None
-
-
-def _items_around(node: exp.Expr) -> Iterator[list[exp.Expr]]:  # pyright: ignore[reportPrivateImportUsage]
-    """The FROM items of each statement around ``node``, nearest first, a write's target among
-    its own."""
-    parent = node.parent
-    while parent is not None:
-        if isinstance(parent, exp.Select):
-            yield _from_items(parent)
-        elif isinstance(parent, (exp.Update, exp.Delete, exp.Merge, exp.Insert)) and isinstance(
-            parent.args.get("this"), (exp.Table, exp.Schema)
-        ):
-            using = parent.args.get("using")
-            source = [using] if isinstance(using, exp.Expression) else []
-            from_ = [] if isinstance(parent, exp.Merge) else _from_items(parent)
-            yield [parent.this, *source, *from_]
-        parent = parent.parent
 
 
 def _merges(select: exp.Select, name: str) -> bool:
@@ -2854,14 +2840,10 @@ def _needs_qualifier(col: exp.Column, found: _Found) -> bool:
 
 def _own_alias(tree: exp.Expr, item: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
     """Read the FROM item ``item`` under an alias nothing else in ``tree`` goes by, IN PLACE, every
-    reference to it with it. One of two items its FROM names alike keeps its alias: the statement
-    is the engine's to refuse."""
+    reference to it with it. No FROM names two items alike: that is refused before
+    (:mod:`name_binding`)."""
     alias = _alias_of(item)
-    select = item.find_ancestor(exp.Select)
-    if select is not None and any(
-        i is not item and _alias_of(i) == alias for i in _from_items(select)
-    ):
-        return
+    of_its_column = names_its_column(item)
     taken = {i.name.lower() for i in tree.find_all(exp.Identifier)}
     n = 1
     while f"{alias}_{n}".lower() in taken:
@@ -2877,12 +2859,12 @@ def _own_alias(tree: exp.Expr, item: exp.Expr) -> None:  # pyright: ignore[repor
             reads.append((col, whole))
     name = exp.to_identifier(f"{alias}_{n}", quoted=True)
     for col, whole in reads:
-        col.set("this" if whole else "table", name.copy())
-        if whole:
+        if whole and not of_its_column:
+            col.set("this", name.copy())
             _keep_output_name(col, exp.to_identifier(alias, quoted=True))
-    if item.args.get("alias") is None:
-        item.set("alias", exp.TableAlias())
-    item.args["alias"].set("this", name)
+        else:
+            col.set("table", name.copy())
+    rename_item(item, alias, name.name)
     relation = _relation(item)
     if relation is not None:
         item.meta[_RELATION] = dataclasses.replace(relation, alias=name.name)
