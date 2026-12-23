@@ -165,7 +165,7 @@ What a 1-row read of a replicated table costs `[measured]`, server process only,
 | Refreshed every few seconds under the reads | 0.40 ms | 0.30 to 0.35 ms | 3041 | 3760 to 4947 | 99.6% | 100.0% |
 | Old, its refresh failed | 20.54 ms | 0.32 to 0.35 ms | 59 | 2778 to 3492 | 0.0% | 100.0% |
 
-Before is one run, after the range of 4, on a host other jobs share. A fresh copy was the adapter's before too, and costs the same within that noise.
+Before is one run, after the range of 4, on a host other jobs share. A fresh copy was the adapter's before too; one run before cannot tell whether judging it adds a few hundredths of a millisecond.
 
 **What a `Kept` holds.** Its `served` part is the adapter's: for HTTP GraphQL, each root field's `bind::Template`, `pgexec::Statement`, encoder plan and row bound, and the request's audit constant. A buffered read runs with the threshold bound of REQ-1224. An answer past it is discarded and the request goes to Python.
 
