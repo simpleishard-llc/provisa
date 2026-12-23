@@ -124,6 +124,9 @@ def _launched(postgres: Any, database: str) -> Iterator[WorkerBoot]:
         engine="pg",
         extra_config={
             "federation_engine": "pg",
+            # The least there is: what a refresh does to the kept reads of any table is seen by
+            # the process as soon as it can be, not by chance.
+            "server": {"config_reload_interval": 0.5},
             "sources": [sales, fares, gated],
             "tables": [
                 orders,
