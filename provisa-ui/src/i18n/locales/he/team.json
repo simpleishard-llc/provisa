@@ -97,6 +97,10 @@
     "accessTab": "גישה",
     "filterPlaceholder": "סינון חברים",
     "inviteButton": "הזמנה",
-    "closeInvite": "סגירת טופס ההזמנה"
+    "closeInvite": "סגירת טופס ההזמנה",
+    "gitId": {
+      "label": "שם משתמש במארח ה-Git",
+      "hint": "שם המשתמש ב-GitHub או ב-GitLab, שם מתבקשות סקירות עבור הדומיינים שלו."
+    }
   }
 }

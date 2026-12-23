@@ -11407,6 +11407,8 @@
   "pt/team.json::teamPage.expiresLabel": "Expires in (days)",
   "pt/team.json::teamPage.filterPlaceholder": "Filter members",
   "pt/team.json::teamPage.generateInvite": "Create invite link",
+  "pt/team.json::teamPage.gitId.hint": "Their username on GitHub or GitLab, where reviews for their domains are requested.",
+  "pt/team.json::teamPage.gitId.label": "Git host username",
   "pt/team.json::teamPage.inviteButton": "Invite",
   "pt/team.json::teamPage.inviteCreated": "Invite link copied to clipboard: {{url}}",
   "pt/team.json::teamPage.inviteHeading": "Invite a teammate",

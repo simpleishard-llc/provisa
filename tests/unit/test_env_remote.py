@@ -278,3 +278,176 @@ class TestAnExistingReviewIsFoundForTheSamePair:
             env_remote._pr_github(
                 "acme", "model", "tok", head="feature", base="staging", title="t", body="b"
             )
+
+
+class _Host:
+    """A git host's API behind ``httpx.Client``: every request recorded, answered by the first
+    route its method and address match."""
+
+    def __init__(self, monkeypatch, routes: list[tuple[str, str, int, object]]):
+        import httpx
+
+        self.calls: list[tuple[str, str, object]] = []
+        host = self
+
+        class _C:
+            def __init__(self, **_kw):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def get(self, url, headers=None, params=None):
+                return host.answer("GET", url, params)
+
+            def post(self, url, headers=None, json=None):
+                return host.answer("POST", url, json)
+
+            def put(self, url, headers=None, json=None):
+                return host.answer("PUT", url, json)
+
+        self.routes = routes
+        monkeypatch.setattr(httpx, "Client", _C)
+
+    def answer(self, method: str, url: str, sent: object) -> _Resp:
+        self.calls.append((method, url, sent))
+        for verb, end, status, payload in self.routes:
+            if verb == method and url.endswith(end):
+                if callable(payload):
+                    payload = payload(sent)
+                return _Resp(status, payload)  # type: ignore[arg-type]
+        raise AssertionError(f"unexpected {method} {url}")
+
+    def sent(self, method: str, end: str) -> list[object]:
+        return [body for verb, url, body in self.calls if verb == method and url.endswith(end)]
+
+
+def _open(remote: str, reviewers: list[str]) -> dict:
+    return env_remote.open_pull_request(
+        remote, head="feature", base="staging", title="t", body="b", reviewers=reviewers
+    )
+
+
+class TestGitHubIsAskedForReviewers:
+    """REQ-1551: the touched domains' stewards are requested on the pull request."""
+
+    REMOTE = "https://user:tok@github.com/acme/model.git"
+    URL = "https://github.com/acme/model/pull/4"
+
+    def _host(self, monkeypatch, *, create: int = 201, ask: int = 201) -> _Host:
+        pull = {"html_url": self.URL, "number": 4, "user": {"login": "provisa-bot"}}
+        return _Host(
+            monkeypatch,
+            [
+                ("POST", "/repos/acme/model/pulls/4/requested_reviewers", ask, {"message": "no"}),
+                ("POST", "/repos/acme/model/pulls", create, pull),
+                ("GET", "/repos/acme/model/pulls/4", 200, pull),
+                ("GET", "/repos/acme/model/pulls", 200, [pull]),
+            ],
+        )
+
+    def test_the_reviewers_are_requested_on_the_request_just_opened(self, monkeypatch):
+        host = self._host(monkeypatch)
+        opened = _open(self.REMOTE, ["ann-gh", "cat-gh"])
+        assert host.sent("POST", "/requested_reviewers") == [{"reviewers": ["ann-gh", "cat-gh"]}]
+        assert opened == {
+            "url": self.URL,
+            "number": 4,
+            "new": True,
+            "reviewers": ["ann-gh", "cat-gh"],
+        }
+
+    def test_they_are_requested_on_a_request_already_open(self, monkeypatch):
+        host = self._host(monkeypatch, create=422)
+        opened = _open(self.REMOTE, ["ann-gh"])
+        assert host.sent("POST", "/requested_reviewers") == [{"reviewers": ["ann-gh"]}]
+        assert opened["new"] is False
+
+    def test_the_pull_requests_own_author_is_not_asked(self, monkeypatch):
+        # GitHub refuses the whole list when it names the author.
+        host = self._host(monkeypatch)
+        opened = _open(self.REMOTE, ["Provisa-Bot", "cat-gh"])
+        assert host.sent("POST", "/requested_reviewers") == [{"reviewers": ["cat-gh"]}]
+        assert opened["reviewers"] == ["cat-gh"]
+
+    def test_nobody_to_ask_asks_nobody(self, monkeypatch):
+        host = self._host(monkeypatch)
+        assert _open(self.REMOTE, [])["reviewers"] == []
+        assert host.sent("POST", "/requested_reviewers") == []
+
+    def test_a_refusal_names_the_open_request_and_the_reason(self, monkeypatch):
+        self._host(monkeypatch, ask=422)
+        with pytest.raises(env_remote.RemoteError, match="ann-gh.*422") as refused:
+            _open(self.REMOTE, ["ann-gh"])
+        assert self.URL in str(refused.value)
+
+
+class TestGitLabIsAskedForReviewers:
+    """REQ-1551: GitLab takes its users' numeric ids, on the merge request itself."""
+
+    REMOTE = "https://oauth2:tok@gitlab.com/acme/model.git"
+    URL = "https://gitlab.com/acme/model/-/merge_requests/7"
+    IDS = {"ann-gl": 11, "cat-gl": 12}
+
+    def _host(
+        self, monkeypatch, *, create: int = 201, held: list[int] | None = None, limit: int = 9
+    ) -> _Host:
+        merge = {"web_url": self.URL, "iid": 7}
+        current = {**merge, "reviewers": [{"id": i} for i in held or []]}
+
+        def users(params):
+            name = params["username"]
+            return [{"id": self.IDS[name], "username": name}] if name in self.IDS else []
+
+        def assigned(sent):
+            return {**merge, "reviewers": [{"id": i} for i in sent["reviewer_ids"][:limit]]}
+
+        return _Host(
+            monkeypatch,
+            [
+                ("GET", "/users", 200, users),
+                ("POST", "/merge_requests", create, merge),
+                ("GET", "/merge_requests", 200, [merge]),
+                ("GET", "/merge_requests/7", 200, current),
+                ("PUT", "/merge_requests/7", 200, assigned),
+            ],
+        )
+
+    def test_the_reviewers_are_set_by_their_ids(self, monkeypatch):
+        host = self._host(monkeypatch)
+        opened = _open(self.REMOTE, ["ann-gl", "cat-gl"])
+        assert host.sent("PUT", "/merge_requests/7") == [{"reviewer_ids": [11, 12]}]
+        assert opened == {
+            "url": self.URL,
+            "number": 7,
+            "new": True,
+            "reviewers": ["ann-gl", "cat-gl"],
+        }
+
+    def test_the_reviewers_an_open_request_already_has_are_kept(self, monkeypatch):
+        # GitLab replaces the list it is sent.
+        host = self._host(monkeypatch, create=409, held=[5, 11])
+        opened = _open(self.REMOTE, ["ann-gl", "cat-gl"])
+        assert host.sent("PUT", "/merge_requests/7") == [{"reviewer_ids": [5, 11, 12]}]
+        assert opened["new"] is False
+
+    def test_a_git_id_gitlab_does_not_know_is_refused_before_anything_is_opened(self, monkeypatch):
+        host = self._host(monkeypatch)
+        with pytest.raises(env_remote.RemoteError, match="nobody"):
+            _open(self.REMOTE, ["ann-gl", "nobody"])
+        assert host.sent("POST", "/merge_requests") == []
+
+    def test_a_reviewer_gitlab_leaves_out_is_reported(self, monkeypatch):
+        # A project whose plan allows one reviewer keeps the first and drops the rest unsaid.
+        self._host(monkeypatch, limit=1)
+        with pytest.raises(env_remote.RemoteError, match="cat-gl") as refused:
+            _open(self.REMOTE, ["ann-gl", "cat-gl"])
+        assert self.URL in str(refused.value)
+
+    def test_nobody_to_ask_asks_nobody(self, monkeypatch):
+        host = self._host(monkeypatch)
+        assert _open(self.REMOTE, [])["reviewers"] == []
+        assert host.sent("PUT", "/merge_requests/7") == []

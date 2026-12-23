@@ -44,6 +44,8 @@ vi.mock("../api/admin", () => ({
   fetchUserAssignments: () => Promise.resolve(mockAssignments),
   grantMemberAccess: (...a: unknown[]) => grantSpy(...a),
   removeUserAssignment: vi.fn(async () => undefined),
+  fetchGitId: () => Promise.resolve("alice-gh"),
+  setGitId: vi.fn(),
 }));
 
 // @mantine/notifications renders into a portal driven by a store; stub show()
@@ -106,6 +108,13 @@ describe("LocalUsersTab", () => {
     const open = screen.getByTestId("assignment-steward-*");
     expect(open).toHaveTextContent(t("localUsers.noExpiry"));
     expect(open).toHaveTextContent(t("localUsers.neverUsed"));
+  });
+
+  it("shows a user's git host username when their row is open (REQ-1551)", async () => {
+    mockUsers = [makeUser()];
+    render(<LocalUsersTab allRoles={["analyst"]} allDomains={["sales"]} />);
+    fireEvent.click(await screen.findByTestId("expand-user-alice"));
+    await waitFor(() => expect(screen.getByTestId("git-id-input")).toHaveValue("alice-gh"));
   });
 
   it("gives a grant until the close of the day picked", async () => {
