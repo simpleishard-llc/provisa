@@ -14,7 +14,7 @@
 // term with it; turning it off unmarks the term. A Class or a Concept means no column, and a
 // draft without a definition governs nothing yet: the toggle is then off and says why.
 
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Popover, TextInput } from "@mantine/core";
 import { FingerprintPattern } from "lucide-react";
@@ -27,6 +27,14 @@ import { useRequiredFields } from "../form/useRequiredFields";
 import { PanelToggle } from "../list/PanelToggle";
 
 const PII_TAG_ID = "pii";
+
+/** A click in the reason form is the form's own. In the (...) menu the form stands inside the label
+ * that names the toggle, so a click on none of the form's controls would press the toggle. */
+function keepInForm(e: MouseEvent<HTMLDivElement>) {
+  e.stopPropagation();
+  const control = (e.target as HTMLElement).closest("button, a, input, label");
+  if (control === null || !e.currentTarget.contains(control)) e.preventDefault();
+}
 
 export function TermPiiToggle({
   term,
@@ -78,7 +86,6 @@ export function TermPiiToggle({
       opened={asking || (refusal !== null && on)}
       onChange={(opened) => !opened && close()}
       position="bottom-end"
-      withinPortal
       shadow="md"
       width={360}
       trapFocus
@@ -102,7 +109,7 @@ export function TermPiiToggle({
           />
         </span>
       </Popover.Target>
-      <Popover.Dropdown onClick={(e) => e.stopPropagation()}>
+      <Popover.Dropdown onClick={keepInForm}>
         <div data-testid="glossary-pii-form">
           <FormLayout>
             {!on && (

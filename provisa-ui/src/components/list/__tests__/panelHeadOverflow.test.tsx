@@ -317,7 +317,7 @@ function InMenu({ children }: { children: ReactNode }) {
 function AskingToggle({ onSave }: { onSave: () => void }) {
   const [asking, setAsking] = useState(false);
   return (
-    <Popover opened={asking} onChange={setAsking} withinPortal transitionProps={{ duration: 0 }}>
+    <Popover opened={asking} onChange={setAsking} transitionProps={{ duration: 0 }}>
       <Popover.Target>
         <span>
           <PanelToggle
