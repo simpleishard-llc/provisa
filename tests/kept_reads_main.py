@@ -32,9 +32,10 @@ from provisa.api import build_after_answer, http_graphql, otel_setup
 from provisa.core import model_epochs
 
 # Why a read was not kept, in the server's log.
-_why = logging.getLogger("provisa.api.http_graphql")
-_why.setLevel(logging.DEBUG)
-_why.addHandler(logging.StreamHandler())
+for _front in ("http_graphql", "http_sql"):
+    _why = logging.getLogger(f"provisa.api.{_front}")
+    _why.setLevel(logging.DEBUG)
+    _why.addHandler(logging.StreamHandler())
 
 # PyDLL keeps the GIL through the call, as no Python code can.
 _usleep = ctypes.PyDLL(None).usleep
@@ -170,11 +171,13 @@ otel_setup.query_counter = _counted
 otel_compat.register_query_instruments(_counted, _counted)
 
 
-async def _signals(_request: Request) -> JSONResponse:
-    """The GraphQL requests' server spans, newest first, and what was counted."""
+async def _signals(request: Request) -> JSONResponse:
+    """The server spans of the requests to ``path`` (GraphQL's when it names none), newest first,
+    and what was counted."""
+    name = f"POST {request.query_params.get('path', '/data/graphql')}"
     # REQ-2442: a span is put in the recent-spans view off the request path, after its response.
     assert otel_setup.spans_handed_on()
-    spans = [s for s in otel_setup.span_buffer.recent() if s["name"] == "POST /data/graphql"]
+    spans = [s for s in otel_setup.span_buffer.recent() if s["name"] == name]
     return JSONResponse({"spans": spans, "counted": _counted.given})
 
 
