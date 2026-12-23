@@ -61007,14 +61007,14 @@
   feature: replicas-and-freshness-landed-shape
   priority: MUST
   type: behavioral
-  description: 'A sqlite source is an adapter-fetched source like openapi or a checker: its rows are read
+  description: 'A sqlite source is an adapter-fetched source like openapi or a checker (amended 2026-12-23: for the reads the engine keeps, below): its rows are read
     from the file by the sqlite connector and landed in whatever materialize store the engine defines,
     by the event loop''s boot-create and refresh and by the query path''s residency prep. On Trino the
     landed replica is the registered address in the Postgres store, which is where Trino reads it. An
     engine that attaches the file in place (DuckDB) never materializes it. The registration-time migration
     into the control-plane Postgres, its mtime stale loop and the remigrate mutation are removed: they
     were the eager copy of an older design, wrote to one store regardless of the engine, and on a self-only
-    warehouse left the landed replica empty while the event loop read the source through the engine.'
+    warehouse left the landed replica empty while the event loop read the source through the engine. (Amended 2026-12-23, maintainer: "yes", to reading local SQLite files directly) A LOCAL FILE IS READ DIRECTLY. A read that touches only one SQLite source whose file is on the server''s own disk goes to the file itself (route DIRECT), on every engine, and is answered by the compiled adapter where that can keep it (REQ-2444). It is not landed first and does not wait for a landed copy. The answer is the one the engine gave: nested lists are objects, and a value of another type in a column answers as before. Reading never refuses a write to the file, and a write never fails a read, only because the other is under way. THE ENGINE KEEPS THE REST: a read that joins the source with another one, a remote file (REQ-1997), and a statement the direct path cannot answer. For those the landed replica, or the file attached in place, is as described above.'
   use_case: Every materialize of an unreachable source lands in the defined materialize store regardless
     of what it is. On Snowflake, Databricks and BigQuery the sqlite demo sources had never received a
     row.
