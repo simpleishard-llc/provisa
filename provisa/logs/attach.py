@@ -78,9 +78,11 @@ async def attach(state: Any, source_id: str, logs_source: str) -> None:
 
     The rows and the position are in place under the source before its table is: a table that
     was the source's first would be read from its files' start, by a build that found neither."""
+    from provisa.core import config_stamp
     from provisa.core.repositories import source as source_repo
     from provisa.core.repositories import table as table_repo
     from provisa.events.app_wiring import replica_write_lock_factory
+    from provisa.federation import replica_state
     from provisa.federation.registry_view import registered_sources, registered_tables
 
     offer = next((o for o in await offers(state, source_id) if o.logs_source == logs_source), None)
@@ -121,7 +123,7 @@ async def attach(state: Any, source_id: str, logs_source: str) -> None:
     )
     key = (table.source_id, table.schema_name, table.table_name)
     async with replica_write_lock_factory(state)(key):  # no pass over the log while it is moved
-        await _carry(state, reader, table, held.reading(source, now), now)
+        built = await _carry(state, reader, table, held.reading(source, now), now)
         async with state.model_db.acquire() as conn, conn.transaction():
             await source_repo.update_values(conn, source_id, {"mapping": mapping})
             await table_repo.update_values(
@@ -134,12 +136,22 @@ async def attach(state: Any, source_id: str, logs_source: str) -> None:
                     "log": settings.log.model_dump(),
                 },
             )
+            if built is not None:
+                # Recorded with the stamp of the model that has the table here: a convergence of
+                # the model before it, still running, would take the replica for one whose table
+                # is gone and retire it, and a retired replica is never refreshed again.
+                stamp = (await config_stamp.read_on(conn))[config_stamp.MODEL]
+                async with state.tenant_db.acquire() as here:
+                    await replica_state.record_adopted(here, [{**built, "model_stamp": stamp}])
 
 
-async def _carry(state: Any, reader: Any, table: Any, source: Any, now: Any) -> None:
+async def _carry(
+    state: Any, reader: Any, table: Any, source: Any, now: Any
+) -> dict[str, Any] | None:
     """Put the rows ``table`` has under ``reader``, and where its log was read to, under
-    ``source``, where it is ``now``: recorded as built there, from what its next build will take
-    it to be built from. A log not read yet has neither."""
+    ``source``, where it is ``now``. Returns the record of the replica they make, as built from
+    what its next build will take it to be built from; None for a log not read yet, which has
+    neither."""
     from provisa.federation import replica_state
     from provisa.federation.data_replicator import data_replicator
     from provisa.federation.replica_builds import store_identity
@@ -152,7 +164,7 @@ async def _carry(state: Any, reader: Any, table: Any, source: Any, now: Any) -> 
     async with state.tenant_db.acquire() as conn:
         record = await replica_state.read(conn, (reader.id, table.schema_name, table.table_name))
     if record is None or not record.exists_in(store_identity(state)):
-        return
+        return None
     reached = await Positions(state, reader).kept()  # before the rows: a row twice is one by key
     engine = state.federation_engine
     backend = engine.engine.backend
@@ -182,27 +194,21 @@ async def _carry(state: Any, reader: Any, table: Any, source: Any, now: Any) -> 
         outcome = await data_replicator(rows, target, party, batch_rows=BATCH_ROWS).run(progress)
     forget_ensured(address.schema, address.table)
     await Positions(state, source).replace(reached)
-    async with state.tenant_db.acquire() as conn:
-        await replica_state.record_adopted(
-            conn,
-            [
-                {
-                    "source_id": source.id,
-                    "schema_name": now.schema_name,
-                    "table_name": now.table_name,
-                    "rows_copied": outcome.rows_copied,
-                    "completed_rows": outcome.rows_copied,
-                    "content_hash": outcome.content_hash,
-                    "built_columns": [[name, ir_type] for name, ir_type in args.columns],
-                    "build_method": outcome.method,
-                    "load_kind": target.caps.load.value,
-                    "built_store": store_identity(state),
-                    "definition_hash": replica_definition(source, address, args),
-                    "completed_at": record.completed_at,
-                    "build_state": "idle",
-                }
-            ],
-        )
+    return {
+        "source_id": source.id,
+        "schema_name": now.schema_name,
+        "table_name": now.table_name,
+        "rows_copied": outcome.rows_copied,
+        "completed_rows": outcome.rows_copied,
+        "content_hash": outcome.content_hash,
+        "built_columns": [[name, ir_type] for name, ir_type in args.columns],
+        "build_method": outcome.method,
+        "load_kind": target.caps.load.value,
+        "built_store": store_identity(state),
+        "definition_hash": replica_definition(source, address, args),
+        "completed_at": record.completed_at,
+        "build_state": "idle",
+    }
 
 
 __all__ = ["AttachRefused", "Offer", "attach", "offers"]

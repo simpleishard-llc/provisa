@@ -172,7 +172,7 @@ def _marks(srv, table: str) -> list[str]:
         headers={"X-Provisa-Role": _ADMIN},
         timeout=120,
     )
-    _LAST[:] = [response.text[-2500:]]
+    _LAST[:] = [response.text[:2000]]
     if response.status_code != 200:
         return []  # not built yet; the wait says what the server said
     rows = response.json().get("data") or []
@@ -187,31 +187,10 @@ def _run(pg, mark: str) -> None:
         conn.execute(f"SELECT 'mark:{mark}'")  # pyright: ignore[reportArgumentType]
 
 
-def _diag(srv) -> str:
-    out = [
-        f"now {time.time()}",
-        f"tables {[t for t in _tables(srv).values() if 'log' in t['tableName'] or 'files' in t['tableName']]}",
-    ]
-    with psycopg.connect(srv.plane.pg.dsn(srv.plane.name), autocommit=True) as conn:
-        found = conn.execute(
-            "select table_schema, table_name from information_schema.tables where table_name in "
-            "('replica_state','node_state','event_queue','mail_sync_state') or table_name like '%node_state%'"
-            " or table_name like '%work%' or table_name like '%event%'"
-        ).fetchall()
-        for schema, name in found:
-            rows = conn.execute(
-                f'select row_to_json(t)::text from "{schema}"."{name}" t where t::text like \'%billing%\''  # type: ignore
-            ).fetchall()
-            out += [f"{schema}.{name}: {len(rows)}"] + [r[0][:900] for r in rows[-6:]]
-    return "\n".join(out)
-
-
 def _wait(condition, what: str, srv) -> None:
     deadline = time.monotonic() + 90
     while not condition():
-        assert time.monotonic() < deadline, (
-            f"{what}: {_LAST}\nDIAG\n{_diag(srv)}\nEND\n{srv.dump_stderr_debug()[-8000:]}"
-        )
+        assert time.monotonic() < deadline, f"{what}: {_LAST}\n{srv.dump_stderr_debug()[-8000:]}"
         time.sleep(0.5)
 
 
