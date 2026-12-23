@@ -29,6 +29,7 @@ import { putSecret, SecretExists, type Vault } from "../api/secrets";
 import { serverMessage } from "../i18n/serverMessage";
 import { signInSource, SignInRefused } from "../lib/sourceSignIn";
 import type { CredentialsAnswer, CredentialsForm } from "../mcp/clientTools";
+import { DestructiveConfirmButton } from "./form/DestructiveConfirmButton";
 import { FormField, FormFooter, FormLayout } from "./form/FormLayout";
 import { WRAP } from "./chatWrap";
 
@@ -134,24 +135,14 @@ export function ChatCredentials({
         {t("chatCredentials.signIn", { type: form.type_label })}
       </Button>
     ) : existing ? (
-      <Button
-        color="red"
+      <DestructiveConfirmButton
         onClick={() => void save(existing.secretName)}
         loading={working}
-        data-testid="chat-credentials-replace"
+        testId="chat-credentials-replace"
       >
         {t("chatCredentials.replace")}
-      </Button>
-    ) : (
-      <Button
-        type="submit"
-        disabled={!complete}
-        loading={working}
-        data-testid="chat-credentials-save"
-      >
-        {t("chatCredentials.save")}
-      </Button>
-    );
+      </DestructiveConfirmButton>
+    ) : undefined;
 
   return (
     <Box
@@ -266,6 +257,9 @@ export function ChatCredentials({
               </FormField>
             )}
             <FormFooter
+              submit={action === undefined}
+              saving={working}
+              saveProps={{ disabled: !complete, "data-testid": "chat-credentials-save" }}
               onCancel={() => onAnswer({ cancelled: true, references })}
               cancelProps={{ disabled: working && left.length > 0 }}
               action={action}

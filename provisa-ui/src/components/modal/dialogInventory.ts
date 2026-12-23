@@ -148,6 +148,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
   // ── Confirmations ──────────────────────────────────────────────────────────────────────────────
   "components/ConfirmDialog.tsx::#1": { kind: "confirm", what: "the shared confirmation" },
   "components/ChatPanel.tsx::#2": { kind: "confirm", what: "asks before Polly acts" },
+  "components/SecretHostConfirm.tsx::chatCredentials.otherHostTitle": {
+    kind: "confirm",
+    what: "asks before a secret saved for one host is sent to another (REQ-2457)",
+  },
   "components/DependentsDialog.tsx::dependentsDialog.title": {
     kind: "confirm",
     what: "why an object cannot be deleted yet: what still refers to it",

@@ -879,7 +879,6 @@
   "zh/chatCredentials.json::chatCredentials.replace": "Replace",
   "zh/chatCredentials.json::chatCredentials.replaceAsk": "Replacing {{name}} changes it for everything that uses it.",
   "zh/chatCredentials.json::chatCredentials.replaceAskHosts": "{{name}} was saved for {{saved}}. Replacing it changes it for everything that uses it, so the new value will be sent to {{saved}} as well as to {{used}}.",
-  "zh/chatCredentials.json::chatCredentials.save": "Save",
   "zh/chatCredentials.json::chatCredentials.saveFailed": "The secret was not saved.",
   "zh/chatCredentials.json::chatCredentials.saved": "{{name}} is saved.",
   "zh/chatCredentials.json::chatCredentials.savedNote": "Saved: {{names}}",

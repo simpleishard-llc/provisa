@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -118,6 +119,13 @@ class TestTheForm:
                     assert f.name in offered, (d.name, f.name)
             for name in offered:
                 assert NAME.fullmatch(rc.secret_name("9-a.b", name)), (d.name, name)
+
+    def test_the_form_has_a_label_for_every_field_it_can_ask_for(self):
+        """The form draws a field by the label under its name: one without would show its key."""
+        texts = Path(__file__).parents[2] / "provisa-ui/src/i18n/locales/en/chatCredentials.json"
+        labels = json.loads(texts.read_text())["chatCredentials"]["field"]
+        asked = {name for d in st.source_types() for name in rc.secret_fields(d)}
+        assert asked and not asked - set(labels)
 
     def test_a_field_that_only_chooses_the_kind_of_sign_in_is_not_a_secret(self):
         assert rc.secret_fields(st.source_type("cosmosdb")) == ["password"]

@@ -15,6 +15,7 @@ the driver says (REQ-2457 rule 6)."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import ssl
@@ -115,6 +116,11 @@ def test_a_skipped_listing_does_not_log_it(marker, caplog):
     assert "schemas of 's'" in caplog.text and marker not in caplog.text
 
 
+@contextlib.asynccontextmanager
+async def _no_vault():
+    yield
+
+
 @pytest.mark.parametrize("marker", MARKERS)
 async def test_create_source_says_the_sign_in_failed(control_plane, caplog, marker):
     async with _db(control_plane, source_signal="ttl", source_ttl=60) as db:
@@ -127,6 +133,7 @@ async def test_create_source_says_the_sign_in_failed(control_plane, caplog, mark
             p,
             patch("provisa.api.admin.capabilities.require_capability", return_value=None),
             patch("provisa.api.org_runtime.count_source_moves", new=AsyncMock()),
+            patch("provisa.core.secrets_store.bound_to_request_org", _no_vault),
             patch("provisa.api.admin.schema_mutation._add_source_pool", failing),
             patch("provisa.api.admin.schema_mutation.engine_unreachable", return_value=None),
             patch(
