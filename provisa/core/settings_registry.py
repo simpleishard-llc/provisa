@@ -445,8 +445,13 @@ def _resolve_map(
 
 def resolve(key: str) -> Resolved:
     """What the setting is now and where that comes from, by the resolution order."""
+    return _resolve_on(key, None)
+
+
+def _resolve_on(key: str, config: dict[str, Any] | None) -> Resolved:
+    """:func:`resolve`, with ``config`` in place of the config file in force."""
     s = setting(key)
-    return _resolve_from(s, _stated(_raws(s)))
+    return _resolve_from(s, _stated(_raws(s, config)))
 
 
 def _resolve_from(s: Setting, found: list[tuple[str, Any]]) -> Resolved:
@@ -872,7 +877,7 @@ def prospective(key: str, values: dict[str, Any], config: dict[str, Any] | None 
     else what it resolves to now. ``config``: read in place of the config file in force."""
     s = setting(key)
     if key not in values:
-        return _resolve_from(s, _stated(_raws(s, config))).value
+        return (resolve(key) if config is None else _resolve_on(key, config)).value
     raw = values[key]
     if raw is not None:
         return _dereferenced(s, parse(s, raw, "stored"))
