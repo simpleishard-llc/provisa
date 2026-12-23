@@ -59,13 +59,20 @@ def _find(request: Request):
 
 
 def _cost(request: Request, times: int) -> dict:
-    """Seconds one lookup takes, as elapsed time and as this thread's processor time."""
-    wall, cpu = time.perf_counter(), time.thread_time()
+    """Seconds one lookup takes, as elapsed time and as this thread's processor time.
+
+    The processor interval is read inside the elapsed one (wall, cpu ... cpu, wall): a thread that
+    never leaves the processor spends as much processor time as elapsed time, so an interval read
+    around the other's end would count time the elapsed one did not."""
+    wall_start = time.perf_counter()
+    cpu_start = time.thread_time()
     for _ in range(times):
         assert _find(request) is not None
+    cpu_end = time.thread_time()
+    wall_end = time.perf_counter()
     return {
-        "wall_us": (time.perf_counter() - wall) / times * 1e6,
-        "cpu_us": (time.thread_time() - cpu) / times * 1e6,
+        "wall_us": (wall_end - wall_start) / times * 1e6,
+        "cpu_us": (cpu_end - cpu_start) / times * 1e6,
     }
 
 

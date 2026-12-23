@@ -47,39 +47,61 @@ def books(monkeypatch) -> dict:
     return held
 
 
-def _refresh(monkeypatch, refresh, built: list[str] | None = None) -> None:
-    """The template's entity views refreshed by ``refresh`` (``views.refresh``), and each other
-    view that does not stand yet built once after (``views.first_builds``), recorded in ``built``."""
+@pytest.fixture(autouse=True)
+def first_builds(monkeypatch) -> list[tuple[str, str]]:
+    """Each first-builds pass, as (the org bound, what the scan book held of 'customer' then)."""
+    ran: list[tuple[str, str]] = []
 
-    async def first_builds(state) -> list[str]:
-        if built is not None:
-            built.append(require_current_org())
+    async def _first_builds(state) -> list[str]:
+        held = _entity_tables.scan_book().statuses.get("customer")
+        ran.append((require_current_org(), held.state if held else "none"))
         return []
 
-    monkeypatch.setattr(views, "refresh", refresh)
-    monkeypatch.setattr(views, "first_builds", first_builds)
+    monkeypatch.setattr(views, "first_builds", _first_builds)
+    return ran
 
 
-async def test_a_templates_entities_are_built_bound_to_it(monkeypatch, books):
+def _refresh(monkeypatch, refresh) -> None:
+    """The template's entity views refreshed by ``refresh``
+    (``_entity_tables.refresh_entities``)."""
+    monkeypatch.setattr(_entity_tables, "refresh_entities", refresh)
+
+
+async def test_a_templates_entities_are_built_bound_to_it(monkeypatch, books, first_builds):
     bound: list[tuple[str, set[str] | None, bool]] = []
-    built: list[str] = []
 
-    async def refresh(state, names, *, edges) -> set[str]:
+    async def refresh(names, *, edges) -> bool:
         bound.append((require_current_org(), names, edges))
         for name in ("customer", "document"):
             _entity_tables.scan_book().statuses[name] = ScanStatus("built")
-        return set()
+        return False
 
-    _refresh(monkeypatch, refresh, built)
+    _refresh(monkeypatch, refresh)
     assert await demo_templates.build_entities(_config("Customer", "document"), _TEMPLATE) == []
     # Its declared entities and every edge view, through the view machinery, then each entity
     # view that still does not stand (a built-in text entity's).
     assert bound == [(_TEMPLATE, {"customer", "document"}, True)]
-    assert built == [_TEMPLATE]
+    assert first_builds == [(_TEMPLATE, "built")]
+
+
+async def test_a_templates_other_entity_views_are_built_after_its_entities(
+    monkeypatch, books, first_builds
+):
+    """A domain's link view that only the demo's documents reach (a text target) belongs to no
+    entity's refresh. Built by nothing in the template, its sandbox was refused as the template's
+    record held no build of it (hasuramigration: entity_links__store, run 51074014586)."""
+
+    async def refresh(names, *, edges) -> bool:
+        _entity_tables.scan_book().statuses["customer"] = ScanStatus("built")
+        return False
+
+    _refresh(monkeypatch, refresh)
+    assert await demo_templates.build_entities(_config("customer"), _TEMPLATE) == []
+    assert first_builds == [(_TEMPLATE, "built")]
 
 
 async def test_a_demo_that_declares_no_entity_builds_none(monkeypatch, books):
-    async def refresh(state, names, *, edges) -> set[str]:
+    async def refresh(names, *, edges) -> bool:
         raise AssertionError("nothing to build")
 
     _refresh(monkeypatch, refresh)
@@ -87,7 +109,7 @@ async def test_a_demo_that_declares_no_entity_builds_none(monkeypatch, books):
 
 
 async def test_an_entity_that_cannot_be_built_is_named_with_why(monkeypatch, books):
-    async def refresh(state, names, *, edges) -> set[str]:
+    async def refresh(names, *, edges) -> bool:
         raise EntityRefreshFailed("customer", "no such table: customers")
 
     _refresh(monkeypatch, refresh)
@@ -97,9 +119,9 @@ async def test_an_entity_that_cannot_be_built_is_named_with_why(monkeypatch, boo
 
 
 async def test_an_entity_the_refresh_left_unbuilt_is_named(monkeypatch, books):
-    async def refresh(state, names, *, edges) -> set[str]:
+    async def refresh(names, *, edges) -> bool:
         _entity_tables.scan_book().statuses["customer"] = ScanStatus("built")
-        return set()
+        return False
 
     _refresh(monkeypatch, refresh)
     config = _config("customer", "document")
@@ -194,12 +216,12 @@ async def test_an_entity_another_build_is_building_is_read_once_that_build_finis
             await finish.wait()
             book.statuses["customer"] = ScanStatus("built")
 
-    async def refresh(state, names, *, edges) -> set[str]:
+    async def refresh(names, *, edges) -> bool:
         _entity_tables.scan_book().statuses["customer"] = ScanStatus("built")
         others.append(asyncio.create_task(other_build()))
         await building.wait()
         asyncio.get_running_loop().call_later(0.2, finish.set)
-        return set()
+        return False
 
     _refresh(monkeypatch, refresh)
     assert await demo_templates.build_entities(_config("customer"), _TEMPLATE) == []
@@ -226,13 +248,34 @@ async def test_an_entity_another_build_is_running_is_judged_once_that_build_ends
         finally:
             reset_current_org(token)
 
-    async def refresh(state, names, *, edges) -> set[str]:
+    async def refresh(names, *, edges) -> bool:
         # The preparation's own refresh lost the view's claim to the build under way.
         await running.wait()
         asyncio.get_running_loop().call_later(0.2, finish.set)
-        return set()
+        return False
 
     _refresh(monkeypatch, refresh)
     other = asyncio.create_task(other_build())
     assert await demo_templates.build_entities(_config("customer"), _TEMPLATE) == []
     await other
+
+
+def test_a_view_the_template_holds_unbuilt_is_named_with_what_its_record_holds():
+    """A sandbox was refused naming its template's link view as not built (hasuramigration, run
+    51051256062) and nothing of why: no record, a build under way, or a build that failed. Each is
+    named with what the record holds; a view built is not named."""
+    from datetime import UTC, datetime
+
+    from provisa.api.demo_replicas import not_built
+
+    until = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+    rows = [
+        {"mv_id": "built", "status": "fresh", "lease_until": None, "last_error": None},
+        {"mv_id": "building", "status": "refreshing", "lease_until": until, "last_error": None},
+        {"mv_id": "failed", "status": "stale", "lease_until": None, "last_error": "boom"},
+    ]
+    assert not_built(["built", "building", "failed", "absent"], rows) == [
+        "absent (no record)",
+        f"building (refreshing, its claim held until {until})",
+        "failed (stale: boom)",
+    ]

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import gc
 import os
+import threading
 import time
 import traceback
 import weakref
@@ -100,37 +101,102 @@ def _postgres_attaches(con) -> list | None:
         return None
 
 
-def _held_open(opened: list) -> list[str]:
+def _how(obj, dropped: set[int]) -> str:
+    """Whether ``obj`` was dropped without its close (unreachable, kept only by DEBUG_SAVEALL) or
+    is still held, and by what."""
+    return "dropped without a close" if id(obj) in dropped else f"held by {_holder(obj)}"
+
+
+def _app_frames() -> str:
+    """The frames of the current stack in Provisa's own code, with the thread running it."""
+    frames = [
+        f
+        for f in traceback.extract_stack()[:-2]
+        if "/provisa/" in f.filename and "/.venv/" not in f.filename
+    ]
+    return f"thread {threading.current_thread().name}:\n" + "".join(traceback.format_list(frames))
+
+
+def _held_open(opened: list, origins: dict[int, str]) -> list[str]:
     """Everything that can keep a PostgreSQL backend after the shutdown, each with its holder: a
-    native engine still holding a runtime, a DuckDB runtime not closed, and a DuckDB database the
-    app opened that is still open with a postgres attach (named by where it was opened). A pool's
-    idle connections are closed by its reaper a minute after their last use, so the server's own
-    list shows such a holder only when it was used just before the shutdown; these show it
-    always."""
+    native engine still holding a runtime, a DuckDB runtime not closed, a PostgreSQL connection
+    the app opened that is not closed, and a DuckDB database the app opened that is still open
+    with a postgres attach (named by where it was opened). A pool's idle connections are closed
+    by its reaper a minute after their last use, so the server's own list shows such a holder
+    only when it was used just before the shutdown; these show it always. A holder dropped
+    without its close (unreachable, freed only by the collector) is kept by DEBUG_SAVEALL and
+    named too: the collector freeing it is not its close."""
+    import psycopg
+
     from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
     from provisa.federation.native_backend import NativeEngineBackend
 
-    gc.collect()
-    held = []
-    for obj in gc.get_objects():
-        if isinstance(obj, NativeEngineBackend) and obj._runtime is not None:
-            held.append(f"{type(obj).__name__} still holds its runtime (held by {_holder(obj)})")
-        elif isinstance(obj, DuckDBFederationRuntime) and not obj._closed:
-            held.append(f"a DuckDB runtime not closed (held by {_holder(obj)})")
-    for ref, where in opened:
-        con = ref()
-        if con is None:
-            continue
-        attaches = _postgres_attaches(con)
-        if attaches:
-            held.append(f"a DuckDB database still attached to {attaches}, opened at:\n{where}")
+    gc.set_debug(gc.DEBUG_SAVEALL)
+    try:
+        gc.collect()
+        dropped = {id(o) for o in gc.garbage}
+        held = []
+        for obj in gc.get_objects():
+            if isinstance(obj, NativeEngineBackend) and obj._runtime is not None:
+                held.append(f"{type(obj).__name__} still holds its runtime ({_how(obj, dropped)})")
+            elif isinstance(obj, DuckDBFederationRuntime) and not obj._closed:
+                held.append(
+                    f"a DuckDB runtime not closed ({_how(obj, dropped)}), built at:\n"
+                    f"{vars(obj).get('_test_origin')}"
+                )
+            elif isinstance(obj, psycopg.Connection) and not obj.closed:
+                pid = obj.info.backend_pid
+                if pid in origins:
+                    held.append(
+                        f"PostgreSQL connection {pid} not closed ({_how(obj, dropped)}), opened at:\n"
+                        f"{origins[pid]}"
+                    )
+        # Inside the collection kept: a DuckDB database kept alive only by a dropped holder is
+        # still open here, and freed by the collect below.
+        for ref, where in opened:
+            con = ref()
+            if con is None:
+                continue
+            attaches = _postgres_attaches(con)
+            if attaches:
+                held.append(f"a DuckDB database still attached to {attaches}, opened at:\n{where}")
+    finally:
+        gc.set_debug(0)
+        gc.garbage.clear()
+        gc.collect()
     return held
+
+
+def _socket_holders() -> list[str]:
+    """Every process on this host with a connection to the server open, by pid: this process, one
+    of its children, or another. The server sees every one of them at the same address (the
+    container network's gateway), so only the host names which process holds a backend."""
+    import psutil
+
+    port = int(os.environ.get("PG_PORT", "5432"))
+    me = psutil.Process()
+    children = {c.pid for c in me.children(recursive=True)}
+    counts: dict[int | None, int] = {}
+    for c in psutil.net_connections("inet"):
+        if c.status == psutil.CONN_ESTABLISHED and c.raddr and c.raddr.port == port:
+            counts[c.pid] = counts.get(c.pid, 0) + 1
+    out = []
+    for pid, n in sorted(counts.items(), key=lambda kv: str(kv[0])):
+        if pid == me.pid:
+            who = "this process"
+        elif pid in children:
+            who = f"child {' '.join(psutil.Process(pid).cmdline())[:300]}"
+        elif pid is None:
+            who = "a process this user cannot read"
+        else:
+            who = f"other {' '.join(psutil.Process(pid).cmdline())[:300]}"
+        out.append(f"pid {pid} ({who}): {n} connection(s)")
+    return out
 
 
 async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open(monkeypatch):
     os.environ.setdefault("PG_PASSWORD", "provisa")
-    from provisa.api.app import _load_and_build, create_app
-    from provisa.core import engine_memory, model_change
+    from provisa.core import engine_memory
 
     # Every DuckDB database the app opens, by where it was opened, so one left open is named.
     opened: list = []
@@ -142,7 +208,40 @@ async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open(monkeyp
         return con
 
     monkeypatch.setattr(engine_memory, "connect", _recorded)
-    server = _server()
+
+    # Every DuckDB runtime the app builds, by where it was built.
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+
+    init = DuckDBFederationRuntime.__init__
+
+    def _built(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        self._test_origin = _app_frames()
+
+    monkeypatch.setattr(DuckDBFederationRuntime, "__init__", _built)
+
+    # Every PostgreSQL connection the app's SQLAlchemy pools open, by its backend pid.
+    import psycopg
+
+    origins: dict[int, str] = {}
+
+    def _connected(dbapi_connection, _record):
+        if isinstance(dbapi_connection, psycopg.Connection):
+            origins[dbapi_connection.info.backend_pid] = _app_frames()
+
+    sa.event.listen(sa.engine.Engine, "connect", _connected)
+    try:
+        await _lifespan_and_reapply(_server(), opened, origins)
+    finally:
+        sa.event.remove(sa.engine.Engine, "connect", _connected)
+
+
+async def _lifespan_and_reapply(server: sa.Engine, opened: list, origins: dict[int, str]) -> None:
+    """Run the app's lifespan with a re-applied config inside it, then assert nothing it opened
+    is still connected or held."""
+    from provisa.api.app import _load_and_build, create_app
+    from provisa.core import model_change
+
     with server.connect() as conn:
         started = conn.execute(sa.text("SELECT now()")).scalar()
     app = create_app()
@@ -154,7 +253,10 @@ async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open(monkeyp
             await _load_and_build()
     left = _left_after_exit(server, started)
     server.dispose()
-    held = _held_open(opened)
+    sockets = _socket_holders() if left else []
+    held = _held_open(opened, origins)
+    named = {pid: origins[pid] for pid, *_ in left if pid in origins}
     assert left == [] and held == [], (
-        f"backends still connected after shutdown: {left}; held open: {held}"
+        f"backends still connected after shutdown: {left}; opened at: {named}; "
+        f"connections to the server by process: {sockets}; held open: {held}"
     )

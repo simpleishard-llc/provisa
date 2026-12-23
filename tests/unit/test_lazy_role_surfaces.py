@@ -546,3 +546,39 @@ def test_replacing_a_part_builds_no_role_it_drops() -> None:
     install_surface(runtime, "data_writer", lazy)
     runtime.contexts = {}
     assert "data_writer" not in runtime.surfaces and not lazy.built
+
+
+@pytest.mark.asyncio
+async def test_the_warm_up_leaves_requests_three_quarters_of_the_loop(monkeypatch) -> None:
+    """After a role's build the warm-up pauses three times as long as the build held the loop, so
+    a read beside it that needs the loop often is not held for the whole warm-up (e2e
+    source-to-query, run 51222388776: the tables list waited 6-14 s for it)."""
+    import asyncio
+    import time
+
+    from provisa.api import app_loaders
+
+    held: list[float] = []
+    pauses: list[float] = []
+
+    def _build() -> object:
+        began = time.perf_counter()
+        time.sleep(0.04)
+        held.append(time.perf_counter() - began)
+        return object()
+
+    async def _pause(seconds: float) -> None:
+        pauses.append(seconds)
+
+    inputs = {"tables": []}
+    runtime = SimpleNamespace(
+        org_id="default",
+        role_build_inputs=inputs,
+        surfaces={role: LazySurface(role, _build) for role in ("analyst", "steward")},
+    )
+    monkeypatch.setattr(asyncio, "sleep", _pause)
+    await app_loaders.warm_role_surfaces(runtime, inputs, build=None)
+    waits = [p for p in pauses if p > 0]  # the loop's own sleep(0) yields are not pauses
+    assert len(waits) == 2
+    for took, pause in zip(held, waits):
+        assert pause >= 3 * took * 0.99, (took, pause)

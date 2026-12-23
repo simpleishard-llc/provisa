@@ -105,7 +105,7 @@ def pdf(
     writer = PdfWriter(clone_from=PdfReader(io.BytesIO(raw)))
 
     def add(mark: Mark, parent=None) -> None:
-        item = writer.add_outline_item(mark.title, mark.page, parent=parent)
+        item = writer.add_outline_item(title=mark.title, page_number=mark.page, parent=parent)
         for inner in mark.under:
             add(inner, item)
 

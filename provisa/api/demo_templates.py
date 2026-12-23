@@ -287,13 +287,24 @@ async def documents_template(demo: "PublishedDemo", org_id: str) -> list[str]:
     2026-12-18): each file its documents manifest lists, kept in its domains and cited by the
     terms and tagged objects the manifest names (provisa.api.demo_context.load_documents). The
     files are in the demo's folder and so in its bundle; a sandbox is cloned with its template's
-    library (env_copy.copy_term_scans). Returns what kept them from loading; empty when the demo
-    ships no documents or they loaded."""
+    library (env_copy.copy_term_scans).
+
+    Once they load, the library's tables are built (REQ-2282: domain_tables.first_builds) and the
+    demo's entities (:func:`build_entities`, REQ-2281), their one build in a template's
+    preparation: a domain the documents reach is a text target, whose link view the model declares
+    only now, and it reads the domain's sections table. Built by nothing in the template, the
+    record its sandbox is given held no build of it, and the sandbox was refused (hasuramigration:
+    entity_links__store, run 51095907360).
+
+    Returns what kept them from loading, or the entities or entity views then not built, each
+    with why; empty when the demo ships no documents or they loaded and every entity view is
+    built."""
     import logging
 
     from provisa.api import demo_context
     from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.reference_library import domain_tables
 
     directory = demo_context.manifest_directory(demo.directory)
     if directory is None:
@@ -306,7 +317,32 @@ async def documents_template(demo: "PublishedDemo", org_id: str) -> list[str]:
     finally:
         reset_current_org(token)
     logging.getLogger(__name__).info("demo template %s: %d documents loaded", demo.name, written)
-    return []
+    token = set_current_org(org_id)
+    try:
+        await domain_tables.first_builds(state)
+    finally:
+        reset_current_org(token)
+    failed = await build_entities(template_seed(org_id), org_id)
+    if failed:
+        return failed
+    return await entity_views_unbuilt(org_id)
+
+
+async def entity_views_unbuilt(org_id: str) -> list[str]:
+    """Each entity view registered in template ``org_id`` its record does not hold as built, with
+    why (REQ-2281): a failed build of one is recorded on the view, not raised, and its sandbox is
+    refused it (demo_replicas.carry_entity_view_builds). Named here, the template is not ready."""
+    from provisa.api.app import state
+    from provisa.api.demo_template_views import _unbuilt
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.entities.views import view_of_build
+
+    token = set_current_org(org_id)
+    try:
+        ids = {mv.id for mv in state.mv_registry.all() if view_of_build(mv) is not None}
+        return await _unbuilt(state, ids, {})
+    finally:
+        reset_current_org(token)
 
 
 def demo_entities(config: Any) -> list[str]:
@@ -321,10 +357,11 @@ async def build_entities(config: Any, org_id: str) -> list[str]:
     entity views are left out of its event loop (app_wiring._views_built_here), and a sandbox
     opened before they stood refused every read of one as no registered table. Its declared
     entities' views and every edge view are refreshed through the materialized view machinery,
-    then each other entity view that does not stand yet (a built-in text entity's) is built once.
+    then each other entity view that does not stand yet (a built-in text entity's, a link
+    view of a domain only its documents reach) is built once.
     Returns the entities not built, each with why; empty when every one is or the demo declares
     none."""
-    from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, scan_book
+    from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, refresh_entities, scan_book
     from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.entities import views
@@ -336,7 +373,12 @@ async def build_entities(config: Any, org_id: str) -> list[str]:
         return []
     token = set_current_org(org_id)
     try:
-        await views.refresh(state, set(names), edges=True)
+        # Registered, seeded and on the model as stored before any build (refresh_entities): the
+        # second pass, after the documents load, replaces the rows of views they redefined.
+        await refresh_entities(set(names), edges=True)
+        # Then each other entity view that is not built yet, once: a domain's link view that only
+        # a document reaches (a text target, entities.views.declared) belongs to no entity's
+        # refresh, and its sandbox is given its build (demo_replicas.carry_entity_view_builds).
         await views.first_builds(state)
         statuses = {}
         for name in names:
@@ -2197,14 +2239,29 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
         visitor_region,
     )
 
+    from provisa.api import demo_context
     from provisa.api.demo_template_views import build_view, build_views
 
     if not exporting:
-        # REQ-2281: its entities, before its views: a golden record's view reads its entity's hub.
-        failed_entities = await build_entities(template_seed(org_id), org_id)
+        # REQ-2201: its scans for terms, whose documents its library's tables hold too. Scans that
+        # do not load leave the template not ready, as a replica that fails to land does.
+        failed_scans = await scan_template(demo, org_id)
+        if failed_scans:
+            log.error("demo template %s: scans not loaded: %s", demo.name, failed_scans)
+            return False
+        # REQ-2281: its entities, once, before its views: a golden record's view reads its
+        # entity's hub. REQ-1858 (amended 2026-12-18): after the documents its folder ships, whose
+        # domains are text targets the entities' views read (documents_template builds both). Built
+        # before the documents and again after them, every entity view was built twice.
+        if demo_context.manifest_directory(demo.directory) is None:
+            failed_entities = await build_entities(template_seed(org_id), org_id)
+        else:
+            failed_entities = await documents_template(demo, org_id)
         if failed_entities:
             log.error(
-                "demo template %s: entities not built: %s", demo.name, "; ".join(failed_entities)
+                "demo template %s: documents not loaded or entities not built: %s",
+                demo.name,
+                "; ".join(failed_entities),
             )
             return False
     if not exporting and not regional():
@@ -2289,16 +2346,6 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
         failed_runs = await profile_template(demo, org_id)
         if failed_runs:
             log.error("demo template %s: profile runs not loaded: %s", demo.name, failed_runs)
-            return False
-        # REQ-2201: and its scans for terms, as its profile runs.
-        failed_scans = await scan_template(demo, org_id)
-        if failed_scans:
-            log.error("demo template %s: scans not loaded: %s", demo.name, failed_scans)
-            return False
-        # REQ-1858 (amended 2026-12-18): and the documents its folder ships, as its scans.
-        failed_documents = await documents_template(demo, org_id)
-        if failed_documents:
-            log.error("demo template %s: documents not loaded: %s", demo.name, failed_documents)
             return False
     token = set_current_org(org_id)
     try:

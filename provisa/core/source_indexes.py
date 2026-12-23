@@ -42,7 +42,8 @@ NULL: an ORDER BY of one needs no key for its nulls, and so can follow an index
 were when it was made. Where they cannot be read none counts, and the log says why.
 
 A source is read on the schedule only when it answered a query since it was last read (each direct
-statement of it asks its :func:`turn`): one that pauses when idle and bills while awake (Azure SQL,
+statement of it asks its :func:`turn`, and each read of it the compiled adapter serves is counted by
+:func:`answered_in`, REQ-2404 amended 2026-12-23): one that pauses when idle and bills while awake (Azure SQL,
 Synapse, Fabric, a warehouse) is not woken by Provisa alone. A source nobody queried in a period
 is quiet: what was read of it is dropped, so a plan keeps the form that needs none of it, and the
 next query of it reads it again beside itself, detached; the plans made before that read lands keep
@@ -54,6 +55,7 @@ that form, and its landing makes them again. A build of the model reads no quiet
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -165,6 +167,8 @@ Indexes = Mapping[tuple[str, str], TableIndexes | tuple[tuple[str, ...], ...]]
 
 #: How often the indexes are read again (REQ-2404, amended 2026-12-13).
 MINUTES = 5
+#: Names another period, in minutes, for a test of what the schedule does over several of them.
+MINUTES_ENV = "PROVISA_SOURCE_INDEXES_MINUTES"
 JOB_ID = "source_indexes"
 
 #: The turn of Provisa's own copies, beside each source's by its id.
@@ -426,10 +430,32 @@ def turn(state: Any, source_id: str | None) -> int:
     held = _held(state)
     if source_id is None:
         return held.turns.get(_COPIES, 0)
+    answered(state, source_id)
+    return held.turns.get(source_id, 0)
+
+
+def answered(state: Any, source_id: str) -> None:
+    """Counts ``source_id`` as in use: a read of it was served. One that was quiet is read again,
+    detached."""
+    held = _held(state)
     # A state that carries no runtime reads no source, so none is in use there (``_held``).
     if held is not _NONE:
         _answered(state, held.use, source_id)
-    return held.turns.get(source_id, 0)
+
+
+def answered_in(state: Any, org_id: str, source_id: str) -> None:
+    """A read of ``source_id`` served for ``org_id``'s production environment with no compile (the
+    compiled adapter serves none of another, ``kept_reads.check_org``), counted as
+    :func:`answered` (REQ-2404, amended 2026-12-23). An org dropped since has nothing to keep."""
+    if state.org_registry.get(org_id) is None:
+        return
+    org = set_current_org(org_id)
+    env = set_current_env(None)
+    try:
+        answered(state, source_id)
+    finally:
+        reset_current_env(env)
+        reset_current_org(org)
 
 
 def _answered(state: Any, use: _Use, source_id: str) -> None:
@@ -737,10 +763,19 @@ def schedule(scheduler: Any) -> None:
 
     scheduler.add_job(
         read_every_runtime,
-        trigger=IntervalTrigger(minutes=MINUTES),
+        trigger=IntervalTrigger(seconds=period_s()),
         id=JOB_ID,
         name="sources:indexes",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
     )
+
+
+def period_s() -> int:
+    """The seconds the indexes are read again after: :data:`MINUTES`, which REQ-2404 states,
+    unless :data:`MINUTES_ENV` names another number of minutes for a test."""
+    named = os.environ.get(MINUTES_ENV)
+    # REQ-2404 (amended 2026-12-13) states 5 minutes; the setting exists only for a test to run
+    # several periods in its time (REQ-2404, amended 2026-12-23).
+    return round((MINUTES if named is None else float(named)) * 60)

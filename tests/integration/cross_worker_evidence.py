@@ -28,6 +28,7 @@ import argparse
 import http.client
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.unit.table_version import VERSIONS_QUERY, version_in
@@ -72,15 +73,28 @@ class Worker:
 
 
 def one_connection_per_worker(port: int, workers: int) -> list[Worker]:
+    """One keep-alive connection pinned to each worker process.
+
+    Connections are opened in simultaneous bursts and all held until every worker is found: the
+    workers share one listening socket, and the kernel hands a lone connection to whichever
+    worker it woke last — opened one at a time, hundreds can land on the same few workers.
+    """
     seen: dict[str, Worker] = {}
-    for _ in range(400):
-        w = Worker(port)
-        if w.boot_id in seen:
+    spare: list[Worker] = []
+    try:
+        for _ in range(25):
+            with ThreadPoolExecutor(max_workers=32) as pool:
+                burst = list(pool.map(lambda _i: Worker(port), range(32)))
+            for w in burst:
+                if w.boot_id in seen:
+                    spare.append(w)
+                else:
+                    seen[w.boot_id] = w
+            if len(seen) == workers:
+                break
+    finally:
+        for w in spare:
             w.conn.close()
-        else:
-            seen[w.boot_id] = w
-        if len(seen) == workers:
-            break
     return list(seen.values())
 
 

@@ -604,3 +604,38 @@ async def test_a_bitemporal_views_history_the_template_holds_no_build_of_carries
     sandbox = SimpleNamespace(tenant_db=states[_SANDBOX], mv_registry=MVRegistry())
     assert await settle(sandbox, [mv]) == [mv]
     assert not mv.holds_its_own
+
+
+@pytest.mark.asyncio
+async def test_a_carried_view_redefined_since_its_first_model_holds_rows_of_another_definition(
+    data_dir, states
+):
+    """Demo bundles run 51082956835 (retail): a sandbox's entity views, carried fresh with their
+    template's record, stayed 'stale' and were never built again. A later model build of the
+    sandbox defined them otherwise (app_rebuild: not what their rows were built for), and the
+    record copied in with no definition was then taken as of the view's new definition: their
+    rows passed as their own, so no rebuild was started. Rows copied in are of the definition the
+    first model here gave the view (app_rebuild._restate_definitions), whatever it is now."""
+    from provisa.mv.view_rebuild import settle
+
+    _template_log(data_dir)
+    await _record_appended(states[_TEMPLATE], "view-views.view_order_margins", "fresh")
+    await demo_replicas.copy_views_to_sandbox(_TEMPLATE, _SANDBOX, _LOG)
+    mv = _order_margins()
+    registry = MVRegistry()
+    registry.register(mv)
+    # The sandbox's first model: rows carried in, fresh, of the definition it gives the view.
+    mv.status = MVStatus.FRESH
+    first = mv.built = mv.settled = mv.definition
+    # A later model build defines it otherwise.
+    mv.semantic_sql = mv.sql = "SELECT order_id, 1 AS line FROM provisioning.orders"
+    mv.settled, mv.status = None, MVStatus.STALE
+    assert mv.definition != first
+
+    sandbox = SimpleNamespace(tenant_db=states[_SANDBOX], mv_registry=registry)
+    assert await settle(sandbox, [mv]) == [mv]
+    assert mv.built_for_another
+    assert not mv.holds_its_own
+    async with states[_SANDBOX].acquire() as conn:
+        [row] = (await conn.execute_core(select(mv_build_state))).fetchall()
+    assert row.materialized_definition_version == first.version

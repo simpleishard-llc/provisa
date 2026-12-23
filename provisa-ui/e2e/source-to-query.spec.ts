@@ -755,6 +755,14 @@ test.describe("source to query through the UI (REQ-1671)", () => {
     // minus the spec filename (config/provisa-install.yaml: path = base_url + "/openapi.json").
     const specUrl = await existingSourcePath(page, "petstore-api");
     const baseUrl = specUrl.replace(/\/openapi\.json$/, "");
+    // The spec is loaded once, by the create step. Saving the edit form loads it again (and
+    // rebuilds the model twice), which took this case past its bound on a slow runner (run
+    // 51126095508: about 198 s), so the landing clock below is not set through that form.
+    let registrations = 0;
+    page.on("request", (req) => {
+      if (req.method() === "POST" && new URL(req.url()).pathname === "/admin/openapi/register")
+        registrations += 1;
+    });
 
     // 1. Sources form — spec path/URL + base URL, no separate table step at this point
     await openSourcesForm(page);
@@ -762,9 +770,20 @@ test.describe("source to query through the UI (REQ-1671)", () => {
     await page.getByTestId("sources-type-select").selectOption("openapi");
     await page.getByTestId("openapi-spec-path-input").fill(specUrl);
     await page.getByTestId("openapi-base-url-input").fill(baseUrl);
-    // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
-    await setSourceCacheTtl(page, 300);
     await submitSourceAndExpectListed(page, sourceId);
+    // REQ-1907: the native engine serves this source from a replica — it needs a landing clock,
+    // set by the same mutation the edit form's Load and timeliness section saves it with.
+    const ttl = await page.request.post("/admin/graphql", {
+      data: {
+        query:
+          "mutation($id: String!) { updateSourceCache(sourceId: $id, cacheEnabled: true, cacheTtl: 300) { success message } }",
+        variables: { id: sourceId },
+      },
+    });
+    expect(ttl.ok(), await ttl.text()).toBeTruthy();
+    const ttlResult = (await ttl.json()).data.updateSourceCache;
+    expect(ttlResult.success, ttlResult.message).toBeTruthy();
+    expect(registrations).toBe(1);
 
     // 2. Register Table form — pick one operation as a table, same picker every other type uses.
     // The shipped petstore-api already has getInventory in pet-store, and a table's SQL address is
