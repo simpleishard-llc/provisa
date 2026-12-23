@@ -777,10 +777,12 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
             # block-sampled profile statement became a whole-table read.
             sample=node.args.get("sample"),
         )
-        for hung in ("joins", "laterals", "pivots"):
-            # What the statement hangs on the ref (``a JOIN b JOIN c ON .. ON ..``: ``c`` on ``b``).
-            if node.args.get(hung):
-                new_tbl.set(hung, node.args[hung])
+        if isinstance(node.parent, exp.Join):
+            # The JOINs written on a joined ref: ``a JOIN b JOIN c ON .. ON ..`` hangs ``c`` on
+            # ``b``. Those of a parenthesised group (a row rule's: a statement's is flattened or
+            # refused, stage2.parenthesised_join_tables) are not carried: ClickHouse reads a name
+            # of the group as the row's, and serves rows the rule excludes.
+            new_tbl.set("joins", node.args.get("joins"))
         if node.meta.get(RULE_FREE):
             new_tbl.meta[RULE_FREE] = True
         return new_tbl
