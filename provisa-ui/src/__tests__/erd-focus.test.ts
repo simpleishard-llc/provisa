@@ -75,7 +75,13 @@ describe("a link to the ERD view", () => {
   });
 
   it("is Open in ERD's for a graph's table: focused on it, its panel open", () => {
-    const node = { id: "t:12", type: "table", label: "sales.orders" } as GraphNode;
+    // Drawn by its alias, found by its registered name.
+    const node = {
+      id: "t:12",
+      type: "table",
+      label: "sales.purchases",
+      registered: "sales.orders",
+    } as GraphNode;
     expect(erdHref(node)).toBe("/tables?view=erd&objects=sales.orders&table=12");
   });
 });

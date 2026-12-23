@@ -39,6 +39,7 @@ import { GlossaryRelationships } from "./GlossaryRelationships";
 import { TermGroundingChip, TermRoleBadge, TermStatusBadge } from "./TermRoleBadge";
 import { RetiredTermRecord } from "./RetiredTermRecord";
 import { TermDocuments } from "./TermDocuments";
+import { servedColumnName, servedTableName } from "../../lib/servedNames";
 import { DefinedSections } from "../DefinedSections";
 import { OntologySnippet } from "../graph3d/OntologyGraph";
 import { termPreset } from "../graph3d/ontologyPresets";
@@ -309,11 +310,11 @@ export function TermReadView({
             minWidth={480}
             rows={term.refs}
             columns={[
-              { key: "column", label: t("glossaryTab.colColumn"), sortValue: (r) => r.column_name },
+              { key: "column", label: t("glossaryTab.colColumn"), sortValue: servedColumnName },
               {
                 key: "table",
                 label: t("glossaryTab.colTable"),
-                sortValue: (r) => r.alias || r.table_name,
+                sortValue: servedTableName,
               },
               {
                 key: "source",
@@ -341,7 +342,7 @@ export function TermReadView({
                 <Table.Td>
                   <Group gap="xs" wrap="nowrap">
                     <EntityLink kind="column" id={ref.column_name} table={ref.table_id}>
-                      {ref.column_name}
+                      {servedColumnName(ref)}
                     </EntityLink>
                     {flowsToText && !ref.text && (
                       <Badge
@@ -357,7 +358,7 @@ export function TermReadView({
                 </Table.Td>
                 <Table.Td>
                   <EntityLink kind="table" id={ref.table_id}>
-                    {ref.alias || ref.table_name}
+                    {servedTableName(ref)}
                   </EntityLink>
                 </Table.Td>
                 <Table.Td>{entityName("source", ref.source_id)}</Table.Td>

@@ -217,6 +217,10 @@ tables:
   schema: org_default
   table: _term_refs
   columns:
+  - name: column_alias
+    data_type: text
+    visible_to:
+    - viewer
   - name: column_key
     data_type: text
     visible_to:
@@ -239,6 +243,10 @@ tables:
     visible_to:
     - viewer
   - name: source_id
+    data_type: text
+    visible_to:
+    - viewer
+  - name: table_alias
     data_type: text
     visible_to:
     - viewer

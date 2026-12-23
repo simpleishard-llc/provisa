@@ -98,6 +98,8 @@ from provisa.security.masking import is_text_type
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from provisa.core.database import Connection
 
 #: The right that grounds a column to an entity's term and confirms its role, in the column's
@@ -893,10 +895,46 @@ async def foreign_keys(conn: "Connection", rows: list[dict]) -> dict[tuple[int, 
             continue
         out[source] = {
             "relationship": rel_id,
+            "table_id": target[0],
             "table_name": names[target[0]],
             "column_name": target[1],
         }
     return out
+
+
+async def table_aliases(conn: "Connection", ids: "Iterable[int]") -> dict[int, str | None]:
+    """The alias of each registered table of ``ids``, None where none is set."""
+    rows = (
+        await conn.execute_core(
+            select(registered_tables.c.id, registered_tables.c.alias).where(
+                registered_tables.c.id.in_(sorted(set(ids)))
+            )
+        )
+    ).fetchall()
+    return {r.id: r.alias for r in rows}
+
+
+async def served_aliases(
+    conn: "Connection", places: "Iterable[tuple[int, str]]"
+) -> dict[tuple[int, str], dict[str, str | None]]:
+    """The aliases SQL serves each ``(table_id, column_name)`` of ``places`` by, None where none is
+    set: its table's (``alias``) and its own (``column_alias``). What a person is shown in place of
+    the registered names, which stay what finds the table and the column."""
+    wanted = set(places)
+    ids = sorted({t for t, _ in wanted})
+    tables = await table_aliases(conn, ids)
+    columns = {
+        (r.table_id, r.column_name): r.alias
+        for r in (
+            await conn.execute_core(
+                select(
+                    table_columns.c.table_id, table_columns.c.column_name, table_columns.c.alias
+                ).where(table_columns.c.table_id.in_(ids))
+            )
+        ).fetchall()
+    }
+    # A grounding may outlive its column (term_groundings' outer join): it has no alias then.
+    return {(t, c): {"alias": tables[t], "column_alias": columns.get((t, c))} for t, c in wanted}
 
 
 @once

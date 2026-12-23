@@ -50,6 +50,15 @@ vi.mock("../../../hooks/useAdminQueries", () => ({
         withdrawn: false,
         columns: [column("email", "varchar")],
       },
+      // Served by its alias, as its nm column is; its akas column has none.
+      {
+        id: 8,
+        domainId: "crm",
+        tableName: "get_akas",
+        alias: "known_as",
+        withdrawn: false,
+        columns: [{ ...column("nm", "varchar"), alias: "name" }, column("akas", "varchar")],
+      },
       {
         id: 6,
         domainId: "crm",
@@ -87,6 +96,11 @@ const HELD: AliasListDraft = {
   canonical: "crm.nicknames.canon",
   alias: "crm.nicknames.nick",
   score: "crm.nicknames.conf",
+  shown: {
+    canonical: "crm.nicknames.canon",
+    alias: "crm.nicknames.nick",
+    score: "crm.nicknames.conf",
+  },
 };
 const HIDDEN: AliasListDraft = {
   table_id: 9,
@@ -252,6 +266,25 @@ describe("AliasesFields", () => {
         cutoff: null,
       },
     ]);
+  });
+
+  it("shows columns by the names SQL serves them by, and sends their addresses", async () => {
+    const user = userEvent.setup();
+    const added = {
+      added: true as const,
+      canonical: "crm.get_akas.nm",
+      alias: "crm.get_akas.akas",
+      score: null,
+      cutoff: null,
+    };
+    const onChange = renderFields([added]);
+    expect(screen.getByTestId("entity-edit-alias-list-0").textContent).toContain(
+      "crm.known_as.akas matches as crm.known_as.name",
+    );
+    await choose(user, "entity-edit-alias-list-canonical", "crm.known_as.name");
+    await choose(user, "entity-edit-alias-list-alias", "crm.known_as.akas");
+    await user.click(screen.getByTestId("entity-edit-alias-list-add"));
+    expect(onChange).toHaveBeenCalledWith([added, added]);
   });
 });
 

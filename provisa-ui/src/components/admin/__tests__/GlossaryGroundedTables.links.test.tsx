@@ -29,13 +29,15 @@ const grounded: GlossaryTermTable[] = [
     source_id: "sales-pg",
     schema_name: "public",
     table_name: "orders",
+    alias: null,
     domain_id: "sales",
   },
   {
     table_id: 31,
     source_id: "crm",
     schema_name: "public",
-    table_name: "accounts",
+    table_name: "acct_v2",
+    alias: "accounts",
     domain_id: "crm",
   },
 ];
@@ -53,7 +55,8 @@ const view = () => (
 describe("a term's grounded tables, read", () => {
   beforeEach(() => window.localStorage.clear());
 
-  it("links each table to its table's page", async () => {
+  // orders has no alias; acct_v2 is served as accounts.
+  it("links each table to its table's page, named as SQL serves it", async () => {
     auth.capabilities = ["table_registration"];
     render(view());
     const list = await screen.findByTestId("glossary-grounded-tables-list");

@@ -55,6 +55,8 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   table_id: 1,
   table_name: "customers",
   column_name: "email",
+  alias: null,
+  column_alias: null,
   data_type: "varchar",
   integer: false,
   text: true,
@@ -446,6 +448,9 @@ describe("TermEntityAction", () => {
         relationship: "orders-customers",
         table_name: "customers",
         column_name: "id",
+        alias: null,
+        column_alias: null,
+        table_id: 1,
       },
     });
     api.fetchTermGroundings.mockResolvedValue(listing([NAME, FK]));

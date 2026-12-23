@@ -14,6 +14,7 @@
 // graph's own columns are while it stays expanded.
 
 import { operation, rootField, rowsOf, type MetaReader } from "../../api/metaGraph";
+import { modelColumnLabel } from "../../naming";
 import type { GraphData } from "./graphModel";
 import { COLUMN_FACTS, columnFacts, facts, type ColumnFacts } from "./columnFacts";
 
@@ -21,10 +22,12 @@ import { COLUMN_FACTS, columnFacts, facts, type ColumnFacts } from "./columnFact
 export interface TableColumnsRow {
   id: number;
   tableName: string;
+  alias?: string | null;
   domainId: string;
   tableColumns?:
     | (ColumnFacts & {
         columnName: string;
+        alias?: string | null;
         columnKey: string;
         sensitivity?: { tags: string }[] | null;
       })[]
@@ -49,12 +52,12 @@ export function tableColumnsField(m: MetaReader, tables: string[]): string | nul
     m,
     "registered_tables",
     {
-      fields: ["id", "table_name", "domain_id"],
+      fields: ["id", "table_name", "alias", "domain_id"],
       rels: {
         tableColumns: {
           to: "table_columns",
           sel: {
-            fields: ["column_name", "column_key", ...COLUMN_FACTS],
+            fields: ["column_name", "alias", "column_key", ...COLUMN_FACTS],
             rels: { sensitivity: { sel: { fields: ["tags"] } } },
           },
         },
@@ -82,7 +85,7 @@ export function withTableColumns(g: GraphData, rows: TableColumnsRow[]): GraphDa
       nodes.push({
         id: cid,
         type: "column",
-        label: `${t.tableName}.${c.columnName}`,
+        label: modelColumnLabel(t, c),
         parent: tid,
         domains: [t.domainId],
         inProduct: held,

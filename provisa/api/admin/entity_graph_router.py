@@ -38,7 +38,7 @@ from provisa.api.admin.capabilities import (
 )
 from provisa.api.engine_error_names import client_value
 from provisa.api.errors import ApiError
-from provisa.entities import edge_derivation, graph_store
+from provisa.entities import edge_derivation, graph_store, groundings
 from provisa.entities.graph import EdgeCycle
 from provisa.entities.model import ENTITIES_DOMAIN_ID, EntityRefused
 from provisa.security.rights import Capability
@@ -108,9 +108,34 @@ async def list_stating(request: Request) -> dict:
     require_domain_request(request, ENTITIES_DOMAIN_ID)
     pool = await _pool()
     async with pool.acquire() as conn:
-        rows = await edge_derivation.stating_relationships(cast("Connection", conn))
-    shown, hidden = _reached(request, rows)
-    return {"relationships": shown, "hidden_count": hidden}
+        c = cast("Connection", conn)
+        rows = await edge_derivation.stating_relationships(c)
+        shown, hidden = _reached(request, rows)
+        # The names SQL serves each end's table and column by, which the page shows.
+        aliases = await groundings.served_aliases(
+            c,
+            [
+                place
+                for r in shown
+                for place in (
+                    (r["table_id"], r["source_column"]),
+                    (r["target_table_id"], r["target_column"]),
+                )
+            ],
+        )
+    return {
+        "relationships": [
+            {
+                **r,
+                **aliases[(r["table_id"], r["source_column"])],
+                "target_alias": target["alias"],
+                "target_column_alias": target["column_alias"],
+            }
+            for r in shown
+            for target in (aliases[(r["target_table_id"], r["target_column"])],)
+        ],
+        "hidden_count": hidden,
+    }
 
 
 @router.get("/rows")

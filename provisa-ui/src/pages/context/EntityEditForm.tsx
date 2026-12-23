@@ -78,6 +78,7 @@ import {
   LabelWithHelp,
 } from "../../components/form/FormLayout";
 import { PanelBody } from "../../components/list/PanelBody";
+import { servedTableColumn } from "../../lib/servedNames";
 import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
 
 /** REQ-2281, REQ-2372: the threshold a threshold field holds; a blank field is none. */
@@ -437,7 +438,7 @@ export function EntityEditForm({
                 <FormField
                   key={a.attribute}
                   size="medium"
-                  hint={a.columns.map((c) => `${c.table_name}.${c.column_name}`).join(", ")}
+                  hint={a.columns.map(servedTableColumn).join(", ")}
                 >
                   <Select
                     label={a.attribute}
