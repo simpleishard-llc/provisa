@@ -254,6 +254,7 @@ impl Adapter {
         let reads: Vec<Duration> = reads.into_iter().map_while(|read| read).collect();
         source.done();
         owed.push((plan.served.recorder.as_deref(), pending(&caller, started, 200, Some(rows))));
+        let recording = Instant::now();
         for (recorder, pending) in owed {
             if let Some(recorder) = recorder {
                 match record(recorder, pending, limits.until).await {
@@ -263,15 +264,19 @@ impl Adapter {
                 }
             }
         }
+        let audit = recording.elapsed();
         sending.text.push(b'}');
         if !errors.is_empty() {
             sending.text.extend_from_slice(&[b",\"errors\":[", &*errors.join(&b","[..]), b"]"].concat());
         }
+        sending.text.extend_from_slice(b",\"extensions\":{");
         if !warnings.is_empty() {
             let warnings = warnings.join(",");
-            sending.text.extend_from_slice(&[b",\"extensions\":{\"warnings\":[", warnings.as_bytes(), b"]}"].concat());
+            sending.text.extend_from_slice(&[b"\"warnings\":[", warnings.as_bytes(), b"],"].concat());
         }
-        sending.text.push(b'}');
+        let read = reads.iter().sum();
+        sending.text.extend_from_slice(timings(started, read, audit, sending.took).as_bytes());
+        sending.text.extend_from_slice(b"}}");
         let tracer = plan.served.tracer.clone();
         Ok(Read { org: caller.org.id.clone(), whole, reads, rows, cached: None, tracer })
     }
@@ -304,6 +309,24 @@ impl Adapter {
         let principal: Arc<Principal> = secured.principals.settle(found, reading, serving, now)?;
         Some(Caller { org: org.clone(), user_id: principal.user_id.clone(), role: principal.role_id.clone() })
     }
+}
+
+/// The request's time in its phases (REQ-2441), as its document's `extensions.timings` names them,
+/// in Python's order: prep is the adapter's time outside its reads and its records (finding the
+/// caller and the read, binding it, writing the document around the rows), query its reads with
+/// their rows written (`read`), audit the handing over of its records. The time the client takes
+/// to be sent the answer (`sent`, within the reads) is in none of them. No stats are collected
+/// here: a request that asks for them is Python's (http.rs).
+pub(crate) fn timings(started: Instant, read: Duration, audit: Duration, sent: Duration) -> String {
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let prep = started.elapsed().saturating_sub(read).saturating_sub(audit);
+    let query = read.saturating_sub(sent);
+    format!(
+        r#""timings":{{"prep_ms":{:.3},"query_ms":{:.3},"audit_ms":{:.3},"stats_ms":0.000}}"#,
+        ms(prep),
+        ms(query),
+        ms(audit)
+    )
 }
 
 pub(crate) struct Read {

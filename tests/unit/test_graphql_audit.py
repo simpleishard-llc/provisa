@@ -19,6 +19,7 @@ and the response does not wait for the INSERT.
 
 from __future__ import annotations
 
+import json
 import threading
 from types import SimpleNamespace
 
@@ -32,6 +33,7 @@ from provisa.audit.graphql import document_table_ids
 from provisa.compiler.sql_types import CompilationContext, JoinMeta, TableMeta
 from tests.unit.test_graphql_plan_cache import _endpoint_harness
 from tests.helpers import stand_in_plan
+from tests.timed_answers import untimed
 
 
 def _table(table_id: int, name: str, type_name: str) -> TableMeta:
@@ -433,7 +435,8 @@ def test_a_response_cache_hit_records_the_cache_route(audited, monkeypatch):
     missed = asyncio.run(_sent(audited.call(_QUERY)))  # sent whole: the answer is kept
     hit = audited.call(_QUERY)
     assert hit.headers["X-Provisa-Cache"] == "HIT"
-    assert asyncio.run(_sent(hit)) == missed
+    # Each answer carries its own request's phase timings (REQ-2441): the rest is the kept answer.
+    assert untimed(json.loads(asyncio.run(_sent(hit)))) == untimed(json.loads(missed))
     assert opened == [1]  # the hit opened no cursor
     assert [(r["route"], r["row_count"]) for r in audited.rows()] == [
         ("engine", 2),

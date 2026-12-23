@@ -78,8 +78,7 @@ const graphiql = vi.hoisted(() => {
         };
         try {
           const value = (await g.fetcher!({ query: typed.text }, { headers: {} })) as
-            | AsyncIterable<unknown>
-            | unknown;
+            AsyncIterable<unknown> | unknown;
           if (value && typeof value === "object" && Symbol.asyncIterator in value) {
             const iterable = value as AsyncIterable<unknown>;
             g.set({
@@ -171,7 +170,13 @@ const json = (body: unknown) =>
 
 function serve() {
   const f = vi.fn(async (url: string, _init?: RequestInit) =>
-    String(url).endsWith("/data/graphql") ? json({ data: { orders: [{ id: "real" }] } }) : json({}),
+    String(url).endsWith("/data/graphql")
+      ? json({
+          data: { orders: [{ id: "real" }] },
+          // REQ-2441: every document the server answers carries its phase timings.
+          extensions: { timings: { prep_ms: 1, query_ms: 1, audit_ms: 0, stats_ms: 0 } },
+        })
+      : json({}),
   );
   vi.stubGlobal("fetch", f);
   return f;
