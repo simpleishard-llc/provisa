@@ -104,8 +104,9 @@ class ResizeObserverMock {
 
 const ACTIONS = ["edit", "refresh", "replace", "duplicate", "remove"];
 
-/** `onDelete`: the last action is the panel's Delete (PanelDelete), not a plain button. */
-function Panel({ onDelete }: { onDelete?: () => Promise<void> }) {
+/** `onDelete`: the last action is the panel's Delete (PanelDelete), not a plain button. `count`:
+ * how many of the actions before it the panel has. */
+function Panel({ onDelete, count = 4 }: { onDelete?: () => Promise<void>; count?: number }) {
   return (
     <SplitPane
       testId="split"
@@ -126,7 +127,7 @@ function Panel({ onDelete }: { onDelete?: () => Promise<void> }) {
         <PanelActions>
           <fieldset className="panel-action-set">
             <Group gap="xs">
-              {ACTIONS.slice(0, 4).map((id) => (
+              {ACTIONS.slice(0, count).map((id) => (
                 <Tip key={id} text={`Do ${id}`} named>
                   <ActionIcon aria-label={`Do ${id}`} data-testid={`act-${id}`}>
                     <span />
@@ -157,10 +158,9 @@ function Panel({ onDelete }: { onDelete?: () => Promise<void> }) {
 const isRow = (el: HTMLElement) => el.classList.contains("panel-head-actions");
 
 function contentWidth(row: HTMLElement): number {
-  return [...row.children].reduce(
-    (sum, c) => sum + ((c as HTMLElement).dataset.testid === "panel-actions-more" ? 30 : 100),
-    0,
-  );
+  return [...(row.children as HTMLCollectionOf<HTMLElement>)]
+    .filter((c) => c.style.display !== "none")
+    .reduce((sum, c) => sum + (c.dataset.testid === "panel-actions-more" ? 30 : 100), 0);
 }
 
 beforeEach(() => {
@@ -227,6 +227,30 @@ describe("a detail panel's head", () => {
     resized(20);
     expect(inRow()).toEqual([]);
     expect(inMenu()).toEqual(ACTIONS);
+  });
+
+  // Replaced, it would lose a press a visitor has begun on it.
+  it("keeps the same (...) button while the row lays itself out again", () => {
+    room.width = 400;
+    const { rerender } = render(<Panel />);
+    expect(inMenu()).toEqual(ACTIONS.slice(3));
+    const more = screen.getByTestId("panel-actions-more");
+    // Wider, by less than the last two actions need.
+    resized(480);
+    expect(inMenu()).toEqual(ACTIONS.slice(4));
+    resized(490);
+    expect(screen.getByTestId("panel-actions-more")).toBe(more);
+    // An action goes and comes back.
+    room.width = 340;
+    rerender(<Panel count={3} />);
+    expect(screen.getByTestId("panel-actions-more")).toBe(more);
+    rerender(<Panel />);
+    expect(screen.getByTestId("panel-actions-more")).toBe(more);
+    expect(more).toBeVisible();
+    // Everything fits: it goes.
+    resized(1000);
+    expect(inRow()).toEqual(ACTIONS);
+    expect(screen.queryByTestId("panel-actions-more")).toBeNull();
   });
 
   it("names each icon action it moves into the menu", () => {

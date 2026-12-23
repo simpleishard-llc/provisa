@@ -14,6 +14,7 @@
 
 import type { Route } from "@playwright/test";
 import { test, expect } from "./coverage";
+import { clickHeadAction } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -79,7 +80,7 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId(`metric-owners-${OWNED.name}`)).toHaveText("ana", {
       timeout: 90_000,
     });
-    await page.getByTestId(`metric-detail-edit-${OWNED.name}`).click();
+    await clickHeadAction(page.getByTestId(`metric-detail-edit-${OWNED.name}`));
     const owner = page.getByTestId("metric-owner-input");
     await owner.scrollIntoViewIfNeeded();
     await expect(owner).toBeVisible();
