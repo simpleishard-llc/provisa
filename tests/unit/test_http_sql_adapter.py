@@ -188,7 +188,8 @@ def _kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
     raise AssertionError(f"no read was kept: {_state(boot)}, {answer}")
 
 
-def _stays_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> None:
+def _stays_kept(boot: WorkerBoot, *asked: Any, pause_s: float = 0.05, **how: Any) -> None:
+    """Ask until the adapter alone has answered for two seconds."""
     since, deadline = None, time.monotonic() + 30
     while since is None or time.monotonic() - since < 2:
         served = _state(boot)["served"]
@@ -198,7 +199,7 @@ def _stays_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> None:
         elif since is None:
             since = time.monotonic()
         assert time.monotonic() < deadline, _state(boot)
-        time.sleep(0.05)
+        time.sleep(pause_s)
 
 
 def _never_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
@@ -683,13 +684,9 @@ def test_a_revocation_holds_within_five_seconds(secured, gone):
 def test_a_roles_rate_limit_counts_both_paths_requests(secured):
     sql = "SELECT id FROM sales.kinds ORDER BY id"
     who = _signed_in(secured, "counted", "limited")
-    # Until nothing written before now still ends the kept reads: this role may not ask that often.
-    _stays_kept(secured, sql, **_signed_in(secured, "uncounted", "analyst"))
-    before, deadline = _state(secured)["served"], time.monotonic() + 30
-    while _state(secured)["served"] < before + 2:
-        assert _ask(secured, sql, role="limited", **who).status == 200
-        assert time.monotonic() < deadline
-        time.sleep(1.0 / _LIMIT + 0.05)
+    # A new caller's first request records them, and Python resolves them once more when the
+    # watcher reads that write: about a second later. Asked no faster than the role may ask.
+    _stays_kept(secured, sql, role="limited", pause_s=1.0 / _LIMIT + 0.05, **who)
     time.sleep(1.2)  # out of the role's window
     served = _state(secured)["served"]
     for _ in range(_LIMIT):
