@@ -137,7 +137,7 @@ async def call_cypher_only(
     return await _invoked(state, role, name, command["name"], command["arguments"], arguments)
 
 
-def _served(state: Any, role: str, name: str) -> dict | None:
+def served(state: Any, role: str, name: str) -> dict | None:
     """The registered command ``call_command`` runs for ``name`` as ``role``, or None when it
     serves the role no command of that name."""
     from provisa.api.mcp import tool_commands
@@ -162,16 +162,27 @@ def _served(state: Any, role: str, name: str) -> dict | None:
     return state.tracked_webhooks[registered]
 
 
+def is_change(command: dict) -> bool:
+    """Whether running ``command`` is a change the person confirms first in Polly's chat
+    (REQ-2114): every kind but a query, except one that acts on the caller's own graph session
+    alone (``caller_scoped``). One that declares no kind is a mutation, as list_visible_commands
+    lists it."""
+    return not command.get("caller_scoped") and command.get("kind", "mutation") != "query"
+
+
+def name_offered(state: Any, role: str, command: dict) -> str | None:
+    """The name ``call_command`` takes for the registered ``command`` as ``role``, or None when it
+    serves the role none."""
+    name = mcp_name(command)
+    return name if name is not None and served(state, role, name) is command else None
+
+
 def change(state: Any, role: str, name: str) -> dict | None:
     """The command ``name`` calls as ``role`` when running it is a change the person confirms
-    first (REQ-2114): every kind but a query, except one that acts on the caller's own graph
-    session alone (``caller_scoped``). None for one that runs at once, and for a name the role is
-    served no command by, which the call itself refuses."""
-    command = _served(state, role, name)
-    if command is None or command.get("caller_scoped"):
-        return None
-    # A command that declares no kind is a mutation, as list_visible_commands lists it.
-    return None if command.get("kind", "mutation") == "query" else command
+    first (:func:`is_change`). None for one that runs at once, and for a name the role is served
+    no command by, which the call itself refuses."""
+    command = served(state, role, name)
+    return command if command is not None and is_change(command) else None
 
 
 # The route the person's browser sends a confirmed command to (status.py).
