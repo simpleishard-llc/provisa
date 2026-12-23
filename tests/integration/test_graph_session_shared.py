@@ -80,8 +80,8 @@ def server():
                     "description": "Test role.",
                     "id": _ROLE,
                     "capabilities": ["query_development", "full_results", "catalog_read"],
-                    # The gds procedures are meta commands, shipped granted to viewer.
-                    "parents": ["viewer"],
+                    # The gds procedures are meta commands granted to viewer, developer's parent.
+                    "parents": ["developer", "data_writer"],
                     "domain_access": ["*"],
                 }
             ],
