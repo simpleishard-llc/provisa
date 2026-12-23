@@ -102,9 +102,11 @@ class Start:
     def wait(self, seconds: float) -> bool:
         """Whether the lane answered within ``seconds`` and the request's own deadline."""
         left = request_deadline.remaining()
-        answered = request_deadline.take_turn(
-            self._answered, seconds if left is None else min(seconds, max(left, 0.0))
-        )
+        most = seconds if left is None else min(seconds, max(left, 0.0))
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            answered = request_deadline.take_turn(self._answered, most)
         if not answered:
             self.refused = True
             request_deadline.check()
