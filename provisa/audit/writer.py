@@ -188,7 +188,8 @@ class AuditRecord:
     used_roles: "Callable[[], tuple[str, ...]] | None" = None
     # REQ-596 (amended 2026-12-11): the ``audit.query_log`` setting as the statement was governed.
     # Off, the record appends no row unless it is a denial; it is still metered, counted toward
-    # Hot replication and marks its grants used (see :attr:`appends_row`).
+    # Hot replication and, when a role sets inactivity_days (REQ-2077), marks its grants used
+    # (see :attr:`appends_row`).
     query_log: bool = field(kw_only=True)
 
     @property

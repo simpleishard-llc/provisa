@@ -399,6 +399,7 @@ class OrgRuntime:
     roles = ModelPart[dict[str, dict]]()
     surfaces = ModelPart[dict[str, RoleSurface | LazySurface]]()
     role_chains = ModelPart[dict[str, list[str]]]()
+    inactivity_rule = ModelPart[bool]()
     meta_roles = ModelPart[dict]()
     meta_qualifiers = ModelPart[dict]()
     masking_rules = ModelPart[dict[Any, Any]]()

@@ -274,10 +274,11 @@ def test_off_a_governed_403_is_still_written(captured, audit_off):
 class _Deployed(_State):
     """A deployment with a control plane and no commercial plugin, as the lean benchmark runs."""
 
-    def __init__(self, *, model_db: object | None) -> None:
+    def __init__(self, *, model_db: object | None, inactivity_rule: bool = False) -> None:
         super().__init__()
         self.admin_db = object()
         self.model_db = model_db
+        self.inactivity_rule = inactivity_rule  # REQ-2077: a role sets inactivity_days
 
 
 def _queued_per_read(monkeypatch, state: _State) -> int:
@@ -304,6 +305,56 @@ def test_off_a_served_read_queues_nothing_with_a_model_store(monkeypatch, audit_
     """REQ-2403: with the query audit log off, a served read hands the writer's thread nothing,
     on a deployment that holds role grants (a model store) as every org does."""
     assert _queued_per_read(monkeypatch, _Deployed(model_db=object())) == 0
+
+
+def _marked_per_read(monkeypatch, state: _State) -> list[tuple[object, str, list[str]]]:
+    """The grants one served read by alice acting as analyst marks used, through the writer."""
+    marked: list[tuple[object, str, list[str]]] = []
+
+    async def mark_used(db: object, user_id: str, role_ids: list[str]) -> None:
+        marked.append((db, user_id, sorted(role_ids)))
+
+    async def insert(_db: object, _batch: list[dict]) -> None:
+        return None
+
+    async def stage(_pool: object, _org: str, _env: str) -> str:
+        return "production"
+
+    async def commit(_pool: object, _org: str, _env: str, _stamp: int) -> str | None:
+        return None
+
+    writer = AuditWriter(
+        insert=insert, mark_used=mark_used, env_stage=stage, deployed_commit=commit, interval_s=0.01
+    ).start()
+    monkeypatch.setattr("provisa.audit.writer.audit_writer", lambda: writer)
+    monkeypatch.setattr("provisa.encryption.runtime.encryption_service", NullEncryption)
+    try:
+        asyncio.run(write_audit(_pending(), 200, state))
+        assert writer.flush(5.0), writer.status()
+    finally:
+        writer.close(5.0)
+    return marked
+
+
+def test_off_and_no_role_with_inactivity_days_records_no_grant_use(monkeypatch, audit_off):
+    """REQ-2077 (amended 2026-12-21): with the log off and no inactivity rule, nothing reads a
+    grant's use, so a served read records none."""
+    assert _marked_per_read(monkeypatch, _Deployed(model_db=object())) == []
+
+
+def test_off_a_role_with_inactivity_days_still_has_its_grants_use_recorded(monkeypatch, audit_off):
+    """REQ-2077 (amended 2026-12-21): with the log off, a role setting inactivity_days still has
+    the use of its grants recorded, which its sweep reads to remove unused ones."""
+    db = object()
+    state = _Deployed(model_db=db, inactivity_rule=True)
+    assert _queued_per_read(monkeypatch, state) == 1
+    assert _marked_per_read(monkeypatch, state) == [(db, "alice", ["analyst"])]
+
+
+def test_on_a_grants_use_is_recorded_without_an_inactivity_rule(monkeypatch, audit_on):
+    """REQ-2077: the amendment narrows only the log-off case; with the log on, use is recorded."""
+    db = object()
+    assert _marked_per_read(monkeypatch, _Deployed(model_db=db)) == [(db, "alice", ["analyst"])]
 
 
 # ------------------------------------------------------------------ the reports
