@@ -676,6 +676,36 @@ def test_the_regions_demos_are_opened_on_the_regions_tier_whatever_the_other_tie
     assert set(ran) == {"open", "open-regions"}
 
 
+def test_named_demos_alone_are_opened_and_one_not_held_is_refused(tmp_path, monkeypatch):
+    prepared = tmp_path / "prepare"
+    offered = stager.offered_demos()
+    demo_image.StagedDemos(_COMMIT, {name: "1-aaaa" for name in offered}).write(
+        _made(prepared / "data" / "demo-bundles")
+    )
+    monkeypatch.setattr(stager, "_config_vars", lambda *a: [])
+    monkeypatch.setattr(stager, "move_stores", lambda *a: None)
+    ran: dict[str, list[str]] = {}
+
+    def _open(image, work, passed, command, demos, timeout, *extra):
+        ran[command] = demos
+        return 0
+
+    monkeypatch.setattr(stager, "_in_image", _open)
+
+    def _main(work: str, demos: str) -> int:
+        ran.clear()
+        given = ["--prepared-work", str(prepared), "--image", "i", "--work", str(tmp_path / work)]
+        return stager.main(["open", *given, "--demos", demos])
+
+    assert _main("a", "opioids,pharma,opioids") == 0
+    assert ran == {"open": ["opioids", "pharma", "opioids"]}
+    assert _main("b", "retail,opioids") == 0
+    assert ran == {"open": ["opioids"], "open-regions": ["retail"]}
+    assert _main("c", "") == 0  # a push names none: every demo
+    assert sorted(name for demos in ran.values() for name in demos) == sorted(offered)
+    assert _main("d", "nosuch") == 2 and ran == {}
+
+
 def _made(directory: Path) -> Path:
     directory.mkdir(parents=True)
     return directory
