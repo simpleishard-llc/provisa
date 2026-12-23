@@ -86,6 +86,8 @@ STATE: frozenset[str] = frozenset(
         "session_temp_schemas",
         # REQ-2176: each principal's graph session, whose tables are in this region's store.
         "graph_sessions",
+        # REQ-2448: the graphs projected in those sessions.
+        "graph_projections",
     }
 )
 

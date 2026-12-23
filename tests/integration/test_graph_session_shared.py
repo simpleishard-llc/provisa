@@ -16,7 +16,7 @@ over both workers: every one of them sees the node the first made, the Cypher pa
 session's label with its count, and clearing it ends it for every connection.
 """
 
-# Requirements: REQ-2176
+# Requirements: REQ-2176, REQ-2448
 
 from __future__ import annotations
 
@@ -130,3 +130,36 @@ def test_every_connection_and_worker_sees_one_graph_and_a_clear_ends_it_for_all(
     for _ in range(4):
         status, held = _call(server, "GET", "/data/cypher/session")
         assert (status, held) == (200, {"labels": [], "types": [], "empty": True})
+
+
+def _rows(boot, statement: str) -> list[dict]:
+    status, answer = _cypher(boot, statement)
+    assert status == 200, answer
+    return [
+        r if isinstance(r, dict) else dict(zip(answer["columns"], r, strict=True))
+        for r in answer["rows"]
+    ]
+
+
+def test_a_projection_is_held_for_every_worker_and_a_clear_ends_it(server):
+    """REQ-2448: what one worker projects every worker reads, and the session's end is its end."""
+    (made,) = _rows(
+        server,
+        "CALL gds.graph.project.cypher('people', 'MATCH (p:People) RETURN id(p) AS id', "
+        "'MATCH (p:People) WHERE false RETURN id(p) AS source, id(p) AS target')",
+    )
+    assert (made["graphName"], made["nodeCount"]) == ("people", 1)
+    for _ in range(8):
+        (listed,) = _rows(server, "CALL gds.graph.list()")
+        assert listed["graphName"] == "people"
+        assert isinstance(listed["schema"], dict)
+        (ranked,) = _rows(
+            server,
+            "CALL gds.pageRank.stream('people') YIELD nodeId, score "
+            "RETURN gds.util.asNode(nodeId).name AS name, nodeId, score",
+        )
+        assert (ranked["name"], ranked["score"]) == ("ann", pytest.approx(0.15))
+        assert isinstance(ranked["nodeId"], int)
+    assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+    for _ in range(8):
+        assert _rows(server, "CALL gds.graph.list()") == []

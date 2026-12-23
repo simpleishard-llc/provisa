@@ -106,9 +106,11 @@ from provisa.gql.translator_helpers import (
     via_column,
 )
 from provisa.compiler.sql_types import LeftOut
+from provisa.core.builtin_commands import json_outputs
 from provisa.gql.left_out import leave_out
 from provisa.gql.mistakes import refuse_unserved_ends, unknown_label
 from provisa.gql.translator_types import (
+    AS_NODE,
     CALL_MARKER,
     CUT_COLUMN,
     CypherCrossSourceError as CypherCrossSourceError,  # re-exported for bolt/flight/neo4j error paths
@@ -1885,7 +1887,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
 
         if isinstance(expr, Variable):
             return self._element_vars.get(expr.name)
-        if self._endpoint_of(expr) is not None:
+        if self._endpoint_of(expr) is not None or self._is_as_node(expr):
             return "node"
         if isinstance(expr, Index):
             return self._element_list_kind(expr.obj)
@@ -1920,6 +1922,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         ):
             return None
         return expr.args[0].name, expr.name.lower() == "startnode"
+
+    @staticmethod
+    def _is_as_node(expr: CypherExpr) -> bool:
+        """Whether ``expr`` is ``gds.util.asNode(id)`` (REQ-2448): a node, as its JSON object."""
+        return isinstance(expr, FunctionCall) and expr.name.lower() == AS_NODE.lower()
 
     def _endpoint_types(self, expr: CypherExpr) -> list[str]:
         """The node type of the end startNode(r) or endNode(r) reads, where r joins two
@@ -2165,6 +2172,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             table = exp.Table(this=marker, alias=table_alias)
         for var in variables:
             self._var_table[var] = (alias, None)
+        # A column a shipped command answers a map in: a key of it is read from its JSON.
+        maps = json_outputs(call.name)
+        self._json_value_vars |= {var for col, var in call.yields if col in maps}
         self._unwind_aliases.add(alias)
         condition = self._build_where(call.where)
         if condition is None:
@@ -2705,6 +2715,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 if self._endpoint_of(expr) is not None:
                     # What a property read of it takes its type from.
                     element_types[key] = self._endpoint_types(expr)
+                elif self._is_as_node(expr):
+                    element_types[key] = list(self._lm.nodes)
             if bare is not None and bare in self._union_columns:
                 union_columns[key] = self._union_columns[bare]
             if bare is not None and (bare in self._carried_paths or bare in self._path_vars):

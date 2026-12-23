@@ -27,12 +27,16 @@ from types import SimpleNamespace
 import duckdb
 import networkx as nx
 import pytest
+from sqlalchemy import select
 
 from provisa.api import graph_session
 from provisa.api.errors import ApiError
 from provisa.compiler.temp_tables import TempSession
+from provisa.core.schema_org import node_ids
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 from tests.helpers import RendersTrees
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 _ROLES = ("analyst", "dog_reader")
 
@@ -102,11 +106,18 @@ def reads():
 
 
 @pytest.fixture
-def cypher(monkeypatch, reads):
-    """Every Cypher read: the caller's graph, compiled and run on the DuckDB; what was sent."""
+def cypher(monkeypatch, reads, state):
+    """Every Cypher read: the caller's graph, compiled and run on the DuckDB, its nodes registered
+    as the surfaces register them; what was sent."""
+    from provisa.api.data.cypher_commands import calls_commands, expand_functions, put_command_rows
     from provisa.bolt import session
     from provisa.cypher.parser import parse_cypher
-    from provisa.gql.assembler import assemble_rows, take_overrun, to_serializable
+    from provisa.gql.assembler import (
+        assemble_rows,
+        register_node_ids,
+        take_overrun,
+        to_serializable,
+    )
     from provisa.gql.graph_rewriter import apply_graph_rewrites
     from provisa.gql.translator import cypher_to_sql
     from provisa.transpiler.transpile import transpile_to_duckdb
@@ -123,17 +134,21 @@ def cypher(monkeypatch, reads):
         sent.append((query, role))
         graph = graphs[role]
         sql_ast, ordered, graph_vars = cypher_to_sql(parse_cypher(query, graph), graph, params)
-        sql = apply_graph_rewrites(sql_ast, graph_vars, graph).sql(dialect="postgres")
+        sql_ast = apply_graph_rewrites(expand_functions(sql_ast, role, state), graph_vars, graph)
+        if calls_commands(sql_ast):
+            sql_ast = await put_command_rows(sql_ast, role, state, [params[n] for n in ordered])
+        sql = sql_ast.sql(dialect="postgres")
         cur = reads.execute(transpile_to_duckdb(sql, generated=False), [params[n] for n in ordered])
         names = [d[0] for d in cur.description]
         raw = take_overrun([dict(zip(names, r)) for r in cur.fetchall()])
         rows = [to_serializable(r, keep_values=True) for r in assemble_rows(raw, graph_vars)]
+        await register_node_ids(rows, state.model_db)
         columns = list(raw[0]) if raw else names
         return columns, [[r[c] for c in columns] for r in rows], None
 
     monkeypatch.setattr(session, "_bolt_label_map", label_map)
     monkeypatch.setattr(session, "_execute_cypher", execute)
-    return SimpleNamespace(sent=sent)
+    return SimpleNamespace(sent=sent, execute=execute)
 
 
 class _Engine(RendersTrees):
@@ -154,7 +169,7 @@ class _Engine(RendersTrees):
 
 
 @pytest.fixture
-def state():
+def state(control_plane):
     from provisa.core.builtin_commands import declared
 
     functions = {}
@@ -174,40 +189,34 @@ def state():
         contexts={r: SimpleNamespace() for r in _ROLES},
         roles={r: {"id": r, **role} for r in _ROLES},
         federation_engine=_Engine(),
-        tenant_db=SimpleNamespace(search_path="org_1"),
+        model_db=control_plane.org(holds="model"),
+        tenant_db=control_plane.org(holds="state"),
     )
-
-
-@contextmanager
-def _in_session(user_id: str, generation: int):
-    """The principal's graph session bound for one statement, at ``generation``."""
-    held = graph_session.GraphSession(
-        user_id, TempSession(id=graph_session.session_id(user_id), generation=generation), False
-    )
-    token = graph_session._bound.set(held)  # pyright: ignore[reportPrivateUsage]
-    try:
-        yield held
-    finally:
-        graph_session._bound.reset(token)  # pyright: ignore[reportPrivateUsage]
 
 
 @pytest.fixture
 def session_of():
-    """A principal's graph session, begun as graph_session begins one; each statement bound in
-    it."""
-    began = {}
+    """A principal's graph session, bound for one statement that holds its row."""
 
     @contextmanager
-    def bound(user_id: str = "ann", generation: int | None = None):
-        if generation is None:
-            generation = began.setdefault(
-                user_id,
-                graph_session._first_generation(),  # pyright: ignore[reportPrivateUsage]
-            )
-        with _in_session(user_id, generation) as held:
+    def bound(user_id: str = "ann"):
+        held = graph_session.GraphSession(
+            user_id, TempSession(id=graph_session.session_id(user_id)), False, locked=True
+        )
+        token = graph_session._bound.set(held)  # pyright: ignore[reportPrivateUsage]
+        try:
             yield held
+        finally:
+            graph_session._bound.reset(token)  # pyright: ignore[reportPrivateUsage]
 
     return bound
+
+
+async def _known(state) -> dict[int, str]:
+    """Each registered node id to its graph identity (``Pet|1``)."""
+    async with state.model_db.acquire() as conn:
+        held = await conn.execute_core(select(node_ids.c.id, node_ids.c.composite_id))
+        return {r.id: r.composite_id for r in held.fetchall()}
 
 
 async def _call(state, role: str, query: str, params: dict | None = None) -> list[dict]:
@@ -248,7 +257,7 @@ class TestProjection:
     async def test_its_reads_are_the_callers_cypher(self, state, cypher, session_of):
         with session_of():
             await _call(state, "analyst", "CALL gds.graph.project('g', 'Pet', '*')")
-        assert cypher.sent == [("MATCH (n:Pet) RETURN n.id AS id", "analyst")]
+        assert cypher.sent == [("MATCH (n:Pet) RETURN n._id AS id", "analyst")]
 
     async def test_a_projection_holds_only_the_rows_the_role_reads(self, state, cypher, session_of):
         with session_of("ann"):
@@ -257,7 +266,8 @@ class TestProjection:
         with session_of("dee"):
             await _call(state, "dog_reader", "CALL gds.graph.project('g', ['Pet', 'Vet'], '*')")
             dogs = await _call(state, "dog_reader", "CALL gds.pageRank.stream('g')")
-        assert {r["nodeId"] for r in every} == {
+        known = await _known(state)
+        assert {known[r["nodeId"]] for r in every} == {
             "Pet|1",
             "Pet|2",
             "Pet|3",
@@ -265,7 +275,7 @@ class TestProjection:
             "Vet|10",
             "Vet|11",
         }
-        assert {r["nodeId"] for r in dogs} == {"Pet|1", "Pet|2", "Vet|10", "Vet|11"}
+        assert {known[r["nodeId"]] for r in dogs} == {"Pet|1", "Pet|2", "Vet|10", "Vet|11"}
 
     async def test_a_cypher_projection_holds_only_the_rows_the_role_reads(
         self, state, cypher, session_of
@@ -336,24 +346,6 @@ class TestProjection:
         with session_of("bob"):
             assert await _call(state, "analyst", "CALL gds.graph.list()") == []
 
-    async def test_a_projection_lasts_while_its_session_goes_on(self, state, cypher, session_of):
-        with session_of("ann") as first:
-            await _call(state, "analyst", "CALL gds.graph.project('g', 'Pet', '*')")
-        # Later statements of the same session, each write advancing its generation by one.
-        with session_of("ann", first.session.generation + 3):
-            (listed,) = await _call(state, "analyst", "CALL gds.graph.list()")
-        assert listed["graphName"] == "g"
-
-    async def test_a_projection_is_gone_after_the_session_clears(self, state, cypher, session_of):
-        with session_of("ann"):
-            await _call(state, "analyst", "CALL gds.graph.project('g', 'Pet', '*')")
-        # Cleared: the principal's next statement begins a new session (graph_session.clear).
-        next_session = graph_session._first_generation()  # pyright: ignore[reportPrivateUsage]
-        with session_of("ann", next_session):
-            assert await _call(state, "analyst", "CALL gds.graph.list()") == []
-            with pytest.raises(ApiError):
-                await _call(state, "analyst", "CALL gds.pageRank.stream('g')")
-
     async def test_with_no_graph_session_bound_it_is_refused(self, state, cypher):
         with pytest.raises(ApiError) as caught:
             await _call(state, "analyst", "CALL gds.graph.list()")
@@ -366,36 +358,36 @@ class TestWildcards:
 
         with session_of():
             await _call(state, "analyst", "CALL gds.graph.project('g', '*', '*')")
-            held = catalog.get(state, "g")
+            held = await catalog.get(state, "g")
         assert {labels for _, labels in held.graph.nodes(data="labels")} == {("__ALL__",)}
         assert set(held.orientations) == {"__ALL__"}
         assert held.graph.number_of_edges() == 5
 
 
 class TestPageRank:
-    async def test_default_iterations_not_converged_says_so(self, state, cypher, session_of):
+    async def test_a_run_cut_short_says_it_did_not_converge(self, state, cypher, session_of):
         with session_of():
             await _call(
                 state, "analyst", "CALL gds.graph.project('g', ['Pet', 'Vet'], 'TREATED_BY')"
             )
-            (row,) = await _call(state, "analyst", "CALL gds.pageRank.stats('g')")
-        with pytest.raises(nx.PowerIterationFailedConvergence):
-            nx.pagerank(_pets_and_vets(), max_iter=20, tol=1e-7)
-        assert (row["didConverge"], row["ranIterations"]) == (False, 20)
+            (row,) = await _call(
+                state, "analyst", "CALL gds.pageRank.stats('g', {maxIterations: 1})"
+            )
+        assert (row["didConverge"], row["ranIterations"]) == (False, 1)
 
-    async def test_stream_matches_networkx(self, state, cypher, session_of):
+    async def test_stream_answers_neo4j_scores(self, state, cypher, session_of):
         with session_of():
             await _call(
                 state, "analyst", "CALL gds.graph.project('g', ['Pet', 'Vet'], 'TREATED_BY')"
             )
-            rows = await _call(
-                state, "analyst", "CALL gds.pageRank.stream('g', {maxIterations: 100})"
-            )
-        expected = nx.pagerank(_pets_and_vets(), alpha=0.85, max_iter=100, tol=1e-7)
-        got = {r["nodeId"]: r["score"] for r in rows}
-        assert got.keys() == expected.keys()
-        for node, score in expected.items():
-            assert got[node] == pytest.approx(score, abs=1e-9)
+            rows = await _call(state, "analyst", "CALL gds.pageRank.stream('g')")
+        known = await _known(state)
+        # A pet has no relationship to it: 1 - d. A vet: 1 - d, and d of each of its two pets'.
+        assert {known[r["nodeId"]]: round(r["score"], 9) for r in rows} == {
+            **{f"Pet|{i}": 0.15 for i in range(1, 5)},
+            "Vet|10": 0.405,
+            "Vet|11": 0.405,
+        }
 
     async def test_stats_answers_the_run(self, state, cypher, session_of):
         with session_of():
@@ -429,7 +421,7 @@ class TestPageRank:
             (row,) = await _call(
                 state, "analyst", "CALL gds.pageRank.mutate('g', {mutateProperty: 'pr'})"
             )
-            held = catalog.get(state, "g")
+            held = await catalog.get(state, "g")
             with pytest.raises(ApiError) as caught:
                 await _call(
                     state, "analyst", "CALL gds.pageRank.mutate('g', {mutateProperty: 'pr'})"
@@ -455,9 +447,10 @@ class TestWcc:
                 state, "analyst", "CALL gds.graph.project('g', ['Pet', 'Vet'], 'TREATED_BY')"
             )
             rows = await _call(state, "analyst", "CALL gds.wcc.stream('g')")
+        known = await _known(state)
         got: dict[int, set[str]] = {}
         for r in rows:
-            got.setdefault(r["componentId"], set()).add(r["nodeId"])
+            got.setdefault(r["componentId"], set()).add(known[r["nodeId"]])
         expected = list(nx.weakly_connected_components(_pets_and_vets()))
         assert sorted(map(sorted, got.values())) == sorted(map(sorted, expected))
 
@@ -485,3 +478,151 @@ class TestWcc:
                 state, "analyst", "CALL gds.wcc.mutate('g', {mutateProperty: 'component'})"
             )
         assert (row["componentCount"], row["nodePropertiesWritten"]) == (2, 6)
+
+
+class TestNodeIds:
+    async def test_a_cypher_projections_id_of_a_node_is_the_nodes_id(
+        self, state, cypher, session_of
+    ):
+        """The id every graph client is given, not the key ``id(n)`` reads, which two labels'
+        nodes may share."""
+        with session_of():
+            await _call(
+                state,
+                "analyst",
+                "CALL gds.graph.project.cypher('g', $nodes, $rels)",
+                {
+                    "nodes": "MATCH (p:Pet) RETURN id(p) AS id UNION MATCH (v:Vet) "
+                    "RETURN id(v) AS id",
+                    "rels": "MATCH (p:Pet)-[:TREATED_BY]->(v:Vet) "
+                    "RETURN id(p) AS source, id(v) AS target, 'id(p) AS id' AS type",
+                },
+            )
+            rows = await _call(state, "analyst", "CALL gds.pageRank.stream('g')")
+            (listed,) = await _call(state, "analyst", "CALL gds.graph.list('g')")
+        known = await _known(state)
+        assert {known[r["nodeId"]]: round(r["score"], 9) for r in rows} == {
+            **{f"Pet|{i}": 0.15 for i in range(1, 5)},
+            "Vet|10": 0.405,
+            "Vet|11": 0.405,
+        }
+        # The text of a string is left as it is.
+        assert set(listed["schema"]["relationships"]) == {"id(p) AS id"}
+
+    async def test_an_id_that_is_no_integer_is_refused(self, state, cypher, session_of):
+        with session_of(), pytest.raises(ApiError) as caught:
+            await _call(
+                state,
+                "analyst",
+                "CALL gds.graph.project.cypher('g', 'MATCH (p:Pet) RETURN p.name AS id', $rels)",
+                {"rels": _RELS},
+            )
+        assert caught.value.code == "gds.node_id_not_an_integer"
+
+
+class TestMaps:
+    async def test_a_map_column_is_a_map_in_a_call_alone(self, state, cypher, session_of):
+        with session_of():
+            await _call(state, "analyst", "CALL gds.graph.project('g', 'Pet', '*')")
+            (row,) = await _call(
+                state,
+                "analyst",
+                "CALL gds.wcc.stats('g') YIELD componentDistribution, configuration",
+            )
+            (listed,) = await _call(state, "analyst", "CALL gds.graph.list()")
+        assert row["componentDistribution"]["max"] == 1
+        assert row["configuration"]["nodeLabels"] == ["*"]
+        assert listed["schema"]["nodes"] == {"Pet": {}}
+
+    async def test_a_map_column_and_its_keys_in_a_statement(self, state, cypher, session_of):
+        """As Neo4j's documentation reads one: centralityDistribution.max."""
+        with session_of():
+            await _call(state, "analyst", "CALL gds.graph.project('g', 'Pet', '*')")
+            columns, rows, _ = await cypher.execute(
+                "CALL gds.pageRank.stats('g') YIELD centralityDistribution AS c "
+                "RETURN c.max AS max, c",
+                {},
+                "analyst",
+                roles=["analyst"],
+            )
+        assert columns == ["max", "c"]
+        assert rows[0][0] == pytest.approx(0.15)
+        assert rows[0][1]["max"] == pytest.approx(0.15)
+
+
+class TestAsNode:
+    @pytest.fixture
+    def run(self, state, cypher, session_of):
+        """A statement run as ``role`` once the analyst has projected the pets and vets."""
+
+        async def answer(query: str, role: str = "analyst", **params):
+            from provisa.graph_analytics import catalog
+
+            with session_of():
+                if not await catalog.names(state):
+                    await _call(
+                        state,
+                        "analyst",
+                        "CALL gds.graph.project('g', ['Pet', 'Vet'], 'TREATED_BY')",
+                    )
+                _, rows, _ = await cypher.execute(query, params, role, roles=[role])
+            return rows
+
+        return answer
+
+    async def _id(self, run, state, identity: str) -> int:
+        await run("RETURN 1 AS one")
+        return next(i for i, known in (await _known(state)).items() if known == identity)
+
+    async def test_the_documented_statement(self, run):
+        rows = await run(
+            "CALL gds.pageRank.stream('g') YIELD nodeId, score "
+            "RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC, name ASC"
+        )
+        assert [r[0] for r in rows] == ["ada", "bo", "fido", "kit", "rex", "tom"]
+
+    async def test_the_node_itself(self, run, state):
+        rows = await run(
+            "CALL gds.pageRank.stream('g') YIELD nodeId, score "
+            "RETURN nodeId, gds.util.asNode(nodeId) AS n"
+        )
+        known = await _known(state)
+        assert len(rows) == 6
+        for node_id, node in rows:
+            assert int(node["id"]) == node_id
+            assert f"{node['label']}|{node['properties']['id']}" == known[node_id]
+
+    async def test_a_property_a_node_has_not_is_null(self, run):
+        rows = await run(
+            "CALL gds.pageRank.stream('g') YIELD nodeId "
+            "WITH gds.util.asNode(nodeId) AS n RETURN n.name AS name, n.species AS s ORDER BY name"
+        )
+        assert [tuple(r) for r in rows][:3] == [("ada", None), ("bo", None), ("fido", "dog")]
+
+    async def test_in_an_aggregate_and_after_a_cut(self, run):
+        rows = await run(
+            "CALL gds.wcc.stream('g') YIELD nodeId, componentId "
+            "RETURN componentId, collect(gds.util.asNode(nodeId).name) AS names"
+        )
+        assert sorted(sorted(r[1]) for r in rows) == [["ada", "fido", "rex"], ["bo", "kit", "tom"]]
+        rows = await run(
+            "CALL gds.pageRank.stream('g') YIELD nodeId, score "
+            "WITH nodeId, score ORDER BY score DESC LIMIT 2 "
+            "RETURN gds.util.asNode(nodeId).name AS name ORDER BY name"
+        )
+        assert rows == [["ada"], ["bo"]]
+
+    async def test_a_number_a_parameter_and_an_unknown_id(self, run, state):
+        rex = await self._id(run, state, "Pet|1")
+        assert await run(f"RETURN gds.util.asNode({rex}).name AS name") == [["rex"]]
+        assert await run("RETURN gds.util.asNode($id).name AS name", id=rex) == [["rex"]]
+        assert await run("RETURN gds.util.asNode(987654) AS n") == [[None]]
+
+    async def test_a_node_the_role_may_not_read_is_null(self, run, state):
+        tom = await self._id(run, state, "Pet|3")
+        assert await run("RETURN gds.util.asNode($id) AS n", role="dog_reader", id=tom) == [[None]]
+
+    async def test_a_value_that_is_no_node_id_is_refused(self, run):
+        with pytest.raises(ApiError) as caught:
+            await run("MATCH (p:Pet) RETURN gds.util.asNode(p.id) AS n")
+        assert caught.value.code == "cypher.function_call_refused"

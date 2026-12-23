@@ -47,6 +47,7 @@ from provisa.gql.expr_ast import (
     Variable,
 )
 from provisa.gql.translator_types import (
+    AS_NODE,
     NODE_COLUMN,
     UNION_NODE,
     CypherTranslateError,
@@ -396,6 +397,18 @@ class TranslatorExprContext:
             return _col(name, alias)
         return exp.column(alias)
 
+    def _json_node_property(
+        self, node: exp.Expression, name: str, labels: list[str]
+    ) -> exp.Expression:
+        """Property ``name`` of ``node``, a node's JSON object: of the one type the ``labels`` it
+        is drawn from give it, else its text."""
+        from provisa.gql.translator_union import union_type
+
+        path = exp.Literal.string("$.properties." + json.dumps(name))
+        value = _anon("JSON_EXTRACT_SCALAR", node.copy(), path)
+        held = union_type(name, labels, self._t._lm)
+        return value if held is None else exp.Cast(this=value, to=held)
+
     def resolve_property(self, obj: exp.Expression, name: str) -> exp.Expression:
         # Only a simple ``var.prop`` resolves against the symbol tables; anything else (nested access,
         # a computed object) falls through to a quoted member access on the lowered object.
@@ -405,6 +418,9 @@ class TranslatorExprContext:
         if endpoint is not None:
             # startNode(r).name, endNode(r).name: the end's own column, null where r is absent.
             return endpoint(name)
+        if isinstance(obj, exp.Anonymous) and obj.name.lower() == AS_NODE.lower():
+            # gds.util.asNode(id).name (REQ-2448): a property of the node's JSON object.
+            return self._json_node_property(obj, name, list(t._lm.nodes))
         if (
             isinstance(obj, exp.Column)
             and obj.table
@@ -413,15 +429,7 @@ class TranslatorExprContext:
         ):
             # A node a WITH carries as its JSON object (WITH startNode(r) AS s): its property,
             # of the one type the labels it is drawn from give it.
-            from provisa.gql.translator_union import union_type
-
-            value = _anon(
-                "JSON_EXTRACT_SCALAR",
-                obj.copy(),
-                exp.Literal.string("$.properties." + json.dumps(name)),
-            )
-            held = union_type(name, t._element_list_labels.get(obj.name, []), t._lm)
-            return value if held is None else exp.Cast(this=value, to=held)
+            return self._json_node_property(obj, name, t._element_list_labels.get(obj.name, []))
         # A union's node or edge a WITH carries is read as a column of that WITH's rows.
         carried_in = (
             obj.table

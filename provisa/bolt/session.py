@@ -2348,7 +2348,9 @@ async def _execute_cypher(
         # its place. Its argument values are in the statement, so it is never kept.
         composed = calls_commands(semantic)
         if composed:
-            semantic = await put_command_rows(semantic, role_id, app_state)
+            semantic = await put_command_rows(
+                semantic, role_id, app_state, [parameters.get(p) for p in ordered_params]
+            )
         made = CypherTranslation(
             semantic=semantic,
             ordered_params=tuple(ordered_params),

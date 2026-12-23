@@ -3125,6 +3125,21 @@ graph_sessions = Table(
     Column("used_at", DateTime(timezone=True), nullable=False),
 )
 
+# REQ-2448: STATE, not model -- the named graphs each principal projected in its graph session
+# (gds.graph.project), read by whichever worker a call reaches and deleted when the session ends.
+# Read and written only by ``provisa.graph_analytics.catalog``; never copied to another environment
+# (``env_classes``).
+graph_projections = Table(
+    "graph_projections",
+    metadata,
+    Column("user_id", Text, primary_key=True),
+    Column("name", Text, primary_key=True),
+    Column("described", JSON, nullable=False),  # how it was projected, and its configuration
+    Column("graph", LargeBinary, nullable=False),  # its nodes and relationships
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("modified_at", DateTime(timezone=True), nullable=False),
+)
+
 # The replica builds that ended: one row a build that completed or failed, appended as its
 # replica_state record is written. Bounded per replica: its last REPLICA_BUILD_LOG_KEEP builds
 # (federation/replica_state.py), pruned as each is written. V1: schema-defined, no migration.

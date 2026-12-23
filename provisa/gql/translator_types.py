@@ -70,6 +70,10 @@ class PathDepthExceeded(RuntimeError):
 # in its place before the statement is governed.
 CALL_MARKER = "__provisa_command_call"
 
+#: REQ-2448: the function answering the node an integer id is. The Cypher surface puts the nodes,
+#: read as the role, in its place before the statement is governed.
+AS_NODE = "gds.util.asNode"
+
 
 class CypherTranslateError(Exception):
     pass

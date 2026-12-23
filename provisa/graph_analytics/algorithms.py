@@ -8,12 +8,11 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The algorithms over a projection (REQ-2448), each answering what networkx answers.
+"""The algorithms over a projection (REQ-2448), each answering what Neo4j answers.
 
-PageRank is networkx's power iteration (``networkx.pagerank``) run here so that a run that has
-not converged within ``maxIterations`` answers its scores with ``didConverge`` false and the
-iterations it ran, as Neo4j answers it, where networkx raises. Its scores are networkx's: they sum
-to one over the graph.
+PageRank's scores are Neo4j's own scale, not a distribution: they are not divided by the number of
+nodes, and a node with no outgoing relationship passes its score to none. A run that has not
+converged within ``maxIterations`` answers its scores with ``didConverge`` false.
 """
 
 # Requirements: REQ-2448
@@ -25,7 +24,6 @@ from dataclasses import dataclass
 
 import networkx as nx
 import numpy as np
-import scipy.sparse
 
 from provisa.api.errors import ApiError
 from provisa.graph_analytics.catalog import Projection
@@ -33,7 +31,7 @@ from provisa.graph_analytics.catalog import Projection
 
 @dataclass(frozen=True)
 class PageRank:
-    scores: dict[str, float]
+    scores: dict[int, float]
     ran_iterations: int
     did_converge: bool
 
@@ -83,30 +81,27 @@ def subgraph(
 def page_rank(
     graph: nx.MultiDiGraph, damping_factor: float, max_iterations: int, tolerance: float
 ) -> PageRank:
-    """networkx's PageRank power iteration (``networkx.pagerank``, unweighted: each relationship
-    counts once), stopped after ``max_iterations`` whether or not it converged."""
+    """Neo4j's PageRank, each relationship counting once: a node's score is
+    ``(1 - d) + d * sum(score / out-degree)`` over the nodes with a relationship to it. Scores
+    start at zero and are computed again until none changes by more than ``tolerance``, or
+    ``max_iterations`` times."""
     nodes = list(graph)
-    n = len(nodes)
-    if n == 0:
+    if not nodes:
         return PageRank({}, 0, True)
-    # A projection's relationships carry no weight: each counts as one, parallel ones summed.
-    a = nx.to_scipy_sparse_array(graph, nodelist=nodes, weight="weight", dtype=float)
-    out_weight = a.sum(axis=1)
-    inverse = np.zeros_like(out_weight)
-    inverse[out_weight != 0] = 1.0 / out_weight[out_weight != 0]
-    a = scipy.sparse.csr_array(scipy.sparse.diags_array(inverse) @ a)
-    x = np.repeat(1.0 / n, n)
-    p = np.repeat(1.0 / n, n)
-    dangling = np.where(out_weight == 0)[0]
+    # A projected relationship carries its type alone, no weight, so each counts one.
+    a = nx.to_scipy_sparse_array(graph, nodelist=nodes, dtype=float)
+    degree = a.sum(axis=1)
+    share = np.divide(1.0, degree, out=np.zeros_like(degree), where=degree != 0)
+    x = np.zeros(len(nodes))
     for iteration in range(1, max_iterations + 1):
         last = x
-        x = damping_factor * (x @ a + sum(x[dangling]) * p) + (1 - damping_factor) * p
-        if np.absolute(x - last).sum() < n * tolerance:
+        x = (1 - damping_factor) + damping_factor * ((last * share) @ a)
+        if np.absolute(x - last).max() <= tolerance:
             return PageRank(dict(zip(nodes, map(float, x))), iteration, True)
     return PageRank(dict(zip(nodes, map(float, x))), max_iterations, False)
 
 
-def weakly_connected_components(graph: nx.MultiDiGraph, consecutive_ids: bool) -> dict[str, int]:
+def weakly_connected_components(graph: nx.MultiDiGraph, consecutive_ids: bool) -> dict[int, int]:
     """Each node's component, its relationships read in either direction. A component is known
     by the position in the projection of its first node, or, with ``consecutive_ids``, by its
     rank among the components in that order (0, 1, 2, ...)."""
@@ -115,7 +110,7 @@ def weakly_connected_components(graph: nx.MultiDiGraph, consecutive_ids: bool) -
         (min(position[n] for n in component), component)
         for component in nx.weakly_connected_components(graph)
     )
-    out: dict[str, int] = {}
+    out: dict[int, int] = {}
     for rank, (first, component) in enumerate(components):
         for node in component:
             out[node] = rank if consecutive_ids else first

@@ -185,6 +185,19 @@ def _declared() -> tuple[dict, ...]:
     )
 
 
+@cache
+def json_outputs(cypher_name: str) -> frozenset[str]:
+    """The result columns the shipped command Cypher calls ``cypher_name`` declares as JSON: a map
+    or a list of any values. None for a command Provisa does not ship."""
+    return frozenset(
+        column["name"]
+        for f in _declared()
+        if (f["language_bindings"].get("cypher") or {}).get("name") == cypher_name
+        for column in f["output_columns"] or ()
+        if column["type"] == "json"
+    )
+
+
 def is_system(command: dict) -> bool:
     """Whether ``command`` is one Provisa ships: listed marked system, its definition not editable."""
     return bool(command.get("system"))
