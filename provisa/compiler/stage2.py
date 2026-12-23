@@ -3500,11 +3500,13 @@ def _govern_conflict(write: exp.Insert, target: exp.Table) -> None:
 
 def _merge_target_named(write: exp.Merge, target: exp.Table, col: exp.Column) -> bool:
     """Whether ``col`` is qualified by a name of the MERGE's target, in any letter case (DuckDB
-    compares names so, quoted or not). The table's own name, where the target has an alias, is
-    the source's when the source goes by it; not in a MERGE with WHEN NOT MATCHED BY SOURCE,
-    whose ON is carried reading that name as the target's (``_pipeline._carry_by_source``)."""
+    compares names so, quoted or not), its first part for a field of a column. The table's own
+    name, where the target has an alias, is the source's when the source goes by it; not in a
+    MERGE with WHEN NOT MATCHED BY SOURCE, whose ON is carried reading that name as the target's
+    (``_pipeline._carry_by_source``)."""
     qualifier = col.table.lower()
-    if qualifier == _alias_for(target).lower():
+    alias = _alias_for(target).lower()
+    if alias in (qualifier, col.parts[0].name.lower()):
         return True
     if qualifier != target.name.lower():
         return False
@@ -3517,15 +3519,16 @@ def _merge_target_named(write: exp.Merge, target: exp.Table, col: exp.Column) ->
 
 def _merge_target_read(col: exp.Column, tid: int, gov_ctx: GovernanceContext) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """What the role reads for ``col``, a reference to the MERGE's target: the column itself, or
-    its mask. A name the table serves the role no column of (its whole row, a function of it) is
-    refused as a hidden column is (V003), and a faked one as in an UPDATE (V006). A name in
-    another letter case is named, in place, as the column is registered."""
+    its mask. A name the table serves the role no column of (its whole row, a function of it, a
+    field of a column) is refused as a hidden column is (V003), and a faked one as in an UPDATE
+    (V006). A name in another letter case is named, in place, as the column is registered."""
     if _registered_column(col, {col.table: tid}, gov_ctx) is None:
         col.set("this", exp.Identifier(this=col.name.lower(), quoted=True))
     _refuse_hidden(col, tid, gov_ctx)
-    if _registered_column(col, {col.table: tid}, gov_ctx) is None:
-        raise PermissionError(f"[V003] Column {col.name!r} is not visible to this role")
+    registered = _registered_column(col, {col.table: tid}, gov_ctx)
     physical = registered_name(gov_ctx, tid, col.name)
+    if registered is None or registered[1] != physical:
+        raise PermissionError(f"[V003] Column {col.name!r} is not visible to this role")
     entry = gov_ctx.masking_rules.get((tid, physical))
     if entry is None:
         return col
@@ -3538,10 +3541,95 @@ def _merge_target_read(col: exp.Column, tid: int, gov_ctx: GovernanceContext) ->
     return masked
 
 
+def _relation_reads(item: exp.Expr, parts: list[str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether a reference of ``parts``, in lower case and its column last, is qualified by the
+    FROM item ``item``: by its name, or, unaliased, by its schema and name."""
+    name = item.alias_or_name.lower()
+    if parts[0] == name:
+        return True
+    return isinstance(item, exp.Table) and not item.alias and parts[:2] == [item.db.lower(), name]
+
+
+#: Where the parser holds a name that reads nothing: an alias, a relation, a named argument, a
+#: collation, a joined column (of the joined relations). Every other name outside a column is one.
+_NAMES_NO_READ = (exp.Alias, exp.TableAlias, exp.Table, exp.PropertyEQ, exp.Collate, exp.Join)
+
+
+def _names_read(part: exp.Expr) -> Iterable[tuple[exp.Expr, list[str]]]:  # pyright: ignore[reportPrivateImportUsage]
+    """Each qualified name ``part`` reads, with its parts in lower case, and each name the parser
+    holds outside a column -- the first of ``x.y.f()``, or ``x`` in ``g(x).f()`` -- with those
+    that follow it. What governance itself put in is not the statement's."""
+    for node in part.find_all(exp.Column, exp.Identifier):
+        if _inside_governed(node) or node.meta.get(_GOVERNED):
+            continue
+        if isinstance(node, exp.Column):
+            if node.table:
+                yield node, [p.name.lower() for p in node.parts]
+            continue
+        above = node.parent
+        if isinstance(above, (exp.Column, *_NAMES_NO_READ)) or node.find_ancestor(exp.DataType):
+            continue
+        if isinstance(above, exp.Dot) and above.expression is node:
+            continue
+        names, below = [node.name.lower()], node
+        while isinstance(below.parent, exp.Dot) and below.parent.this is below:
+            below = below.parent
+            names.append(below.expression.name.lower())
+        yield node, names
+
+
+def _refuse_untraced(
+    write: exp.Merge,
+    part: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    tid: int,
+    gov_ctx: GovernanceContext,
+    judged: Callable[[exp.Column], bool] = lambda _col: False,
+) -> None:
+    """Refuse (V003) what ``part`` of a MERGE reads by anything but a column of a relation it can
+    be traced to: the MERGE's source, or a relation of the query it stands in. A column the caller
+    has ``judged`` (the target's) passes. A star or COLUMNS outside a query is traced to none, and
+    nor is a relation named as a column of the target the role is not served as it is: DuckDB
+    reads ``name.field`` as a field of that column where the relation has no such column."""
+    using = write.args["using"]
+    source = [using, *(j.this for j in using.args.get("joins") or [])]
+    private = {
+        c.lower()
+        for c, _ in gov_ctx.all_columns.get(tid, [])
+        if not _served(gov_ctx, tid, c) or (tid, c) in gov_ctx.masking_rules
+    }
+    for star in part.find_all(exp.Star, exp.Columns):
+        if isinstance(star.parent, exp.Column):
+            continue
+        if isinstance(star, exp.Star) and isinstance(star.parent, exp.Returning):
+            continue  # its served columns (_govern_returning)
+        if star.find_ancestor(exp.Query, exp.Merge) is write:
+            raise PermissionError(
+                "[V003] a MERGE names each column it reads, not * or COLUMNS inside an expression"
+            )
+    for node, names in _names_read(part):
+        if isinstance(node, exp.Column) and judged(node):
+            continue
+        if names[0] == "pg_catalog" and len(names) > 1:
+            continue
+        query = node.find_ancestor(exp.Query, exp.Merge)
+        items = [*source, *(_from_items(query) if isinstance(query, exp.Select) else [])]
+        if (
+            len(names) == 1
+            or names[0] in private
+            or not any(_relation_reads(i, names) for i in items)
+        ):
+            raise PermissionError(
+                f"[V003] {'.'.join(names)} names no column of the MERGE's source: qualify a "
+                "column by its relation's name, and call a function as f(column)"
+            )
+
+
 def _govern_merge_when(
     write: exp.Merge,
     target: exp.Table,
+    tid: int,
     when: exp.When,
+    gov_ctx: GovernanceContext,
 ) -> None:
     """A WHEN writes the columns its UPDATE assigns and its INSERT lists; every other column in
     it is read, whatever expression it stands in, and is the source's. Where no row of the target
@@ -3550,10 +3638,13 @@ def _govern_merge_when(
 
     then = when.args["then"]
     written: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+    read = [when.args.get("condition")]
     if isinstance(then, exp.Update):
         written = [e.this for e in then.expressions if isinstance(e, exp.EQ)]
-    elif isinstance(then, exp.Insert) and isinstance(then.this, exp.Tuple):
-        written = then.this.expressions
+        read += [e.expression if isinstance(e, exp.EQ) else e for e in then.expressions]
+    elif isinstance(then, exp.Insert):
+        written = then.this.expressions if isinstance(then.this, exp.Tuple) else []
+        read.append(then.args.get("expression"))
     source_only = not when.args.get("matched") and not when.args.get("source")
     for col in when.find_all(exp.Column):
         if col.meta.get(ADMITTED):
@@ -3565,6 +3656,11 @@ def _govern_merge_when(
                 f"[V003] a MERGE's WHEN may read its source and constants, not the target's "
                 f"{col.name!r}"
             )
+    if source_only:
+        return  # the target is in no scope of it
+    for part in read:
+        if part is not None:
+            _refuse_untraced(write, part, tid, gov_ctx)
 
 
 def _govern_merge_returning(
@@ -3573,15 +3669,27 @@ def _govern_merge_returning(
     """Name the target in a MERGE's RETURNING by the one name :func:`_govern_returning` reads it
     under, and read its ``old`` and ``new`` rows as the target's: served columns, masked. One
     that holds a query is read over the served rows instead (:func:`_read_returned`)."""
+    from provisa.compiler.naming import apply_sql_name
+
     returning = write.args.get("returning")
     if returning is None or returning.find(exp.Query) is not None:
         return
     alias = target.args.get("alias")
     said = alias.this if isinstance(alias, exp.TableAlias) else target.this
     versions = {"old", "new"} - {write.args["using"].alias_or_name.lower()}
+    _refuse_untraced(
+        write,
+        returning,
+        tid,
+        gov_ctx,
+        lambda col: _merge_target_named(write, target, col) or col.table.lower() in versions,
+    )
     # What an unqualified name reads of the target: a column of it, or its whole row.
     names = {_alias_for(target).lower(), target.name.lower(), *versions}
-    names |= {c.lower() for c, _ in gov_ctx.all_columns.get(tid, [])}
+    names |= gov_ctx.published.get(tid, {}).keys()
+    names |= {
+        name.lower() for c, _ in gov_ctx.all_columns.get(tid, []) for name in (c, apply_sql_name(c))
+    }
     for col in list(returning.find_all(exp.Column)):
         if isinstance(col.this, exp.Star) and col.parent is returning:
             continue  # its served columns (_govern_returning)
@@ -3620,9 +3728,16 @@ def _govern_merge(
                 read = _merge_target_read(col, tid, gov_ctx)
                 if read is not col:
                     col.replace(read)
+        _refuse_untraced(
+            write,
+            write.args["on"],
+            tid,
+            gov_ctx,
+            lambda col: _merge_target_named(write, target, col),
+        )
     whens = write.args.get("whens")
     for when in whens.expressions if whens is not None else []:
-        _govern_merge_when(write, target, when)
+        _govern_merge_when(write, target, tid, when, gov_ctx)
     _govern_merge_returning(write, target, tid, gov_ctx)
 
 

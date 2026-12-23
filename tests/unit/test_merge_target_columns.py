@@ -225,6 +225,25 @@ _READS = {
     "on not served": f"{_ON}AND t.ssn = 'x2' WHEN MATCHED {_SETS}",
     "on whole row": f"{_ON}AND CAST(ROW(t.*) AS text) LIKE '%2%' WHEN MATCHED {_SETS}",
     "on row function": f"{_ON}AND CAST(t.row_to_json AS text) LIKE '%s2%' WHEN MATCHED {_SETS}",
+    "on dotted call": f"{_ON}AND t.name.upper() = 'S2' WHEN MATCHED {_SETS}",
+    "on bare dotted call": f"{_ON}AND ssn.upper() = 'X2' WHEN MATCHED {_SETS}",
+    "on columns": f"{_ON}AND COLUMNS('ssn') = 'x2' WHEN MATCHED {_SETS}",
+    "when dotted call": f"{_ON}WHEN MATCHED AND ssn.upper() = 'X2' {_SETS}",
+    "when dotted call of the target": f"{_ON}WHEN MATCHED AND t.name.upper() = 'S2' {_SETS}",
+    "when call of a call": f"{_ON}WHEN MATCHED AND upper(ssn).lower() = 'x2' {_SETS}",
+    "when dotted call in a query": (
+        f"{_ON}WHEN MATCHED AND EXISTS (SELECT 1 FROM hr.badge AS x WHERE ssn.upper() = 'X2') "
+        f"{_SETS}"
+    ),
+    "set dotted call": f"{_ON}WHEN MATCHED THEN UPDATE SET region = ssn.upper()",
+    "insert dotted call": (
+        f"{_ON}WHEN NOT MATCHED BY SOURCE THEN INSERT (id, region) VALUES (9, ssn.upper())"
+    ),
+    "insert bare": f"{_ON}WHEN NOT MATCHED THEN INSERT (id, region) VALUES (b.id, ssn)",
+    "returning dotted call": f"{_ON}WHEN MATCHED {_SETS} RETURNING ssn.upper()",
+    "returning call of a call": f"{_ON}WHEN MATCHED {_SETS} RETURNING upper(ssn).lower()",
+    "returning columns": f"{_ON}WHEN MATCHED {_SETS} RETURNING COLUMNS('ssn')",
+    "returning star in a call": f"{_ON}WHEN MATCHED {_SETS} RETURNING to_json(*)",
     "on source": f"{_ON}AND b.pin = 'p2' WHEN MATCHED {_SETS}",
     "when source": f"{_ON}WHEN MATCHED AND b.pin = 'p2' {_SETS}",
     "set source": f"{_ON}WHEN MATCHED THEN UPDATE SET region = b.pin",
@@ -301,6 +320,40 @@ def test_returning_reads_the_old_and_new_rows_as_the_targets(version):
         apply_governance(f"{head}{version}.ssn", _gov())
 
 
+@pytest.mark.parametrize("source", ["b", "ssn"])
+@pytest.mark.parametrize(
+    "merge",
+    [
+        "AND {}ssn.v = 'x2' WHEN MATCHED THEN DELETE",
+        "WHEN MATCHED AND {}ssn.v = 'x2' THEN DELETE",
+        "WHEN MATCHED THEN UPDATE SET region = {}ssn.v",
+        "WHEN MATCHED THEN UPDATE SET region = 'z' RETURNING {}ssn.v",
+    ],
+)
+@pytest.mark.parametrize("target", ["", "t."])
+def test_a_field_of_a_column_is_read_as_the_column(target, merge, source):
+    """Whatever the source is called: a name is a relation's, or it is the column's."""
+    head = f"MERGE INTO sales.customer AS t USING hr.badge AS {source} ON t.id = {source}.id "
+    with pytest.raises(PermissionError, match="V003"):
+        apply_governance(head + merge.format(target), _gov())
+
+
+def test_a_masked_column_is_read_masked_by_whichever_name_reads_it():
+    gov = _gov(hidden=False)
+    gov.all_columns[1].append(("photoUrls", "varchar"))
+    gov.masking_rules[(1, "photoUrls")] = (_MASKED, "varchar")
+    for operation in ("insert", "update"):
+        gov.write_grants[1][operation]["columns"].append("photoUrls")
+    for name in ("photo_urls", "photourls", '"photo_urls"'):
+        for sql in (
+            f"{_ON}AND t.{name} = 'p' WHEN MATCHED {_SETS}",
+            f"{_ON}WHEN MATCHED {_SETS} RETURNING t.{name}",
+            f"{_ON}WHEN MATCHED {_SETS} RETURNING {name}",
+        ):
+            with pytest.raises(PermissionError, match="V003"):
+                apply_governance(sql, gov)
+
+
 def test_a_row_rule_of_the_target_refuses_the_merge():
     with pytest.raises(WriteNotAdmitted):
         apply_governance(f"{_ON}WHEN MATCHED {_SETS}", _gov(rules={1: "id < 3"}))
@@ -322,6 +375,11 @@ _MERGES = {
         f"{_ON}WHEN MATCHED AND b.code = 'b2' THEN DELETE",
         [(1, "s1", "x1", "w"), (3, "s3", "x3", "w")],
     ),
+    "source in a query": (
+        f"{_ON}WHEN MATCHED AND EXISTS (SELECT 1 FROM hr.badge AS x JOIN hr.badge AS y USING (id) "
+        "WHERE x.id = b.id AND x.code = 'b2') THEN DELETE",
+        [(1, "s1", "x1", "w"), (3, "s3", "x3", "w")],
+    ),
     # No row of the target matched: an unqualified name is the source's.
     "bare source names": (
         f"{_ON}WHEN NOT MATCHED AND code = 'b4' THEN INSERT (id, name, region) "
@@ -341,6 +399,16 @@ _MERGES = {
 @pytest.mark.parametrize("sql,after", list(_MERGES.values()), ids=list(_MERGES))
 def test_a_merge_of_what_the_role_reads_writes_its_rows(engine, sql, after):
     assert _after(engine, sql, _gov()) == after
+
+
+def test_a_function_named_in_full_reads_its_arguments(pg):
+    sql = f"{_ON}WHEN MATCHED AND pg_catalog.upper(b.code) = 'B2' THEN DELETE"
+    assert _after(pg, sql, _gov()) == [(1, "s1", "x1", "w"), (3, "s3", "x3", "w")]
+
+
+def test_a_dotted_call_reads_a_column_of_the_source():
+    sql = f"{_ON}WHEN MATCHED AND b.code.upper() = 'B2' THEN DELETE"
+    assert _after(_Duck(), sql, _gov()) == [(1, "s1", "x1", "w"), (3, "s3", "x3", "w")]
 
 
 def test_returning_reads_the_targets_served_columns_masked():
