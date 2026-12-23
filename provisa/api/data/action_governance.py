@@ -283,9 +283,18 @@ async def govern_action_rows(
     from provisa.audit.provenance import enforced_summary
 
     pending = _begin_audit(sql, role_id, state, enforced_summary(gov, None))
-    result = await run_as_system(
-        engine, engine.physical_tree(sql, generated=True), f"command response: {action['name']}"
-    )
+    try:
+        result = await run_as_system(
+            engine, engine.physical_tree(sql, generated=True), f"command response: {action['name']}"
+        )
+    except Exception:
+        # REQ-2410: a start the log holds gets its outcome. With none, the call's own record is
+        # the request's.
+        if pending is not None and pending.start is not None:
+            from provisa.audit.pipeline import write_audit
+
+            await write_audit(pending, 500, state, route="engine")
+        raise
     # The engine hands back its own scalar types (Decimal for a numeric literal, date objects);
     # convert them the way every data surface converts a query result.
     from provisa.executor.serialize import result_records

@@ -489,6 +489,29 @@ def test_a_denial_at_guaranteed_is_a_plain_row(guaranteed, lane, starts, state, 
     assert record.kind == "denial" and record.start_id is None and record.waits
 
 
+def test_a_command_response_that_fails_in_the_engine_has_its_outcome(
+    guaranteed, lane, starts, state, monkeypatch
+):
+    from provisa.api.data.action_governance import govern_action_rows
+    from provisa.audit import pipeline
+    from provisa.compiler.rls import RLSContext
+    from tests.unit import test_action_governance as actions
+    from tests.unit.test_row_rule_table_names_fix_10 import _NOT_TAKEN, read_rule
+
+    ended: list[tuple[Any, int]] = []
+
+    async def write_audit(pending: Any, status: int, _state: Any, **_said: Any) -> None:
+        ended.append((pending.start.id, status))
+
+    monkeypatch.setattr(pipeline, "write_audit", write_audit)
+    rule = read_rule(_NOT_TAKEN["a column the response lacks"])
+    served = actions._state({"analyst": RLSContext({}, domain_rules={"sales": rule})})  # noqa: SLF001
+    served.record_db, served.tables = state.record_db, state.tables
+    with audit_identity_scope("alice", "sql"), pytest.raises(Exception, match="amount_paid"):
+        asyncio.run(govern_action_rows(actions.ROWS, actions.FN, "analyst", served))
+    assert ended == [(100, 500)]
+
+
 # -- the setting ------------------------------------------------------------------------------------
 
 
