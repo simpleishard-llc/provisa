@@ -46,17 +46,25 @@ ROLES = {
     "entity_steward": {
         "id": "entity_steward",
         "capabilities": ["table_registration"],
+        "own_domain_access": ["entities", "crm"],
         "domain_access": ["entities", "crm"],
     },
-    "entity_reader": {"id": "entity_reader", "capabilities": [], "domain_access": ["entities"]},
+    "entity_reader": {
+        "id": "entity_reader",
+        "capabilities": [],
+        "own_domain_access": ["entities"],
+        "domain_access": ["entities"],
+    },
     "outsider": {
         "id": "outsider",
         "capabilities": ["table_registration"],
+        "own_domain_access": ["crm"],
         "domain_access": ["crm"],
     },
     "crm_steward": {
         "id": "crm_steward",
         "capabilities": ["table_registration", "create_relationship"],
+        "own_domain_access": ["entities", "crm"],
         "domain_access": ["entities", "crm"],
     },
 }
@@ -161,6 +169,7 @@ async def plane(monkeypatch, control_plane):
             )
     monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(appmod.state, "roles", ROLES, raising=False)
+    monkeypatch.setattr(appmod.state, "role_build_inputs", {"withdrawn_tables": []}, raising=False)
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
     serve_as(monkeypatch, ids)
     changed: list[set[str]] = []

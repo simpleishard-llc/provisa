@@ -2144,7 +2144,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "GLEIF's parents",
-        "description": "<strong>CONSOLIDATED_BY</strong> joins each GLEIF entity to the entity that directly consolidates it, child LEI to parent LEI. Its kind is hierarchy: HSBC Bank USA rolls up through HSBC USA Inc. and two holding companies to HSBC Holdings plc."
+        "description": "<strong>CHILD_OF</strong> joins each GLEIF entity to the entity that directly consolidates it, child LEI to parent LEI. Its kind is hierarchy: HSBC Bank USA rolls up through HSBC USA Inc. and two holding companies to HSBC Holdings plc."
       },
       "realcustomersGlobalId": {
         "title": "The LEI, a global identifier",

@@ -2145,7 +2145,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "As controladoras segundo a GLEIF",
-        "description": "<strong>CONSOLIDATED_BY</strong> liga cada entidade da GLEIF à entidade que a consolida diretamente, do LEI da filha ao LEI da controladora. Seu tipo é hierarquia: o HSBC Bank USA sobe pelo HSBC USA Inc. e por duas holdings até o HSBC Holdings plc."
+        "description": "<strong>CHILD_OF</strong> liga cada entidade da GLEIF à entidade que a consolida diretamente, do LEI da filha ao LEI da controladora. Seu tipo é hierarquia: o HSBC Bank USA sobe pelo HSBC USA Inc. e por duas holdings até o HSBC Holdings plc."
       },
       "realcustomersGlobalId": {
         "title": "O LEI, um identificador global",

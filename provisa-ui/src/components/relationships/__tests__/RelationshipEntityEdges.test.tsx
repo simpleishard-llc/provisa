@@ -9,15 +9,13 @@
 // permission from the copyright holder.
 
 // REQ-2281 (amended 2026-12-01): a relationship's form shows the entity edges its kind yields: an
-// identity feeds resolution and a lookup feeds attributes, neither yields edges; rules 2 and 3
-// (amended 2026-12-03): a hierarchical or related relationship states edges under each confirmed
-// term edge of its kind's type, served under its alias or type, and none until a steward confirms
-// one. The own type with its INVERSE_OF_ name and the name conflict are retired by rule 3 and
-// 06a9b8609d; a changed kind reads them again.
+// identity feeds resolution and a lookup feeds attributes, neither yields edges; a hierarchical or
+// related relationship between two entities is an entity edge by itself, under its own name, with no
+// term edge to confirm (amended 2026-12-23); a changed kind reads them again.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "../../../test-utils/render";
-import type { RelationshipEdges } from "../../../api/entityGraph";
+import type { RelationshipEdge } from "../../../api/entityGraph";
 
 const auth = vi.hoisted(() => ({ capabilities: ["glossary_read"] as string[] }));
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
@@ -30,41 +28,34 @@ vi.mock("../../../api/entityGraph", async (importOriginal) => ({
 
 import { RelationshipEntityEdges } from "../RelationshipEntityEdges";
 
-const edges = (over: Partial<RelationshipEdges>): RelationshipEdges => ({
-  relationship_id: "employer",
-  row_entity: "person",
-  end_entity: "company",
-  term_edge_type: "RELATED_TO",
-  state: "confirmed",
-  edges: [{ edge_type: "WORKS_FOR", from_entity: "person", to_entity: "company" }],
-  ...over,
-});
+const edge = (edge_type: string): RelationshipEdge[] => [
+  { edge_type, from_entity: "person", to_entity: "company" },
+];
 
 beforeEach(() => vi.clearAllMocks());
 
 describe("RelationshipEntityEdges", () => {
-  it("names the confirmed term edge's alias a related relationship's edges carry", async () => {
+  it("names a related relationship's edges by the relationship", async () => {
     api.fetchRelationshipEdges.mockResolvedValue({
       relation_kind: "related",
       relation_kind_confirmed: true,
-      edges: edges({}),
+      edges: edge("WORKS_FOR"),
     });
     render(<RelationshipEntityEdges id="employer" kind="related" />);
     const line = await screen.findByTestId("relationship-entity-edges");
-    expect(line.textContent).toContain("From person to company, under its confirmed term edge");
-    expect(line.textContent).toContain("WORKS_FOR");
-    expect(line.textContent).not.toContain("INVERSE_OF");
+    expect(line.textContent?.trim()).toBe("From person to company: WORKS_FOR");
   });
 
-  it("says it yields no edges until a steward confirms its term edge", async () => {
+  it("says a related relationship whose ends are not both entities yields no edges", async () => {
     api.fetchRelationshipEdges.mockResolvedValue({
       relation_kind: "related",
       relation_kind_confirmed: true,
-      edges: edges({ state: "unconfirmed", edges: [] }),
+      edges: null,
     });
     render(<RelationshipEntityEdges id="employer" kind="related" />);
-    const line = await screen.findByTestId("relationship-entity-edges");
-    expect(line.textContent).toContain("confirms the RELATED_TO term edge");
+    expect((await screen.findByTestId("relationship-entity-edges")).textContent).toBe(
+      "Its ends do not both resolve to entities, so it yields no edges.",
+    );
   });
 
   // REQ-2371 (amended 2026-12-03, a third kind, lookup): a lookup feeds attributes, never edges.
@@ -80,19 +71,15 @@ describe("RelationshipEntityEdges", () => {
     );
   });
 
-  it("names the PART_OF term edge a hierarchical relationship's edges carry", async () => {
+  it("names a hierarchical relationship's edges by the relationship", async () => {
     api.fetchRelationshipEdges.mockResolvedValue({
       relation_kind: "hierarchical",
       relation_kind_confirmed: true,
-      edges: edges({
-        term_edge_type: "PART_OF",
-        edges: [{ edge_type: "PART_OF", from_entity: "person", to_entity: "company" }],
-      }),
+      edges: edge("REPORTS_TO"),
     });
     render(<RelationshipEntityEdges id="employer" kind="hierarchical" />);
     const line = await screen.findByTestId("relationship-entity-edges");
-    expect(line.textContent).toContain("From person to company, under its confirmed term edge");
-    expect(line.textContent).toContain("PART_OF");
+    expect(line.textContent?.trim()).toBe("From person to company: REPORTS_TO");
   });
 
   it("says an identity yields no edges, read again when the kind changes", async () => {

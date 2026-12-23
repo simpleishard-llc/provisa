@@ -25,7 +25,8 @@ relationships, the meaning graph and the instance graph, live with the model.
   terms, each grounded (itself or a narrower term), that no table relationship of the kind
   proposing its type states between their groundings.
 * NO ENTITY EDGES (:func:`edges_without_entity_edges`). A confirmed PART_OF or RELATED_TO term
-  edge between two entities' terms under which no table relationship states entity edges. A
+  edge between two entities' terms that no table relationship stating entity edges is behind: it
+  draws no edge between records. A
   keyed entity is counted as keyed, never here (REQ-2281, amended 2026-12-03).
 * WAITING ON APPROVAL (:func:`waiting_on_approval`). A relationship that would be counted as
   uncovered, or as an identity across terms, but one of its terms is a draft, not yet approved;
@@ -49,7 +50,7 @@ from provisa.core.term_edge_proposals import CONFIRMED, PROPOSED, proposed_edge
 if TYPE_CHECKING:
     from provisa.core.database import Connection
 
-#: The term edge types that produce entity edges and that a table relationship must state.
+#: The term edge types that a table relationship must state.
 STATED_TYPES = ("PART_OF", "RELATED_TO")
 
 Pair = tuple[int, int]
@@ -250,7 +251,7 @@ def edges_without_entity_edges(
 ) -> list[tuple[int, int, str]]:
     """The confirmed PART_OF and RELATED_TO term edges between two resolved entities' terms
     (``entity_kinds``: each entity's term and its kind, resolved or keyed) that are not in
-    ``stated``, the term edges some table relationship states entity edges under, sorted. An edge
+    ``stated``, the term edges between the terms of some table relationship's entity edges, sorted. An edge
     touching a keyed entity is never listed: keyed entities are counted as keyed."""
     out = []
     for a, b, rel_type, status in edges:

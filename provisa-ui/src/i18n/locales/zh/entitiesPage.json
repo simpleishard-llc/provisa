@@ -154,7 +154,7 @@
     "edgesTitle": "边",
     "edgesIntro": "声明此实体之边的已注册关系。边由关系类型决定；请在关系页面上更改。",
     "noEdges": "没有关系声明此实体的边。",
-    "hiddenEdges": "在您无法读取的域中：{{count}}",
+    "hiddenEdges": "您无法读取的边：{{count}}",
     "saved": "已保存。",
     "savedRequested_one": "已保存。{{count}} 项角色更改已发送给其域的数据管理员。",
     "savedRequested_other": "已保存。{{count}} 项角色更改已发送给各自域的数据管理员。",

@@ -154,7 +154,7 @@
     "edgesTitle": "Archi",
     "edgesIntro": "Le relazioni registrate che dichiarano gli archi di questa entità. Gli archi derivano dai tipi di relazione; modificali nella pagina Relazioni.",
     "noEdges": "Nessuna relazione dichiara un arco di questa entità.",
-    "hiddenEdges": "In domini che non puoi leggere: {{count}}",
+    "hiddenEdges": "Archi che non puoi leggere: {{count}}",
     "saved": "Salvato.",
     "savedRequested_one": "Salvato. {{count}} modifica di ruolo è stata inviata agli steward del suo dominio.",
     "savedRequested_other": "Salvato. {{count}} modifiche di ruolo sono state inviate agli steward dei loro domini.",

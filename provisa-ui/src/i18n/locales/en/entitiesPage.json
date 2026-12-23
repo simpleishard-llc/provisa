@@ -154,7 +154,7 @@
     "edgesTitle": "Edges",
     "edgesIntro": "The registered relationships that state this entity's edges. Edges follow from relationship kinds; change them on the Relationships page.",
     "noEdges": "No relationship states an edge of this entity.",
-    "hiddenEdges": "In domains you cannot read: {{count}}",
+    "hiddenEdges": "Edges you cannot read: {{count}}",
     "saved": "Saved.",
     "savedRequested_one": "Saved. {{count}} role change was sent to its domain's stewards.",
     "savedRequested_other": "Saved. {{count}} role changes were sent to their domains' stewards.",
