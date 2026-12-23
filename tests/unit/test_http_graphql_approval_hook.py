@@ -31,6 +31,7 @@ import psutil
 import pytest
 import redis
 
+from provisa.core import source_indexes
 from tests.served_redis import ServedRedis
 from tests.unit.test_http_graphql_adapter import (
     _PARCELS_COLUMNS,
@@ -157,11 +158,11 @@ def store():
 @pytest.fixture(scope="module")
 def server(postgres, store, served_policy):  # noqa: F811
     # No scheduled read of the sources' indexes while these tests run: ``sales-pg``, which none of
-    # them asks, would be dropped by it, and every kept read with it (tests.kept_reads_main).
+    # them asks, would be dropped by it, and every kept read with it (REQ-2404).
     env = {
         "PROVISA_REDIS_EMBEDDED": "0",
         "REDIS_URL": store.url(),
-        "PROVISA_TEST_INDEX_MINUTES": "1440",
+        source_indexes.MINUTES_ENV: "1440",
     }
     with _launched(
         postgres,
@@ -268,16 +269,23 @@ def test_a_read_the_hook_covers_is_asked_for_on_every_request(server, policy, re
     assert _denied(_ask(server, query))
 
 
+def _last_move(boot: Any) -> str:
+    """What last ended the kept reads, and how long ago."""
+    with _connect(boot) as sock:
+        moves = json.loads(_send(sock, "GET", "/test/moves", b"", {}).body)
+    at, by = moves[-1]
+    return f"{time.time() - at:.2f} s ago:\n{by}"
+
+
 def test_what_a_save_leaves_to_run_after_its_answer_ends_no_kept_read(server, policy):
     """REQ-2404: a save that changes nothing ends the kept reads while it builds the model, and
     not once more when the work left after its answer runs, however late that is."""
     _save_source(server, None)
-    now: dict[str, Any]
     deadline = time.monotonic() + 300
     while (now := _state(server))["passes"]:
-        assert time.monotonic() < deadline, json.dumps(now, indent=1)
+        assert time.monotonic() < deadline, now
         time.sleep(0.05)
-    assert "_rebuild_schemas" in now["ended"][-1], json.dumps(now["ended"], indent=1)
+    assert "_rebuild_schemas" in _last_move(server)
 
 
 def _closed_port() -> int:
@@ -309,8 +317,7 @@ def test_a_covered_read_is_answered_as_the_hook_says_and_the_rest_stay_kept(serv
             assert _denied(answer), answer
         served = _state(server)["served"]
         assert _ids(_ask(server, _TRIPS, _TWO), "trips") == [1, 2]
-        now = _state(server)  # what ended the kept read, when one did
-        assert now["served"] == served + 1, json.dumps(now, indent=1)
+        assert _state(server)["served"] == served + 1, _last_move(server)
     assert len(policy.asked) == (0 if hook == "is down" else 3)
 
 

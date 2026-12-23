@@ -317,6 +317,10 @@ class Adapter:
     def take_egress(self) -> dict[str, int]:
         """The body bytes sent to each org's clients since the last call."""
 
+    def take_answered(self) -> list[tuple[str, str]]:
+        """Each org's source a kept read's statement was sent to since the last call, as (org,
+        source); the engine's own reads name none (REQ-2404)."""
+
     @property
     def served(self) -> int:
         """The requests answered here since the start."""
