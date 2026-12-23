@@ -68,7 +68,7 @@ def rule_input(alias: str, column: str) -> str:
     (``region`` and ``Region``) or keeps them in lower case, and whichever of the two parts an
     underscore is of (``a__b`` and ``c``, ``a`` and ``b__c``): a pair that name does not tell apart
     is stored under a digest of it, which no other name is (it holds no double underscore)."""
-    said = f"{alias}__{column}"
+    said = f"{alias}__{column}"  # naming-ok: a stored table's own column, served to no reader
     if said != said.casefold() or "__" in alias or alias.endswith("_"):
         said = sha256(f"{alias}\0{column}".encode()).hexdigest()[:32]
     return f"{RULE_INPUT_PREFIX}{said}"
