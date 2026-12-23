@@ -138,6 +138,31 @@ def _audit_rows(boot, n: int) -> list[dict]:
         engine.dispose()
 
 
+def _position(boot) -> dict:
+    """Where the environment stands and the stamp its model is at now, for a commit not proven."""
+    engine = sa.create_engine(boot.url)
+    try:
+        with engine.connect() as conn:
+            tables = conn.execute(
+                sa.text(
+                    "SELECT table_schema, table_name FROM information_schema.tables "
+                    "WHERE table_name IN ('environments', 'config_stamp', 'query_audit_log')"
+                )
+            ).fetchall()
+            said = {}
+            for schema, name in tables:
+                columns = {
+                    "environments": "name, drifted, deployed_sha, deployed_stamp",
+                    "config_stamp": "kind, stamp",
+                    "query_audit_log": "id, source, model_stamp, model_commit",
+                }[name]
+                rows = conn.execute(sa.text(f'SELECT {columns} FROM "{schema}".{name}')).fetchall()
+                said[f"{schema}.{name}"] = [tuple(row) for row in rows]
+            return said
+    finally:
+        engine.dispose()
+
+
 def test_a_read_a_cache_hit_and_a_write_record_their_provenance(server):
     _post(
         server,
@@ -174,7 +199,9 @@ def test_a_read_a_cache_hit_and_a_write_record_their_provenance(server):
     # The model the statement ran on is named by its commit: a fresh server's model is the one its
     # boot committed, at the stamp it was built at. With the commit, the visible columns are left
     # out of the row (the commit holds them).
-    assert read["model_commit"] is not None and len(read["model_commit"]) == 40, read
+    assert read["model_commit"] is not None and len(read["model_commit"]) == 40, str(
+        _position(server)
+    )
     assert "visible_columns" not in enforced
 
     assert cache_hit["route"] == "cache"

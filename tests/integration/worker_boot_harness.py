@@ -41,6 +41,7 @@ import urllib.request
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import sqlalchemy as sa
 import yaml
@@ -130,12 +131,21 @@ def _group_members(pgid: int) -> list[int]:
     return members
 
 
-def asked_again[T](ask: Callable[[], T]) -> T:
+def _untimed(answer: tuple[int, str]) -> tuple[int, Any]:
+    """``answer`` less what differs each time by itself: its phase timings (REQ-2441)."""
+    status, body = answer
+    said = json.loads(body)
+    said.get("extensions", {}).pop("timings", None)
+    return status, said
+
+
+def asked_again(ask: Callable[[], tuple[int, str]]) -> tuple[int, str]:
     """The answer to a GraphQL read, the same each time it is sent: Python answers the first, and
     the compiled adapter one like it that was kept (REQ-2404)."""
-    first, *again = [ask() for _ in range(3)]
-    assert again == [first, first]
-    return first
+    answers = [ask() for _ in range(3)]
+    first, *again = [_untimed(answer) for answer in answers]
+    assert again == [first, first], answers
+    return answers[0]
 
 
 # The boot org a launch serves unless its environment names another (ORG_ID).

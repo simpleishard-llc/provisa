@@ -50,7 +50,7 @@ _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _ROLE = "org_admin"
 _SEED = [(1, "east"), (2, "west"), (3, "east"), (4, "west")]
 _IDS = {1, 2, 3, 4}
-_REFUSED = "audit record could not be saved"
+_REFUSED = "the statement was not run: its audit record"
 _TABLES = ("query_audit_start", "query_audit_log", "query_audit_gap")
 #: The readers of tests that need a view this deployment does not declare are left to them.
 _READS = {name: read for name, read in _READERS.items() if name != "sql_http_view"}
@@ -219,6 +219,10 @@ def best_effort(_best_effort: _Deployment) -> _Deployment:
 @pytest.fixture
 def guaranteed(_guaranteed: _Deployment) -> _Deployment:
     _guaranteed.reset()
+    # A test that failed with the store away leaves the server refusing until it tries it again.
+    _until(
+        lambda: _told(lambda: _read_pgwire(_guaranteed.boot, _ROLE)) is None, "it serves nothing"
+    )
     return _guaranteed
 
 
