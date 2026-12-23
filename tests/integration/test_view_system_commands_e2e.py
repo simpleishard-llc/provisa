@@ -176,8 +176,9 @@ def _names_over_cypher(boot, view: str) -> list[str]:
     resp = _cypher(boot, f"MATCH (b:{_label(boot, view)}) RETURN b.name AS name ORDER BY b.name")
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    columns = body["columns"]
-    return [dict(zip(columns, row))["name"] for row in body["rows"]]
+    assert body["columns"] == ["name"], body
+    # /data/cypher answers each row as an object keyed by its column.
+    return [row["name"] for row in body["rows"]]
 
 
 _RAPTORS = "SELECT id, name FROM birds WHERE kind = 'raptor'"

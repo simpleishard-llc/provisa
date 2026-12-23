@@ -542,6 +542,7 @@ def test_a_single_aggregate_root_is_answered_in_the_data_envelope(monkeypatch):
     import json
 
     from provisa.api.data import endpoint
+    from tests.timed_answers import untimed
 
     h = _endpoint_harness(monkeypatch)
     answer = {"aggregate": {"count": 4}, "nodes": [{"orderId": 1}]}
@@ -551,7 +552,7 @@ def test_a_single_aggregate_root_is_answered_in_the_data_envelope(monkeypatch):
 
     monkeypatch.setattr(endpoint, "_execute_one_field", _aggregate)
     body = json.loads(bytes(h.call().body))
-    assert body == {"data": {"orders": answer}}
+    assert untimed(body) == {"data": {"orders": answer}}
 
 
 def _built_cq() -> CompiledQuery:
