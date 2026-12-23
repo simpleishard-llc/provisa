@@ -32,7 +32,6 @@ read. As in the image, Provisa runs from its source tree and is installed in no 
 from __future__ import annotations
 
 import importlib.util
-import json
 import os
 import re
 import shutil
@@ -194,19 +193,6 @@ def _run(
     assert done.returncode == 0, f"{command}: {done.stderr[-6000:]}"
 
 
-def _print_view_records(templates: Path, demos: tuple[str, ...]) -> None:
-    """What each export holds of its views: every definition, and every build recorded."""
-    for name in demos:
-        held = json.loads((templates / name / "template.json").read_text())["tables"]
-        for table, wanted in (("materialized_views", "id"), ("mv_build_state", "status")):
-            for path in sorted((templates / name / "data").glob(f"*/{table}.copy")):
-                columns = held[f"{path.parent.name}.{table}"]["columns"]
-                key = columns.index("id" if table == "materialized_views" else "mv_id")
-                rows = [line.split("\t") for line in path.read_text().splitlines()]
-                said = sorted(f"{row[key]}={row[columns.index(wanted)]}" for row in rows)
-                print(f"{name} {path.parent.name}.{table}:", *said, sep="\n  ")
-
-
 @pytest.mark.parametrize("opened", _OPENED.values(), ids=_OPENED)
 def test_a_visitor_reads_a_live_store_demo_whose_stores_moved_since_its_template_was_built(
     tmp_path, monkeypatch, opened
@@ -223,7 +209,6 @@ def test_a_visitor_reads_a_live_store_demo_whose_stores_moved_since_its_template
         stager.start_stores(bundles)
         (build / "home").mkdir()
         _run(python, "prepare", build, demos, "--out", str(templates))
-        _print_view_records(templates, demos)
         before = stager.store_ports(bundles, staged)
 
         stager.move_stores(bundles, staged)
