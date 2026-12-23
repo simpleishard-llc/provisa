@@ -1885,7 +1885,23 @@ def provisa_server(_reserve_flight_port):
 
 
 @pytest.fixture
-def otel_spans():
+def sdk_request_spans():
+    """REQ-2442: request spans are the OpenTelemetry SDK's for the test, put back after it. A
+    process that set up OTel (setup_otel, from any earlier test in the worker) records its request
+    spans with the span recorder, which no SDK processor is given; a test that reads request spans
+    from an SDK provider's exporter reads the SDK's."""
+    from provisa import otel_compat
+
+    recorded = otel_compat._recorded_sample
+    otel_compat.use_span_recorder(None)
+    try:
+        yield
+    finally:
+        otel_compat._recorded_sample = recorded
+
+
+@pytest.fixture
+def otel_spans(sdk_request_spans):
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -1896,28 +1912,19 @@ def otel_spans():
     # ignored and our exporter would never receive spans. So attach the exporter
     # to whichever real provider is active; only install a fresh one if the
     # current provider is still the API default (ProxyTracerProvider).
-    from provisa import otel_compat
-
     exporter = InMemorySpanExporter()
     processor = SimpleSpanProcessor(exporter)
     current = trace.get_tracer_provider()
-    # REQ-2442: a process that set up OTel records its request spans with the span recorder, which
-    # no SDK processor is given; the spans this fixture reads are the SDK's.
-    recorded = otel_compat._recorded_sample
-    otel_compat.use_span_recorder(None)
-    try:
-        if isinstance(current, TracerProvider):
-            current.add_span_processor(processor)
-            yield exporter
-            processor.shutdown()  # drains + disables; provider keeps running for other tests
-        else:
-            provider = TracerProvider()
-            provider.add_span_processor(processor)
-            trace.set_tracer_provider(provider)
-            yield exporter
-            exporter.shutdown()
-    finally:
-        otel_compat._recorded_sample = recorded
+    if isinstance(current, TracerProvider):
+        current.add_span_processor(processor)
+        yield exporter
+        processor.shutdown()  # drains + disables; provider keeps running for other tests
+    else:
+        provider = TracerProvider()
+        provider.add_span_processor(processor)
+        trace.set_tracer_provider(provider)
+        yield exporter
+        exporter.shutdown()
 
 
 @pytest.fixture

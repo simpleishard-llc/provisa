@@ -306,8 +306,7 @@ class _SpanRecords:  # REQ-2442
         from opentelemetry.sdk.util.instrumentation import InstrumentationScope
         from opentelemetry.trace import SpanContext, SpanKind, Status, StatusCode, TraceFlags
 
-        from provisa.observability.redaction_otel import _attributes
-        from provisa.security import redaction
+        from provisa.observability.redaction_otel import _attribute, _attributes
 
         (name, scope, kind, trace_id, span_id, parent, start, end, code, message, attrs, events) = (
             recorded
@@ -322,7 +321,7 @@ class _SpanRecords:  # REQ-2442
             resource=self._resource,
             attributes=attrs,
             events=[
-                Event(redaction.redact(n, org), _attributes(a, org), timestamp=t)
+                Event(_attribute(None, n, org), _attributes(a, org), timestamp=t)
                 for n, a, t in events or ()
             ],
             kind=SpanKind(kind - 1),
