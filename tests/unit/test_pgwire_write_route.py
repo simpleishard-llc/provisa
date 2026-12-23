@@ -317,6 +317,49 @@ def test_no_write_server_is_started_for_a_source_its_config_fakes_with_declared_
     assert spawned == ["pgwire-write-server:sf-sales"] * 2
 
 
+def test_a_demo_sandbox_starts_no_write_server_for_a_source_its_demo_declares_the_rows_of(
+    monkeypatch, tmp_path
+):
+    """REQ-2089: a sandbox's config is that of the demo version it was opened from, so a source
+    whose rows that demo declares (cloudpolicy's ServiceNow, its credentials blank) has no service
+    behind it there either. One the demo declares no rows of still gets its server, whose start
+    names the credential it lacks."""
+    from provisa.core import connection_loop, org_files
+    from provisa.core.demo_bundles import SANDBOX_DEMO_DIRECTORY
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.federation.connector_config import MissingConnectorConfig
+    from provisa.federation.servicenow import servicenow_settings
+
+    sandbox = "sbxa5cfd17cea88"
+    demo = tmp_path / "cloudpolicy"
+    (demo / "replica_rows" / "itsm").mkdir(parents=True)
+    folder = tmp_path / "orgs" / sandbox
+    folder.mkdir(parents=True)
+    (folder / SANDBOX_DEMO_DIRECTORY).write_text(str(demo))
+    monkeypatch.setattr(org_files, "folder", lambda org_id: tmp_path / "orgs" / org_id)
+    spawned: list[str] = []
+
+    def _spawn(coro, *, name=None):
+        coro.close()
+        spawned.append(name)
+
+    monkeypatch.setattr(connection_loop, "spawn_background", _spawn)
+
+    def _blank(source_id: str) -> Source:
+        return Source(id=source_id, type=SourceType.servicenow, cache_ttl=-1)
+
+    token = set_current_org(sandbox)
+    try:
+        pgwire_write.start_write_server(_blank("itsm"))
+        assert spawned == []
+        pgwire_write.start_write_server(_blank("real"))
+    finally:
+        reset_current_org(token)
+    assert spawned == ["pgwire-write-server:real"]
+    with pytest.raises(MissingConnectorConfig, match="'real': requires the username"):
+        servicenow_settings(_blank("real"))
+
+
 # -- the writes that reach the pool ----------------------------------------------------------------
 
 
