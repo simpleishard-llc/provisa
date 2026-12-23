@@ -571,7 +571,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--image", required=True, help="the app image the demo image is built from")
     p.add_argument("--work", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--timeout", type=float, default=3600.0)
+    p.add_argument(
+        "--timeout",
+        type=float,
+        # The slowest single template of release run 51239177390 took 10 minutes to build.
+        default=900.0,
+        help="the longest the preparation goes, in seconds, with no template changing state",
+    )
     o = sub.add_parser("open", help="open a sandbox of every demo in the built demo image")
     o.add_argument("--prepared-work", type=Path, required=True, help="prepare's --work")
     o.add_argument("--image", required=True, help="the demo image")

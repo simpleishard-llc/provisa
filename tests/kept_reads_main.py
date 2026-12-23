@@ -14,8 +14,11 @@ the orgs' plan set, and the process's GIL held for a while."""
 
 from __future__ import annotations
 
+import collections
 import ctypes
 import logging
+import time
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +28,7 @@ from starlette.routing import Route, Router
 
 import main
 from provisa import otel_compat
-from provisa.api import http_graphql, otel_setup
+from provisa.api import build_after_answer, http_graphql, otel_setup
 from provisa.core import model_epochs
 
 # Why a read was not kept, in the server's log.
@@ -46,8 +49,27 @@ async def _state(_request: Request) -> JSONResponse:
             "generation": model_epochs.current(),
             "kept": sum(len(org) for org in serving._orgs.values()),
             "refused": len(serving._refused),
+            "passes": build_after_answer.pending(),
         }
     )
+
+
+#: Where each move of the model's epochs came from, the latest last: what ended the kept reads.
+_moves: collections.deque[tuple[float, str]] = collections.deque(maxlen=50)
+_moved = model_epochs.moved
+
+
+def _recorded_move() -> None:
+    _moves.append((time.time(), "".join(traceback.format_stack(limit=8)[:-1])))
+    _moved()
+
+
+model_epochs.moved = _recorded_move
+
+
+async def _epoch_moves(_request: Request) -> JSONResponse:
+    """When each of the latest moves of the epochs was, and where it came from, oldest first."""
+    return JSONResponse(list(_moves))
 
 
 async def _hold(request: Request) -> JSONResponse:
@@ -160,6 +182,7 @@ _OWN = Router(
     [
         Route("/test/state", _state),
         Route("/test/hold", _hold),
+        Route("/test/moves", _epoch_moves),
         Route("/test/watcher", _watcher, methods=["PUT"]),
         Route("/test/scratch", _scratch),
         Route("/test/signals", _signals),

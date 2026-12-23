@@ -64,10 +64,17 @@ def org():
 @pytest.fixture
 def entity_views(monkeypatch, org):
     """A runtime holding entity party's hub and its domain crm's link view, unbuilt. Each build
-    the machinery runs is recorded in built and writes the view's stored table, after a few
-    turns of the loop (a build takes time)."""
+    the machinery runs is recorded in built and in the region's record, and writes the view's
+    stored table, after a few turns of the loop (a build takes time)."""
+    from datetime import UTC, datetime
+
     store = _Store()
     built: list[str] = []
+
+    async def built_at(tenant_db, mv_ids):
+        return {i: datetime.now(UTC) for i in mv_ids if i in built}
+
+    monkeypatch.setattr("provisa.mv.coordination.built_at", built_at)
 
     async def _build(state, kind, key, view, book):
         for _ in range(5):
@@ -77,6 +84,7 @@ def entity_views(monkeypatch, org):
 
     async def refresh_mv(engine, mv, registry, **kw):
         await views.build(state, *mv.entity_view)
+        registry.mark_refreshed(mv.id, None, mv.definition)
 
     monkeypatch.setattr(views, "entity_store", lambda state, reason: store)
     monkeypatch.setattr(views, "_build", _build)
@@ -107,6 +115,90 @@ async def test_a_run_started_while_another_builds_builds_nothing_again(entity_vi
     assert sorted(entity_views.built) == sorted(set(entity_views.built))
     assert len(entity_views.built) == 2
     assert sorted(one + two) == sorted(entity_views.built)
+
+
+async def test_a_view_whose_table_stands_without_a_recorded_build_is_built(entity_views):
+    """The text scanner writes a link table's mentions into its stored table before the view's
+    first build reaches it: the table stands, but no build of the view is recorded, and a read of
+    it is refused until one is (REQ-1920). The first builds build it."""
+    state = entity_views.state
+    links = served.link_table("crm")
+    entity_views.store.standing.add(links.mv_id)
+    ran = await views.first_builds(state)
+    assert links.mv_id in ran
+    assert sorted(entity_views.built) == sorted([links.mv_id, served.hub_table("party").mv_id])
+
+
+async def test_a_view_redefined_since_its_rows_were_built_is_built_again(entity_views):
+    """A sandbox's entity views are carried in built from its template (REQ-2006). A later
+    model build that defines one otherwise than its rows were built (``app_rebuild``) marks it
+    stale; the redefined views' rebuilds leave a view the entity machinery owns to it
+    (``view_rebuild._store_alone``), and a build already recorded was not built again: the retail
+    sandbox's hub, values and link views stayed stale (demo bundles run 51065305689)."""
+    from provisa.mv.models import Definition, MVStatus
+
+    state = entity_views.state
+    await views.first_builds(state)
+    hub = state.mv_registry.get(served.hub_table("party").mv_id)
+    hub.built = Definition(hub.view, "SELECT 0", None)
+    hub.status = MVStatus.STALE
+    assert hub.built_for_another
+    assert await views.first_builds(state) == [hub.id]
+    assert entity_views.built.count(hub.id) == 2
+
+
+async def test_a_view_left_stale_with_its_own_rows_is_built_again(entity_views):
+    """A sandbox's entity views are carried in fresh with the template's record (REQ-2006). A
+    later model build of the sandbox that gives one SQL other than its first model's marks it
+    stale (``app_rebuild``: not what its rows were built for); the record, which holds the
+    template's build of the view as it is defined now, then settles its rows as the view's own
+    (``view_rebuild.settle``). Not built for another, a completed build was not built again, and
+    nothing else builds a stale entity view: the retail sandbox's hub, values and link views stayed
+    'stale' with no error (demo bundles run 51095894163)."""
+    from provisa.mv.models import MVStatus
+
+    state = entity_views.state
+    await views.first_builds(state)
+    hub = state.mv_registry.get(served.hub_table("party").mv_id)
+    assert hub.status == MVStatus.FRESH
+    hub.status = MVStatus.STALE
+    hub.built = hub.settled = hub.definition
+    assert hub.holds_its_own and not hub.built_for_another
+    assert await views.first_builds(state) == [hub.id]
+    assert entity_views.built.count(hub.id) == 2
+    assert hub.status == MVStatus.FRESH
+
+
+async def test_a_view_whose_refresh_failed_is_left_to_its_refresh(entity_views):
+    """A stale view whose last build failed is named with its error and retried by its entity's
+    refresh, not by every build's pass."""
+    from provisa.mv.models import MVStatus
+
+    state = entity_views.state
+    await views.first_builds(state)
+    hub = state.mv_registry.get(served.hub_table("party").mv_id)
+    state.mv_registry.mark_refresh_failed(hub.id, "no such table: parties")
+    assert hub.status == MVStatus.STALE
+    assert await views.first_builds(state) == []
+
+
+async def test_a_view_of_another_definition_whose_refresh_failed_is_left_to_its_refresh(
+    entity_views,
+):
+    """A view whose rows are of another definition and whose rebuild then failed is retried by
+    its entity's refresh, not by every build's pass: the swap lane's Trino engine failed each
+    entity hub's build (a merge into a table with no primary key), and every after-answer pass
+    built all three again until the runner was shut down (runs 51126112072, 51144770815)."""
+    from provisa.mv.models import Definition, MVStatus
+
+    state = entity_views.state
+    await views.first_builds(state)
+    hub = state.mv_registry.get(served.hub_table("party").mv_id)
+    hub.built = Definition(hub.view, "SELECT 0", None)
+    state.mv_registry.mark_refresh_failed(hub.id, "can not perform merge without primary keys")
+    assert hub.built_for_another and hub.status == MVStatus.STALE
+    assert await views.first_builds(state) == []
+    assert entity_views.built.count(hub.id) == 1
 
 
 async def test_with_no_entity_view_registered_nothing_is_started(org):

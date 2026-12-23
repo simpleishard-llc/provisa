@@ -36,6 +36,17 @@ set +x
 
 status=0
 
+# 0. Prints each failed test's error-context.md (its page as an accessibility snapshot at the
+#    failure), so a failure is read in the log without downloading the report artifact.
+for f in test-results/*/error-context.md; do
+  [ -f "$f" ] || continue
+  echo "=== $f"
+  cat "$f"
+done
+# ...and the steps each was in when it stopped, from its trace: a timeout names no step, and an
+# error its cleanup raised on the closed context replaces the one the step threw.
+python3 "$(dirname "$0")/playwright_trace_steps.py" test-results || status=1
+
 python3 "$(dirname "$0")/playwright_not_executed.py" "${1:?the Playwright JSON report}" || status=1
 
 if [ -n "${FABRIC_RESOURCE_GROUP:-}" ] && [ -n "${FABRIC_CAPACITY_NAME:-}" ]; then

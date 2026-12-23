@@ -29,4 +29,13 @@ describe("split pane with stacked lists", () => {
       /\.split-pane__list:has\(> \.table-scroll ~ \.table-scroll\) > \.table-scroll\s*\{[^}]*flex:\s*0 0 auto/,
     );
   });
+
+  // Run 51126095508 (syncing-admin.spec.ts): Context Sync's lists sit each under its heading,
+  // so no table is the list's own child; in the lane's window a table hung out over the panel
+  // and its sticky header row ("Last publish") took the click meant for the Catalog field.
+  it("a list whose tables are set under headings scrolls both ways, inside its pane", () => {
+    expect(css).toMatch(
+      /\.split-pane__list:has\(> :not\(\.table-scroll\) \.table-scroll\)\s*\{[^}]*overflow:\s*auto/,
+    );
+  });
 });

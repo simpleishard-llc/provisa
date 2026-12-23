@@ -80,10 +80,10 @@ def create_of(statement: str) -> CreateOf | None:
     """The statement's CREATE read from the graph IR (parse_cypher_statement), or None when it
     creates nothing. CREATE clauses one after another are read as one; CREATE clauses with
     another clause between them are refused by name."""
-    from provisa.cypher.parser import parse_cypher_statement, writes_in
+    from provisa.cypher.parser import parse_cypher_statement, has_write_clause
     from provisa.gql.ir import CreateClause
 
-    if not writes_in(statement):
+    if not has_write_clause(statement):
         return None
     ast = parse_cypher_statement(statement)
     creates = [i for i, step in enumerate(ast.pipeline) if isinstance(step, CreateClause)]

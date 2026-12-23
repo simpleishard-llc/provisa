@@ -18,7 +18,9 @@
   (null for none: every Cypher relationship, and a SPARQL one of the default graph; REQ-2135);
 - anchor tables: one per free label that anchors nodes (``node_id`` and a typed column per
   property), the default one for a node with no free label, and one per relationship type for
-  its properties (``rel_id`` and its columns).
+  its properties (``rel_id`` and its columns);
+- model property tables: one per model type whose nodes the session gives a property the model
+  does not declare (``node_id``, the model node's graph identity, and a typed column per property).
 
 Each is a temporary table of the session (:mod:`provisa.pgwire.temp_exec`): its own schema of
 the store, the session's caps, dropped when the session ends. Where the store writes a session's
@@ -103,11 +105,17 @@ def rel_table(rel_type: str) -> str:
     return f"cypher__rel__{_caseless(rel_type)}"
 
 
+def props_table(type_name: str) -> str:
+    """The table the session's properties of a model type's nodes are held in: one per type, keyed
+    on the node's graph identity."""
+    return f"cypher__props__{_caseless(type_name)}"
+
+
 @dataclass(frozen=True)
 class Resolved:
     """A label's session side (REQ-2176): the anchor tables its ephemeral nodes are in, their
-    property columns merged (each name once, its types widened), and the model types a session
-    tag gives it to. The model side -- a tagged type's own columns -- is the role's, merged where
+    property columns merged (each name once, its types widened) with those the session holds for the
+    label's model nodes (props_table), and the model types a session tag gives it to. The model side -- a tagged type's own columns -- is the role's, merged where
     a role reads it (read.overlay)."""
 
     anchors: tuple[str, ...]
@@ -180,15 +188,24 @@ def column_zones(g: "Graph", tables: Sequence[str]) -> tuple[tuple[str, str], ..
 
 def view_keys(g: "Graph") -> set[str]:
     """The labels (as the session holds them) with session matches: each label an ephemeral
-    node carries or a tag gives, each label a session relationship's end is read by, and ``""``
-    when the session holds a node with no label."""
-    keys = set(g.labels)
+    node carries or a tag gives, each label a session relationship's end is read by, each model
+    type whose nodes the session holds a property of, and ``""`` when the session holds a node
+    with no label."""
+    keys = g.labels | g.model_props
     for _, source, target in g.rel_pairs:
         keys.update((source, target))
     keys.discard("")
     if "" in g.label_anchors:
         keys.add("")
     return keys
+
+
+def model_props_tables(g: "Graph", key: str) -> list[str]:
+    """The tables of the session's properties of the model nodes the label ``key`` reads: its own
+    type's, and those of each type a session tag gives it to."""
+    return [
+        props_table(t) for t in sorted({key, *g.tag_types.get(key, set())}) if t in g.model_props
+    ]
 
 
 def _count(counts: dict, key: Any, by: int) -> None:
@@ -212,10 +229,11 @@ def resolve(session: TempSession) -> None:
     resolved: dict[str, Resolved] = {}
     for key in view_keys(g):
         anchors = g.label_anchors.get(key, set())
+        tables = [*sorted(anchors), *model_props_tables(g, key)]
         held: dict[str, str] = {}
-        for anchor in sorted(anchors):
+        for table in tables:
             # An anchor not landed yet holds no column (and no node).
-            for name, kind in session.tables[anchor].columns if anchor in session.tables else ():
+            for name, kind in session.tables[table].columns if table in session.tables else ():
                 if name == NODE_ID:
                     continue
                 held[name] = widened_kind(held[name], kind) if name in held else kind
@@ -278,6 +296,9 @@ class Graph:
     # Each database a client created (CREATE DATABASE over Bolt, provisa.bolt.databases): a name
     # for the home database, kept with the session and ended with it.
     databases: set[str] = field(default_factory=set)
+    # Each model type (type name) whose nodes the session holds a property of, which the model
+    # does not declare: its values are in the type's props_table.
+    model_props: set[str] = field(default_factory=set)
 
     def new_id(self, prefix: str = NODE_ID_PREFIX) -> str:
         """A new node's or relationship's id, unique in the session."""
@@ -286,7 +307,7 @@ class Graph:
 
     @property
     def empty(self) -> bool:
-        return not (self.node_keys or self.labels or self.types)
+        return not (self.node_keys or self.labels or self.types or self.model_props)
 
 
 def _to_json(value: Any) -> Any:
@@ -657,24 +678,31 @@ async def set_properties(
     session: TempSession,
     nodes: dict[str, dict[str, Any]],
     rels: dict[str, dict[str, Any]],
+    model_nodes: dict[tuple[str, str], dict[str, Any]] | None = None,
 ) -> None:
     """Write each ephemeral node's (``nodes``: id -> property -> value) and session
     relationship's (``rels``) property values into its row of its anchor or its type's property
-    table; a value None clears the property (SET n.p = null, REMOVE n.p). A row is taken out and
+    table, and each model node's (``model_nodes``: (type name, graph identity) -> property ->
+    value) into its row of its type's props_table; a value None clears the property (SET n.p = null, REMOVE n.p). A row is taken out and
     written again whole, its table's columns grown and widened as any write grows them."""
     from provisa.pgwire import temp_exec
 
     g = graph(session)
     by_table: dict[str, dict[str, dict[str, Any]]] = {}
+    rel_tables: set[str] = set()
     for node_id, values in nodes.items():
         by_table.setdefault(g.node_anchors[node_id], {})[node_id] = values
     for rel_id, values in rels.items():
-        by_table.setdefault(rel_table(g.rel_ends[rel_id][0]), {})[rel_id] = values
+        table = rel_table(g.rel_ends[rel_id][0])
+        rel_tables.add(table)
+        by_table.setdefault(table, {})[rel_id] = values
+    for (type_name, node_id), values in (model_nodes or {}).items():
+        by_table.setdefault(props_table(type_name), {})[node_id] = values
     for table, updates in by_table.items():
         if table not in session.tables:
             # A table no property was ever written to stands only once one is.
             held: list[dict[str, Any]] = []
-            key = NODE_ID if table.startswith("cypher__anchor") else REL_ID
+            key = REL_ID if table in rel_tables else NODE_ID
         else:
             columns = tuple(name for name, _ in session.tables[table].columns)
             key = columns[0]
@@ -690,7 +718,20 @@ async def set_properties(
         note_zones(g, table, list(updates.values()))
         await _remove(state, session, table, (key,), [(row[key],) for row in held])
         await _add(state, session, table, ((key, _TEXT),), rows)
+    g.model_props.update(type_name for type_name, _ in model_nodes or {})
     resolve(session)
+
+
+async def remove_model_props(
+    state: Any, session: TempSession, nodes: list[tuple[str, str]]
+) -> None:
+    """Remove every property the session holds of the model nodes ``nodes`` ((type name, graph
+    identity) each): a deleted row's, which a new row of its key does not take over."""
+    by_table: dict[str, list[tuple]] = {}
+    for type_name, node_id in nodes:
+        by_table.setdefault(props_table(type_name), []).append((node_id,))
+    for table, keys in by_table.items():
+        await _remove(state, session, table, (NODE_ID,), keys)
 
 
 async def held_labels(state: Any, session: TempSession) -> set[tuple[str, str]]:

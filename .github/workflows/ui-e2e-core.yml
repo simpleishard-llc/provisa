@@ -210,13 +210,19 @@ jobs:
       STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
 
   # The specs that bring source stacks up and down, and the AskAmerica ones, with ONE worker on a
-  # runner of their own.
+  # runner of their own. Two shards, packed from each spec file's measured time
+  # (scripts/ci/lanes/provisioning_shards.py): as one job the project took 5189 s of its 7500 s
+  # bound (run 51126095508), and a runner about 1.37 times slower ran out of it.
   provisioning:
-    name: Playwright core lane, provisioning specs
+    name: Playwright core lane, provisioning specs ${{ matrix.shard }}/2
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     needs: pgwire-bundles
     uses: ./.github/workflows/lane.yml
     with:
-      name: ui-core-provisioning
+      name: ui-core-provisioning ${{ matrix.shard }}/2
       pgwire-bundles: true
       timeout: 150
       python-extras: dev cassandra saphana gx soda
@@ -236,6 +242,7 @@ jobs:
         CI=true
         PROVISA_E2E_LANE=core
         PROVISA_E2E_WORKERS=1
+        PROVISA_E2E_SHARD=${{ matrix.shard }}/2
         PROVISA_E2E_SPECS=${{ inputs.specs }}
         PROVISA_TASK_DUMP_S=${{ inputs.task_dump_s }}
       working-directory: provisa-ui
@@ -250,10 +257,14 @@ jobs:
       # failure and writes the HTML and JSON reports, which the steps after this one upload.
       # A named spec that is not there fails here: with --pass-with-no-tests a mistyped one would
       # otherwise run nothing and pass.
+      # The shard's files are handed to Playwright as a test list (provisioning_shards.py), not as
+      # positional files: named files would have global setup start the demo sources each one
+      # reads (e2e/resolve-needed-sources.ts), and a dispatch's named specs narrow the list.
       run: >-
-        for spec in $PROVISA_E2E_SPECS; do test -f "${spec%%:*}" || { echo "::error::no spec ${spec%%:*}"; exit 1; }; done; 
+        for spec in $PROVISA_E2E_SPECS; do test -f "${spec%%:*}" || { echo "::error::no spec ${spec%%:*}"; exit 1; }; done;
+        PROVISA_E2E_TEST_LIST=$(../.venv/bin/python ../scripts/ci/lanes/provisioning_shards.py $PROVISA_E2E_SHARD provisioning-shard.txt) || exit 1;
         PLAYWRIGHT_JSON_OUTPUT_NAME=playwright-results.json
-        npx playwright test --project=core-provisioning --workers=1 --global-timeout=7500000 --reporter=line,html,json $PROVISA_E2E_SPECS ${PROVISA_E2E_SPECS:+--pass-with-no-tests}
+        npx playwright test --project=core-provisioning --workers=1 --global-timeout=7500000 --reporter=line,html,json $PROVISA_E2E_TEST_LIST $PROVISA_E2E_SPECS ${PROVISA_E2E_SPECS:+--pass-with-no-tests}
       # prepare: the credential files of the live sources. after: every test that did not run,
       # by name and reason, under its own count (not a pass); the Fabric capacity paused again;
       # the credential files removed.
@@ -261,7 +272,7 @@ jobs:
       after: bash ../scripts/ci/lanes/ui-core-after.sh playwright-results.json
       # What held the runner while the lane ran (run 37918605161 could not say).
       sampler: true
-      artifact-name: playwright-report-core-provisioning
+      artifact-name: playwright-report-core-provisioning-${{ matrix.shard }}of2
       artifact-path: |
         provisa-ui/playwright-report/
         provisa-ui/playwright-results.json

@@ -18,8 +18,15 @@ import { test, expect } from "./coverage";
 /** The meta domain's Domains table's class, as a query names it: the pill's test id carries it. */
 const DOMAINS_CLASS = "meta:domains";
 
-/** The vocabulary's sections start closed: the meta domain's classes, opened. */
+/** The vocabulary's sections start closed: the meta domain's classes, opened. A system domain is
+ * never selected in the navbar's Domains filter by default (REQ-2277, amended 2026-12-18), and the
+ * vocabulary lists only the selected domains' classes: the reader selects meta first. */
 async function openMetaClasses(page: Page) {
+  await page.getByTestId("navbar-domain-trigger").click();
+  const meta = page.locator('input[data-testid="navbar-domain-item-meta"]');
+  await meta.check();
+  await expect(meta).toBeChecked();
+  await page.keyboard.press("Escape");
   const vocabulary = page.getByTestId("sparql-vocabulary");
   await vocabulary.getByTestId("sparql-vocab-classes-toggle").click();
   await vocabulary.getByTestId("sparql-class-prefix-meta").click();

@@ -143,10 +143,16 @@ def test_a_full_run_that_leaves_a_planned_lane_no_runner_is_refused(run_lane, mo
         run_lane.runner_share("core")
 
 
-def test_a_file_no_core_shard_can_hold_runs_in_core_long(run_lane):
+def _over_a_core_shard(run_lane) -> list[str]:
+    """Every file under core's paths that costs the planner more than a core shard holds."""
     seconds = run_lane.recorded_seconds("core")
     capacity = run_lane.capacity_s("core")
-    long = [f for f in run_lane.test_files(run_lane.LANES["core"].paths) if seconds[f] > capacity]
+    files = run_lane.test_files(run_lane.LANES["core"].paths)
+    return [f for f in files if run_lane.file_cost(f, seconds) > capacity]
+
+
+def test_a_file_no_core_shard_can_hold_runs_in_core_long(run_lane):
+    long = _over_a_core_shard(run_lane)
     assert tuple(long) == run_lane.CORE_LONG
     # Job R509-T put the text search replay here; cut to what conformance-functions does not
     # measure (maintainer 2026-11-20), it fits a core shard again and rejoins core.
@@ -168,6 +174,21 @@ def test_an_unmeasured_file_costs_the_default(run_lane, monkeypatch):
     monkeypatch.setattr(run_lane, "lane_files", lambda lane: [f"tests/n{i}.py" for i in range(6)])
     monkeypatch.setattr(run_lane, "recorded_seconds", lambda lane: {})
     assert run_lane.planned_shards("core") == 3
+
+
+def test_a_core_file_with_no_recorded_time_is_planned_at_the_default_cost(run_lane, monkeypatch):
+    """A new integration file is planned, and checked against core_long, before its time is
+    recorded: here the longest core file, with its entry taken out."""
+    recorded = run_lane.recorded_seconds("core")
+    new = max(run_lane.lane_files("core"), key=lambda f: run_lane.file_cost(f, recorded))
+    unlisted = {f: s for f, s in recorded.items() if f != new}
+    monkeypatch.setattr(run_lane, "recorded_seconds", lambda lane: unlisted)
+    assert run_lane.file_cost(new, unlisted) == run_lane.UNMEASURED_S
+    assert run_lane._long_files() == run_lane.CORE_LONG
+    total = run_lane.planned_shards("core")
+    shards = run_lane.pack(run_lane.lane_files("core"), unlisted, total)
+    assert sum(s.count(new) for s in shards) == 1
+    assert tuple(_over_a_core_shard(run_lane)) == run_lane.CORE_LONG
 
 
 def test_a_file_over_a_planned_lanes_capacity_is_refused_by_name(run_lane, monkeypatch):

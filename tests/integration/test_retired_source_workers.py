@@ -33,9 +33,8 @@ import pytest
 import sqlalchemy as sa
 
 from tests import source_login
-from tests.integration.cross_worker_evidence import Worker
+from tests.integration.cross_worker_evidence import Worker, one_connection_per_worker
 from tests.integration.test_config_sync_workers import _stamps_agree, _until_every_worker
-from tests.integration.test_settings_catalog_workers import _one_connection_per_worker
 from tests.integration.worker_boot_harness import WorkerBoot
 
 pytestmark = [pytest.mark.integration]
@@ -66,7 +65,7 @@ def launch():
 
 @pytest.fixture
 def workers(launch):
-    pinned = _one_connection_per_worker(launch.ports["http"], _WORKERS)
+    pinned = one_connection_per_worker(launch.ports["http"], _WORKERS)
     assert len(pinned) == _WORKERS, f"reached {len(pinned)} of {_WORKERS} workers"
     yield pinned
     for w in pinned:

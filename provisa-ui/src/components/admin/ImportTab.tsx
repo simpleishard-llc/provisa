@@ -487,6 +487,36 @@ function TextProposals({ proposals }: { proposals: ImportTextProposal[] }) {
       : said.status === "not_read"
         ? t("importTab.textProposalNotRead")
         : t("importTab.textProposalSourceDeclares");
+  // What a table's row shows for its text: the ticked columns and why each is, or a note of why
+  // there is none. The row draws it and the filter searches it.
+  const shows = ({ proposal: said }: ImportTextProposal) => {
+    if (said.status !== "sampled") return { note: unsampled(said), columns: [] };
+    if (said.key.length === 0) {
+      const suggestion =
+        said.suggested_key === null
+          ? t("proseColumns.noKeySuggested")
+          : t("importTab.textProposalSuggestsKey", { column: said.suggested_key });
+      return { note: `${t("proseColumns.noKey")} ${suggestion}`, columns: [] };
+    }
+    const ticked = said.columns.filter((c) => c.ticked);
+    if (ticked.length === 0) return { note: t("proseColumns.none"), columns: [] };
+    return {
+      note: null,
+      columns: ticked.map((c) => ({
+        name: c.name,
+        why: t(`proseColumns.reason.${c.reason}`, {
+          words: number(c.words),
+          different: number(c.different, { style: "percent" }),
+          values: number(c.values),
+          found: c.found,
+        }),
+      })),
+    };
+  };
+  const texts = (p: ImportTextProposal) => {
+    const { note, columns: named } = shows(p);
+    return [proposalKey(p), note, ...named.flatMap((c) => [c.name, c.why])];
+  };
   const columns: ListColumn<ImportTextProposal>[] = [
     { key: "table", label: t("importTab.textProposalTable"), sortValue: proposalKey },
     {
@@ -498,7 +528,7 @@ function TextProposals({ proposals }: { proposals: ImportTextProposal[] }) {
   // REQ-2277 rule 12: a management list's count strip, on its filter box's line (amended
   // 2026-12-22). A proposal has no status, so the strip counts the tables shown.
   const [query, setQuery] = useState("");
-  const shown = proposals.filter((p) => matchesQuery([proposalKey(p)], query));
+  const shown = proposals.filter((p) => matchesQuery(texts(p), query));
   const sortGroup = useListSortGroup(shown, columns, "import-text-proposals");
   return (
     <Stack gap="xs" data-testid="import-text-proposals">
@@ -525,43 +555,24 @@ function TextProposals({ proposals }: { proposals: ImportTextProposal[] }) {
             colSpan={2}
             rowKey={proposalKey}
             render={(p) => {
-              const said = p.proposal;
-              const ticked = said.columns.filter((c) => c.ticked);
+              const { note, columns: named } = shows(p);
               return (
                 <ListRow testId={`import-text-proposal-${proposalKey(p)}`}>
                   <Table.Td>
                     <Code>{proposalKey(p)}</Code>
                   </Table.Td>
                   <Table.Td>
-                    {said.status !== "sampled" ? (
-                      <Text fz="sm" c={said.status === "failed" ? "red" : "dimmed"}>
-                        {unsampled(said)}
-                      </Text>
-                    ) : said.key.length === 0 ? (
-                      <Text fz="sm" c="dimmed">
-                        {t("proseColumns.noKey")}{" "}
-                        {said.suggested_key === null
-                          ? t("proseColumns.noKeySuggested")
-                          : t("importTab.textProposalSuggestsKey", {
-                              column: said.suggested_key,
-                            })}
-                      </Text>
-                    ) : ticked.length === 0 ? (
-                      <Text fz="sm" c="dimmed">
-                        {t("proseColumns.none")}
+                    {note !== null ? (
+                      <Text fz="sm" c={p.proposal.status === "failed" ? "red" : "dimmed"}>
+                        {note}
                       </Text>
                     ) : (
                       <Stack gap={4}>
-                        {ticked.map((c) => (
+                        {named.map((c) => (
                           <Stack gap={0} key={c.name}>
                             <Text fz="sm">{c.name}</Text>
                             <Text fz="xs" c="dimmed">
-                              {t(`proseColumns.reason.${c.reason}`, {
-                                words: number(c.words),
-                                different: number(c.different, { style: "percent" }),
-                                values: number(c.values),
-                                found: c.found,
-                              })}
+                              {c.why}
                             </Text>
                           </Stack>
                         ))}
