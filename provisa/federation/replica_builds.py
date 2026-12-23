@@ -40,7 +40,7 @@ from provisa.federation.data_replicator import (
 from provisa.federation.replica_runner import ReplicaRunner, engine_job_key
 from provisa.federation.data_replicator import Method, SourceCaps, SourceRead, TargetLoad
 from provisa.federation.replica_errors import BuildFailure
-from provisa.federation.replica_converge import definition_hash, drop_retired, whole_copy
+from provisa.federation.replica_converge import drop_retired, replica_definition, whole_copy
 from provisa.federation.replica_source import BATCH_ROWS
 from provisa.federation.replica_state import ReplicaKey
 
@@ -277,9 +277,7 @@ async def _build_whole_copy(
     address = backend.replica_address(
         state, source_id=source.id, schema_name=table.schema_name, table_name=table.table_name
     )
-    definition = definition_hash(
-        source, address, args.columns, args.pk_columns, landing_filter=args.landing_filter
-    )
+    definition = replica_definition(source, address, args)
 
     async def still_wanted() -> None:
         # A table deleted while its build ran: the build ends without swapping. So does one
@@ -509,9 +507,7 @@ async def _build_by_pipeline(
             )
     return replace(
         outcome,
-        definition_hash=definition_hash(
-            source, address, args.columns, args.pk_columns, landing_filter=args.landing_filter
-        ),
+        definition_hash=replica_definition(source, address, args),
         built_columns=[[name, ir_type] for name, ir_type in args.columns],
     )
 
@@ -870,13 +866,7 @@ async def build_group(
                 prior_hash = _prior_hash(
                     state,
                     record,
-                    definition_hash(
-                        src,
-                        address,
-                        args.columns,
-                        args.pk_columns,
-                        landing_filter=args.landing_filter,
-                    ),
+                    replica_definition(src, address, args),
                 )
                 parts[table.table_name] = GroupPart(
                     target,
@@ -995,9 +985,7 @@ async def _group_results(
             # What it was built from: the next convergence compares the model with this.
             results[key] = replace(
                 outcome,
-                definition_hash=definition_hash(
-                    src, address, args.columns, args.pk_columns, landing_filter=args.landing_filter
-                ),
+                definition_hash=replica_definition(src, address, args),
                 built_columns=[[name, ir_type] for name, ir_type in args.columns],
             )
     return results
@@ -1026,10 +1014,7 @@ async def _kept_in_place(
             if (
                 record is not None
                 and record.exists_in(store)
-                and record.definition_hash
-                != definition_hash(
-                    src, address, args.columns, args.pk_columns, landing_filter=args.landing_filter
-                )
+                and record.definition_hash != replica_definition(src, address, args)
             ):
                 return False
     return True
@@ -1077,9 +1062,7 @@ async def _land_units(
         for _src, table, args, address in prepared.values()
     }
     hashes = {
-        key: definition_hash(
-            src, address, args.columns, args.pk_columns, landing_filter=args.landing_filter
-        )
+        key: replica_definition(src, address, args)
         for key, (src, _t, args, address) in prepared.items()
     }
     first: dict[ReplicaKey, bool] = {}
