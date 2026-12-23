@@ -248,3 +248,50 @@ def test_a_bound_statement_is_run_as_written(monkeypatch):
     rt.execute_engine_sync(statement, authorization=system_auth("test", statement.text))
 
     assert seen["statement"] is statement
+
+
+@pytest.mark.parametrize("detail", ["normal", "debug"])
+def test_a_native_engine_stream_is_one_execute_stage_with_its_statement(
+    monkeypatch, sdk_request_spans, detail
+):
+    """REQ-1910: the native engine's stream opening (GraphQL's engine read, pgwire's) is ONE
+    execute stage of the request, carrying db.system and, in debug detail, its statement."""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from provisa.api.otel_setup import _trace_detail_sampler
+    from provisa.federation import native_backend
+    from provisa.otel_compat import request_span, reset_trace_detail, set_trace_detail
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider(sampler=_trace_detail_sampler(1.0))
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer("test")
+    monkeypatch.setattr(native_backend, "_tracer", tracer)
+    rt = EngineRuntime(build_duckdb_engine(), _state())
+    runtime = types.SimpleNamespace(run_sync=lambda *call: "stream")
+    monkeypatch.setattr(rt._backend, "_reading", lambda state, statement: runtime)
+    monkeypatch.setattr(rt._backend, "_runtime_call", lambda statement: ())
+    statement = rt.bound(exp.select(exp.column("n")).from_("t"), [])
+
+    token = set_trace_detail(detail)
+    try:
+        with request_span(tracer, "POST /data/graphql", transport="http"):
+            rt.execute_engine_sync(statement, authorization=system_auth("test", statement.text))
+    finally:
+        reset_trace_detail(token)
+    provider.shutdown()
+
+    spans = exporter.get_finished_spans()
+    (request,) = [s for s in spans if s.name == "POST /data/graphql"]
+    assert request.attributes["stage.execute.ms"] >= 0
+    assert "stage.execute.count" not in request.attributes
+    if detail == "normal":
+        assert request.attributes["db.system"] == "duckdb"
+        return
+    (executed,) = [s for s in spans if "db.statement" in s.attributes]
+    assert (executed.attributes["db.system"], executed.attributes["db.statement"]) == (
+        "duckdb",
+        statement.text,
+    )

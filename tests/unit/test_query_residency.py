@@ -690,7 +690,10 @@ async def test_a_gate_off_read_after_a_failed_refresh_is_answered_from_the_old_c
     assert residency.built == []
     assert abs((residency.replicas_read[_key(pets)] - at).total_seconds()) <= 1e-3
     assert residency.past_freshness == {_key(pets): residency.replicas_read[_key(pets)]}
-    assert residency.aged is False  # REQ-2404: such a read is kept for no compiled adapter
+    # REQ-2404 (amended 2026-12-14): the compiled adapter keeps such a read, and judges each request
+    # of it by the facts: the old copy while its permission lasts, with the same warning.
+    assert residency.by_facts is not None
+    assert [asks.key for asks in residency.by_facts] == [_key(pets)]
     # Still failed and waiting out its retry: the read asked for nothing.
     record = await _record(plane, pets)
     assert record.build_state == "failed" and wiring.built == []
@@ -921,7 +924,7 @@ async def test_the_old_copy_is_said_on_the_plan_and_its_audit_and_never_kept_in_
     at = datetime(2026, 12, 14, 9, 30, tzinfo=UTC)
 
     async def resident(*args, **kwargs):
-        return Residency(replicas_read={key: at}, past_freshness={key: at}, aged=False)
+        return Residency(replicas_read={key: at}, past_freshness={key: at})
 
     monkeypatch.setattr(query_residency, "ensure_resident", resident)
     plan = stand_in_plan(role_id="r", sources={"pets-db"}, table_ids=(1,))
@@ -1211,8 +1214,8 @@ async def test_the_engine_residency_step_puts_what_was_read_on_the_plan(monkeypa
     await prepare_engine_residency(state, plan)
     assert plan.replicas_read == read
     assert plan.answered_in == "eu"
-    # REQ-2404: rows landed by key for each read are fresh by no age: a kept read is not made of it.
-    assert plan.replicas_aged is not row_level
+    # REQ-2404: rows landed by key for each read are judged by no facts: no read of it is kept.
+    assert (plan.replicas_by_facts is None) is row_level
 
 
 _PLATFORM = {

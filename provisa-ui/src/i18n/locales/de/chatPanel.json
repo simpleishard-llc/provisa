@@ -60,6 +60,14 @@
       "later": "nicht jetzt, später",
       "change": "ändere es",
       "delete": "lösche es"
+    },
+    "plan": {
+      "label": "Pollys Plan",
+      "pending": "Nicht begonnen",
+      "running": "In Bearbeitung",
+      "done": "Erledigt",
+      "failed": "Fehlgeschlagen",
+      "unfinished": "Nicht abgeschlossen"
     }
   }
 }

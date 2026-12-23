@@ -14,6 +14,7 @@ from typing import Any, Literal, final
 
 from provisa._encoders.audit import Queue
 from provisa._encoders.bind import Template
+from provisa._encoders.freshness import Rule, Table
 from provisa._encoders.pgexec import Lender
 from provisa._encoders.plans import Epochs
 from provisa._encoders.redis import Store
@@ -21,6 +22,9 @@ from provisa._encoders.token import Principals, Watch
 
 _Address = tuple[str, int]
 _Headers = list[tuple[str, str]]
+#: Its facts table, its key, the reader's rule, whether the read is load-protected, the store read,
+#: and the parts of its old copy's warning.
+_Replica = tuple[Table, list[str], Rule, bool, str, list[str]]
 
 @final
 class Field:
@@ -28,6 +32,8 @@ class Field:
     ``columns`` what ``json.graphql.encode_field`` takes; ``read`` each result column's type oid
     and its kind for the reader; ``to_one`` the JSON of the warning of each nested path that matched
     several rows for one parent; ``cut_at`` the row limit at which Python looks for another row;
+    ``replicas`` the replicas its statement reads, each with what a request of it asks the replica
+    facts and the warning of its old copy, cut where that says the time (REQ-2404);
     ``record`` the AuditRecord its own read is recorded with, None when nobody would read it."""
 
     def __new__(
@@ -43,6 +49,7 @@ class Field:
         alias: str | None,
         to_one: dict[str, str],
         cut_at: int | None,
+        replicas: list[_Replica],
         record: object | None,
     ) -> Field: ...
     @staticmethod
@@ -54,6 +61,7 @@ class Field:
         *,
         list: bool,
         cut_at: int | None,
+        replicas: list[_Replica],
         record: object | None,
     ) -> Field:
         """A root field whose statement the source's Python driver runs (REQ-2404): each run is
@@ -223,7 +231,8 @@ class Front:
     answers; nothing of an answer is sent before they are read. ``headers`` are an answer's after its Date, as they are sent, and
     ``origin_headers`` those for a page of another origin, before and after
     the origin itself. ``hit_headers``: the same two of an answer the response cache gave, with a
-    further break where its age in seconds goes, ahead of the origin."""
+    further break where its age in seconds goes, ahead of the origin. ``warned_headers``: the same
+    of an answer that says something of itself, with the break where its warnings go."""
 
     def __new__(
         cls,
@@ -238,6 +247,7 @@ class Front:
         headers: bytes,
         origin_headers: tuple[bytes, bytes],
         hit_headers: tuple[tuple[bytes, bytes], tuple[bytes, bytes, bytes]],
+        warned_headers: tuple[tuple[bytes, bytes], tuple[bytes, bytes, bytes]],
         access_log: bool,
         rates: Rates,
     ) -> Front: ...

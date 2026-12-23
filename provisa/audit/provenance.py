@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Iterable, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -200,6 +201,32 @@ def _in_memory(key: tuple[str, str, str], read_at: Any) -> dict[str, str]:
     return {**named, "read_at": read_at.isoformat()}
 
 
+def _replica(key: Sequence[str], built_at: datetime, *, past: bool) -> dict[str, Any]:
+    """A replica a read was answered from, and when the build it was read from completed."""
+    return {
+        "source": key[0],
+        "schema": key[1],
+        "table": key[2],
+        "built_at": built_at.isoformat(),
+        **({"past_freshness": True} if past else {}),
+    }
+
+
+def answered_from(
+    age: dict[str, Any] | None, replicas: Sequence[tuple[Sequence[str], int, bool]]
+) -> dict[str, Any]:
+    """The data age ``age`` of a record made when its read was kept, of a later request of it, which
+    the compiled adapter answered from ``replicas`` (REQ-2404): each its key, when its build
+    completed in microseconds since 1970, and whether it was past its freshness with its refresh
+    failed. In the order a record of several statements gives them (:func:`merged_age`)."""
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
+    read = [
+        _replica(key, epoch + timedelta(microseconds=built_us), past=past)
+        for key, built_us, past in replicas
+    ]
+    return {**(age or {}), "replicas": sorted(read, key=lambda r: tuple(r.values()))}
+
+
 def read_from(plan: Any) -> dict[str, Any]:
     """What ``plan``'s rows were read from: the region whose data they are, each replica and each stored view with when the build it was read from completed, and each table or
     view answered from its rows held in memory with when those were read (UTC, ISO 8601). Its audit
@@ -209,13 +236,7 @@ def read_from(plan: Any) -> dict[str, Any]:
     return {
         "region": _region_of(plan),
         "replicas": [
-            {
-                "source": key[0],
-                "schema": key[1],
-                "table": key[2],
-                "built_at": built_at.isoformat(),
-                **({"past_freshness": True} if key in past else {}),
-            }
+            _replica(key, built_at, past=key in past)
             for key, built_at in sorted(plan.replicas_read.items())
         ],
         "views": [

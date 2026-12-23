@@ -20,6 +20,8 @@ by the runtime's listings and attached again by the next read of it.
 
 from __future__ import annotations
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from tests.bound_statements import duck
 from types import SimpleNamespace
 
@@ -30,6 +32,7 @@ import sqlglot.expressions as exp
 
 import provisa.api.app  # noqa: F401 -- the API layer says whether the deployment holds many orgs, which reading a source's secrets asks
 from provisa.core.models import SourceType
+from provisa.federation import duckdb_runtime
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime, SourceUnreachable
 from tests.embedded_pg import DATABASE, PASSWORD, ROLE, start_local_postgres
 
@@ -146,3 +149,24 @@ def test_a_down_source_is_read_again_once_its_server_is_back(down_and_up):
     server._start(())
     stream = runtime.run_sync(duck(f'SELECT count(*) FROM "{down.id}"."public"."widgets"'))
     assert [tuple(r) for r in stream.rows] == [(0,)]
+
+
+def test_two_statements_reading_a_source_that_is_back_attach_it_once(down_and_up, monkeypatch):
+    runtime, down, server, up = down_and_up
+    runtime.introspect_schemas(up)  # sets the down source aside
+    server._start(())
+    both = threading.Barrier(2)
+    catalogs_read = duckdb_runtime._catalogs_read
+
+    def _met(tree):
+        both.wait(30)  # each has found the source set aside before either attaches it
+        return catalogs_read(tree)
+
+    monkeypatch.setattr(duckdb_runtime, "_catalogs_read", _met)
+
+    def _count(_n: int) -> list[tuple]:
+        read = duck(f'SELECT count(*) FROM "{down.id}"."public"."widgets"')
+        return [tuple(r) for r in runtime.run_sync(read).rows]
+
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(_count, range(2))) == [[(0,)], [(0,)]]

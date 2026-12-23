@@ -11,6 +11,7 @@
 import { test, expect, BACKEND_URL } from "./coverage";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { isAssignableDomain } from "../src/lib/internalDomains";
+import { clickHeadAction } from "./source-to-query-helpers";
 
 /**
  * REQ-2247, REQ-2122: the Context Sync page, driven in a browser against the real server.
@@ -111,7 +112,7 @@ test("a data catalog is connected once, kept with its domains, and its credentia
     // its row now would close it).
     await expect(page).toHaveURL(new RegExp(`[?&]entry=${id}\\b`));
     await expect(page.getByTestId(`syncing-entry-read-${id}`)).toBeVisible({ timeout: 60000 });
-    await page.getByTestId("syncing-edit").click();
+    await clickHeadAction(page.getByTestId("syncing-edit"));
     await expect(page.getByTestId("syncing-api-key")).toHaveValue("");
     await expect(page.getByTestId("syncing-api-key")).toHaveAttribute(
       "placeholder",
@@ -122,7 +123,7 @@ test("a data catalog is connected once, kept with its domains, and its credentia
     // An entry that only imports offers no publish.
     await expect(page.getByTestId("syncing-publish")).toHaveCount(0);
     // The connection test is the provider's own health check against the address as kept.
-    await page.getByTestId("syncing-test").click();
+    await clickHeadAction(page.getByTestId("syncing-test"));
     const health = page.getByTestId("syncing-health");
     await expect(health).toBeVisible({ timeout: 60000 });
     await expect(health).not.toContainText("The catalog accepted the connection.");

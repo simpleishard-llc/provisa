@@ -49,6 +49,7 @@ import {
   typeSql,
   FORM_FIELD,
   retireTestSourcesTables,
+  clickHeadAction,
 } from "./source-to-query-helpers";
 
 const E2E_RSS_PORT = E2E_HOST_PORTS.streaming.rss;
@@ -381,8 +382,7 @@ test.describe("source to query through the UI — streaming/push types (REQ-1739
     const row = page.locator(".data-table tbody tr").filter({ hasText: sourceId }).first();
     await openListRowDetail(row);
     const editBtn = page.getByTestId("table-read-view-edit").first();
-    await editBtn.waitFor({ timeout: 10000 });
-    await editBtn.click();
+    await clickHeadAction(editBtn, 10000);
     // Cache TTL is on the table's "Load and timeliness" section.
     await page.getByTestId("table-section-load").click();
     await page.getByLabel(/^Cache TTL/).fill("5");
@@ -543,8 +543,7 @@ test.describe("source to query through the UI: kafka (REQ-1739/REQ-1745/REQ-1766
     const row = page.locator(".data-table tbody tr").filter({ hasText: sourceId }).first();
     await openListRowDetail(row);
     const editBtn = page.getByTestId("table-read-view-edit").first();
-    await editBtn.waitFor({ timeout: 10000 });
-    await editBtn.click();
+    await clickHeadAction(editBtn, 10000);
 
     // getByLabel matches BOTH the Select's own input and its open listbox (Mantine wires
     // aria-labelledby on both) — scope to the textbox role to avoid a strict-mode violation.
@@ -707,8 +706,7 @@ test.describe("source to query through the UI: kafka (REQ-1739/REQ-1745/REQ-1766
     const row = page.locator(".data-table tbody tr").filter({ hasText: sourceId }).first();
     await openListRowDetail(row);
     const editBtn = page.getByTestId("table-read-view-edit").first();
-    await editBtn.waitFor({ timeout: 10000 });
-    await editBtn.click();
+    await clickHeadAction(editBtn, 10000);
 
     // Change Signal and live delivery are on the table's "Load and timeliness" section.
     await page.getByTestId("table-section-load").click();
@@ -815,8 +813,7 @@ test.describe("source to query through the UI: kafka (REQ-1739/REQ-1745/REQ-1766
     const row = page.locator(".data-table tbody tr").filter({ hasText: sourceId }).first();
     await openListRowDetail(row);
     const editBtn = page.getByTestId("table-read-view-edit").first();
-    await editBtn.waitFor({ timeout: 10000 });
-    await editBtn.click();
+    await clickHeadAction(editBtn, 10000);
 
     // Change Signal and live delivery are on the table's "Load and timeliness" section.
     await page.getByTestId("table-section-load").click();

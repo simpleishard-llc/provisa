@@ -13,7 +13,11 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { test, expect, BACKEND_URL } from "./coverage";
-import { expectRegisteredLive } from "./source-to-query-helpers";
+import {
+  expectRegisteredLive,
+  clickHeadAction,
+  headActionOffered,
+} from "./source-to-query-helpers";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -161,8 +165,7 @@ async function materialize(page: import("@playwright/test").Page, tableName: str
   await row.waitFor({ timeout: 60000 });
   await row.click();
   const editBtn = page.getByTestId("table-read-view-edit");
-  await editBtn.waitFor({ timeout: 5000 });
-  await editBtn.click();
+  await clickHeadAction(editBtn, 5000);
   // A schema-version advance makes apolloClient.ts re-fetch every active query, delaying the
   // form render by up to 15s; 30s allows headroom. Materialization is on the Load and timeliness
   // tab.
@@ -181,7 +184,7 @@ async function materialize(page: import("@playwright/test").Page, tableName: str
   // the uncaught-browser-error check). Wait for the read view's edit button to reappear instead —
   // it only renders once editingTable is cleared, i.e. after the whole save chain has resolved.
   // 60s: the chain's mutations + refetches were measured too tight at 30s on the 2-core CI runner.
-  await editBtn.waitFor({ timeout: 60000 });
+  await headActionOffered(editBtn, 60000);
 }
 
 async function deleteTable(page: import("@playwright/test").Page, tableName: string) {
@@ -197,7 +200,7 @@ async function deleteTable(page: import("@playwright/test").Page, tableName: str
   page.once("dialog", (d) => d.accept());
   const delBtn = page.getByTestId("table-read-view-delete");
   if ((await delBtn.count()) > 0) {
-    await delBtn.click();
+    await clickHeadAction(delBtn);
     await page.waitForTimeout(500);
   }
 }

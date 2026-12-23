@@ -10,6 +10,7 @@
 // stored and served, and Use default roles returns it to the roles it ships granted to.
 
 import { test, expect, BACKEND_URL } from "./coverage";
+import { clickHeadAction } from "./source-to-query-helpers";
 
 const COMMAND = "provisa.describe";
 const GRANT = `${BACKEND_URL}/admin/actions/functions/${encodeURIComponent(COMMAND)}/grant`;
@@ -49,7 +50,12 @@ test("REQ-1008: a system command's roles are edited on its panel, its definition
   await expect(panel.getByTestId("command-system-note")).toBeVisible({ timeout: 15000 });
   await expect(panel.getByRole("button", { name: `Edit ${COMMAND}` })).toHaveCount(0);
 
-  await panel.getByRole("button", { name: `Edit the roles ${COMMAND} is granted to` }).click();
+  await clickHeadAction(
+    page.getByRole("button", {
+      name: `Edit the roles ${COMMAND} is granted to`,
+      includeHidden: true,
+    }),
+  );
   await expect(panel.getByTestId("command-grant-default")).toContainText("viewer");
   await panel.getByRole("combobox", { name: "Visible To" }).click();
   await page.getByRole("option", { name: "org_admin" }).click();
@@ -58,7 +64,7 @@ test("REQ-1008: a system command's roles are edited on its panel, its definition
   await expect.poll(async () => (await served()).visibleTo.sort()).toEqual(["org_admin", "viewer"]);
   expect((await served()).grantOverridden).toBe(true);
 
-  await page.getByTestId(`command-grant-reset-${COMMAND}`).click();
+  await clickHeadAction(page.getByTestId(`command-grant-reset-${COMMAND}`));
   await expect.poll(async () => (await served()).grantOverridden).toBe(false);
   expect((await served()).visibleTo).toEqual(["viewer"]);
 });

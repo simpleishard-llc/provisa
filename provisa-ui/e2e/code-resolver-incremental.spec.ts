@@ -15,7 +15,7 @@
 // whole, and the set is saved and read back kept incrementally.
 
 import { test, expect, BACKEND_URL, type Page } from "./coverage";
-import { retireTestSourceTables } from "./source-to-query-helpers";
+import { retireTestSourceTables, clickHeadAction } from "./source-to-query-helpers";
 
 // Saving a code source fetches its runtime and installs and reads its code.
 test.describe.configure({ timeout: 900_000 });
@@ -288,7 +288,7 @@ test("a code resolver's matches are kept incrementally only where its source has
   });
 
   // Opened to change, the form shows the set as it is kept.
-  await page.getByTestId("relationship-detail-change-resolver").click();
+  await clickHeadAction(page.getByTestId("relationship-detail-change-resolver"));
   await expect(page.getByTestId("rel-form-incremental")).toBeChecked();
   await expect(page.getByTestId("rel-form-rebuild-every")).toHaveValue("3600");
 });
