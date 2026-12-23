@@ -187,6 +187,10 @@ const MODAL_CLOSE = ".mantine-Modal-close";
 const FIND_TERMS_DIALOG = '[data-testid="find-terms-dialog"]';
 const FIND_TERMS_QUEUE = '[data-testid="find-terms-queue"]';
 const FIND_TERMS_CLOSE = `${FIND_TERMS_DIALOG} .mantine-Modal-close`;
+/** What Find terms shows when the server refuses the scan its Start asked for. */
+const FIND_TERMS_PROBLEM = '[data-testid="find-terms-problem"]';
+/** Find terms' deep link (REQ-2277 rule 4) on its scan form and the scans made so far. */
+const FIND_TERMS_LIST = new URLSearchParams({ findTerms: "open" }).toString();
 /** The glossary's menu that offers Find terms, and its item. */
 const GLOSSARY_GENERATE_MENU = "glossary-generate-menu";
 const GLOSSARY_FIND_TERMS = "glossary-find-terms-btn";
@@ -258,10 +262,16 @@ export function demoTourSteps(
     if (def.sql !== undefined) ran.set(def.key, { sql: def.sql, ...context });
     // A relationship step continuing on the Relationships page opens it again with its own search:
     // the route it would inherit searches for the step before's alias, which filters its row away.
-    const own =
-      def.relationship !== undefined && def.route === undefined && onPage === RELATIONSHIPS_PAGE
-        ? { ...def, route: onPage, capability: pageCapability }
-        : def;
+    // A term step continuing on its page opens it again naming its own term (`?open=`), under the
+    // page's capability: a route with none is refused by the itinerary.
+    // A scan step continuing on the glossary opens Find terms by its deep link, on that page.
+    const reopens =
+      def.route === undefined &&
+      onPage !== undefined &&
+      (def.term !== undefined ||
+        def.scan !== undefined ||
+        (def.relationship !== undefined && onPage === RELATIONSHIPS_PAGE));
+    const own = reopens ? { ...def, route: onPage, capability: pageCapability } : def;
     const shown = demoTourStep(own, examples, notebook, steps[steps.length - 1], onPage, ran);
     const step = runsAsItsRole(def) ? { ...shown, chooseFirst: rolePicker(def, onPage) } : shown;
     steps.push(def.demo !== undefined ? { ...step, demo: def.demo } : step);
@@ -520,10 +530,14 @@ function demoTourStep(
     };
   }
   if (def.term !== undefined) {
+    // The page opens the term its deep link names by name (`?open=<name>`), read when it opens:
+    // the term list pages at fifty, so a row to click is not there for every term. The anchor is
+    // the detail once it shows that term, not the panel, which is there with any term or none.
+    const query = new URLSearchParams({ open: def.term });
     return {
       ...page,
-      clickBefore: `[data-glossary-term="${def.term}"]`,
-      element: '[data-testid="glossary-detail"]',
+      route: `${def.route ?? ""}?${query.toString()}`,
+      element: `[data-testid="glossary-detail"][data-glossary-open="${def.term}"]`,
       clearOf: { selector: GRAPH_ON_THE_PAGE, reveal: true },
     };
   }
@@ -534,7 +548,7 @@ function demoTourStep(
       typeof def.find_terms === "string" ? { url: def.find_terms, domains: [] } : def.find_terms;
     return {
       ...page,
-      // Find terms opened as a scan step opens it; the window's own steps are acted.
+      // Find terms opened from the glossary's menu; the window's own steps are acted.
       ensureOpen: OPEN_FIND_TERMS,
       actions: [
         { do: "press", target: { testId: "find-terms-mode-url" } },
@@ -550,16 +564,22 @@ function demoTourStep(
         { do: "press", target: { testId: "find-terms-cancel" } },
       ],
       element: `${FIND_TERMS_QUEUE}${scanOf(url, "failed")}`,
+      // A Start the server refuses (no model for finding terms, a domain outside the selection)
+      // opens no scan, so no Stop is drawn: the step stops at once on Find terms' own refusal.
+      absent: FIND_TERMS_PROBLEM,
       waitMs: RESULT_WAIT_MS,
       clickAfterNext: FIND_TERMS_CLOSE,
     };
   }
   if (def.scan !== undefined) {
-    // The scan done ahead, opened from the list of Find terms, opened first when it is not.
+    // The scan done ahead, opened from the list of Find terms. The list is opened by the window's
+    // deep link (`?findTerms=open`), not by the window drawn on the page: the step before closes
+    // the window as it is left, and the router commits that close as a transition, so the window
+    // is still drawn -- on the step before's scan -- as this step starts, and then goes.
     const done = scanOf(def.scan, "done");
     return {
       ...page,
-      ensureOpen: OPEN_FIND_TERMS,
+      route: `${def.route ?? ""}?${FIND_TERMS_LIST}`,
       clickBefore: `[data-testid="find-terms-scans"] ${done} [data-find-terms-open]`,
       readySelector: `${FIND_TERMS_QUEUE}${done} [data-testid^="find-terms-draft-"]`,
       element: `${FIND_TERMS_QUEUE}${done}`,

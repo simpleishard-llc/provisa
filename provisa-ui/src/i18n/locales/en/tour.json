@@ -1903,12 +1903,12 @@
         "description": "The rule's words are defined in 31 CFR 1010.100: person, business day, financial institution, structuring. Each definition is its own passage, so each term is offered with the paragraph that defines it."
       },
       "banksecrecyLibrary": {
-        "title": "Kept with the model",
-        "description": "The demo's build kept each scanned document, so the regulation stays with the model as a governed reference: Polly and the org's agents cite its passages when they answer."
+        "title": "The regulation, kept as a document",
+        "description": "Find terms kept each regulation it read in Documents; this is 31 CFR 1010.311. In this story a document is the source: the law's terms were found in its passages, Polly cites those passages when it answers, and the document is read again when the regulation changes."
       },
       "banksecrecyGrounded": {
         "title": "The law's words, grounded",
-        "description": "Transaction in currency is the regulation's term. The bank's cash transaction is a kind of it, so the term reaches the cash_transactions table. Person reaches customers the same way, and a financial institution reaches the bank's branches."
+        "description": "Transaction in currency is a term the scan found in the regulation. The bank's cash transaction is a kind of it, so the term reaches the cash_transactions table. Person reaches customers the same way, and a financial institution reaches the bank's branches."
       },
       "banksecrecyBusinessDay": {
         "title": "Business day, on its column",
