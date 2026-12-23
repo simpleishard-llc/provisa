@@ -185,6 +185,18 @@ def _same_row(left: str, right: str, nm: "NodeMapping") -> exp.Expression:  # py
     return same
 
 
+def _labels_pair(nm: "NodeMapping", alias: str | None = None) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """The key and value by which the node JSON of ``nm``'s row (read as ``alias``) names its every
+    label, a graph session's node's (REQ-2176), which labels() of a node held as a value reads;
+    none for a model node, whose label is its type's."""
+    if not is_session_node(nm):
+        return []
+    table = exp.Identifier(this=alias) if alias is not None else None
+    held = exp.Column(this=exp.Identifier(this=LABELS_COLUMN, quoted=True), table=table)
+    # As JSON: a list is no value Trino's JSON_OBJECT takes (to_json is CAST AS JSON there).
+    return [exp.Literal.string("labels"), exp.Anonymous(this="to_json", expressions=[held])]
+
+
 def _node_value(nm: "NodeMapping") -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """``nm``'s row as the node JSON value a domain union's arm carries (NODE_COLUMN)."""
     kv: list[exp.Expression] = [  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -211,20 +223,9 @@ def _node_value(nm: "NodeMapping") -> exp.Expression:  # pyright: ignore[reportP
             expression=exp.JSONObject(return_type=False, encoding=False, expressions=props),
         )
     )
-    if is_session_node(nm):
-        # A graph session's node names its every label (REQ-2176), which labels() of the node
-        # a list or map holds reads.
-        kv.append(
-            exp.JSONKeyValue(
-                this=exp.Literal.string("labels"),
-                # As JSON: a list is no value Trino's JSON_OBJECT takes (to_json is CAST AS JSON
-                # there).
-                expression=exp.Anonymous(
-                    this="to_json",
-                    expressions=[exp.Column(this=exp.Identifier(this=LABELS_COLUMN, quoted=True))],
-                ),
-            )
-        )
+    labels = _labels_pair(nm)
+    if labels:
+        kv.append(exp.JSONKeyValue(this=labels[0], expression=labels[1]))
     return exp.JSONObject(return_type=False, encoding=False, expressions=kv)
 
 
@@ -381,6 +382,7 @@ class _UnionMixin:  # mixin for _Translator
                     exp.Literal.string(src_nm.table_label),
                     exp.Literal.string("properties"),
                     exp.Anonymous(this="JSON_OBJECT", expressions=src_props_exprs),
+                    *_labels_pair(src_nm, sa),
                 ],
             )
             tgt_props_exprs: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]
@@ -407,6 +409,7 @@ class _UnionMixin:  # mixin for _Translator
                     exp.Literal.string(tgt_nm.table_label),
                     exp.Literal.string("properties"),
                     exp.Anonymous(this="JSON_OBJECT", expressions=tgt_props_exprs),
+                    *_labels_pair(tgt_nm, ta),
                 ],
             )
             edge_id: exp.Expression = exp.DPipe(

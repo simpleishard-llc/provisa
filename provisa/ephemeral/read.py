@@ -52,6 +52,7 @@ from provisa.compiler.temp_tables import TempSession
 from provisa.ephemeral import store
 from provisa.gql.label_map import (
     GRAPH_ID,
+    NODE_ID,
     IDENTITY_COLUMN,
     LABELS_COLUMN,
     OWN_KEY,
@@ -61,7 +62,6 @@ from provisa.gql.label_map import (
 )
 
 SESSION_SCHEMA = "s"
-NODE_ID = "__node_id"
 #: The session relation of every session relationship, which a path function walks (REQ-348).
 WALK_RELATION = "rels"
 

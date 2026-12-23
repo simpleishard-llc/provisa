@@ -208,6 +208,36 @@ def test_a_walk_of_a_node_the_session_relates_too(s, walk, held):
     assert s.run(f"{held}MATCH {walk} RETURN z.name AS z, g.name AS g") == [{"z": "Ann", "g": "Bo"}]
 
 
+# A read of any relationship holds its ends as values, which name no ``_id``.
+_BY_VALUE = "RETURN DISTINCT z.name AS n, id(z) AS i, labels(z) AS l"
+_BY_ROW = "RETURN DISTINCT z, id(z) AS i, z._id AS k, labels(z) AS l"
+
+
+@pytest.mark.parametrize("related", [False, True])
+@pytest.mark.parametrize(
+    ("walk", "shown"),
+    [
+        ("(z:Star)-[x]->(g)", _BY_VALUE),
+        ("(z:Star)-[x:OWNS]->(g)", _BY_VALUE),
+        ("(z:Star)-[x:OWNS]->(g:Pet)", _BY_VALUE),
+        ("(g)<-[x]-(z:Star)", _BY_VALUE),
+        ("(z:Star) MATCH (z)-[x]->(g:Pet)", _BY_ROW),
+        ("(z:Star) MATCH (z)-[x:OWNS]->(g)", _BY_ROW),
+        ("(z:Star) OPTIONAL MATCH (z)-[x:OWNS]->(g)", _BY_ROW),
+        ("(z:Star), (w:Star) MATCH (z)-[x:OWNS]->(g) WHERE z = w", _BY_ROW),
+        ("(z:Star)-[:OWNS*1..2]->(g:Pet)", _BY_ROW),
+        ("(z:Star) MATCH (z)-[:OWNS*1..2]->(g:Pet)", _BY_ROW),
+        ("(g:Person {id: 3})-[:REPORTS_TO*1..2]->(z:Star)", _BY_ROW),
+    ],
+)
+def test_a_node_is_one_node_however_a_hop_reads_it(s, walk, shown, related):
+    if related:
+        s.run("MATCH (p:Person {id: 1}) CREATE (p)-[:LIKES]->(:Note {name: 'n'})")
+    s.run("MATCH (p:Person {id: 1}) SET p:Star")
+    (alone,) = s.run(f"MATCH (z:Star) {shown}")
+    assert s.run(f"MATCH {walk} {shown}") == [alone]
+
+
 def test_an_open_hop_answers_what_it_did_before(s):
     s.run("CREATE (:Man {name: 'Di'})-[:HAS]->(:Hat:Cap {name: 'fedora'})")
     walks = [

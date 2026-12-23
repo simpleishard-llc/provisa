@@ -318,6 +318,11 @@ SESSION_CATALOG = "__session__"
 IDENTITY_COLUMN = "__identity"
 
 
+#: The column a graph session's node relation names its node by: what ``id(n)`` of a node matched
+#: by the relation's label is.
+NODE_ID = "__node_id"
+
+
 def is_session_node(nm: "NodeMapping") -> bool:
     """Whether ``nm`` is a graph session's node relation (provisa.ephemeral.read), whose rows
     carry each node's identity (IDENTITY_COLUMN)."""
@@ -358,6 +363,14 @@ class NodesApart:
     tagged: bool = False
     without: tuple[str, ...] = ()
     as_label: bool = False
+
+
+def own_id_column(nm: "NodeMapping") -> str:
+    """The column of ``nm``'s relation that ``id(n)`` and ``n._id`` read: its key, or for a node
+    read as its type's by a label the session gave it (CypherLabelMap.held_part), what the
+    label's own relation names it by (NODE_ID)."""
+    of_part = nm.id_column == OWN_KEY or nm.id_column.startswith(PART_KEY)
+    return NODE_ID if is_session_node(nm) and of_part else nm.id_column
 
 
 def _used_key(rel: "RelationshipMapping", direction: str) -> tuple:

@@ -34,6 +34,7 @@ from provisa.gql.label_map import (
     SESSION_REL_ID,
     NodeMapping,
     RelationshipMapping,
+    own_id_column,
 )
 from provisa.gql.select_builder import NODE_KEY_PROPERTY, node_identity, node_key
 from provisa.gql.expr_ast import (
@@ -1047,7 +1048,7 @@ class TranslatorExprContext:
         info = t._var_table.get(var)
         nm = info[1] if info else None
         if info and nm is not None:
-            return _col(nm.id_column, info[0]), self.resolve_graph_element(var)
+            return _col(own_id_column(nm), info[0]), self.resolve_graph_element(var)
         if var in t._domain_nodes or var in t._union_columns:
             # A node of a union of labels' rows: its identity, null where an OPTIONAL MATCH found
             # none, and its JSON, the union's node column.
@@ -1100,7 +1101,7 @@ class TranslatorExprContext:
             )
         if name == "id":
             if nm is not None:
-                return _col(nm.id_column, var)
+                return _col(own_id_column(nm), var)
             if var in t._all_rels_node_vars:
                 # An end of a read of every relationship: the id its value holds, the one id() of
                 # a node of any label is.
@@ -1435,7 +1436,7 @@ class TranslatorExprContext:
         if var is None or info is None:
             return None
         if var in self._t._all_rels_node_vars:
-            if self._t._lm.session_walk is None:
+            if self._t._lm.session_walk is None and not self._t._lm.read_as:
                 return None
             # A node read as its JSON value: the labels it names, else the one its type is.
             named = exp.Cast(
@@ -1608,7 +1609,10 @@ class TranslatorExprContext:
             return UNION_NODE, [_col("__id", alias)]
         if nm is None:
             return None
-        kind = ("node", nm.catalog_name, nm.schema_name, nm.table_name)
+        # A node a session's label names is that label's, held as its type's or not (held_part).
+        held = t._lm.parts.get(nm.table_name)
+        read = nm if held is None or held[0].label is None else t._lm.nodes[held[0].label]
+        kind = ("node", nm.catalog_name, nm.schema_name, read.table_name)
         return kind, [node_key(alias, nm)]
 
     def resolve_node_graph_identity(self, name: str) -> exp.Expression | None:
