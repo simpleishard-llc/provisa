@@ -169,7 +169,12 @@ export function FavoritesModal({ onClose }: { onClose: () => void }) {
                         size="compact-sm"
                         style={{ minWidth: 0 }}
                         styles={{
-                          label: { display: "block", height: "auto", textOverflow: "ellipsis" },
+                          label: {
+                            display: "block",
+                            height: "auto",
+                            lineHeight: 1.5,
+                            textOverflow: "ellipsis",
+                          },
                         }}
                         onClick={() => open(favorite)}
                         data-testid={`favorite-open-${favorite.id}`}
