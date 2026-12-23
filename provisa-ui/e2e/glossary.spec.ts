@@ -26,7 +26,7 @@ import { clickHeadAction, revealHeadAction } from "./source-to-query-helpers";
  * The term list is paged (the shared pager, 50 rows a page): a term's page depends on how many
  * terms sort before it, which every newly registered table changes. "species" sorts past the
  * first page of this model. So the spec reaches a term the way a curator does, by searching for
- * it (the server-side web-search syntax, REQ-2143), never by its place in the unfiltered list.
+ * it (the web-search syntax, REQ-2143), never by its place in the unfiltered list.
  *
  * Retry safety (retries: 1 re-runs a failed test against the already-mutated
  * backend): the rename test locates the term under either its original or its
@@ -50,7 +50,7 @@ const ROUND_TRIP = { timeout: 30_000 };
 /** Rows of the term list as shown: the current page of the current search. */
 const TERM_ROWS = '[data-testid^="glossary-item-"]';
 
-/** Search the term list (server-side, REQ-2143) so that it shows ``query``'s terms. */
+/** Search the term list (REQ-2143) so that it shows ``query``'s terms. */
 async function searchTerms(page: Page, query: string) {
   await page.getByTestId("glossary-search").fill(query);
 }
@@ -114,7 +114,7 @@ test.describe("REQ-1387 glossary curation", () => {
     await expect(page.locator('[data-testid^="glossary-ref-"]').first()).toBeVisible();
   });
 
-  test("search filters the term list server-side", async ({ page }) => {
+  test("search filters the term list", async ({ page }) => {
     await openGlossary(page);
 
     const list = page.getByTestId("glossary-list");

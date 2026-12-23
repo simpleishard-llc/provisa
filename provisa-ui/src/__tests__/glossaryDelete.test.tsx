@@ -17,7 +17,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../test-utils/render";
 import i18n from "../i18n";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import type { GlossaryTermDetail, GlossaryTermSummary } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
 const t = i18n.getFixedT("en");
 
@@ -64,7 +64,7 @@ const mockFetchTerm = vi.mocked(fetchGlossaryTerm);
 const mockDelete = vi.mocked(deleteGlossaryTerm);
 const mockNotify = vi.mocked(notifications.show);
 
-const REVENUE: GlossaryTermSummary = {
+const REVENUE: ListedGlossaryTerm = {
   id: 1,
   name: "Revenue",
   definition: "Money in.",
@@ -75,6 +75,8 @@ const REVENUE: GlossaryTermSummary = {
   table_count: 0,
   identity_gap: false,
   related_to: 0,
+  grounded_to: null,
+  relationships: 0,
   findings: 0,
   status: "approved",
   status_reason: null,
@@ -87,7 +89,7 @@ const REVENUE: GlossaryTermSummary = {
   domains: [],
 };
 // No refs, no relationships: a term that can be deleted.
-const MARGIN: GlossaryTermSummary = {
+const MARGIN: ListedGlossaryTerm = {
   ...REVENUE,
   id: 3,
   name: "Margin",
@@ -144,13 +146,13 @@ describe("GlossaryTab delete (REQ-2198)", () => {
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith(3));
 
     // Mid-delete: the detail is locked, the control busy, the term's item offered for nothing.
-    await waitFor(() => expect(screen.getByTestId("panel-delete-lock")).toBeDisabled());
+    await waitFor(() => expect(screen.getByTestId("glossary-panel-body")).toBeDisabled());
     expect(screen.getByTestId("glossary-delete-btn")).toHaveAttribute("aria-busy", "true");
     expect(screen.getByTestId("glossary-delete-btn")).toBeDisabled();
     expect(screen.getByTestId("glossary-edit-btn")).toBeDisabled();
     const item = screen.getByTestId("glossary-item-3");
     expect(item).toHaveAttribute("data-deleting", "true");
-    expect(item).toHaveAttribute("data-disabled", "true");
+    expect(item).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByTestId("glossary-detail")).toHaveTextContent(MARGIN.name);
 
     // Done: the list is read again without the term, then the detail closes.
@@ -162,7 +164,7 @@ describe("GlossaryTab delete (REQ-2198)", () => {
     await waitFor(() =>
       expect(screen.queryByTestId("glossary-delete-btn")).not.toBeInTheDocument(),
     );
-    expect(screen.queryByTestId("panel-delete-lock")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("glossary-panel-body")).not.toBeInTheDocument();
     expect(mockNotify).toHaveBeenCalledWith(
       expect.objectContaining({ message: t("glossaryTab.deleted", { name: MARGIN.name }) }),
     );

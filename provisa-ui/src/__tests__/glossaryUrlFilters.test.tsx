@@ -17,7 +17,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useLocation } from "react-router-dom";
 import { fireEvent, render, screen, waitFor } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import type { GlossaryTermSummary } from "../api/glossary";
+import type { ListedGlossaryTerm } from "../api/glossary";
 
 // jsdom draws no canvas: the term page's ontology snippet is tested on its own (TermDag.test.tsx).
 vi.mock("../components/graph3d/OntologyGraph", async (importOriginal) => ({
@@ -74,7 +74,7 @@ import { TEST_VIEWER } from "../test-setup";
 
 const mockList = vi.mocked(listGlossaryTerms);
 
-const REVENUE: GlossaryTermSummary = {
+const REVENUE: ListedGlossaryTerm = {
   id: 1,
   name: "Revenue",
   definition: "Money in.",
@@ -85,6 +85,8 @@ const REVENUE: GlossaryTermSummary = {
   table_count: 0,
   identity_gap: false,
   related_to: 0,
+  grounded_to: null,
+  relationships: 0,
   findings: 0,
   status: "approved",
   status_reason: null,
@@ -98,10 +100,10 @@ const REVENUE: GlossaryTermSummary = {
 };
 const term = (
   id: number,
-  status: GlossaryTermSummary["status"],
-  grounding: GlossaryTermSummary["grounding"],
-  extra: Partial<GlossaryTermSummary> = {},
-): GlossaryTermSummary => ({
+  status: ListedGlossaryTerm["status"],
+  grounding: ListedGlossaryTerm["grounding"],
+  extra: Partial<ListedGlossaryTerm> = {},
+): ListedGlossaryTerm => ({
   ...REVENUE,
   id,
   name: `t${id}`,

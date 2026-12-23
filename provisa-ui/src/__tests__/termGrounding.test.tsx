@@ -97,7 +97,7 @@ vi.mock("../api/metaGraph", async (importOriginal) => ({
 
 import { GlossaryGroundedTables } from "../components/admin/GlossaryGroundedTables";
 import { TableClassTerm } from "../pages/tables/TableClassTerm";
-import { TermListBadges } from "../components/admin/TermRoleBadge";
+import { TermKindIcon, TermListBadges } from "../components/admin/TermRoleBadge";
 import { termRole, type GlossaryTermSummary } from "../api/glossary";
 
 beforeEach(() => {
@@ -138,11 +138,11 @@ describe("a term's role", () => {
   });
 
   it("is badged on each term in the list", () => {
-    render(<TermListBadges term={{ ...SUMMARY, table_count: 1 }} />);
+    render(<TermKindIcon term={{ ...SUMMARY, table_count: 1 }} />);
     expect(screen.getByTestId("glossary-role-1")).toHaveAccessibleName("Class");
-    render(<TermListBadges term={{ ...SUMMARY, id: 2, ref_count: 1 }} />);
+    render(<TermKindIcon term={{ ...SUMMARY, id: 2, ref_count: 1 }} />);
     expect(screen.getByTestId("glossary-role-2")).toHaveAccessibleName("Property");
-    render(<TermListBadges term={{ ...SUMMARY, id: 3 }} />);
+    render(<TermKindIcon term={{ ...SUMMARY, id: 3 }} />);
     expect(screen.getByTestId("glossary-role-3")).toHaveAccessibleName("Concept");
   });
 });
@@ -154,17 +154,28 @@ describe("the term list's chips", () => {
     ["glossary-role-1", "Concept", "Lightbulb", {}, "gray"],
     ["glossary-review-1", "To review", "Eye", { table_count: 2, findings: 1 }, "orange"],
   ];
-  it.each(cases)("%s %s renders the %s icon with its name and tip", async (id, word, icon, over, colour) => {
-    render(<TermListBadges term={{ ...SUMMARY, ...over } as typeof SUMMARY} />);
-    const chip = screen.getByTestId(id);
-    expect(chip).toHaveAttribute("aria-label", word);
-    expect(chip).toHaveTextContent("");
-    expect(chip.querySelector("svg")).toHaveClass(`lucide-${icon.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase()}`);
-    // A concept with no grounding is drawn red: it names no data.
-    if (!(word === "Concept")) expect(chip.style.color).toContain(`-${colour}-6`);
-    fireEvent.mouseEnter(chip);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(new RegExp(`^${word}`));
-  });
+  it.each(cases)(
+    "%s %s renders the %s icon with its name and tip",
+    async (id, word, icon, over, colour) => {
+      const term = { ...SUMMARY, ...over } as typeof SUMMARY;
+      render(
+        <>
+          <TermKindIcon term={term} />
+          <TermListBadges term={term} />
+        </>,
+      );
+      const chip = screen.getByTestId(id);
+      expect(chip).toHaveAttribute("aria-label", word);
+      expect(chip).toHaveTextContent("");
+      expect(chip.querySelector("svg")).toHaveClass(
+        `lucide-${icon.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase()}`,
+      );
+      // A concept with no grounding is drawn red: it names no data.
+      if (!(word === "Concept")) expect(chip.style.color).toContain(`-${colour}-6`);
+      fireEvent.mouseEnter(chip);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(new RegExp(`^${word}`));
+    },
+  );
 });
 
 describe("a draft in the term list", () => {

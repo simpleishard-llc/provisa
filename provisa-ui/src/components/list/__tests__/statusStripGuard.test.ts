@@ -13,7 +13,7 @@
 // list is a standard list (ListTable, SortGroupTable, ListItems) or a paged list of rows
 // (`.paged.map(`); a status drawn after the list starts is the rows' status, one drawn before it
 // is the object's own (a detail's head). The strip is drawn by the list's file, or by a component
-// it draws that draws the strip and no list of its own (a list's strip, as TermStatusStrip). No
+// it draws that draws the strip and no list of its own (a list's strip, as one of its own file). No
 // file is exempt.
 
 import { readFileSync, readdirSync, statSync } from "node:fs";

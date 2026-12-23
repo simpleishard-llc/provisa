@@ -21,7 +21,7 @@ import { GlossaryTab } from "../components/admin/GlossaryTab";
 import { forgetDetailForEveryone } from "../components/list/useDetailParam";
 import { demoTourSteps } from "../tour/demoTour";
 import { tourItinerary, type TourStep } from "../tour/tourSteps";
-import type { GlossaryTermDetail, GlossaryTermSummary } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
 vi.mock("../components/graph3d/OntologyGraph", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../components/graph3d/OntologyGraph")>()),
@@ -64,8 +64,10 @@ const summary = (id: number, name: string) =>
     grounding: "grounded",
     related_to: 0,
     findings: 0,
+    grounded_to: null,
+    relationships: 0,
     domains: ["banksecrecy"],
-  }) as unknown as GlossaryTermSummary;
+  }) as unknown as ListedGlossaryTerm;
 
 // The demo's glossary as a sandbox holds it: its own terms, the column terms its tables carry and
 // the terms its scans kept -- more than the list's page of fifty. Sorted by name, "transaction in
@@ -79,7 +81,7 @@ const IN_CURRENCY = summary(1, "transaction in currency");
 // The server answers the list sorted by name.
 const ALL = [IN_CURRENCY, CUSTOMER, CTR, ...FILLER].sort((a, b) => a.name.localeCompare(b.name));
 
-const detailOf = (term: GlossaryTermSummary) =>
+const detailOf = (term: ListedGlossaryTerm) =>
   ({
     ...term,
     definition: "",

@@ -19,7 +19,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../test-utils/render";
 import i18n from "../i18n";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import type { GlossaryTermSummary } from "../api/glossary";
+import type { ListedGlossaryTerm } from "../api/glossary";
 
 const t = i18n.getFixedT("en");
 
@@ -66,7 +66,7 @@ import { createGlossaryTerm, listGlossaryTerms } from "../api/glossary";
 const mockList = vi.mocked(listGlossaryTerms);
 const mockCreate = vi.mocked(createGlossaryTerm);
 
-const ORDER: GlossaryTermSummary = {
+const ORDER: ListedGlossaryTerm = {
   id: 1,
   name: "Order",
   definition: "A customer's request to buy.",
@@ -77,6 +77,8 @@ const ORDER: GlossaryTermSummary = {
   table_count: 0,
   identity_gap: false,
   related_to: 0,
+  grounded_to: null,
+  relationships: 0,
   findings: 0,
   status: "approved",
   status_reason: null,

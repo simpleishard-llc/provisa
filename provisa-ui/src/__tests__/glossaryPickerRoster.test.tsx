@@ -17,7 +17,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor, within } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import type { GlossaryTermDetail, GlossaryTermSummary } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
 // jsdom draws no canvas: the term page's ontology snippet is tested on its own (TermDag.test.tsx).
 vi.mock("../components/graph3d/OntologyGraph", async (importOriginal) => ({
@@ -54,7 +54,7 @@ vi.mock("../context/AuthContext", () => ({
 
 import { fetchGlossaryTerm, listGlossaryTerms } from "../api/glossary";
 
-const TERM: GlossaryTermSummary = {
+const TERM: ListedGlossaryTerm = {
   id: 32,
   name: "Exposure",
   definition: "What a group stands to lose.",
@@ -65,6 +65,8 @@ const TERM: GlossaryTermSummary = {
   table_count: 0,
   identity_gap: false,
   related_to: 0,
+  grounded_to: null,
+  relationships: 0,
   findings: 0,
   status: "approved",
   status_reason: null,
