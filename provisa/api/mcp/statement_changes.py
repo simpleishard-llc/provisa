@@ -72,6 +72,8 @@ def refuse_changing_arguments(
 ) -> None:
     """Raise :class:`ChangeNotRun` when a statement ``command`` is handed in ``arguments`` (by name)
     is not one query that reads."""
+    if command["name"] == "provisa.query_metric" and arguments.get("filters") is not None:
+        _refuse_changing_filter(state, role, arguments)
     for name, value in arguments.items():
         language = _statement_language(command, name, value)
         if language is None:
@@ -83,6 +85,29 @@ def refuse_changing_arguments(
                 f"{command['name']} takes one {language} query that reads as {name}, and this is "
                 f"not one: {why}"
             ) from None
+
+
+def _refuse_changing_filter(state: Any, role: str, arguments: Mapping[str, Any]) -> None:
+    """``provisa.query_metric``'s ``filters`` is a condition the command writes into a statement of
+    its own, so the statement judged is the one it writes."""
+    from sqlglot.errors import SqlglotError
+
+    from provisa.api.metric_commands import dimension_names
+    from provisa.compiler.metric_expand import metric_semantic_statement
+
+    try:
+        written = metric_semantic_statement(
+            str(arguments["metric"]),
+            dimension_names(str(arguments.get("dimensions") or "")),
+            str(arguments["filters"]),
+        )
+        # A called command keeps its own name, which the generator would write in capitals.
+        text = written.sql(dialect="postgres", normalize_functions=False)
+        _judge_sql(state, role, text, whole=True)
+    except (SqlglotError, _Unreadable) as why:
+        raise ChangeNotRun(
+            f"provisa.query_metric takes one SQL condition as filters, and this is not one: {why}"
+        ) from None
 
 
 def _refuse_write(what: str, language: str) -> None:

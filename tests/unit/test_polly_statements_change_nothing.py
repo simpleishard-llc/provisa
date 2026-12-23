@@ -46,6 +46,15 @@ def org(state):  # noqa: F811
         "arguments": [{"name": "orders", "type": "text", "arg_kind": "result_set"}],
         "visible_to": ["analyst"],
     }
+    # A SQL expression function is always a query (core/models.py).
+    state.tracked_functions["margin"] = {
+        "name": "margin",
+        "domain_id": "sales",
+        "kind": "query",
+        "impl_kind": "sql_expression",
+        "arguments": [{"name": "price", "type": "numeric"}, {"name": "cost", "type": "numeric"}],
+        "visible_to": ["analyst"],
+    }
 
     def field(command: dict) -> GraphQLField:
         return GraphQLField(
@@ -219,6 +228,25 @@ class TestSql:
             await _tool(org, "call_command", {"name": "describe", "arguments": {"sql": sql}})
         assert ran == []
 
+    @pytest.mark.parametrize(
+        "condition",
+        [
+            f"id IN (SELECT id FROM {_ARCHIVE})",
+            "EXISTS (WITH d AS (DELETE FROM sales.orders RETURNING *) SELECT 1 FROM d)",
+            "1 = 1; DELETE FROM sales.orders",
+        ],
+    )
+    async def test_a_metrics_filter_changes_nothing(self, org, ran, condition):
+        given = {"metric": "revenue", "dimensions": "", "filters": condition}
+        with pytest.raises(ValueError, match="changes data|is not one"):
+            await _tool(org, "call_command", {"name": "query_metric", "arguments": given})
+        written = condition.replace("'", "''")
+        with pytest.raises(ValueError, match="changes data|is not one"):
+            await _tool(
+                org, "run_sql", {"sql": f"CALL provisa.query_metric('revenue', '', '{written}')"}
+            )
+        assert ran == []
+
 
 class TestWhatStillRuns:
     @pytest.mark.parametrize(
@@ -232,6 +260,11 @@ class TestWhatStillRuns:
             ("CALL count_orders()", "count_orders"),
             ("SELECT * FROM provisa.describe('SELECT 1 AS a;')", None),
             ("CALL provisa.describe('SELECT 1 AS a;')", "provisa.describe"),
+            (
+                "CALL provisa.query_metric('revenue', 'orders.region', 'region = ''EU''')",
+                "provisa.query_metric",
+            ),
+            ("SELECT margin(price, cost) FROM sales.orders", None),
         ],
     )
     async def test_a_read(self, org, ran, sql, runs):

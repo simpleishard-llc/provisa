@@ -3554,7 +3554,8 @@ async def _run_chat_anthropic(
         refused, confirmed = await _checked_graph_navigates(
             state, role, raw_blocks, scope=scope, request=request
         )
-        refused |= _refused_client_calls(state, role, raw_blocks, request) | unproposed
+        # A graph the check refused keeps that reason: it names what is wrong with the drawing.
+        refused = _refused_client_calls(state, role, raw_blocks, request) | refused | unproposed
         for block in client_blocks:
             if block.id in refused:
                 yield {"type": "tool_result", "name": block.name, "is_error": True}
@@ -3906,7 +3907,8 @@ async def _run_chat_aisuite(
         refused, confirmed = await _checked_graph_navigates(
             state, role, client_calls, scope=scope, request=request
         )
-        refused |= _refused_client_calls(state, role, client_calls, request) | unproposed
+        # A graph the check refused keeps that reason: it names what is wrong with the drawing.
+        refused = _refused_client_calls(state, role, client_calls, request) | refused | unproposed
         for call in client_calls:
             if call["id"] in refused:
                 yield {"type": "tool_result", "name": call["name"], "is_error": True}
