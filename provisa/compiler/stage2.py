@@ -2326,15 +2326,23 @@ def _found_among(
     exact: list[tuple[_Relation, str, exp.Expr]] = []  # pyright: ignore[reportPrivateImportUsage]
     other: list[tuple[_Relation, str, exp.Expr]] = []  # pyright: ignore[reportPrivateImportUsage]
     supplied = False
-    for item in items:
-        relation = _relation(item)
-        if qualifier:
+    if qualifier:
+        # Several may go by the qualifier: an engine that takes such a FROM reads the one that has
+        # the column.
+        for item in items:
             if _alias_of(item) != qualifier:
                 continue
+            relation = _relation(item)
             if relation is None:
-                return _has_column(item, col.name) is not False
+                supplied = supplied or _has_column(item, col.name) is not False
+                continue
             out = relation.exposed(col.name, quoted, gov_ctx)
-            return _unserved(relation, col, gov_ctx) if out is None else (relation, out, item)
+            if out is not None:
+                return relation, out, item
+            supplied = supplied or _unserved(relation, col, gov_ctx)
+        return supplied
+    for item in items:
+        relation = _relation(item)
         if relation is None:
             supplied = supplied or bool(_has_column(item, col.name))
             continue
@@ -2576,23 +2584,45 @@ def _column_names(tid: int, gov_ctx: GovernanceContext) -> set[str]:
     return names
 
 
-def bind_fields(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
+def _scalar_column(tid: int, name: str, gov_ctx: GovernanceContext) -> bool:
+    """Whether ``name`` is a column of table ``tid`` registered with a type that has no fields."""
+    from provisa.core.catalog_types import is_json_type
+
+    physical = registered_name(gov_ctx, tid, name)
+    return any(
+        column.lower() == physical.lower() and bool(dtype) and not is_json_type(dtype)
+        for column, dtype in gov_ctx.all_columns.get(tid, [])
+    )
+
+
+def bind_fields(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    gov_ctx: GovernanceContext,
+    *,
+    structured: bool = False,
+) -> None:  # REQ-039
     """Write each field of a registered table's structured column as a field of that column, IN
     PLACE: ``x.addr.city``, which parses as column ``city`` of a table ``addr``, is
     ``(x.addr).city``, and ``addr.city`` is ``(addr).city`` where no table ``addr`` has such a
-    column. Every later step then sees the column it reads."""
+    column. Every later step then sees the column it reads. ``structured``: only a column that
+    may hold fields; one registered with a scalar type is left as written, for the column check to
+    refuse."""
     known: dict[int, set[str]] = {}
+
+    def table_id(item: exp.Expr) -> int | None:  # pyright: ignore[reportPrivateImportUsage]
+        if isinstance(item, exp.Schema):
+            item = item.this
+        if not isinstance(item, exp.Table) or not isinstance(item.this, exp.Identifier):
+            return None
+        return None if names_a_cte_in_scope(item) else _table_id_for_node(item, gov_ctx)
 
     def holds(item: exp.Expr, name: str) -> bool | None:  # pyright: ignore[reportPrivateImportUsage]
         """Whether ``item`` has a column ``name``; None when that is not known."""
         if name == "*":
             return True
+        tid = table_id(item)
         if isinstance(item, exp.Schema):
             item = item.this
-        tid = None
-        if isinstance(item, exp.Table) and isinstance(item.this, exp.Identifier):
-            if not names_a_cte_in_scope(item):
-                tid = _table_id_for_node(item, gov_ctx)
         if tid is None:
             return _has_column(item, name)
         if tid not in known:
@@ -2613,7 +2643,10 @@ def bind_fields(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyright:
         at = _field_column(col, parts, holds)
         if at is None or at[1] == len(parts) - 1:
             continue
-        table, column = at
+        table, column, item = at
+        tid = table_id(item)
+        if structured and tid is not None and _scalar_column(tid, parts[column].name, gov_ctx):
+            continue
         read: exp.Expr = exp.Paren(  # pyright: ignore[reportPrivateImportUsage]
             this=exp.Column(this=parts[column].copy(), table=table and table.copy())
         )
@@ -2628,9 +2661,10 @@ def _field_column(
     col: exp.Column,
     parts: list[exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
     holds: Callable[[exp.Expr, str], bool | None],  # pyright: ignore[reportPrivateImportUsage]
-) -> tuple[exp.Expr | None, int] | None:  # pyright: ignore[reportPrivateImportUsage]
+) -> tuple[exp.Expr | None, int, exp.Expr] | None:  # pyright: ignore[reportPrivateImportUsage]
     """Which of ``parts``, the names ``col`` is written as, is the registered table's column it
-    reads, with the name it qualifies that table by; None when it reads none."""
+    reads, after the name it qualifies that table by and before its FROM item; None when it reads
+    none."""
     for item in (i for items in _items_around(col) for i in items):
         table = item.this if isinstance(item, exp.Schema) else item
         alias = _alias_of(table).lower()
@@ -2646,9 +2680,10 @@ def _field_column(
         ):
             at = 2
         if at is not None and holds(item, parts[at].name) is not False:
-            return parts[at - 1], at
-    if any(holds(item, parts[0].name) for items in _items_around(col) for item in items):
-        return None, 0
+            return parts[at - 1], at, item
+    for item in (i for items in _items_around(col) for i in items):
+        if holds(item, parts[0].name):
+            return None, 0, item
     return None
 
 
@@ -2700,8 +2735,14 @@ def _needs_qualifier(col: exp.Column, found: _Found) -> bool:
 
 def _own_alias(tree: exp.Expr, item: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
     """Read the FROM item ``item`` under an alias nothing else in ``tree`` goes by, IN PLACE, every
-    reference to it with it."""
+    reference to it with it. One of two items its FROM names alike keeps its alias: the statement
+    is the engine's to refuse."""
     alias = _alias_of(item)
+    select = item.find_ancestor(exp.Select)
+    if select is not None and any(
+        i is not item and _alias_of(i) == alias for i in _from_items(select)
+    ):
+        return
     taken = {i.name.lower() for i in tree.find_all(exp.Identifier)}
     n = 1
     while f"{alias}_{n}".lower() in taken:

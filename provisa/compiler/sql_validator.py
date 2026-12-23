@@ -330,7 +330,7 @@ def _validate_sql(
     # REQ-913: the tree, read as a parse of its text reads it; the copy is judged.
     written = built_as_read(sql.copy())
     flatten_leftmost_join_groups(written)  # as stage 2 does: a leftmost group is the flat join
-    bind_fields(written, gov_ctx)  # as stage 2 does: a structured column's field reads the column
+    bind_fields(written, gov_ctx, structured=True)  # as stage 2 does: a field reads its column
     _qualified_calls_as_calls(written)
     _view_command_columns(written, view_commands or {})
     readings = [written]

@@ -199,6 +199,15 @@ def test_a_field_is_read_through_a_table_with_its_own_rules(engine, rule, reques
     assert request.getfixturevalue(engine)(governed) == [("E-city",)]
 
 
+def test_of_two_items_named_alike_the_one_with_the_column_is_read(on_duckdb):
+    """PostgreSQL refuses such a FROM; DuckDB reads the item that has the column."""
+    governed = stage2.apply_governance(
+        sqlglot.parse_one("SELECT x.id, x.title FROM (SELECT 1 AS k) x, s.dept x", read="postgres"),
+        _gov(),
+    )
+    assert on_duckdb(governed) == [(1, "D-title")]
+
+
 def test_a_field_keeps_its_name_in_the_answer():
     governed = stage2.governed_tree(
         sqlglot.parse_one("SELECT x.addr.city FROM s.emp x", read="postgres"), _gov()
@@ -209,6 +218,7 @@ def test_a_field_keeps_its_name_in_the_answer():
 # --- through a registered view -------------------------------------------------------------------------
 
 _DEPT, _EMP, _VIEW = 1, 2, 3
+_TYPES = {"id": "integer", "addr": "json"}
 
 
 @pytest.fixture
@@ -224,7 +234,7 @@ def model(monkeypatch):
     }
     ctx.physical_to_sql = {(t, c): out for t, cs in columns.items() for c, out in cs.items()}
     st.tables = [
-        _table(t, name, [_col(c, "integer" if c == "id" else "varchar") for c in columns[t]])
+        _table(t, name, [_col(c, _TYPES.get(c, "varchar")) for c in columns[t]])
         for t, name in ((_DEPT, "dept"), (_EMP, "emp"), (_VIEW, "said"))
     ]
     st.roles["analyst"]["capabilities"] = ["full_results", "ignore_relationships"]
