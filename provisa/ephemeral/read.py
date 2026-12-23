@@ -40,11 +40,12 @@ ephemeral id), which the session's relationships join on.
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.sql_types import key_list
 from provisa.compiler.temp_tables import TempSession
 from provisa.ephemeral import store
 from provisa.gql.label_map import (
@@ -126,6 +127,8 @@ def overlay(model: Any, session: TempSession) -> Any:
     nodes_by_table = {k: list(v) for k, v in model.nodes_by_table.items()}
     for key, resolved in sorted(graph.resolved.items()):
         held = model.nodes.get(key)
+        if held is None and key in graph.model_props:
+            continue  # a model type this role does not read: the session's properties of it neither
         properties = {prop: alias for prop, alias, _ in _model_columns(held)} if held else {}
         types = {alias: kind for _, alias, kind in _model_columns(held)} if held else {}
         # A tag's label reads its model nodes' columns beside its ephemeral nodes'.
@@ -154,7 +157,9 @@ def overlay(model: Any, session: TempSession) -> Any:
             properties=properties,
             physical_properties={prop: alias for prop, alias in properties.items()},
             property_types=tuple((prop, types[alias]) for prop, alias in properties.items()),
-            property_zones=store.column_zones(graph, resolved.anchors),
+            property_zones=store.column_zones(
+                graph, [*resolved.anchors, *store.model_props_tables(graph, key)]
+            ),
         )
         if held is None:
             nodes_by_table.setdefault(key, [key])
@@ -283,11 +288,36 @@ def _labels_of(graph_id: exp.Expression, session: TempSession) -> exp.Expression
     return exp.Coalesce(this=exp.Subquery(this=held), expressions=[empty])
 
 
+def _join_columns(key: str, nm: Any, model: Any, sql: exp.Expression, alias: str) -> list[str]:
+    """The model columns ``sql`` joins the label ``key``'s relation (read as ``alias``) on that
+    its overlay mapping ``nm`` publishes under another name or not at all: a relationship of the
+    model names its key columns as the table does, which the model's relation keeps beside its
+    published names (translator_helpers._node_table_expr)."""
+    if key not in model.nodes:
+        return []
+    keys: set[str] = set()
+    for rm in model.relationships.values():
+        if rm.source_label == key:
+            keys.update(key_list(rm.join_source_column))
+        if rm.target_label == key:
+            keys.update(key_list(rm.join_target_column))
+    keys -= {*nm.properties.values(), NODE_ID, GRAPH_ID}
+    if not keys:
+        return []
+    return sorted({c.name for c in sql.find_all(exp.Column) if c.table == alias} & keys)
+
+
 def _node_rows(
-    key: str, nm: Any, model: Any, session: TempSession, labels: bool = False
+    key: str,
+    nm: Any,
+    model: Any,
+    session: TempSession,
+    labels: bool = False,
+    joined_on: Sequence[str] = (),
 ) -> exp.Expression:
     """The rows of the label ``key``'s session relation (``nm``, its overlay mapping); with
-    ``labels``, each node's every label too (LABELS_COLUMN), which labels() reads."""
+    ``labels``, each node's every label too (LABELS_COLUMN), which labels() reads; and the model
+    columns ``joined_on`` (:func:`_join_columns`), null for a node not of the label's own table."""
     from provisa.gql.select_builder import node_identity, node_key_text
 
     graph = store.graph(session)
@@ -340,6 +370,7 @@ def _node_rows(
                 exp.alias_(_typed(values.get(alias, exp.null()), kind), alias, quoted=True)
                 for alias, kind in columns
             ),
+            *(exp.alias_(values.get(c, exp.null()), c, quoted=True) for c in joined_on),
             *listed,
         )
 
@@ -350,7 +381,17 @@ def _node_rows(
         from provisa.gql.translator_helpers import _node_table_expr
 
         values = {a: _col(a, alias) for _, a, _ in _model_columns(model_nm)}
+        if own:
+            values |= {c: _col(c, alias) for c in joined_on}
         identity = node_identity(alias, model_nm)
+        # The properties the session holds of the type's nodes, beside the row the role reads; a
+        # column the model has is always the model's.
+        props = store.props_table(model_nm.type_name)
+        given = model_nm.type_name in graph.model_props and props in session.tables
+        if given:
+            for name, _ in session.tables[props].columns:
+                if name != store.NODE_ID:
+                    values.setdefault(name, _col(name, "_p"))
         node_id = node_key_text(alias, model_nm) if own else identity
         # A model node's labels are its own and the tags the session gives it (node_labels, by
         # its graph identity), which a label set's every label is matched against too.
@@ -358,8 +399,15 @@ def _node_rows(
             this=exp.Array(expressions=[exp.Literal.string(model_nm.label)]),
             expressions=[_labels_of(identity.copy(), session)],
         )
-        return select(values, node_id, identity, identity.copy(), own_labels).from_(
+        rows = select(values, node_id, identity, identity.copy(), own_labels).from_(
             _node_table_expr(model_nm, alias)
+        )
+        if not given:
+            return rows
+        return rows.join(
+            exp.alias_(_held_table(props), "_p"),
+            on=exp.EQ(this=_col(store.NODE_ID, "_p"), expression=identity.copy()),
+            join_type="left",
         )
 
     def tagged(rows: exp.Select, graph_id: exp.Expression) -> exp.Select:
@@ -606,9 +654,9 @@ def expand(sql: exp.Expression, overlaid: Any, model: Any, session: TempSession)
         if table.name in by_name or table.name in overlaid.label_sets:
             if table.name in by_name:
                 key = by_name[table.name]
-                body: exp.Expression = _node_rows(
-                    key, overlaid.nodes[key], model, session, labels_read
-                )
+                nm = overlaid.nodes[key]
+                joined_on = _join_columns(key, nm, model, sql, named.name)
+                body: exp.Expression = _node_rows(key, nm, model, session, labels_read, joined_on)
             else:
                 # The nodes having every label of a set (label_map.node_of_all): its first
                 # label's, those having the rest too, read by their every label (LABELS_COLUMN).

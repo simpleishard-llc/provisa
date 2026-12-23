@@ -20,12 +20,15 @@ REMOVE n.p clears it, exactly as SET n.p = null does, as Neo4j defines it; a nul
 OPTIONAL MATCH's) is passed over. A map, or a list holding one, is no property value and is
 refused by name, as Cypher refuses it.
 
-A model node's property is a governed column, written only by SET of a declared column: a SET
-whose objects are all model nodes is the governed path's, unchanged, and a REMOVE of one is
-refused by name, as it is there.
+On a model node, a property its table declares is a governed column: a SET of one is the governed
+path's, unchanged, and a REMOVE of one is refused by name, as it is there. Any other property is
+the session's (REQ-2448): held in the session beside the node (store.props_table), read back by
+every statement of the session, never written to the source, and gone when the session ends. A
+SET of both splits, as a CREATE of both does: its governed items are a statement of their own on
+the governed path, the rest the session's.
 """
 
-# Requirements: REQ-2176
+# Requirements: REQ-2176, REQ-2448
 
 from __future__ import annotations
 
@@ -38,7 +41,7 @@ from provisa.cypher import counters
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import read as session_read
 from provisa.ephemeral import store
-from provisa.ephemeral.write import Read
+from provisa.ephemeral.write import Read, Write
 
 
 @dataclass(frozen=True)
@@ -85,10 +88,10 @@ def prop_items(items: list[Any]) -> tuple[PropItem, ...] | None:
 def prop_clause(statement: str) -> PropClause | None:
     """The statement's property SET or REMOVE, or None when it is anything else: only one SET
     or REMOVE of property items alone, ending the statement, is one."""
-    from provisa.cypher.parser import parse_cypher_statement, writes_in
+    from provisa.cypher.parser import parse_cypher_statement, has_write_clause
     from provisa.gql.ir import RemoveClause, SetClause
 
-    if not writes_in(statement):
+    if not has_write_clause(statement):
         return None
     ast = parse_cypher_statement(statement)
     writes = ast.writes
@@ -120,6 +123,67 @@ def _names_unknown_label(statement: str, label_map: Any) -> bool:
                 if node.labels and resolve(list(node.labels), label_map).free:
                     return True
     return False
+
+
+def _governed_property(nm: Any, prop: str) -> bool:
+    """Whether ``prop`` names a governed column of the model node ``nm``: one its label publishes,
+    by its property, published or physical name in any case (an engine's column names have none),
+    its key's built-in name, or a parameter its table is read by."""
+    from provisa.gql.select_builder import NODE_KEY_PROPERTY
+
+    names = {*nm.properties, *nm.properties.values(), *nm.physical_properties.values()}
+    return (
+        prop.lower() in {name.lower() for name in names}
+        or prop == NODE_KEY_PROPERTY
+        or nm.parameter_column(prop) is not None
+    )
+
+
+def _governed_item(nm: Any, item: PropItem, value: Any) -> bool:
+    """Whether ``item`` (its value ``value``) writes a governed column of the model node ``nm``:
+    a named one, one a map added to it holds, or every one, which ``v = <map>`` replaces."""
+    if item.property is not None:
+        return _governed_property(nm, item.property)
+    if not item.merge:
+        return True
+    given = {} if value is None else _as_map(value, item.variable)
+    return any(_governed_property(nm, prop) for prop in given)
+
+
+def _governed_alone(clause: PropClause, label_map: Any) -> bool:
+    """Whether the clause, in a session holding nothing, is the governed path's as written: every
+    item writes a relationship (the model's: the session has none), or a governed column of the
+    one model node its variable's labels name."""
+    from provisa.cypher.parser import parse_cypher_statement
+    from provisa.ephemeral.classify import resolve
+    from provisa.gql.ir import MatchStep
+
+    labels: dict[str, list[str]] = {}
+    rels: set[str] = set()
+    if clause.prefix:
+        for step in parse_cypher_statement(f"{clause.prefix} RETURN 1 AS _one").pipeline:
+            if not isinstance(step, MatchStep):
+                continue
+            for m in step.matches:
+                for node in getattr(m.pattern, "nodes", []):
+                    if node.variable and node.labels:
+                        labels[node.variable] = list(node.labels)
+                rels.update(r.variable for r in getattr(m.pattern, "rels", []) if r.variable)
+    for item in clause.items:
+        if item.variable in rels:
+            continue
+        if item.variable not in labels:
+            return False
+        models = resolve(labels[item.variable], label_map).models
+        if len(models) != 1:
+            return False
+        nm = label_map.nodes[models[0]]
+        if item.property is None:
+            if item.merge:
+                return False
+        elif not _governed_property(nm, item.property):
+            return False
+    return True
 
 
 def _held_properties(value: Any) -> dict[str, Any]:
@@ -176,12 +240,14 @@ async def write_props(
     session: TempSession,
     state: Any,
     read: Read,
+    governed_write: Write,
     keep: tuple[str, ...] | None = None,
 ) -> tuple[Propertied, list[dict[str, Any]]] | None:
-    """Run ``statement`` when it is a property SET or REMOVE of the session's objects, and with
-    ``keep`` (the variables a read after it names) give each row's bindings of them
-    (then.Bound); None when it is anything else, or a SET of model nodes alone (the governed
-    path's)."""
+    """Run ``statement`` when it is a property SET or REMOVE of the session's objects, or of
+    properties the session holds of model nodes, and with ``keep`` (the variables a read after it
+    names) give each row's bindings of them (then.Bound); None when it is anything else, or a SET
+    of model nodes' governed columns alone (the governed path's)."""
+    from provisa.ephemeral.merge import set_text
     from provisa.ephemeral.then import bound_value
 
     clause = prop_clause(statement)
@@ -191,8 +257,9 @@ async def write_props(
         clause.verb == "SET"
         and not session_read.involved(session)
         and not _names_unknown_label(statement, label_map)
+        and _governed_alone(clause, label_map)
     ):
-        return None  # no session object to write: the governed path's
+        return None  # no session object or property to write: the governed path's
     graph = store.graph(session)
     keep = keep or ()
     named = sorted({item.variable for item in clause.items})
@@ -204,7 +271,9 @@ async def write_props(
     answer = await read(f"{clause.prefix} RETURN {', '.join(returned)}".strip(), params)
     nodes: dict[str, dict[str, Any]] = {}
     rels: dict[str, dict[str, Any]] = {}
-    model: set[str] = set()
+    held_of: dict[tuple[str, str], dict[str, Any]] = {}  # (type name, graph identity) -> values
+    governed: dict[int, str] = {}  # each item writing a governed column -> its variable
+    session_items: set[int] = set()
     written = 0
     for row in answer:
         objects = {var: bound_value(row[f"_v_{var}"], label_map, graph) for var in named}
@@ -213,16 +282,20 @@ async def write_props(
             held = objects[var]
             if held is None:
                 continue  # a null object takes no property
+            value = None if item.value is None else row[f"_s{i}"]
             if held[0] == "n" and held[1] in graph.node_keys:
                 target = nodes.setdefault(held[1], {})
             elif held[0] == "r":
                 target = rels.setdefault(held[1], {})
             elif held[0] == "n":
-                model.add(var)
-                continue
+                [type_name] = held[2]
+                if _governed_item(label_map.nodes[type_name], item, value):
+                    governed[i] = var
+                    continue
+                target = held_of.setdefault((type_name, held[1]), {})
             else:
                 raise CypherParseError(f"{var} is not a node or a relationship: no property is set")
-            value = None if item.value is None else row[f"_s{i}"]
+            session_items.add(i)
             if item.property is not None:
                 updates = {item.property: value}
             else:
@@ -236,20 +309,25 @@ async def write_props(
                 refuse_unstorable(prop, v)
             target.update(updates)
             written += len(updates)
-    if model and clause.verb == "REMOVE":
+    model = ", ".join(sorted(set(governed.values())))
+    if governed and clause.verb == "REMOVE":
         raise CypherParseError(
-            f"A REMOVE of a property is not written on a model node ({', '.join(sorted(model))}): "
-            f"a model node's property is a governed column, written only by SET of a declared column"
+            f"A REMOVE of a property is not written on a model node ({model}): "
+            f"a property its table declares is a governed column, written only by SET"
         )
-    if model:
-        if nodes or rels:
+    if governed and not session_items:
+        return None
+    if governed:
+        if nodes or rels or governed.keys() & session_items:
             raise CypherParseError(
-                f"A SET writes {', '.join(sorted(model))} -- model nodes -- and the session's own "
+                f"A SET writes {model} -- model nodes -- and the session's own "
                 f"in one statement: write each in a statement of its own"
             )
-        return None
-    if nodes or rels:
-        await store.set_properties(state, session, nodes, rels)
+        # Its governed columns first, as a statement of their own: refused, nothing is written.
+        items = tuple(item for i, item in enumerate(clause.items) if i in governed)
+        await governed_write(f"{clause.prefix} {set_text(items)}".strip(), params)
+    if nodes or rels or held_of:
+        await store.set_properties(state, session, nodes, rels, held_of)
     # Each property a SET writes or a REMOVE clears, as Neo4j's properties-set counts it.
     counters.count(properties_set=written)
     bound_rows = [

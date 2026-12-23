@@ -79,11 +79,11 @@ class DeleteOf:
 def delete_of(statement: str) -> DeleteOf | None:
     """The statement's DELETE, or None when it deletes nothing. A DELETE followed by more
     clauses is done as its statement's head (then.py), which this reads up to the DELETE."""
-    from provisa.cypher.parser import parse_cypher_statement, writes_in
+    from provisa.cypher.parser import parse_cypher_statement, has_write_clause
     from provisa.gql.expr_ast import Literal, Variable
     from provisa.gql.ir import DeleteClause
 
-    if not writes_in(statement):
+    if not has_write_clause(statement):
         return None
     ast = parse_cypher_statement(statement)
     deletes = [step for step in ast.pipeline if isinstance(step, DeleteClause)]
@@ -260,6 +260,10 @@ async def delete_bound(
     await store.delete_rels(state, session, rels)
     if tags:
         await store.remove_labels(state, session, tags)
+    if model_nodes:
+        await store.remove_model_props(
+            state, session, [(nm.type_name, n) for n, (nm, _) in sorted(model_nodes.items())]
+        )
     if session_nodes:
         await store.delete_nodes(state, session, sorted(session_nodes))
     # The session's parts; each model row was counted as the governed path deleted it.
