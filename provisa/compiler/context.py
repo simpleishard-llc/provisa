@@ -27,6 +27,7 @@ from provisa.compiler.naming import (
     lowered_catalog,
     postgraphile_served,
 )
+from provisa.compiler.drifted_columns import DriftedColumns, drifted
 from provisa.compiler.native_nested import NestedColumn, NestedColumns
 from provisa.compiler.native_subtype import SubtypeColumns
 from provisa.compiler.schema_types import physical_table_name
@@ -191,6 +192,11 @@ def _register_table_in_ctx(
     # a sum/avg column — the same expansion the raw-SQL pipeline applies (REQ-1317).
     from provisa.compiler.metric_expand import inline_metric_sql
 
+    _drifts = {
+        c["column_name"].lower(): found
+        for c in t.visible_columns
+        if (found := drifted(t.table_name, c)) is not None
+    }
     for m in t.metrics:
 
         def _resolve(col_name: str, _t: "_TableInfoProto" = t, _name: str = m["name"]) -> str:
@@ -199,6 +205,9 @@ def _register_table_in_ctx(
                     f"metric {_name!r}: column {col_name!r} is not a column of "
                     f"table {_t.table_name!r}"
                 )
+            found = _drifts.get(col_name.lower())
+            if found is not None:  # REQ-2320: its read is refused, never the build
+                ctx.refused_metrics[(_t.table_id, _name)] = found
             return col_name
 
         ctx.metric_exprs[(t.table_id, m["name"])] = inline_metric_sql(
@@ -807,13 +816,38 @@ def _nested_columns(
                 col.get("array_depth") or 0,
                 col.get("element_type"),
                 col.get("native_platform") or "",
-                # REQ-2320: what its source states now, where that is not its recorded type
-                (td["table_name"], col["drifted_to"]) if col.get("drifted_to") else None,
             )
             phys = col["column_name"]
             names = out.setdefault(key, {})
             names[phys.lower()] = nested
             names[(col.get("alias") or apply_sql_name(phys)).lower()] = nested
+    return out
+
+
+def _drifted_columns(
+    si: object,  # object-ok: circular-import boundary — SchemaInput imported inside function body
+    physical_map: dict[tuple[str, str], str],
+) -> DriftedColumns:
+    """REQ-2320: every registered column whose type at its source is no longer its recorded one,
+    keyed like ``_nested_columns``. All registered tables: a drift is a fact of the table."""
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.compiler.schema_gen import SchemaInput
+
+    assert isinstance(si, SchemaInput)
+    out: DriftedColumns = {}
+    for td in si.tables:
+        for col in td.get("columns") or []:
+            found = drifted(td["table_name"], col)
+            if found is None:
+                continue
+            key = (
+                td["schema_name"].lower(),
+                physical_table_name(physical_map, td["source_id"], td["table_name"]).lower(),
+            )
+            phys = col["column_name"]
+            names = out.setdefault(key, {})
+            names[phys.lower()] = found
+            names[(col.get("alias") or apply_sql_name(phys)).lower()] = found
     return out
 
 
@@ -948,6 +982,7 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
     ctx.row_level_tables = si.row_level_tables
     ctx.epoch_columns = _epoch_columns(si, physical_map)
     ctx.nested_columns = _nested_columns(si, physical_map)
+    ctx.drifted_columns = _drifted_columns(si, physical_map)
     ctx.subtype_columns = _columns_of_subtypes(si, physical_map, lambda s: s.semantics is not None)
     ctx.read_columns = _columns_of_subtypes(si, physical_map, lambda s: s.base == "text")
     ctx.instant_columns = _instant_columns(si, physical_map)

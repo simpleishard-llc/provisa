@@ -37,6 +37,8 @@ import sqlglot
 from sqlglot import Expr
 from sqlglot import expressions as exp
 
+from provisa.core.json_refusal import JsonColumnDrift
+
 if TYPE_CHECKING:
     from provisa.core.models import Metric, ViewMetricsSpec
 
@@ -715,6 +717,19 @@ def _metric_base_tables(
     return base
 
 
+def _refuse_drifted_metric(  # REQ-2320
+    name: str, expression: Expr, tables: Mapping[str, Any]
+) -> None:
+    """Refuse metric ``name`` where its ``expression``, its references expanded, reads a column
+    whose type at its source is no longer the recorded one, naming both."""
+    for col in expression.find_all(exp.Column):
+        # A map of tables being edited states no drift: only the model in force's does
+        # (prepared.metric_tables_from_state). A table it lacks is refused where it is joined.
+        drift = tables.get(col.table, {}).get("drifted", {}).get(col.name)
+        if drift is not None:
+            raise JsonColumnDrift(*drift, reader=("metric", name))
+
+
 def expand_metric_query(  # REQ-1317
     tree: Expr,
     metrics: dict[str, "Metric"],
@@ -793,6 +808,9 @@ def expand_metric_query(  # REQ-1317
                 c.set("table", None)
         where_expr = stripped
 
+    _refuse_drifted_metric(
+        metric_name, inlined_metric_expression(metric_name, metric.expression, metrics), tables
+    )
     if len(metric_facts(metric_name, metric, metrics)) > 1:
         out = _drill_across_metric_query(
             metric_name, metric, metrics, projections, where_expr, tables, relationships

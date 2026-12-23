@@ -252,11 +252,19 @@ def _is_wrapped_sampling_query(tree: Any) -> bool:
 
 def metric_tables_from_state(state: object) -> Mapping[str, Any]:
     """The table registry a metric expands against (expand_metric_query): each registered
-    table's name -> its id and column names."""
+    table's name -> its id, its column names and what each of its columns whose type at its source
+    has changed is refused with (REQ-2320)."""
+    from provisa.compiler.drifted_columns import drifted
+
     return {
         t["table_name"]: {
             "id": t["id"],
             "columns": [c["column_name"] for c in t.get("columns", [])],
+            "drifted": {
+                c["column_name"]: found
+                for c in t.get("columns", [])
+                if (found := drifted(t["table_name"], c)) is not None
+            },
         }
         for t in getattr(state, "tables", [])
     }

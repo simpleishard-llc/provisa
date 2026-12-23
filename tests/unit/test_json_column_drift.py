@@ -21,13 +21,15 @@ from types import SimpleNamespace
 
 import pytest
 
+import sqlglot
+
 from provisa.api import column_drift
 from provisa.api.admin.introspect import SourceNotListable
 from provisa.api.column_drift import Drift
 from provisa.core.ir_types import column_typing
 from provisa.core.json_refusal import JsonColumnDrift
-from provisa.transpiler.native_json import NestedColumn
-from tests.sql_text import lower_to_catalog_physical, mark_native_nested_reads
+from provisa.compiler.drifted_columns import refuse_drifted_reads
+from tests.sql_text import lower_to_catalog_physical
 
 pytestmark = pytest.mark.unit
 
@@ -147,7 +149,11 @@ async def test_the_model_is_built_again_once_with_the_column_marked(monkeypatch)
     listings = {"orders": _listed(tags=("integer[]", "postgresql"))}
     monkeypatch.setattr(app, "_rebuild_schemas", build)
     monkeypatch.setattr(schema_query, "resolve_available_columns_metadata", _lister(listings))
-    state = SimpleNamespace(_active_runtime=lambda: runtime)
+    state = SimpleNamespace(
+        _active_runtime=lambda: runtime,
+        source_types={"shop": "postgresql"},
+        federation_engine=SimpleNamespace(engine=SimpleNamespace(dialect="duckdb")),
+    )
 
     await column_drift.settle_column_drift(state)
     assert runtime.tables[0]["columns"][0]["drifted_to"] == "integer[]"
@@ -161,8 +167,7 @@ async def test_the_model_is_built_again_once_with_the_column_marked(monkeypatch)
 
 _DRIFTED = {
     ("public", "orders"): {
-        "tags": NestedColumn("text[]", 1, "text", "postgresql", ("orders", "integer[]")),
-        "nums": NestedColumn("integer[]", 1, "integer", "postgresql"),
+        "tags": ("orders", "tags", "text[]", "integer[]"),
     }
 }
 
@@ -178,7 +183,7 @@ _DRIFTED = {
 )
 def test_every_read_of_a_drifted_column_is_refused_by_name(sql):
     with pytest.raises(JsonColumnDrift) as refused:
-        mark_native_nested_reads(sql, _DRIFTED)
+        refuse_drifted_reads(sqlglot.parse_one(sql, read="postgres"), _DRIFTED)
     assert refused.value.code == "model.json_column_drift"
     assert refused.value.params == {
         "table": "orders",
@@ -189,8 +194,8 @@ def test_every_read_of_a_drifted_column_is_refused_by_name(sql):
 
 
 def test_a_statement_that_reads_the_tables_other_columns_is_answered():
-    said = mark_native_nested_reads('SELECT o.id, o.nums FROM "public"."orders" AS o', _DRIFTED)
-    assert "nums" in said
+    said = 'SELECT o.id, o.nums FROM "public"."orders" AS o'
+    refuse_drifted_reads(sqlglot.parse_one(said, read="postgres"), _DRIFTED)
 
 
 def test_a_build_of_the_marked_rows_refuses_the_columns_reads():
