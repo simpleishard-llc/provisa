@@ -58,6 +58,8 @@ const hit = (n: number, over: Record<string, unknown>) => ({
     { entity: "text:entity:person", key: "jo", name: "Jo Marsh", score: 1 },
   ]),
   not_searched: null,
+  typed: null,
+  searched_as: null,
   ...over,
 });
 const ROWS = [
@@ -169,6 +171,8 @@ for (const width of [1280, 1900]) {
       "Customer delivery and returns policy for parcels left at the gate · Refunds of delivery fees",
     );
     await expect(page.getByTestId("search-skipped-row")).toHaveCount(2);
+    // SCORE IS A COLUMN (amended 2026-12-22).
+    await expect(page.getByTestId("search-score").first()).toHaveText("0.90");
     // REQ-2282 (amended 2026-12-14): the domains are the navbar's to narrow, the form has no field.
     await expect(page.getByTestId("navbar-domain-trigger")).toBeVisible();
     await expect(page.getByTestId("search-form").getByLabel("Tables")).toBeVisible();

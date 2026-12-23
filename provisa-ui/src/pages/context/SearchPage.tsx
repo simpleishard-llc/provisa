@@ -141,11 +141,12 @@ export function SearchPage() {
   const shownIds = found === null ? [] : found.hits.map((h) => h.id);
   const detail = useRememberedDetail("search", {
     // No question, no results; null while they are read, and while the result the address names
-    // may still come from a source not yet answered.
+    // may still come from a source not yet answered, or has arrived and is not added yet.
     shown:
       settling ||
       (sql !== null && found === null) ||
-      (found?.state === "searching" && (named === null || !shownIds.includes(named)))
+      ((found?.state === "searching" || found?.adding) &&
+        (named === null || !shownIds.includes(named)))
         ? null
         : shownIds,
     // The page holds no result it does not list.
@@ -212,7 +213,15 @@ export function SearchPage() {
   ].sort();
 
   return (
-    <div className="page page-sticky-head" data-testid="search-page">
+    <div
+      className="page page-sticky-head"
+      data-testid="search-page"
+      onScrollCapture={found?.onActivity}
+      onWheelCapture={found?.onActivity}
+      onPointerDownCapture={found?.onActivity}
+      onPointerMoveCapture={found?.onActivity}
+      onKeyDownCapture={found?.onActivity}
+    >
       <form
         onSubmit={(e) => {
           e.preventDefault();
