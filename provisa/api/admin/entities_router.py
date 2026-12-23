@@ -29,6 +29,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from fastapi import APIRouter, Query, Request
+from sqlalchemy import select
 
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.view_domains import in_view, selection
@@ -41,7 +42,9 @@ from provisa.api.admin.capabilities import (
 from provisa.api.engine_error_names import client_value
 from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
+from provisa.compiler.naming import model_column_name
 from provisa.compiler.sql_types import is_integer_type
+from provisa.core.repositories.glossary import table_label
 from provisa.entities import groundings, store
 from provisa.entities.crosswalk_store import check_crosswalks
 from provisa.entities.model import (
@@ -323,6 +326,16 @@ async def _alias_lists(
     its table's domain; one it cannot read is kept in its place, unnamed (``hidden``), so an edit
     sends it back unchanged."""
     places = await store.alias_list_places(conn, entity["alias_lists"])
+    aliases = await groundings.served_aliases(
+        conn,
+        [
+            (int(a["table_id"]), column)
+            for a in entity["alias_lists"]
+            if int(a["table_id"]) in places
+            for column in (a["canonical_column"], a["alias_column"], a["score_column"])
+            if column is not None
+        ],
+    )
     out: list[dict] = []
     for a in entity["alias_lists"]:
         place = places.get(int(a["table_id"]))
@@ -337,6 +350,13 @@ async def _alias_lists(
         def address(column: str | None, table: str = table) -> str | None:
             return None if column is None else f"{table}.{column}"
 
+        def shown_as(column: str | None, place: Any = place) -> str | None:
+            if column is None:
+                return None
+            named = aliases[(place.id, column)]
+            label = table_label(place.domain_id, place.table_name, named["alias"])
+            return f"{label}.{model_column_name(column, named['column_alias'])}"
+
         out.append(
             {
                 **held,
@@ -346,6 +366,13 @@ async def _alias_lists(
                 "canonical": address(a["canonical_column"]),
                 "alias": address(a["alias_column"]),
                 "score": address(a["score_column"]),
+                # As a person reads them: each by the name SQL serves it by. An address, which an
+                # edit sends back, names the registered table and column.
+                "shown": {
+                    "canonical": shown_as(a["canonical_column"]),
+                    "alias": shown_as(a["alias_column"]),
+                    "score": shown_as(a["score_column"]),
+                },
             }
         )
     return out
@@ -376,8 +403,42 @@ async def _crosswalks(
         shown = all(
             t is not None and (allowed is None or t.split(".", 1)[0] in allowed) for t in tables
         )
-        out.append({**named, "hidden": False} if shown else {**stored, "hidden": True})
+        if not shown:
+            out.append({**stored, "hidden": True})
+            continue
+        out.append({**named, "hidden": False, "shown": await _crosswalk_shown(conn, named)})
     return out
+
+
+async def _crosswalk_shown(conn: "Connection", named: dict) -> dict[str, Any]:
+    """An adapter's tables and columns as a person reads them, each by the name SQL serves it by.
+    Its addresses, which an edit sends back, name the registered ones."""
+    own = int(named["table_id"])
+    columns = ("golden_column", "system_column", "key_column")
+    aliases = await groundings.served_aliases(conn, [(own, named[c]) for c in columns])
+    tables = await groundings.table_aliases(
+        conn, [own, *(int(m["table_id"]) for m in named["mappings"])]
+    )
+
+    def shown_as(address: str, table_id: int) -> str:
+        domain_id, table_name = address.split(".", 1)
+        return table_label(domain_id, table_name, tables[table_id])
+
+    return {
+        "table": shown_as(named["table"], own),
+        **{
+            c: model_column_name(named[c], aliases[(own, named[c])]["column_alias"])
+            for c in columns
+        },
+        "mappings": [
+            {
+                "system": m["system"],
+                "source_table": m["source_table"],
+                "table": shown_as(m["table"], int(m["table_id"])),
+            }
+            for m in named["mappings"]
+        ],
+    }
 
 
 def _public(entity: dict) -> dict:
@@ -928,6 +989,40 @@ def _exclusion_row(e: dict, allowed: frozenset[str] | None, reads: Any) -> dict:
     }
 
 
+async def _exclusion_aliases(
+    conn: "Connection", exclusions: list[dict]
+) -> dict[int, dict[str, str | None]]:
+    """The names SQL serves each exclusion's table and column by, by the exclusion's id. An
+    exclusion names its place and keeps it after the table is gone, which then has no alias, as
+    the exclusion of a whole key has none."""
+    from provisa.core.schema_org import registered_tables
+
+    ids = {
+        (r.domain_id, r.table_name): r.id
+        for r in (
+            await conn.execute_core(
+                select(
+                    registered_tables.c.id,
+                    registered_tables.c.domain_id,
+                    registered_tables.c.table_name,
+                ).where(registered_tables.c.table_name.in_({e["table_name"] for e in exclusions}))
+            )
+        ).fetchall()
+    }
+    held = {
+        e["id"]: (ids[(e["domain_id"], e["table_name"])], e["column_name"])
+        for e in exclusions
+        if (e["domain_id"], e["table_name"]) in ids
+    }
+    aliases = await groundings.served_aliases(conn, held.values())
+    return {
+        e["id"]: aliases[held[e["id"]]]
+        if e["id"] in held
+        else {"alias": None, "column_alias": None}
+        for e in exclusions
+    }
+
+
 @router.get("/{name}")
 async def get_entity(request: Request, name: str) -> dict:
     from provisa.api._entity_admission import kept_reads
@@ -953,7 +1048,11 @@ async def get_entity(request: Request, name: str) -> dict:
         alias_lists = await _alias_lists(c, entity, allowed)
         crosswalks = await _crosswalks(c, entity, allowed)
         reads = await kept_reads(c, request.state.role)
-    excluded = [_exclusion_row(e, allowed, reads) for e in exclusions]
+        placed = await _exclusion_aliases(c, exclusions)
+    excluded = [
+        {**row, **(placed[e["id"]] if "table_name" in row else {})}
+        for e, row in ((e, _exclusion_row(e, allowed, reads)) for e in exclusions)
+    ]
     # REQ-2281 (amended 2026-12-14): an alias may be a value of any of the entity's sources.
     named = aliases if reads.aliases(name) else []
     await reads.approved("ENTITY EXCLUSIONS")

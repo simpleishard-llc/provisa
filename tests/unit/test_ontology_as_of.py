@@ -282,9 +282,8 @@ async def test_a_commits_restatement_is_what_the_views_state_of_the_live_model(c
         await db.close()
     restated = term_history.ontology_rows(tree)
     live_tables = {1: "orders", 2: "clients", 3: "pay"}
-    restated_tables = {r["table_id"]: r["table_name"] for r in restated["_term_refs"]} | {
-        tid: name for tid, name in enumerate(sorted(("clients", "orders", "pay")), 1)
-    }
+    # A commit numbers its tables in path order, and orders' path is its business name, purchases.
+    restated_tables = {1: "clients", 2: "pay", 3: "orders"}
     for table in HISTORY:
         assert set(restated[table][0]) == set(live[table][0]), table
         assert _by_name(table, restated[table], restated["_terms"], restated_tables) == _by_name(

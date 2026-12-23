@@ -2063,6 +2063,11 @@ async def test_a_steward_adds_an_alias_list_and_a_reader_of_its_domain_sees_it(p
             "canonical": "crm.nicknames.canon",
             "alias": "crm.nicknames.nick",
             "score": "crm.nicknames.conf",
+            "shown": {
+                "canonical": "crm.nicknames.canon",
+                "alias": "crm.nicknames.nick",
+                "score": "crm.nicknames.conf",
+            },
         }
     ]
     # A reader who cannot read crm is shown the list in its place, unnamed.
@@ -2234,6 +2239,13 @@ async def test_a_steward_declares_a_crosswalk_and_a_reader_of_its_domain_sees_it
             "hidden": False,
             "table": "crm.party_xref",
             "mappings": [{**mapping, "table": "crm.customers"}],
+            "shown": {
+                "table": "crm.party_xref",
+                "golden_column": "rowid_object",
+                "system_column": "rowid_system",
+                "key_column": "pkey_src_object",
+                "mappings": [{"system": "CRM", "source_table": None, "table": "crm.customers"}],
+            },
         }
     ]
     # A reader who cannot read crm is shown the adapter in its place, unnamed.
@@ -2246,6 +2258,61 @@ async def test_a_steward_declares_a_crosswalk_and_a_reader_of_its_domain_sees_it
     await _set_crosswalks([])
     read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert read["crosswalks"] == []
+
+
+async def _alias(table_id: int, alias: str, columns: dict[str, str]) -> None:
+    """``table_id`` served by ``alias``, and each of ``columns`` by its own."""
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(
+            update(registered_tables).where(registered_tables.c.id == table_id).values(alias=alias)
+        )
+        for column, column_alias in columns.items():
+            await conn.execute_core(
+                update(table_columns)
+                .where(table_columns.c.table_id == table_id)
+                .where(table_columns.c.column_name == column)
+                .values(alias=column_alias)
+            )
+
+
+async def test_alias_lists_crosswalks_and_exclusions_are_shown_by_the_names_sql_serves(plane):
+    """What an edit sends back stays the registered address; beside it is what a person reads."""
+    term_id, ids = plane
+    await _create(term_id)
+    await _alias(await _nicknames_table(), "known_as", {"nick": "nickname"})
+    await _alias(await _xref_table(), "party_links", {"rowid_object": "golden_id"})
+    await _set_lists([NICKNAMES])
+    await _set_crosswalks([XREF])
+    await _alias(ids["customers"], "buyers", {"email": "email_address"})
+    body = {
+        "hub_key": "k1",
+        "domain_id": "crm",
+        "table_name": "customers",
+        "column_name": "email",
+        "raw_value": "bob@x.com",
+        "reason": "another Bob",
+    }
+    await entities_router.exclude(_request("entity_steward", body), "party")  # type: ignore[arg-type]
+    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    [listed] = read["alias_lists"]
+    assert (listed["canonical"], listed["alias"]) == (NICKNAMES["canonical"], NICKNAMES["alias"])
+    assert listed["shown"] == {
+        "canonical": "crm.known_as.canon",
+        "alias": "crm.known_as.nickname",
+        "score": None,
+    }
+    [walk] = read["crosswalks"]
+    assert (walk["table"], walk["golden_column"]) == ("crm.party_xref", "rowid_object")
+    assert walk["shown"] == {
+        "table": "crm.party_links",
+        "golden_column": "golden_id",
+        "system_column": "rowid_system",
+        "key_column": "pkey_src_object",
+        "mappings": [{"system": "CRM", "source_table": None, "table": "crm.buyers"}],
+    }
+    [excluded] = read["exclusions"]
+    assert (excluded["table_name"], excluded["column_name"]) == ("customers", "email")
+    assert (excluded["alias"], excluded["column_alias"]) == ("buyers", "email_address")
 
 
 async def test_an_entity_is_made_with_its_crosswalks(plane):

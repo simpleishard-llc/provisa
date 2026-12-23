@@ -251,6 +251,8 @@ export type EntityAliasList = EntityAliasListStored &
         canonical: string;
         alias: string;
         score: string | null;
+        /** Those columns as they are shown, by the names SQL serves them by. */
+        shown: { canonical: string; alias: string; score: string | null };
       }
   );
 
@@ -301,6 +303,12 @@ export interface EntityCrosswalkNew {
   mappings: EntityCrosswalkMappingInput[];
 }
 
+/** An adapter's tables and columns as they are shown. */
+export type CrosswalkShown = Pick<
+  EntityCrosswalkNew,
+  "table" | "golden_column" | "system_column" | "key_column"
+> & { mappings: Pick<EntityCrosswalkMappingInput, "system" | "source_table" | "table">[] };
+
 /** An adapter as read: its tables' addresses where the reader reads every domain it names; one it
  * cannot read is ``hidden`` and unnamed. */
 export type EntityCrosswalk = EntityCrosswalkStored &
@@ -310,6 +318,8 @@ export type EntityCrosswalk = EntityCrosswalkStored &
         hidden: false;
         table: string;
         mappings: (EntityCrosswalkMappingStored & { table: string })[];
+        /** Its tables and columns as they are shown, by the names SQL serves them by. */
+        shown: CrosswalkShown;
       }
   );
 
@@ -339,6 +349,9 @@ export interface EntityExclusion {
   domain_id: string | null;
   table_name?: string | null;
   column_name?: string | null;
+  /** The names SQL serves that table and column by; null where none is set. */
+  alias?: string | null;
+  column_alias?: string | null;
   raw_value?: string | null;
   /** The exclusion's link is in a domain the caller cannot reach: its place is not named. */
   hidden?: boolean;

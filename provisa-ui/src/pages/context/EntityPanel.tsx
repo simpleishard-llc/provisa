@@ -64,7 +64,15 @@ import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { PanelBody, PanelSection } from "../../components/list/PanelBody";
 import { DefinedSections } from "../../components/DefinedSections";
 import { PanelActions } from "../../components/list/SplitPane";
-import { servedColumnName, servedTableColumn, servedTableName } from "../../lib/servedNames";
+import {
+  servedColumn,
+  servedColumnName,
+  servedTableColumn,
+  servedTableName,
+  type ColumnRowNames,
+  type TableRowNames,
+} from "../../lib/servedNames";
+import { crosswalkPlace } from "../../components/entities/crosswalks";
 import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
 
 const SCAN_COLOR: Record<EntityScan["state"], string> = {
@@ -365,7 +373,12 @@ function EdgesSection({ name }: { name: string }) {
                 id={d.relationship_id}
                 testId={`entity-edge-relationship-${d.id}`}
               >
-                {`${d.domain_id}.${d.table_name}.${d.source_column} → ${d.target_table_name}.${d.target_column}`}
+                {`${servedColumn({ ...d, column_name: d.source_column })} → ${servedTableColumn({
+                  table_name: d.target_table_name,
+                  alias: d.target_alias,
+                  column_name: d.target_column,
+                  column_alias: d.target_column_alias,
+                })}`}
               </EntityLink>{" "}
               <Code>{d.edge_type}</Code>
             </List.Item>
@@ -662,7 +675,7 @@ export function EntityPanel({
                           {t("entitiesPage.aliasListHidden")}
                         </Text>
                       ) : (
-                        <AliasListLabel place={a} cutoff={a.cutoff} />
+                        <AliasListLabel place={a.shown} cutoff={a.cutoff} />
                       )}
                     </List.Item>
                   ))}
@@ -681,7 +694,7 @@ export function EntityPanel({
                 <List size="sm" data-testid="entity-crosswalks">
                   {entity.crosswalks.map((d, i) => (
                     <List.Item key={i} data-testid={`entity-crosswalk-${i}`}>
-                      <CrosswalkLabel draft={d} />
+                      <CrosswalkLabel place={crosswalkPlace(d)} />
                     </List.Item>
                   ))}
                 </List>
@@ -736,7 +749,10 @@ export function EntityPanel({
                             : x.domain_id === null
                               ? t("entitiesPage.exclusionWhole", { key: x.hub_key })
                               : t("entitiesPage.exclusionLink", {
-                                  place: `${x.table_name ?? ""}.${x.column_name ?? ""}`,
+                                  place: servedTableColumn(
+                                    // A link neither hidden nor a whole key names its place.
+                                    x as TableRowNames & ColumnRowNames,
+                                  ),
                                   value: x.raw_value ?? "",
                                 })}
                         </Text>

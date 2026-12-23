@@ -207,6 +207,10 @@ const STAFF: StatingRelationship = {
   target_table_id: 20,
   target_table_name: "companies",
   target_column: "id",
+  alias: null,
+  column_alias: null,
+  target_alias: "employers",
+  target_column_alias: null,
   edge_type: "EMPLOYS",
   from_entity: "company",
   to_entity: "party",
@@ -603,6 +607,8 @@ describe("EntitiesPage", () => {
     });
     const edge = await screen.findByTestId("entity-edge-rel-9");
     expect(edge.textContent).toContain("EMPLOYS");
+    // Each end by the name SQL serves it by: staff has no alias, companies is served as employers.
+    expect(edge.textContent).toContain("hr.staff.employer_id → employers.id");
     expect(within(edge).getByTestId("entity-edge-relationship-rel-9")).toHaveAttribute(
       "href",
       "/relationships?relationship=rel-9",

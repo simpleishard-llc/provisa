@@ -48,6 +48,11 @@ export interface StatingRelationship {
   target_table_id: number;
   target_table_name: string;
   target_column: string;
+  /** The names SQL serves each end's table and column by; null where none is set. */
+  alias: string | null;
+  column_alias: string | null;
+  target_alias: string | null;
+  target_column_alias: string | null;
   edge_type: string;
   from_entity: string;
   to_entity: string;

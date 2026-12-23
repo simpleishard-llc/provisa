@@ -182,6 +182,8 @@ const TABLE = {
   canonical: "ref.nicknames.canon",
   alias: "ref.nicknames.nick",
   score: null,
+  // The table is served as known_as; its nick column as nickname; canon has no alias.
+  shown: { canonical: "ref.known_as.canon", alias: "ref.known_as.nickname", score: null },
 };
 const BOTH: EntityDetail = { ...PARTY, aliases: [TYPED, NEVER], alias_lists: [TABLE] };
 
@@ -204,7 +206,7 @@ describe("EntityPanel Aliases section", () => {
     expect(items.map((li) => li.textContent)).toEqual([
       "IBM matches as Acme Labs",
       "noreply@x.com never matches: system",
-      "ref.nicknames.nick matches as ref.nicknames.canon",
+      "ref.known_as.nickname matches as ref.known_as.canon",
     ]);
     // The explanation is behind the (?) beside the title, not in the panel.
     expect(section.textContent).not.toContain("the typed entry wins");
@@ -238,7 +240,7 @@ describe("EntityPanel Aliases section", () => {
     ).toEqual([
       "IBM matches as Acme Labs",
       "noreply@x.com never matches: system",
-      "ref.nicknames.nick matches as ref.nicknames.canon",
+      "ref.known_as.nickname matches as ref.known_as.canon",
     ]);
     await userEvent.click(within(form).getByTestId("entity-edit-alias-remove-IBM"));
     await userEvent.type(within(form).getByTestId("entity-edit-alias-name"), "Big Blue");
@@ -288,7 +290,42 @@ const XREF = {
       table: "crm.customers",
     },
   ],
+  // The table is served as party_links; its golden id column as golden_id; the rest have no alias.
+  shown: {
+    table: "mdm.party_links",
+    golden_column: "golden_id",
+    system_column: "rowid_system",
+    key_column: "pkey_src_object",
+    mappings: [{ system: "CRM", source_table: null, table: "crm.customers" }],
+  },
 };
+
+describe("EntityPanel names tables and columns as SQL serves them", () => {
+  it("in an exclusion's link, by the alias where one is set", async () => {
+    const link = {
+      id: 1,
+      hub_key: "k1",
+      reason: "another Bob",
+      excluded_by: null,
+      reversed: false,
+      reversal_reason: null,
+      domain_id: "crm",
+      table_name: "get_customers",
+      column_name: "eml",
+      raw_value: "bob@x.com",
+    };
+    const panel = await matchingTab({
+      ...PARTY,
+      exclusions: [
+        { ...link, alias: "customers", column_alias: "email" },
+        { ...link, id: 2, alias: null, column_alias: null },
+      ],
+    });
+    const listed = within(panel).getByTestId("entity-exclusions").textContent;
+    expect(listed).toContain("customers.email");
+    expect(listed).toContain("get_customers.eml");
+  });
+});
 
 describe("EntityPanel Cross-reference tables section", () => {
   it("lists each cross-reference table with its columns and mappings, read only", async () => {
@@ -296,7 +333,7 @@ describe("EntityPanel Cross-reference tables section", () => {
     const section = within(panel).getByTestId("entity-crosswalks-section");
     const item = within(section).getByTestId("entity-crosswalk-0");
     expect(item.textContent).toBe(
-      "mdm.c_party_xref golden id rowid_object, system rowid_system, key pkey_src_object: CRM to crm.customers",
+      "mdm.party_links golden id golden_id, system rowid_system, key pkey_src_object: CRM to crm.customers",
     );
     expect(within(section).queryByRole("button")).toBeNull();
   });
@@ -313,7 +350,7 @@ describe("EntityPanel Cross-reference tables section", () => {
     await userEvent.click(screen.getByTestId("entity-edit-party"));
     const form = await screen.findByTestId("entity-edit-form");
     expect(within(form).getByTestId("entity-edit-crosswalk-0").textContent).toContain(
-      "mdm.c_party_xref",
+      "mdm.party_links",
     );
     await userEvent.click(screen.getByTestId("entity-edit-submit"));
     await vi.waitFor(() => expect(api.updateEntity).toHaveBeenCalled());

@@ -74,7 +74,7 @@ from provisa.core.glossary import (
     table_excluded_from_ontology,
     term_excluded_from_ontology,
 )
-from provisa.compiler.naming import model_table_name
+from provisa.compiler.naming import model_column_name, model_table_name
 from provisa.compiler.sql_types import is_text_type, key_list
 from provisa.core.models import Cardinality
 from provisa.core.repositories import identity
@@ -3219,13 +3219,20 @@ async def column_value_refs(conn: "Connection", table_id: int, column_name: str)
 
 
 async def term_column_refs(conn: "Connection", term_id: int) -> list[dict]:
-    """The table columns ``term_id`` is bound to whole: ``{table_id, column_name, table}``, the
-    table by its logical name (:func:`table_label`)."""
+    """The table columns ``term_id`` is bound to whole: ``{table_id, column_name, column}``, the
+    ``column`` as it is shown, by its logical name (:func:`_labelled_columns`)."""
     refs = glossary_term_refs
     rows = (
         await conn.execute_core(
-            select(refs.c.table_id, refs.c.column_name, *_TABLE_ADDRESS, registered_tables.c.alias)
+            select(
+                refs.c.table_id,
+                refs.c.column_name,
+                *_TABLE_ADDRESS,
+                registered_tables.c.alias,
+                table_columns.c.alias.label("column_alias"),
+            )
             .join(registered_tables, registered_tables.c.id == refs.c.table_id)
+            .outerjoin(table_columns, _ref_column(refs))
             .where(refs.c.term_id == term_id)
             .order_by(registered_tables.c.table_name, refs.c.column_name)
         )
@@ -3234,7 +3241,7 @@ async def term_column_refs(conn: "Connection", term_id: int) -> list[dict]:
         {
             "table_id": r.table_id,
             "column_name": r.column_name,
-            "table": table_label(r.domain_id, r.table_name, r.alias),
+            "column": _column_label(r),
         }
         for r in rows
     ]
@@ -3319,8 +3326,8 @@ async def two_valued_column(
 async def orphaned_value_refs(conn: "Connection") -> list[dict]:
     """The value refs whose column ref was dropped or moved (REQ-2385): the column is no longer
     bound whole, or is bound whole to a term the value's term is not a confirmed VALID_VALUE_OF.
-    Each ``{term_id, table_id, column_name, value, table, column_term_id}``, the table by its
-    logical name (:func:`table_label`); ``column_term_id`` is None for a dropped column ref."""
+    Each ``{term_id, table_id, column_name, value, column, column_term_id}``, the ``column`` as
+    it is shown, by its logical name; ``column_term_id`` is None for a dropped column ref."""
     refs = glossary_term_value_refs
     whole = glossary_term_refs
     rows = (
@@ -3333,8 +3340,10 @@ async def orphaned_value_refs(conn: "Connection") -> list[dict]:
                 whole.c.term_id.label("column_term_id"),
                 *_TABLE_ADDRESS,
                 registered_tables.c.alias,
+                table_columns.c.alias.label("column_alias"),
             )
             .join(registered_tables, registered_tables.c.id == refs.c.table_id)
+            .outerjoin(table_columns, _ref_column(refs))
             .outerjoin(
                 whole,
                 (whole.c.table_id == refs.c.table_id) & (whole.c.column_name == refs.c.column_name),
@@ -3358,7 +3367,7 @@ async def orphaned_value_refs(conn: "Connection") -> list[dict]:
             "table_id": r.table_id,
             "column_name": r.column_name,
             "value": r.value,
-            "table": table_label(r.domain_id, r.table_name, r.alias),
+            "column": _column_label(r),
             "column_term_id": r.column_term_id,
         }
         for r in rows
@@ -3914,6 +3923,21 @@ def table_label(domain_id: str, table_name: str, alias: str | None) -> str:
     return f"{domain_id}.{model_table_name(table_name, alias)}"
 
 
+def _ref_column(refs: Any) -> Any:
+    """The join from a ref (its ``table_id`` and ``column_name``) to its column's own row, which a
+    ref may outlive."""
+    return (table_columns.c.table_id == refs.c.table_id) & (
+        table_columns.c.column_name == refs.c.column_name
+    )
+
+
+def _column_label(row: Any) -> str:
+    """``row``'s column as it is shown, domain.table.column: the table by :func:`table_label`, the
+    column by its alias where it has one."""
+    table = table_label(row.domain_id, row.table_name, row.alias)
+    return f"{table}.{model_column_name(row.column_name, row.column_alias)}"
+
+
 async def _table_labels(conn: "Connection", table_ids: "Iterable[int]") -> dict[int, str]:
     """:func:`table_label` of each of ``table_ids``."""
     rows = (
@@ -3948,7 +3972,8 @@ async def _labelled_columns(
         (
             {
                 "table_id": table_id,
-                "name": f"{labels[table_id]}.{aliases.get((table_id, column)) or column}",
+                "name": f"{labels[table_id]}."
+                f"{model_column_name(column, aliases.get((table_id, column)))}",
             }
             for table_id, column, _ in columns
         ),

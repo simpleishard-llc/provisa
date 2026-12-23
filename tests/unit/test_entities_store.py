@@ -887,6 +887,7 @@ async def test_a_row_with_only_a_foreign_key_references_the_hub_row_through_its_
     assert fks == {
         (orders, "customer_id"): {
             "relationship": "orders-customers",
+            "table_id": customers,
             "table_name": "customers",
             "column_name": "id",
         }
@@ -942,6 +943,7 @@ async def test_a_junction_column_is_a_foreign_key_to_the_table_on_its_side(contr
     assert fks == {
         (members, "pet_id"): {
             "relationship": "pets-in-playgroups",
+            "table_id": pets,
             "table_name": "pets",
             "column_name": "id",
         }

@@ -902,6 +902,18 @@ async def foreign_keys(conn: "Connection", rows: list[dict]) -> dict[tuple[int, 
     return out
 
 
+async def table_aliases(conn: "Connection", ids: "Iterable[int]") -> dict[int, str | None]:
+    """The alias of each registered table of ``ids``, None where none is set."""
+    rows = (
+        await conn.execute_core(
+            select(registered_tables.c.id, registered_tables.c.alias).where(
+                registered_tables.c.id.in_(sorted(set(ids)))
+            )
+        )
+    ).fetchall()
+    return {r.id: r.alias for r in rows}
+
+
 async def served_aliases(
     conn: "Connection", places: "Iterable[tuple[int, str]]"
 ) -> dict[tuple[int, str], dict[str, str | None]]:
@@ -910,16 +922,7 @@ async def served_aliases(
     the registered names, which stay what finds the table and the column."""
     wanted = set(places)
     ids = sorted({t for t, _ in wanted})
-    tables = {
-        r.id: r.alias
-        for r in (
-            await conn.execute_core(
-                select(registered_tables.c.id, registered_tables.c.alias).where(
-                    registered_tables.c.id.in_(ids)
-                )
-            )
-        ).fetchall()
-    }
+    tables = await table_aliases(conn, ids)
     columns = {
         (r.table_id, r.column_name): r.alias
         for r in (
