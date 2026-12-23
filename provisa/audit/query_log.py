@@ -107,7 +107,7 @@ CREATE OR REPLACE RULE no_update_audit AS ON UPDATE TO query_audit_log
 CREATE INDEX IF NOT EXISTS idx_audit_tenant_time ON query_audit_log (tenant_id, logged_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_user_time ON query_audit_log (user_id, logged_at DESC);
 
--- REQ-2410: a statement's start, committed before it runs (Guaranteed). Its outcome is the
+-- A statement's start, committed before it runs (Guaranteed). Its outcome is the
 -- query_audit_log row of the same id: no row of either table is ever updated.
 CREATE TABLE IF NOT EXISTS query_audit_start (
     id BIGINT PRIMARY KEY,

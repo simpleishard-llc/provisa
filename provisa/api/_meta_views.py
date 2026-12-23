@@ -1759,7 +1759,7 @@ _OPS_LOG_TABLE_VIEWS: dict[str, str] = {
                -- The environment's stage when the statement ran; appended last for the
                -- same reason.
                q.stage,
-               -- REQ-2410: recorded, or unknown; last for the same reason.
+               -- Recorded, or unknown; last for the same reason.
                q.outcome
         FROM {_STATEMENTS_RUN} q
         LEFT JOIN user_directory ud ON ud.user_id = q.user_id
@@ -2000,7 +2000,7 @@ _OPS_REPORT_VIEWS: dict[str, str] = {
                q.region,
                t.table_id, rt.table_name, rt.domain_id, t.table_count,
                q.stage,  -- last, so an existing view is replaced in place
-               q.outcome  -- REQ-2410: recorded, or unknown; last for the same reason
+               q.outcome  -- recorded, or unknown; last for the same reason
         FROM {_STATEMENTS_RUN} q
         LEFT JOIN (SELECT u.id AS audit_id, MIN(u.table_id) AS table_id,
                           COUNT(*) AS table_count
@@ -2031,7 +2031,7 @@ _OPS_REPORT_VIEWS: dict[str, str] = {
                AVG(duration_ms) AS avg_duration_ms,
                MAX(duration_ms) AS max_duration_ms,
                stage,
-               -- REQ-2410: statements whose outcome is not recorded; last for the same reason.
+               -- Statements whose outcome is not recorded; last for the same reason.
                SUM(CASE WHEN outcome = 'unknown' THEN 1 ELSE 0 END) AS unknown_count
         FROM {_STATEMENTS_RUN} q
         GROUP BY source, SUBSTR(CAST(logged_at AS TEXT), 1, 10), stage
