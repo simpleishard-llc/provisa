@@ -63,6 +63,10 @@ _REGISTRY: dict[str, str] = {
     "gds.wcc.stream": "provisa.graph_analytics.procedures:wcc_stream",
     "gds.wcc.stats": "provisa.graph_analytics.procedures:wcc_stats",
     "gds.wcc.mutate": "provisa.graph_analytics.procedures:wcc_mutate",
+    # REQ-2167 (amended 2026-12-22): Neo4j's full-text index queries, answered by the text search
+    # (provisa.search_text) over the columns the model indexes for text, as the caller.
+    "db.index.fulltext.queryNodes": "provisa.bolt.fulltext:query_nodes",
+    "db.index.fulltext.queryRelationships": "provisa.bolt.fulltext:query_relationships",
     # REQ-2090: statistics over a SQL result, its reads run as the caller.
     "provisa.describe": "provisa.api.stats_commands:describe",
     "provisa.correlate": "provisa.api.stats_commands:correlate",
