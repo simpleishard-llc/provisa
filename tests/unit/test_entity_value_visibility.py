@@ -355,12 +355,54 @@ async def test_a_clone_is_given_the_record_with_the_tables_built_from_it(plane):
         await found.record_found_sources(conn, "text_person", [(ids["customers"], "email")])
         await conn.execute("CREATE SCHEMA cloned")
         await conn.execute("CREATE TABLE cloned.text_entity_sources (LIKE text_entity_sources)")
+        await conn.execute("CREATE TABLE cloned.text_entity_names (LIKE text_entity_names)")
         await copy_found_texts(conn, "org_default", "cloned")
         rows = await conn.fetch(
             "SELECT entity, table_id, column_name FROM cloned.text_entity_sources"
         )
         await conn.execute("DROP SCHEMA cloned CASCADE")
     assert [tuple(r.values()) for r in rows] == [("text_person", ids["customers"], "email")]
+
+
+@pytest.mark.asyncio
+async def test_a_clone_withholds_a_name_of_no_recorded_text_as_its_original_does(texts):
+    from provisa.core.env_copy import copy_found_texts
+    from provisa.core.schema_org import text_entity_names
+
+    async def read(conn):
+        """What decides who reads the names, and what the next build holds of them."""
+        return (
+            await found.builtin_held_rows(conn),
+            await found.approved_values(conn, "text_person"),
+            await found.untold_values(conn, "text_person"),
+        )
+
+    async with appmod.state.model_db.acquire() as conn:
+        await _a_name_of_no_text(conn)
+        await found.record_proposals(
+            conn,
+            [Proposal("text_person", "Grace Hopper", 0.9, ADD, (0, 12))],
+            {("text_person", "Grace Hopper"): "grace hopper"},
+            texts,
+        )
+        original = await read(conn)
+        await conn.execute("CREATE SCHEMA cloned")
+        try:
+            for table in ("text_entity_sources", "text_entity_names"):
+                await conn.execute(f"CREATE TABLE cloned.{table} (LIKE {table} INCLUDING DEFAULTS)")
+            await copy_found_texts(conn, "org_default", "cloned")
+            # The clone alone: the original holds no name any more, and only the clone is read.
+            await conn.execute_core(text_entity_names.delete())
+            async with conn.transaction():
+                await conn.execute("SET LOCAL search_path TO cloned")
+                cloned = await read(conn)
+        finally:
+            await conn.execute("DROP SCHEMA cloned CASCADE")
+    held, approved, untold = cloned
+    assert untold == ("ada lovelace",)
+    assert not _reads_found(held, texts)
+    assert [n for n, _ in approved] == ["ada lovelace", "grace hopper"]
+    assert cloned == original
 
 
 @pytest.mark.asyncio

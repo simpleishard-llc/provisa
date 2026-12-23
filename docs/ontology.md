@@ -54,6 +54,8 @@ A Class grounded in several tables where same-entity relationships don't connect
 
 An entity's hub row gathers the rows that describe one thing across its tables. A canonical source is a name or identifier grounding that you rank. The first ranked grounding linked to a hub row gives the row its display name and reference identifiers. With none ranked, the display name follows the entity's survivorship rule.
 
+A role is shown a hub row's name only when it reads the source the name came from. Each build records that source. A hub built by an earlier version of Provisa keeps the sources that version recorded until the entity's next refresh, and upgrading does not start one. Refresh the entity after an upgrade to apply the current rules to its names.
+
 An entity is **open** by default: any source's rows can mint a hub row. Switch on **Closed** and only the canonical sources mint hub rows. Every other source's rows link to a hub row from a canonical source, or are listed as unmatched.
 
 [GLEIF and Wikidata](entities-gleif-wikidata.md) shows both registers set up as canonical sources of a company entity.

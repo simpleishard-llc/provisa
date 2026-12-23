@@ -325,14 +325,19 @@ async def clone_model(
 
 
 async def copy_found_texts(conn: "Connection", src_schema: str, dst_schema: str) -> None:
-    """REQ-2281 (amended 2026-12-14): the texts the found names of ``src_schema``'s text entities
-    were read from, carried into ``dst_schema``: a clone is given the hubs built from them and
-    keeps the table ids that name them. Replaced whole."""
-    table = org_metadata.tables["text_entity_sources"]
-    src, dst = _scoped(table, src_schema), _scoped(table, dst_schema)
-    columns = [c.name for c in table.columns]
-    await conn.execute_core(delete(dst))
-    await conn.execute_core(insert(dst).from_select(columns, select(*(src.c[c] for c in columns))))
+    """REQ-2281 (amended 2026-12-14): the names found for ``src_schema``'s text entities and the
+    texts they were read from, carried into ``dst_schema``: a clone is given the hubs built from
+    them and keeps the table ids that name the texts. Each name keeps whether its text is known
+    (``text_recorded``), so the clone withholds what the original does; every name is carried, as
+    the clone's next build of a hub holds only the names it finds here. Replaced whole."""
+    for name in ("text_entity_sources", "text_entity_names"):
+        table = org_metadata.tables[name]
+        src, dst = _scoped(table, src_schema), _scoped(table, dst_schema)
+        columns = [c.name for c in table.columns]
+        await conn.execute_core(delete(dst))
+        await conn.execute_core(
+            insert(dst).from_select(columns, select(*(src.c[c] for c in columns)))
+        )
 
 
 async def copy_profile_results(conn: "Connection", src_schema: str, dst_schema: str) -> list[str]:
