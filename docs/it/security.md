@@ -446,7 +446,63 @@ Una riga registra `tenant_id` (l'organizzazione), `user_id`, `role_id`, un hash 
 
 Il log accetta solo aggiunte, a livello del database stesso: le regole di PostgreSQL rendono `DELETE` e `UPDATE` su `query_audit_log` operazioni nulle. Due indici, `(tenant_id, logged_at)` e `(user_id, logged_at)`, rendono veloci le query di conformità per organizzazione e per utente su un intervallo di tempo.
 
-Le righe si conservano per sempre. Provisa non ha alcuna impostazione di conservazione e non svuota mai il log, e poiché `DELETE` non fa nulla, eliminare righe vecchie significa che un operatore cancella o archivia i dati della tabella al di fuori di Provisa.
+### Quando un record non può essere salvato {: #when-a-record-cannot-be-saved }
+
+L'impostazione `audit.failure_level` stabilisce che cosa fa un'istruzione quando il suo record di audit non può essere salvato. Si trova nella scheda Sicurezza della pagina delle impostazioni, nell'API delle impostazioni e nel file di configurazione come `audit.failure_level` (`PROVISA_AUDIT_FAILURE_LEVEL` nell'ambiente). Solo un amministratore della piattaforma può modificarla. Ogni modifica fatta lì viene registrata nella cronologia amministrativa, e così un cambio del livello che viene dalla modalità di sicurezza o da una configurazione caricata.
+
+| | Massimo impegno (predefinito) | Garantito |
+|---|---|---|
+| Quando nasce il record | Alla fine dell'istruzione, in memoria. Un processo di scrittura in background lo salva, di solito entro un ventesimo di secondo. | Prima che l'istruzione venga eseguita. Chi, che cosa e quando vengono salvati, e la richiesta attende che sia fatto. L'esito (stato, righe, durata) segue in background. |
+| L'archivio di audit è fuori servizio | Le istruzioni continuano a essere eseguite. Fino a 10.000 record del log di ogni organizzazione attendono nella memoria di ogni worker; quelli successivi vengono scartati e contati. | Le istruzioni vengono rifiutate subito con l'errore `query.audit_unavailable`. Riprendono appena l'archivio torna disponibile. |
+| Come lo si scopre | Un errore nel log del server, la metrica `provisa.audit.records_dropped` e un avviso in `/health` e nella panoramica di amministrazione. Quando l'archivio torna, il log riceve una voce di lacuna: quando la lacuna è iniziata e finita e quanti record mancano. | Un errore nel log del server, la metrica `provisa.audit.statements_refused` e un avviso in `/health` e nella panoramica di amministrazione. |
+| Un server viene arrestato o riavviato in modo ordinato | Provisa scrive prima ciò che è in memoria. Se l'archivio è ancora fuori servizio, il numero dei record mancanti e i dinieghi non salvati vengono conservati nella cartella dati del server. Vengono scritti dopo il riavvio, appena l'organizzazione è in uso. | Lo stesso, per gli esiti che non è stato possibile salvare. L'avvio di un'istruzione che è stata eseguita non resta mai in attesa in memoria. |
+| Un processo del server viene terminato forzatamente | I record ancora in memoria vanno persi, e così il suo conteggio dei record scartati. Nessuna voce di lacuna lo segnala. | Ogni istruzione che è stata eseguita è nel log. Quella il cui esito non è stato salvato riporta «esito sconosciuto». |
+
+Entrambi i livelli coprono letture, scritture, ogni istruzione di una richiesta che ne contiene più d'una e le risposte date dalla cache, su ogni protocollo.
+
+Garantito aggiunge a ogni istruzione il tempo di un commit. Le istruzioni che arrivano insieme condividono un commit. Quando l'archivio si blocca invece di dare errore, le prime istruzioni attendono fino a 6 secondi prima di essere rifiutate, e le successive vengono rifiutate subito. Provisa chiede una volta al secondo a un archivio fuori servizio se accetta di nuovo record, e l'avviso scompare quando lo fa. L'archivio di ogni organizzazione è valutato a sé, quindi uno bloccato rifiuta solo le istruzioni della propria organizzazione. Esiti, dinieghi e voci di lacuna sono separati allo stesso modo: il log di ogni organizzazione ha la propria coda e il proprio processo di scrittura in background. Una chiamata a un archivio che non risponde mai viene chiusa dopo 30 secondi, insieme alla sua connessione, e ritentata. Se è stata chiusa durante il commit, Provisa chiede prima all'archivio se il commit è avvenuto, così nessun record viene salvato due volte. Finché l'archivio non ha concluso quel commit, in quel log non viene scritto altro.
+
+Salvato significa confermato con un commit nel database che contiene il log di audit dell'organizzazione. Un record confermato è durevole quanto lo consente la configurazione di quel database: un server PostgreSQL con `synchronous_commit` disattivato, o una replica promossa prima di avere il commit, può perderlo.
+
+Con Garantito il log tiene un'istruzione in due righe che condividono un id: il suo avvio in `query_audit_start` e il suo esito in `query_audit_log`. Nessuna delle due righe viene mai modificata, quindi il log continua ad accettare solo aggiunte. Le tabelle operative `query_audit_log` e `queries` le uniscono per voi. La loro colonna `outcome` riporta `recorded`, oppure `unknown` per un'istruzione il cui esito non è nel log: è ancora in esecuzione, o il suo processo è terminato prima. Le voci di lacuna sono nella tabella operativa `query_audit_gap`.
+
+Alcune istruzioni possono essere nel log senza essere state eseguite. Quando una richiesta rinuncia mentre il suo avvio viene salvato, l'esito è il rifiuto, con stato 503. Quando una richiesta rinuncia prima, il log non ha alcun avvio. Una richiesta può anche fallire tra il suo avvio e l'origine. Un avvio simile ha un esito quando Provisa ha potuto dire come è finito, e altrimenti riporta `unknown`. Lo stesso vale per un avvio il cui commit non è mai stato confermato dall'archivio.
+
+La modalità ad alta sicurezza comporta Garantito. Lì il livello è Garantito quando non ne è stato impostato nessuno, e un Massimo impegno esplicito viene rifiutato citandolo per nome. Garantito richiede che il log di audit delle query sia attivo, quindi disattivare `audit.query_log` viene rifiutato finché il livello è Garantito. Lo stesso controllo vale in ogni pagina e in una configurazione caricata. La modalità cambia al riavvio e il livello subito, quindi l'alta sicurezza non funziona mai, nel frattempo, con Massimo impegno. Vale anche in una flotta: un server che funziona ancora in alta sicurezza resta a Garantito fino al suo riavvio, qualunque cosa sia stata salvata nel frattempo. Per uscire dalla modalità quando il livello è impostato su Garantito, cambiare la modalità, riavviare e poi abbassare il livello.
+
+I dinieghi, e l'SQL di motore eseguito da un amministratore, non vengono scartati a nessuno dei due livelli. Finché la coda è piena la loro richiesta attende. Se poi fallisce, il record viene contato nella voce di lacuna, così il log dice che manca qualcosa. Quelli ancora in memoria quando un server si arresta con l'archivio fuori servizio vengono conservati per intero nella cartella dati del server e scritti nel log più tardi, quindi nessuna voce di lacuna li conta. Con Garantito l'SQL di motore di un amministratore viene registrato prima dell'esecuzione, come ogni altra istruzione, e il suo esito non attende nulla. I conteggi d'uso di Provisa sono tenuti separati dal log. Se non è possibile salvarli, nessuna istruzione si ferma.
+
+### Che cosa conserva un server che si arresta {: #what-a-stopping-server-keeps }
+
+Un server che si arresta in modo ordinato mentre un archivio di audit è fuori servizio conserva due cose nella cartella `audit-gaps` della sua cartella dati: il numero dei record mancanti e i dinieghi che non ha potuto salvare. Un diniego è conservato come la riga che il log conterrebbe. Il suo testo è oscurato, e cifrato con la stessa chiave di quello del log. Un deployment senza provider di cifratura vi conserva il testo in chiaro, come fa il suo log. I file possono essere letti solo dall'account con cui gira il server.
+
+I file vengono scritti appena al server viene chiesto di arrestarsi, prima di ogni passo che richieda un database, e di nuovo quando i record cambiano. Sono completi anche se un database è fuori servizio o si blocca, o se una richiesta o una sottoscrizione aperta trattiene l'arresto finché il server non viene terminato forzatamente.
+
+Mentre attende le richieste aperte, un server che si arresta può ancora accettare istruzioni. Non tiene in memoria più record del solito: le istruzioni oltre quel limite vengono contate come mancanti, e i dinieghi attendono che si liberi posto, come fanno quando la coda è piena.
+
+Un diniego viene contato come mancante finché il suo testo non è cifrato. Se il servizio delle chiavi dell'organizzazione non risponde, il diniego resta nel conteggio. I record delle altre organizzazioni vengono conservati comunque, e l'arresto si conclude lo stesso.
+
+Qualsiasi server che usi la stessa cartella raccoglie i file, al suo avvio e poi ogni pochi secondi. Un file viene preso solo quando il server che lo ha scritto è terminato, e da un solo server. Se un archivio torna mentre i server sono in funzione, non serve alcun riavvio. Viene inserito anche un file conservato da una versione precedente, mentre uno conservato da una versione più recente attende un server di quella versione.
+
+`/health` e la panoramica di amministrazione mostrano un avviso quando i record conservati richiedono attenzione. Il log del server ne dà il motivo:
+
+- La cartella non può essere letta, o non vi si può scrivere nulla perché è in sola lettura o piena. Provisa ci prova all'avvio e poi ogni pochi secondi.
+- Un file è danneggiato, o la sua scrittura è stata interrotta. Viene rinominato in modo da terminare con `.damaged`. L'avviso resta finché non si sposta il file.
+- Un file appartiene a un'organizzazione che questo server non serve. Viene inserito al successivo utilizzo dell'organizzazione.
+
+Se l'account di una persona è stato rimosso dopo la conservazione di un file, i suoi dinieghi vengono inseriti sotto lo stesso token `deleted-user-` del resto dei suoi record.
+
+Un server terminato forzatamente durante l'arresto può lasciare una voce di lacuna che conta qualche record di troppo: quelli salvati dopo l'ultima conservazione del conteggio. Lo stesso può accadere con un server il cui ultimo commit non è mai stato confermato dall'archivio. Anche allora un diniego viene inserito una sola volta: prima che venga chiesto un commit il file ne nomina la transazione, e nulla di ciò che è nel file viene inserito finché l'archivio non l'ha conclusa. Un server terminato forzatamente mentre scrive il file per la prima volta lascia un file troncato, e ciò che avrebbe contato non è noto.
+
+Su Kubernetes il disco proprio di un pod scompare con il pod. Il chart Helm mette perciò la cartella su un volume persistente (`provisa.auditGaps.volume`), attivo per impostazione predefinita perché lo è il log di audit delle query. Con una sola replica dell'API il volume è `ReadWriteOnce`, che ogni classe di archiviazione offre. Con più repliche, il caso predefinito, è `ReadWriteMany` e richiede un'archiviazione che supporti i blocchi dei file tra nodi, come NFSv4. Se il cluster non ha una classe di archiviazione simile, indicare un claim o disattivare il volume. Se è disattivato, un pod sostituito mentre l'archivio è fuori servizio perde il conteggio e i dinieghi non salvati.
+
+Quando un'organizzazione o un ambiente viene eliminato, i record ancora in attesa del suo log vengono scartati. Il log del server lo dice una volta per ogni server, con il loro numero.
+
+### Conservare il log {: #keeping-the-log }
+
+Le righe si conservano per sempre. Provisa non ha alcuna impostazione di conservazione e non svuota mai il log, e poiché `DELETE` non fa nulla, eliminare righe vecchie significa che un operatore cancella o archivia i dati delle tabelle al di fuori di Provisa.
+
+Il log è composto da due tabelle, `query_audit_log` e `query_audit_start`. Con Garantito ogni istruzione ha una riga in ciascuna, quindi il log cresce circa due volte più in fretta. Archiviare le due tabelle insieme e abbinarne le righe tramite `id`. Se si archivia solo `query_audit_log`, ogni istruzione il cui avvio resta indietro riporta «esito sconosciuto» nei report.
 
 ## Oscuramento {: #redaction }
 

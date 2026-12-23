@@ -16,7 +16,7 @@ signed-in caller could read it and change it. It is the platform administrator's
 stored in the control plane, and the anonymous caller of a deployment with no auth provider cannot
 change it."""
 
-# Requirements: REQ-1913, REQ-693, REQ-1337
+# Requirements: REQ-1913, REQ-693, REQ-1337, REQ-2410
 
 from __future__ import annotations
 
@@ -45,7 +45,11 @@ def caller(tmp_path, monkeypatch, control_plane):
     db = control_plane.platform
     monkeypatch.setattr(deployment_settings, "_held", None)
     monkeypatch.setattr(deployment_settings, "_db", db)
-    monkeypatch.setattr("provisa.api.app.state", RoleState(admin_db=db, roles={}), raising=False)
+    for name in ("PROVISA_AUDIT_FAILURE_LEVEL", "PROVISA_AUDIT_QUERY_LOG"):
+        monkeypatch.delenv(name, raising=False)
+    model_db = control_plane.org()  # the administrative trail is the deployment org's (REQ-2410)
+    state = RoleState(admin_db=db, roles={}, platform_model_db=model_db, org_id="default")
+    monkeypatch.setattr("provisa.api.app.state", state, raising=False)
     caps: set[str] = set()
     monkeypatch.setattr(capmod, "_resolved_capabilities", lambda identity, state: caps)
 
@@ -61,7 +65,7 @@ def caller(tmp_path, monkeypatch, control_plane):
             json=_json,
         )
 
-    yield types.SimpleNamespace(as_=_as, config=cfg)
+    yield types.SimpleNamespace(as_=_as, config=cfg, db=db, model_db=model_db)
 
 
 PLATFORM_ADMIN = ("platform_settings", "cross_org")
@@ -110,3 +114,54 @@ async def test_the_anonymous_caller_reads_but_cannot_change_the_mode(caller):
         await security_router.set_security(anonymous)
     assert (err.value.status_code, err.value.code) == (403, "settings.auth_required")
     assert err.value.params == {"field": "security.mode", "reason": "auth_required"}
+
+
+# -- the mode and the audit failure level (REQ-2410) ------------------------------------------------
+
+
+def _trail(db) -> list[tuple]:
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import admin_audit_log as log
+
+    with db.engine.connect() as conn:
+        return [tuple(r) for r in conn.execute(select(log.c.action, log.c.actor_id, log.c.detail))]
+
+
+@pytest.mark.parametrize(
+    ("stored", "reason", "other"),
+    [
+        ({"audit.failure_level": "best_effort"}, "high_security_audit", "audit.failure_level"),
+        ({"audit.query_log": False}, "audit_log_off", "audit.query_log"),
+    ],
+)
+async def test_a_mode_the_next_start_would_stop_on_is_refused(caller, stored, reason, other):
+    settings_registry.store(caller.db, stored, updated_by="grace")
+    with pytest.raises(ApiError) as err:
+        await security_router.set_security(caller.as_(*PLATFORM_ADMIN, body={"mode": "high"}))
+    assert err.value.params["reason"] == reason
+    assert {err.value.params["field"], err.value.params["other"]} == {"security.mode", other}
+    assert settings_registry.resolve("security.mode") == ("standard", "default")
+    assert _trail(caller.model_db) == []
+    settings_registry.freeze()  # the next start
+
+
+async def test_the_level_the_mode_changes_is_in_the_administrative_trail(caller):
+    for mode, was, now in (
+        ("high", "best_effort", "guaranteed"),
+        ("standard", "guaranteed", "best_effort"),
+    ):
+        await security_router.set_security(caller.as_(*PLATFORM_ADMIN, body={"mode": mode}))
+        assert _trail(caller.model_db)[-1] == (
+            "audit_failure_level_changed",
+            "alice",
+            {"from": was, "to": now, "by": "security.mode"},
+        )
+    await security_router.set_security(caller.as_(*PLATFORM_ADMIN, body={"mode": "standard"}))
+    assert len(_trail(caller.model_db)) == 2  # nothing changed
+
+
+async def test_a_mode_that_changes_no_level_leaves_no_entry(caller):
+    settings_registry.store(caller.db, {"audit.failure_level": "guaranteed"}, updated_by="grace")
+    await security_router.set_security(caller.as_(*PLATFORM_ADMIN, body={"mode": "high"}))
+    assert _trail(caller.model_db) == []

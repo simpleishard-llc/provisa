@@ -10,17 +10,16 @@
 
 """REQ-2281 (amended 2026-11-30): entities form a graph, its nodes hub rows and its edges typed.
 
-TYPES. REQ-2281 rule 3 (amended 2026-12-03): an edge's type is a confirmed PART_OF or RELATED_TO
-term edge between the two entities' terms (:mod:`provisa.entities.edge_derivation`), served under
-the term edge's alias, else its type's name: a Cypher relationship type read from the from entity
-to the to entity. PART_OF is hierarchical (transitive and acyclic). The closed list of entity
-relationship types, with its inverse names, is retired (REQ-2281 rule 11 and the 2026-12-03
-amendment ENTITY EDGES ARE TERM EDGES WITH AN OPTIONAL ALIAS).
+TYPES. REQ-2281 (amended 2026-12-23, TABLE RELATIONSHIPS ARE THE ENTITY EDGES): an edge's type is
+the related or hierarchical table relationship between the two entities
+(:mod:`provisa.entities.edge_derivation`), under the name the relationship is served under: a
+Cypher relationship type read from the from entity to the to entity. A hierarchical relationship's,
+or one a PART_OF term edge covers, is hierarchical (transitive and acyclic). The closed list of
+entity relationship types, with its inverse names, is retired (REQ-2281 rule 11).
 
-DECLARATIONS (amended 2026-12-03). A registered relationship (a foreign key such as customers.sub
-to customers.id) states edges under the confirmed term edge its kind and its ends' terms meet
-(:mod:`provisa.entities.edge_derivation`), from the row's end to the referenced end, or the other
-way round where the term edge reads from the referenced end (``Typing.inverted``).
+DECLARATIONS. A registered relationship (a foreign key such as customers.sub to customers.id)
+states edges from its source end to its target end: from the row's end to the referenced end, or the
+other way round where the relationship is declared from the referenced end (``Typing.inverted``).
 
 EDGES. Each source domain keeps the edges it states in its own entity edge table: a from hub key,
 a type, a to hub key, a score, an origin (declared, found or curated), its source domain and row,
@@ -39,7 +38,7 @@ MENTIONS (rule 13). A document is an entity like any other, grounded on the tabl
 mention the text scanner found in a document's text is an edge of the reserved type
 :data:`MENTIONS` from the document's hub row to the hub row it names, with origin ``found`` and the
 mention's score, span and spelling (:class:`MentionSource`, :func:`mention_statements`). It comes
-from no term edge and proposes none.
+from no table relationship.
 """
 
 # Requirements: REQ-2281
@@ -109,7 +108,7 @@ EDGE_COLUMNS: tuple[tuple[str, str], ...] = (
 DECLARED_COLUMNS = tuple(c for c in EDGE_COLUMNS if c[0] not in ("span", "spelling"))
 
 #: REQ-2281 rule 13: the reserved type of the edge from a document entity's hub row to the hub row
-#: its text mentions: the one entity edge type that comes from no term edge.
+#: its text mentions: the one entity edge type no table relationship states.
 MENTIONS = "MENTIONS"
 
 #: What joins a source row's values in ``source_row``: a character no identifier value holds.
@@ -119,9 +118,9 @@ ROW_SEPARATOR = "␟"
 @dataclass(frozen=True)
 class EdgeType:
     """A relationship type entity edges are built and served under, between one pair of entities:
-    a confirmed term edge's alias, else its type (:mod:`provisa.entities.edge_derivation`). One
-    name may type edges between several pairs (RELATED_TO between any two entities); a type is
-    its name and its two entities. ``hierarchical``: a PART_OF term edge's (REQ-2281 rule 3)."""
+    the name of the table relationship stating them (:mod:`provisa.entities.edge_derivation`). One
+    name may type edges between several pairs; a type is its name and its two entities.
+    ``hierarchical``: a hierarchical relationship's, or one a PART_OF term edge covers."""
 
     name: str
     from_entity: str

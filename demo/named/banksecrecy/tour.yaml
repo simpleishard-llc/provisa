@@ -13,8 +13,8 @@
 # step are tour.steps.<key> in the UI's tour.json, in every language.
 #
 # The track: the scenario -- a bank reading a US law; how the pieces fit -- its cash, the
-# regulation read from its public address, the terms found in it and grounded on the bank's
-# tables; the solution, asked by concept as two roles, over GraphQL and in plain words to Polly; a
+# regulation read from its public address and kept as the source of the terms found in it, those
+# terms grounded on the bank's tables; the solution, asked by concept as two roles, over GraphQL and in plain words to Polly; a
 # recap; and "Where next?", the landing page below.
 landing:
   route: /sql
@@ -34,7 +34,8 @@ steps:
   capability: create_relationship
   relationship: ON_BEHALF_OF
 # The law: read from its public address, a scan started and cancelled -- the one done ahead is
-# opened -- then its aggregation rule and the definitions both use.
+# opened -- then its aggregation rule and the definitions both use, and the regulation as Find
+# terms kept it in Documents: the source its terms were found in. The tour adds no document.
 - key: banksecrecyFindTerms
   route: /context/ontology
   capability: glossary_read

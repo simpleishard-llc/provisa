@@ -98,7 +98,7 @@ seu endereço, e o estilo YAML é fixo. Dois ambientes contendo o mesmo modelo p
 
 Mesclar o modelo de um ambiente em outro atualiza por identidade: todo objeto que a origem tem é criado ou atualizado no destino. Objetos que a origem não tem mais só são removidos quando quem chama pede remoções explicitamente. Uma mesclagem é uma única transação, então se falhar no meio o destino fica como estava.
 
-Antes de aplicar, chame o endpoint de prévia (`GET /{name}/merge-preview`) ou passe `dry_run: true`.
+Antes de aplicar, chame o endpoint de prévia (`GET /admin/orgs/{org_id}/environments/{name}/merge-preview`) ou passe `dry_run: true`.
 A prévia roda o mesmo caminho de código que o merge usa; é um endpoint `GET` para que um script de CI que
 erre a flag não possa acidentalmente aplicar o merge que pretendia apenas inspecionar.
 

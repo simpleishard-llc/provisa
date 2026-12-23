@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from provisa._encoders import http_graphql
 from provisa._encoders.plans import Epochs
+from provisa.audit.level import guaranteed
 from provisa.transpiler.router import Route
 
 if TYPE_CHECKING:
@@ -70,6 +71,10 @@ def check_deployment(state: Any) -> None:
         raise Pythons("a coordinator serves no data")
     if state.security_high:
         raise Pythons("high security checks each request")
+    if guaranteed():
+        # REQ-2410: a statement's start is committed before it runs, by Python. A change of the
+        # level moves the epochs, as every stored setting's does, and ends the reads kept before.
+        raise Pythons("each statement is recorded before it runs")
     if otel_compat.process_trace_detail() != "normal":
         raise Pythons("every stage has a span")
     if rebuild_in_progress():

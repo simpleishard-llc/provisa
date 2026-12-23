@@ -341,7 +341,8 @@
     "query": {
       "catalog_view_refused": "{{view}} היא תצוגת קטלוג של תחום meta ולא ניתן לקרוא אותה בהוראה אחת יחד עם טבלה של מקור נתונים: קראו אותן בשתי הוראות.",
       "engine_starting": "מנוע השאילתות {{engine}} עדיין עולה, והשאילתה הזו זקוקה לו. נסה שוב בקרוב.",
-      "function_unsupported": "ל-{{function}}() אין מקבילה ב-{{dialect}}."
+      "function_unsupported": "ל-{{function}}() אין מקבילה ב-{{dialect}}.",
+      "audit_unavailable": "השאילתה לא הופעלה: לא ניתן היה לשמור את רשומת הביקורת שלה, ופריסה זו אינה מפעילה שאילתה בלעדיה. נסה שוב בקרוב."
     },
     "replication": {
       "answer_not_json": "התשובה שנקראה עבור הרפליקה של {{table}} אינה JSON תקין: [{{content_type}}] {{cause}} (ב-{{kib}} KiB שלפני בית {{before_byte}} בתשובה).",

@@ -888,7 +888,9 @@ async def first_builds(state: Any) -> list[str]:
             if running is None:
                 mine = _FIRST_BUILDS[key] = concurrent.futures.Future()
                 break
-        await asyncio.wrap_future(running)
+        # Shielded: cancelling a wrapped future cancels the one it wraps, so a waiter cancelled (a
+        # shutdown) would cancel the run under way's own future, and every other waiter with it.
+        await asyncio.shield(asyncio.wrap_future(running))
     try:
         return await _first_builds(state)
     finally:

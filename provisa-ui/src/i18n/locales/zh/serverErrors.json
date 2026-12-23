@@ -341,7 +341,8 @@
     "query": {
       "catalog_view_refused": "{{view}} 是 meta 域的目录视图,不能与数据源的表在同一条语句中读取:请用两条语句分别读取。",
       "engine_starting": "查询引擎 {{engine}} 仍在启动,而此查询需要它。请稍后重试。",
-      "function_unsupported": "{{function}}() 在 {{dialect}} 上没有对应形式。"
+      "function_unsupported": "{{function}}() 在 {{dialect}} 上没有对应形式。",
+      "audit_unavailable": "查询未运行：无法保存其审计记录，而此部署不会在没有审计记录的情况下运行查询。请稍后重试。"
     },
     "replication": {
       "answer_not_json": "为 {{table}} 的副本读取的响应不是有效的 JSON：[{{content_type}}] {{cause}}（位于响应第 {{before_byte}} 字节之前的 {{kib}} KiB 内）。",

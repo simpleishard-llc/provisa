@@ -10,7 +10,7 @@
 | Spark、DuckDB、高吞吐量管線 | Arrow Flight（ADBC） | 無限制的欄式串流，直接傳送至 Arrow 記憶體 |
 | 服務對服務（具型別的合約） | Protobuf gRPC | 依角色產生的 proto；串流資料列；型別安全 |
 | 網頁應用程式、指令碼 | HTTP（`/data/graphql`、`/data/sql`） | 不需驅動程式；標準 HTTP；可自由選擇查詢語言 |
-| REST 用戶端（JSON:API 標準） | `GET /data/jsonapi/{table}` | JSON:API v1.0 封裝格式；透過查詢參數提供稀疏欄位集、分頁、篩選；不需驅動程式 |
+| REST 用戶端（JSON:API 標準） | `GET /data/jsonapi/{domain_id}/{table_name}` | JSON:API v1.0 封裝格式；透過查詢參數提供稀疏欄位集、分頁、篩選；不需驅動程式 |
 
 ---
 

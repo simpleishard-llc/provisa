@@ -1904,12 +1904,12 @@
         "description": "מילות הכלל מוגדרות ב-31 CFR 1010.100: אדם, יום עסקים, מוסד פיננסי, פיצול. כל הגדרה היא קטע נפרד, ולכן כל מונח מוצע עם הפסקה שמגדירה אותו."
       },
       "banksecrecyLibrary": {
-        "title": "נשמר עם המודל",
-        "description": "בנייה של ההדגמה שמרה כל מסמך שנסרק, כך שהתקנה נשארת עם המודל כהפניה מבוקרת: Polly והסוכנים של הארגון מצטטים את קטעיה כשהם עונים."
+        "title": "התקנה, שמורה כמסמך",
+        "description": "חיפוש מונחים שמר במסמכים כל תקנה שקרא; זוהי 31 CFR 1010.311. בסיפור הזה מסמך הוא המקור: מונחי החוק נמצאו בקטעיו, Polly מצטט את הקטעים האלה כשהוא עונה, והמסמך נקרא מחדש כשהתקנה משתנה."
       },
       "banksecrecyGrounded": {
         "title": "מילות החוק, מעוגנות",
-        "description": "Transaction in currency הוא המונח של התקנה. עסקת המזומן של הבנק היא סוג שלו, ולכן המונח מגיע לטבלה cash_transactions. כך אדם מגיע ללקוחות, ומוסד פיננסי מגיע לסניפי הבנק."
+        "description": "Transaction in currency הוא מונח שהסריקה מצאה בתקנה. עסקת המזומן של הבנק היא סוג שלו, ולכן המונח מגיע לטבלה cash_transactions. כך אדם מגיע ללקוחות, ומוסד פיננסי מגיע לסניפי הבנק."
       },
       "banksecrecyBusinessDay": {
         "title": "יום עסקים, על העמודה שלו",
@@ -2145,7 +2145,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "חברות האם לפי GLEIF",
-        "description": "<strong>CONSOLIDATED_BY</strong> מחבר כל ישות של GLEIF לישות שמאחדת אותה ישירות, מה-LEI של הבת ל-LEI של האם. סוגו היררכיה: HSBC Bank USA מתגלגל דרך HSBC USA Inc. ושתי חברות אחזקה עד HSBC Holdings plc."
+        "description": "<strong>CHILD_OF</strong> מחבר כל ישות של GLEIF לישות שמאחדת אותה ישירות, מה-LEI של הבת ל-LEI של האם. סוגו היררכיה: HSBC Bank USA מתגלגל דרך HSBC USA Inc. ושתי חברות אחזקה עד HSBC Holdings plc."
       },
       "realcustomersGlobalId": {
         "title": "ה-LEI, מזהה גלובלי",

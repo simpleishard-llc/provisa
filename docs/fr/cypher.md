@@ -210,7 +210,57 @@ Cypher atteint le même pipeline gouverné via deux transports :
 
 ### Analytique de graphe {: #graph-analytics }
 
-`POST /data/graph-analytics` exécute une requête Cypher, construit un graphe NetworkX en mémoire à partir des nœuds et arêtes obtenus, exécute un algorithme nommé, puis fusionne un dictionnaire `_analytics` dans chaque nœud et arête avant de les renvoyer en JSON avec un champ `elapsed_ms`. Les clés de `_analytics` varient selon l'algorithme : la centralité produit `score` ; la détection de communautés produit `cluster` ; le k-core produit `core_number` ; la centralité de degré ajoute `in_degree` et `out_degree`. Le endpoint rejette les graphes dépassant une taille configurable (10 000 nœuds / 50 000 arêtes par défaut) avec un code HTTP 413 ; Girvan-Newman est plafonné à 500 nœuds sauf si l'appelant transmet `force=true`.
+Les algorithmes de graphe s'exécutent avec les procédures de la bibliothèque Graph Data Science de Neo4j, appelées avec `CALL` par HTTP ou Bolt sous leurs noms Neo4j. Projetez un graphe nommé, exécutez un algorithme dessus, puis rapprochez la réponse de vos nœuds.
+
+| Procédure | Ce qu'elle fait |
+| --- | --- |
+| [`gds.graph.project.cypher`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project-cypher-legacy/) | Projette un graphe à partir de deux requêtes Cypher : l'une renvoie l'`id` de chaque nœud, l'autre le `source` et le `target` de chaque relation |
+| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | Projette tous les nœuds des labels que vous nommez et les relations des types que vous nommez entre eux. Écrivez un label avec son domaine, comme dans `'PetStore:Pets'` |
+| [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Liste vos graphes projetés |
+| [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Supprime un graphe projeté |
+| [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Note chaque nœud d'après les relations qui mènent à lui |
+| [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Trouve les composantes faiblement connexes : des groupes de nœuds sans relation d'un groupe à l'autre |
+
+Chaque algorithme a trois modes. `gds.pageRank.stream` renvoie une ligne par nœud, `gds.pageRank.stats` renvoie un résumé de l'exécution et `gds.pageRank.mutate` enregistre le résultat comme propriété dans le graphe projeté. `gds.wcc` a les trois mêmes. Une procédure GDS absente du tableau est refusée par son nom.
+
+Cet exemple classe les animaux de la démo d'après leurs compagnons. Envoyez chaque instruction séparément. Projetez d'abord le graphe :
+
+```cypher
+CALL gds.graph.project.cypher(
+  'companions',
+  'MATCH (p:PetStore:Pets) RETURN p.id AS id',
+  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN a.id AS source, b.id AS target'
+)
+YIELD graphName, nodeCount, relationshipCount
+```
+
+La réponse indique 7 nœuds et 6 relations. Lisez les scores :
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+```
+
+`nodeId` est l'`id` renvoyé par votre requête de nœuds, sous forme de texte. Pour un graphe créé avec `gds.graph.project`, c'est le label et la clé, comme `PetStore:Pets|1`. Utilisez-le dans le `MATCH` pour lire les animaux eux-mêmes :
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+MATCH (p:PetStore:Pets) WHERE toString(p.id) = nodeId
+RETURN p.name AS name, score ORDER BY score DESC LIMIT 3
+```
+
+| name | score |
+| --- | --- |
+| Rabbit 1 | 0.233 |
+| Lion 3 | 0.193 |
+| Dog 1 | 0.188 |
+
+Supprimez le graphe quand vous avez terminé :
+
+```cypher
+CALL gds.graph.drop('companions') YIELD graphName
+```
+
+Une projection est lue sous votre rôle : elle ne contient que les nœuds et les relations que vous pouvez voir. Elle n'appartient qu'à vous et dure aussi longtemps que votre [session de graphe](#graph-session). Elle contient la structure du graphe : les poids des relations, les propriétés de départ et le PageRank personnalisé (`sourceNodes`) sont refusés.
 
 ---
 

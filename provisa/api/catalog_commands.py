@@ -342,24 +342,39 @@ async def cypher_field_names(state: Any, role: str, schema: str, table: str) -> 
 
 
 def list_commands(state: Any, role: str) -> list[dict]:
-    """Registered commands the role may invoke (REQ-1156).
+    """The commands the role may invoke, as this server serves them now (REQ-1156): a deployment's
+    own, and every one Provisa ships, the Cypher ``CALL`` procedures (graph algorithms, APOC)
+    included.
 
     Without this an agent can invoke a command via `SELECT fn(...)` only if it already knows the
     name — the command is dark to discovery. Projects the shared command-listing (visible_to
     filtered) so MCP lists commands alongside the run_sql invocation path.
+
+    ``name`` is the SQL name run_sql calls it by; ``mcp`` its MCP tool and ``cypher`` its Cypher
+    name, each None where it has none; ``function`` whether Cypher writes it in an expression
+    (``apoc.text.join``) rather than after ``CALL``.
     """
     from provisa.api.data.action_exec import list_visible_commands
-
-    tools.require_role(role, state)
-    # REQ-2168: listed where its MCP command binding offers it, by the SQL name run_sql calls it by.
+    from provisa.api.mcp.tool_commands import TOOL_OF
+    from provisa.core.builtin_commands import shipped_kinds
     from provisa.security.selected_domains import wildcard_admits
 
-    offered = {c["command"] for c in list_visible_commands(state, role, "mcp")}
+    tools.require_role(role, state)
+    mcp = {c["command"]: c["name"] for c in list_visible_commands(state, role, "mcp")}
+    cypher = {c["command"]: c["name"] for c in list_visible_commands(state, role, "cypher")}
+    shipped = shipped_kinds()
+    # REQ-2168: a deployment's own command is listed where its MCP command binding offers it; one
+    # Provisa ships always is, by the name each language calls it by.
     # REQ-2376: a listing reaches only the commands of the domain filter's selection.
     return [
-        c
+        {
+            **c,
+            "mcp": mcp.get(c["command"]) or TOOL_OF.get(c["command"]),
+            "cypher": cypher.get(c["command"]),
+            "function": shipped.get(c["command"]) == "sql_expression",
+        }
         for c in list_visible_commands(state, role, "sql")
-        if c["command"] in offered and wildcard_admits(c["domain"])
+        if (c["command"] in mcp or c["command"] in shipped) and wildcard_admits(c["domain"])
     ]
 
 

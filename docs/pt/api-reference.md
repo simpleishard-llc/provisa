@@ -234,7 +234,7 @@ Violações de governança em `POST /data/sql` retornam HTTP 403.
 
 Um único endpoint para toda linguagem de consulta. Ele aceita GraphQL, SQL ou Cypher e detecta qual recebeu.
 
-Consultas Cypher também podem ser enviadas ao endpoint exclusivo Cypher `POST /query/cypher`.
+Consultas Cypher também podem ser enviadas ao endpoint exclusivo Cypher `POST /data/cypher`.
 
 **Corpo da requisição:**
 
@@ -366,7 +366,7 @@ As respostas são objetos de recurso com `type`/`id`/`attributes`. Nenhuma tabel
 3. Uma coluna chamada `id`.
 4. A posição do recurso na resposta.
 
-Uma consulta de recurso único (`GET /{type}/{id}`) só é oferecida quando o id é um identificador real, um dos três primeiros, e não uma posição. Uma tabela identificada apenas pela posição responde a requisições de lista e a includes, mas não a consultas de recurso único.
+Uma consulta de recurso único (`GET /data/jsonapi/{domain_id}/{table_name}/{id}`) só é oferecida quando o id é um identificador real, um dos três primeiros, e não uma posição. Uma tabela identificada apenas pela posição responde a requisições de lista e a includes, mas não a consultas de recurso único.
 
 Para `include`, um recurso alcançado por um relacionamento muitos-para-um é identificado pela coluna para a qual esse relacionamento aponta. Um recurso alcançado por um relacionamento um-para-muitos é identificado pela sua chave primária quando uma é declarada, e caso contrário pela sua posição entre os recursos incluídos do seu pai. Cada linha filha continua sendo um recurso próprio.
 

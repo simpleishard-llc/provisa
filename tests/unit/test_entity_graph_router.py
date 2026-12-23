@@ -8,10 +8,9 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281 (amended 2026-11-30): the entity graph's endpoints. Rules 2 and 3 (amended 2026-12-03):
-a hierarchical or related relationship whose ends resolve to entities states edges under each
-confirmed term edge of its kind's type between their terms, served under the term edge's alias,
-else its type (the own-type derivation is retired by rule 3 and 06a9b8609d); an edge exclusion is
+"""REQ-2281 (amended 2026-11-30): the entity graph's endpoints. Amended 2026-12-23: a
+hierarchical or related relationship whose ends resolve to entities is an entity edge by itself,
+under its own name, listed to a reader of the columns that state it; an edge exclusion is
 recorded with a reason and reversible. REQ-2281 rule 11 (amended 2026-12-03): the relationship
 types list, the review and its thresholds are retired."""
 
@@ -45,27 +44,37 @@ ROLES = {
     "entity_steward": {
         "id": "entity_steward",
         "capabilities": ["table_registration"],
+        "own_domain_access": [],
         "domain_access": ["entities"],
     },
     "gleif_steward": {
         "id": "gleif_steward",
         "capabilities": ["create_relationship"],
+        "own_domain_access": [],
         "domain_access": ["gleif", "entities"],
     },
     "gleif_tagger": {
         "id": "gleif_tagger",
         "capabilities": ["table_registration"],
+        "own_domain_access": [],
         "domain_access": ["gleif"],
     },
-    "gleif_reader": {"id": "gleif_reader", "capabilities": [], "domain_access": ["gleif"]},
+    "gleif_reader": {
+        "id": "gleif_reader",
+        "capabilities": [],
+        "own_domain_access": [],
+        "domain_access": ["gleif"],
+    },
     "graph_steward": {
         "id": "graph_steward",
         "capabilities": ["table_registration"],
+        "own_domain_access": [],
         "domain_access": ["gleif", "entities"],
     },
     "org_admin": {
         "id": "org_admin",
         "capabilities": ["org_settings"],
+        "own_domain_access": [],
         "domain_access": ["entities"],
     },
 }
@@ -131,17 +140,16 @@ async def plane(monkeypatch, control_plane):
                         is_primary_key=(table, column) in KEYS,
                     )
                 )
-        # Level 2's parent is a hierarchy within the lei concept (REQ-2281 amended 2026-12-06:
-        # only a PART_OF term edge, proposed by a hierarchical relationship, runs from a term to
-        # itself); its kind is a related reference to level 1's region.
-        for rel_id, column, target, kind in (
-            ("level2_parent", "parent", "lei", "hierarchical"),
-            ("level2_region", "kind", "region", "related"),
+        # Level 2's parent is a hierarchy within the lei concept; its kind is a related reference to level 1's region.
+        for rel_id, column, target, kind, alias in (
+            ("level2_parent", "parent", "lei", "hierarchical", "CHILD_OF"),
+            ("level2_region", "kind", "region", "related", None),
         ):
             await conn.execute_core(
                 insert(relationships).values(
                     relation_kind=kind,  # REQ-2371
                     id=rel_id,
+                    alias=alias,
                     source_table_id=ids["level2"],
                     target_table_id=ids["level1"],
                     source_column=column,
@@ -184,22 +192,25 @@ async def plane(monkeypatch, control_plane):
         await store.create_entity(conn, region, by="u-entity_steward")
     monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(appmod.state, "roles", ROLES, raising=False)
+    monkeypatch.setattr(appmod.state, "role_build_inputs", {"withdrawn_tables": []}, raising=False)
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
-    TERMS.update(lei=term_id, region=region)
+    # The columns the last build serves a role reaching the gleif domain.
+    SERVED.clear()
+    SERVED.update(
+        {
+            ids["level1"]: {"lei", "legal_name", "region"},
+            ids["level2"]: {"child", "parent", "kind", "rank"},
+        }
+    )
+    monkeypatch.setattr(
+        "provisa.api.flight.catalog.role_visibility",
+        lambda state, role: SERVED if "gleif" in ROLES[role]["domain_access"] else {},
+    )
     return ids["level2"]
 
 
-#: The entities' terms, by entity, as the plane made them.
-TERMS: dict[str, int] = {}
-
-
-async def _confirm_edges() -> None:
-    """A steward states (so confirms) the term edges: lei PART_OF lei aliased CHILD_OF, the
-    hierarchy within one concept level 2's parent states (REQ-2281 amended 2026-12-06: the one
-    self-edge allowed); lei RELATED_TO region, with no alias."""
-    async with appmod.state.model_db.acquire() as conn:
-        await glossary_repo.add_edge(conn, TERMS["lei"], TERMS["lei"], "PART_OF", "CHILD_OF")
-        await glossary_repo.add_edge(conn, TERMS["lei"], TERMS["region"], "RELATED_TO")
+#: The columns of each gleif table its readers are served, by table id.
+SERVED: dict[int, set[str]] = {}
 
 
 async def _stating(role: str = "gleif_steward") -> list[tuple[str, str, str]]:
@@ -216,17 +227,14 @@ async def _set_kind(rel_id: str, kind: str) -> None:
         )
 
 
-async def test_a_relationship_states_edges_only_under_a_confirmed_term_edge(plane):
-    # REQ-2281 rule 3: until a steward confirms the term edges, nothing states edges.
-    assert await _stating() == []
-    await _confirm_edges()
-    # Level 2's parent is hierarchical, so it states only under PART_OF term edges: lei PART_OF
-    # lei, served under its alias. Its end at level 1 is a region hub row too, but no PART_OF edge
-    # runs from lei to region, so lei RELATED_TO region does not cover a hierarchy.
-    assert await _stating() == [
-        ("level2_parent", "CHILD_OF", "term_edge"),
-        ("level2_region", "RELATED_TO", "term_edge"),
-    ]
+#: Both of level 2's relationships are entity edges with no term edge, each under its own name.
+PARENT = ("level2_parent", "CHILD_OF", "relationship")
+KIND_REGION = ("level2_region", "BELONGS_TO_KIND", "relationship")
+
+
+async def test_a_table_relationship_is_an_entity_edge_with_no_term_edge(plane):
+    # Level 1's row is a region hub row too, but level 2's parent refers to its LEI.
+    assert await _stating() == [PARENT, KIND_REGION]
     # A reader of the Entities domain alone sees no gleif relationship, only how many there are.
     hidden = await router.list_stating(_request("entity_steward"))  # type: ignore[arg-type]
     assert (hidden["relationships"], hidden["hidden_count"]) == ([], 2)
@@ -235,7 +243,6 @@ async def test_a_relationship_states_edges_only_under_a_confirmed_term_edge(plan
 async def test_a_stating_relationship_carries_the_names_sql_serves_its_ends_by(plane):
     from sqlalchemy import update
 
-    await _confirm_edges()
     before = (await router.list_stating(_request("gleif_steward")))["relationships"]  # type: ignore[arg-type]
     [region] = [r for r in before if r["relationship_id"] == "level2_region"]
     named = ("alias", "column_alias", "target_alias", "target_column_alias")
@@ -270,31 +277,30 @@ async def test_the_stating_list_needs_the_entities_domain(plane):
 
 
 async def test_an_identity_relationship_yields_no_edges_and_a_changed_kind_rederives(plane):
-    await _confirm_edges()
-    parent = [("level2_parent", "CHILD_OF", "term_edge")]
-    await _set_kind("level2_region", "identity")
-    assert await _stating() == parent
-    # Hierarchical gives PART_OF, which no confirmed term edge between lei and region is.
-    await _set_kind("level2_region", "hierarchical")
-    assert await _stating() == parent
-    await _set_kind("level2_region", "related")
-    assert await _stating() == [*parent, ("level2_region", "RELATED_TO", "term_edge")]
+    for kind, stated in (
+        ("identity", [PARENT]),
+        ("hierarchical", [PARENT, KIND_REGION]),
+        ("lookup", [PARENT]),
+        ("related", [PARENT, KIND_REGION]),
+    ):
+        await _set_kind("level2_region", kind)
+        assert await _stating() == stated, kind
+
+
+async def test_an_edge_is_listed_only_to_a_reader_of_the_columns_that_state_it(plane):
+    """A role reaching the domain, but not granted level 2's kind column, is told of no edge that
+    column states; only how many there are."""
+    SERVED[plane].remove("kind")
+    listed = await router.list_stating(_request("gleif_steward"))  # type: ignore[arg-type]
+    assert [r["edge_type"] for r in listed["relationships"]] == ["CHILD_OF"]
+    assert listed["hidden_count"] == 1
 
 
 async def test_a_relationships_form_reads_its_kind_and_the_edges_it_yields(plane):
     shown = await router.relationship_edges(_request("gleif_steward"), "level2_region")  # type: ignore[arg-type]
-    edges = shown["edges"]
-    assert (shown["relation_kind"], edges["term_edge_type"], edges["state"], edges["edges"]) == (
+    assert (shown["relation_kind"], shown["edges"]) == (
         "related",
-        "RELATED_TO",
-        "unconfirmed",
-        [],
-    )
-    await _confirm_edges()
-    shown = await router.relationship_edges(_request("gleif_steward"), "level2_region")  # type: ignore[arg-type]
-    assert (shown["edges"]["state"], shown["edges"]["edges"]) == (
-        "confirmed",
-        [{"edge_type": "RELATED_TO", "from_entity": "lei", "to_entity": "region"}],
+        [{"edge_type": "BELONGS_TO_KIND", "from_entity": "lei", "to_entity": "region"}],
     )
     await _set_kind("level2_region", "identity")
     shown = await router.relationship_edges(_request("gleif_steward"), "level2_region")  # type: ignore[arg-type]
@@ -302,7 +308,6 @@ async def test_a_relationships_form_reads_its_kind_and_the_edges_it_yields(plane
 
 
 async def test_an_edge_exclusion_is_recorded_with_a_reason_and_reversible(plane):
-    await _confirm_edges()
     steward = "entity_steward"
     with pytest.raises(ApiError) as refused:
         await router.exclude(
@@ -397,7 +402,7 @@ async def licences(plane, monkeypatch):
                 graphql_alias="licensed_in",
             )
         )
-    await _confirm_edges()
+    SERVED[licences] = {"id", "holder", "place", "fee", "load_id"}
     con = duckdb.connect()
     con.execute("CREATE TABLE licences (id INT, holder TEXT, place TEXT, amount INT, load_id INT)")
     con.execute(
@@ -438,11 +443,7 @@ async def _licence_edge(role: str = "gleif_steward") -> dict:
 
 async def test_a_junction_backed_relationship_states_edges_from_its_junction_table(licences):
     found = await _licence_edge()
-    assert (found["edge_type"], found["table_name"], found["relationship_alias"]) == (
-        "RELATED_TO",
-        "licences",
-        "LICENSED_IN",
-    )
+    assert (found["edge_type"], found["table_name"]) == ("LICENSED_IN", "licences")
     assert {found["near_column"], found["source_column"]} == {"holder", "place"}
 
 

@@ -127,12 +127,12 @@ secrets:
 
 | 方法 | 路徑 | 作用 |
 | -------- | ------ | ------------- |
-| `GET` | `/secrets` | 列出組織保管庫的名稱與引用 |
-| `PUT` | `/secrets/{name}` | 建立或取代一個組織密鑰 |
-| `DELETE` | `/secrets/{name}` | 刪除一個組織密鑰 |
-| `GET` | `/my-secrets` | 列出呼叫者個人的名稱與引用 |
-| `PUT` | `/my-secrets/{name}` | 建立或取代呼叫者的一個密鑰 |
-| `DELETE` | `/my-secrets/{name}` | 刪除呼叫者的一個密鑰 |
+| `GET` | `/admin/orgs/{org_id}/secrets` | 列出組織保管庫的名稱與引用 |
+| `PUT` | `/admin/orgs/{org_id}/secrets/{name}` | 建立或取代一個組織密鑰 |
+| `DELETE` | `/admin/orgs/{org_id}/secrets/{name}` | 刪除一個組織密鑰 |
+| `GET` | `/admin/orgs/{org_id}/my-secrets` | 列出呼叫者個人的名稱與引用 |
+| `PUT` | `/admin/orgs/{org_id}/my-secrets/{name}` | 建立或取代呼叫者的一個密鑰 |
+| `DELETE` | `/admin/orgs/{org_id}/my-secrets/{name}` | 刪除呼叫者的一個密鑰 |
 
 每個回應都傳回中繼資料，從不傳回值：名稱、描述、`updated_at`、`updated_by`，以及可貼上的 `reference` 字串。`PUT` 請求主體攜帶 `value`（必填）及 `description`（選填）。取代與建立是同一個呼叫，因為名稱就是識別，沒有獨立的 ID。
 

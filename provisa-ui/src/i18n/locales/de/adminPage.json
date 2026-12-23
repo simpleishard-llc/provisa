@@ -138,7 +138,9 @@
         "not_a_subnet": "Geben Sie ein Netzwerk in CIDR-Schreibweise ein, z. B. 172.30.250.0/24 ({{value}}).",
         "not_an_address": "Geben Sie eine IP-Adresse ein ({{value}}).",
         "outside_subnet": "Die Adresse des Koordinators muss im Engine-Netzwerk liegen ({{subnet}}).",
-        "not_reserved_for_coordinator": "Die Adresse des Koordinators muss in der unteren Hälfte des Engine-Netzwerks liegen, hinter dessen Gateway ({{subnet}})."
+        "not_reserved_for_coordinator": "Die Adresse des Koordinators muss in der unteren Hälfte des Engine-Netzwerks liegen, hinter dessen Gateway ({{subnet}}).",
+        "high_security_audit": "Der Hochsicherheitsmodus läuft mit der Audit-Stufe „Garantiert“.",
+        "audit_log_off": "Bei der Audit-Stufe „Garantiert“ muss das Abfrage-Audit-Log eingeschaltet sein."
       },
       "group": {
         "general": "Allgemein und HTTP",

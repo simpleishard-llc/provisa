@@ -161,11 +161,15 @@ def declared_files(directory: Path) -> list[Path]:
 
 def declares_rows(source_id: str) -> bool:
     """Whether the bound org's config declares the rows of ``source_id``'s tables: a source its
-    demo fakes (a cloud inventory, an incident system) that is never contacted."""
+    demo fakes (a cloud inventory, an incident system) that is never contacted. A demo sandbox's
+    config is that of the demo version it was opened from: it lands no declared rows itself (its
+    template's are copied to it), but its sources are faked as its template's are."""
     from provisa.api.demo_templates import declared_rows_directory
+    from provisa.core.demo_bundles import own_demo_directory
     from provisa.core.request_context import require_current_org
 
-    directory = declared_rows_directory(require_current_org())
+    org_id = require_current_org()
+    directory = declared_rows_directory(org_id) or own_demo_directory(org_id)
     return directory is not None and (directory / ROWS_DIR / source_id).is_dir()
 
 

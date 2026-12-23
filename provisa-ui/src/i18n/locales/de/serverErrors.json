@@ -341,7 +341,8 @@
     "query": {
       "catalog_view_refused": "{{view}} ist eine Katalogsicht der Meta-Domäne und kann nicht in einer Anweisung zusammen mit einer Tabelle einer Datenquelle gelesen werden: Lesen Sie sie in zwei Anweisungen.",
       "engine_starting": "Die Abfrage-Engine {{engine}} startet noch, und diese Abfrage benötigt sie. Versuchen Sie es in Kürze erneut.",
-      "function_unsupported": "{{function}}() hat auf {{dialect}} keine Entsprechung."
+      "function_unsupported": "{{function}}() hat auf {{dialect}} keine Entsprechung.",
+      "audit_unavailable": "Die Abfrage wurde nicht ausgeführt: Ihr Audit-Datensatz konnte nicht gespeichert werden, und diese Bereitstellung führt keine Abfrage ohne ihn aus. Versuchen Sie es in Kürze erneut."
     },
     "replication": {
       "answer_not_json": "Die für das Replikat von {{table}} gelesene Antwort ist kein gültiges JSON: [{{content_type}}] {{cause}} (in den {{kib}} KiB vor Byte {{before_byte}} der Antwort).",

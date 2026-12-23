@@ -841,6 +841,14 @@
       "query_log": {
         "label": "Journal d'audit des requêtes",
         "help": "Activé : chaque instruction gouvernée ajoute une ligne au journal d'audit des requêtes, que lisent les rapports d'exploitation. Désactivé : les instructions n'ajoutent aucune ligne, les refus restent journalisés et un rapport d'exploitation qui lit le journal indique qu'il n'a pas de données. Activé par défaut ; confirmation demandée."
+      },
+      "failure_level": {
+        "label": "Lorsqu'un enregistrement d'audit ne peut pas être sauvegardé",
+        "help": "Au mieux : une requête n'attend jamais le journal d'audit. Un enregistrement qui ne peut pas être sauvegardé est abandonné, une alerte est émise et le journal indique combien il en manque. Garanti : chaque requête attend que l'enregistrement de son démarrage soit sauvegardé, et elle est refusée tant que ce n'est pas possible. Le mode haute sécurité fonctionne au niveau Garanti.",
+        "choices": {
+          "best_effort": "Au mieux",
+          "guaranteed": "Garanti"
+        }
       }
     },
     "commands": {

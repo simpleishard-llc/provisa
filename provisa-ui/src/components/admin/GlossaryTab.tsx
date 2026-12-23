@@ -282,19 +282,23 @@ export function GlossaryTab() {
     ...termFilterNarrowings,
   ];
   const { ontology, setOntology, selectedId, setSelectedId, editing, setEditing, outOfList } =
-    useGlossaryPanel(canEdit, {
-      shown:
-        listLoading || termsScope !== listScope
-          ? null
-          : displayedTerms.map((term) => String(term.id)),
-      leftOut: leftOutOf(
-        t,
-        readableTerms,
-        (term) => String(term.id),
-        (term) => term.name,
-        termNarrowings,
-      ),
-    });
+    useGlossaryPanel(
+      canEdit,
+      {
+        shown:
+          listLoading || termsScope !== listScope
+            ? null
+            : displayedTerms.map((term) => String(term.id)),
+        leftOut: leftOutOf(
+          t,
+          readableTerms,
+          (term) => String(term.id),
+          (term) => term.name,
+          termNarrowings,
+        ),
+      },
+      terms,
+    );
 
   const navigate = useNavigate();
   const [detail, setDetail] = useState<GlossaryTermDetail | null>(null);
@@ -856,6 +860,8 @@ export function GlossaryTab() {
             <div
               style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}
               data-testid="glossary-detail"
+              // REQ-2010: the term the detail shows, for a demo tour's step to anchor on.
+              data-glossary-open={shown?.name}
             >
               {detailLoading ? (
                 <Group justify="center" py="md">

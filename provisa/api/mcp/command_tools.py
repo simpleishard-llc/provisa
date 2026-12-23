@@ -17,6 +17,9 @@ projects), so a command registered or retired changes the list at the next tools
 through the one command invocation every surface uses (``invoke_tracked_function``): admitted for
 the role, its arguments bound by name, approval, recording and governance of its rows as on SQL,
 GraphQL, gRPC and REST.
+
+In Polly's chat a command that changes data is not run by the model's call: it is shown to the
+person, whose own browser session sends it once they confirm (REQ-2114, :func:`change`).
 """
 
 from __future__ import annotations
@@ -40,6 +43,21 @@ def mcp_name(command: dict) -> str | None:
     if bound is not None:
         return bound
     return tool_commands.TOOL_OF.get(command["name"])
+
+
+def cypher_only(state: Any, role: str) -> dict[str, dict]:
+    """The system commands ``role`` may use that Cypher alone calls -- the graph algorithms
+    (``gds.pageRank.stream``) and Neo4j's and APOC's own procedures -- by their Cypher name: each
+    is offered as no MCP tool, so it is called by the name its ``CALL`` takes. A deployment's own
+    command excluded from MCP is not one: its owner took it from agents."""
+    from provisa.api.data.action_exec import usable_commands
+    from provisa.core.builtin_commands import is_system
+
+    return {
+        name: command
+        for name, command in usable_commands(state, role, language="cypher").items()
+        if is_system(command) and mcp_name(command) is None
+    }
 
 
 def visible(state: Any, role: str) -> list[dict]:
@@ -101,18 +119,108 @@ class UnknownTool(LookupError):
 async def call(state: Any, role: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Run the command whose MCP tool is ``name`` as ``role``, with ``arguments`` by name. A name
     no command visible to the role is bound to is refused by name, as an unknown tool."""
-    import jsonschema
-
-    from provisa.api.data.action_exec import bind_named_args, invoke_tracked_function
-
     command = next((c for c in visible(state, role) if c["name"] == name), None)
     if command is None:
         raise UnknownTool(name)
+    return await _invoked(state, role, name, command["command"], command["arguments"], arguments)
+
+
+async def call_cypher_only(
+    state: Any, role: str, name: str, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    """Run the command whose Cypher ``CALL`` name is ``name`` (``cypher_only``) as ``role``, with
+    ``arguments`` by name, in the graph session bound now. A function is no ``CALL``: it is
+    refused by name, saying where it is written."""
+    command = cypher_only(state, role)[name]
+    if command["impl_kind"] == "sql_expression":
+        raise ValueError(f"{name} is a function: write it in a Cypher expression, not as a call")
+    return await _invoked(state, role, name, command["name"], command["arguments"], arguments)
+
+
+def _served(state: Any, role: str, name: str) -> dict | None:
+    """The registered command ``call_command`` runs for ``name`` as ``role``, or None when it
+    serves the role no command of that name."""
+    from provisa.api.mcp import tool_commands
+    from provisa.security.mutation_authz import command_reachable
+
+    by_cypher = cypher_only(state, role).get(name)
+    if by_cypher is not None:
+        return by_cypher
+    if name in tool_commands.COMMAND_OF:
+        command = state.tracked_functions.get(tool_commands.COMMAND_OF[name])
+        acting = state.roles.get(role)
+        if command is None or acting is None or not command_reachable(command, acting):
+            return None
+        return command
+    listed = next((c for c in visible(state, role) if c["name"] == name), None)
+    if listed is None:
+        return None
+    registered = listed["command"]
+    # A webhook is a command too (REQ-872); a function of the name is found first, as a call finds it.
+    if registered in state.tracked_functions:
+        return state.tracked_functions[registered]
+    return state.tracked_webhooks[registered]
+
+
+def change(state: Any, role: str, name: str) -> dict | None:
+    """The command ``name`` calls as ``role`` when running it is a change the person confirms
+    first (REQ-2114): every kind but a query, except one that acts on the caller's own graph
+    session alone (``caller_scoped``). None for one that runs at once, and for a name the role is
+    served no command by, which the call itself refuses."""
+    command = _served(state, role, name)
+    if command is None or command.get("caller_scoped"):
+        return None
+    # A command that declares no kind is a mutation, as list_visible_commands lists it.
+    return None if command.get("kind", "mutation") == "query" else command
+
+
+# The route the person's browser sends a confirmed command to (status.py).
+CONFIRMED_PATH = "/admin/mcp/call-command"
+
+
+def as_admin_request(
+    command: dict, name: str, arguments: dict[str, Any], domains: frozenset[str] | None
+) -> dict[str, Any]:
+    """The admin_request that runs ``command`` as ``name`` once the person confirms it: what it
+    does in a sentence, and the call as its body. ``domains`` are the ones the turn works within
+    (REQ-2253), None for no selection. Arguments the command does not take are refused here,
+    before the person is asked."""
+    _check(name, command.get("arguments") or [], arguments)
+    does = (command.get("description") or "").strip().partition(". ")[0].rstrip(".")
+    body: dict[str, Any] = {"name": name, "arguments": arguments}
+    if domains is not None:
+        body["domains"] = sorted(domains)
+    return {
+        "method": "POST",
+        "path": CONFIRMED_PATH,
+        "body": body,
+        "summary": f"Run the command {name}: {does}." if does else f"Run the command {name}.",
+    }
+
+
+def _check(name: str, declared: list[dict], arguments: dict[str, Any]) -> None:
+    """Refuse ``arguments`` that are not those ``declared``, naming the command."""
+    import jsonschema
+
     try:
-        jsonschema.validate(instance=arguments, schema=input_schema(command["arguments"]))
+        jsonschema.validate(instance=arguments, schema=input_schema(declared))
     except jsonschema.ValidationError as exc:
         raise ValueError(f"{name}: {exc.message}") from None
-    registered = command["command"]
+
+
+async def _invoked(
+    state: Any,
+    role: str,
+    name: str,
+    registered: str,
+    declared: list[dict],
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    """The rows of the command ``registered``, called as ``name`` with ``arguments`` checked
+    against those it declares, through the one command invocation."""
+    from provisa.api.data.action_exec import bind_named_args, invoke_tracked_function
+
+    _check(name, declared, arguments)
     args = bind_named_args(registered, arguments, state, role)
     return {"rows": await invoke_tracked_function(registered, args, state, role)}
 

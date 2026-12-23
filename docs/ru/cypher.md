@@ -210,7 +210,57 @@ Cypher достигает того же управляемого конвейе�
 
 ### Аналитика графов {: #graph-analytics }
 
-`POST /data/graph-analytics` выполняет запрос Cypher, строит граф NetworkX в памяти из полученных узлов и рёбер, выполняет именованный алгоритм и вливает словарь `_analytics` в каждый узел и ребро перед возвратом их как JSON с полем `elapsed_ms`. Ключи `_analytics` различаются по алгоритму: центральность даёт `score`; выявление сообществ даёт `cluster`; k-core даёт `core_number`; центральность по степени добавляет `in_degree` и `out_degree`. Эндпоинт отклоняет графы выше настраиваемого размера (по умолчанию 10 000 узлов / 50 000 рёбер) с HTTP 413; Girvan-Newman ограничен 500 узлами, если вызывающая сторона не передаёт `force=true`.
+Алгоритмы на графах выполняются процедурами библиотеки Neo4j Graph Data Science, которые вызываются через `CALL` по HTTP или Bolt под своими именами из Neo4j. Спроецируйте именованный граф, выполните над ним алгоритм, затем сопоставьте ответ со своими узлами.
+
+| Процедура | Что она делает |
+| --- | --- |
+| [`gds.graph.project.cypher`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project-cypher-legacy/) | Проецирует граф из двух запросов Cypher: один возвращает `id` каждого узла, другой — `source` и `target` каждой связи |
+| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | Проецирует все узлы указанных меток и связи указанных типов между ними. Пишите метку вместе с доменом, как в `'PetStore:Pets'` |
+| [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Перечисляет ваши спроецированные графы |
+| [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Удаляет спроецированный граф |
+| [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Оценивает каждый узел по связям, которые к нему ведут |
+| [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Находит слабо связные компоненты: группы узлов, между которыми нет связей |
+
+У каждого алгоритма три режима. `gds.pageRank.stream` возвращает по строке на узел, `gds.pageRank.stats` возвращает сводку о выполнении, а `gds.pageRank.mutate` записывает результат как свойство в спроецированный граф. У `gds.wcc` те же три режима. Процедура GDS, которой нет в таблице, отклоняется по имени.
+
+Этот пример ранжирует питомцев из демо по их компаньонам. Отправляйте каждую инструкцию отдельно. Сначала спроецируйте граф:
+
+```cypher
+CALL gds.graph.project.cypher(
+  'companions',
+  'MATCH (p:PetStore:Pets) RETURN p.id AS id',
+  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN a.id AS source, b.id AS target'
+)
+YIELD graphName, nodeCount, relationshipCount
+```
+
+В ответе 7 узлов и 6 связей. Получите оценки:
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+```
+
+`nodeId` — это `id`, который вернул ваш запрос узлов, в виде текста. Для графа, созданного через `gds.graph.project`, это метка и ключ, например `PetStore:Pets|1`. Сопоставьте по нему, чтобы прочитать самих питомцев:
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+MATCH (p:PetStore:Pets) WHERE toString(p.id) = nodeId
+RETURN p.name AS name, score ORDER BY score DESC LIMIT 3
+```
+
+| name | score |
+| --- | --- |
+| Rabbit 1 | 0.233 |
+| Lion 3 | 0.193 |
+| Dog 1 | 0.188 |
+
+Удалите граф, когда закончите:
+
+```cypher
+CALL gds.graph.drop('companions') YIELD graphName
+```
+
+Проекция читается под вашей ролью, поэтому содержит только те узлы и связи, которые вам разрешено видеть. Она принадлежит только вам и живёт столько же, сколько ваш [сеанс графа](#graph-session). Она хранит структуру графа: веса связей, начальные свойства и персонализированный PageRank (`sourceNodes`) отклоняются.
 
 ---
 

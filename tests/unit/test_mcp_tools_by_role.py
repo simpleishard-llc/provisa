@@ -257,7 +257,7 @@ async def test_a_command_tool_runs_through_the_one_command_invocation(bearer, mo
         return [{"region": args["region"], "n": args["top"]}]
 
     monkeypatch.setattr(action_exec, "dispatch_function", _dispatch)
-    monkeypatch.setattr(action_exec, "_record_call", lambda *_a: None)
+    monkeypatch.setattr(action_exec, "_open_call", lambda *_a: None)
     state = _state(top_regions=_command("top_regions", ["analyst"]))
     async with _serving(state) as (_mcp, connect):
         async with connect("?tools=full", token="as-analyst") as session:
@@ -348,7 +348,7 @@ async def test_a_command_tool_called_in_sip_is_decided_as_in_full_mode(bearer, m
         return [{"region": args["region"]}]
 
     monkeypatch.setattr(action_exec, "dispatch_function", _dispatch)
-    monkeypatch.setattr(action_exec, "_record_call", lambda *_a: None)
+    monkeypatch.setattr(action_exec, "_open_call", lambda *_a: None)
     state = _state(
         top_regions=_command("top_regions", ["analyst"]),
         restock=_command("restock", ["steward"]),
@@ -400,7 +400,7 @@ async def test_a_local_session_runs_a_command_tool_as_the_pinned_role(monkeypatc
         return [{"ok": True}]
 
     monkeypatch.setattr(action_exec, "dispatch_function", _dispatch)
-    monkeypatch.setattr(action_exec, "_record_call", lambda *_a: None)
+    monkeypatch.setattr(action_exec, "_open_call", lambda *_a: None)
     state = _state(restock=_command("restock", ["steward"]))
     act_for(monkeypatch, state)
     async with _serving(state) as (_mcp, connect):
