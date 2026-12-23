@@ -20,7 +20,8 @@
  * size container the box's width is read against, as the track's percentages were. */
 .page-header:has(> .filter-line) {
   container-type: inline-size;
-  grid-template-columns: 1fr auto 1fr;
+  /* Side tracks floor at 0 (App.css .page-header): the actions yield, the line does not move. */
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
 }
 .page-header > .search-wrap.filter-line {
   width: auto;

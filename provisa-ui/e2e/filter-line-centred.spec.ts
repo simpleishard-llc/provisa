@@ -21,13 +21,19 @@ test.describe.configure({ timeout: 240_000 });
 const HEADER_PAGES: string[] = ["/tables", "/sources", "/metrics", "/context/glossary"];
 
 for (const width of [1280, 1900]) {
-  test(`the filter line stands on the header's centre at ${width}px`, async ({ page }) => {
+  test(`the filter line stands on the header's centre at ${width}px`, async ({
+    page,
+  }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     for (const route of HEADER_PAGES) {
       await page.goto(route);
       await expect(page.locator("#provisa-splash")).toHaveCount(0, { timeout: 60_000 });
       const line = page.locator('.page-header > [data-testid="filter-line"]');
       await expect(line, route).toBeVisible({ timeout: 90_000 });
+      await testInfo.attach(`${route.replaceAll("/", "_")}-${width}.png`, {
+        body: await page.screenshot({ fullPage: false }),
+        contentType: "image/png",
+      });
       const m = await page.evaluate(() => {
         const box = (el: Element | null) => {
           if (el === null) return null;
@@ -74,12 +80,16 @@ for (const width of [1280, 1900]) {
 
   test(`Context Health's filter lines are centred in their lists at ${width}px`, async ({
     page,
-  }) => {
+  }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/health");
     await expect(page.locator("#provisa-splash")).toHaveCount(0, { timeout: 60_000 });
     const lines = page.getByTestId("context-health").getByTestId("filter-line");
     await expect(lines.first()).toBeVisible({ timeout: 90_000 });
+    await testInfo.attach(`_context_health-${width}.png`, {
+      body: await page.screenshot({ fullPage: false }),
+      contentType: "image/png",
+    });
     const all = await lines.evaluateAll((els) =>
       els
         .filter((el) => el.getBoundingClientRect().width > 0)
