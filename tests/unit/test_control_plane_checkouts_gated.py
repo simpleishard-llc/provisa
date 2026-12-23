@@ -38,6 +38,10 @@ _LOCK_SESSION = (
 
 _SOURCE = "a data source's engine, not the control plane"
 _SINGLESTORE = "the SingleStore federation engine, not the control plane"
+_PLACED = (
+    "the federation engine's own store, or commit_in_store's engine of its own, "
+    "not the control plane"
+)
 _OPS = "the ops telemetry store's engine, not the control plane"
 
 # (path under provisa/, innermost enclosing function, receiver) -> why it is not a gated checkout.
@@ -57,6 +61,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("executor/drivers/sqlalchemy_driver.py", "_sqlite_write", "engine"): _SOURCE,
     ("executor/drivers/sqlalchemy_driver.py", "_transaction", "engine"): _SOURCE,
     ("executor/drivers/sqlalchemy_driver.py", "__init__", "engine"): _SOURCE,
+    ("federation/placed_rows.py", "commit_together", "sa_engine"): _PLACED,
     ("federation/replica_locks.py", "__init__", "self._engine"): _LOCK_SESSION,
     ("federation/singlestore_kafka.py", "ensure", "sa_engine"): _SINGLESTORE,
     ("federation/singlestore_kafka.py", "new_batches", "sa_engine"): _SINGLESTORE,
