@@ -428,12 +428,20 @@ async def test_near_names_are_reviewed_as_aliases_and_a_decision_ends_the_sugges
     # REQ-2281 rule 12: nothing is applied until a steward decides.
     srv, _ids = scanned
 
+    review: dict = {}
+
     async def suggested() -> dict[str, dict]:
-        review = await _send(srv, "GET", "/admin/entity-alias-review")
+        review.update(await _send(srv, "GET", "/admin/entity-alias-review"))
         return {s["alias"]: s for s in review["suggestions"] if s["entity"] == "manual"}
 
     found = await suggested()
-    assert set(found) == {"Charging handbook", "Charging handbooks"}
+    assert set(found) == {"Charging handbook", "Charging handbooks"}, (
+        review,
+        await _sql(srv, "SELECT * FROM entities.manual"),
+        await _sql(srv, "SELECT * FROM entities.manual__values"),
+        await _sql(srv, "SELECT * FROM catalog.catalog_entity_links WHERE entity = 'manual'"),
+        await _send(srv, "GET", "/admin/entities/manual"),
+    )
     one = found["Charging handbooks"]
     assert [o["canonical"] for o in one["options"]] == ["Charging handbook"]
     assert 0 < one["score"] < 1

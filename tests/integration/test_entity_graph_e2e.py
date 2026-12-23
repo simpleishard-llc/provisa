@@ -401,8 +401,10 @@ def test_sparql_walks_the_hierarchy_as_a_property_path(graph):
 
 
 def test_a_reader_without_the_domains_edge_table_sees_no_edges(graph):
-    # The hub is the reader's to read; the domain's edge table is not.
-    assert len(_sql(graph, "hugo", "hub_reader", "SELECT hub_key FROM entities.lei")) == 4
+    # The hub is the reader's to query; the domain's edge table is not. REQ-2281 (amended
+    # 2026-12-14): the hub's names are GLEIF's, which the reader does not read, so no row is shown.
+    assert _sql(graph, "hugo", "hub_reader", "SELECT hub_key FROM entities.lei") == []
+    assert len(_sql(graph, "ana", "gleif_analyst", "SELECT hub_key FROM entities.lei")) == 4
     status, _ = _raw(
         graph,
         "hugo",
@@ -510,7 +512,9 @@ def test_the_instance_graph_reads_a_row_its_neighbours_and_an_edge(graph):
 def test_without_the_domains_edge_table_the_instance_graph_has_no_edge_to_walk(graph):
     _label, edges = _hub_label(graph, "hugo", "hub_reader")
     assert edges == []
-    assert _rows_found(graph, "hugo", "hub_reader", "alpha") == ["Alpha Ltd"]
+    # REQ-2281 (amended 2026-12-14): a name is found by who reads the column it came from.
+    assert _rows_found(graph, "hugo", "hub_reader", "alpha") == []
+    assert _rows_found(graph, "ana", "gleif_analyst", "alpha") == ["Alpha Ltd"]
 
 
 def test_an_excluded_edge_leaves_the_walk_at_the_next_refresh(graph):

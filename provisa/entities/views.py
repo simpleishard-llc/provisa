@@ -478,10 +478,9 @@ async def sync(conn: "Connection") -> bool:
     # REQ-2281 (amended 2026-12-14): the columns each reads values from, recorded with its views: a
     # schema build reads them with the registrations, and no build of a view then moves the model.
     from provisa.entities.store import record_value_sources
-    from provisa.entities.text.builtin import is_builtin
 
     for d in wanted.values():
-        if d.view.kind == HUB and not is_builtin(d.view.key):  # its scans record a built-in's
+        if d.view.kind == HUB:
             await record_value_sources(conn, d.view.key, ())
     return changed
 

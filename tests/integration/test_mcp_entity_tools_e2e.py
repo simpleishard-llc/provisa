@@ -71,7 +71,9 @@ def _ok(boot, tool: str, args: dict) -> dict:
 def test_resolve_entity_normalizes_a_value_to_its_hub_key(graph):  # noqa: F811
     k = _keys(graph)
     by_name = _ok(
-        graph, "resolve_entity", {"entity": "lei", "value": "  Alpha, LTD. ", "role": "hub_reader"}
+        graph,
+        "resolve_entity",
+        {"entity": "lei", "value": "  Alpha, LTD. ", "role": "gleif_analyst"},
     )
     assert by_name["normalized"] == "alpha"
     assert [(m["hub_key"], m["display_name"], m["score"]) for m in by_name["matches"]] == [
@@ -80,16 +82,23 @@ def test_resolve_entity_normalizes_a_value_to_its_hub_key(graph):  # noqa: F811
     by_lei = _ok(
         graph,
         "resolve_entity",
-        {"entity": "lei", "value": " a-1 ", "kind": "lei", "role": "hub_reader"},
+        {"entity": "lei", "value": " a-1 ", "kind": "lei", "role": "gleif_analyst"},
     )
     assert by_lei["normalized"] == "A1"
     assert [m["hub_key"] for m in by_lei["matches"]] == [k["A1"]]
     near = _ok(
         graph,
         "resolve_entity",
-        {"entity": "lei", "value": "Alpho", "min_score": 0.75, "role": "hub_reader"},
+        {"entity": "lei", "value": "Alpho", "min_score": 0.75, "role": "gleif_analyst"},
     )
     assert [(m["hub_key"], m["score"]) for m in near["matches"]] == [(k["A1"], 0.8)]
+
+
+def test_resolve_entity_matches_no_row_of_a_source_the_role_does_not_read(graph):  # noqa: F811
+    # REQ-2281 (amended 2026-12-14): the hub's names and identifiers are GLEIF's.
+    for asked in ({"value": "Alpha Ltd"}, {"value": "A1", "kind": "lei"}, {"value": "Nobody"}):
+        found = _ok(graph, "resolve_entity", {"entity": "lei", "role": "hub_reader", **asked})
+        assert found["matches"] == [], asked
 
 
 def _places(found: dict) -> set[tuple[str, str, str]]:

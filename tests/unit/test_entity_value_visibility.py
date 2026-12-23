@@ -479,6 +479,37 @@ async def test_the_columns_an_entity_reads_are_recorded_with_its_views(plane):  
 
 
 @pytest.mark.asyncio
+async def test_a_text_no_name_was_found_in_is_recorded_with_the_views_of_a_built_in(
+    plane,  # noqa: F811
+    monkeypatch,
+):
+    from dataclasses import replace
+
+    from provisa.core import config_stamp
+    from provisa.entities import views
+    from provisa.entities.text.scope import ScanTarget
+
+    _term, ids = plane
+    scanned = ScanTarget(ids["customers"], "pg", "public", "customers", "crm", "email")
+    async with appmod.state.model_db.acquire() as conn:
+        await found.record_proposals(
+            conn,
+            [Proposal("text_person", "Ada Lovelace", 0.9, ADD, (0, 12))],
+            {("text_person", "Ada Lovelace"): "ada lovelace"},
+            scanned,
+        )
+
+        async def load_targets(_conn):
+            return [scanned, replace(scanned, column_name="id")]
+
+        monkeypatch.setattr("provisa.entities.text.scope.load_targets", load_targets)
+        await views.sync(conn)
+    stamps = await config_stamp.read(appmod.state.model_db)
+    await views._record_sources(appmod.state, "text_person", ())
+    assert await config_stamp.read(appmod.state.model_db) == stamps
+
+
+@pytest.mark.asyncio
 async def test_a_build_records_its_sources_as_a_change_of_the_model(plane, monkeypatch):  # noqa: F811
     from contextlib import asynccontextmanager
 
