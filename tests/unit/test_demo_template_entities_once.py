@@ -134,6 +134,13 @@ async def test_an_entity_not_built_leaves_the_template_not_ready(prepared, tmp_p
     assert prepared.steps[-1] == "entities"
 
 
+async def test_a_demo_with_no_documents_is_failed_by_its_entities_alone(prepared, tmp_path, caplog):
+    """It ships no documents, so its log does not offer them as what may have failed."""
+    prepared.entities = ["customer: never"]
+    assert not await demo_templates._prepare(_demo(tmp_path, documents=False), False)
+    assert "demo template harbor: entities not built: customer: never" in caplog.messages
+
+
 async def test_documents_refused_leave_the_template_not_ready(prepared, tmp_path):
     prepared.documents = "notes.md: the glossary has no term 'vessel'"
     assert not await demo_templates._prepare(_demo(tmp_path, documents=True), False)
