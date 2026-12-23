@@ -6,8 +6,8 @@ number of clients: 1
 number of threads: 1
 maximum number of tries: 1
 duration: 10 s
-number of transactions actually processed: 10561
+number of transactions actually processed: 11658
 number of failed transactions: 0 (0.000%)
-latency average = 0.946 ms
-initial connection time = 9.724 ms
-tps = 1057.032620 (without initial connection time)
+latency average = 0.857 ms
+initial connection time = 8.958 ms
+tps = 1166.755456 (without initial connection time)

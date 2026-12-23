@@ -14,7 +14,6 @@ pgbench script, pgbench's log read over a window, the rows of both sides, and th
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
@@ -227,10 +226,10 @@ def test_passthrough_is_time_added_at_one_client_and_throughput_is_its_own_findi
 
 
 def test_the_published_verdict_is_the_passthrough_claim_on_the_run_s_own_figures() -> None:
-    result = json.loads((RESULTS / "raw-database" / "2026-12-15" / "raw.json").read_text())
+    result = rb.read_result(RESULTS / "raw-database" / "2026-12-22" / "raw.json.xz")
     passthrough = rb.claims(result)["passthrough"]
     assert (passthrough["added_p50_under_1ms"], passthrough["added_p95_under_1ms"]) == (6, 4)
-    text = (RESULTS / "raw-database-2026-12-15.md").read_text()
+    text = (RESULTS / "raw-database-2026-12-22.md").read_text()
     verdicts = text.split("## Which claims the numbers carry")[1].split("## What was run")[0]
     assert "passthrough part does not" not in verdicts
     assert "Close to passthrough" in verdicts

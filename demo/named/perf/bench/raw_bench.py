@@ -861,6 +861,16 @@ def cc_counter(rows: Sequence[Mapping[str, Any]], columns: tuple[str, ...]) -> A
     return cc.row_counter(rows, columns)
 
 
+def read_result(path: Path) -> dict[str, Any]:
+    """A run's raw.json, or the raw.json.xz a results page keeps (every request's time makes the
+    plain file tens of megabytes)."""
+    if path.suffix == ".xz":
+        import lzma
+
+        return json.loads(lzma.decompress(path.read_bytes()))
+    return json.loads(path.read_text())
+
+
 def main() -> int:
     import competitor_stack as cs
 
@@ -878,7 +888,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "run":
         return run_all(args)
-    result = json.loads(args.result.read_text())
+    result = read_result(args.result)
     for role in ("unrestricted", "restricted"):
         print(f"\n{role}\n")
         print("\n".join(table(result, role)))
