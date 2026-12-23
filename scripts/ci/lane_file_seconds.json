@@ -44,6 +44,7 @@
   "tests/integration/test_blob_upload.py": 0.3,
   "tests/integration/test_bolt_domain_ceiling.py": 0.7,
   "tests/integration/test_bolt_ephemeral_session.py": 40.2,
+  "tests/integration/test_bolt_fulltext_js_driver_e2e.py": 49.6,
   "tests/integration/test_bolt_multi_statement.py": 19.0,
   "tests/integration/test_bolt_rel_ids.py": 0.1,
   "tests/integration/test_bolt_server.py": 0.0,
