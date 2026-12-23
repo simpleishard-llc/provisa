@@ -514,6 +514,8 @@
       "parameter_set_by_source": "Ein Parameter von '{{table}}' behält, was seine Quelle über ihn sagt: wie er die Quelle erreicht und ob die Quelle ihn verlangt, lässt sich nicht ändern. Ein Steward macht einen Parameter mit seinem Schalter „Erforderlich“ verpflichtend.",
       "logs_invalid": "Logs-Quelle {{source}}: {{error}}",
       "logs_path_refused": "Logs-Quelle {{source}}: {{reason}}",
+      "logs_saved_with_notes": "Quelle '{{source}}' gespeichert: {{notes}}",
+      "table_log_invalid": "Tabelle '{{table}}': {{reason}}",
       "file_path_leaves_org": "Quelle {{source}}: {{path}} verlässt den Ordner der Organisation.",
       "relationship_alias_taken": "Der Alias '{{alias}}' ist bereits der Alias der Beziehung '{{relationship}}' von '{{table}}'",
       "relationship_ambiguous_table": "Der Tabellenname '{{table}}' ({{end}}) bezeichnet eine Tabelle in mehr als einer Quelle ({{sources}})",

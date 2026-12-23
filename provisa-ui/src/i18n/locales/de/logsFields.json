@@ -83,6 +83,32 @@
       "zeek_json": "Zeek (JSON) – Protokoll",
       "suricata_eve": "Suricata EVE JSON",
       "snort_fast": "Snort alert (fast)"
+    },
+    "formatByName": "Nach dem Dateinamen",
+    "name": "Name",
+    "nameHint": "Der Name der Tabelle des Logs.",
+    "newLog": "Neues Log",
+    "addLog": "Log hinzufügen",
+    "removeLog": "Dieses Log entfernen",
+    "preset": "Log",
+    "presetHelp": "Ein Log, das Provisa kennt: sein Format oder seine Tabelle und welche seiner Spalten sagen, was wann und von wem ausgeführt wurde. Wählen Sie für jedes andere Log den ersten Eintrag.",
+    "via": "Lesen über",
+    "viaHelp": "Die registrierte Quelle, die dieses Log führt. Es wird über die Verbindung und mit der Anmeldung dieser Quelle gelesen.",
+    "describes": "Beschreibt",
+    "describesHelp": "Die registrierte Quelle, deren Aktivität das Log aufzeichnet. Die Tabellen, die seine Anweisungen nennen, gehören zu dieser Quelle.",
+    "linePrefix": "Zeilenpräfix",
+    "linePrefixHelp": "Das log_line_prefix des Servers für seine einfachen Logdateien; leer lassen für den PostgreSQL-Standard.",
+    "ownLogin": "Eigene Anmeldung für dieses Log verwenden",
+    "ownLoginHint": "Wird nur zum Lesen dieses Logs verwendet.",
+    "username": "Benutzername",
+    "password": "Passwort",
+    "passwordHint": "Ein Verweis auf ein gespeichertes Secret.",
+    "warehouse": "Warehouse",
+    "role": "Rolle",
+    "presets": {
+      "none": "Anderes: Format wählen",
+      "postgresql": "PostgreSQL-Anweisungslog",
+      "snowflake": "Snowflake-Abfrageverlauf"
     }
   }
 }

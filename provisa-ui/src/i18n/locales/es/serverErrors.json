@@ -514,6 +514,8 @@
       "parameter_set_by_source": "Un parámetro de '{{table}}' conserva lo que su origen dice de él: no se puede cambiar cómo llega al origen ni si el origen lo exige. Un administrador de datos hace obligatorio un parámetro con su interruptor de obligatorio.",
       "logs_invalid": "Origen Logs {{source}}: {{error}}",
       "logs_path_refused": "Origen Logs {{source}}: {{reason}}",
+      "logs_saved_with_notes": "Origen '{{source}}' guardado: {{notes}}",
+      "table_log_invalid": "Tabla '{{table}}': {{reason}}",
       "file_path_leaves_org": "Origen {{source}}: {{path}} sale de la carpeta de la organización.",
       "relationship_alias_taken": "El alias '{{alias}}' ya es el alias de la relación '{{relationship}}' desde '{{table}}'",
       "relationship_ambiguous_table": "El nombre de tabla '{{table}}' ({{end}}) designa una tabla en más de un origen ({{sources}})",

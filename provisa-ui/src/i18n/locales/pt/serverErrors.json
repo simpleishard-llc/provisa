@@ -514,6 +514,8 @@
       "parameter_set_by_source": "Um parâmetro de '{{table}}' mantém o que sua origem diz dele: não é possível mudar como ele chega à origem nem se a origem o exige. Um responsável torna um parâmetro obrigatório com o seu interruptor de obrigatório.",
       "logs_invalid": "Fonte Logs {{source}}: {{error}}",
       "logs_path_refused": "Fonte Logs {{source}}: {{reason}}",
+      "logs_saved_with_notes": "Fonte '{{source}}' salva: {{notes}}",
+      "table_log_invalid": "Tabela '{{table}}': {{reason}}",
       "file_path_leaves_org": "Fonte {{source}}: {{path}} sai da pasta da organização.",
       "relationship_alias_taken": "O alias '{{alias}}' já é o alias do relacionamento '{{relationship}}' a partir de '{{table}}'",
       "relationship_ambiguous_table": "O nome de tabela '{{table}}' ({{end}}) designa uma tabela em mais de uma origem ({{sources}})",

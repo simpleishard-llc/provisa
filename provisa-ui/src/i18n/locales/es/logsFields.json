@@ -83,6 +83,32 @@
       "zeek_json": "Zeek (JSON) – registro",
       "suricata_eve": "Suricata EVE JSON",
       "snort_fast": "Snort alert (fast)"
+    },
+    "formatByName": "Según el nombre del archivo",
+    "name": "Nombre",
+    "nameHint": "El nombre de la tabla del registro.",
+    "newLog": "Registro nuevo",
+    "addLog": "Añadir un registro",
+    "removeLog": "Quitar este registro",
+    "preset": "Registro",
+    "presetHelp": "Un registro que Provisa conoce: su formato o tabla, y qué columnas indican qué se ejecutó, cuándo y quién lo hizo. Elija la primera opción para cualquier otro registro.",
+    "via": "Leer mediante",
+    "viaHelp": "El origen registrado que guarda este registro. Se lee por la conexión de ese origen y con su inicio de sesión.",
+    "describes": "Describe",
+    "describesHelp": "El origen registrado cuya actividad recoge el registro. Las tablas que nombran sus sentencias son de ese origen.",
+    "linePrefix": "Prefijo de línea",
+    "linePrefixHelp": "El log_line_prefix del servidor, para sus archivos de registro sin formato; déjelo vacío para el valor predeterminado de PostgreSQL.",
+    "ownLogin": "Usar un inicio de sesión propio para este registro",
+    "ownLoginHint": "Solo se usa para leer este registro.",
+    "username": "Nombre de usuario",
+    "password": "Contraseña",
+    "passwordHint": "Una referencia a un secreto guardado.",
+    "warehouse": "Warehouse",
+    "role": "Rol",
+    "presets": {
+      "none": "Otro: elija su formato",
+      "postgresql": "Registro de sentencias de PostgreSQL",
+      "snowflake": "Historial de consultas de Snowflake"
     }
   }
 }
