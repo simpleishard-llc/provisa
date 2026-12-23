@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import math
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import duckdb
@@ -32,6 +33,7 @@ import pytest
 from provisa.compiler.stage2 import GovernanceContext
 from tests.sql_text import apply_governance
 from provisa.cypher.parser import parse_cypher
+from provisa.gql.assembler import NumberTexts
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb
@@ -178,7 +180,7 @@ def test_an_answer_holding_a_number_json_cannot_carry_is_400_naming_it():
         ["v"],
         numbered={},
         numbered_edges={},
-        digits=(),
+        texts=NumberTexts(),
     )
 
     assert not isinstance(refused, tuple) and refused.status_code == 400
@@ -463,7 +465,7 @@ def test_an_answer_of_no_rows_names_its_columns():
         _answered_columns(result),
         numbered={},
         numbered_edges={},
-        digits=(),
+        texts=NumberTexts(),
     )
     assert answered == (["empty"], [])
 
@@ -548,5 +550,121 @@ def test_a_number_json_cannot_carry_is_found_wherever_it_is_held(where):
         "a path": lambda v: Path(nodes=[node(1)], edges=[edge(1, v)]),
         "a map": lambda v: {"a": [{"b": v}]},
     }[where]
-    assert non_finite([{"n": 1, "x": held(Decimal("1.5"))}]) is None
-    assert non_finite([{"n": 1, "x": held(bad)}]) == ("x", "NaN")
+    assert non_finite([{"n": 1, "x": held(Decimal("1.5"))}], NumberTexts()) is None
+    assert non_finite([{"n": 1, "x": held(bad)}], NumberTexts()) == ("x", "NaN")
+
+
+def _typed_map():
+    """An ``Order`` node with a numeric, a sized one, a double and a text, joined by a table whose
+    ``share`` is numeric."""
+    columns = ("total", "fee", "rate", "name")
+    order = SimpleNamespace(label="Order", table_id=7, physical_properties={c: c for c in columns})
+    via = SimpleNamespace(
+        table_name="order_items",
+        number_attributes=frozenset(),
+        attribute_types=(("share", "numeric(5, 2)"), ("note", "text")),
+    )
+    types = ("numeric", "numeric(10, 2)", "double", "text")
+    return (
+        SimpleNamespace(
+            nodes={"Order": order}, relationships={"HAS": SimpleNamespace(via=via)}, aliases={}
+        ),
+        {(7, c): t for c, t in zip(columns, types, strict=True)},
+    )
+
+
+def _node_text(**properties: object) -> str:
+    """The node as an engine writes it, a number JSON cannot carry a string in it."""
+    return json.dumps(
+        {"id": "Order:1", "label": "Order", "tableLabel": "Order", "properties": properties}
+    )
+
+
+_IN_JSON = [
+    ({"total": "NaN"}, "NaN"),
+    ({"fee": "-Infinity"}, "-Infinity"),
+    ({"rate": "Infinity"}, "Infinity"),
+    ({"total": "1.50", "name": "NaN"}, None),
+    ({"total": None, "name": "Infinity"}, None),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("properties", "said"), _IN_JSON)
+async def test_a_number_property_json_cannot_carry_is_refused(properties, said):
+    """REQ-778: an engine writes it as a string in the node's JSON; its registered type says it is
+    a number, and that a text reading the same is a text."""
+    from provisa.api.rest.cypher_router import PlannedRead, _answered_rows
+    from provisa.executor.result import QueryResult
+    from provisa.gql.translator_types import GraphVarKind
+
+    label_map, types = _typed_map()
+    planned = PlannedRead(
+        stand_in_plan(result_shape=None),
+        {"o": GraphVarKind.NODE},
+        [],
+        False,
+        label_map,
+        None,
+        frozenset(),
+        column_types=types,
+    )
+    result = QueryResult(rows=[(_node_text(**properties),)], column_names=["o"])
+    answered = await _answered_rows(result, planned, True, SimpleNamespace())
+    if said is None:
+        assert isinstance(answered, tuple), answered
+        return
+    assert not isinstance(answered, tuple) and answered.status_code == 400
+    assert json.loads(bytes(answered.body))["params"] == {"column": "o", "value": said}
+
+
+@pytest.mark.asyncio
+async def test_a_relationships_number_json_cannot_carry_is_told_from_its_text():
+    from provisa.executor.money_typing import number_texts
+    from provisa.executor.result import QueryResult
+    from provisa.gql.assembler import Edge, Node, non_finite
+
+    label_map, types = _typed_map()
+    texts = await number_texts(QueryResult(rows=[], column_names=["r"]), None, label_map, types)
+    end = Node(id="Order:1", label="Order", table_label="Order", properties={})
+
+    def has(**properties: object) -> Edge:
+        return Edge("e", "HAS", end, end, dict(properties), junction_table="order_items")
+
+    assert non_finite([{"r": has(share="1.00", note="NaN")}], texts) is None
+    assert non_finite([{"r": has(share="NaN", note="a")}], texts) == ("r", "NaN")
+
+
+@pytest.mark.asyncio
+async def test_independent_call_blocks_refuse_a_number_json_cannot_carry(monkeypatch):
+    from provisa.api.rest import cypher_router
+    from provisa.gql.assembler import assemble_rows, to_serializable
+
+    label_map, _types = _typed_map()
+    blocks = [
+        ([{"a": Decimal("1.5")}], {}, NumberTexts()),
+        ([{"b": ["1.5", "NaN"]}], {}, NumberTexts(columns=frozenset({"b"}))),
+    ]
+
+    async def block(body, *_args):
+        return blocks[body]
+
+    monkeypatch.setattr(cypher_router, "_call_block", block)
+
+    async def _answer(*bodies: int):
+        return await cypher_router._execute_multi_call(
+            [SimpleNamespace(body=b) for b in bodies],
+            label_map,
+            SimpleNamespace(params={}),  # type: ignore[arg-type]
+            SimpleNamespace(),  # type: ignore[arg-type]
+            "analyst",
+            SimpleNamespace(context=SimpleNamespace(number_columns=frozenset())),
+            assemble_rows,
+            to_serializable,
+            SimpleNamespace(),  # type: ignore[arg-type]
+        )
+
+    assert (await _answer(0)).status_code == 200
+    refused = await _answer(0, 1)
+    assert refused.status_code == 400
+    assert json.loads(bytes(refused.body))["params"] == {"column": "b", "value": "NaN"}

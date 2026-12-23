@@ -416,14 +416,22 @@ def _to_each_worker(boot: WorkerBoot) -> Iterator[list[socket.socket]]:
             sock.close()
 
 
+_CALLS = {
+    **{name: sql for name, (sql, _command) in _COMMANDS.items()},
+    "a command beside its source's table": (
+        "SELECT p.id FROM sales.parcels p WHERE p.id IN (SELECT b.id FROM badges() b) ORDER BY p.id"
+    ),
+}
+
+
 @pytest.mark.parametrize("cached", [True, False], ids=["cached", "not cached"])
-@pytest.mark.parametrize("name", _COMMANDS)
+@pytest.mark.parametrize("name", _CALLS)
 @pytest.mark.parametrize("workers", ["secured", "secured_pair"])
 def test_one_callers_command_rows_are_never_anothers(request, workers, name, cached):
     """REQ-1679, REQ-1159: a command's rows are filtered, and its relation argument read, as the
     caller, while the statement is prepared: no text of it says whose they are."""
     boot = request.getfixturevalue(workers)
-    sql = _COMMANDS[name][0]
+    sql = _CALLS[name]
     body = _sent(_cached(sql) if cached else sql, None, {})
     owners = _owners(boot)
     with _to_each_worker(boot) as sockets:

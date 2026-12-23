@@ -20,8 +20,8 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable, Collection, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, TypeVar
 
@@ -697,39 +697,61 @@ async def register_node_ids(  # REQ-394
         serializable_rows[i] = {k: _apply_id_map(v, id_map) for k, v in row.items()}
 
 
-def non_finite(rows: list[dict], digits: Collection[str] = ()) -> tuple[str, str] | None:
-    """The first column of ``rows`` holding Infinity or NaN anywhere in its value, and which it is
-    (REQ-778): JSON has neither. ``digits``: the columns whose texts are numbers' digits, an array
-    of decimals as an engine writes it. Read before ``to_serializable``, which writes a decimal as
-    text."""
+@dataclass(frozen=True)
+class NumberTexts:  # REQ-778
+    """Where a text of an answer is a number: an engine writes a number JSON cannot carry, inside
+    JSON it builds, as a string (REQ-1908), which only the registered type tells from a text.
+    ``columns``: the answer's columns that are arrays of decimals. ``nodes`` and ``edges``: the
+    number properties of each node label and of each junction table's relationships; a label not
+    among them has none."""
 
-    def _in(value: Any, texts: bool) -> str | None:
+    columns: frozenset[str] = frozenset()
+    nodes: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    edges: Mapping[str, frozenset[str]] = field(default_factory=dict)
+
+
+def non_finite(rows: list[dict], texts: NumberTexts) -> tuple[str, str] | None:
+    """The first column of ``rows`` holding Infinity or NaN anywhere in its value, and which it is
+    (REQ-778): JSON has neither. ``texts``: where a text is a number. Read before
+    ``to_serializable``, which writes a decimal as text."""
+
+    def _held(properties: dict[str, Any], numbers: Collection[str]) -> str | None:
+        return next(
+            (v for v in (_in(p, name in numbers) for name, p in properties.items()) if v), None
+        )
+
+    def _in(value: Any, number: bool) -> str | None:
         if isinstance(value, float):
             if math.isfinite(value):
                 return None
             return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
-        if isinstance(value, Decimal) or (texts and isinstance(value, str)):
-            number = Decimal(value)
-            if number.is_finite():
+        if isinstance(value, Decimal) or (number and isinstance(value, str)):
+            digits = Decimal(value)
+            if digits.is_finite():
                 return None
-            return "NaN" if number.is_nan() else ("Infinity" if number > 0 else "-Infinity")
+            return "NaN" if digits.is_nan() else ("Infinity" if digits > 0 else "-Infinity")
         if isinstance(value, Node):
-            held: Iterable[Any] = value.properties.values()
-        elif isinstance(value, Edge):
-            held = (value.start_node, value.end_node, *value.properties.values())
-        elif isinstance(value, Path):
-            held = (*value.nodes, *value.edges)
+            return _held(value.properties, texts.nodes.get(value.label, ()))
+        if isinstance(value, Edge):
+            of_edge = texts.edges.get(value.junction_table or "", ())
+            return (
+                _held(value.properties, of_edge)
+                or _in(value.start_node, False)
+                or _in(value.end_node, False)
+            )
+        if isinstance(value, Path):
+            held: Iterable[Any] = (*value.nodes, *value.edges)
         elif isinstance(value, dict):
             held = value.values()
         elif isinstance(value, (list, tuple)):
             held = value
         else:
             return None
-        return next((v for v in (_in(each, texts) for each in held) if v is not None), None)
+        return next((v for v in (_in(each, number) for each in held) if v is not None), None)
 
     for row in rows:
         for column, value in row.items():
-            found = _in(value, column in digits)
+            found = _in(value, column in texts.columns)
             if found is not None:
                 return column, found
     return None

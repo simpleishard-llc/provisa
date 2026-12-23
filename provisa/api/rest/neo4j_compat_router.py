@@ -106,7 +106,7 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
     from provisa.gql.mistakes import UnservedHopRefused
     from provisa.api.rest.cypher_plan import record_unserved_hop
     from provisa.cypher.params import collect_param_names, bind_params, CypherParamError
-    from provisa.executor.money_typing import decimal_array_names
+    from provisa.executor.money_typing import number_texts
     from provisa.gql.assembler import (
         assemble_rows,
         non_finite,
@@ -205,7 +205,9 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
         return _error_response(f"Assembly failed: {exc}", "DatabaseError")
 
     # REQ-778: refused as Cypher over HTTP refuses it: JSON has no Infinity or NaN.
-    found = non_finite(assembled, await decimal_array_names(result, plan.result_shape))
+    found = non_finite(
+        assembled, await number_texts(result, plan.result_shape, label_map, ctx.column_types)
+    )
     if found is not None:
         return _error_response(non_finite_message(*found), "ArgumentError")
 
