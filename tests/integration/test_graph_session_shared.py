@@ -219,7 +219,7 @@ def _properties(node) -> dict:
 
 
 def _labels(node) -> set[str]:
-    return set(node["labels"]) if isinstance(node, dict) else set(node.labels)
+    return {node["label"]} if isinstance(node, dict) else set(node.labels)
 
 
 _STAR = [("MATCH (z:Star)-[x]->(g)", "ann"), ("MATCH (z:Star)-[x]-(g)", "ann")]
@@ -244,7 +244,17 @@ def test_a_node_hops_from_a_label_the_session_adds_as_from_its_own(server, value
             for node, held in ((row["z"], bo), (row["g"], ann)):
                 found = _properties(node)
                 assert {k: found.get(k) for k in held} == held, walk
-            assert "Star" in _labels(row["z"]), walk
+            # A model node is answered as the model reads it (seam.answered), so the node is the one
+            # its own label answers; labels() names the session's label too.
+            own = values(server, f"MATCH {walk.replace('z:Star', 'z:People {id: 2}')} RETURN z, g")
+            assert [_labels(row["z"]), _labels(row["g"])] == [
+                _labels(own[0]["z"]),
+                _labels(own[0]["g"]),
+            ], walk
+            ((named,),) = (
+                r.values() for r in values(server, f"MATCH {walk} RETURN labels(z) AS l")
+            )
+            assert "Star" in named, walk
         # From the relationship's other end.
         values(server, "MATCH (p:Star) REMOVE p:Star")
         values(server, "MATCH (p:People {id: 1}) SET p:Star")
