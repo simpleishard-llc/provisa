@@ -9,7 +9,8 @@
 // permission from the copyright holder.
 
 // REQ-203: remembering the approval service's answers is off by default; turned on it starts at the
-// deployment's time, and the page says the service no longer sees every query.
+// deployment's time, and the page says the service no longer sees every query. A save holds with no
+// restart (REQ-1913), so it ends in the saved toast.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import userEvent from "@testing-library/user-event";
@@ -48,19 +49,20 @@ describe("ApprovalHookTab", () => {
 
   it("turned on, it starts at five seconds and saves them", async () => {
     mockFetch.mockResolvedValue(state());
-    mockSet.mockResolvedValue({ success: true, remember_s: 5, restart_required: true });
+    mockSet.mockResolvedValue({ success: true, remember_s: 5 });
     render(<ApprovalHookTab />);
     await userEvent.click(await screen.findByTestId("approval-hook-remember"));
     expect(screen.getByTestId("approval-hook-remember-seconds")).toHaveValue("5");
     expect(screen.getByTestId("approval-hook-remember-warning")).toHaveTextContent("5 seconds");
     await userEvent.click(screen.getByTestId("approval-hook-save-button"));
     await waitFor(() => expect(mockSet).toHaveBeenCalledWith({ remember_s: 5 }));
-    expect(await screen.findByText(/Restart Provisa/)).toBeInTheDocument();
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledWith("Saved."));
+    expect(screen.queryByText(/Restart Provisa/)).toBeNull();
   });
 
   it("turned off, it saves zero", async () => {
     mockFetch.mockResolvedValue(state({ remember_s: 8 }));
-    mockSet.mockResolvedValue({ success: true, remember_s: 0, restart_required: true });
+    mockSet.mockResolvedValue({ success: true, remember_s: 0 });
     render(<ApprovalHookTab />);
     await waitFor(() =>
       expect(screen.getByTestId("approval-hook-remember-seconds")).toHaveValue("8"),

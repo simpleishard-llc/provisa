@@ -127,7 +127,9 @@ def tables(monkeypatch):
     book.statuses["party"] = ScanStatus(
         "failed", "2026-12-07 09:00:00", (), "an earlier failure", "2026-12-06 09:00:00"
     )
-    yield SimpleNamespace(tables=_entity_tables, plans=plans, runner=runner, book=book)
+    yield SimpleNamespace(
+        tables=_entity_tables, plans=plans, runner=runner, book=book, plan=plan, registry=registry
+    )
     _entity_tables._BOOKS.pop(_entity_tables.bound(), None)
     current_org.reset(token)
 
@@ -170,3 +172,40 @@ async def test_a_plan_that_cannot_be_loaded_records_the_named_entity_as_failed(t
         await tables.tables.refresh_entities({"party"}, edges=False)
     status = tables.book.status("party")
     assert (status.state, status.error) == ("failed", "the model cannot be read")
+
+
+async def test_a_link_build_failure_is_raised_by_the_entitys_name_not_its_domains(
+    tables, monkeypatch
+):
+    """The domain's link view is built first; the entity whose observations failed is named,
+    never the domain the link view is keyed by (a demo template's failure names its entity)."""
+    from provisa.entities import served
+    from provisa.mv.models import MVDefinition
+
+    links = served.link_table("d1")
+    tables.registry.register(
+        MVDefinition(
+            id=links.mv_id,
+            source_tables=[],
+            target_catalog="store",
+            target_schema="views",
+            target_table=f"store_{links.table_name}",
+            sql="SELECT 1",
+            entity_view=(links.kind, links.key),
+        )
+    )
+    tables.plan.domains = {"d1"}
+
+    async def refresh_observations(_plan, _store, _domain_id, *, book, signals):
+        del book, signals
+        raise RuntimeError("Table with name cows does not exist")
+
+    monkeypatch.setattr(tables.runner, "refresh_observations", refresh_observations)
+    with pytest.raises(EntityRefreshFailed) as failed:
+        await tables.tables.refresh_entities({"party"}, edges=False)
+    assert (failed.value.entity_name, failed.value.error) == (
+        "party",
+        "Table with name cows does not exist",
+    )
+    assert str(failed.value).startswith("refresh of entity 'party' failed: ")
+    assert tables.book.status("party").error == "Table with name cows does not exist"

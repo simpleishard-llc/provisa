@@ -3098,7 +3098,9 @@ class RoleRateLimit(BaseModel):
     (provisa.compiler.complexity); the org's ``limits.max_query_complexity`` is the ceiling a
     role may tighten. ``max_query_time_ms`` caps execution wall-time per request for the role."""
 
-    requests_per_second: int | None = None
+    # REQ-369, REQ-2404: counted by the adapter's count, which takes 1 to 2**32 - 1 requests a
+    # second; a value outside that is refused here, by name, when the role is loaded.
+    requests_per_second: int | None = Field(default=None, ge=1, le=2**32 - 1)
     max_sse_subscriptions: int | None = None
     max_flight_streams: int | None = None
     max_query_complexity: int | None = None

@@ -118,7 +118,8 @@ def test_every_demo_green_passes_and_each_is_closed(tmp_path):
     named = _named(tmp_path, "alpha", "beta")
     site = _Site()
     assert _verify(site, named, ["alpha", "beta"]) == []
-    assert site.closed == ["sbxalpha", "sbxbeta"]
+    # Each demo is opened twice (its open time measured both times) and each sandbox closed.
+    assert site.closed == ["sbxalpha", "sbxalpha", "sbxbeta", "sbxbeta"]
     for demo in ("alpha", "beta"):
         walked = {(m, p) for m, p, org in site.sent if org == f"sbx{demo}"}
         assert ("POST", "/data/sql") in walked and ("POST", "/data/cypher") in walked
@@ -132,7 +133,8 @@ def test_a_step_error_fails_the_deploy_naming_the_demo_and_the_step(tmp_path):
     assert len(failures) == 1, failures
     assert failures[0].startswith("beta: count (sql): answered 400"), failures
     assert "no orders" in failures[0]
-    assert site.closed == ["sbxalpha", "sbxbeta"]  # the failing demo is closed too
+    # the failing demo is closed too, and its second open
+    assert site.closed == ["sbxalpha", "sbxalpha", "sbxbeta", "sbxbeta"]
 
 
 def test_still_being_built_fails_at_once_naming_the_demo_and_the_step(tmp_path):
@@ -149,7 +151,7 @@ def test_still_being_built_fails_at_once_naming_the_demo_and_the_step(tmp_path):
     assert len(failures) == 1 and failures[0].startswith("alpha: graph (cypher): still being built")
     # Never sent again: no read in a demo waits on a replica build.
     assert [p for _m, p, _o in site.sent].count("/data/cypher") == 1
-    assert site.closed == ["sbxalpha"]
+    assert site.closed == ["sbxalpha", "sbxalpha"]  # the walked sandbox and the second open
 
 
 def test_a_graphql_answer_saying_still_being_built_fails_the_step(tmp_path):
@@ -174,7 +176,8 @@ def test_an_open_waits_for_the_template_and_its_retried_failure(tmp_path):
         ]
     )
     assert _verify(site, named, ["alpha"]) == []
-    assert [p for _m, p, _o in site.sent].count("/public/demos/alpha") == 3
+    # three to the first open's ready, one more for the second open
+    assert [p for _m, p, _o in site.sent].count("/public/demos/alpha") == 4
 
 
 def test_an_open_never_ready_by_the_deadline_fails_naming_the_demo(tmp_path):

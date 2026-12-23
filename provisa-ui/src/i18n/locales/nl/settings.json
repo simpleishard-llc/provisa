@@ -257,6 +257,12 @@
       "role_grant_notice_days": {
         "label": "Melding voordat een roltoekenning of de vermeldingen ervan aflopen",
         "help": "Hoeveel dagen voordat een roltoekenning, of één rechtvermelding ervan, afloopt, of de toekenning wegens niet-gebruik wordt verwijderd, de houder en de beheerders van de organisatie een e-mail krijgen."
+      },
+      "approval_hook": {
+        "remember_s": {
+          "label": "Goedkeuringen onthouden gedurende",
+          "help": "Hoeveel seconden het antwoord van de goedkeuringsdienst op een query wordt hergebruikt voor dezelfde query van dezelfde persoon; 0, de standaard, vraagt de dienst elke keer. Aan ziet de dienst niet meer elke query, en een wijziging bij de dienst kan tot deze tijd duren voordat ze ingaat. Opdrachten en schrijfacties worden altijd gevraagd. Een wijziging geldt vanaf de volgende query, zonder herstart."
+        }
       }
     },
     "server": {

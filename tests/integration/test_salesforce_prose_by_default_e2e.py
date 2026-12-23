@@ -276,7 +276,9 @@ def test_a_comment_is_found_by_meaning_with_no_one_marking_a_key(org, registered
     }
     # Registering started the embedding in the background.
     deadline = time.monotonic() + 180
-    while not (found := [r for r in _search(org) if r["not_searched"] is None]):
+    while not (
+        found := [r for r in _search(org) if r["not_searched"] is None and r["typed"] is None]
+    ):
         assert time.monotonic() < deadline, _search(org)
         time.sleep(2)
     assert [(r["row_key"], r["snippet"]) for r in found] == [(_LATE["Id"], _LATE["CommentBody"])]

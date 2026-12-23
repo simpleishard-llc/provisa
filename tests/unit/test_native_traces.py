@@ -393,8 +393,12 @@ def test_the_process_lands_traces_only_while_the_engine_reads_them(monkeypatch, 
     from provisa.api import otel_setup
 
     monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path))
+    # A collector configured: without one the traces land whatever the engine reads (REQ-2442,
+    # tests/unit/test_otel_off_request_path.py).
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.invalid:4317")
     exports = otel_setup._SpanExports()
     monkeypatch.setattr(otel_setup, "_span_exports", exports)
+    monkeypatch.setattr(otel_setup, "_engine_reads_traces", None)
     otel_setup.land_traces_natively(True)
     [processor] = exports.current()
     assert os.path.isfile(os.path.join(nt.traces_dir(), nt.SCHEMA_FILE))

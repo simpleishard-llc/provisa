@@ -67,8 +67,6 @@ def check_deployment(state: Any) -> None:
 
     if process_mode.is_coordinator():
         raise Pythons("a coordinator serves no data")
-    if state.approval_hook is not None:
-        raise Pythons("the approval hook is asked for every statement")  # REQ-203
     if state.security_high:
         raise Pythons("high security checks each request")
     if otel_compat.process_trace_detail() != "normal":
@@ -79,6 +77,7 @@ def check_deployment(state: Any) -> None:
 
 def check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str) -> None:
     """What decides a request of ``role`` in the org by more than the model."""
+    from provisa.core import commerce
     from provisa.core.environments import PROD
     from provisa.core.org_ids import is_demo_sandbox
     from provisa.core.request_context import active_env
@@ -87,10 +86,12 @@ def check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str) -> No
 
     if active_env() != PROD:
         raise Pythons("it is served by another environment than production")
+    if commerce.load() is not None:
+        # REQ-1044: a hosted org's plan is asked for on every request, as pgwire's kept plans do
+        # (served_plan._serves): a change of plan applies on the next read, in every worker.
+        raise Pythons("the org's plan is asked for on every request")
     if is_demo_sandbox(org_id):
         raise Pythons("a sandbox's every request is recorded as its use")  # REQ-2006
-    if (role.get("rate_limit") or {}).get("requests_per_second") is not None:
-        raise Pythons("Python counts the role's requests")  # REQ-1174
     if names_anyone(state, role_id):
         raise Pythons("a person's own lists may narrow the role")  # REQ-2219
     # REQ-1910: an open window traces whatever it covers; unread, it is not known to be closed.
@@ -144,6 +145,9 @@ MORE_THAN_A_READ = (
     "writes_tables",
     "reads_session",
     "session_hints",
+    # REQ-203, REQ-204: the approval hook is asked for each statement it covers, its cached answer
+    # too; one it does not cover is kept, until a flag, the scope or the hook changes.
+    "approval_asked",
 )
 
 #: Those of them that say only how the statement's rows are read, and so say nothing of an answer

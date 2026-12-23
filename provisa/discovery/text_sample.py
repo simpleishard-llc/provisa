@@ -35,7 +35,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Sequence
 from contextlib import aclosing
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
@@ -43,6 +43,9 @@ from provisa.core.models import Column, Table
 from provisa.entities.prose import SAMPLE_CHARS, SAMPLE_ROWS, SampledColumn
 from provisa.security.masking import is_text_type
 from provisa.security.sandbox_egress import pinned_source
+
+if TYPE_CHECKING:
+    from provisa.executor.pool import SourceHandles
 
 Sample = dict[str, list[object]]
 
@@ -83,7 +86,7 @@ _LENGTHS: dict[str, str] = {
 
 
 async def catalog_lengths(
-    pools: Any, source_type: str, source_id: str, schema_name: str, table_name: str
+    pools: SourceHandles, source_type: str, source_id: str, schema_name: str, table_name: str
 ) -> dict[str, int]:
     """The declared length of each text column, where the source's listing leaves it out of the
     type (:data:`_LENGTHS`); empty for a source whose listing carries it, or with no driver."""

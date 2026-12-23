@@ -238,17 +238,14 @@ def _grown(marked: set[int], of_type: str | None = None) -> dict[str, Any]:
     return {"types": dict(by_type.most_common(12)), "held_by": dict(ends.most_common())}
 
 
-#: How many types :func:`_counted` answers, the most numerous first.
-_COUNTED = 60
-
-
 def _counted(_marked: set[int]) -> dict[str, Any]:
-    """How many objects of each type there are now, the most numerous :data:`_COUNTED`: two counts
-    taken apart say what grew between them, with no walk to the holders, which a long process
-    takes minutes over (:func:`_grown`)."""
+    """How many objects of each type there are now, every type: two counts taken apart say what
+    grew between them, with no walk to the holders, which a long process takes minutes over
+    (:func:`_grown`). Only the most numerous left out a type that grew, and read one that entered
+    them as grown by all it holds (run 50792426391)."""
     gc.collect()
     by_type = collections.Counter(map(_named_type, gc.get_objects()))
-    return {"types": dict(by_type.most_common(_COUNTED))}
+    return {"types": dict(by_type.most_common())}
 
 
 def _runtimes() -> dict[str, Any]:

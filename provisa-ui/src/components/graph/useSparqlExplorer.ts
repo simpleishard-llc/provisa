@@ -36,19 +36,22 @@ const DESCRIBE_AT_ONCE = 4;
 export function useSparqlExplorer({
   active,
   roleHeader,
+  modelReread,
   framesRef,
   changeFrame,
 }: {
   /** Whether the page is the SPARQL tab: the Cypher tab reads none of this. */
   active: boolean;
   roleHeader: string | undefined;
+  /** Counts the model's changes: each one reads the vocabulary again. */
+  modelReread: number;
   framesRef: RefObject<FrameData[]>;
   changeFrame: (id: string, change: (frame: FrameData) => Partial<FrameData>) => void;
 }) {
   // REQ-2376: the navbar filter's selection (null for none); a query's wildcards reach only its
   // domains and the system domains.
   const domains = useViewDomains();
-  // The role's vocabulary (read again when the role changes).
+  // The role's vocabulary (read again when the role or the model changes).
   const [vocabulary, setVocabulary] = useState<SparqlVocabulary | null>(null);
   const [vocabularyError, setVocabularyError] = useState<string | null>(null);
   useEffect(() => {
@@ -70,7 +73,7 @@ export function useSparqlExplorer({
     return () => {
       cancelled = true;
     };
-  }, [active, roleHeader]);
+  }, [active, roleHeader, modelReread]);
 
   // The viewer's changes to the prefixes, kept like every setting of the tab.
   const [prefixEdits, setPrefixEdits] = useLocalStorage<PrefixEdits>(
@@ -175,7 +178,9 @@ export function useSparqlExplorer({
       const refused = Object.values(answers).find((a) => "error" in a);
       changeFrame(id, (fr) => ({
         sparqlDescribed: { ...fr.sparqlDescribed, ...answers },
-        ...(report && refused && "error" in refused ? { sparqlMerge: { error: refused.error } } : {}),
+        ...(report && refused && "error" in refused
+          ? { sparqlMerge: { error: refused.error } }
+          : {}),
       }));
     },
     [framesRef, askTriples, changeFrame],

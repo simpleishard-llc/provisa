@@ -9,7 +9,8 @@
 # permission from the copyright holder.
 
 """``main:app`` with routes of a test's own (tests/unit/test_http_graphql_adapter.py): what the
-compiled adapter has answered, the signals it left, a setting stored, and the process's GIL held for a while."""
+compiled adapter has answered, the signals it left, a setting stored, the approval hook configured,
+the orgs' plan set, and the process's GIL held for a while."""
 
 from __future__ import annotations
 
@@ -94,6 +95,41 @@ async def _scratch(_request: Request) -> JSONResponse:
     return JSONResponse(held)
 
 
+async def _approval_hook(request: Request) -> JSONResponse:
+    """Write the deployment's approval hook (``auth.approval_hook``: a block, or None for none) in
+    its configuration as read from its file, as a read of a changed file does. The next build
+    makes the configuration from it (REQ-1919) and puts the hook built from that in force on every
+    org (``app_loaders._deploy_approval_hook``)."""
+    from provisa.api.app import state
+
+    raw = state.raw_config
+    assert raw is not None
+    state.raw_config = {**raw, "auth": {**raw["auth"], "approval_hook": await request.json()}}
+    return JSONResponse({})
+
+
+#: The commercial plugin of a test's own, while one is installed (tests/plan_limits_plugin.py).
+_plugin: Any = None
+
+
+async def _plan(request: Request) -> JSONResponse:
+    """Put every org on a plan, as the commercial plugin does (``{"plan": "trial"}``; None: no
+    plugin), or say how many ops it has metered."""
+    global _plugin
+    from provisa.core import commerce, model_epochs
+
+    if request.method == "PUT":
+        from tests.plan_limits_plugin import Plugin
+
+        plan = (await request.json())["plan"]
+        _plugin = None if plan is None else Plugin(plan)
+        commerce._PLUGIN, commerce._LOADED = _plugin, True
+        # A plugin is loaded at startup, before any read is kept; put in a running process, it
+        # stands in for a restart: what was kept without it is dropped.
+        model_epochs.moved()
+    return JSONResponse({"ops": None if _plugin is None else _plugin.ops})
+
+
 class _Counted:
     """The query instruments, in the place of those a collector is sent: what each was given."""
 
@@ -114,6 +150,8 @@ otel_compat.register_query_instruments(_counted, _counted)
 
 async def _signals(_request: Request) -> JSONResponse:
     """The GraphQL requests' server spans, newest first, and what was counted."""
+    # REQ-2442: a span is put in the recent-spans view off the request path, after its response.
+    assert otel_setup.spans_handed_on()
     spans = [s for s in otel_setup.span_buffer.recent() if s["name"] == "POST /data/graphql"]
     return JSONResponse({"spans": spans, "counted": _counted.given})
 
@@ -126,6 +164,8 @@ _OWN = Router(
         Route("/test/scratch", _scratch),
         Route("/test/signals", _signals),
         Route("/test/setting", _setting, methods=["PUT"]),
+        Route("/test/approval-hook", _approval_hook, methods=["PUT"]),
+        Route("/test/plan", _plan, methods=["GET", "PUT"]),
     ]
 )
 

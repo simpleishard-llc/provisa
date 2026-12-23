@@ -625,6 +625,8 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
     from provisa.api.admin.term_finding_router import keep as _keep_term_scans
 
     state._term_scan_task = spawn_long_lived(_keep_term_scans(state), name="term-scans")
+    # REQ-2404: the save of each role's requests a second starts where its count is built
+    # (app_loaders.apply_redis_settings), on the boot's load or on one after it.
 
     # REQ-1448: release the node under any engine shard that stops being queried. Started here with
     # the other background loops; it returns immediately on a deployment that does not provision its

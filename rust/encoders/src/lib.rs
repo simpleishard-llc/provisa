@@ -63,5 +63,7 @@ fn encoders(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_encoder(m, "mysqlexec", ops_mysqlexec::python::module(py, &operation("mysqlexec")?)?)?;
     // REQ-2404: the replica facts a read is judged on.
     add_encoder(m, "freshness", ops_freshness::python::module(py, &operation("freshness")?)?)?;
+    // REQ-2445: the module's one shared pool and one background thread for recorded work.
+    add_encoder(m, "runtime", ops_runtime::python::module(py, &operation("runtime")?)?)?;
     Ok(())
 }

@@ -27,7 +27,7 @@ from typing import Any
 
 import httpx
 
-from provisa.core import request_deadline
+from provisa.core import request_deadline, settings_registry
 
 # Requirements: REQ-203, REQ-204, REQ-246, REQ-247, REQ-2404
 
@@ -161,31 +161,15 @@ class ApprovalHookConfig:  # REQ-247
     scope: str = ""
     circuit_breaker_threshold: int = 5
     circuit_breaker_cooldown_s: float = 30.0
-    # REQ-203: how long a service's answer to a query is remembered, in seconds; 0 is off, the
-    # default. On, a change at the service takes up to this long to hold, and the service no
-    # longer sees every query.
-    remember_s: float = 0.0
 
 
-# REQ-203: the time an operator turns remembering on with; the least and the most it may be set to.
-REMEMBER_ON_S = 5.0
-REMEMBER_MIN_S = 1.0
-REMEMBER_MAX_S = 60.0
-
-
-def remember_seconds(value: Any) -> float:
-    """``value`` as a time to remember approvals for: 0 (off), or a number of seconds from
-    :data:`REMEMBER_MIN_S` to :data:`REMEMBER_MAX_S`, as docs/security.md and the settings page
-    say. Anything else is refused, naming it."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"remember_s takes a number of seconds, not {value!r}")
-    seconds = float(value)
-    if seconds != 0 and not REMEMBER_MIN_S <= seconds <= REMEMBER_MAX_S:
-        raise ValueError(
-            f"remember_s is 0 (off) or from {REMEMBER_MIN_S:g} to {REMEMBER_MAX_S:g} seconds, "
-            f"not {value!r}"
-        )
-    return seconds
+# REQ-203, REQ-1913: how long a service's answer to a query is remembered, in whole seconds; 0 is
+# off, the default. On, a change at the service takes up to this long to hold, and the service no
+# longer sees every query. An operator setting (provisa/core/settings_catalog.py), read by the
+# running hook at each query, so a change saved on any worker holds on every one with no restart.
+REMEMBER_SETTING = "auth.approval_hook.remember_s"
+# The time the settings page turns remembering on with.
+REMEMBER_ON_S = 5
 
 
 class RememberedApprovals:  # REQ-203
@@ -203,7 +187,7 @@ class RememberedApprovals:  # REQ-203
     approval is used. Only a service's answer is held: a fallback (service down or slow, circuit
     open) never is. Commands, writes and builds are asked every time (:func:`remembers`). The
     store lives in memory, in the hook that made it: a hook made for a changed configuration
-    starts with none. It holds at most :attr:`MAX_ENTRIES`; past that the oldest go first.
+    starts with none, and so does a hook whose remembering time changes. It holds at most :attr:`MAX_ENTRIES`; past that the oldest go first.
 
     Every entry is held for the same time, so the order entries were put in is the order they
     expire in: a put drops expired entries and those past the bound from the front only, each in
@@ -211,8 +195,9 @@ class RememberedApprovals:  # REQ-203
 
     MAX_ENTRIES = 65536
 
-    def __init__(self, seconds: float) -> None:
-        self._ttl_ns = int(seconds * 1_000_000_000)
+    def __init__(self, seconds: int) -> None:
+        self.seconds = seconds
+        self._ttl_ns = seconds * 1_000_000_000
         self._entries: OrderedDict[bytes, tuple[int, bool, str, str | None]] = OrderedDict()
         self._lock = threading.Lock()
 
@@ -340,15 +325,35 @@ class ApprovalHook(ABC):  # REQ-203
 
 
 class _ServiceHook(ApprovalHook):  # REQ-203
-    """A hook that asks an approval service, and remembers its answers to queries for the
-    configured time when that is on (:class:`RememberedApprovals`)."""
+    """A hook that asks an approval service, and remembers its answers to queries for the time
+    the operator set (:data:`REMEMBER_SETTING`) when that is on (:class:`RememberedApprovals`)."""
 
     def __init__(self, config: ApprovalHookConfig) -> None:
         self._fallback = config.fallback
         self._breaker = CircuitBreaker(
             config.circuit_breaker_threshold, config.circuit_breaker_cooldown_s
         )
-        self.remembered = RememberedApprovals(config.remember_s) if config.remember_s else None
+        self._remembered: RememberedApprovals | None = None
+        self._remembered_lock = threading.Lock()
+
+    @property
+    def remembered(self) -> RememberedApprovals | None:
+        """The answers held for the time set now; None while remembering is off. The setting is
+        read each time, so a change holds on the next query. A changed time starts a new store:
+        an answer held under the old time is not served under the new one, and every entry of a
+        store is held for the same time (:class:`RememberedApprovals`)."""
+        seconds = settings_registry.value(REMEMBER_SETTING)
+        store = self._remembered
+        if not seconds:
+            self._remembered = None
+            return None
+        if store is not None and store.seconds == seconds:
+            return store
+        with self._remembered_lock:
+            store = self._remembered
+            if store is None or store.seconds != seconds:
+                store = self._remembered = RememberedApprovals(seconds)
+        return store
 
     async def evaluate(self, request: ApprovalRequest) -> ApprovalResponse:
         request_deadline.check()
@@ -638,8 +643,6 @@ def load_approval_hook_config(block: dict | None) -> ApprovalHookConfig | None: 
         scope=block.get("scope", ""),
         circuit_breaker_threshold=int(block.get("circuit_breaker_threshold", 5)),
         circuit_breaker_cooldown_s=float(block.get("circuit_breaker_cooldown_s", 30.0)),
-        # REQ-203: off unless the operator turns it on.
-        remember_s=remember_seconds(block.get("remember_s", 0)),
     )
 
 

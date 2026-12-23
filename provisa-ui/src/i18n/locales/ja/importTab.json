@@ -47,6 +47,14 @@
     "port": "ポート",
     "database": "データベース",
     "username": "ユーザー名",
-    "password": "パスワード"
+    "password": "パスワード",
+    "textProposalsHeading": "提案された自然言語の列 ({{count}})",
+    "textProposalsHelp": "このインポートで初めて登録された各テーブルのサンプルから、どのテキスト列が自然言語として読めるかを提案します。これによってタグ付けされるものはありません。列のテキストを埋め込んで検索できるようにするには、そのテーブルで列に natural_language タグを付けてください。",
+    "textProposalTable": "テーブル",
+    "textProposalColumns": "自然言語の列",
+    "textProposalFailed": "サンプルを読み取れませんでした: {{error}}",
+    "textProposalNotRead": "このソースはサンプルを提供しないため、提案はありません。",
+    "textProposalSourceDeclares": "そのソースが自然言語の列を自ら宣言しています。",
+    "textProposalSuggestsKey": "サンプルは {{column}} を提案しています。"
   }
 }

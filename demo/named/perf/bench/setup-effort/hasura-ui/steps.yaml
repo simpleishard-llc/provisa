@@ -1,0 +1,81 @@
+# Hasura v2 CE's console path to one data source with all its tables, the scope of Provisa's admin-UI
+# path (provisa-ui/steps.yaml; maintainer 2026-12-22): the engine started with only its metadata
+# database and no source, the bench database connected by its URL, both tables tracked. Measured,
+# not read: provisa-ui/e2e/bench-setup-ui.spec.ts drives every console step below in the browser and
+# fails when the console takes a step this manifest does not list. The commands and the console
+# steps are hasura/steps.yaml's through the tracking (test_setup_effort.py holds them equal).
+product: hasura-ui
+version: v2.51.9
+spelling: hasura
+docs:
+- https://hasura.io/docs/2.0/deployment/graphql-engine-flags/reference/
+- https://hasura.io/docs/2.0/databases/quickstart/
+graphql_path: /v1/graphql
+role_header: {x-hasura-role: card_analyst}
+# The source and its tables only, as the admin UI's path: the relationship and the role are outside
+# it, so the forms that need them are not asked of this path.
+forms: [point_lookup, filtered_list, aggregate]
+steps:
+- kind: command
+  phase: install
+  text: docker pull hasura/graphql-engine:v2.51.9-ce
+  run: docker pull hasura/graphql-engine:v2.51.9-ce
+- kind: command
+  phase: start
+  text: >-
+    docker run -d -p 8080:8080
+    -e HASURA_GRAPHQL_METADATA_DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/postgres
+    -e HASURA_GRAPHQL_ENABLE_CONSOLE=true hasura/graphql-engine:v2.51.9-ce
+  run: >-
+    docker run -d --name {name} --network {network} -p 127.0.0.1:{port}:8080
+    -e HASURA_GRAPHQL_METADATA_DATABASE_URL={metadata_url_network}
+    -e HASURA_GRAPHQL_ENABLE_CONSOLE=true hasura/graphql-engine:v2.51.9-ce
+  ready: /healthz
+- kind: console
+  action: Open the console at http://localhost:8080/console
+  input: click
+- kind: console
+  action: Click Data
+  input: click
+- kind: console
+  action: Click Connect Existing Database
+  input: click
+- kind: console
+  action: Click the Database name field
+  input: click
+- kind: console
+  action: Type the database name default
+  input: type
+- kind: console
+  action: Pick Database URL under Connect Database via
+  input: pick
+- kind: console
+  action: Click the Database URL field
+  input: click
+- kind: console
+  action: Paste the URL
+  input: type
+- kind: console
+  action: Click Connect Database
+  input: click
+  api:
+    type: pg_add_source
+    args:
+      name: default
+      configuration:
+        connection_info: {database_url: '{database_url_network}'}
+- kind: console
+  action: Click the database default in the sidebar
+  input: click
+- kind: console
+  action: Tick every untracked table
+  input: click
+- kind: console
+  action: Click Track Selected (2)
+  input: click
+  api:
+    type: bulk
+    args:
+    - {type: pg_track_table, args: {source: default, table: taxi_zones}}
+    - {type: pg_track_table, args: {source: default, table: taxi_trips}}
+generated: []

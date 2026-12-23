@@ -1970,6 +1970,12 @@ async def _ensure_row_cache_table(
     with bounded_connection(store.db.engine, begin=True) as raw_conn:
         _drop_resized_cache(raw_conn, schema, name, columns)
         add_missing_columns(raw_conn, [cache_table], schema)
+    # The schema and table were made over the store's own connection; an engine that reads the
+    # store through an attach of its own caches the store's catalog, and its read of a schema or
+    # table made since fails "schema ... does not exist" (a DuckDB engine on a PostgreSQL store:
+    # the first keyed read of a source at a new version, REQ-1914). Made readable there before
+    # any statement reads it, as a replica build's table is (``replica_parties``).
+    await backend.after_replica_swap(state)
     # Recorded once ensured: a cold keyed read whose table already matches skips the schema/guard
     # round trip and the reflection (``add_missing_columns``, which also takes the schema's
     # advisory lock on PostgreSQL). A different column signature re-ensures; Provisa's own DDL on

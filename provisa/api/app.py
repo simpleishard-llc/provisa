@@ -190,6 +190,7 @@ _DECIDES_A_PLAN = frozenset(
         "hot_manager",
         "multitenancy",
         "rate_limiter",
+        "request_rates",
         "schema_boot_id",
         "schema_version",
         "security_high",
@@ -263,6 +264,9 @@ class AppState:
     auth_middleware_active: bool = False  # True only when wire_auth installed AuthMiddleware
     redis_url: str | None = None  # resolved Redis URL (REDIS_URL env or cache.redis_url)
     rate_limiter: Any | None = None  # REQ-369-371: Redis-backed RateLimiter (None until startup)
+    # REQ-369, REQ-2404: each role's requests a second, counted in memory (None until startup).
+    request_rates: Any | None = None
+    _request_rates_task: LongLived | None = None  # REQ-2404: their save to the shared store
     # REQ-1905: server-wide Arrow Flight concurrency ceiling — protects pgwire/Bolt/gRPC/GraphQL
     # (which share the asyncio default executor with Flight) from being starved by a burst of
     # long-running Flight scans. Distinct from max_flight_streams (REQ-369, per-role fairness
@@ -1930,12 +1934,8 @@ async def _load_and_build(
     # REQ-2095: a ${secret:NAME} its demo declares, before the org's vault is bound.
     with resolving(launched_directory(_launch_config), state.org_id):
         config = parse_config_dict(raw_config)
-    # A configured embedding model whose provider library is not installed stops the start here,
-    # naming the model and the extra, rather than failing at its first embedding in a background
-    # task (the glossary's term embeddings, catalog search, the reference library).
-    from provisa.vector.providers import require_provider_libraries
-
-    require_provider_libraries(config.vector_models)
+    # REQ-2443: an embedding model whose provider library is not installed does not stop the
+    # start; its use is refused naming the extra (vector.providers.require_provider_library).
     state.config = config
     state.multitenancy = config.multitenancy
     # REQ-1337: org_admin holds the platform_settings right only in a single-tenant deployment.
@@ -2458,7 +2458,7 @@ async def ensure_org_runtime(
             lambda _key: build_on_its_lane(org_id, env, model_cloned=model_cloned),
         )
     # REQ-2087: the org's redaction rules and the secrets its model reaches, loaded once.
-    with step_clock.step(f"{stepped}: its redaction rules and secrets"):
+    with step_clock.step(f"{stepped}: its redaction rules and vault entries"):
         await ensure_loaded(org_id)
     return runtime
 
@@ -4922,10 +4922,12 @@ def _after_answer_steps(
         from provisa.reference_library.domain_tables import first_builds
 
         await first_builds(state)
-        # REQ-2281: an entity view just registered gets its first build.
-        from provisa.entities.views import first_builds as entity_first_builds
+        # REQ-2281 (amended 2026-12-01): an entity view just registered gets its first build,
+        # on a background worker as the redefined views' rebuilds are: the pass (a boot's
+        # included, which /health waits on) never waits for it.
+        from provisa.entities.views import start_first_builds
 
-        await entity_first_builds(state)
+        start_first_builds(state)
 
     warm_inputs = runtime.role_build_inputs
 
@@ -5455,6 +5457,8 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
         await _stop_long_lived(state._temp_keeper_task)
     if state._replica_facts_task:
         await _stop_long_lived(state._replica_facts_task)
+    if state._request_rates_task:
+        await _stop_long_lived(state._request_rates_task)
     if state.hot_manager is not None:
         from provisa.cache.hot_tables import HotTableManager
 
@@ -5743,6 +5747,17 @@ def create_app() -> FastAPI:
     async def _function_refused_handler(_req: _Request, exc: _FunctionRefused):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
         """REQ-2167: a function the routed dialect neither has nor has a form of: refused by name,
         never an engine's error."""
+        return _JSONResponse(
+            status_code=422,
+            content={"detail": str(exc), "code": exc.code, "params": exc.params},
+        )
+
+    from provisa.vector.providers import EmbeddingLibraryMissing as _EmbeddingLibraryMissing
+
+    @app.exception_handler(_EmbeddingLibraryMissing)
+    async def _embedding_library_missing_handler(_req: _Request, exc: _EmbeddingLibraryMissing):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
+        """REQ-2443: a use of an embedding model whose provider library is not installed (a bare
+        pip install has no vector extra): refused by name, naming the extra that installs it."""
         return _JSONResponse(
             status_code=422,
             content={"detail": str(exc), "code": exc.code, "params": exc.params},

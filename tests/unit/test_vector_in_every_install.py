@@ -10,14 +10,16 @@
 The default config (config/provisa-install.yaml) registers a huggingface embedding model, which
 runs on sentence-transformers over torch: the vector extra. Every native installer (DMG, AppImage,
 Windows), ``pip install provisa[embedded]``, the container image and CI's environment carry it,
-torch as the CPU-only build (PyPI's Linux torch is the CUDA one). An install without it refuses
-such a model by name at startup.
+torch as the CPU-only build (PyPI's Linux torch is the CUDA one). An install without it, a bare
+``pip install provisa``, still starts; a use of such a model is refused by name, naming the extra
+(REQ-2443).
 """
 
-# Requirements: REQ-420, REQ-1008
+# Requirements: REQ-420, REQ-1008, REQ-2443
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import re
 import tomllib
@@ -29,7 +31,8 @@ import yaml
 from provisa.vector.providers import (
     PROVIDER_LIBRARIES,
     EmbeddingLibraryMissing,
-    require_provider_libraries,
+    HuggingFaceLocalProvider,
+    require_provider_library,
 )
 from provisa.vector.registry import VectorModel
 
@@ -166,46 +169,69 @@ def test_the_image_installs_the_vector_extra_on_cpu_torch():
     assert f"--index-url {_CPU_INDEX}" in dockerfile
 
 
-# --- the startup refusal -------------------------------------------------------------------------
+# --- the refusal at use (REQ-2443) -------------------------------------------------------------
 
 
 def _hf(model_id: str = "sentence-transformers/all-MiniLM-L6-v2") -> VectorModel:
     return VectorModel(id=model_id, provider="huggingface", dimensions=384)
 
 
-def test_a_huggingface_model_without_its_library_is_refused_by_name(monkeypatch):
+def _without_sentence_transformers(monkeypatch) -> list[str]:
+    """``importlib.util.find_spec`` finding no sentence-transformers, as on a bare install; the
+    names it is asked for."""
     found: list[str] = []
+    real = importlib.util.find_spec
 
-    def find_spec(name):
+    def find_spec(name, *args, **kwargs):
         found.append(name)
-        return None
+        return None if name == "sentence_transformers" else real(name, *args, **kwargs)
 
     monkeypatch.setattr(importlib.util, "find_spec", find_spec)
-    with pytest.raises(EmbeddingLibraryMissing) as refused:
-        require_provider_libraries([_hf()])
-    assert found == ["sentence_transformers"]
-    assert refused.value.code == "ai_models.embedding_library_missing"
-    assert refused.value.params == {
+    return found
+
+
+def _assert_names_the_vector_extra(refused: EmbeddingLibraryMissing) -> None:
+    assert refused.code == "ai_models.embedding_library_missing"
+    assert refused.params == {
         "model": "sentence-transformers/all-MiniLM-L6-v2",
         "provider": "huggingface",
         "extra": "vector",
         "module": "sentence_transformers",
     }
-    assert "pip install 'provisa[vector]'" in str(refused.value)
+    assert "pip install 'provisa[vector]'" in str(refused)
+
+
+def test_a_huggingface_model_without_its_library_is_refused_by_name(monkeypatch):
+    found = _without_sentence_transformers(monkeypatch)
+    with pytest.raises(EmbeddingLibraryMissing) as refused:
+        require_provider_library(_hf())
+    assert found == ["sentence_transformers"]
+    _assert_names_the_vector_extra(refused.value)
+
+
+def test_embedding_with_a_huggingface_model_without_its_library_is_refused_naming_the_extra(
+    monkeypatch,
+):
+    """The use is what is refused: an embedding asked of the model names the vector extra."""
+    _without_sentence_transformers(monkeypatch)
+    provider = HuggingFaceLocalProvider()
+    with pytest.raises(EmbeddingLibraryMissing) as refused:
+        asyncio.run(provider.embed(["a pet"], _hf()))
+    _assert_names_the_vector_extra(refused.value)
+    with pytest.raises(EmbeddingLibraryMissing):
+        provider.load(_hf())
 
 
 def test_a_huggingface_model_with_its_library_installed_is_accepted():
-    require_provider_libraries([_hf()])
+    require_provider_library(_hf())
 
 
 def test_a_network_providers_model_needs_no_library(monkeypatch):
     monkeypatch.setattr(importlib.util, "find_spec", lambda name: pytest.fail(f"looked for {name}"))
-    require_provider_libraries(
-        [
-            VectorModel(id="text-embedding-3-small", provider="openai", dimensions=2),
-            VectorModel(id="nomic", provider="ollama", dimensions=2),
-        ]
+    require_provider_library(
+        VectorModel(id="text-embedding-3-small", provider="openai", dimensions=2)
     )
+    require_provider_library(VectorModel(id="nomic", provider="ollama", dimensions=2))
 
 
 def test_the_refusal_is_catalogued():
@@ -217,11 +243,29 @@ def test_the_refusal_is_catalogued():
     assert set(re.findall(r"\{\{(\w+)\}\}", message)) == {"model", "provider", "extra", "module"}
 
 
-def test_the_server_start_refuses_the_config_before_it_is_used():
-    """app.py's start checks the parsed config's embedding models right after parsing it, before
-    the config is held as the running one."""
+def test_the_server_start_does_not_check_embedding_libraries():
+    """REQ-2443: a bare install starts. app.py's start holds the parsed config without asking
+    whether its embedding models' libraries are installed; the use is what is refused."""
     source = _text("provisa/api/app.py")
-    parsed = source.index("config = parse_config_dict(raw_config)")
-    checked = source.index("require_provider_libraries(config.vector_models)", parsed)
-    held = source.index("state.config = config", parsed)
-    assert parsed < checked < held
+    assert "require_provider_library(" not in source
+    assert "config = parse_config_dict(raw_config)" in source
+
+
+def test_a_request_refused_for_a_missing_library_is_answered_by_name():
+    """On any route, a use refused for a missing library is answered with the catalogued
+    refusal naming the extra, never a bare server error."""
+    import json
+    import types
+
+    from provisa.api.app import create_app
+
+    handler = create_app().exception_handlers[EmbeddingLibraryMissing]
+    refused = EmbeddingLibraryMissing(
+        "sentence-transformers/all-MiniLM-L6-v2", "huggingface", "vector", "sentence_transformers"
+    )
+    resp = asyncio.run(handler(types.SimpleNamespace(), refused))
+    body = json.loads(bytes(resp.body))
+    assert resp.status_code == 422
+    assert body["code"] == "ai_models.embedding_library_missing"
+    assert body["params"]["extra"] == "vector"
+    assert "pip install 'provisa[vector]'" in body["detail"]

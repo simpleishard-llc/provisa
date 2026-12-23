@@ -225,11 +225,13 @@ Provisa 以這種方式管理系統時間，亦即它記錄一個版本的時間
 ### pip（任何作業系統） {: #pip-any-os }
 
 ```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
 pip install provisa
 provisa run --demo
 ```
 
-在 Linux 上，請在安裝時加入 `--extra-index-url https://download.pytorch.org/whl/cpu`，以取得純 CPU 版的 torch。`provisa run --demo` 在連接埠 8000 啟動 API，在連接埠 3000 啟動 UI，部署隨附的寵物店示範並開啟你的瀏覽器。對它執行第一個查詢：
+額外套件會加入功能：`provisa[vector]` 加入本機嵌入模型所依賴的程式庫（目錄搜尋、參考資料庫），`provisa[demo]` 加入示範的資料品質掃描所執行的檢查器。在 Linux 上，請在含有 `vector` 的安裝中加入 `--extra-index-url https://download.pytorch.org/whl/cpu`，以取得純 CPU 版的 torch。`provisa run --demo` 在連接埠 8000 啟動 API，在連接埠 3000 啟動 UI，部署隨附的寵物店示範並開啟你的瀏覽器。對它執行第一個查詢：
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \

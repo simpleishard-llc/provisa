@@ -17,7 +17,8 @@ const API_BASE_RAW = import.meta.env.VITE_API_BASE || "";
 export interface ApprovalHookState {
   /** Whether an approval hook is configured (auth.approval_hook). */
   configured: boolean;
-  /** How long the service's answers to queries are remembered, in seconds; 0 is off. */
+  /** How long the service's answers to queries are remembered, in whole seconds; 0 is off.
+   * The operator setting auth.approval_hook.remember_s: a save holds on the next query. */
   remember_s: number;
   /** The time remembering is turned on with. */
   remember_on_s: number;
@@ -33,7 +34,7 @@ export async function fetchApprovalHook(): Promise<ApprovalHookState> {
 
 export async function setApprovalHook(body: {
   remember_s: number;
-}): Promise<{ success: boolean; remember_s: number; restart_required: boolean }> {
+}): Promise<{ success: boolean; remember_s: number }> {
   const resp = await fetch(`${API_BASE_RAW}/admin/approval-hook`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },

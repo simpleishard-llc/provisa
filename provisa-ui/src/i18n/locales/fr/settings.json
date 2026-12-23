@@ -257,6 +257,12 @@
       "role_grant_notice_days": {
         "label": "Préavis avant la fin d'un octroi de rôle ou de ses entrées",
         "help": "Combien de jours avant la fin d'un octroi de rôle, ou de l'une de ses entrées de droits, ou avant le retrait de l'octroi pour inutilisation, son titulaire et les administrateurs de l'organisation sont prévenus par e-mail."
+      },
+      "approval_hook": {
+        "remember_s": {
+          "label": "Mémoriser les approbations pendant",
+          "help": "Pendant combien de secondes la réponse du service d'approbation à une requête est réutilisée pour la même requête de la même personne ; 0, la valeur par défaut, interroge le service à chaque fois. Activé, le service ne voit plus chaque requête, et une modification du service peut mettre jusqu'à ce délai pour prendre effet. Les commandes et les écritures sont toujours soumises. Une modification s'applique dès la requête suivante, sans redémarrage."
+        }
       }
     },
     "server": {
