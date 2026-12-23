@@ -97,6 +97,11 @@
     "accessTab": "Toegang",
     "filterPlaceholder": "Leden filteren",
     "inviteButton": "Uitnodiging",
-    "closeInvite": "Uitnodigingsformulier sluiten"
+    "closeInvite": "Uitnodigingsformulier sluiten",
+    "gitId": {
+      "label": "Gebruikersnaam op de Git-host",
+      "hint": "De gebruikersnaam van deze persoon op GitHub of GitLab. Reviews van wijzigingen in de domeinen waarvan deze persoon steward is, worden daar aangevraagd.",
+      "save": "Opslaan"
+    }
   }
 }

@@ -2927,6 +2927,27 @@ export async function deleteMemberAttribute(userId: string, name: string): Promi
   }
 }
 
+/** REQ-1551: a person's username on the organization's git host; null when none is recorded. */
+export async function fetchGitId(userId: string): Promise<string | null> {
+  const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(userId)}/git-id`);
+  if (!res.ok) throw httpError("fetch git id", res.status);
+  return ((await res.json()) as { git_id: string | null }).git_id;
+}
+
+/** Record it, or clear it with null; what was stored. */
+export async function setGitId(userId: string, gitId: string | null): Promise<string | null> {
+  const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(userId)}/git-id`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ git_id: gitId }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(serverMessage(data, requestFailed("set git id", res.status)));
+  }
+  return ((await res.json()) as { git_id: string | null }).git_id;
+}
+
 export interface OrgInvite {
   token: string;
   org_id: string;

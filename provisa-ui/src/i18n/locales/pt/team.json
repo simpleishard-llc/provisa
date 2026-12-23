@@ -97,6 +97,11 @@
     "accessTab": "Acesso",
     "filterPlaceholder": "Filtrar membros",
     "inviteButton": "Convite",
-    "closeInvite": "Fechar o formulário de convite"
+    "closeInvite": "Fechar o formulário de convite",
+    "gitId": {
+      "label": "Nome de usuário no host Git",
+      "hint": "O nome de usuário da pessoa no GitHub ou GitLab. Lá são solicitadas a ela as revisões das alterações nos domínios dos quais é steward.",
+      "save": "Salvar"
+    }
   }
 }
