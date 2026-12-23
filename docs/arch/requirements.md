@@ -1066,7 +1066,7 @@ The semantic layer must support user-designated primary key columns per table co
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-Multiple PK checkboxes on a table infer a composite key; the first designated PK column is used as the canonical `id_column` for Cypher node identity resolution, taking priority over all heuristics.
+Multiple PK checkboxes on a table infer a composite key; the first designated PK column is used as the canonical `id_column` for Cypher node identity resolution, taking priority over all heuristics. (Amended 2026-12-23, maintainer: "yes", to id(n) being the node's permanent number everywhere) ID(N) IS THE NODE'S NUMBER. In Cypher, id(n) is the permanent integer Provisa registers for a node, the same number Bolt sends as its id and a gds procedure yields as nodeId ([REQ-2448](#REQ-2448)), unique across labels and the same on every worker and after a restart. It is that number in every position (returned, compared with a parameter or an expression, in a list, ordered by) and alike over Bolt and Cypher over HTTP, whatever the type of the table's key, text and composite keys included, so WHERE id(n) = nodeId finds the node an algorithm answered. A graph session's own node ([REQ-2176](#REQ-2176)) has its session number, negated. The key itself is read as the node's property (n.id), never as id(n). A number that is no node, or a node the caller may not read, matches nothing.
 
 **Use case:** First PK column as canonical id_column ensures consistent node identity across Cypher graph operations.
 
