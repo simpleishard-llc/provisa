@@ -76,11 +76,14 @@ async def _read_nodes(
     asked = list(keys)
     out: dict[int, dict[str, Any]] = {}
     for at in range(0, len(asked), size):
+        params = {f"k{i}": key for i, key in enumerate(asked[at : at + size])}
+        listed = ", ".join(f"${name}" for name in params)
         rows = await read(
             state,
             role,
-            f"MATCH ({pattern}) WHERE toString(n._id) IN $keys RETURN toString(n._id) AS key, n",
-            {"keys": asked[at : at + size]},
+            f"MATCH ({pattern}) WHERE toString(n._id) IN [{listed}] "
+            "RETURN toString(n._id) AS key, n",
+            params,
         )
         for row in rows:
             node_id, known_by = keys[row["key"]]

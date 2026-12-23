@@ -29,6 +29,7 @@ from types import SimpleNamespace
 import duckdb
 import networkx as nx
 import pytest
+import sqlglot.expressions as exp
 from sqlalchemy import select
 
 from provisa.api import graph_session
@@ -141,6 +142,11 @@ def cypher(monkeypatch, reads, state):
         sql_ast = apply_graph_rewrites(expand_functions(sql_ast, role, state), graph_vars, graph)
         if calls_commands(sql_ast):
             sql_ast = await put_command_rows(sql_ast, role, state, [params[n] for n in ordered])
+        # DuckDB takes a list parameter as IN's right side; PostgreSQL has no such form.
+        listed = [
+            i for i in sql_ast.find_all(exp.In) if isinstance(i.args.get("field"), exp.Parameter)
+        ]
+        assert not listed, f"no PostgreSQL statement: {listed[0].sql()}"
         sql = sql_ast.sql(dialect="postgres")
         cur = reads.execute(transpile_to_duckdb(sql, generated=False), [params[n] for n in ordered])
         names = [d[0] for d in cur.description]
