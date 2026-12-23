@@ -8,9 +8,10 @@
 // keeps, a login of the log's own where it has one.
 
 import { Alert, Checkbox, Switch, Text, TextInput } from "@mantine/core";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { FieldGroup, FormChecks, FormField, ReadRow } from "../../components/form/FormLayout";
 import { useFormRead } from "../../components/form/formRead";
+import { RelativeTime } from "../../components/RelativeTime";
 import { LogFields } from "./LogFields";
 import { useHeldLogs } from "./useHeldLogs";
 import { useLogCatalog } from "./useLogCatalog";
@@ -48,13 +49,18 @@ export function HeldLogFields({ type, sourceId, log, setLog }: Props) {
   const failed = status?.error ?? error;
   const stands =
     status &&
-    (status.read_at === null
-      ? t("logsFields.neverRead", { table: status.table })
-      : t("logsFields.lastRead", {
+    (status.read_at === null ? (
+      t("logsFields.neverRead", { table: status.table })
+    ) : (
+      <Trans
+        i18nKey="logsFields.lastRead"
+        values={{
           table: status.table,
-          at: new Date(status.read_at).toLocaleString(i18n.language),
           rows: (status.rows ?? 0).toLocaleString(i18n.language),
-        }));
+        }}
+        components={{ at: <RelativeTime value={status.read_at} /> }}
+      />
+    ));
   return (
     <>
       <FormChecks>

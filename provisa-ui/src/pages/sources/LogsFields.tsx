@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Select } from "../../components/Select";
 import { FieldGroup, FormField } from "../../components/form/FormLayout";
+import { detailHref } from "../../components/list/useDetailParam";
 import { useSources } from "../../hooks/useAdminQueries";
 import { LogFields } from "./LogFields";
 import { useLogCatalog } from "./useLogCatalog";
@@ -53,7 +54,7 @@ export function LogsFields({ fields, setFields, onOpenHolder }: Props) {
               {at > 0 && ", "}
               <Anchor
                 component={Link}
-                to={`/sources?expanded=${encodeURIComponent(s.id)}&section=settings`}
+                to={detailHref("sources", s.id, "settings")}
                 size="sm"
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey) return; // to a tab of its own

@@ -4628,7 +4628,7 @@
   "zh/logsFields.json::logsFields.group.web": "Web servers and proxies",
   "zh/logsFields.json::logsFields.heldLink": "Sources",
   "zh/logsFields.json::logsFields.heldNote": "The log of a registered source is switched on from that source:",
-  "zh/logsFields.json::logsFields.lastRead": "{{table}}: {{rows}} rows, last read {{at}}",
+  "zh/logsFields.json::logsFields.lastRead": "{{table}}: {{rows}} rows, last read <at/>",
   "zh/logsFields.json::logsFields.linePrefix": "Line prefix",
   "zh/logsFields.json::logsFields.linePrefixHelp": "The server's log_line_prefix, for its plain log files; leave empty for PostgreSQL's default.",
   "zh/logsFields.json::logsFields.loadingFormats": "Loading formats…",

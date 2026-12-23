@@ -174,6 +174,11 @@ describe("HeldLogFields", () => {
     expect(
       await screen.findByText(/orders_pg_query_log: 1,234 rows, last read/),
     ).toBeInTheDocument();
+    // The time is a RelativeTime (REQ-2277 rule 13), in the sentence.
+    expect(screen.getByTestId("held-log-status").querySelector("time")).toHaveAttribute(
+      "datetime",
+      STATUS.read_at,
+    );
     expect(screen.getByTestId("held-log-error")).toHaveTextContent("no privilege");
   });
 
