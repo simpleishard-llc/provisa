@@ -181,6 +181,20 @@ class FakeRuntime:
             ).fetchall()
         )
 
+    async def place_rows(self, placed, *, reason) -> None:
+        """The store's one transaction (``EngineBackend.place_rows``)."""
+        self.con.execute("BEGIN TRANSACTION")
+        try:
+            for statement in (s for rows in placed for s in rows.statements()):
+                self.con.execute(self.engine_physical(statement))
+        except BaseException:
+            self.con.execute("ROLLBACK")
+            raise
+        self.con.execute("COMMIT")
+
+    async def lays_out_placed_rows(self, *, schema, table) -> bool:
+        return True
+
 
 class Signals:
     def __init__(self) -> None:

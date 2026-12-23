@@ -775,6 +775,13 @@ def addressed_sql(pg_sql: str, routes) -> str:
     return tree.sql(dialect="postgres") if addressed_replicas(tree, routes) else pg_sql
 
 
+def finishing(resolution: Any) -> list[Any]:
+    """Every statement of an entity ``resolution`` after its labels settle, in the order a store
+    that commits an entity's links together runs them (``runner._resolve``)."""
+    placed = [s for rows in resolution.placed() for s in rows.statements()]
+    return [*resolution.aside(), *resolution.served(), *placed, *resolution.cleared()]
+
+
 def store_ref(store: Any, table: Any) -> str:
     """Entity store table ``table`` (an entity view, ``ServedTable``, stored as its materialized
     view is, or a store table) as DuckDB SQL names it, for a test's own read of the store: the

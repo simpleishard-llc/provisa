@@ -16,6 +16,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+import sqlglot.expressions as exp
+
 from provisa.federation.clickhouse_runtime import (
     TYPED_PARAMETERS,
     ClickHouseFederationRuntime,
@@ -24,7 +26,7 @@ from provisa.federation.clickhouse_runtime import (
 from provisa.federation.native_backend import NativeEngineBackend
 
 if TYPE_CHECKING:
-    import sqlglot.expressions as exp
+    from provisa.federation.placed_rows import PlacedRows
 
 
 class ClickHouseBackend(NativeEngineBackend):
@@ -61,6 +63,62 @@ class ClickHouseBackend(NativeEngineBackend):
             return ClickHouseFederationRuntime.from_url(url)
         # No URL configured → embedded chdb (in-process, no server).
         return ClickHouseFederationRuntime.embedded()
+
+    def lower_physical(self, pg: str | exp.Expr, *, generated: bool) -> exp.Expr:
+        """The plain lowering; a table whose rows are replaced by a column's value is created
+        partitioned by it (:meth:`place_rows`)."""
+        from provisa.federation.placed_rows import partitioned_by
+
+        return super().lower_physical(
+            pg if isinstance(pg, str) else partitioned_by(pg), generated=generated
+        )
+
+    async def place_rows(
+        self, state: Any, runtime: Any, placed: Sequence[PlacedRows], *, reason: str
+    ) -> None:
+        """ClickHouse has no transaction over two statements. The new rows are written into a
+        table made as ``table`` is, whose partition of the key value then replaces ``table``'s in
+        one statement (``REPLACE PARTITION``, which with no such rows removes the partition): one
+        step a table."""
+        from provisa.federation.clickhouse_store import drop_table_ddl
+        from provisa.federation.clickhouse_quoting import ch_ident, ch_lit
+        from provisa.federation.execution_auth import run_as_system
+        from provisa.federation.replica_target import build_table_name
+
+        clickhouse = self._runtime_for(state)
+        run, backend = clickhouse._land_guard.run, clickhouse._backend
+
+        async def command(sql: str) -> None:
+            await run(lambda: backend.command(sql))
+
+        for rows in placed:
+            database, name = rows.table.db, rows.table.name
+            # One aside table per key value: entities of one domain are refreshed side by side.
+            aside = build_table_name(f"{name}|{rows.key}|{rows.value}")
+            table, beside = ch_ident(database, name), ch_ident(database, aside)
+            await command(drop_table_ddl((database, aside)))
+            await command("CREATE TABLE " + beside + " AS " + table)
+            if rows.rows is not None:
+                node = exp.table_(aside, db=database, quoted=True)
+                await run_as_system(runtime, runtime.engine_physical(rows.added_to(node)), reason)
+            # REQ-913: writer, SQLGlot writes no REPLACE PARTITION ... FROM for ClickHouse; the
+            # names are ch_ident and the value ch_lit.
+            replace = " REPLACE PARTITION " + ch_lit(rows.value) + " FROM "
+            await command("ALTER TABLE " + table + replace + beside)
+            await command(drop_table_ddl((database, aside)))
+
+    async def lays_out_placed_rows(self, state: Any, *, schema: str, table: str) -> bool:
+        """Whether the table is partitioned: one made before its rows were replaced by partition
+        is not, and ClickHouse changes no table's partitioning in place."""
+        from provisa.federation.clickhouse_store import system_rows
+
+        clickhouse = self._runtime_for(state)
+        rows = await clickhouse._land_guard.run(
+            lambda: system_rows(
+                clickhouse._backend, "tables", "partition_key", database=schema, name=table
+            )
+        )
+        return bool(rows) and bool(rows[0][0])
 
     def replica_target(self, state: Any, *, address: Any, args: Any, engine: Any) -> Any:
         """A replica in this engine's own ClickHouse store: Arrow batches into a build table,

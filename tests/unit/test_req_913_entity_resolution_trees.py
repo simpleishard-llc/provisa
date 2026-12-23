@@ -49,6 +49,7 @@ from provisa.federation.runtime import EngineRuntime
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.transpile import transpile
 from tests.unit.test_req_913_store_trees import ENGINES, _refuse_parse, _runtime
+from tests.helpers import finishing
 
 FIXTURE = Path(__file__).with_name("req_913_fixtures") / "entity_resolution_former.json"
 FORMER: dict[str, list[str]] = json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -208,7 +209,7 @@ def _built() -> dict[str, list[exp.Expr]]:
         while (statements := r.next_stage()) is not None:
             stage += 1
             out[f"{name}/next_{stage}"] = list(statements)
-        out[f"{name}/finish"] = r.finish()
+        out[f"{name}/finish"] = finishing(r)
     return out
 
 
@@ -251,11 +252,11 @@ def _hub_values_built() -> dict[str, list[exp.Expr]]:
     out: dict[str, list[exp.Expr]] = {}
     for name, (entity, groundings, domains) in HUB_VALUES_CASES.items():
         r = Resolution(entity, groundings, [], TARGETS, domains, now=NOW)
-        # Named as Resolution.finish names them (``_named``).
-        out[f"{name}/hub"] = [_named(x) for x in r._hub()]
+        # Named as Resolution.aside and served name them (``_named``).
+        out[f"{name}/hub"] = [_named(x) for x in (r._staged_hub(), *r._hub())]
         out[f"{name}/values"] = [_named(x) for x in r._values()]
         out[f"{name}/weights"] = [_named(x) for x in r._weights()]
-        out[f"{name}/blocking"] = [_named(x) for x in r._blocking()]
+        out[f"{name}/blocking"] = [_named(x) for x in (*r._staged_blocks(), *r._blocking())]
     customer, party = Entity(name="customer"), Entity(name="party")
     out["broader/both"] = broader_statements(customer, party, ["crm"], ["crm", "ap"], TARGETS)
     out["broader/none"] = broader_statements(customer, party, ["crm"], [], TARGETS)
@@ -276,6 +277,11 @@ def _answer(render: Any) -> str:
         return f"refused: {refused}"
 
 
+#: What ClickHouse's link table says beyond the statement: laid out by entity, one entity's links
+#: are replaced in one step there (``placed_rows.partitioned_by``).
+_BY_ENTITY = " PARTITION BY COALESCE(entity, '')"
+
+
 def test_every_former_statement_has_its_tree():
     assert sorted(EVERY_BUILT) == sorted(EVERY_FORMER)
     assert [len(EVERY_BUILT[k]) for k in sorted(EVERY_BUILT)] == [
@@ -291,6 +297,8 @@ def test_each_resolution_statement_renders_as_its_former_text(key):
             was = _answer(
                 lambda r=runtime: _physical_text(r, sqlglot.parse_one(text, read="postgres"))
             )
+            if name == "clickhouse" and text.startswith('CREATE TABLE IF NOT EXISTS "links_'):
+                was += _BY_ENTITY
             assert _answer(lambda r=runtime: _physical_text(r, built.copy())) == was, (name, text)
         was = transpile(text, "duckdb", generated=False)
         assert transpile(built.copy(), "duckdb", generated=False) == was, text
@@ -331,6 +339,11 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     def replica_address(*, source_id: str, schema_name: str, table_name: str) -> Any:
         return SimpleNamespace(schema=schema_name, table=table_name)
 
+    async def place_rows(placed: Any, *, reason: str) -> None:
+        # How each store takes the step is tests/unit/test_placed_rows.py's.
+        sent.extend(_physical_text(runtime, s) for rows in placed for s in rows.statements())
+
+    monkeypatch.setattr(runtime, "place_rows", place_rows)
     monkeypatch.setattr(runtime, "execute_engine", execute_engine)
     monkeypatch.setattr(runtime, "replica_address", replica_address)
     return sent
