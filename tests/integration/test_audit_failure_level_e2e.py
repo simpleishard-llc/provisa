@@ -81,6 +81,7 @@ class _Deployment:
         self.on_file("CREATE TABLE parcels (id integer PRIMARY KEY, region text)")
         self.on_file(f"INSERT INTO parcels VALUES {', '.join(map(str, _SEED))}")
         columns = [{k: v for k, v in c.items() if k != "write_grants"} for c in orders["columns"]]
+        columns[1]["visible_to"] = [_ROLE]  # the analyst's read of it is a denial
         parcels = {
             "source_id": "files",
             "domain_id": "sales",
@@ -572,12 +573,12 @@ def test_a_grpc_read_that_fails_before_its_first_row_gets_its_outcome(guaranteed
     table at its PostgreSQL source, which is read there, and at the file only the engine reads."""
     table = {"direct": "orders", "engine": "parcels"}[route]
     alter = {"direct": guaranteed.run, "engine": guaranteed.on_file}[route]
-    assert _grpc(guaranteed.boot, table, False) == _IDS
+    assert _grpc(guaranteed.boot, table, False, _ROLE) == _IDS
     _until(lambda: guaranteed.newest_route() == route, f"the read did not go {route}")
     watched = _Watched(guaranteed)
     alter(f"ALTER TABLE {table} RENAME TO away")
     try:
-        assert _told(lambda: _grpc(guaranteed.boot, table, False)) is not None
+        assert _told(lambda: _grpc(guaranteed.boot, table, False, _ROLE)) is not None
         statuses = watched.statuses()
     finally:
         alter(f"ALTER TABLE away RENAME TO {table}")
@@ -601,8 +602,9 @@ def test_a_gap_open_at_a_stop_is_in_the_log_after_the_restart(restarted, away):
         )[0][0]
 
     def denied() -> None:
-        ungranted = "INSERT INTO sales.orders (id, region) VALUES (90, 'north')"
-        assert _told(lambda: _sql(restarted.boot, "analyst", ungranted)) is not None
+        hidden = "SELECT region FROM sales.parcels"
+        told = _told(lambda: _sql(restarted.boot, "analyst", hidden))
+        assert told is not None and told.startswith("403"), told
 
     denied()
     _until(lambda: denials() == 1, "a denial has no row in the log")
