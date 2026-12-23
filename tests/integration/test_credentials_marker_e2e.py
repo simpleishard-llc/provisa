@@ -203,8 +203,15 @@ async def test_a_type_not_signed_in_to_when_it_is_saved_says_so_when_it_is_read(
     marker,
     caplog,
     otel_spans,
+    monkeypatch,
 ):
     """SQLAlchemy's drivers, and a type with no driver, connect at the first read."""
+    from provisa.executor.drivers import registry
+
+    # The test PostgreSQL has no certificate, and Redshift's dialect sends no password without
+    # one: the same driver under PostgreSQL's dialect does.
+    made = registry._make_sqlalchemy
+    monkeypatch.setattr(registry, "_make_sqlalchemy", lambda _name: made("postgresql+psycopg2"))
     name = f"MARKER_{server.type.upper()}"
     source_id = f"req2457_{server.type}"
     with caplog.at_level(logging.DEBUG):
@@ -215,9 +222,7 @@ async def test_a_type_not_signed_in_to_when_it_is_saved_says_so_when_it_is_read(
         assert result["success"] is True, result
         told = answered.json()
         failed = told.get("errors") or told["data"]["mongoPipelinePreview"]["error"]
-        assert failed, answered.text
-        if server.type == "mongodb":
-            assert "the sign-in failed" in failed
+        assert "the sign-in failed" in str(failed), answered.text
         _expect_nowhere(marker, name, [saved, answer, answered.text], caplog, otel_spans)
     finally:
         await _delete(client, source_id)

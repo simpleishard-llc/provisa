@@ -194,6 +194,7 @@ def carries_credential(value: Any, name: str = "") -> bool:
         return any(carries_credential(held, name) for held in value)
     if not isinstance(value, str) or not value:
         return False
+    name = name.removesuffix("_ref")  # a stored source's ``password_ref`` may be the value itself
     return holds_secret(name) or _REFERENCE.search(value) is not None or _in_address(value)
 
 
@@ -262,12 +263,42 @@ def told(exc: BaseException, *, credential: bool) -> str:
     return failure.text
 
 
-def query_failure(exc: BaseException) -> str:
-    """What a preview of a query says of ``exc``: the kind of a connection that failed, whose
-    driver's text may hold the credential, else the store's own words on the query, which are what
-    its writer corrects it by."""
-    found = kind(exc)
-    return _WORDS[found] if found in _WORDS else f"{type(exc).__name__}: {exc}"
+def _of_the_query(exc: BaseException) -> bool:
+    """Whether ``exc`` is about the query and not the connection: Provisa's own check of it, or
+    the store's answer to one it read. The classes are named one by one, and exactly: a subclass,
+    or any other error, may repeat what the store or its driver was given."""
+    from azure.cosmos.exceptions import CosmosHttpResponseError
+    from qdrant_client.http.exceptions import UnexpectedResponse
+
+    from provisa.core.parameter_values import ParameterValueRefused
+    from provisa.cosmosdb.table import CosmosTableRefused
+    from provisa.elasticsearch.native_query import NativeSearchRefused
+    from provisa.mongodb.fetch import query_refused
+    from provisa.mongodb.native_query import NativeQueryRefused
+    from provisa.mongodb.pipeline_rows import PipelineOutputMismatch
+    from provisa.qdrant.table import QdrantTableRefused
+    from provisa.sparql.reasoning import ReasonerFailed, SelfReadRefused
+
+    if isinstance(exc, (CosmosHttpResponseError, UnexpectedResponse)):
+        return exc.status_code == 400
+    return query_refused(exc) or type(exc) in (
+        CosmosTableRefused,
+        NativeQueryRefused,
+        NativeSearchRefused,
+        ParameterValueRefused,
+        PipelineOutputMismatch,
+        QdrantTableRefused,
+        ReasonerFailed,
+        SelfReadRefused,
+    )
+
+
+def query_failure(exc: BaseException, *, credential: bool) -> str:
+    """What a preview of a query says of ``exc``: for a source that carries a ``credential``, the
+    words on the query, which are what its writer corrects it by, and of anything else its kind."""
+    if not credential or (kind(exc) == OTHER and _of_the_query(exc)):
+        return f"{type(exc).__name__}: {exc}"
+    return told(exc, credential=True)
 
 
 class SourceNotRead(ApiError):

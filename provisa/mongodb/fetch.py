@@ -274,6 +274,13 @@ def fetch_rows_by_keys(
         ]
 
 
+def query_refused(exc: BaseException) -> bool:
+    """Whether ``exc`` is the server's answer to a command it read, and no other failure."""
+    from pymongo.errors import OperationFailure
+
+    return type(exc) is OperationFailure
+
+
 class ChangeStreamsUnavailable(ValueError):
     """A MongoDB table's change feed was asked for (change signal ``native``) on a server that
     serves no change streams: a standalone mongod. Change streams need a replica set (or a

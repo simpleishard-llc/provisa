@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from provisa.api.admin._connection_failure import query_failure
+from provisa.api.admin._connection_failure import carries_credential, query_failure, told
 from provisa.core.http_failure import describe_http_failure
 from provisa.codesource.languages import CODE_SOURCE_TYPES
 from provisa.core.schema_org import sources
@@ -139,9 +139,11 @@ async def preview_sparql(conn: "Connection", source_id: str, query: str) -> "Que
     try:
         results = await probe_endpoint(cfg, query)
     except httpx.HTTPError as exc:
+        if carries_credential(row):  # REQ-2457
+            return QueryPreviewType(error=told(exc, credential=True))
         return QueryPreviewType(error=describe_http_failure(exc))
     except ValueError as exc:
-        return QueryPreviewType(error=f"{type(exc).__name__}: {exc}")
+        return QueryPreviewType(error=query_failure(exc, credential=carries_credential(row)))
     columns = infer_columns(results)
     if not columns:
         return QueryPreviewType(
@@ -190,7 +192,7 @@ async def _preview_inferred(
             ttl=0,
         )
     except (reasoning.ReasonerFailed, httpx.HTTPError) as exc:
-        return QueryPreviewType(error=query_failure(exc))
+        return QueryPreviewType(error=query_failure(exc, credential=carries_credential(row)))
     kind = found.signature.kind(iri)
     if kind is None:
         return QueryPreviewType(error=f"<{iri}> is not a class or property the axioms name")
@@ -254,7 +256,7 @@ async def preview_pipeline(
 
         docs = await asyncio.to_thread(_run)
     except Exception as exc:  # allow-blind-except: a preview reports every failure as its error
-        return QueryPreviewType(error=query_failure(exc))
+        return QueryPreviewType(error=query_failure(exc, credential=carries_credential(row)))
     return QueryPreviewType(
         rows=[
             json.loads(json_util.dumps(d, json_options=json_util.RELAXED_JSON_OPTIONS))
@@ -288,7 +290,7 @@ async def preview_qdrant_search(
         source = next(s for s in await registered_sources(state, conn) if s.id == source_id)
         docs, columns = await preview_search(state, source, native_query, arguments, PREVIEW_ROWS)
     except Exception as exc:  # allow-blind-except: a preview reports every failure as its error
-        return QueryPreviewType(error=query_failure(exc))
+        return QueryPreviewType(error=query_failure(exc, credential=carries_credential(row)))
     return QueryPreviewType(
         rows=[json.loads(json.dumps(d, default=str)) for d in docs],
         columns=[
@@ -338,7 +340,7 @@ async def preview_cosmos_query(
             )[:PREVIEW_ROWS]
         )
     except Exception as exc:  # allow-blind-except: a preview reports every failure as its error
-        return QueryPreviewType(error=query_failure(exc))
+        return QueryPreviewType(error=query_failure(exc, credential=carries_credential(row)))
     return QueryPreviewType(
         rows=[json.loads(json.dumps(d, default=str)) for d in docs],
         columns=[
@@ -395,7 +397,7 @@ async def preview_es_search(
 
         docs, columns = await asyncio.to_thread(_run)
     except Exception as exc:  # allow-blind-except: a preview reports every failure as its error
-        return QueryPreviewType(error=query_failure(exc))
+        return QueryPreviewType(error=query_failure(exc, credential=carries_credential(row)))
     return QueryPreviewType(
         rows=[json.loads(json.dumps(d, default=str)) for d in docs],
         columns=[

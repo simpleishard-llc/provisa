@@ -27,7 +27,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from provisa.api.admin._connection_failure import carries_credential, said
+from provisa.api.admin._connection_failure import SourceNotRead, carries_credential, said
 from provisa.api.errors import ApiError
 
 from provisa.core.schema_org import sources
@@ -283,10 +283,15 @@ async def _call_discover(
             )
         driver = cast(_SampleableDriver, source_pools.get(source_id))
         collection = hints.collection or "default"
-        sample_docs = driver.sample_documents(
-            collection=collection,
-            limit=hints.sample_limit,
-        )
+        try:
+            sample_docs = driver.sample_documents(
+                collection=collection,
+                limit=hints.sample_limit,
+            )
+        except Exception as e:
+            if not carries_credential(row):
+                raise
+            raise SourceNotRead(source_id, said(e, credential=True)) from None  # REQ-2457
         return adapter.discover_schema(sample_docs, collection)
 
     if source_type == "elasticsearch":
@@ -302,13 +307,14 @@ async def _call_discover(
         try:
             properties = adapter.fetch_index_mapping(row["host"], int(row["port"]), index)
         except Exception as e:
+            why = said(e, credential=carries_credential(row)).text  # REQ-2457
             raise ApiError(
                 502,
                 "discovery.elasticsearch_mapping_failed",
-                f"Failed to read Elasticsearch mapping for index {index!r}: {e}",
+                f"Failed to read Elasticsearch mapping for index {index!r}: {why}",
                 index=index,
-                error=str(e),
-            )
+                error=why,
+            ) from None
         return adapter.discover_schema(properties)
 
     if source_type == "cassandra":
@@ -332,14 +338,15 @@ async def _call_discover(
                 table,
             )
         except Exception as e:
+            why = said(e, credential=carries_credential(row)).text  # REQ-2457
             raise ApiError(
                 502,
                 "discovery.cassandra_metadata_failed",
-                f"Failed to read Cassandra metadata for {keyspace}.{table}: {e}",
+                f"Failed to read Cassandra metadata for {keyspace}.{table}: {why}",
                 keyspace=keyspace,
                 table=table,
-                error=str(e),
-            )
+                error=why,
+            ) from None
         return adapter.discover_schema(meta)
 
     if source_type == "prometheus":
@@ -362,13 +369,14 @@ async def _call_discover(
             )
             return metric_columns(conn, metric)
         except Exception as e:
+            why = said(e, credential=carries_credential(row)).text  # REQ-2457
             raise ApiError(
                 502,
                 "discovery.prometheus_metadata_failed",
-                f"Failed to read Prometheus metadata for metric {metric!r}: {e}",
+                f"Failed to read Prometheus metadata for metric {metric!r}: {why}",
                 metric=metric,
-                error=str(e),
-            )
+                error=why,
+            ) from None
 
     if source_type == "pinot":
         # REQ-1730: a table hint (required) plus a live query against the broker — see
@@ -390,13 +398,14 @@ async def _call_discover(
             )
             columns = table_columns(conn, table)
         except Exception as e:
+            why = said(e, credential=carries_credential(row)).text  # REQ-2457
             raise ApiError(
                 502,
                 "discovery.pinot_metadata_failed",
-                f"Failed to read Pinot schema for table {table!r}: {e}",
+                f"Failed to read Pinot schema for table {table!r}: {why}",
                 table=table,
-                error=str(e),
-            )
+                error=why,
+            ) from None
         return adapter.discover_schema(columns)
 
     if source_type == "druid":
@@ -415,13 +424,14 @@ async def _call_discover(
             conn = DruidConnection.build(row.get("host"), row.get("port"))
             columns = table_columns(conn, table)
         except Exception as e:
+            why = said(e, credential=carries_credential(row)).text  # REQ-2457
             raise ApiError(
                 502,
                 "discovery.druid_metadata_failed",
-                f"Failed to read Druid schema for table {table!r}: {e}",
+                f"Failed to read Druid schema for table {table!r}: {why}",
                 table=table,
-                error=str(e),
-            )
+                error=why,
+            ) from None
         return adapter.discover_schema(columns)
 
     if source_type == "hive_s3":

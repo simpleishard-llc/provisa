@@ -860,6 +860,7 @@
   "fr/chatCredentials.json::chatCredentials.field.client_secret": "Client secret",
   "fr/chatCredentials.json::chatCredentials.field.gcs_secret_key": "GCS secret key",
   "fr/chatCredentials.json::chatCredentials.field.iceberg_catalog_password": "Catalog password",
+  "fr/chatCredentials.json::chatCredentials.field.log.query.credential.password": "Query log password",
   "fr/chatCredentials.json::chatCredentials.field.password": "Password",
   "fr/chatCredentials.json::chatCredentials.field.refresh_token": "Refresh token",
   "fr/chatCredentials.json::chatCredentials.field.sas_token": "SAS token",

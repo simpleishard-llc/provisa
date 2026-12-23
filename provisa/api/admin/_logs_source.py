@@ -13,6 +13,7 @@ import json
 import os
 from typing import TYPE_CHECKING, Any
 
+from provisa.api.admin._connection_failure import carries_credential, said
 from provisa.api.admin.types import MutationResult
 from provisa.api.engine_error_names import client_text, client_value
 
@@ -96,15 +97,19 @@ async def logs_notes(input: SourceInput) -> MutationResult | None:
         try:
             await KeptLog(state, source, log).sample(1)
         except LogUnreadable as exc:
-            notes.append(client_text(str(exc)))
+            note, cause = str(exc), exc.__cause__
+            if cause is not None and carries_credential(source.model_dump()):
+                # REQ-2457: the source's own words end the note, and may hold its credential.
+                note = note.removesuffix(str(cause)) + said(cause, credential=True).text
+            notes.append(client_text(note))
     if not notes:
         return None
-    said = "; ".join(notes)
+    noted = "; ".join(notes)
     return MutationResult(
         success=True,
-        message=f"Source {input.id!r} saved: {said}",
+        message=f"Source {input.id!r} saved: {noted}",
         code="schema.logs_saved_with_notes",
-        params={"source": input.id, "notes": said},
+        params={"source": input.id, "notes": noted},
     )
 
 

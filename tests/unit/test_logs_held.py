@@ -689,6 +689,21 @@ async def test_a_refused_history_is_told_at_the_save_by_the_name_of_the_table(ad
     assert await logs_notes(_input(_warehouse({"on": False}))) is None
 
 
+async def test_a_refused_history_does_not_repeat_the_sources_credential(admin, snowflake):
+    """REQ-2457 rule 6: what the driver says may hold what it was given."""
+    from provisa.api.admin._logs_source import logs_notes
+
+    admin.registered[:] = [
+        s.model_copy(update={"password": "zq7-Marker"}) if s.id == "warehouse" else s
+        for s in admin.registered
+    ]
+    snowflake.refuses = "Incorrect username or password: zq7-Marker"
+    told = await logs_notes(_input(_warehouse(ON)))
+    assert told is not None and "the sign-in failed" in told.message
+    assert "SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY could not be read" in told.message
+    assert "zq7-Marker" not in f"{told.message}{told.params}"
+
+
 async def test_two_logs_that_read_one_file_are_told_of_when_either_is_saved(admin, root):
     from provisa.api.admin._logs_source import logs_notes
 

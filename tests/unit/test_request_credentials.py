@@ -125,7 +125,12 @@ class TestTheForm:
         texts = Path(__file__).parents[2] / "provisa-ui/src/i18n/locales/en/chatCredentials.json"
         labels = json.loads(texts.read_text())["chatCredentials"]["field"]
         asked = {name for d in st.source_types() for name in rc.secret_fields(d)}
-        assert asked and not asked - set(labels)
+        assert asked
+        for name in asked:  # a dotted name is looked up a level at a time, as i18next does
+            held = labels
+            for part in name.split("."):
+                held = held[part]
+            assert isinstance(held, str), name
 
     def test_a_field_that_only_chooses_the_kind_of_sign_in_is_not_a_secret(self):
         assert rc.secret_fields(st.source_type("cosmosdb")) == ["password"]

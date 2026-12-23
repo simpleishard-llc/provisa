@@ -28,6 +28,7 @@ import pytest
 
 from provisa.api.admin import _connection_failure as cf
 from provisa.api.admin.discovery_resilience import discovery_fallback
+from provisa.api.errors import ApiError
 from tests.unit.test_landing_ttl_admin import _db, _mutation, _source_input
 
 #: One no redaction could guess, and a word it lets through as common.
@@ -101,6 +102,7 @@ def test_a_source_without_a_credential_keeps_the_drivers_words():
         ({"path": "https://u:p@h/x"}, True),
         ({"path": "https://h/x?api_key=1"}, True),
         ({"username": "${secret:KEY}"}, True),
+        ({"password_ref": "x"}, True),
         ({"host": "h", "username": "ro", "password": ""}, False),
     ],
 )
@@ -227,12 +229,71 @@ async def test_a_listing_that_fails_says_so_without_it(monkeypatch, caplog, mark
 
 
 @pytest.mark.parametrize("marker", MARKERS)
-def test_a_preview_keeps_the_stores_words_on_the_query_alone(marker):
-    for expected, exc in _drivers(marker):
-        if expected != cf.OTHER:
-            assert not [form for form in _forms(marker) if form in cf.query_failure(exc)], exc
-    unknown_stage = _coded("OperationFailure", "Unrecognized pipeline stage name: '$mach'")
-    assert "$mach" in cf.query_failure(unknown_stage)
+def test_a_preview_repeats_no_driver(marker, caplog):
+    with caplog.at_level(logging.DEBUG):
+        for _, exc in _drivers(marker):
+            told = cf.query_failure(exc, credential=True) + caplog.text
+            assert not [form for form in _forms(marker) if form in told], exc
+
+
+def test_a_preview_keeps_the_words_on_the_query():
+    from pymongo.errors import OperationFailure
+
+    from provisa.mongodb.native_query import NativeQueryRefused
+
+    unknown = OperationFailure("Unrecognized pipeline stage name: '$mach'", 40324)
+    assert "$mach" in cf.query_failure(unknown, credential=True)
+    half = NativeQueryRefused("preview", "the native query is not Extended JSON")
+    assert "not Extended JSON" in cf.query_failure(half, credential=True)
+    assert "anything" in cf.query_failure(ValueError("anything"), credential=False)
+
+
+#: Each discovery that connects with a source's settings: its hints, and what it connects with.
+_DISCOVERIES = {
+    "mongodb": ({"collection": "c"}, None),
+    "elasticsearch": ({"index": "i"}, None),
+    "cassandra": ({"keyspace": "k", "table": "t"}, "provisa.cassandra.fetch.table_metadata"),
+    "prometheus": ({"metric": "m"}, "provisa.prometheus.fetch.metric_columns"),
+    "pinot": ({"table": "t"}, "provisa.pinot.fetch.table_columns"),
+    "druid": ({"table": "t"}, "provisa.druid.fetch.table_columns"),
+    "hive_s3": ({"schema_name": "s", "table": "t"}, "provisa.hive.fetch.HiveS3Connection.build"),
+    "kafka": (
+        {"topic": "t", "schema_registry_url": "http://r"},
+        "provisa.kafka.schema_registry.discover_topic_columns",
+    ),
+}
+
+
+@pytest.mark.parametrize("source_type", _DISCOVERIES)
+async def test_a_discovery_that_fails_says_so_without_it(monkeypatch, caplog, source_type):
+    from provisa.api.admin import discovery_schema as ds
+
+    marker = MARKERS[0]
+    hints, connects = _DISCOVERIES[source_type]
+    fails = MagicMock(side_effect=_coded("OddError", f"dsn {marker}"))
+    adapter = MagicMock()
+    if connects is None:
+        adapter.fetch_index_mapping = fails
+        pools = MagicMock(**{"get.return_value.sample_documents": fails})
+        monkeypatch.setattr(ds, "_get_source_pool", lambda: pools)
+    else:
+        monkeypatch.setattr(connects, fails)
+    row = {
+        "id": "s",
+        "type": source_type,
+        "host": "h",
+        "port": 9042,
+        "database": "s3://b/w",
+        "username": "u",
+        "password_ref": marker,
+        "mapping": {},
+        "federation_hints": {},
+    }
+    with caplog.at_level(logging.DEBUG), pytest.raises(ApiError) as raised:
+        await ds._call_discover(adapter, source_type, row, ds.DiscoverRequest(**hints))
+    fails.assert_called()
+    assert raised.value.status_code == 502
+    assert marker not in f"{raised.value.detail}{raised.value.params}{caplog.text}"
 
 
 def test_provisas_own_words_on_a_server_are_told_with_a_credential_held():
