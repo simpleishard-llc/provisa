@@ -28,6 +28,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from provisa.api.admin._connection_failure import carries_credential, told
 from provisa.api.admin.capabilities import (
     require_capability_request,
     require_right_in_domains_request,
@@ -88,6 +89,17 @@ class DbtRegisterRequest(DbtSpec):
     connector_invocation_argument: str = ""
 
 
+def _carries(body: DbtSpec, token: str) -> bool:
+    """Whether reading the project's documents takes a credential (REQ-2457)."""
+    return carries_credential(
+        {
+            "token": body.token or token,
+            "location": body.location,
+            "run_results_location": body.run_results_location,
+        }
+    )
+
+
 async def _read_spec(body: DbtSpec, *, token: str = "") -> DbtManifest:
     """The manifest ``body`` points at; ``token`` is the held credential when none was entered."""
     try:
@@ -104,9 +116,11 @@ async def _read_spec(body: DbtSpec, *, token: str = "") -> DbtManifest:
     except NoCloudRun as exc:
         raise ApiError(422, "dbt.no_cloud_run", str(exc), job_id=body.job_id) from exc
     except Exception as exc:
+        carries = _carries(body, token)
+        why = told(exc, credential=carries)
         raise ApiError(
-            422, "dbt.manifest_unreadable", f"The manifest could not be read: {exc}"
-        ) from exc
+            422, "dbt.manifest_unreadable", f"The manifest could not be read: {why}"
+        ) from (None if carries else exc)
 
 
 async def _read_run_results(body: DbtSpec, *, token: str = "") -> RunResults | None:
@@ -127,9 +141,11 @@ async def _read_run_results(body: DbtSpec, *, token: str = "") -> RunResults | N
     except NotRunResults as exc:
         raise ApiError(422, "dbt.not_run_results", str(exc)) from exc
     except Exception as exc:
+        carries = _carries(body, token)
+        why = told(exc, credential=carries)
         raise ApiError(
-            422, "dbt.run_results_unreadable", f"The run results could not be read: {exc}"
-        ) from exc
+            422, "dbt.run_results_unreadable", f"The run results could not be read: {why}"
+        ) from (None if carries else exc)
 
 
 def _summary(manifest: DbtManifest) -> dict:
@@ -200,8 +216,10 @@ async def _save_source(conn: Connection, body: DbtRegisterRequest) -> None:
 async def register_dbt_source(request: Request, body: DbtRegisterRequest):
     """Add the source and hold its manifest. Nothing is registered until a steward does."""
     require_capability_request(request, "source_registration")
+    from provisa.api.admin._secret_hosts import require_saved_for
     from provisa.api.app import _rebuild_schemas, state
 
+    await require_saved_for(request, "dbt", body.model_dump())  # REQ-2457
     token = ""
     if body.spec == SPEC_CLOUD and not body.token:
         assert state.model_db is not None

@@ -608,7 +608,11 @@
       "tags_at_registration": "Colonne {{column}} : les étiquettes sont posées à l'enregistrement d'une table. Sur une table enregistrée, posez ou retirez plutôt l'étiquette.",
       "source_setting_null": "{{setting}} ne peut pas être null : omettez-le pour conserver la valeur de la source",
       "name_reserved_prefix": "Le nom '{{table}}' est réservé : les noms commençant par _provisa_ appartiennent à Provisa. Utilisez un autre nom.",
-      "source_column_reserved_prefix": "Le nom '{{table}}' est réservé : les noms commençant par _provisa_ appartiennent à Provisa. Pour enregistrer une colonne source de ce nom, donnez un alias à la colonne."
+      "source_column_reserved_prefix": "Le nom '{{table}}' est réservé : les noms commençant par _provisa_ appartiennent à Provisa. Pour enregistrer une colonne source de ce nom, donnez un alias à la colonne.",
+      "source_sign_in_failed": "Source « {{source}} » : la connexion a échoué. Le serveur n'a pas accepté le nom d'utilisateur ou l'identifiant secret.",
+      "source_host_unreachable": "Source « {{source}} » : le serveur est injoignable à cette adresse.",
+      "source_database_missing": "Source « {{source}} » : le serveur n'a pas cette base de données.",
+      "source_tls_failed": "Source « {{source}} » : aucune connexion sécurisée (TLS) n'a pu être établie avec le serveur."
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
@@ -616,7 +620,10 @@
       "name_refused": "{{name}} n'est pas un nom situé dans les secrets de cette organisation dans {{service}} : un nom est relatif à l'organisation et ne peut pas en sortir",
       "name_too_long": "{{name}} est un nom trop long : avec le préfixe de cette organisation il compte {{length}} caractères, et {{service}} en accepte au plus {{limit}}",
       "org_not_found": "Organisation « {{org_id}} » introuvable",
-      "still_referenced": "{{name}} est encore nommé par {{count}} valeur(s) stockée(s) dans cette organisation. Modifiez ou retirez chacune, puis supprimez-le de nouveau."
+      "still_referenced": "{{name}} est encore nommé par {{count}} valeur(s) stockée(s) dans cette organisation. Modifiez ou retirez chacune, puis supprimez-le de nouveau.",
+      "exists": "Un secret nommé {{name}} existe déjà.",
+      "other_host": "Un secret de cette source a été enregistré pour un autre hôte, et son utilisation ici n'a pas été confirmée. Rien n'a été enregistré.",
+      "confirmation_malformed": "La confirmation de l'hôte d'un secret n'a pas la forme attendue."
     },
     "security": {
       "unknown_mode": "mode de sécurité « {{mode}} » inconnu",

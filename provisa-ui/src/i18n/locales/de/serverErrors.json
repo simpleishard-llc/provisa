@@ -608,7 +608,11 @@
       "tags_at_registration": "Spalte {{column}}: Tags werden bei der Registrierung einer Tabelle gesetzt. Setzen oder entfernen Sie an einer registrierten Tabelle stattdessen das einzelne Tag.",
       "source_setting_null": "{{setting}} darf nicht null sein: Lassen Sie es weg, um den Wert der Quelle beizubehalten",
       "name_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Verwenden Sie einen anderen Namen.",
-      "source_column_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Um eine Quellspalte dieses Namens zu registrieren, geben Sie der Spalte einen Alias."
+      "source_column_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Um eine Quellspalte dieses Namens zu registrieren, geben Sie der Spalte einen Alias.",
+      "source_sign_in_failed": "Quelle '{{source}}': Die Anmeldung ist fehlgeschlagen. Der Server hat den Benutzernamen oder die Zugangsdaten nicht akzeptiert.",
+      "source_host_unreachable": "Quelle '{{source}}': Der Server ist unter dieser Adresse nicht erreichbar.",
+      "source_database_missing": "Quelle '{{source}}': Der Server hat keine solche Datenbank.",
+      "source_tls_failed": "Quelle '{{source}}': Es konnte keine sichere Verbindung (TLS) zum Server hergestellt werden."
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -616,7 +620,10 @@
       "name_refused": "{{name}} ist kein Name innerhalb der Secrets dieser Organisation in {{service}}: Ein Name ist relativ zur Organisation und kann sie nicht verlassen",
       "name_too_long": "{{name}} ist als Name zu lang: Mit dem Präfix dieser Organisation sind es {{length}} Zeichen, und {{service}} lässt höchstens {{limit}} zu",
       "org_not_found": "Organisation '{{org_id}}' nicht gefunden",
-      "still_referenced": "{{name}} wird noch von {{count}} gespeicherten Wert(en) in dieser Organisation genannt. Ändern oder entfernen Sie jeden davon und löschen Sie es dann erneut."
+      "still_referenced": "{{name}} wird noch von {{count}} gespeicherten Wert(en) in dieser Organisation genannt. Ändern oder entfernen Sie jeden davon und löschen Sie es dann erneut.",
+      "exists": "Ein Secret mit dem Namen {{name}} existiert bereits.",
+      "other_host": "Ein Secret dieser Quelle wurde für einen anderen Host gespeichert, und die Verwendung hier wurde nicht bestätigt. Es wurde nichts gespeichert.",
+      "confirmation_malformed": "Die Bestätigung des Hosts eines Secrets hat nicht die erwartete Form."
     },
     "security": {
       "unknown_mode": "unbekannter Sicherheitsmodus '{{mode}}'",

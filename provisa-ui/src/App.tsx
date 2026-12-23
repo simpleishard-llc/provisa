@@ -49,6 +49,7 @@ import { PlatformAdminWelcomeModal } from "./components/PlatformAdminWelcomeModa
 import { MaintenanceBanner } from "./components/MaintenanceBanner"; // REQ-1466
 import { LicenseBadge } from "./components/LicenseBadge";
 import { ChatPanel } from "./components/ChatPanel";
+import { SecretHostConfirm } from "./components/SecretHostConfirm";
 import { TraceDetailsHost } from "./components/telemetry/TraceDetailsHost";
 import { fetchSetupStatus } from "./api/setup";
 import { PollyProvider } from "./context/PollyContext";
@@ -983,6 +984,7 @@ function App() {
                                 <ChatPanel />
                               </div>
                               <TraceDetailsHost />
+                              <SecretHostConfirm />
                               {/* Persistent "Unregistered" indicator, distinct from REQ-1137's post-trial
                     nag: visible from day one whenever unlicensed, never gates anything. A row of
                     the shell below the page, so no page's content can sit under it. */}

@@ -96,7 +96,20 @@ def store(monkeypatch, platform):
     async def _describe(admin_db, org_id, name, *, owner_id):
         return held.get((owner_id, name))
 
-    async def _put(admin_db, org_id, name, value, *, owner_id, description=None, actor=None):
+    async def _put(
+        admin_db,
+        org_id,
+        name,
+        value,
+        *,
+        owner_id,
+        description=None,
+        actor=None,
+        hosts=None,
+        replace=True,
+    ):
+        if not replace and (owner_id, name) in held:  # REQ-2457
+            raise sr.secrets_store.SecretExists(held[(owner_id, name)])
         calls["put"].append((org_id, owner_id, name, value, actor))
         held[(owner_id, name)] = _info(name, owner_id)
         return held[(owner_id, name)]

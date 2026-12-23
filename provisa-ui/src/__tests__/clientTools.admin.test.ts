@@ -21,6 +21,7 @@ function context(confirmed: boolean, file: File | null = null): ClientToolContex
     runMutation: vi.fn(),
     presentChoice: vi.fn(),
     runAdminMutation: vi.fn(async () => ({ success: true, message: '{"createSource":{}}' })),
+    requestCredentials: vi.fn(),
     chooseFile: vi.fn(async () => file),
     changed: vi.fn(),
   };

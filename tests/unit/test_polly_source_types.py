@@ -82,12 +82,14 @@ class TestThePromptRule:
     def test_a_secret_is_never_asked_for_or_taken_in_the_chat(self):
         s = _flat(chat_mod._SYSTEM)
         assert "NEVER ask for a secret value in the chat" in s
-        assert "is set to a ${secret:NAME} reference" in s
+        # REQ-2457: the user enters it in the form request_credentials opens in the chat.
+        assert "for the fields the descriptor marks secret, call request_credentials" in s
+        assert "answers with a ${secret:NAME} reference for each field" in s
+        assert "If the user cancels the form, create no source" in s
         assert (
-            "the user enters the value itself in the Sources form or in the organization's "
-            "secrets" in s
+            "If the user types a credential into the chat anyway, do not use or repeat it: say it "
+            "was not used, and open the form with request_credentials instead" in s
         )
-        assert "If the user types a credential into the chat anyway, do not use it" in s
 
     def test_no_hand_kept_type_list_in_the_prompt(self):
         """The prompt names no type list of its own: a brand or stub only the registry knows is

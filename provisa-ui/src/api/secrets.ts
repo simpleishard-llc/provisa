@@ -46,6 +46,8 @@ export interface Secret {
   scope: Vault;
   /** What to paste into a connection field: `${secret:NAME}` or `${user:NAME}`. */
   reference: string;
+  /** The hosts it was entered for in Polly's form (REQ-2457); null for one saved elsewhere. */
+  hosts?: string[] | null;
 }
 
 export interface SecretsProvider {
@@ -97,18 +99,40 @@ export async function fetchSecrets(orgId: string, vault: Vault): Promise<Secrets
   return ok<SecretsState>(res, "load secrets");
 }
 
-/** Create or replace one secret — the same call, because the name is the identity. */
+/** REQ-2457: a secret saved with `replace: false` whose name is already stored. */
+export class SecretExists extends Error {
+  readonly secretName: string;
+  /** The hosts the stored one was entered for; null for one saved elsewhere. */
+  readonly hosts: string[] | null;
+  constructor(message: string, secretName: string, hosts: string[] | null) {
+    super(message);
+    this.name = "SecretExists";
+    this.secretName = secretName;
+    this.hosts = hosts;
+  }
+}
+
+/** Create or replace one secret — the same call, because the name is the identity. `replace: false`
+ *  creates only, and a name already stored is a SecretExists; `hosts` is what it is entered for. */
 export async function putSecret(
   orgId: string,
   vault: Vault,
   name: string,
-  body: { value: string; description?: string | null },
+  body: { value: string; description?: string | null; hosts?: string[]; replace?: boolean },
 ): Promise<Secret> {
   const res = await fetch(`${base(orgId, vault)}/${encodeURIComponent(name)}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+  if (res.status === 409) {
+    const data = await res.json();
+    const message = serverMessage(data, requestFailed("save secret", res.status));
+    if (data.code === "secrets.exists") {
+      throw new SecretExists(message, name, data.params?.hosts ?? null);
+    }
+    throw new Error(message);
+  }
   return ok<Secret>(res, "save secret");
 }
 

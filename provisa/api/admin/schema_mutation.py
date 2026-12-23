@@ -3850,6 +3850,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     params={"source": input.id},
                 )
 
+        from provisa.api.admin._secret_hosts import input_carries_credential, source_refusal
+
+        # REQ-2457: before anything is connected to with a secret saved for another host.
+        _host_refusal = await source_refusal(info, input)
+        if _host_refusal is not None:
+            return _host_refusal
+
         pool = await _get_pool()
         if input.type == "govdata":
             _err = await _another_govdata_source(pool, input) or await _validate_govdata_api_key(
@@ -3926,14 +3933,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 await count_source_moves(state, pool, input.id)
                 await _add_source_pool(state, input)
         except Exception as _conn_err:
-            logging.getLogger(__name__).exception(
-                "create_source: connection validation failed for %r", input.id
-            )
-            return MutationResult(
-                success=False,
-                message=f"Source {input.id!r}: connection validation failed: {_conn_err}",
-                code="schema.source_connection_failed",
-                params={"source": input.id, "error": client_text(str(_conn_err))},
+            from provisa.api.admin._connection_failure import connection_refusal
+
+            return connection_refusal(
+                input.id, _conn_err, credential=input_carries_credential(input)
             )
 
         from provisa.api.admin._change_feed import source_change_feed_refusal
@@ -4311,6 +4314,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     code="schema.source_not_found",
                     params={"source": input.id},
                 )
+            from provisa.api.admin._secret_hosts import source_refusal
+
+            # REQ-2457: before anything is connected to with a secret saved for another host.
+            _host_refusal = await source_refusal(info, input, stored=existing)
+            if _host_refusal is not None:
+                return _host_refusal
             _ttl_refusal = await landing_ttl_refusal(  # REQ-1907
                 _conn,
                 input.id,

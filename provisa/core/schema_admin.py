@@ -826,6 +826,9 @@ secrets_store = Table(
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("updated_by", Text, nullable=True),
+    # REQ-2457: the hosts it was entered for in Polly's credentials form, one a line
+    # (secret_hosts.kept). NULL: it was not entered there, and is held to no host.
+    Column("host", Text, nullable=True),
 )
 
 

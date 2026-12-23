@@ -10,9 +10,11 @@
 
 import { ApolloClient, InMemoryCache, HttpLink, ApolloLink } from "@apollo/client";
 import { get as idbGet, set as idbSet, del as idbDel } from "idb-keyval";
-import { finalize, map } from "rxjs/operators";
+import { from, of } from "rxjs";
+import { concatMap, finalize, map } from "rxjs/operators";
 import { currentBearer, ENV_HEADER, ORG_HEADER, selectedEnv } from "./lib/authFetch";
 import { currentActingRoles, ROLE_HEADER } from "./lib/actingRole";
+import { asksForHosts, confirmHosts, refusedUses } from "./lib/secretHostConfirm";
 import { getStored, removeStored, setStored, storageKey, storageScope } from "./lib/browserStorage";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
@@ -257,9 +259,30 @@ const schemaVersionLink = new ApolloLink((operation, forward) => {
   );
 });
 
+// REQ-2457: a source save refused because a secret of its was entered for another host is put to the
+// user and, on their yes, sent once more saying so.
+const secretHostLink = new ApolloLink((operation, forward) => {
+  const asking = asksForHosts(operation.query);
+  if (asking === null) return forward(operation);
+  operation.query = asking;
+  return forward(operation).pipe(
+    concatMap((response) => {
+      const uses = Object.values(response.data ?? {}).map(refusedUses)[0];
+      if (!uses) return of(response);
+      return from(confirmHosts(uses)).pipe(
+        concatMap((agreed) => {
+          if (agreed === null) return of(response);
+          operation.setContext(({ headers }) => ({ headers: { ...headers, ...agreed } }));
+          return forward(operation);
+        }),
+      );
+    }),
+  );
+});
+
 export const client = new ApolloClient({
   ssrMode: typeof window === "undefined",
-  link: ApolloLink.from([authLink, schemaVersionLink, httpLink]),
+  link: ApolloLink.from([authLink, secretHostLink, schemaVersionLink, httpLink]),
   cache,
   defaultOptions: {
     watchQuery: {

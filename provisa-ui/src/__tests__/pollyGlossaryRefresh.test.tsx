@@ -123,6 +123,7 @@ const ctx = (changed: (path: string) => void): ClientToolContext => ({
   runMutation: vi.fn(),
   presentChoice: vi.fn(),
   runAdminMutation: vi.fn(),
+  requestCredentials: vi.fn(),
   chooseFile: vi.fn(),
   changed,
 });

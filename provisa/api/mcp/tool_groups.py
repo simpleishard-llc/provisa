@@ -359,6 +359,8 @@ POLLY_RIGHTS_OF: dict[str, frozenset[str]] = {
     "refresh_mv": _TABLE_EDITOR,
     # code_uploads_router._guard
     "upload_code": frozenset({"source_registration"}),
+    # The secrets page's right (secrets_router._org_guard) and a source's: the call checks both.
+    "request_credentials": frozenset({"source_registration"}),
 }
 
 # Polly's tools that cover many actions, and the kinds of admin action each reaches. Offered when

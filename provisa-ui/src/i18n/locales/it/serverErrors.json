@@ -608,7 +608,11 @@
       "tags_at_registration": "Colonna {{column}}: i tag si mettono quando si registra una tabella. Su una tabella registrata, metta o tolga invece il singolo tag.",
       "source_setting_null": "{{setting}} non può essere null: omettilo per mantenere il valore dell'origine",
       "name_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Usa un altro nome.",
-      "source_column_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Per registrare una colonna di origine con quel nome, assegna un alias alla colonna."
+      "source_column_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Per registrare una colonna di origine con quel nome, assegna un alias alla colonna.",
+      "source_sign_in_failed": "Origine '{{source}}': accesso non riuscito. Il server non ha accettato il nome utente o la credenziale.",
+      "source_host_unreachable": "Origine '{{source}}': il server non è raggiungibile a quell'indirizzo.",
+      "source_database_missing": "Origine '{{source}}': il server non ha un database con quel nome.",
+      "source_tls_failed": "Origine '{{source}}': impossibile stabilire una connessione sicura (TLS) con il server."
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -616,7 +620,10 @@
       "name_refused": "{{name}} non è un nome all'interno dei segreti di questa organizzazione in {{service}}: un nome è relativo all'organizzazione e non può uscirne",
       "name_too_long": "{{name}} è un nome troppo lungo: con il prefisso di questa organizzazione conta {{length}} caratteri e {{service}} ne accetta al massimo {{limit}}",
       "org_not_found": "Organizzazione '{{org_id}}' non trovata",
-      "still_referenced": "{{name}} è ancora nominato da {{count}} valore/i memorizzato/i in questa organizzazione. Modifica o rimuovi ciascuno, poi eliminalo di nuovo."
+      "still_referenced": "{{name}} è ancora nominato da {{count}} valore/i memorizzato/i in questa organizzazione. Modifica o rimuovi ciascuno, poi eliminalo di nuovo.",
+      "exists": "Esiste già un segreto di nome {{name}}.",
+      "other_host": "Un segreto di questa origine è stato salvato per un altro host e il suo uso qui non è stato confermato. Non è stato salvato nulla.",
+      "confirmation_malformed": "La conferma dell'host di un segreto non è nella forma prevista."
     },
     "security": {
       "unknown_mode": "modalità di sicurezza '{{mode}}' sconosciuta",

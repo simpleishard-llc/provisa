@@ -52,4 +52,8 @@ def discovery_fallback(what: str):
         raise
     # complexity-gate: allow-ble=1 reason="THE one sanctioned discovery-read boundary: an optional source introspection (list schemas/tables/columns) or live-stats read failing (unreachable source / no information_schema / transient engine error) must not blank the admin UI — it is logged and the caller keeps its safe default. Every scattered read-side try/except funnels through here instead of swallowing broadly in place. Mirrors startup_resilience.tolerate_startup_failure for the read side."
     except Exception as exc:
-        log.warning("[discovery] %s failed — skipped: %s", what, exc)
+        from provisa.api.admin._connection_failure import error_code, said
+
+        # REQ-2457: a driver's text may hold the source's credential, so its kind is logged.
+        failure = said(exc, credential=True)
+        log.warning("[discovery] %s failed — skipped: %s (%s)", what, failure.text, error_code(exc))

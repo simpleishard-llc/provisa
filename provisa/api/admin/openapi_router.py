@@ -89,6 +89,7 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
     store_auth: bool = False,
     brand: str | None = None,
     setup: dict[str, str] | None = None,
+    request: Request | None = None,
 ) -> tuple[dict, int, int]:
     """Load spec, upsert source record, store in state. Returns (spec, n_queries, n_mutations).
 
@@ -96,7 +97,8 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
     stored for the caller; a refresh re-reads the spec and leaves the stored auth as it is.
     ``brand``: the brand a new source's row records (REQ-1923). ``setup``: the values its
     setup was given, kept in ``brand_setup`` (Source.brand_setup) so its form shows them again
-    (REQ-2265); None on a refresh, which leaves them as they are.
+    (REQ-2265); None on a refresh, which leaves them as they are. ``request``: the
+    registration's, asked whether its secrets may go where the spec says it is called (REQ-2457).
 
     Tables and functions are NOT auto-registered here. Users register them
     individually via the Register Table / Register Action UI.
@@ -130,6 +132,14 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
     from provisa.openapi.loader import spec_server_url
 
     resolved_base_url = base_url.strip() or spec_server_url(spec, spec_path or "")
+    if request is not None:
+        from provisa.api.admin._secret_hosts import require_saved_for
+
+        await require_saved_for(
+            request,
+            brand or "openapi",
+            {"spec_path": spec_path, "base_url": resolved_base_url, "auth": auth_config},
+        )
 
     async def _save() -> tuple[dict, int, int]:
         """Store the source, and have this worker follow it."""
@@ -322,7 +332,9 @@ async def _resolved_auth(auth: dict) -> dict:
     return {k: (await _resolved_credential(v) if k in secret else v) for k, v in auth.items()}
 
 
-async def _branded(body: OpenAPIRegisterRequest) -> OpenAPIRegisterRequest:
+async def _branded(
+    body: OpenAPIRegisterRequest, request: Request | None = None
+) -> OpenAPIRegisterRequest:
     """``body`` as the registration of its brand (REQ-1923): the brand's spec and address, and
     the credential as the brand presents it, checked against the remote. A brand that passes
     through the generic source's settings (REQ-2265) takes its address from its setup, its spec
@@ -364,6 +376,11 @@ async def _branded(body: OpenAPIRegisterRequest) -> OpenAPIRegisterRequest:
             brand=brand.id,
             field=missing.field,
         ) from missing
+    from provisa.api.admin._connection_failure import told
+    from provisa.api.admin._secret_hosts import brand_addresses, require_saved_for
+
+    addresses = brand_addresses(brand.id, setup)
+    await require_saved_for(request, brand.id, {**addresses, "auth": auth})  # REQ-2457
     spec = None
     if brand.address_from_spec:
         # REQ-2265: where its calls go is the server its running instance's spec names.
@@ -377,14 +394,17 @@ async def _branded(body: OpenAPIRegisterRequest) -> OpenAPIRegisterRequest:
             # credential its data calls carry.
             spec = await asyncio.to_thread(load_spec, brand.source_spec_path(setup), api_auth(auth))
         except Exception as exc:
+            why = told(exc, credential=True)
             raise ApiError(
                 422,
                 "openapi.spec_unreadable",
-                f"{brand.label} did not serve its OpenAPI description: {exc}",
+                f"{brand.label} did not serve its OpenAPI description: {why}",
                 brand=brand.id,
-                error=str(exc),
-            ) from exc
+                error=why,
+            ) from None
     base_url = brand.base_url(setup, spec)
+    # REQ-2457: a spec read from the instance may say its calls go elsewhere.
+    await require_saved_for(request, brand.id, {**addresses, "base_url": base_url, "auth": auth})
     try:
         await _verify_live_auth(
             brand.verify_url(setup, base_url),
@@ -392,13 +412,14 @@ async def _branded(body: OpenAPIRegisterRequest) -> OpenAPIRegisterRequest:
             brand.call_headers("GET", brand.verify_path),
         )
     except Exception as exc:
+        why = told(exc, credential=True)
         raise ApiError(
             422,
             "openapi.credential_rejected",
-            f"{brand.label} did not accept the access token: {exc}",
+            f"{brand.label} did not accept the access token: {why}",
             brand=brand.id,
-            error=str(exc),
-        ) from exc
+            error=why,
+        ) from None
     return body.model_copy(
         update={
             "spec_path": brand.source_spec_path(setup),
@@ -419,8 +440,18 @@ async def register_openapi_source(
     other operations commands on offer; none is registered here (REQ-316)."""
     require_capability_request(request, "source_registration")
     if body.brand:
-        body = await _branded(body)
+        body = await _branded(body, request)
     _require_credential(body.auth_config)
+    from provisa.api.admin._connection_failure import carries_credential, told
+    from provisa.api.admin._secret_hosts import require_saved_for
+
+    settings = {
+        "spec_path": body.spec_path,
+        "base_url": body.base_url,
+        "auth": body.auth_config,
+    }
+    # REQ-2457: before the spec is read with the credential.
+    await require_saved_for(request, body.brand or "openapi", settings)
     try:
         _, n_offered, n_commands = await _load_and_register(
             body.source_id,
@@ -435,15 +466,18 @@ async def register_openapi_source(
             store_auth=True,
             brand=body.brand,
             setup=body.setup if body.brand else None,
+            request=request,
         )
     except HTTPException:
         raise
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
+        carries = carries_credential(settings)
+        why = told(exc, credential=carries)
         raise ApiError(
-            422, "openapi.registration_failed", f"Registration failed: {exc}", error=str(exc)
-        ) from exc
+            422, "openapi.registration_failed", f"Registration failed: {why}", error=why
+        ) from (None if carries else exc)
 
     log.info(
         "Added OpenAPI source %s (%d tables and %d commands on offer)",

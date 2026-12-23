@@ -159,6 +159,15 @@ async def _audit(org_id: str, actor: str | None, action: str, name: str) -> None
 class SecretBody(BaseModel):
     value: str
     description: str | None = None
+    #: REQ-2457, sent by the credentials form Polly opens: the hosts the secret is entered for, and
+    #: whether a secret of the name may be replaced. The secrets page sends neither.
+    hosts: list[str] | None = None
+    replace: bool = True
+
+    def __repr__(self) -> str:  # a secret is never printed with its value
+        return f"SecretBody(description={self.description!r}, hosts={self.hosts!r})"
+
+    __str__ = __repr__
 
 
 def _provider_block(org_id: str):
@@ -236,7 +245,18 @@ async def _store(
             owner_id=owner_id,
             description=body.description,
             actor=actor,
+            hosts=body.hosts,
+            replace=body.replace,
         )
+    except secrets_store.SecretExists as exists:  # REQ-2457: replaced only once that is confirmed
+        raise ApiError(
+            409,
+            "secrets.exists",
+            str(exists),
+            org=org_id,
+            name=name,
+            hosts=exists.info.as_dict()["hosts"],
+        ) from exists
     except ValueError as exc:
         raise ApiError(400, "secrets.invalid", str(exc), org=org_id) from exc
     except RuntimeError as exc:

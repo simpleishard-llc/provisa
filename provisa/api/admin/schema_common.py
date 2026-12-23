@@ -253,11 +253,13 @@ async def _validate_govdata_api_key(input: SourceInput) -> Optional[MutationResu
     try:
         await _asyncio.to_thread(resolve_storage_credentials, key)
     except AskAmericaKeyRefused as refused:
+        # REQ-2457: AskAmerica's own words, unless they repeat the key.
+        detail = "the key was refused" if key in refused.detail else refused.detail
         return MutationResult(
             success=False,
-            message=f"Invalid AskAmerica API Key: {refused.detail}",
+            message=f"Invalid AskAmerica API Key: {detail}",
             code="schema.invalid_askamerica_key",
-            params={"error": client_value(refused.detail)},
+            params={"error": client_value(detail)},
         )
     return None
 
@@ -1019,8 +1021,11 @@ def _register_source_on_engine(
             made_at=made_at,
         )
     except Exception as err:
-        why = str(err) or type(err).__name__
-        logging.getLogger(__name__).exception("the engine did not attach source %r", input.id)
+        from provisa.api.admin._connection_failure import carries_credential, told
+
+        # REQ-2457: a driver's words may hold the credential it was given.
+        why = told(err, credential=carries_credential(model.model_dump()))
+        logging.getLogger(__name__).error("the engine did not attach source %r", input.id)
         record_unattached(state, input.id, why)
         return MutationResult(
             success=False,

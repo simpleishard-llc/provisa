@@ -16,8 +16,8 @@ from __future__ import annotations
 import asyncio
 import datetime
 import logging
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Optional, cast
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Optional, TypeVar, cast
 
 from provisa.codesource.languages import CODE_SOURCE_TYPES
 from provisa.api.admin.catalog_scope import CatalogScope, catalog_scope
@@ -1688,56 +1688,7 @@ class Query:  # REQ-021, REQ-042
     async def available_schemas(self, info: StrawberryInfo, source_id: str) -> list[str]:
         """List schemas available in a source."""
         require_capability(info, "table_registration")
-        from provisa.api.app import state
-        from provisa.api.admin.introspect import is_provisa_internal, native_schemas
-
-        source_type = state.source_types.get(source_id, "")
-        if source_type == "openapi":
-            await _ensure_openapi_spec(source_id)
-        pool = await _get_pool()
-        result = None
-        if not await _engine_lists(state, source_id, source_type):
-            async with pool.acquire() as config_conn:
-                result = await native_schemas(
-                    source_id,
-                    source_type,
-                    state.source_pools.now("the Sources page lists schemas"),
-                    config_conn,
-                )
-        if result is not None:
-            return [s for s in result if not is_provisa_internal(s)]
-        # native_schemas returns None only for the engine-backed connector sources that have no
-        # cheaper direct pool path. Use the engine for those — reach is the engine's OWN connector
-        # registry (REQ-947), not a parallel map: unreachable ⇒ no engine schemas.
-        if not state.federation_engine.engine.reachable(source_type):
-            return []
-        # REQ-1912: the engine lists only a source it holds a live attach of.
-        await _require_live_attach(source_id, "schemas")
-        # REQ-1673: a native engine attaches a source only when a table on it is registered, so
-        # its catalog does not exist yet at this point; the seam attaches the raw source and lists it.
-        src = await _source_for_introspection(source_id)
-        if src is not None:
-            # REQ-1695: the source's password is a reference into the ORG's vault, so the seam runs
-            # inside that vault's binding. ``to_thread`` copies the context, so the resolution that
-            # happens on the worker thread reads the same binding established here.
-            async with _bound_to_request_org():
-                seam = await asyncio.to_thread(state.federation_engine.introspect_schemas, src)
-            if seam is not None:
-                return [s for s in seam if not is_provisa_internal(s)]
-        catalog = state.catalog_for(source_id)
-        schemas: list[str] = []
-        with discovery_fallback(f"engine schemata for {source_id!r}"):
-            res = await run_admin_catalog_sql(
-                state,
-                state.federation_engine,
-                f'SELECT schema_name FROM "{catalog}".information_schema.schemata '
-                f"ORDER BY schema_name",
-                "source catalog",
-            )
-            schemas = [
-                row[0].lower() for row in res.rows if not is_provisa_internal(row[0].lower())
-            ]
-        return schemas
+        return await _read_safely(source_id, _offered_schemas(source_id))
 
     @strawberry.field
     async def available_tables(
@@ -1752,7 +1703,7 @@ class Query:  # REQ-021, REQ-042
         For gRPC sources, returns one table per query method of the proto, by its registered name.
         """
         require_capability(info, "table_registration")
-        return await offered_tables(source_id, schema_name)
+        return await _read_safely(source_id, offered_tables(source_id, schema_name))
 
     @strawberry.field
     async def file_glob_preview(
@@ -3924,6 +3875,80 @@ async def _introspect_available_columns(
             for row in col_res.rows
         ]
     return cols_meta
+
+
+_Read = TypeVar("_Read")
+
+
+async def _read_safely(source_id: str, reading: Awaitable[_Read]) -> _Read:
+    """What ``reading`` gives. A driver's failure on a source that carries a credential is told
+    without the driver's text, which may hold it (REQ-2457); Provisa's own refusals pass."""
+    from provisa.api.admin._connection_failure import SourceNotRead, carries_credential, said, told
+    from provisa.api.admin.introspect import SourceNotListable
+    from provisa.api.errors import ApiError
+    from provisa.runtime_deps.pgwire_bundles import BundleUnavailable
+
+    try:
+        return await reading
+    except (ApiError, SourceNotListable, BundleUnavailable):
+        raise
+    except Exception as exc:
+        source = await _source_for_introspection(source_id)
+        if source is None or not carries_credential(source.model_dump()):
+            raise
+        told(exc, credential=True)
+        raise SourceNotRead(source_id, said(exc, credential=True)) from None
+
+
+async def _offered_schemas(source_id: str) -> list[str]:
+    """The schemas a source offers."""
+    from provisa.api.app import state
+    from provisa.api.admin.introspect import is_provisa_internal, native_schemas
+
+    source_type = state.source_types.get(source_id, "")
+    if source_type == "openapi":
+        await _ensure_openapi_spec(source_id)
+    pool = await _get_pool()
+    result = None
+    if not await _engine_lists(state, source_id, source_type):
+        async with pool.acquire() as config_conn:
+            result = await native_schemas(
+                source_id,
+                source_type,
+                state.source_pools.now("the Sources page lists schemas"),
+                config_conn,
+            )
+    if result is not None:
+        return [s for s in result if not is_provisa_internal(s)]
+    # native_schemas returns None only for the engine-backed connector sources that have no
+    # cheaper direct pool path. Use the engine for those — reach is the engine's OWN connector
+    # registry (REQ-947), not a parallel map: unreachable ⇒ no engine schemas.
+    if not state.federation_engine.engine.reachable(source_type):
+        return []
+    # REQ-1912: the engine lists only a source it holds a live attach of.
+    await _require_live_attach(source_id, "schemas")
+    # REQ-1673: a native engine attaches a source only when a table on it is registered, so
+    # its catalog does not exist yet at this point; the seam attaches the raw source and lists it.
+    src = await _source_for_introspection(source_id)
+    if src is not None:
+        # REQ-1695: the source's password is a reference into the ORG's vault, so the seam runs
+        # inside that vault's binding. ``to_thread`` copies the context, so the resolution that
+        # happens on the worker thread reads the same binding established here.
+        async with _bound_to_request_org():
+            seam = await asyncio.to_thread(state.federation_engine.introspect_schemas, src)
+        if seam is not None:
+            return [s for s in seam if not is_provisa_internal(s)]
+    catalog = state.catalog_for(source_id)
+    schemas: list[str] = []
+    with discovery_fallback(f"engine schemata for {source_id!r}"):
+        res = await run_admin_catalog_sql(
+            state,
+            state.federation_engine,
+            f'SELECT schema_name FROM "{catalog}".information_schema.schemata ORDER BY schema_name',
+            "source catalog",
+        )
+        schemas = [row[0].lower() for row in res.rows if not is_provisa_internal(row[0].lower())]
+    return schemas
 
 
 async def offered_tables(source_id: str, schema_name: str) -> list[AvailableTableType]:

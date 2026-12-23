@@ -66,12 +66,15 @@ import type {
   ChoiceAnswer,
   ClientToolResult,
   ConfirmRequest,
+  CredentialsAnswer,
+  CredentialsForm,
   PresentChoiceRequest,
 } from "../mcp/clientTools";
 import { gql } from "@apollo/client";
 import { useResizableSize } from "../hooks/useResizableSize";
 import { FormField, FormFooter, FormLayout } from "./form/FormLayout";
 import { Tip, TipSurface } from "./Tip";
+import { ChatCredentials } from "./ChatCredentials";
 import { ChatMessageList } from "./ChatMessageList";
 import { WRAP } from "./chatWrap";
 import { personName, type ChatAuthor } from "./chatAuthor";
@@ -308,6 +311,26 @@ export function ChatPanel() {
     pendingFileResolveRef.current = null;
   };
 
+  // REQ-2457: the form for a source's credentials. Its values stay in it: this holds what the
+  // server drew up and what comes back, the references. The conversation records the names alone.
+  const pendingCredentialsRef = useRef<((answer: CredentialsAnswer) => void) | null>(null);
+  const [credentials, setCredentials] = useState<CredentialsForm | null>(null);
+  const requestCredentials = (form: CredentialsForm): Promise<CredentialsAnswer> =>
+    new Promise((resolve) => {
+      pendingCredentialsRef.current = resolve;
+      setCredentials(form);
+    });
+  const resolveCredentials = (answer: CredentialsAnswer) => {
+    setCredentials(null);
+    const names = Object.values(answer.references).join(", ");
+    const entered = names
+      ? t("chatCredentials.savedNote", { names })
+      : t("chatCredentials.signedIn");
+    pushMessage({ role: "user", text: answer.cancelled ? t("chatPanel.cancelled") : entered });
+    pendingCredentialsRef.current?.(answer);
+    pendingCredentialsRef.current = null;
+  };
+
   const onServerToolResult = (name: string) => serverToolRan(name);
   // A change sent through admin_request refreshes what it changed, as runAdminMutation's does.
   const changed = (path: string) =>
@@ -327,7 +350,16 @@ export function ChatPanel() {
     detach,
   } = useMcpChat(
     roleId,
-    { navigate, confirm, runMutation, presentChoice, runAdminMutation, chooseFile, changed },
+    {
+      navigate,
+      confirm,
+      runMutation,
+      presentChoice,
+      runAdminMutation,
+      chooseFile,
+      changed,
+      requestCredentials,
+    },
     // The route with its query: a page's open object is in it (the Ontology page's ?term=<id>).
     `${location.pathname}${location.search}`,
     onServerToolResult,
@@ -1054,6 +1086,9 @@ export function ChatPanel() {
             </Paper>
           </Box>
         )}
+        {/* Inside the panel, like the choice above: what is on the panel is not read back to Polly
+            (screenState.ts). */}
+        {credentials && <ChatCredentials form={credentials} onAnswer={resolveCredentials} />}
       </Box>
 
       <ModalLayout

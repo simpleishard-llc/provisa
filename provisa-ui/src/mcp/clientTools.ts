@@ -10,6 +10,7 @@
 
 import type { NavigateFunction } from "react-router-dom";
 import { awaitRun } from "../dataScience/runReports";
+import { fetchConfirmingHosts } from "../lib/secretHostConfirm";
 import { readBack } from "./readBack";
 import { readScreen } from "./screenState";
 import { parseUiActions, runUiActions } from "./uiActions";
@@ -66,6 +67,31 @@ export interface ConfirmRequest {
   detail?: string;
 }
 
+/** REQ-2457: the credentials form, as the server draws it up. */
+export interface CredentialsForm {
+  org_id: string;
+  source_id: string;
+  type_label: string;
+  hosts: string[];
+  vaults: ("org" | "user")[];
+  fields: { name: string; secret_name: string }[];
+  sign_in: {
+    kind: string;
+    account: string;
+    mapping: Record<string, unknown>;
+    client_id?: string;
+    client_secret_field?: string;
+  } | null;
+}
+
+/** What the form gives back: each field's reference, or that the user cancelled. Never a value. */
+export interface CredentialsAnswer {
+  cancelled: boolean;
+  references: Record<string, string>;
+  /** The account a sign-in was given for. */
+  account?: string;
+}
+
 export interface ClientToolContext {
   navigate: NavigateFunction;
   confirm: (opts: ConfirmRequest) => Promise<boolean>;
@@ -83,6 +109,7 @@ export interface ClientToolContext {
   // REQ-1810: renders a multiple-choice / checklist / yes-no widget and resolves with the user's
   // answer — the same pause-the-loop-and-wait pattern `confirm` already uses for refresh_mv.
   presentChoice: (req: PresentChoiceRequest) => Promise<ChoiceAnswer>;
+  requestCredentials: (form: CredentialsForm) => Promise<CredentialsAnswer>;
 }
 
 export interface ClientToolResult {
@@ -100,6 +127,7 @@ export const CLIENT_TOOL_NAMES = new Set([
   "admin_mutation",
   "admin_request",
   "read_screen",
+  "request_credentials",
 ]);
 
 /** How much of a REST route's answer, or of the screen, goes back to the model. */
@@ -186,7 +214,7 @@ async function prepareChange(
 }
 
 async function send(path: string, init: RequestInit): Promise<ClientToolResult> {
-  const res = await fetch(path, init);
+  const res = await fetchConfirmingHosts(path, init);
   const text = await res.text();
   return {
     success: res.ok,
@@ -282,6 +310,32 @@ export async function executeClientTool(
   }
 
   if (name === "admin_request") return adminRequest(input, ctx);
+
+  if (name === "request_credentials") {
+    // The server made this form from the call (provisa/api/mcp/request_credentials.py).
+    const answer = await ctx.requestCredentials(input as unknown as CredentialsForm);
+    const saved = Object.entries(answer.references).map(([field, ref]) => `${field}: ${ref}`);
+    if (answer.cancelled) {
+      return {
+        success: false,
+        message: [
+          "Cancelled by the user.",
+          saved.length ? `Saved before that: ${saved.join("; ")}` : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      };
+    }
+    return {
+      success: true,
+      message: [
+        saved.length ? `Saved. Put each reference in its field: ${saved.join("; ")}` : "",
+        answer.account !== undefined ? `Signed in. Account: ${answer.account}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    };
+  }
 
   // REQ-2115: what the user is looking at, read from their own session.
   if (name === "read_screen") {

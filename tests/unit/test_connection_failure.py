@@ -1,0 +1,159 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: f312d23c-53a7-438e-905e-47fec5dc043f
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""No failure told, stored or logged for a source that carries a credential repeats it, whatever
+the driver says (REQ-2457 rule 6)."""
+
+# Requirements: REQ-2457
+
+from __future__ import annotations
+
+import json
+import logging
+import ssl
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import quote
+
+import pytest
+
+from provisa.api.admin import _connection_failure as cf
+from provisa.api.admin.discovery_resilience import discovery_fallback
+from tests.unit.test_landing_ttl_admin import _db, _mutation, _source_input
+
+#: One no redaction could guess, and a word it lets through as common.
+MARKERS = ("zq7-Marker/9f3@x!", "summer")
+
+
+def _coded(name: str, text: str, **attributes) -> Exception:
+    return type(name, (Exception,), attributes)(text)
+
+
+def _drivers(secret: str) -> list[tuple[str, Exception]]:
+    """How each driver family fails, its text holding the credential in one form or another."""
+    raw, encoded, tail = secret, quote(secret, safe=""), secret[len(secret) // 2 :]
+    unauthorized = SimpleNamespace(status_code=401)
+    return [
+        (cf.SIGN_IN, _coded("InvalidPasswordError", f"password {raw}", sqlstate="28P01")),
+        (cf.SIGN_IN, _coded("OperationalError", f"Access denied ({raw})", errno=1045)),
+        (cf.SIGN_IN, _coded("InterfaceError", f"Login failed: PWD={raw}")),
+        (cf.SIGN_IN, _coded("DatabaseError", f"ORA-01017: invalid; {raw}")),
+        (cf.SIGN_IN, _coded("DatabaseError", f"Incorrect username or password: {raw}")),
+        (cf.SIGN_IN, _coded("OperationFailure", f"Authentication failed. {encoded}", code=18)),
+        (cf.SIGN_IN, _coded("AuthenticationError", f"WRONGPASS {raw}")),
+        (cf.SIGN_IN, _coded("AuthenticationFailed", f"Bad credentials {raw}")),
+        (cf.SIGN_IN, _coded("HTTPStatusError", f"url?token={encoded}", response=unauthorized)),
+        (cf.SIGN_IN, _coded("ServiceUnavailable", f"Unauthorized {raw}")),
+        (cf.UNREACHABLE, _coded("OperationalError", f'could not translate host name "{tail}@h"')),
+        (cf.UNREACHABLE, ConnectionRefusedError(61, f"connect to {encoded}@h")),
+        (cf.DATABASE, _coded("InvalidCatalogNameError", f"no {raw}", sqlstate="3D000")),
+        (cf.TLS, ssl.SSLError(f"handshake with {raw}")),
+        (cf.OTHER, _coded("OddError", f"dsn postgresql://ro:{encoded}@h")),
+    ]
+
+
+def _forms(secret: str) -> list[str]:
+    return [secret, quote(secret, safe=""), secret[len(secret) // 2 :]]
+
+
+@pytest.mark.parametrize("marker", MARKERS)
+def test_each_driver_family_is_read_for_its_kind_and_never_repeated(marker, caplog):
+    for expected, exc in _drivers(marker):
+        try:
+            raise exc from ValueError(f"the cause holds {marker} too")
+        except Exception as raised:  # as a caller has it: with a cause and a traceback
+            assert cf.kind(raised) == expected, exc
+            with caplog.at_level(logging.DEBUG):
+                refused = cf.connection_refusal("s", raised, credential=True)
+        told = json.dumps([refused.message, refused.code, refused.params]) + caplog.text
+        assert not [form for form in _forms(marker) if form in told], exc
+        assert refused.success is False
+
+
+def test_a_wrong_password_is_said_to_be_one():
+    refused = cf.connection_refusal(
+        "s", _coded("InvalidPasswordError", "x", sqlstate="28P01"), credential=True
+    )
+    assert refused.code == "schema.source_sign_in_failed"
+    assert "the sign-in failed" in refused.message
+
+
+def test_a_source_without_a_credential_keeps_the_drivers_words():
+    refused = cf.connection_refusal("s", OSError("no such file: /x.db"), credential=False)
+    assert refused.code == "schema.source_connection_failed"
+    assert "no such file: /x.db" in refused.message
+
+
+@pytest.mark.parametrize(
+    ("settings", "carries"),
+    [
+        ({"password": "x"}, True),
+        ({"mapping": {"auth": [{"client_secret": "x"}]}}, True),
+        ({"path": "https://u:p@h/x"}, True),
+        ({"path": "https://h/x?api_key=1"}, True),
+        ({"username": "${secret:KEY}"}, True),
+        ({"host": "h", "username": "ro", "password": ""}, False),
+    ],
+)
+def test_where_a_credential_may_be(settings, carries):
+    assert cf.carries_credential(settings) is carries
+
+
+@pytest.mark.parametrize("marker", MARKERS)
+def test_a_skipped_listing_does_not_log_it(marker, caplog):
+    with caplog.at_level(logging.DEBUG):
+        with discovery_fallback("schemas of 's'"):
+            raise _coded("OddError", f"dsn {marker}")
+    assert "schemas of 's'" in caplog.text and marker not in caplog.text
+
+
+@pytest.mark.parametrize("marker", MARKERS)
+async def test_create_source_says_the_sign_in_failed(control_plane, caplog, marker):
+    async with _db(control_plane, source_signal="ttl", source_ttl=60) as db:
+        m, p = _mutation(db)
+        failing = AsyncMock(
+            side_effect=_coded("InvalidPasswordError", f"for {marker}", sqlstate="28P01")
+        )
+        with (
+            caplog.at_level(logging.DEBUG),
+            p,
+            patch("provisa.api.admin.capabilities.require_capability", return_value=None),
+            patch("provisa.api.org_runtime.count_source_moves", new=AsyncMock()),
+            patch("provisa.api.admin.schema_mutation._add_source_pool", failing),
+            patch("provisa.api.admin.schema_mutation.engine_unreachable", return_value=None),
+            patch(
+                "provisa.api.admin.schema_mutation._refuse_over_source_limit",
+                new=AsyncMock(return_value=None),
+            ),
+        ):
+            source = _source_input(change_signal="ttl", cache_ttl=60)
+            source.id, source.password = "new", marker
+            result = await cast(Any, m).create_source(MagicMock(), source)
+    failing.assert_awaited()
+    assert (result.success, result.code) == (False, "schema.source_sign_in_failed")
+    assert marker not in json.dumps([result.message, result.params])
+    assert marker not in caplog.text
+
+
+@pytest.mark.parametrize("marker", MARKERS)
+async def test_a_listing_that_fails_says_so_without_it(monkeypatch, caplog, marker):
+    from provisa.api.admin import schema_query as sq
+
+    source = SimpleNamespace(model_dump=lambda: {"password": marker})
+    monkeypatch.setattr(sq, "_source_for_introspection", AsyncMock(return_value=source))
+
+    async def _fails():
+        raise _coded("InvalidPasswordError", f"for {marker}", sqlstate="28P01")
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(cf.SourceNotRead) as raised:
+        await sq._read_safely("s", _fails())
+    assert raised.value.code == "schema.source_sign_in_failed"
+    assert marker not in str(raised.value) + json.dumps(raised.value.params) + caplog.text

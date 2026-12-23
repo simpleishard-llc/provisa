@@ -309,17 +309,22 @@ async def _register_branded_source(request: Request, body: "GraphQLRemoteSourceR
             field=bad.field,
         ) from bad
     url = brand.endpoint(setup)
+    from provisa.api.admin._connection_failure import told
+    from provisa.api.admin._secret_hosts import require_saved_for
+
+    await require_saved_for(request, brand.id, {"url": url, "token": token})  # REQ-2457
     auth = brand.auth(await _resolved_credential(token))
     try:
         await _verify_live_auth(url, auth, brand.verify_query)
     except Exception as exc:
+        why = told(exc, credential=True)
         raise ApiError(
             422,
             "graphql_remote.credential_rejected",
-            f"{brand.label} did not accept the access token: {exc}",
+            f"{brand.label} did not accept the access token: {why}",
             brand=brand.id,
-            error=str(exc),
-        ) from exc
+            error=why,
+        ) from None
     namespace = body.namespace or brand.namespace
     if state.model_db is None:
         raise ApiError(503, "graphql_remote.database_not_connected", "Database not connected")
@@ -708,6 +713,10 @@ async def register_graphql_remote_source(
     if not body.url:
         raise ApiError(422, "graphql_remote.url_required", "A GraphQL endpoint URL is required")
 
+    from provisa.api.admin._connection_failure import carries_credential, told
+    from provisa.api.admin._secret_hosts import require_saved_for
+
+    await require_saved_for(request, "graphql_remote", body.model_dump())  # REQ-2457
     # The row keeps the endpoint as written; a ``${env:...}`` reference is read at what it names,
     # as boot resolves a config-declared path (app_loaders).
     url = await _resolved_credential(body.url)
@@ -719,12 +728,14 @@ async def register_graphql_remote_source(
             schema, body.namespace, body.source_id, body.domain_id, only=set()
         )
     except Exception as exc:
+        carries = carries_credential({"url": body.url, "auth": body.auth})
+        why = told(exc, credential=carries)
         raise ApiError(
             422,
             "graphql_remote.introspection_failed",
-            f"Introspection failed: {exc}",
-            error=str(exc),
-        ) from exc
+            f"Introspection failed: {why}",
+            error=why,
+        ) from (None if carries else exc)
 
     if state.model_db is None:
         raise ApiError(503, "graphql_remote.database_not_connected", "Database not connected")

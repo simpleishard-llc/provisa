@@ -29,6 +29,7 @@ const ctx: ClientToolContext = {
   runMutation: vi.fn(),
   presentChoice: vi.fn(),
   runAdminMutation: vi.fn(),
+  requestCredentials: vi.fn(),
   chooseFile: vi.fn(),
   changed: vi.fn(),
 };

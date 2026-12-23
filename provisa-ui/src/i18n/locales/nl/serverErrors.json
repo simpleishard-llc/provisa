@@ -608,7 +608,11 @@
       "tags_at_registration": "Kolom {{column}}: tags worden gezet wanneer een tabel wordt geregistreerd. Zet of verwijder bij een geregistreerde tabel de tag zelf.",
       "source_setting_null": "{{setting}} kan niet null zijn: laat het weg om de waarde van de bron te behouden",
       "name_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Gebruik een andere naam.",
-      "source_column_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Geef de kolom een alias om een bronkolom met die naam te registreren."
+      "source_column_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Geef de kolom een alias om een bronkolom met die naam te registreren.",
+      "source_sign_in_failed": "Bron '{{source}}': het aanmelden is mislukt. De server accepteerde de gebruikersnaam of de inloggegevens niet.",
+      "source_host_unreachable": "Bron '{{source}}': de server is op dat adres niet bereikbaar.",
+      "source_database_missing": "Bron '{{source}}': de server heeft die database niet.",
+      "source_tls_failed": "Bron '{{source}}': er kon geen beveiligde verbinding (TLS) met de server worden gemaakt."
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -616,7 +620,10 @@
       "name_refused": "{{name}} is geen naam binnen de secrets van deze organisatie in {{service}}: een naam is relatief ten opzichte van de organisatie en kan deze niet verlaten",
       "name_too_long": "{{name}} is een te lange naam: met het voorvoegsel van deze organisatie telt deze {{length}} tekens, en {{service}} accepteert er hoogstens {{limit}}",
       "org_not_found": "Organisatie '{{org_id}}' niet gevonden",
-      "still_referenced": "{{name}} wordt nog genoemd door {{count}} opgeslagen waarde(n) in deze organisatie. Wijzig of verwijder elk daarvan en verwijder het daarna opnieuw."
+      "still_referenced": "{{name}} wordt nog genoemd door {{count}} opgeslagen waarde(n) in deze organisatie. Wijzig of verwijder elk daarvan en verwijder het daarna opnieuw.",
+      "exists": "Er bestaat al een geheim met de naam {{name}}.",
+      "other_host": "Een geheim van deze bron is opgeslagen voor een andere host en het gebruik hier is niet bevestigd. Er is niets opgeslagen.",
+      "confirmation_malformed": "De bevestiging van de host van een geheim heeft niet de verwachte vorm."
     },
     "security": {
       "unknown_mode": "onbekende beveiligingsmodus '{{mode}}'",

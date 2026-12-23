@@ -608,7 +608,11 @@
       "tags_at_registration": "Coluna {{column}}: as tags são colocadas ao registrar uma tabela. Em uma tabela registrada, coloque ou retire a tag diretamente.",
       "source_setting_null": "{{setting}} não pode ser null: omita-o para manter o valor da fonte",
       "name_reserved_prefix": "O nome '{{table}}' é reservado: nomes que começam com _provisa_ são do próprio Provisa. Use outro nome.",
-      "source_column_reserved_prefix": "O nome '{{table}}' é reservado: nomes que começam com _provisa_ são do próprio Provisa. Para registrar uma coluna de origem com esse nome, dê um alias à coluna."
+      "source_column_reserved_prefix": "O nome '{{table}}' é reservado: nomes que começam com _provisa_ são do próprio Provisa. Para registrar uma coluna de origem com esse nome, dê um alias à coluna.",
+      "source_sign_in_failed": "Fonte '{{source}}': falha no login. O servidor não aceitou o nome de usuário ou a credencial.",
+      "source_host_unreachable": "Fonte '{{source}}': não foi possível alcançar o servidor nesse endereço.",
+      "source_database_missing": "Fonte '{{source}}': o servidor não tem esse banco de dados.",
+      "source_tls_failed": "Fonte '{{source}}': não foi possível estabelecer uma conexão segura (TLS) com o servidor."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",
@@ -616,7 +620,10 @@
       "name_refused": "{{name}} não é um nome dentro dos segredos desta organização em {{service}}: um nome é relativo à organização e não pode sair dela",
       "name_too_long": "{{name}} é um nome longo demais: com o prefixo desta organização tem {{length}} caracteres, e {{service}} aceita no máximo {{limit}}",
       "org_not_found": "Organização '{{org_id}}' não encontrada",
-      "still_referenced": "{{name}} ainda é nomeado por {{count}} valor(es) armazenado(s) nesta organização. Altere ou remova cada um e exclua novamente."
+      "still_referenced": "{{name}} ainda é nomeado por {{count}} valor(es) armazenado(s) nesta organização. Altere ou remova cada um e exclua novamente.",
+      "exists": "Já existe um segredo chamado {{name}}.",
+      "other_host": "Um segredo desta fonte foi salvo para outro host e seu uso aqui não foi confirmado. Nada foi salvo.",
+      "confirmation_malformed": "A confirmação do host de um segredo não está no formato esperado."
     },
     "security": {
       "unknown_mode": "modo de segurança desconhecido '{{mode}}'",

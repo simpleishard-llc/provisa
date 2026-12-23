@@ -65,11 +65,12 @@ from provisa.api import catalog_commands, search_commands
 from provisa.api.json_response import dumps_plain
 from provisa.api.mcp import tools as mcp_tools
 from provisa.vector.text_runtime import from_rows as text_from_rows
-from provisa.api.mcp import code_upload, polly_plan
+from provisa.api.mcp import code_upload, polly_plan, request_credentials
 from provisa.api.mcp.code_upload import UPLOAD_CODE
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.mcp.polly_person import Person, person_of, profile
 from provisa.api.mcp.prompt_guide import CUT, Guide, about, whole
+from provisa.api.mcp.request_credentials import REQUEST_CREDENTIALS
 from provisa.api.mcp.sql_quoting import quote_identifiers
 from provisa.nl.scope import Scope
 from provisa.core.org_secrets import (
@@ -1283,6 +1284,8 @@ _CLIENT_TOOLS: list[Any] = [
             "required": ["files", "summary"],
         },
     },
+    # REQ-2457: a source's credentials, entered by the user and never seen here.
+    request_credentials.SPEC,
     # REQ-2115: what the user is looking at, read in their own browser session.
     {
         "name": "read_screen",
@@ -1313,6 +1316,8 @@ _CLIENT_TOOLS: list[Any] = [
 # (_prepare_client_call), which the person confirms before it is sent from their own session.
 _CLIENT_TOOLS.extend(model_tool_specs.TAG_SPECS)
 _CLIENT_TOOL_NAMES = frozenset(t["name"] for t in _CLIENT_TOOLS)
+# The client tools whose call is made ready for the request's active organization.
+_IN_ORG = frozenset({UPLOAD_CODE, REQUEST_CREDENTIALS})
 
 # REQ-1796: Anthropic's own HOSTED tools — executed entirely on Anthropic's servers within the
 # same model turn, never by us or the browser. A third tool category alongside _TOOLS (executed
@@ -1710,11 +1715,16 @@ _GUIDANCE = (
     "a brand, dbt), through admin_request to that route with the descriptor's body; a type "
     "created on its form (Kaggle) gets its form's link. Ask the user for each required field the "
     "descriptor lists that they have not given. NEVER ask for a secret value in the chat, never "
-    "accept one typed there, and never put one in a change: a field the descriptor marks secret "
-    "is set to a ${secret:NAME} reference (a name for it you agree with the user), and the user "
-    "enters the value itself in the Sources form or in the organization's secrets. If the user "
-    "types a credential into the chat anyway, do not use it: tell them to enter it in the form "
-    "or the secrets instead. "
+    "accept one typed there, and never put one in a change: for the fields the descriptor marks "
+    "secret, call request_credentials once the source's other settings are known. It opens a form "
+    "in the chat where the user enters them, and answers with a ${secret:NAME} reference for each "
+    "field: create the source with those references exactly as given, never with a name of your "
+    "own. If the user cancels the form, create no source and say that none was created. If the "
+    "user types a credential into the chat anyway, do not use or repeat it: say it was not used, "
+    "and open the form with request_credentials instead. If the user says a secret already exists, "
+    "use the reference they name. createSource tests the connection: report what it answers. A "
+    "type whose connection cannot be tested when it is created is tested by listing its schemas "
+    "(availableSchemas) afterwards; never say a connection was tested when it was not. "
     + about("createSource")
     + "A source's createSource input: at minimum id and "
     "type (the descriptor's backend_type); a CSV or Parquet source given its file by download sets download_from and leaves path "
@@ -2775,7 +2785,8 @@ def _prepare_client_call(
     A ``confirmation`` -- what the navigate's result can confirm -- travels with the call, and the
     browser adds it to the result it returns. An upload_code call is handed as the admin_request
     that keeps its code in ``org_id``, the request's active organization (_refused_client_calls
-    has refused it when there is none).
+    has refused it when there is none). A request_credentials call is handed as the form
+    Provisa draws (REQ-2457), with none of the model's own words in it.
     """
     if confirmation is not None:
         call = {**call, "confirmation": confirmation}
@@ -2783,6 +2794,9 @@ def _prepare_client_call(
         assert org_id is not None  # _refused_client_calls refuses an upload with no org
         handed = code_upload.as_admin_request(call["input"], org_id)
         return {**call, "name": "admin_request", "input": handed}, None
+    if call["name"] == REQUEST_CREDENTIALS:
+        assert org_id is not None  # _refused_client_calls refuses a form with no org
+        return {**call, "input": request_credentials.as_form(call["input"], org_id)}, None
     if call["name"] in model_tool_specs.TAG_NAMES:
         handed = tag_edit.as_admin_mutation(call["name"], call["input"])
         return {**call, "name": "admin_mutation", "input": handed}, None
@@ -2910,13 +2924,18 @@ def _active_org(request: Any) -> str | None:
 
 def _refused_client_calls(calls: list[dict], request: Any) -> dict[str, str]:
     """Each client call that cannot be put to the person, by call id, with why: a tag edit
-    _refused_tag_edits refuses, or an upload_code with no organization or no usable files."""
+    _refused_tag_edits refuses, an upload_code with no organization or no usable files, a
+    credentials form that cannot be drawn, or a change that carries a credential (REQ-2457)."""
     refused = _refused_tag_edits(calls)
     for call in calls:
         if call["name"] == UPLOAD_CODE:
             why = code_upload.refusal(call["input"], _active_org(request))
-            if why is not None:
-                refused[call["id"]] = why
+        elif call["name"] == REQUEST_CREDENTIALS:
+            why = request_credentials.refusal(call["input"], _active_org(request), request)
+        else:
+            why = request_credentials.credential_in_change(call["name"], call["input"])
+        if why is not None:
+            refused[call["id"]] = why
     return refused
 
 
@@ -3419,7 +3438,7 @@ async def _run_chat_anthropic(
                 call, note = _prepare_client_call(
                     {"id": block.id, "name": block.name, "input": block.input},
                     confirmed.get(block.id),
-                    org_id=_active_org(request) if block.name == UPLOAD_CODE else None,
+                    org_id=_active_org(request) if block.name in _IN_ORG else None,
                 )
                 if note is not None:
                     yield {"type": "text", "text": f"\n\n{note}"}
@@ -3766,7 +3785,7 @@ async def _run_chat_aisuite(
                 call, note = _prepare_client_call(
                     raw_call,
                     confirmed.get(raw_call["id"]),
-                    org_id=_active_org(request) if raw_call["name"] == UPLOAD_CODE else None,
+                    org_id=_active_org(request) if raw_call["name"] in _IN_ORG else None,
                 )
                 if note is not None:
                     yield {"type": "text", "text": f"\n\n{note}"}

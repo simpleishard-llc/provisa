@@ -27,6 +27,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from provisa.api.admin._connection_failure import carries_credential, connection_refusal
 from provisa.api.admin.types import MutationResult
 from provisa.core.schema_org import registered_tables
 from provisa.mongodb.change_feed import (
@@ -35,7 +36,6 @@ from provisa.mongodb.change_feed import (
     follows_change_feed,
     require_change_feed,
 )
-from provisa.api.engine_error_names import client_text
 
 log = logging.getLogger(__name__)
 
@@ -48,13 +48,8 @@ async def _check(source: Any) -> MutationResult | None:
             success=False, message=str(exc), code=exc.code, params=dict(exc.params)
         )
     except Exception as exc:
-        log.exception("source %r: its change-stream support could not be checked", source.id)
-        return MutationResult(
-            success=False,
-            message=f"Source {source.id!r}: connection validation failed: {exc}",
-            code="schema.source_connection_failed",
-            params={"source": source.id, "error": client_text(str(exc))},
-        )
+        log.error("source %r: its change-stream support could not be checked", source.id)
+        return connection_refusal(source.id, exc, credential=carries_credential(vars(source)))
     return None
 
 

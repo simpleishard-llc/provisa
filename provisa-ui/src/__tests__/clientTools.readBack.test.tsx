@@ -226,6 +226,7 @@ describe("navigate", () => {
       runMutation: vi.fn(),
       presentChoice: vi.fn(),
       runAdminMutation: vi.fn(),
+      requestCredentials: vi.fn(),
       chooseFile: vi.fn(),
       changed: vi.fn(),
     };
@@ -276,13 +277,19 @@ describe("read-back of a page that keeps its state in its URL", () => {
   it("names domains that did not collapse", async () => {
     open("/tables", { view: "erd", collapsed: ["shop"] });
     const out = await readBack("/tables?view=erd&collapsed=all", {}, WAIT);
-    expect(out).toMatchObject({ shown: false, difference: "the page shows collapsed shop, not all" });
+    expect(out).toMatchObject({
+      shown: false,
+      difference: "the page shows collapsed shop, not all",
+    });
   });
 
   it("reads a data product the list does not hold as not opened", async () => {
     open("/data-products", { product: null });
     const out = await readBack("/data-products?product=nope", {}, WAIT);
-    expect(out).toMatchObject({ shown: false, difference: "the page shows product none, not nope" });
+    expect(out).toMatchObject({
+      shown: false,
+      difference: "the page shows product none, not nope",
+    });
   });
 
   it("reads the ontology graph's controls back", async () => {

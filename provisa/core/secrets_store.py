@@ -49,10 +49,11 @@ from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select
 
 from provisa.core.schema_admin import deployment_encryption_key, secrets_store
+from provisa.core.secret_hosts import kept, read_kept
 from provisa.core.secrets import SecretsProvider
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from provisa.core.database import Connection, Database
     from provisa.encryption.service import EncryptionService
@@ -100,6 +101,9 @@ class SecretInfo:
     updated_by: str | None
     #: REQ-1560: ORG_OWNER, or the id of the person whose vault holds it.
     owner_id: str = ORG_OWNER
+    #: REQ-2457: the hosts it was entered for (secret_hosts.kept), or None for one that was
+    #: not entered in the credentials form.
+    host: str | None = None
 
     @property
     def personal(self) -> bool:
@@ -117,6 +121,7 @@ class SecretInfo:
             "updated_by": self.updated_by,
             "scope": "user" if self.personal else "org",
             "reference": f"${{{scope}:{self.name}}}",
+            "hosts": None if self.host is None else read_kept(self.host),
         }
 
 
@@ -127,6 +132,14 @@ def validate_name(name: str) -> str:
             "letters, digits and underscores."
         )
     return name
+
+
+class SecretExists(ValueError):  # REQ-2457
+    """A secret of this name is stored already, and the write was not to replace one."""
+
+    def __init__(self, info: SecretInfo) -> None:
+        super().__init__(f"There is already a secret named {info.name!r}.")
+        self.info = info
 
 
 class VaultKeyError(RuntimeError):
@@ -301,8 +314,14 @@ async def put(
     owner_id: str,
     description: str | None = None,
     actor: str | None = None,
+    hosts: "Sequence[str] | None" = None,
+    replace: bool = True,
 ) -> SecretInfo:
     """Store ``value`` under ``name`` in ``owner_id``'s vault within ``org_id``.
+
+    ``hosts``: what it was entered for (REQ-2457); None leaves a stored secret's as they are.
+    ``replace`` False creates only: a name already stored raises :class:`SecretExists`, decided by
+    the write itself, so of two people creating it at once one is told.
 
     A rotation is the same call as a creation: the name is the identity, and an org replacing an
     expired token is not creating a second secret (REQ-1558). ``owner_id`` is ``ORG_OWNER`` for
@@ -320,6 +339,7 @@ async def put(
     async with admin_db.acquire() as conn, conn.transaction():
         await _hold_the_deployments_key(conn, mint=True)
         blob = _cipher(mint=True).encrypt(value.encode())
+        written = True
         await conn.upsert(
             secrets_store,
             {
@@ -329,14 +349,32 @@ async def put(
                 "value": blob,
                 "description": description,
                 "updated_by": actor,
+                "host": None if hosts is None else kept(hosts),
             },
             index_elements=["org_id", "owner_id", "name"],
-            update_columns=["value", "description", "updated_by"],
-            set_extra={"updated_at": func.now()},
+            update_columns=(
+                ["value", "description", "updated_by", *([] if hosts is None else ["host"])]
+                if replace
+                else []  # insert if absent
+            ),
+            set_extra={"updated_at": func.now()} if replace else None,
         )
+        if not replace:
+            row = (
+                await conn.execute_core(
+                    select(secrets_store.c.value).where(
+                        secrets_store.c.org_id == org_id,
+                        secrets_store.c.owner_id == owner_id,
+                        secrets_store.c.name == name,
+                    )
+                )
+            ).fetchone()
+            written = row is not None and bytes(row[0]) == blob
     found = await describe(admin_db, org_id, name, owner_id=owner_id)
     if found is None:
         raise RuntimeError(f"secret {name!r} was written but cannot be read back for {org_id}")
+    if not written:
+        raise SecretExists(found)
     return found
 
 
@@ -366,6 +404,7 @@ async def listing(admin_db: "Database", org_id: str, *, owner_id: str) -> list[S
                 secrets_store.c.updated_at,
                 secrets_store.c.updated_by,
                 secrets_store.c.owner_id,
+                secrets_store.c.host,
             )
             .where(secrets_store.c.org_id == org_id, secrets_store.c.owner_id == owner_id)
             .order_by(secrets_store.c.name)

@@ -608,7 +608,11 @@
       "tags_at_registration": "Columna {{column}}: las etiquetas se ponen al registrar una tabla. En una tabla registrada, ponga o quite la etiqueta directamente.",
       "source_setting_null": "{{setting}} no puede ser null: omítalo para conservar el valor del origen",
       "name_reserved_prefix": "El nombre '{{table}}' está reservado: los nombres que empiezan por _provisa_ son propios de Provisa. Use otro nombre.",
-      "source_column_reserved_prefix": "El nombre '{{table}}' está reservado: los nombres que empiezan por _provisa_ son propios de Provisa. Para registrar una columna de origen con ese nombre, asigne un alias a la columna."
+      "source_column_reserved_prefix": "El nombre '{{table}}' está reservado: los nombres que empiezan por _provisa_ son propios de Provisa. Para registrar una columna de origen con ese nombre, asigne un alias a la columna.",
+      "source_sign_in_failed": "Origen '{{source}}': error de inicio de sesión. El servidor no aceptó el nombre de usuario o la credencial.",
+      "source_host_unreachable": "Origen '{{source}}': no se pudo acceder al servidor en esa dirección.",
+      "source_database_missing": "Origen '{{source}}': el servidor no tiene esa base de datos.",
+      "source_tls_failed": "Origen '{{source}}': no se pudo establecer una conexión segura (TLS) con el servidor."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",
@@ -616,7 +620,10 @@
       "name_refused": "{{name}} no es un nombre dentro de los secretos de esta organización en {{service}}: un nombre es relativo a la organización y no puede salir de ella",
       "name_too_long": "{{name}} es un nombre demasiado largo: con el prefijo de esta organización tiene {{length}} caracteres y {{service}} admite como máximo {{limit}}",
       "org_not_found": "No se encontró la organización '{{org_id}}'",
-      "still_referenced": "{{name}} sigue siendo nombrado por {{count}} valor(es) almacenado(s) en esta organización. Cambie o quite cada uno y vuelva a eliminarlo."
+      "still_referenced": "{{name}} sigue siendo nombrado por {{count}} valor(es) almacenado(s) en esta organización. Cambie o quite cada uno y vuelva a eliminarlo.",
+      "exists": "Ya existe un secreto llamado {{name}}.",
+      "other_host": "Un secreto de este origen se guardó para otro host y no se confirmó su uso aquí. No se guardó nada.",
+      "confirmation_malformed": "La confirmación del host de un secreto no tiene el formato esperado."
     },
     "security": {
       "unknown_mode": "modo de seguridad desconocido: '{{mode}}'",
