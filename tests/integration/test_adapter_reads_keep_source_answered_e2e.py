@@ -247,13 +247,13 @@ def test_a_nested_read_served_only_by_the_adapter_stays_per_row(stack):
     mark, began = _log_size(source), time.time()
     # Until the adapter alone has answered for longer than two periods of the schedule: two of
     # its reads, at least, came with no compile asking of the source between them, the second of
-    # which quiets a source nothing counted as answered.
+    # which quiets a source nothing counted as answered. A read that goes to Python starts that
+    # over, so the wait has an end, and what was sent by then says why.
     started = alone_since = time.monotonic()
     deadline = started + 12 * _PERIOD_S
-    asked, python = 0, 0
+    asked, python, alone_s = 0, 0, 0.0
     before, counted_from = None, mark
-    while time.monotonic() - alone_since < 2.5 * _PERIOD_S:
-        assert time.monotonic() < deadline, (asked, python)
+    while alone_s < 2.5 * _PERIOD_S and time.monotonic() < deadline:
         # What the source read before the adapter answered alone is counted by now. Nothing stops
         # asking meanwhile: a source nobody reads goes quiet.
         if before is None and time.monotonic() - started >= _COUNTED_S:
@@ -264,6 +264,7 @@ def test_a_nested_read_served_only_by_the_adapter_stays_per_row(stack):
         if _served(srv) == served:
             python += 1
             alone_since = time.monotonic()
+        alone_s = time.monotonic() - alone_since
     assert before is not None
     moves = [
         m for at, m in httpx.get(f"{srv.base_url}/test/moves", timeout=30).json() if at >= began
@@ -280,6 +281,7 @@ def test_a_nested_read_served_only_by_the_adapter_stays_per_row(stack):
     )
     # Nothing ended what the adapter keeps: no source's facts were dropped.
     assert not moves, (asked, python, moves[-4:])
+    assert alone_s >= 2.5 * _PERIOD_S, (asked, python, alone_s)
     # Each statement read the rows of its answer by the index, and no other. Those sent just before
     # the first count may be in the second one alone.
     assert scanned == 0, read
