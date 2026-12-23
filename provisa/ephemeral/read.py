@@ -297,6 +297,7 @@ def _parts(
             nm = nodes[spec.read_as]
             if spec.model:
                 nm = _as_session_node(nm, model.nodes[spec.read_as])
+            # naming-ok: an internal relation's name, which no client reads
             nm = replace(nm, table_name=f"nodes_of__{key}__{i}__{spec.read_as}")
             parts[nm.table_name] = (spec, nm)
             held.append(nm)

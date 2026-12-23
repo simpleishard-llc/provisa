@@ -520,6 +520,7 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         if not without:
             return nm
         names = tuple(sorted({n for e in without for n in (e.type_name, e.label)}))
+        # naming-ok: an internal relation's name, which no client reads
         table = f"nodes_apart__{nm.type_name}__{'&'.join(names)}"
         apart = replace(nm, table_name=table)
         spec = NodesApart(nm.type_name, None, model=True, created=True, tagged=True, without=names)
