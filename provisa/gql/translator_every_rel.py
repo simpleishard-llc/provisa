@@ -92,6 +92,7 @@ class _EveryRelMixin:  # mixin for _Translator
 
         def _typed_rel_value(self, name: str) -> exp.Expression: ...  # pyright: ignore[reportPrivateImportUsage]
 
+        _all_rels_alias: str | None
         _all_rels_src_col: str | None
         _all_rels_rel_col: str | None
         _all_rels_tgt_col: str | None
@@ -114,6 +115,7 @@ class _EveryRelMixin:  # mixin for _Translator
             loop: bool = False,
             src_keys: bool = False,
             tgt_keys: bool = False,
+            path_var: str | None = None,
         ) -> exp.Expression: ...
 
         def _node_alias(self, node, nm: NodeMapping, *, as_source: bool) -> str: ...
@@ -136,6 +138,15 @@ class _EveryRelMixin:  # mixin for _Translator
         #: The hops of the clause being read, and the union columns they introduced.
         self._every_rel_hops: list[_Hop] = getattr(self, "_every_rel_hops", [])
         self._every_rel_clause_cols: set[str] = getattr(self, "_every_rel_clause_cols", set())
+
+    def _hold_union_path(self, path_var: str, hop: tuple[str, str, str]) -> None:
+        """The path ``path_var`` of one hop, read from the statement's one union of every
+        relationship: its first node's, its edge's and its last node's columns."""
+        self._every_rel_state()
+        assert self._all_rels_alias is not None, "the union the path is read from is built"
+        for col in hop:
+            self._all_rels_var_alias[col] = self._all_rels_alias
+        self._every_rel_paths[path_var] = [hop]
 
     def _start_every_rel_match(self) -> None:
         """A new MATCH: its relationships are unique among themselves, not against earlier ones."""
@@ -418,6 +429,7 @@ class _EveryRelMixin:  # mixin for _Translator
                 loop=loop,
                 src_keys=keyed[0],
                 tgt_keys=keyed[1],
+                path_var=clause.variable,
             )
         for var in new_vars:
             self._domain_nodes.pop(var, None)

@@ -229,7 +229,7 @@ class _UnionMixin:  # mixin for _Translator
         _labels_unions: set[str]
         _ast: Any
 
-        def _collect_var_props(self, var: str) -> list[str]: ...
+        def _reads_value(self, var: str | None) -> bool: ...
 
         def _node_as_one_value(self, var: str) -> bool: ...
 
@@ -255,6 +255,7 @@ class _UnionMixin:  # mixin for _Translator
         loop: bool = False,
         src_keys: bool = False,
         tgt_keys: bool = False,
+        path_var: str | None = None,
     ) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Build UNION ALL subquery over all relationship types for fully-unlabeled patterns
         (only ``rel_type``'s when it names one).
@@ -271,6 +272,7 @@ class _UnionMixin:  # mixin for _Translator
         already holds). ``loop``: only each relationship from a row to itself (a self-loop),
         that row's key on both ends. ``src_keys`` / ``tgt_keys``: each key column of an end's row
         beside it, ``<column>__key<i>``, for a node the statement already holds to be joined on.
+        ``path_var``: the path the pattern is bound to.
         """
         # An anonymous end's column is named as no variable is, so an outer statement's variable
         # an inner statement reads (its ``n``) is never this union's column.
@@ -294,12 +296,20 @@ class _UnionMixin:  # mixin for _Translator
             else None
         )
 
-        # Scope startNode/endNode properties to what the query actually references (mirrors
-        # _build_domain_union's use of _collect_var_props). An unreferenced n/m — e.g.
-        # `MATCH (n)-[r]->(m) RETURN r` — pulls in zero property columns, so masked columns
-        # on node types the query never asked for don't trip V003 column-visibility checks.
-        src_props_wanted = set(self._collect_var_props(src_props_of or src_col))
-        tgt_props_wanted = set(self._collect_var_props(tgt_props_of or tgt_col))
+        # A node is one value wherever a statement reads it, with every property its type has: an
+        # end the statement reads as a value -- itself, or in the relationship or the path it is an
+        # end of -- carries them all. Any other end carries the properties the statement reads of
+        # it, so a type's columns no part of the answer holds are never read.
+        ends_read = self._reads_value(rel_var) or self._reads_value(path_var)
+
+        def carried(var: str) -> "set[str] | None":
+            """The properties an end carries of ``var``; None for every one its type has."""
+            if ends_read or self._reads_value(var):
+                return None
+            return set(self._referenced_var_props(var))
+
+        src_props_wanted = carried(src_props_of or src_col)
+        tgt_props_wanted = carried(tgt_props_of or tgt_col)
 
         branches: list[exp.Select] = []
         # The node types each end may be, and the relationships the edge may be, which a property
@@ -384,7 +394,7 @@ class _UnionMixin:  # mixin for _Translator
                 )
                 src_props_exprs: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]
                 for prop_name, col_name in src_nm.properties.items():
-                    if prop_name not in s_wanted:
+                    if s_wanted is not None and prop_name not in s_wanted:
                         continue
                     src_props_exprs.extend(
                         [
@@ -410,7 +420,7 @@ class _UnionMixin:  # mixin for _Translator
                 )
                 tgt_props_exprs: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]
                 for prop_name, col_name in tgt_nm.properties.items():
-                    if prop_name not in t_wanted:
+                    if t_wanted is not None and prop_name not in t_wanted:
                         continue
                     tgt_props_exprs.extend(
                         [
@@ -614,7 +624,7 @@ class _UnionMixin:  # mixin for _Translator
         # A node returned bare is one JSON value per arm, of that type's own properties (NODE_COLUMN),
         # beside the properties the statement reads of it (a WHERE, a WITH, an ORDER BY).
         as_one_value = self._node_as_one_value(var)
-        props = self._referenced_var_props(var) if as_one_value else self._collect_var_props(var)
+        props = self._referenced_var_props(var)
 
         # The WHERE's filter discards a type lacking a property it requires whether the node is
         # returned bare or read by property: either way that type's rows read the property as null.

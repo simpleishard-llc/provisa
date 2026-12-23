@@ -121,10 +121,16 @@
 }
 
 /* Node label pills */
+/* The one space between the rows of pills: a list's wrapped rows, and one list and the next. */
 .graph-label-list {
+  --pill-row-gap: 0.3rem;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.3rem;
+  gap: var(--pill-row-gap);
+}
+
+.graph-label-list + .graph-label-list {
+  margin-top: var(--pill-row-gap);
 }
 
 .graph-label-item {
@@ -948,7 +954,10 @@
   min-height: 150px;
 }
 
+/* A stacking context of its own: the layers of what is drawn over the graph (a node's ring, its
+   menu) order it within the canvas alone, never above a dialog, a menu or Polly's panel. */
 .gf-canvas-wrap {
+  isolation: isolate;
   flex: 1;
   position: relative;
   overflow: hidden;
@@ -1633,6 +1642,8 @@ button.gf-overview-chip {
 }
 
 /* ── Expanded modal ─────────────────────────────────────────────────────────────── */
+/* Its layers are over the page and under the shared ones: a dialog (200, Mantine's), Polly's panel
+   above it and a menu (300), each of which opens over the full-size view too. */
 .gf-modal-overlay {
   position: fixed;
   inset: 0;
@@ -1640,7 +1651,7 @@ button.gf-overview-chip {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1000;
+  z-index: 197;
   pointer-events: none;
 }
 
@@ -1657,7 +1668,7 @@ button.gf-overview-chip {
   position: fixed;
   top: 2.5vh;
   inset-inline-start: 2.5vw;
-  z-index: 1002;
+  z-index: 199;
 }
 
 /* When expanded, the real gf-frame is promoted to fill the modal area */
@@ -1667,7 +1678,7 @@ button.gf-overview-chip {
   inset-inline-start: 2.5vw;
   width: 95vw;
   height: calc(95vh - 44px); /* overridden by inline style when modal header grows */
-  z-index: 1001;
+  z-index: 198;
   border-radius: 0 0 8px 8px;
   display: flex;
   flex-direction: column;
