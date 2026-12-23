@@ -15,8 +15,8 @@
 - ``PATCH /admin/pins/{id}``: rename my pin.
 - ``DELETE /admin/pins/{id}``: remove my pin.
 
-The person is the signed-in identity; no parameter names another, so the only pins a request
-reaches are the caller's own. A pin grants nothing: whether it opens is decided by what the caller
+The person is the signed-in identity, or the dev where sign-in is off; no parameter names another,
+so the only pins a request reaches are the caller's own. A pin grants nothing: whether it opens is decided by what the caller
 reads now (``read_rights.reader_for_request``), and one that no longer opens is listed as
 unavailable, naming nothing of its target.
 """
@@ -36,6 +36,8 @@ from provisa.core.repositories import pin as pin_repo
 router = APIRouter(prefix="/admin/pins", tags=["pins"])
 
 _ANONYMOUS = "anonymous"
+# The one person of a deployment that signs nobody in, for pins only (REQ-2425 amended 2026-12-21).
+_DEV = "dev"
 
 
 class CreateBody(BaseModel):
@@ -62,9 +64,24 @@ def _db() -> Any:
     return state.model_db
 
 
+def _signs_nobody_in() -> bool:
+    """Whether this deployment has sign-in off: no auth section, as AuthMiddleware's wiring reads it
+    (``provisa.auth.wiring._resolve_auth_settings``)."""
+    from provisa.api.app import state
+
+    return state.auth_config is None
+
+
 def _pin_person(request: Request) -> str:
-    """The signed-in person: a pin is a person's, so an anonymous caller is refused."""
+    """Whose pins a request reaches: a pin is a person's.
+
+    With sign-in on, the signed-in person; an anonymous caller is refused. With sign-in off there is
+    one person, the dev (REQ-2425 amended 2026-12-21): the server-wide anonymous identity keeps its
+    pins under ``dev``. Only the pins are kept under that name; the request's identity, and every
+    other route that reads it, stay anonymous."""
     user_id = getattr(getattr(request.state, "identity", None), "user_id", None)
+    if user_id == _ANONYMOUS and _signs_nobody_in():
+        return _DEV
     if user_id is None or user_id == _ANONYMOUS:
         raise ApiError(401, "pin.sign_in_required", "sign in to keep pins")
     return user_id
