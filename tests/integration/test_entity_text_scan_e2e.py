@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import sqlite3
 
 import httpx
@@ -435,13 +436,13 @@ async def test_near_names_are_reviewed_as_aliases_and_a_decision_ends_the_sugges
         return {s["alias"]: s for s in review["suggestions"] if s["entity"] == "manual"}
 
     found = await suggested()
-    assert set(found) == {"Charging handbook", "Charging handbooks"}, (
-        review,
-        await _sql(srv, "SELECT * FROM entities.manual"),
-        await _sql(srv, "SELECT * FROM entities.manual__values"),
-        await _sql(srv, "SELECT * FROM catalog.catalog_entity_links WHERE entity = 'manual'"),
-        await _send(srv, "GET", "/admin/entities/manual"),
-    )
+    told = {
+        "review": review,
+        "hub": await _sql(srv, "SELECT * FROM entities.manual"),
+        "links": await _sql(srv, "SELECT * FROM catalog.catalog_entity_links"),
+        "entity": await _send(srv, "GET", "/admin/entities/manual"),
+    }
+    assert set(found) == {"Charging handbook", "Charging handbooks"}, json.dumps(told, default=str)
     one = found["Charging handbooks"]
     assert [o["canonical"] for o in one["options"]] == ["Charging handbook"]
     assert 0 < one["score"] < 1
