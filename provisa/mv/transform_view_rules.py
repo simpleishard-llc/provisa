@@ -1009,15 +1009,40 @@ def _argument_type(
     return None
 
 
+def _pseudo_takes(held: tuple, pseudo: str) -> bool:
+    """Whether pseudo-type ``pseudo`` takes a value of the type pg_type's row ``held`` describes:
+    ``"any"`` and ``anyelement`` any; an array's, a range's, a multirange's or an enum's kind
+    only that; ``anynonarray`` no array; ``record`` a row. A pseudo-type no SQL value is of
+    (``internal``, ``cstring``, ``trigger``) takes none."""
+    kind, category = held[3], held[4]
+    if pseudo in ("any", "anyelement", "anycompatible"):
+        return True
+    if pseudo in ("anyarray", "anycompatiblearray"):
+        return category == "A"
+    if pseudo in ("anynonarray", "anycompatiblenonarray"):
+        return category != "A"
+    if pseudo in ("anyrange", "anycompatiblerange"):
+        return kind == "r"
+    if pseudo in ("anymultirange", "anycompatiblemultirange"):
+        return kind == "m"
+    if pseudo == "anyenum":
+        return kind == "e"
+    if pseudo == "record":
+        return kind == "c"
+    return False
+
+
 def _coerced(given: int, parameter: int) -> bool:
     """Whether a value of type ``given`` is passed to a parameter of type ``parameter``: the same
     type, a pseudo-type taking any (``anyelement``, ``"any"``), or one PostgreSQL casts it to
     implicitly (:data:`_IMPLICIT_CASTS`), an array's element by its own."""
     from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
 
-    if given == parameter or TYPES[parameter][3] == "p":
+    if given == parameter:
         return True
     held, wanted = TYPES[given], TYPES[parameter]
+    if wanted[3] == "p":
+        return _pseudo_takes(held, wanted[1])
     if held[4] == "A" and wanted[4] == "A" and held[10] and wanted[10]:
         return _coerced(held[10], wanted[10])
     if held[1] in {"int2", "int4", "int8"} | _IDENTIFIER_TYPES and wanted[1] in _IDENTIFIER_TYPES:
@@ -1049,15 +1074,14 @@ def _fits(
     """Whether a call of ``given`` argument types (None: any) resolves to ``overload``: its
     arity, with defaults and a variadic parameter's elements, and each argument coerced to its
     parameter (:func:`_coerced`). A VARIADIC argument (``spread``) is passed as the array."""
-    from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
 
     parameters, defaults, variadic = overload
     count = len(parameters)
     if variadic and not spread:
         if len(given) < count:
             return False
-        element = variadic if TYPES[parameters[-1]][3] != "p" else parameters[-1]
-        wanted = (*parameters[:-1], *[element] * (len(given) - count + 1))
+        # provariadic: the type of each element (``"any"`` for VARIADIC "any").
+        wanted = (*parameters[:-1], *[variadic] * (len(given) - count + 1))
     else:
         if spread and not variadic:
             return False
