@@ -156,6 +156,7 @@ class Org:
         pool: str,
         valid_until: float | None,
         role_limit_ms: int | None,
+        rate: tuple[str, int] | None,
         record: object | None,
         queue: Queue,
         trace: object | None,
@@ -179,6 +180,7 @@ class Org:
         *,
         epochs: Epochs,
         role_limit_ms: int | None,
+        rate: tuple[str, int] | None,
         record: object | None,
         queue: Queue,
         trace: object | None,
@@ -191,6 +193,28 @@ class Org:
     def __len__(self) -> int: ...
 
 @final
+class Rates:
+    """Where this worker counts each role's requests a second (REQ-369, REQ-2404): Python's
+    middleware and the adapter in one count, saved to the shared store in the background."""
+
+    def __init__(self) -> None: ...
+    def allow(self, key: str, limit: int, window_s: float) -> tuple[bool, float]:
+        """Admits one request of ``key`` when fewer than ``limit`` were within ``window_s``:
+        whether it was, and when it was not the seconds until there is room. Raises RuntimeError
+        when the system clock reads before 1970."""
+    def take(
+        self,
+    ) -> tuple[float, list[tuple[str, float, list[tuple[float, int]], list[tuple[float, int]]]]]:
+        """The time it was taken at, and each bucket asked of lately: its key, its window, the
+        requests admitted here that the shared store has not confirmed, and those it is to let
+        go (refunded), each as its time and its number. Nothing is given up until ``settle``."""
+    def settle(
+        self, key: str, saved: list[int], removed: list[int], total: int, oldest: float | None
+    ) -> None:
+        """The shared store was given the requests numbered ``saved``, let go those numbered
+        ``removed``, and then held ``total`` requests of ``key`` within its window, the oldest at
+        ``oldest``."""
+
 class Front:
     """Everything a request is served with, published whole. ``orgs``: each org served here, with
     the model stamp its runtime was loaded at. ``secured``: the kept principals, the access stamps
@@ -215,6 +239,7 @@ class Front:
         origin_headers: tuple[bytes, bytes],
         hit_headers: tuple[tuple[bytes, bytes], tuple[bytes, bytes, bytes]],
         access_log: bool,
+        rates: Rates,
     ) -> Front: ...
 
 @final

@@ -18,6 +18,7 @@ use crate::core::org::locked;
 use crate::core::{Fault, Meter, Named, Recorder, Run, Servable};
 use crate::http::{Ask, Headers, FAILURE_HEADER};
 use crate::json::bindable;
+use crate::rate::Rates;
 
 /// The most names of hosts, and failures held for Python, at a time. Past it they are learned
 /// again.
@@ -90,8 +91,19 @@ pub enum Reads {
     Cached(Cached),
 }
 
+/// The role's requests a second (REQ-369): the bucket it is counted in, and its limit.
+pub struct Rate {
+    pub bucket: Box<str>,
+    pub limit: u32,
+}
+
+/// The window a role's requests a second are counted over.
+pub const RATE_WINDOW_S: f64 = 1.0;
+
 pub struct Served {
     pub reads: Reads,
+    /// None when the role has no limit on its requests a second.
+    pub rate: Option<Rate>,
     pub recorder: Option<Arc<dyn Recorder>>,
     /// None when nothing is traced or counted.
     pub tracer: Option<Arc<dyn Tracer>>,
@@ -191,6 +203,8 @@ pub struct Front {
     /// Those of an answer the response cache gave.
     pub hit_headers: HitHeaders,
     pub access_log: bool,
+    /// Where this worker counts each role's requests, Python's own path's too.
+    pub rates: Arc<Rates>,
 }
 
 /// A served request, for the server's access log.
@@ -339,7 +353,7 @@ mod tests {
             valid_until: None,
             destination: Destination { source_id: "s".into(), pool: "s".into() },
             role_limit_ms: None,
-            served: Served { reads: Reads::Fields(Vec::new()), recorder: None, tracer: None },
+            served: Served { reads: Reads::Fields(Vec::new()), rate: None, recorder: None, tracer: None },
             bytes: 0,
         }
     }

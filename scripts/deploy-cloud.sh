@@ -2832,8 +2832,9 @@ case "$TARGET" in
   commerce)
     # REQ-2424: the node's STRIPE_ values brought to the deployment's .env (a Stripe account move),
     # nothing else: each differing value replaced, the stack recreated only if one was, then the
-    # running container's settings and the commercial seam checked. Any failure stops the run.
-    preflight_release; push_commerce_replace; commerce_recreate; verify_api; stage_commerce_compose running; preflight_commerce; verify_commerce ;;
+    # running container's settings, its engine path and the commercial seam checked. Any failure
+    # stops the run.
+    preflight_release; push_commerce_replace; commerce_recreate; verify_api; verify_engine; stage_commerce_compose running; preflight_commerce; verify_commerce ;;
   verify-demos)
     # No build, push or restart: the cloud as it is now, its demos walked as a deploy's last step
     # walks them (verify_sandbox_demos), each failed demo named.

@@ -56,6 +56,7 @@ _TAKEN_FOR = {
 #: compiled under no model, whose statements answer no governed read.
 _AS_IT_STANDS = {
     ("api/admin/_declared_keys.py", "registration_keys", "registration reads declared keys"),
+    ("api/admin/_text_proposal.py", "text_proposal", "registration reads declared lengths"),
     ("api/admin/discovery_schema.py", "_declared_uniques", "registration reads declared keys"),
     ("api/admin/discovery_schema.py", "_get_source_pool", "schema discovery"),
     (

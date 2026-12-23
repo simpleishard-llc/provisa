@@ -225,11 +225,13 @@ Um papel com acesso de domínio, RLS e colunas mascaradas tem toda camada ativa 
 ### pip (qualquer SO) {: #pip-any-os }
 
 ```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
 pip install provisa
 provisa run --demo
 ```
 
-No Linux, acrescente `--extra-index-url https://download.pytorch.org/whl/cpu` à instalação para obter o torch somente de CPU. `provisa run --demo` inicia a API na porta 8000 e a UI na porta 3000, implanta a demo de pet store incluída e abre o navegador. Execute uma primeira consulta nela:
+Os extras acrescentam capacidades: `provisa[vector]` acrescenta a biblioteca em que rodam os modelos de embeddings locais (a busca no catálogo, a biblioteca de referência) e `provisa[demo]` o verificador que a varredura de qualidade de dados da demo executa. No Linux, acrescente `--extra-index-url https://download.pytorch.org/whl/cpu` a uma instalação com `vector` para obter o torch somente de CPU. `provisa run --demo` inicia a API na porta 8000 e a UI na porta 3000, implanta a demo de pet store incluída e abre o navegador. Execute uma primeira consulta nela:
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \

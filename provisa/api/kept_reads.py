@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Any, Protocol
 
 from provisa._encoders import http_graphql
@@ -66,8 +67,6 @@ def check_deployment(state: Any) -> None:
 
     if process_mode.is_coordinator():
         raise Pythons("a coordinator serves no data")
-    if state.approval_hook is not None:
-        raise Pythons("the approval hook is asked for every statement")  # REQ-203
     if state.security_high:
         raise Pythons("high security checks each request")
     if otel_compat.process_trace_detail() != "normal":
@@ -78,26 +77,43 @@ def check_deployment(state: Any) -> None:
 
 def check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str) -> None:
     """What decides a request of ``role`` in the org by more than the model."""
+    from provisa.core import commerce
     from provisa.core.environments import PROD
     from provisa.core.org_ids import is_demo_sandbox
     from provisa.core.request_context import active_env
     from provisa.core.trace_scope import held_windows
     from provisa.entitlements.runtime import names_anyone
-    from provisa.mv.load_window import has_windowed_views
 
     if active_env() != PROD:
         raise Pythons("it is served by another environment than production")
+    if commerce.load() is not None:
+        # REQ-1044: a hosted org's plan is asked for on every request, as pgwire's kept plans do
+        # (served_plan._serves): a change of plan applies on the next read, in every worker.
+        raise Pythons("the org's plan is asked for on every request")
     if is_demo_sandbox(org_id):
         raise Pythons("a sandbox's every request is recorded as its use")  # REQ-2006
-    if (role.get("rate_limit") or {}).get("requests_per_second") is not None:
-        raise Pythons("Python counts the role's requests")  # REQ-1174
     if names_anyone(state, role_id):
         raise Pythons("a person's own lists may narrow the role")  # REQ-2219
-    if has_windowed_views(state):
-        raise Pythons("a view is read only within its window")  # REQ-2066
     # REQ-1910: an open window traces whatever it covers; unread, it is not known to be closed.
     if state.admin_db is not None and held_windows(state.admin_db) != ():
         raise Pythons("a debug-trace window is open, or they were not read lately")
+
+
+def check_windows(state: Any, named: Collection[int], read: Collection[int]) -> None:
+    """Whether the field reads no view that declares a load management window (REQ-2066), directly
+    or through another view or a Class (``mv.load_window.windowed_reach``). Python judges such a
+    read on every request: a window opens and closes with the hour, which moves no epoch.
+    ``named``: the registered tables the field's statement names, its views unexpanded (a view or a
+    Class among them); ``read``: those its governed statement reads."""
+    from provisa.mv.load_window import windowed_reach
+
+    reached = windowed_reach(state)
+    if not reached:
+        return
+    if not named:
+        raise Pythons("which tables it names is not known, and a view is read only in its window")
+    if not (reached.isdisjoint(named) and reached.isdisjoint(read)):
+        raise Pythons("it reads a view that is read only within its window")
 
 
 #: What a plan holds when more than its one statement answers it, or its answer says more.
@@ -129,6 +145,9 @@ MORE_THAN_A_READ = (
     "writes_tables",
     "reads_session",
     "session_hints",
+    # REQ-203, REQ-204: the approval hook is asked for each statement it covers, its cached answer
+    # too; one it does not cover is kept, until a flag, the scope or the hook changes.
+    "approval_asked",
 )
 
 #: Those of them that say only how the statement's rows are read, and so say nothing of an answer

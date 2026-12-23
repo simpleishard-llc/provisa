@@ -99,6 +99,24 @@ def _generation(state: Any, runtime: Any) -> tuple[Any, Any]:
     return (boot, state.schema_version)
 
 
+def _generation_of(state: Any, runtime: Any, model: Any) -> tuple[Any, Any]:
+    """:func:`_generation` of work reading ``model`` (None: the runtime's), bound to it only where
+    this work reads another: a request a rebuild has overtaken already."""
+    if model is None or runtime is state or runtime.model is model:
+        return _generation(state, runtime)
+    with runtime.reading(model):
+        return _generation(state, runtime)
+
+
+def _roles_in_force(runtime: Any, model: Any) -> dict:
+    """The roles a request reading ``model`` may act as now: ``OrgRuntime.roles_in_force`` of the
+    work bound to it -- the model in force's, or, in the work building ``model``, its own."""
+    if model is runtime:
+        return runtime.roles
+    builds = runtime.builds_here and runtime.model is model
+    return model.roles if builds else runtime.served_model.roles
+
+
 def refused_role(state: Any, role_id: str, statement: str) -> PermissionError:
     """The refusal of a request whose role is served no surface, or is no longer a role, recorded
     as the denial it is (REQ-1386: policy_denials reports on it)."""
@@ -110,17 +128,18 @@ def refused_role(state: Any, role_id: str, statement: str) -> PermissionError:
     return PermissionError(f"No schema for role {role_id!r}")
 
 
-def _anchors(state: Any, runtime: Any, role: Any) -> tuple[Any, ...]:
-    """The objects governance reads for a role beside its surface -- compared by identity."""
+def _anchors(state: Any, runtime: Any, role: Any, model: Any) -> tuple[Any, ...]:
+    """The objects governance reads for a role beside its surface -- compared by identity: of
+    ``model``, the one it reads, and of ``runtime``, where they are not a model's."""
     return (
         role,
-        runtime.masking_rules,
-        runtime.tables,
+        model.masking_rules,
+        model.tables,
         # Read by the govern stages beside the role's own objects (_pipeline.govern_statement,
         # _govern_compiled): relationship guard and validation, metric expansion, and the
         # governance context's source types and engine.
-        getattr(runtime, "relationships", None),
-        getattr(runtime, "metrics", None),
+        getattr(model, "relationships", None),
+        getattr(model, "metrics", None),
         getattr(runtime, "source_types", None),
         # The state's, not the runtime's: an org without an engine of its own runs on the
         # deployment's (REQ-1244).
@@ -214,7 +233,6 @@ class ModelView:
     ``surface``: the one the request took already; None: it is taken now."""
 
     def __init__(self, state: Any, role_id: str, statement: str = "", surface: Any = None) -> None:
-        from provisa.api.governed_model import governed_on
         from provisa.api.role_surface import built_surface
 
         # Whether a rebuild runs: what is built from a view taken meanwhile is never kept.
@@ -231,14 +249,18 @@ class ModelView:
         self.surface = surface
         # The org's store of kept plans, its objects the ones the plans are anchored to.
         self.store = runtime.compiled_query_cache
-        with governed_on(state, surface, role_id, statement, runtime):
-            self.generation = _generation(state, runtime)
-            role = runtime.roles.get(role_id)
-            if role is None:
-                raise refused_role(state, role_id, statement)
-            self.role: dict = role
-            self.anchors = (surface.context, surface.rls, *_anchors(state, runtime, role))
-            self.settings = governance_settings(state)
+        # REQ-2396: the parts are read off the model held, by reference, as work bound to it reads
+        # them (``governed_model.governed_on``), without binding it.
+        model = runtime if surface.model is None or runtime is state else surface.model
+        if role_id not in _roles_in_force(runtime, model):
+            raise refused_role(state, role_id, statement)
+        role = model.roles.get(role_id)
+        if role is None:
+            raise refused_role(state, role_id, statement)
+        self.role: dict = role
+        self.generation = _generation_of(state, runtime, surface.model)
+        self.anchors = (surface.context, surface.rls, *_anchors(state, runtime, role, model))
+        self.settings = governance_settings(state)
 
     def reading(self) -> AbstractContextManager[None]:
         """Work on this view's model, whatever is in force by then. A role the model in force no

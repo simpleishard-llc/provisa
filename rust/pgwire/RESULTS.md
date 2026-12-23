@@ -350,8 +350,8 @@ spread, since binary floats were never formatted. Python's times are the same pa
 
 ## Files
 
-- `Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`, `rustfmt.toml`: the cdylib (pyo3 + arrow-rs);
-  macOS link flags; 120-column formatting.
+- `Cargo.toml`, `rustfmt.toml`: the crate (pyo3 + arrow-rs), a member of rust/encoders' workspace,
+  whose lock it builds on (REQ-2445); 120-column formatting.
 - `src/lib.rs`: kinds, Arrow access, per-type writers (UUID parsing as `int(hex, 16)` reads it),
   arrays, DataRow framing, Python entry points, `TZDB_VERSION` and `TZ_RULES_VERSION`.
 - `src/fmt_num.rs`: float8/float4 text (PostgreSQL's digits), float repr, `Decimal.__str__`,

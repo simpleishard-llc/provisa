@@ -11,7 +11,8 @@
 // The standard dropdowns (REQ-2367). Every single select, data multi-select, autocomplete and tag
 // input in the UI goes through these: each shows at most DROPDOWN_LIMIT options at once, the first
 // matches of what is typed, and when more match it says so as the last row of the list, so typing
-// narrows them. The limit is not a prop: no caller can raise or turn it off
+// narrows them; a select or data multi-select holding more than that takes typing even when its
+// caller did not ask for search. The limit is not a prop: no caller can raise or turn it off
 // (src/components/__tests__/dropdownGuard.test.ts).
 
 import {
@@ -21,6 +22,7 @@ import {
   TagsInput as MantineTagsInput,
   Text,
   defaultOptionsFilter,
+  getParsedComboboxData,
   isOptionsGroup,
 } from "@mantine/core";
 import type {
@@ -79,6 +81,15 @@ function useLimitedFilter(filter: OptionsFilter | undefined): OptionsFilter {
   };
 }
 
+/** Whether a picker takes typing: always when it holds more options than DROPDOWN_LIMIT, since
+ * typing is the only way to reach the rest (REQ-2367); otherwise as the caller asked. */
+function searchableFor(
+  data: ComponentProps<typeof MantineSelect>["data"],
+  searchable: boolean | undefined,
+): boolean {
+  return searchable === true || countOptions(getParsedComboboxData(data)) > DROPDOWN_LIMIT;
+}
+
 /** The caller's option renderer, which never sees the "more match" row. Without one, Mantine's
  * own rendering (and its check icon) is kept: the row is then its label, shown disabled. */
 function withMoreRow<I extends ComboboxLikeRenderOptionInput<ComboboxStringItem>>(
@@ -120,15 +131,17 @@ export function Select({
   const pickerId = usePickerId(id);
   const [own, setOwn] = useState(props.defaultValue ?? null);
   const held = props.value !== undefined ? props.value : own;
+  const searchable = searchableFor(props.data, props.searchable);
   usePublishedPicker(pickerId, {
     multiple: false,
-    searchable: props.searchable === true,
+    searchable,
     options: pickerOptions(props.data),
     selected: held === null ? [] : [held],
   });
   return (
     <MantineSelect
       {...props}
+      searchable={searchable}
       id={pickerId}
       onChange={(value, option) => {
         setOwn(value);
@@ -152,15 +165,17 @@ export function DataMultiSelect({
   // REQ-2115: published for Polly (mcp/pickers.ts), as Select is.
   const pickerId = usePickerId(id);
   const [own, setOwn] = useState(props.defaultValue ?? []);
+  const searchable = searchableFor(props.data, props.searchable);
   usePublishedPicker(pickerId, {
     multiple: true,
-    searchable: props.searchable === true,
+    searchable,
     options: pickerOptions(props.data),
     selected: props.value !== undefined ? props.value : own,
   });
   return (
     <MantineMultiSelect
       {...props}
+      searchable={searchable}
       id={pickerId}
       onChange={(value) => {
         setOwn(value);

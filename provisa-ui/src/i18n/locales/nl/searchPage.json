@@ -23,6 +23,7 @@
     "columnEntities": "Vermeldingen",
     "meaning": "Betekenis",
     "keyword": "Trefwoord",
+    "corrected": "Ook gezocht naar {{names}}, de bekende naam die het dichtst bij ‘{{typed}}’ ligt.",
     "nothingTagged": "Geen kolom die u mag lezen heeft de tag natural_language en u mag geen bibliotheekdocument lezen, dus er is niets te doorzoeken. Tag een tekstkolom bij de kolommen van de tabel.",
     "openTables": "Tabellen openen",
     "nothingInDomains": "De domeinen die in de keuzelijst Domeinen van de navigatiebalk zijn aangevinkt, bevatten geen tekst die u mag doorzoeken.",

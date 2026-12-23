@@ -225,11 +225,13 @@ Un rol con acceso a dominios, RLS y columnas enmascaradas tiene todas las capas 
 ### pip (cualquier sistema operativo)
 
 ```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
 pip install provisa
 provisa run --demo
 ```
 
-En Linux, añada `--extra-index-url https://download.pytorch.org/whl/cpu` a la instalación para obtener torch solo para CPU. `provisa run --demo` inicia la API en el puerto 8000 y la interfaz en el puerto 3000, despliega la demo incluida de la tienda de mascotas y abre su navegador. Ejecute una primera consulta contra ella:
+Los extras añaden capacidades: `provisa[vector]` añade la biblioteca sobre la que se ejecutan los modelos de embeddings locales (la búsqueda en el catálogo, la biblioteca de referencia) y `provisa[demo]` el verificador que ejecuta el análisis de calidad de datos de la demo. En Linux, añada `--extra-index-url https://download.pytorch.org/whl/cpu` a una instalación con `vector` para obtener torch solo para CPU. `provisa run --demo` inicia la API en el puerto 8000 y la interfaz en el puerto 3000, despliega la demo incluida de la tienda de mascotas y abre su navegador. Ejecute una primera consulta contra ella:
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \

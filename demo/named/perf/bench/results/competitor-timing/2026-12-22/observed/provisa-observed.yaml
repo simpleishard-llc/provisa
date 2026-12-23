@@ -1,0 +1,268 @@
+auth:
+  assignments_source: provisa
+  default_assignments:
+  - domain_id: '*'
+    role_id: org_admin
+  provider: none
+cache:
+  default_ttl: 300
+  enabled: true
+domains:
+- description: "Pet store \u2014 Petstore public API (OpenAPI), internal inventory\
+    \ (PG), and customer inquiries (SQLite) federated into one virtual database"
+  id: pet-store
+- description: "Animal shelter staff and breed management \u2014 employees, assignments,\
+    \ schedules from GraphQL demo server"
+  id: shelter
+- id: perf-bench
+  description: "Cross-engine performance benchmark \u2014 orders/customers/products\
+    \ spread across an RDB, DW, doc store, and graph store sharing an order_id/customer_id\
+    \ join-key domain"
+federation_engine: duckdb
+glossary_terms:
+- name: referral
+  approve: true
+  definition: The act of sending a pet to an outside veterinary practice for care
+    beyond in-house capability.
+  domains:
+  - pet-store
+- name: clinic
+  approve: true
+  definition: The outside veterinary practice a pet is referred to.
+  domains:
+  - pet-store
+  edges:
+  - to: referral
+    rel_type: PART_OF
+- name: specialty
+  approve: true
+  definition: The area of veterinary care a referral clinic focuses on.
+  domains:
+  - pet-store
+  edges:
+  - to: referral
+    rel_type: PART_OF
+- name: personnel record
+  approve: true
+  definition: An employee's role and tenure at the shelter, held for staffing and
+    HR reporting.
+  domains:
+  - shelter
+- name: department
+  approve: true
+  definition: The organizational unit an employee is assigned to.
+  domains:
+  - shelter
+  edges:
+  - to: personnel record
+    rel_type: PART_OF
+- name: hire date
+  approve: true
+  definition: The date an employee started working at the shelter.
+  domains:
+  - shelter
+  edges:
+  - to: personnel record
+    rel_type: PART_OF
+- name: shift coverage
+  approve: true
+  definition: The window and place a shelter staff member is scheduled to work, used
+    for weekly coverage and handoff planning.
+  domains:
+  - shelter
+- name: shift start
+  approve: true
+  definition: The time a scheduled shift begins.
+  domains:
+  - shelter
+  edges:
+  - to: shift coverage
+    rel_type: PART_OF
+- name: shift end
+  approve: true
+  definition: The time a scheduled shift ends.
+  domains:
+  - shelter
+  edges:
+  - to: shift coverage
+    rel_type: PART_OF
+- name: schedule location
+  approve: true
+  definition: The place a scheduled shift takes place.
+  domains:
+  - shelter
+  edges:
+  - to: shift coverage
+    rel_type: PART_OF
+naming:
+  use_domains: true
+  domain_prefix: true
+  rules: []
+roles:
+- capabilities:
+  - data_product_read
+  - glossary_read
+  - query_development
+  - usage
+  domain_access:
+  - pet-store
+  - shelter
+  id: pet_analyst
+  parents:
+  - analyst
+  description: Queries the pet store's and the shelter's data, as the benchmark's
+    reader.
+- id: org_admin_unguarded
+  parents:
+  - org_admin
+  - modeler
+  description: The organization administrator's rights without the relationship guard,
+    for the benchmark's unguarded joins.
+  capabilities:
+  - access_config
+  - approve_relationship
+  - approve_view
+  - catalog_read
+  - column_grant
+  - create_relationship
+  - create_view
+  - data_product_read
+  - data_product_rw
+  - environment_management
+  - environment_switch
+  - full_results
+  - glossary_read
+  - glossary_rw
+  - ignore_relationships
+  - masking_config
+  - observability
+  - org_glossary_rw
+  - org_settings
+  - query_development
+  - source_registration
+  - table_registration
+  - usage
+  - user_management
+  - view_governance
+  - write
+  domain_access:
+  - '*'
+server:
+  commands:
+    allow_host_code: true
+  limits:
+    default_row_limit: 100
+    request_timeout: 60
+    engine_query_timeout: 120
+sources:
+- id: bench-postgresql
+  type: postgresql
+  host: ${env:PROVISA_BENCH_POSTGRESQL_HOST:-localhost}
+  port: ${env:PROVISA_BENCH_POSTGRESQL_PORT:-25632}
+  database: provisa_bench
+  username: provisa
+  password: provisa
+  description: "Perf bench RDB \u2014 orders + order_items, wide OLTP shape (PostgreSQL)"
+tables:
+- source_id: bench-postgresql
+  domain_id: perf-bench
+  schema: public
+  table: taxi_zones
+  description: NYC TLC taxi zones
+  columns:
+  - name: location_id
+    data_type: integer
+    visible_to: &id001
+    - data_steward
+    - pet_analyst
+    - org_admin_unguarded
+    is_primary_key: true
+  - name: borough
+    data_type: varchar
+    visible_to: *id001
+  - name: zone
+    data_type: varchar
+    visible_to: *id001
+  - name: service_zone
+    data_type: varchar
+    visible_to: *id001
+  enable_aggregates: false
+  replicate: -1
+- source_id: bench-postgresql
+  domain_id: perf-bench
+  schema: public
+  table: taxi_trips
+  description: NYC TLC yellow-cab trips
+  columns:
+  - name: trip_id
+    data_type: integer
+    visible_to: *id001
+    is_primary_key: true
+  - name: vendor_id
+    data_type: integer
+    visible_to: *id001
+  - name: pickup_datetime
+    data_type: timestamp
+    visible_to: *id001
+  - name: dropoff_datetime
+    data_type: timestamp
+    visible_to: *id001
+  - name: passenger_count
+    data_type: integer
+    visible_to: *id001
+  - name: trip_distance
+    data_type: numeric(10,2)
+    visible_to: *id001
+  - name: ratecode_id
+    data_type: integer
+    visible_to: *id001
+  - name: store_and_fwd_flag
+    data_type: varchar
+    visible_to: *id001
+  - name: pickup_zone_id
+    data_type: integer
+    visible_to: *id001
+  - name: dropoff_zone_id
+    data_type: integer
+    visible_to: *id001
+  - name: payment_type
+    data_type: integer
+    visible_to: *id001
+  - name: fare_amount
+    data_type: numeric(10,2)
+    visible_to: *id001
+  - name: extra
+    data_type: numeric(10,2)
+    visible_to: *id001
+  - name: mta_tax
+    data_type: numeric(10,2)
+    visible_to: *id001
+  - name: tip_amount
+    data_type: numeric(10,2)
+    visible_to: *id001
+  - name: tolls_amount
+    data_type: numeric(10,2)
+    visible_to: *id001
+  - name: improvement_surcharge
+    data_type: numeric(10,2)
+    visible_to: *id001
+  - name: total_amount
+    data_type: numeric(10,2)
+    visible_to: *id001
+  - name: congestion_surcharge
+    data_type: numeric(10,2)
+    visible_to: *id001
+  - name: airport_fee
+    data_type: numeric(10,2)
+    visible_to: *id001
+  enable_aggregates: true
+  replicate: -1
+relationships:
+- id: bench-taxi-zone-trips
+  alias: HAS_TRIP
+  cardinality: one-to-many
+  relation_kind: related
+  source_table_id: taxi_zones
+  source_column: location_id
+  target_table_id: taxi_trips
+  target_column: pickup_zone_id

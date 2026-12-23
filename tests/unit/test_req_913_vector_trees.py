@@ -179,6 +179,7 @@ def _sent(case: str, monkeypatch: pytest.MonkeyPatch) -> list[str]:
                 model_id="m",
                 question_vector=[1.0, 0.0],
                 read=read,
+                corrected={},
             )
         )
     return sent

@@ -212,6 +212,27 @@ class TestHotTableManager:
         assert entry.column_names == ["id", "code", "name"]
 
     @pytest.mark.asyncio
+    async def test_rows_made_hot_say_when_they_were_read(self, manager):
+        """REQ-1920 (amended 2026-12-14): a read answered from them names the time they were read,
+        which each load of the table moves."""
+        from datetime import UTC, datetime
+
+        mock_redis = MagicMock()
+        mock_pipe = MagicMock()
+        mock_pipe.execute = AsyncMock(return_value=[])
+        mock_redis.pipeline.return_value = mock_pipe
+        manager._redis = mock_redis
+        engine = _FakeEngine([(1, "US")], ["id", "code"])
+
+        before = datetime.now(UTC)
+        await manager.load_table(engine, 1, "countries", "public", "pg", "id", {})
+        first = manager.get_entry(1)
+        assert first is not None and before <= first.read_at <= datetime.now(UTC)
+        await manager.load_table(engine, 1, "countries", "public", "pg", "id", {})
+        again = manager.get_entry(1)
+        assert again is not None and again is not first and again.read_at >= first.read_at
+
+    @pytest.mark.asyncio
     async def test_max_rows_guard_skips_large_table(self, manager):
         mock_redis = AsyncMock()
         mock_pipe = AsyncMock()

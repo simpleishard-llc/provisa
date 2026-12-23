@@ -33,6 +33,7 @@ from collections import Counter
 from copy import copy
 from typing import TYPE_CHECKING, Any
 
+from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.executor.drivers.base import RegistryDriver
@@ -188,14 +189,32 @@ async def read(state: Any, source_id: str, tree: Any, versions: SourceVersions |
 
     def _run() -> Any:
         if len(reads) == 1 and reads[0].answered_by_image(prepared):
+            # The image's call is cancelled at the deadline as it waits for each batch
+            # (worker.Worker._next): the image stops the function and its statement.
             return reads[0].answer_in_image(prepared, tree)
         # A dev-mode source's statement runs on this process's DuckDB, under the operator's
         # bounds, spilling into the node's data directory (REQ-2100).
         residual.configure(**duckdb_bounds(), spill_dir=str(data_dir() / "code-spill"))
-        rows = {r.name: r.rows(prepared) for r in reads}
-        # The answer's batches as DuckDB makes them, held together without a copy: the driver's
-        # result is the statement's rows.
-        return residual.answer_reads(tree, rows).read_all()
+        calls = {r.name: r.call(prepared) for r in reads}
+        interrupt = residual.Interrupt()
+
+        def cancel() -> None:
+            # REQ-1882, REQ-1905: at the request's deadline the statement stops, and so does each
+            # function's call: its pull closes the call's batches, which cancels it in the host.
+            interrupt()
+            for call in calls.values():
+                call.stop()
+
+        try:
+            with request_deadline.cancel_on_deadline(cancel):
+                rows = {r.name: r.rows(prepared, calls[r.name]) for r in reads}
+                # The answer's batches as DuckDB makes them, held together without a copy: the
+                # driver's result is the statement's rows.
+                return residual.answer_reads(tree, rows, interrupt).read_all()
+        finally:
+            # A call the statement did not read to its end is ended with it.
+            for call in calls.values():
+                call.stop()
 
     return await asyncio.to_thread(_run)
 
@@ -294,30 +313,32 @@ class _Read:
         # The front end sends at least one batch, empty when the answer is: it names the columns.
         return pa.Table.from_batches(list(answered))
 
-    def rows(self, prepared: Any) -> Any:
-        """The function's rows as its host sends them, batch by batch, each parameter's value
-        beside them."""
-        import pyarrow as pa
-
-        from provisa.codehost import residual
+    def call(self, prepared: Any) -> Any:  # a worker.Pulled
+        """The function's call: its batches as its host sends them, pulled on one thread of their
+        own, as DuckDB scans the rows on its threads (REQ-2100). Made when first read."""
         from provisa.codesource.arrow_rows import schema_text
-
-        schema = self._schema(prepared)
         from provisa.codesource.worker import pulled
 
-        # Pulled on one thread of its own: DuckDB scans the rows on its threads (REQ-2100).
-        ipcs = pulled(
+        return pulled(
             prepared.worker().batches(
                 self.export.name,
                 "table",
                 self.args,
                 self.names,
-                schema=schema_text(schema),
+                schema=schema_text(self._schema(prepared)),
                 takes=self.export.takes,
                 context=self.context,
             )
         )
-        rows = pa.RecordBatchReader.from_batches(schema, residual.batches(ipcs))
+
+    def rows(self, prepared: Any, call: Any) -> Any:  # the function's call (:meth:`call`)
+        """The function's rows from its ``call``, batch by batch, each parameter's value beside
+        them."""
+        import pyarrow as pa
+
+        from provisa.codehost import residual
+
+        rows = pa.RecordBatchReader.from_batches(self._schema(prepared), residual.batches(call))
         return residual.with_arguments(rows, self.arguments)
 
 

@@ -638,7 +638,9 @@ functions:
   description: 'Prose searched by meaning and by keyword: every natural_language column the caller
     reads (each domain''s library sections included), narrowed to domains and tables (comma-separated
     names, empty for all). One row per hit (domain, table, column, row_key, snippet, score, ranked_by,
-    mentions as JSON), then one per column not searched with its reason in not_searched.'
+    mentions as JSON), then one per column not searched with its reason in not_searched, then one
+    per word of the question also searched as a name close to it, the word in typed and the name in
+    searched_as.'
   domain_id: meta
   kind: query
   impl_kind: builtin

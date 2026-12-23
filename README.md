@@ -225,11 +225,13 @@ A role with domain access, RLS and masked columns has every layer active at once
 ### pip (any OS)
 
 ```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
 pip install provisa
 provisa run --demo
 ```
 
-On Linux, add `--extra-index-url https://download.pytorch.org/whl/cpu` to the install to get the CPU-only torch. `provisa run --demo` starts the API on port 8000 and the UI on port 3000, deploys the bundled pet-store demo and opens your browser. Run a first query against it:
+Provisa runs on Python 3.12. Extras add capability: `provisa[vector]` adds the library local embedding models run on (catalog search, the reference library), and `provisa[demo]` the checker the demo's data-quality scan runs. On Linux, add `--extra-index-url https://download.pytorch.org/whl/cpu` to an install with `vector` to get the CPU-only torch. `provisa run --demo` starts the API on port 8000 and the UI on port 3000, deploys the bundled pet-store demo and opens your browser. Run a first query against it:
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \

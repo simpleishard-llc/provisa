@@ -182,9 +182,11 @@ POSITIONS = {
 #: field: every literal of it is hidden, a number, a key written as a string and the other
 #: arguments of a call included (REQ-2087, amended 2026-12-16 after reviews 15 and 16: a statement names a
 #: credential field when any name or literal in it contains a credential word, and every literal
-#: in it is hidden, the log line included). The rest show only the credential hidden.
+#: in it is hidden, the log line included). A key that is one identifier-shaped word holding a
+#: credential word names the field and stays shown (amended 2026-12-21). The rest show only the
+#: credential hidden.
 HIDDEN_WHOLE = {
-    "repr of a mapping": "{'[REDACTED]': '[REDACTED]', '[REDACTED]': 1}",
+    "repr of a mapping": "{'client_secret': '[REDACTED]', '[REDACTED]': 1}",
     "call": "connect(host='[REDACTED]', password='[REDACTED]')",
     "headers pair": "[('[REDACTED]', '[REDACTED]')]",
     "item": "headers['[REDACTED]'] = '[REDACTED]'",

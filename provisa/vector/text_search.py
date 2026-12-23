@@ -19,7 +19,9 @@ Each ``natural_language`` column the caller may read is searched two ways:
   words common in any UI language (:func:`words`), each in every form the dictionary gives it
   (:func:`provisa.core.inflection.word_forms`: deliveries finds delivery, paid finds paying). A
   row scores by the whole words it holds that are one of those forms. A word no dictionary lists
-  (a name, a code, a word of another language) is looked for, and scored, as typed.
+  (a name, a code, a word of another language) is looked for, and scored, as typed; where it is
+  close to a name the reader may see (:func:`corrections`: an entity's name or alias, a glossary
+  term), that name is looked for as well, as the same word, and the answer says so.
 
 The rows either way finds are read as the caller through the governed pipeline, by their keys, so
 a row the caller's row rules hide drops out, and the snippet is the text as the caller reads it.
@@ -58,16 +60,25 @@ import heapq
 import logging
 import math
 import unicodedata
-from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Iterable, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from contextlib import aclosing
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from sqlglot import exp
 
 from provisa.compiler.complexity import ComplexityLimitExceeded
 from provisa.core import request_deadline
 from provisa.core.inflection import word_forms
+from provisa.entities.weights import CORRECTION_SIMILARITY, similarity
 from provisa.entities.sql_tree import (
     and_all,
     case,
@@ -126,6 +137,11 @@ AdmitRead = Callable[[str], Awaitable[None]]
 #: as PostgreSQL text only for that call (:func:`_as_caller`).
 ReadAsCaller = Callable[[str], Awaitable[Sequence[Sequence[Any]]]]
 ReadState = Literal["plain", "faked"]
+#: A word of the question as it is searched: the word as typed, or the word and the names it was
+#: corrected to (:func:`corrections`), which count as one word: a row holding any of them holds it.
+Term = str | tuple[str, ...]
+#: Each corrected word of a question, as typed, with the names it is searched for as well.
+Corrected = Mapping[str, Sequence[str]]
 
 
 @dataclass(frozen=True)
@@ -204,7 +220,7 @@ class _Question:
     """What is searched for: its words, its vector and the model that made it, the hits asked
     for, and the candidates each column is searched for, each way."""
 
-    terms: list[str]
+    terms: list[Term]
     vector: Sequence[float]
     model_id: str
     k: int
@@ -246,6 +262,59 @@ def words(question: str) -> list[str]:  # REQ-2282
     return plain if plain else found
 
 
+class KnownNames(Protocol):
+    """The words of the names Provisa holds that one reader may see (REQ-2282 KEYWORD SEARCH):
+    entities' names and aliases and glossary terms."""
+
+    def of_length(self, length: int) -> Iterable[str]:
+        """The words of ``length`` letters."""
+        ...
+
+    def sees(self, word: str) -> bool:
+        """Whether ``word`` is one of them."""
+        ...
+
+
+def _near(word: str, names: KnownNames) -> tuple[str, ...]:
+    """The words of ``names`` most like ``word``, at least CORRECTION_SIMILARITY alike. Two words
+    that alike differ in length by no more than their distance, so only those lengths are read."""
+    least = math.ceil(len(word) * CORRECTION_SIMILARITY)
+    most = math.floor(len(word) / CORRECTION_SIMILARITY)
+    best, found = CORRECTION_SIMILARITY, []
+    for length in range(least, most + 1):
+        for name in names.of_length(length):
+            alike = similarity(word, name)
+            if alike > best:
+                best, found = alike, [name]
+            elif alike == best:
+                found.append(name)
+    return tuple(sorted(found))
+
+
+def corrections(question: str, names: KnownNames) -> dict[str, tuple[str, ...]]:  # REQ-2282
+    """Each word of ``question``'s keyword search (:func:`words`) that is close to a name the
+    reader may see, with the names it is closest to: only a word no dictionary lists and no name
+    is spelled as (an ordinary word is never corrected), and only to a name of ``names``."""
+    out: dict[str, tuple[str, ...]] = {}
+    for word in words(question):
+        if _forms(word)[1] or names.sees(word):
+            continue
+        found = _near(word, names)
+        if found:
+            out[word] = found
+    return out
+
+
+def asked_terms(question: str, corrected: Corrected) -> list[Term]:  # REQ-2282
+    """``question``'s words (:func:`words`), each corrected one with the names it was corrected
+    to."""
+    return [(w, *corrected[w]) if w in corrected else w for w in words(question)]
+
+
+def _spellings(term: Term) -> tuple[str, ...]:
+    return (term,) if isinstance(term, str) else term
+
+
 def cosine(a: Sequence[float], b: Sequence[float]) -> float:
     dot = sum(x * y for x, y in zip(a, b))
     na = math.sqrt(sum(x * x for x in a))
@@ -274,38 +343,49 @@ def _own_patterns(forms: Sequence[str]) -> list[str]:
     return [f for f in every if not any(o != f and o in f for o in every)]
 
 
-def _patterns(terms: Sequence[str]) -> list[str]:  # REQ-2282
+def _term_forms(term: Term) -> list[str]:
+    """Every form of each spelling of ``term``."""
+    return [f for s in _spellings(term) for f in _forms(s)[0]]
+
+
+def _patterns(terms: Sequence[Term]) -> list[str]:  # REQ-2282
     """What the keyword read looks for: every form of each of ``terms``, less a form that holds
     another (:func:`_own_patterns`)."""
-    return _own_patterns([f for t in terms for f in _forms(t)[0]])
+    return _own_patterns([f for t in terms for f in _term_forms(t)])
 
 
-def _first_at(low: str, spans: Sequence[tuple[int, str]], term: str) -> int | None:
-    """Where lower-cased text ``low`` (its words ``spans``) first holds ``term``: a whole word that
-    is one of its dictionary forms, or for a word no dictionary lists the word as typed anywhere
-    (a name inside a longer one, a word of a script written without spaces)."""
-    forms, known = _forms(term)
+def _spelling_at(low: str, spans: Sequence[tuple[int, str]], spelling: str) -> int | None:
+    """Where lower-cased text ``low`` (its words ``spans``) first holds ``spelling``: a whole word
+    that is one of its dictionary forms, or for a word no dictionary lists the word as typed
+    anywhere (a name inside a longer one, a word of a script written without spaces)."""
+    forms, known = _forms(spelling)
     if known:
         return next((at for at, w in spans if w in forms), None)
-    at = low.find(term)
+    at = low.find(spelling)
     return at if at >= 0 else None
 
 
-def _found_at(text: str, terms: Sequence[str]) -> list[int]:
+def _first_at(low: str, spans: Sequence[tuple[int, str]], term: Term) -> int | None:
+    """Where ``low`` first holds any spelling of ``term`` (:func:`_spelling_at`)."""
+    found = [at for s in _spellings(term) if (at := _spelling_at(low, spans, s)) is not None]
+    return min(found, default=None)
+
+
+def _found_at(text: str, terms: Sequence[Term]) -> list[int]:
     """Where ``text`` first holds each of ``terms`` it holds (:func:`_first_at`)."""
     low = text.lower()
     spans = _word_spans(low)
     return [at for t in terms if (at := _first_at(low, spans, t)) is not None]
 
 
-def keyword_score(text: str, terms: Sequence[str]) -> float:
+def keyword_score(text: str, terms: Sequence[Term]) -> float:
     """The share of ``terms`` ``text`` holds, each in any of its dictionary forms."""
     if not terms:
         return 0.0
     return len(_found_at(text, terms)) / len(terms)
 
 
-def snippet(text: str, terms: Sequence[str]) -> str:
+def snippet(text: str, terms: Sequence[Term]) -> str:
     """Up to SNIPPET_CHARS of ``text``, around the first of ``terms`` it holds."""
     if len(text) <= SNIPPET_CHARS:
         return text
@@ -355,19 +435,19 @@ def _holds(col: SearchColumn, patterns: Sequence[str]) -> exp.Expr:
     return or_all([like(func("lower", col.column_sql.copy()), "%" + p + "%") for p in patterns])
 
 
-def _words_held(col: SearchColumn, terms: Sequence[str]) -> exp.Expr:
+def _words_held(col: SearchColumn, terms: Sequence[Term]) -> exp.Expr:
     """How many of ``terms`` the text holds, each in any of its forms: ``CASE WHEN LOWER(column)
     LIKE '%form%' OR ... THEN 1 ELSE 0 END + ...``. A form is held anywhere in the text, so this
     may count a word :func:`keyword_score` does not (pay in payroll); it orders what is read,
     and :func:`keyword_score` scores it."""
-    held = [case([(_holds(col, _own_patterns(_forms(t)[0])), num(1))], num(0)) for t in terms]
+    held = [case([(_holds(col, _own_patterns(_term_forms(t))), num(1))], num(0)) for t in terms]
     total: exp.Expr = held[0]
     for each in held[1:]:
         total = exp.Add(this=total, expression=each)
     return total
 
 
-def _keyword_read(col: SearchColumn, terms: Sequence[str], limit: int) -> exp.Select:
+def _keyword_read(col: SearchColumn, terms: Sequence[Term], limit: int) -> exp.Select:
     """The ``limit`` rows whose text holds the most of ``terms``, in any of their forms: ``...
     WHERE (LOWER(column) LIKE '%form%' OR ...) ORDER BY <words held> DESC, keys LIMIT limit``
     (REQ-2282: the rows that match the most words first), one pattern to each form no other form
@@ -694,13 +774,18 @@ def _refused(failure: BaseException) -> bool:
 
 
 async def admitted(  # REQ-2282
-    columns: Sequence[SearchColumn], question: str, k: int, admit: AdmitRead
+    columns: Sequence[SearchColumn],
+    question: str,
+    k: int,
+    admit: AdmitRead,
+    *,
+    corrected: Corrected,
 ) -> list[SearchColumn]:
     """``columns`` without the sources whose every read the caller is refused, which a search
     answered source by source never names. Each source's columns are asked for in turn until one is
     admitted; those refused on the way are left out. The read asked for is the column's keyword
     read, word for word, so what governing it costs is spent once."""
-    terms = words(question)
+    terms = asked_terms(question, corrected)
 
     async def is_refused(col: SearchColumn) -> bool:
         if terms:
@@ -777,6 +862,7 @@ async def stream(  # REQ-2282
     question_vector: Sequence[float],
     read: ReadAsCaller,
     seconds: float,
+    corrected: Corrected,
 ) -> AsyncGenerator[SourceFound]:
     """The ``k`` best hits for ``question`` of each source of ``columns``, as soon as that source
     has finished; after ``seconds`` the sources not finished, with what they had found and their
@@ -784,7 +870,8 @@ async def stream(  # REQ-2282
     pipeline, on any thread. Closing the generator stops the statements still running. Raises
     :class:`SearchFailed` after the last source when no column was searched, unless all there is
     to say is that columns are not ready yet."""
-    asked = _Question(words(question), question_vector, model_id, k, k * CANDIDATES_PER_HIT)
+    terms = asked_terms(question, corrected)
+    asked = _Question(terms, question_vector, model_id, k, k * CANDIDATES_PER_HIT)
     pieces = [
         Piece(col.source, functools.partial(_column_best, col, asked, store, read))
         for col in columns
@@ -806,11 +893,12 @@ async def stream(  # REQ-2282
         ) from failure
 
 
-async def read_forms(question: str) -> None:  # REQ-2282
-    """Find the dictionary forms of ``question``'s words, off the loop, for the reads of its search
-    to take as found (:func:`_forms`). Called before the search's time limit is taken: a process's
-    first search reads the dictionary, and that read is no database's answer."""
-    await asyncio.to_thread(_patterns, words(question))
+async def read_forms(question: str, corrected: Corrected) -> None:  # REQ-2282
+    """Find the dictionary forms of ``question``'s words and the names they were corrected to, off
+    the loop, for the reads of its search to take as found (:func:`_forms`). Called before the
+    search's time limit is taken: a process's first search reads the dictionary, and that read is
+    no database's answer."""
+    await asyncio.to_thread(_patterns, asked_terms(question, corrected))
 
 
 def answer_seconds() -> float:
@@ -833,14 +921,16 @@ async def search(  # REQ-2282
     model_id: str,
     question_vector: Sequence[float],
     read: ReadAsCaller,
+    corrected: Corrected,
     seconds: float | None = None,
 ) -> dict:
     """The ``k`` best hits for ``question`` over ``columns``, with the columns not searched and
     why: ``not_searched`` and those of :func:`stream`, which had ``seconds`` (None: the whole of
-    :func:`answer_seconds`) to finish."""
+    :func:`answer_seconds`) to finish; and each word ``corrected``, with the name it was searched
+    for as well (REQ-2282 KEYWORD SEARCH: the answer says so)."""
     hits: list[dict] = []
     skipped: list[NotSearched] = []
-    await read_forms(question)
+    await read_forms(question, corrected)
     async with aclosing(
         stream(
             question,
@@ -851,6 +941,7 @@ async def search(  # REQ-2282
             question_vector=question_vector,
             read=read,
             seconds=answer_seconds() if seconds is None else seconds,
+            corrected=corrected,
         )
     ) as sources:
         async for found in sources:
@@ -866,4 +957,11 @@ async def search(  # REQ-2282
                 *sorted(skipped, key=lambda n: (n.domain, n.table, n.column)),
             ]
         ],
+        "corrected": corrected_list(corrected),
     }
+
+
+def corrected_list(corrected: Corrected) -> list[dict[str, str]]:  # REQ-2282
+    """``corrected`` as the answer says it: each word as typed and a name it was searched for as
+    well, in the question's order."""
+    return [{"typed": typed, "name": name} for typed, names in corrected.items() for name in names]

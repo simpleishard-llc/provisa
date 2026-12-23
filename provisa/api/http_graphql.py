@@ -319,6 +319,8 @@ class _Serving:
                 principals.stamps,
                 state.auth_reconfig_generation,
             )
+        if state.request_rates is None:
+            return None  # nothing counts a role's requests before a config is loaded
         orgs = []
         for org_id, org in self._orgs.items():
             runtime = state.org_registry.get(org_id)
@@ -336,6 +338,7 @@ class _Serving:
             origin_headers=headers.to_origin,
             hit_headers=headers.hit,
             access_log=self.facts.access_log,
+            rates=state.request_rates.rates,
         )
 
     # -- what the adapter leaves to Python ------------------------------------------------------
@@ -573,6 +576,8 @@ class Observed:
         kept_reads.check_org(state, org_id, decided.role, decided.role_id)
         for answered in self.fields:
             kept_reads.check_answer(answered.plan, cached=self.hit is not None)
+            # REQ-2066: judged per field; a field of a windowed view stays Python's, cached or not.
+            kept_reads.check_windows(state, answered.compiled.table_ids, answered.plan.table_ids)
         if self.hit is None:
             for answered in self.fields:
                 _check_plan(answered, state)
@@ -624,8 +629,13 @@ class Observed:
         else:
             source_id = plan.source_id
             pool = plan.handles(state).get(source_id).pool_name
-        until = [f.plan.replicas_fresh_until for f in self.fields]
-        valid_until = min((u.timestamp() for u in until if u is not None), default=None)
+        from provisa.mv.load_window import until_a_window_opens
+
+        until = [u.timestamp() for f in self.fields if (u := f.plan.replicas_fresh_until)]
+        # REQ-2066: once a stored view's window opens, it may answer the read in its tables'
+        # place (mv.load_window.readable_now), and no epoch moves to say so.
+        opens = until_a_window_opens(state)
+        valid_until = min([*until, *([opens] if opens is not None else [])], default=None)
         return (binding.names, fields), {
             "source_id": source_id,
             "pool": pool,
@@ -671,6 +681,7 @@ class Observed:
             principal,
             read,
             role_limit_ms=int(self.limit_s * 1000),
+            rate=_rate_of(raw_request, state),
             record=kept_reads.owed(self.records[-1]),
             queue=audit_writer().queue,
             **more,
@@ -678,6 +689,24 @@ class Observed:
             raise kept_reads.Pythons(
                 "the adapter does not read such a request, or a change overtook it"
             )
+
+
+def _rate_of(raw_request: Request, state: Any) -> tuple[str, int] | None:
+    """REQ-369, REQ-2404: the bucket the middleware counts the request's role in and its requests a
+    second, read as the middleware reads them; None for a role with no such limit. The adapter
+    counts each request it serves of the kept read there, in the same count."""
+    from provisa.api.middleware.rate_limit_middleware import bucket_of
+
+    request_state = raw_request.scope["state"]
+    role_id, active_org_id = request_state.get("role"), request_state.get("active_org_id")
+    roles = state.platform_roles if active_org_id is None else state.roles
+    # As the middleware: no role, or no roles loaded, is no limit.
+    if not role_id or not roles:
+        return None
+    rps = ((roles[role_id] or {}).get("rate_limit") or {}).get("requests_per_second")
+    if not rps:
+        return None
+    return bucket_of(active_org_id, role_id), rps
 
 
 #: An answer's headers as the route gives them, on a kept read: JSON, and no cached answer.

@@ -20,10 +20,12 @@ from __future__ import annotations
 
 import base64
 import json
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
 
+from provisa.api import graph_session
 from provisa.api.mcp import chat as chat_mod
 from provisa.api.mcp import cypher_check
 from provisa.api.mcp import tools as mcp_tools
@@ -76,12 +78,25 @@ async def _chat(monkeypatch, name: str, args: dict):
 @pytest.fixture
 def drawn(monkeypatch):
     seen: dict = {}
+    inside: list[bool] = []
+
+    @asynccontextmanager
+    async def _session_for(_state, user_id, claims, *, writes):
+        # REQ-2176: the drawing is checked and run in the user's own graph session.
+        seen["session"] = (user_id, claims, writes)
+        inside.append(True)
+        try:
+            yield None
+        finally:
+            inside.pop()
 
     async def _check(_state, _role, query):
+        assert inside, "the drawing's statement is checked in the user's graph session"
         seen["checked"] = query
         return cypher_check.GraphRead(None, {"l": "node", "e": "edge", "t": "node"})
 
     async def _run_cypher(_state, role, cypher, params=None, limit=None, *, principal):
+        assert inside, "the drawing's statement runs in the user's graph session"
         seen["ran"] = (role, cypher)
         seen["principal"] = principal
         return {"row_count": 1, "truncated": False, "elements": _ELEMENTS}
@@ -91,6 +106,7 @@ def drawn(monkeypatch):
         return b"\x89PNG-bytes"
 
     monkeypatch.setattr(cypher_check, "check_graph_read", _check)
+    monkeypatch.setattr(graph_session, "session_for", _session_for)
     monkeypatch.setattr(mcp_tools, "run_cypher", _run_cypher)
     monkeypatch.setattr(mcp_tools, "render_graph", _render)
     return seen
@@ -116,6 +132,7 @@ async def test_a_graph_is_drawn_in_the_chat_and_the_model_gets_only_what_was_dra
     }
     assert drawn["ran"] == ("analyst", _CYPHER)
     assert drawn["principal"] == ("ada", ["analyst"])
+    assert drawn["session"] == ("ada", ["analyst"], False)
     assert drawn["drawn"] == (_ELEMENTS, "hierarchy")
     told = json.loads(model_result["content"])
     assert told["nodes"] == 2 and told["relationships"] == 1

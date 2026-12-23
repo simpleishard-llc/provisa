@@ -17,10 +17,13 @@ description: >-
 
   main holds the cache entry every branch restores (GitHub gives a run the caches of its own ref and
   of the default branch, never a sibling's). `phase: keep` is the job that holds it there
-  (.github/workflows/pgwire-bundle-cache.yml): `prime` without the run's artifact. Off main a miss
-  is saved only when this checkout's pins differ from main's: every branch saving its own 1.3 GB
-  copy of main's pins filled the 10 GB cache store, which evicted main's entry, and each new branch
-  then asked Maven Central again (UI E2E Core run 48903880409: HTTP 429 before any test).
+  (.github/workflows/pgwire-bundle-cache.yml): `prime` without the run's artifact. A release/*
+  branch saves a miss too: main's entry can be evicted between keep runs, and a release that saved
+  none asked Maven Central on every lane run (UI e2e run 50922134576: HTTP 429). Off main and
+  release/* a miss is saved only when this checkout's pins differ from main's: every branch saving
+  its own 1.3 GB copy of main's pins filled the 10 GB cache store, which evicted main's entry, and
+  each new branch then asked Maven Central again (UI E2E Core run 48903880409: HTTP 429 before any
+  test).
 
   An image build is given the same directory (output `dir`, and PROVISA_PGWIRE_BUNDLES in the
   job's environment) as `--build-context pgwire-bundles="$PROVISA_PGWIRE_BUNDLES"`: the Dockerfiles'
@@ -90,8 +93,9 @@ runs:
         # cache is branch-scoped and evictable.
         fail-on-cache-miss: false
 
-    # main saves what it staged. Any other ref saves only under a key main does not hold: main's
-    # pins are read from main's own pgwire_bundles.py, not from a clone this job may not have.
+    # main and release/* save what they staged. Any other ref saves only under a key main does not
+    # hold: main's pins are read from main's own pgwire_bundles.py, not from a clone this job may
+    # not have.
     - name: Whether this ref saves its own copy
       id: own
       if: inputs.phase != 'restore' && steps.restore.outputs.cache-hit != 'true'

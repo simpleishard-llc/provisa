@@ -132,7 +132,7 @@ class OpenTimes:
         self._token = _times.set(self)
         return self
 
-    def __exit__(self, *_exc: object) -> None:
+    def __exit__(self, *_exc: object) -> None:  # object-ok: the exception triple is unused
         _times.reset(self._token)
 
     def own_process(self, started: Any) -> None:
@@ -699,7 +699,7 @@ async def _prepare(
         await clone_model(
             _pool(), org_schema(demo.template_org), org_schema(org_id), landing=COPIED
         )
-    async with _stage(org_id, demo.name, "its uploads, secrets and files"):
+    async with _stage(org_id, demo.name, "its uploads, vault entries and files"):
         # Uploads are the organisation's, outside its schema: its code sources name the template's.
         await uploads.copy(_admin_pool(), demo.template_org, org_id)
         # REQ-2095: the secrets its cloned model names, in its own vault before its runtime is built.
@@ -727,17 +727,17 @@ async def _prepare(
     from provisa.api.demo_templates import template_seed
 
     seed = template_seed(demo.template_org)
-    await carry_landed_data(demo.template_org, org_id, seed, demo.name)
+    # REQ-2281: its entities' builds are carried with their records, registered fresh as its views'.
+    built = await carry_landed_data(demo.template_org, org_id, seed, demo.name)
     # REQ-1162: and its bitemporal views' history, which no refresh of those sources gives back.
     if views := bitemporal_view_builds(seed):
         async with _stage(org_id, demo.name, "the template's views"):
             await copy_views_to_sandbox(demo.template_org, org_id, views)
     # REQ-2006: and its views' built rows with their records, as its replicas are carried.
-    built: list[dict] = []
     if not regional():  # REQ-2068: copied with each region's replicas (copy_to_sandbox)
         views = built_view_tables(seed) | await built_library_tables(demo.template_org)
         async with _stage(org_id, demo.name, "the template's built views"):
-            built = await copy_built_views_to_sandbox(demo.template_org, org_id, views)
+            built += await copy_built_views_to_sandbox(demo.template_org, org_id, views)
     if environments_rows:
         from provisa.api import demo_synthetic
         from provisa.api.demo_templates import template_environments
@@ -887,7 +887,7 @@ async def _environments(
     # lookup of its prod runtime: before any environment is created, as the first creation's
     # lookup loaded them when the environments were created one after another. Loaded inside the
     # fan-out below, the second creation's lookup found the load under way and went on without it.
-    async with _stage(org_id, demo.name, "its redaction rules and secrets"):
+    async with _stage(org_id, demo.name, "its redaction rules and vault entries"):
         await ensure_org_runtime(org_id)
     synthetic = set(demo_synthetic.synthetic_envs(wanted))
     # The environments are made side by side, each its own line: created from prod, given its
@@ -951,7 +951,7 @@ async def _environments(
         raise min(failures, key=lambda failure: failure[:2])[2]
 
 
-async def carry_landed_data(template_org: str, org_id: str, seed: Any, demo: str) -> None:
+async def carry_landed_data(template_org: str, org_id: str, seed: Any, demo: str) -> list[dict]:
     """The template's landed data, into sandbox ``org_id``'s own store, before its runtime is
     built. Only what the demo serves from replicas is copied (REQ-2049): its own sources are read
     live. A regions demo's other regions' views are copied with them (REQ-2068). And what its
@@ -960,7 +960,8 @@ async def carry_landed_data(template_org: str, org_id: str, seed: Any, demo: str
     them empty. Where the template's listeners stopped is recorded as where the sandbox's landing
     stopped first, then the rows are copied: its listener continues from there. And the entities
     its template built (REQ-2281): they stand beside its replicas, so they are copied with them,
-    and alone for a demo that reads nothing from a replica."""
+    and alone for a demo that reads nothing from a replica, each with its template's record of its
+    build: the builds carried (demo_replicas.carry_entity_view_builds)."""
     from provisa.api import demo_replicas
     from provisa.api.demo_region_seed import regional
     from provisa.api.demo_templates import demo_entities, replicated_tables
@@ -976,6 +977,10 @@ async def carry_landed_data(template_org: str, org_id: str, seed: Any, demo: str
     elif demo_entities(seed):
         async with _stage(org_id, demo, "the template's entities"):
             await demo_replicas.copy_entities_to_sandbox(template_org, org_id)
+    if regional() or not demo_entities(seed):
+        return []  # REQ-2068: a regions tier's records are copied through its seeds
+    async with _stage(org_id, demo, "the records of the template's entities"):
+        return await demo_replicas.carry_entity_view_builds(template_org, org_id)
 
 
 async def demo_directory_of(org_id: str) -> Path | None:

@@ -224,11 +224,13 @@ Provisa применяет одну многоуровневую модель б
 ### pip (любая ОС)
 
 ```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
 pip install provisa
 provisa run --demo
 ```
 
-В Linux добавьте к установке `--extra-index-url https://download.pytorch.org/whl/cpu`, чтобы получить torch только для CPU. `provisa run --demo` запускает API на порту 8000 и интерфейс на порту 3000, разворачивает встроенную демонстрацию pet-store и открывает браузер. Выполните по ней первый запрос:
+Дополнения добавляют возможности: `provisa[vector]` добавляет библиотеку, на которой работают локальные модели эмбеддингов (поиск по каталогу, справочная библиотека), а `provisa[demo]` — проверяющий инструмент, который запускает проверка качества данных демонстрации. В Linux добавьте `--extra-index-url https://download.pytorch.org/whl/cpu` к установке с `vector`, чтобы получить torch только для CPU. `provisa run --demo` запускает API на порту 8000 и интерфейс на порту 3000, разворачивает встроенную демонстрацию pet-store и открывает браузер. Выполните по ней первый запрос:
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \

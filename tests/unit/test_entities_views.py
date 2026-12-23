@@ -265,6 +265,38 @@ async def test_recording_a_views_granted_roles_passes_the_consequences_gate(
 
 
 @pytest.mark.asyncio
+async def test_recording_a_views_source_tags_passes_the_consequences_gate(
+    control_plane, monkeypatch
+):
+    """REQ-1969: the record of the tags supplied for an entity view is saved through the
+    consequences gate, asked about that view, as every save of a table is."""
+    asked: list = []
+    gate = table_repo.assess
+
+    async def _assess(conn, change):
+        asked.append(change)
+        return await gate(conn, change)
+
+    monkeypatch.setattr(table_repo, "assess", _assess)
+    tags = {"columns": {"email": ["technical"]}}
+    async with _conn(control_plane) as conn:
+        await _party(conn)
+        await views.sync(conn)
+        hub = _held(await table_repo.list_all(conn))[(served.HUB, "party")]
+        asked.clear()
+        await table_repo.record_source_tags(conn, hub["id"], tags)
+        recorded = (
+            await conn.execute_core(
+                select(registered_tables.c.source_tags).where(registered_tables.c.id == hub["id"])
+            )
+        ).scalar_one()
+    assert [(c.ref.kind, c.ref.id, c.deletes, c.drops_columns) for c in asked] == [
+        ("table", hub["id"], False, ())
+    ]
+    assert recorded == tags
+
+
+@pytest.mark.asyncio
 async def test_a_removed_role_stays_removed_when_the_views_definition_changes(control_plane):
     """REQ-2281 (amended 2026-12-19): registering a view again for a changed definition keeps a
     role a steward removed from every column off it."""
