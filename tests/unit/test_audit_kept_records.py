@@ -236,7 +236,7 @@ def _warned(monkeypatch: Any, writer: AuditWriter) -> list[str]:
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="the mode binds no such user")
 @pytest.mark.parametrize("mode", [0o000, 0o500])
 def test_a_folder_that_cannot_be_used_is_reported_at_once_and_until_it_can(
-    a, make, monkeypatch, tmp_path, mode
+    a, make, monkeypatch, caplog, tmp_path, mode
 ):
     folder = tmp_path / "gaps"
     _kept(folder, 4, db=a, tenant="a")
@@ -245,6 +245,8 @@ def test_a_folder_that_cannot_be_used_is_reported_at_once_and_until_it_can(
         writer = make(gap_files=_files(folder, lambda _schema: a))
         _until(lambda: writer.kept_error is not None)
         assert _warned(monkeypatch, writer) == ["audit_kept_records"]
+        time.sleep(0.2)  # some looks later it is still the one alert
+        assert len([m for m in caplog.messages if "are at risk" in m]) == 1
     finally:
         folder.chmod(0o700)
     _until(lambda: a.gaps and writer.kept_error is None)

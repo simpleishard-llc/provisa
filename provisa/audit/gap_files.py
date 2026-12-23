@@ -70,10 +70,13 @@ def try_folder(at: Path) -> None:
     """Raise OSError unless a file can be saved in ``at`` now: it is needed at the stop, when a
     folder that is read-only or full can no longer be put right."""
     at.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.TemporaryFile(dir=at) as f:
-        f.write(bytes(4096))
-        f.flush()
-        os.fsync(f.fileno())
+    try:
+        with tempfile.TemporaryFile(dir=at) as f:
+            f.write(bytes(4096))
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError as exc:  # named for the folder: the file has another name at each try
+        raise OSError(exc.errno, exc.strerror, str(at)) from exc
 
 
 def _lock_of(path: Path) -> Any:

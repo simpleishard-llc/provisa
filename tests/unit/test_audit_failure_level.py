@@ -20,6 +20,7 @@ refused; its outcome follows under the same id. Metering and grant use stop neit
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import dataclasses
 import json
@@ -1243,3 +1244,28 @@ def test_an_outcome_is_not_written_twice(control_plane, state, guaranteed):
     asyncio.run(log_queries(db, [row]))
     with pytest.raises(IntegrityError):
         asyncio.run(log_queries(db, [row]))
+
+
+def test_asking_a_store_whether_it_takes_records_commits_something():
+    """A transaction that wrote nothing ends at once where one that wrote waits for a standby, so
+    it would call a store healthy that then refuses every start."""
+    from provisa.audit.query_log import log_starts
+
+    ran: list[str] = []
+
+    class _Conn:
+        @contextlib.asynccontextmanager
+        async def transaction(self):
+            yield
+
+        async def execute_core(self, statement):
+            ran.append(str(statement))
+            return SimpleNamespace(fetchall=list)
+
+    class _Pool:
+        @contextlib.asynccontextmanager
+        async def acquire(self):
+            yield _Conn()
+
+    assert asyncio.run(log_starts(_Pool(), [])) == []
+    assert "pg_logical_emit_message" in ran[-1]

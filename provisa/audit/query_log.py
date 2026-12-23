@@ -546,7 +546,9 @@ async def log_schema_exists(pool: "Database") -> bool:
 
 async def log_starts(pool: "Database", rows: list[dict]) -> list[int]:  # REQ-2410
     """Commit the starts of ``rows``, in one statement and one commit, and answer their ids in the
-    same order."""
+    same order. With none it asks whether the store takes a commit: a transaction that wrote nothing
+    ends at once where one that did waits (for a standby that is away), so this one writes a message
+    that nothing reads."""
     batch = [
         {
             **_checked(row, _START_KEYS, "query_audit_start"),
@@ -558,6 +560,10 @@ async def log_starts(pool: "Database", rows: list[dict]) -> list[int]:  # REQ-24
     async with pool.acquire() as conn:
         async with conn.transaction():
             result = await conn.execute_core(_START.params(rows=json.dumps(batch)))
+            if not rows:
+                await conn.execute_core(
+                    select(func.pg_logical_emit_message(True, "provisa.audit", ""))
+                )
             ids = {n: audit_id for n, audit_id in result.fetchall()}
     return [ids[n] for n in range(len(rows))]
 
