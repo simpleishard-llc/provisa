@@ -604,6 +604,7 @@ def test_the_table_save_is_the_editor_s(tmp_path: Path) -> None:
     )
     read = _as_read_type(t)
     read.stored_product_ids = t["productIds"]
+    read.log = None  # REQ-2451: a save that leaves a table's log out keeps it
     from provisa.api.admin.types import ColumnInput, TableInput
 
     def _defaults(input_type: type) -> dict[str, Any]:

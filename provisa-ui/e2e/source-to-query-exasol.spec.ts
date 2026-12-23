@@ -22,6 +22,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { test, expect } from "./coverage";
+import { E2E_HOST_PORTS } from "./demo-source-containers";
 import {
   expectDiscoveredColumns,
   openRegisterForm,
@@ -40,7 +41,9 @@ const PROVISION = path.join(ROOT, "demo", "sources", "provision.py");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const PREFIX = "provisa-s2q-exasol";
 
-const E2E_EXASOL_PORT = Number(process.env.PROVISA_DEMO_EXASOL_PORT ?? 36930);
+const E2E_EXASOL_PORT = Number(
+  process.env.PROVISA_DEMO_EXASOL_PORT ?? E2E_HOST_PORTS.exasol.exasol,
+);
 // Exasol's TLS certificate is regenerated every container boot (see demo/sources/exasol/prime.py's
 // module doc) — there is no fixed fingerprint to hardcode, so prime.py writes the one THIS run's
 // container actually presents to a file this test reads back after provisioning.

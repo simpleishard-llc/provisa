@@ -10,6 +10,7 @@
 
 import { test, expect } from "./coverage";
 import type { Route } from "@playwright/test";
+import { clickHeadAction, headActionOffered } from "./source-to-query-helpers";
 
 // REQ-1944: a data steward -- the seeded role, holding the hiding rights and not
 // table_registration -- reaches the Tables surface from the nav, is offered no registration,
@@ -40,11 +41,11 @@ test("a data steward reaches Tables and edits only how columns are hidden", asyn
   const row = page.locator("tr.clickable").first();
   await row.waitFor({ timeout: 15000 });
   await row.click();
-  await expect(page.getByTestId("table-read-view-edit")).toBeVisible();
+  await headActionOffered(page.getByTestId("table-read-view-edit"));
   await expect(page.getByTestId("table-read-view-delete")).toHaveCount(0);
   await expect(page.getByTestId("table-read-view-profile")).toHaveCount(0);
 
-  await page.getByTestId("table-read-view-edit").click();
+  await clickHeadAction(page.getByTestId("table-read-view-edit"));
   await expect(page.getByTestId("table-edit-hiding-only")).toBeVisible();
   // The load settings are read, not edited, by a caller who may change only how columns are hidden.
   await page.getByTestId("table-section-load").click();

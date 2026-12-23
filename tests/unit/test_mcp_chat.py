@@ -21,6 +21,7 @@ from provisa.api import catalog_commands, search_commands
 from provisa.api.mcp import tools as mcp_tools
 from provisa.core import secrets as secrets_mod
 from provisa.core.request_context import current_org
+from tests.polly_people import APP, everyone_may
 from tests.role_state import RoleState
 from tests.system_commands import catalog_hit, grant_system_commands
 
@@ -408,7 +409,7 @@ class TestChatLoop:
 
         monkeypatch.setattr(chat_mod.admin_api, "run_query", fake_run_query)
 
-        sentinel_request = object()
+        sentinel_request = SimpleNamespace(app=APP, state=SimpleNamespace())
         events = [
             ev
             async for ev in chat_mod.run_chat(
@@ -918,7 +919,7 @@ class TestAdminApiAsTheUser:  # REQ-2114
 
         monkeypatch.setattr(chat_mod.admin_api, "discover_relationships", fake_discover)
 
-        sentinel_request = object()
+        sentinel_request = SimpleNamespace(app=APP, state=SimpleNamespace())
         events = [
             ev
             async for ev in chat_mod.run_chat(
@@ -1021,23 +1022,31 @@ class TestMaxTokensTruncation:  # REQ-1838
         assert holder["client"].messages.calls[0]["max_tokens"] > 8192
 
 
+def _prompt(route):
+    """The prompt of a person every action is open to."""
+    person = everyone_may()
+    tools = chat_mod._tools_for(person, hosted=True)
+    return chat_mod._system_prompt(route, person=person, tools=tools)
+
+
 class TestCurrentRoute:  # REQ-1800
     def test_system_prompt_unchanged_when_no_route_given(self):
-        assert chat_mod._system_prompt(None) == chat_mod._SYSTEM
-        assert chat_mod._system_prompt("") == chat_mod._SYSTEM
+        assert _prompt(None).startswith(chat_mod._SYSTEM)
+        assert _prompt("") == _prompt(None)
 
     def test_a_sandbox_visitor_is_answered_shortly(self):
+        ordinary = _prompt(None)
         token = current_org.set("sbxabc123")
         try:
-            prompt = chat_mod._system_prompt(None)
+            prompt = _prompt(None)
         finally:
             current_org.reset(token)
-        assert prompt == f"{chat_mod._SYSTEM}\n\n{chat_mod._DEMO_ANSWERS}"
+        assert prompt == f"{ordinary}\n\n{chat_mod._DEMO_ANSWERS}"
 
     def test_a_started_named_demo_is_answered_shortly(self, monkeypatch):
         monkeypatch.setenv("PROVISA_DEMO", "1")
         monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", "/demo/named/agentdata")
-        assert chat_mod._DEMO_ANSWERS in chat_mod._system_prompt("/explore")
+        assert chat_mod._DEMO_ANSWERS in _prompt("/explore")
 
     @pytest.mark.parametrize("org", [None, "acme", "sbxtplagentdata"])
     def test_outside_a_demo_the_prompt_is_unchanged(self, monkeypatch, org):
@@ -1045,13 +1054,13 @@ class TestCurrentRoute:  # REQ-1800
         monkeypatch.delenv("PROVISA_NAMED_DEMO_DIR", raising=False)
         token = current_org.set(org)
         try:
-            assert chat_mod._system_prompt(None) == chat_mod._SYSTEM
+            assert chat_mod._DEMO_ANSWERS not in _prompt(None)
         finally:
             current_org.reset(token)
 
     def test_system_prompt_appends_the_route_when_given(self):
-        prompt = chat_mod._system_prompt("/admin/ai-models")
-        assert prompt.startswith(chat_mod._SYSTEM)
+        prompt = _prompt("/admin/ai-models")
+        assert prompt.startswith(_prompt(None))
         assert "/admin/ai-models" in prompt
 
     async def test_run_chat_passes_current_route_into_the_anthropic_system_prompt(

@@ -648,7 +648,7 @@ jobs:
   # ── Windows build jobs ───────────────────────────────────────────────────────
 
   build-ui-dist:
-    name: Build provisa-ui dist (Linux, for Windows native tier)
+    name: Build provisa-ui dist (for every installer)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

@@ -426,7 +426,7 @@ On the DuckDB engine, `files` is read natively, with a `read_csv_auto` scanner v
 
 #### Logs {: #logs }
 
-A `logs` source turns log files on the Provisa server into one table. You name the files by a full path or a glob, and pick the format their records are written in. Each record becomes a row. A record the format cannot read is kept, with its raw text and the reason, never dropped.
+A `logs` source turns logs into tables, one table per log. A log is a set of files on the Provisa server, or a log that a registered source keeps as a table, such as Snowflake's query history. For files, you name them by a full path or a glob, and pick the format their records are written in. Each record becomes a row. A record the format cannot read is kept, with its raw text and the reason, never dropped.
 
 ```yaml
 sources:
@@ -437,7 +437,7 @@ sources:
       format: macos_install
 ```
 
-The mapping takes four keys and refuses any other by name: `glob` and `format` (both required), and `pattern` and `record_start`, which only the `regex` format takes.
+A log of files takes `glob` and `format`, and `pattern` and `record_start`, which only the `regex` format takes. A key the mapping does not know is refused by name.
 
 ```yaml
     mapping:
@@ -447,11 +447,64 @@ The mapping takes four keys and refuses any other by name: `glob` and `format` (
       record_start: '\d{4}-\d{2}-\d{2} '   # a stack trace joins the line it follows
 ```
 
-In the Sources form, a Logs source is "Log files" under File. The **Preview** button shows the files the glob matches, the columns the format gives, and the first 20 rows from the newest file, before anything is saved.
+**Many logs in one source.** List them under `logs`. Each has a `name`, which is its table's name, and is refreshed, probed and read on by itself: a log that cannot be read holds back no other.
+
+```yaml
+sources:
+  - id: activity
+    type: logs
+    mapping:
+      logs:
+        - name: orders_log
+          preset: postgresql
+          glob: /var/log/postgresql/*.csv
+          describes: orders-pg          # the registered source these statements ran on
+        - name: warehouse_log
+          preset: snowflake
+          via: warehouse                # the registered Snowflake source that keeps the log
+          describes: warehouse
+          credential:                   # optional: a login for this log only
+            username: LOG_READER
+            password: ${secret:SF_LOGS}
+            role: AUDITOR
+```
+
+A mapping without `logs` is a source of one log, whose table is named for the source. To add a second log to it, list the first under the source's own name: it keeps its table and the place its reading had reached.
+
+**Presets.** A preset is a log Provisa knows. It sets the log's kind and says which columns hold the statement, when it ran, and who ran it. A log with a preset must name, in `describes`, the registered source whose activity it records.
+
+| Preset | Reads | Takes |
+| --- | --- | --- |
+| `postgresql` | PostgreSQL's own log files: `.csv`, `.json` or plain `.log`, told by the file name in the glob, or by `format` | `glob`, `format`, `line_prefix` |
+| `snowflake` | `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY`, by way of a registered Snowflake source | `via`, `credential` |
+
+`line_prefix` is the server's `log_line_prefix`, for its plain log files. Each part of the prefix that names something, such as `%u` for the user, becomes a column. Leave it out when the server uses PostgreSQL's default, `%m [%p] `. The `postgresql_stderr` format takes it without the preset too.
+
+**A log read via a source.** Snowflake's history is read over the connection of the source named in `via`, with that source's login. That login needs access to the `SNOWFLAKE` database's `ACCOUNT_USAGE` schema. A `credential` gives the log a login of its own, with its own `warehouse` and `role` if you name them. It is used to read that log and for nothing else, so the source's login can go without the privilege. The password must be a reference to a secret. A log of files takes no credential.
+
+A refresh goes on from the latest `END_TIME` it has read, less 45 minutes, because Snowflake may add a statement to the view that long after it ended. A statement read twice is one row, by its `QUERY_ID`. If the view lacks a column the preset reads, the refresh fails and names the column.
+
+Saving the source tries each such log once. The source is saved even when a log cannot be read, and a message names that log and the reason. You also get a message for two logs that match the same file.
+
+**Kind, describes and columns.** `kind`, `describes` and the column mapping belong to the table, so a table of any other source can carry them, under `log` in the configuration file:
+
+```yaml
+tables:
+  - source_id: ops-pg
+    table: statement_history
+    log:
+      kind: query
+      describes: orders-pg
+      mapping:
+        statement_text: sql_text
+        executed_at: ran_at
+```
+
+In the Sources form, a Logs source is "Log files" under File. **+ Log** lists another log beside the first. Each log's **Preview** button shows the files the glob matches, the columns the format gives, and the first 20 rows from the newest file, before anything is saved. For a log read via a source it shows that log's columns and up to 20 of its rows.
 
 **The glob.** It must be a full path; `~` is expanded, and a relative path is refused ("name the files by their full path"). It is matched with Python's `glob` in non-recursive mode, so `**` behaves like `*` and matches within one directory level. Only regular files are taken, in name order. An empty file is skipped until it has bytes. The glob may name an environment variable, as in `${env:LOG_DIR}/*.log`. The source keeps the reference as written and resolves it each time the files are read; a variable that is not set is refused by name.
 
-**Every row's own columns.** These come before the format's columns:
+**Every row's own columns.** In a log of files, these come before the format's columns:
 
 | Column | Type | Holds |
 | --- | --- | --- |

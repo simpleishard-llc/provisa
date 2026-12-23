@@ -28,7 +28,7 @@ from provisa.entities.crosswalk import Crosswalk
 from provisa.entities.crosswalk_store import CrosswalkTable, load_crosswalks
 from provisa.entities.graph import EdgeExclusion, EdgeSource, EdgeType, MentionSource
 from provisa.entities.model import ATTRIBUTE_ROLE, Entity, EntityRefused
-from provisa.entities.text.found import approved_values
+from provisa.entities.text.found import approved_values, untold_values
 
 if TYPE_CHECKING:
     from sqlglot import exp
@@ -108,6 +108,8 @@ class EntityPlan:
     #: REQ-2282: a built-in text entity's approved names, (normalized, display), each resolved
     #: as one name observation (``build.found_observations``).
     found: tuple[tuple[str, str], ...] = ()
+    #: REQ-2281 (amended 2026-12-14): the normalized found names whose text was not recorded.
+    untold: tuple[str, ...] = ()
     #: REQ-2281 (amended 2026-12-08): the entity's alias lists.
     listed: tuple[ListedTable, ...] = ()
     #: REQ-2281 (amended 2026-12-03): the tables its attributes are looked up in, and the data
@@ -386,7 +388,8 @@ async def builtin_plans(conn: "Connection") -> list[EntityPlan]:
     for t in TYPES:
         names = tuple(await approved_values(conn, t.entity))
         if names:
-            plans.append(EntityPlan(t.term_id, t.as_entity(), [], [], (), names))
+            untold = await untold_values(conn, t.entity)
+            plans.append(EntityPlan(t.term_id, t.as_entity(), [], [], (), names, untold))
     return plans
 
 

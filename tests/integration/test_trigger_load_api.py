@@ -123,13 +123,13 @@ async def test_two_triggers_run_and_the_load_view_reads_them_back_ranked(app_sta
 
         rows = await _in_deployment_org(state, _create)
         org = state.org_id
-        now = datetime.now(UTC)
-        assert await run_trigger(rows[_SLOW], org, given={}, fired_by=None, due_at=now) == (
-            "succeeded"
-        )
-        assert await run_trigger(rows[_FAST], org, given={}, fired_by=None, due_at=now) == (
-            "succeeded"
-        )
+        # Each due as it is run: one due when the slow one began would have waited for it.
+        assert await run_trigger(
+            rows[_SLOW], org, given={}, fired_by=None, due_at=datetime.now(UTC)
+        ) == ("succeeded")
+        assert await run_trigger(
+            rows[_FAST], org, given={}, fired_by=None, due_at=datetime.now(UTC)
+        ) == ("succeeded")
         late = datetime.now(UTC) - timedelta(seconds=5)
         assert await run_trigger(rows[_FAST], org, given={}, fired_by=None, due_at=late) == (
             "succeeded"

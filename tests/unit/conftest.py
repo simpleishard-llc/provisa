@@ -202,8 +202,9 @@ def model_builds(monkeypatch, rebuild_recorder):
             },
         )
         build.after = after.record
-        build_after_answer.publish(after)
-        if not is_connection_loop(asyncio.get_running_loop()):
+        runs_it_here = not is_connection_loop(asyncio.get_running_loop())
+        build_after_answer.publish(after, claimed=runs_it_here)
+        if runs_it_here:
             await build_after_answer.run(after, before=rebuild_trace.WARM_UP)
 
     monkeypatch.setattr(app, "_rebuild_schemas_impl", _build)

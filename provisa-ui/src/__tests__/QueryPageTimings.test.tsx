@@ -151,7 +151,12 @@ vi.mock("../context/AuthContext", () => ({
 // page's introspection effect on every render, and its answer re-renders the page, without end.
 const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../context/DomainFilterContext", () => ({
-  useDomainFilter: () => ({ checkedDomains }),
+  useDomainFilter: () => ({
+    checkedDomains,
+    domains: [],
+    domainsEnabled: true,
+    domainsPending: false,
+  }),
 }));
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),

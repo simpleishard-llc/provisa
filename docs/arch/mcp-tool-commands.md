@@ -4,7 +4,7 @@ Audit of 2026-12-02 against `origin/main`. Rule under audit: every MCP tool that
 
 ## Result
 
-126 tools were found: 107 registered on the MCP server (`provisa/api/mcp/server.py`, `model_tool_server.py`) and 19 offered only to Polly (`provisa/api/mcp/chat.py`).
+127 tools were found: 107 registered on the MCP server (`provisa/api/mcp/server.py`, `model_tool_server.py`) and 20 offered only to Polly (`provisa/api/mcp/chat.py`).
 
 | Class | Count |
 |---|---|
@@ -27,7 +27,7 @@ Tables, columns, keys, roles, metrics, data products, tags and commands are alre
 
 ## Scope
 
-Six kinds of tool are out of scope. UI route changes and widgets (the route-change tool, `present_choice`, `read_screen`) act on the browser alone. `explain_sql` only plans. Chat session mechanics (`read_attachment`, `offer_download`, `tool_groups`) move files and tool lists. `render_graph` draws an image. The admin API passthroughs and introspection tools (`admin_*`) each lead to model changes that have their own rows. Product documentation and static metadata (`search_docs`, `read_doc`, `source_types`) hold no governed rows. The model vendor hosts `web_search` and `web_fetch`.
+Six kinds of tool are out of scope. UI route changes and widgets (the route-change tool, `present_choice`, `show_plan`, `read_screen`) act on the browser alone. `explain_sql` only plans. Chat session mechanics (`read_attachment`, `offer_download`, `tool_groups`) move files and tool lists. `render_graph` draws an image. The admin API passthroughs and introspection tools (`admin_*`) each lead to model changes that have their own rows. Product documentation and static metadata (`search_docs`, `read_doc`, `source_types`) hold no governed rows. The model vendor hosts `web_search` and `web_fetch`.
 
 The Kind column separates data reads, data changes, model reads (catalog, glossary, profile metadata) and model changes (edits to the governed model and control plane). Model reads and changes are listed because control-plane state is data a database client may want to read or change. If the maintainer narrows scope to data reads and changes only, the jobs below shrink as the open questions say.
 
@@ -224,6 +224,7 @@ Evidence is a registration (`server.py`, `model_tool_specs.py` or `chat.py`) fol
 | `refresh_mv` | Polly only | data change | Triggers a manual refresh of a materialized view (user confirms in the chat) | No | chat.py:1053 | `REFRESH MATERIALIZED VIEW <name>` as a command: `CALL mv_refresh(mv_id text)` |
 | route-change tool | Polly only | UI or session | Moves the browser to an app route (the route-change tool; its name is a banned word in the docs prose check) | No | chat.py:925 | Out of scope (UI route change) |
 | `present_choice` | Polly only | UI or session | Shows a choice widget in the chat | No | chat.py:1065 | Out of scope (UI widget) |
+| `show_plan` | Polly only | UI or session | Shows the steps of a request that needs several, and their progress, in the chat | No | polly_plan.py | Out of scope (UI widget) |
 | `admin_mutation` | Polly only | UI or session | Sends an admin GraphQL mutation from the user's browser after confirmation | No | chat.py:1094 | Out of scope (UI confirmation passthrough; each mutation is covered by its own row) |
 | `admin_request` | Polly only | UI or session | Calls an admin REST route from the user's browser after confirmation | No | chat.py:1118 | Out of scope (UI confirmation passthrough) |
 | `read_screen` | Polly only | UI or session | Reads the user's current screen and editor text | No | chat.py:1175 | Out of scope (UI state) |

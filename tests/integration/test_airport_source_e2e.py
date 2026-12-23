@@ -51,7 +51,7 @@ import pytest
 
 pytestmark = [pytest.mark.integration]
 
-_AIRPORT_PORT = int(os.environ.get("AIRPORT_PORT", "50051"))
+_AIRPORT_PORT = int(os.environ.get("AIRPORT_PORT", "31903"))
 _WIDGETS = [(1, "Widget A"), (2, "Widget B"), (3, "Widget C")]
 
 # Runs in a fresh subprocess (bounded by subprocess.run(timeout=...) below) so a hung Flight

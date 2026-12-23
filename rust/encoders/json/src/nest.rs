@@ -549,10 +549,26 @@ impl Cell {
         if matches!(self.mode, Mode::Json(_) | Mode::Built { .. }) {
             return None;
         }
-        let convert = matches!(self.mode, Mode::Convert | Mode::Digits);
-        let digits = matches!(self.mode, Mode::Digits);
+        let convert = matches!(self.mode, Mode::Convert | Mode::Digits | Mode::Response { integer: false, .. });
+        let digits = matches!(self.mode, Mode::Digits | Mode::Response { exact: false, .. });
         if self.r.is_null(row) {
             return Some(Ok(Fast::Null));
+        }
+        if let (Mode::Response { .. }, Reader::Rows(cells)) = (&self.mode, &self.r) {
+            let float = match &cells[row] {
+                P::Float(f) => Some((*f, false)),
+                P::Float4(f) => Some((*f as f64, true)),
+                _ => None,
+            };
+            if let Some((f, real)) = float {
+                return Some(Ok(match fmt::response_float(f, real) {
+                    Some(text) => {
+                        *scratch = text;
+                        Fast::Digits
+                    }
+                    None => Fast::Null,
+                }));
+            }
         }
         Some(Ok(match &self.r {
             Reader::Int(a) => Fast::Int(a.value(row) as i128),

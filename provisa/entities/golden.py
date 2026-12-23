@@ -120,7 +120,14 @@ def record_sql(entity: str, columns: Iterable[RecordColumn]) -> str:
                 for c in listed
             ),
         )
-        .from_(_table(f"{entity}{VALUES_SUFFIX}"))
+        # REQ-2281 (amended 2026-12-14): a name is held once per column it was read from, so
+        # each value is folded once.
+        .from_(
+            exp.select(_KEY, "role", "key_space", "value")
+            .distinct()
+            .from_(_table(f"{entity}{VALUES_SUFFIX}"))
+            .subquery("d")
+        )
         .group_by(exp.column(_KEY))
     )
     return (

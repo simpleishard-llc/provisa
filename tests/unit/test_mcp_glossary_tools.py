@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from provisa.api.mcp import tools
+from tests.polly_people import whole_prompt
 from tests.role_state import RoleState
 
 pytestmark = pytest.mark.asyncio
@@ -241,9 +242,7 @@ async def test_polly_acts_on_the_term_on_screen_by_id_and_names_which_of_a_share
     """The term the user has open is the route's ?term=<id> (sent with the route, and read_screen's
     inputs.term); Polly acts on that id, reports the write's read-back `term`, and names the one it
     changed among others of its name (REQ-1591)."""
-    from provisa.api.mcp import chat
-
-    prompt = chat._system_prompt("/context/ontology?term=41", None)
+    prompt = whole_prompt("/context/ontology?term=41")
     assert "/context/ontology?term=41" in prompt
     for rule in (
         "/context/ontology?term=<id> for the term you change",

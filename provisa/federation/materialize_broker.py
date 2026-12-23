@@ -826,6 +826,17 @@ class _SyncedStore:
             return self._run(lambda con: con.execute(sql).fetchall())
         return self._run(lambda con: con.execute(sql, params).fetchall())
 
+    def execute_all(self, sqls: list[str]) -> None:
+        """Run ``sqls`` against the store in order under ONE lock hold: a reader copies the store
+        before the first or after the last, never between two (rows deleted, the ones that take
+        their place not yet inserted)."""
+
+        def _do(con: Any) -> None:
+            for sql in sqls:
+                con.execute(sql)
+
+        self._run(_do)
+
     def write_mv(
         self,
         schema: str,

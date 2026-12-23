@@ -8,7 +8,7 @@
 
 import type { Page } from "@playwright/test";
 import { test, expect } from "./coverage";
-import { openListRowDetail, openTablesPage } from "./source-to-query-helpers";
+import { openListRowDetail, openTablesPage, clickHeadAction } from "./source-to-query-helpers";
 
 test.beforeEach(async ({ page }) => {
   // Demo mode auto-starts the guided tour in a fresh profile, which navigates away from /tables.
@@ -27,8 +27,7 @@ async function openPetsEditor(page: Page) {
   // which opens the tag popover instead of selecting the table.
   await openListRowDetail(petsRow);
   const editBtn = page.getByTestId("table-read-view-edit").first();
-  await editBtn.waitFor({ timeout: 10000 });
-  await editBtn.click();
+  await clickHeadAction(editBtn, 10000);
   // The load settings are on the table's "Load and timeliness" section.
   const tab = page.getByTestId("table-section-load");
   await expect(tab).toContainText("Load and timeliness");

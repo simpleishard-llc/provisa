@@ -23,7 +23,12 @@ vi.mock("../context/AuthContext", () => ({
 // effect that depends on it, and one whose answer re-renders the page then runs without end.
 const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../context/DomainFilterContext", () => ({
-  useDomainFilter: () => ({ checkedDomains, ensureDomainChecked: vi.fn() }),
+  useDomainFilter: () => ({
+    checkedDomains,
+    domains: [],
+    domainsEnabled: true,
+    domainsPending: false,
+  }),
 }));
 vi.mock("../hooks/useCapability", () => ({ useCapability: () => true }));
 vi.mock("../hooks/useAdminQueries", () => ({
@@ -103,7 +108,12 @@ describe("SQL modeling dialog hover controls", () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     renderWithProviders(
-      <SqlModelingModal tables={[]} existingRels={[]} onClose={() => {}} onPromote={async () => {}} />,
+      <SqlModelingModal
+        tables={[]}
+        existingRels={[]}
+        onClose={() => {}}
+        onPromote={async () => {}}
+      />,
     );
     const copy = screen.getByTestId("sql-modeling-copy-sql");
     const { bar, coloured } = barOf(copy);

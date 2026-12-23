@@ -1340,6 +1340,7 @@ _COMMANDS = [
 _ROLE = {
     "role": {"id": "analyst", "description": "Queries sales."},
     "members": [{"id": "viewer", "description": "Reads."}],
+    "can_do": {"across_the_org": [], "in_every_domain": ["edit the glossary"], "in_domains": []},
     "can_switch_to": [{"id": "analyst", "description": "Queries sales."}],
 }
 _GRAPHQL = {
@@ -1539,10 +1540,12 @@ class TestCatalogReads:
         row = {
             "role": '{"id": "a", "description": "d"}',
             "members": "null",
+            "can_do": '{"across_the_org": []}',
             "can_switch_to": "[]",
         }
         assert catalog_commands.role_from_rows([row]) == {
             "role": {"id": "a", "description": "d"},
+            "can_do": {"across_the_org": []},
             "can_switch_to": [],
         }
 

@@ -514,6 +514,8 @@
       "parameter_set_by_source": "'{{table}}' 的參數保留其來源對它的描述：傳給來源的方式以及來源是否要求它都不能更改。資料管理員透過參數的必填開關將其設為必填。",
       "logs_invalid": "Logs 來源 {{source}}：{{error}}",
       "logs_path_refused": "Logs 來源 {{source}}：{{reason}}",
+      "logs_saved_with_notes": "資料來源「{{source}}」已儲存：{{notes}}",
+      "table_log_invalid": "資料表「{{table}}」：{{reason}}",
       "file_path_leaves_org": "資料來源 {{source}}：{{path}} 超出了機構的資料夾。",
       "relationship_alias_taken": "別名 '{{alias}}' 已是來自 '{{table}}' 的關係 '{{relationship}}' 的別名",
       "relationship_ambiguous_table": "表名 '{{table}}'（{{end}}）指向多於一個資料來源中的表（{{sources}}）",

@@ -105,9 +105,26 @@ test.describe("Open as query", () => {
   }) => {
     const viewed = await filteredView(page);
 
+    // REQ-2376 (amended 2026-12-23): the ontology domain is a system one, not selected by default.
+    // The query opened brings it in, so its fields are in the schema the page reads.
+    const domainsOf = (r: Request) =>
+      new URL(r.url()).pathname === "/data/introspection"
+        ? new URL(r.url()).searchParams.get("domain")?.split(",")
+        : undefined;
+    const withOntology = page.waitForRequest(
+      (r: Request) => domainsOf(r)?.includes("ontology") ?? false,
+      { timeout: 60_000 },
+    );
     await page.getByTestId("ontology-open-as-query").click();
     await page.getByTestId("ontology-open-as-graphql").click();
     await page.waitForURL("**/query", { timeout: 60_000 });
+    expect((await (await withOntology).response())?.status(), "the schema is read").toBe(200);
+    await expect(page.getByTestId("domains-brought")).toContainText("ontology");
+    await expect(page.locator(".graphiql-query-editor")).toContainText("on_terms", {
+      timeout: 60_000,
+    });
+    await expect(page.getByTestId("outside-domains")).toHaveCount(0);
+    await expect(page.locator(".graphiql-query-editor .squiggly-error")).toHaveCount(0);
 
     const run = await nextRead(
       page,
@@ -122,6 +139,30 @@ test.describe("Open as query", () => {
       },
     );
     expect(run.data).toEqual(viewed.data);
+  });
+
+  test("Undo takes the ontology domain out again, and its names are marked as outside, not wrong", async ({
+    page,
+  }) => {
+    await filteredView(page);
+    await page.getByTestId("ontology-open-as-query").click();
+    await page.getByTestId("ontology-open-as-graphql").click();
+    await page.waitForURL("**/query", { timeout: 60_000 });
+    await page.getByTestId("domains-brought-undo").click({ timeout: 60_000 });
+    await expect(page.getByTestId("outside-domain-ontology")).toContainText("on_terms", {
+      timeout: 60_000,
+    });
+    const editor = page.locator(".graphiql-query-editor");
+    await expect(editor.locator(".squiggly-info").first()).toBeVisible({ timeout: 60_000 });
+    await expect(editor.locator(".squiggly-error")).toHaveCount(0);
+    // The view's query reads the terms' columns too, which are the meta domain's: Undo took both
+    // domains out, and each is added by its own action.
+    await page.getByTestId("outside-domain-add-ontology").click();
+    await expect(page.getByTestId("outside-domain-ontology")).toHaveCount(0);
+    await expect(page.getByTestId("outside-domain-meta")).toBeVisible();
+    await page.getByTestId("outside-domain-add-meta").click();
+    await expect(page.getByTestId("outside-domains")).toHaveCount(0);
+    await expect(editor.locator(".squiggly-info")).toHaveCount(0);
   });
 
   test("a searched view's query states its search and neighbourhood, and run answers what it read", async ({

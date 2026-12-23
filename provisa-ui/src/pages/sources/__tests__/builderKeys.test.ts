@@ -31,7 +31,7 @@ import {
 } from "../icebergCatalog";
 import { jdbcSourceHints, JDBC_CLASS_KEY, JDBC_JAR_KEY } from "../jdbcSource";
 import { KAFKA_SECURITY_PROTOCOLS, kafkaHints } from "../kafka";
-import { LOGS_REGEX, logsMapping } from "../logs";
+import { LOGS_REGEX, logsMapping, withListedLogs } from "../logs";
 import { m365Mapping } from "../microsoft365";
 import { OBJECT_STORE_HINT_KEYS, objectStoreHints, type ObjectStore } from "../objectStoreHints";
 import { PROFILER_DEFAULTS, profilerMappingJson } from "../profilerMapping";
@@ -159,6 +159,7 @@ describe("each builder writes only the descriptor's keys", () => {
     };
     mapping("logs", logsMapping({ ...fields, logs_format: LOGS_REGEX }), "logs regex");
     mapping("logs", logsMapping({ ...fields, logs_format: "nginx_combined" }), "logs nginx");
+    mapping("logs", logsMapping(withListedLogs([fields, fields])), "logs, a list");
   });
 
   it("the data profiler", () => {

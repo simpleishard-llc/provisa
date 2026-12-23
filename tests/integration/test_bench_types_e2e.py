@@ -262,6 +262,10 @@ def test_a_plain_value_is_exact_on_every_product(
         # a numeric the model records a precision and scale for is exact (REQ-1961)
         ("ty_number", "c_numeric_20_5", "scaled"),
         ("ty_number", "c_numeric_20_5", "neg_small"),
+        # an array psycopg has no reader of: each element its own text, once refused (REQ-2171)
+        ("ty_array_each", "a_pg_snapshot", "first_and_null"),
+        ("ty_array_each", "a_pg_snapshot", "empty"),
+        ("ty_array_each", "a_pg_snapshot", "null"),
     ],
 )
 def test_a_value_past_pythons_types_is_exact_on_provisa(

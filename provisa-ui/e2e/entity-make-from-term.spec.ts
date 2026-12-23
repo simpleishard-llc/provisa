@@ -24,6 +24,7 @@
 // from Not a source, which withdraws it.
 
 import { test, expect, type Page } from "./coverage";
+import { clickHeadAction } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -302,6 +303,6 @@ test("Open entity opens the term's entity on the Entities page", async ({ page }
   );
   await openFirstTerm(page);
   await expect(page.getByTestId("term-make-entity")).toHaveCount(0);
-  await page.getByTestId("term-open-entity").click();
+  await clickHeadAction(page.getByTestId("term-open-entity"));
   await expect(page).toHaveURL(/\/context\/entities\?entity=party/);
 });

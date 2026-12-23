@@ -21,6 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { E2E_HOST_PORTS } from "./demo-source-containers";
 import { test, expect, BACKEND_URL, TRINO_BACKEND_URL, UI_URL } from "./coverage";
 import { WAREHOUSE_SCHEMA } from "./cloud-warehouse";
 import { E2E_PUBLIC_URL } from "./publicUrl";
@@ -48,10 +49,10 @@ export const DATABRICKS_CLEANUP_SCRIPT = path.join(ROOT, "scripts", "databricks_
 // "differs from location provided" when the two paths diverged).
 export const FILE_LAKE_HOST_DIR = path.resolve(ROOT, ".e2e-file-lake");
 
-export const E2E_FIREBIRD_PORT = 33051;
-export const E2E_AIRPORT_PORT = 35061;
-export const E2E_SINGLESTORE_PORT = 33071;
-export const E2E_EXASOL_PORT = 33081;
+export const E2E_FIREBIRD_PORT = E2E_HOST_PORTS.engineSwap.firebird;
+export const E2E_AIRPORT_PORT = E2E_HOST_PORTS.engineSwap.airport;
+export const E2E_SINGLESTORE_PORT = E2E_HOST_PORTS.engineSwap.singlestore;
+export const E2E_EXASOL_PORT = E2E_HOST_PORTS.engineSwap.exasol;
 // Exasol's TLS certificate is regenerated every container boot (demo/sources/exasol/prime.py's own
 // module doc) — no fixed fingerprint to hardcode, so prime.py writes the one THIS run's container
 // actually presents to a file the test reads back after provisioning, same as
@@ -64,50 +65,49 @@ export const E2E_EXASOL_FINGERPRINT_FILE = path.join(
 // process the test spawns itself (same as source-to-query-special-cases.spec.ts's REQ-1742 case),
 // not a demo-source-containers.ts entry or a provision.py-managed compose stack. Distinct port
 // range from every other E2E_*_PORT in this file, per three-instance-isolation.
-export const E2E_GRPC_REMOTE_PORT = 33091;
+export const E2E_GRPC_REMOTE_PORT = E2E_HOST_PORTS.engineSwap.grpcRemote;
 export const GRPC_REMOTE_SERVER_MODULE = "demo.grpc_remote_server.server";
 
 // REQ-1730: kafka needs its own broker + Confluent Schema Registry (demo/sources/kafka's compose
-// fixture — the same one source-to-query-streaming.spec.ts's 378xx-range provisionKafka() uses,
+// fixture — the same one source-to-query-streaming.spec.ts's provisionKafka() uses,
 // started here instead via provisionSwapSource so it tears down through the shared
-// sweepZombieSwapSources path). Distinct port range from every other E2E_*_PORT here AND from
-// source-to-query-streaming.spec.ts's own 378xx range, per three-instance-isolation.
-export const E2E_KAFKA_PORT = 33101;
-export const E2E_KAFKA_SCHEMA_REGISTRY_PORT = 33102;
+// sweepZombieSwapSources path). Ports distinct from source-to-query-streaming.spec.ts's own.
+export const E2E_KAFKA_PORT = E2E_HOST_PORTS.engineSwap.kafka;
+export const E2E_KAFKA_SCHEMA_REGISTRY_PORT = E2E_HOST_PORTS.engineSwap.kafkaSchemaRegistry;
 
 // rss's feed fixture is a plain in-process Node http.Server (this file's own beforeAll/afterAll,
-// same shape as source-to-query-streaming.spec.ts's own — but a DISTINCT port from that file's
-// 378xx range, per three-instance-isolation) — it re-serves the SAME static feed content on every
+// same shape as source-to-query-streaming.spec.ts's own, on a port of its own) — it re-serves the
+// SAME static feed content on every
 // request, which is what makes it tractable for this harness's "register once, swap engine,
 // requery" pattern: a poll job started fresh on the Trino-bound backend after the swap re-polls
 // and lands the identical items.
-export const E2E_RSS_PORT = 33111;
+export const E2E_RSS_PORT = E2E_HOST_PORTS.engineSwap.rss;
 // websocket's fixture (the `ws` package, same as source-to-query-streaming.spec.ts's own) sends
 // its fixed 2-event payload on EVERY new connection, not just the first ever — the same "re-serve
 // identical data to a fresh connection" property that makes rss tractable applies here too: Trino
 // backend's own wire_push_listeners (push_wiring.py) opens its OWN fresh connection after the
 // swap and receives the same 2 events again.
-export const E2E_WS_PORT = 33112;
+export const E2E_WS_PORT = E2E_HOST_PORTS.engineSwap.websocket;
 
 // REQ-1730: pinot/druid have NO direct DuckDB driver at all — register_source() is a no-op for
 // them on the native engine, so their scenario-1 reboot case must start already on Trino (see
 // runRebootCase's own `startEngine` doc). Host-published ports here are only for the
 // provisioning/seed process's own health probe; Trino itself always reaches these containers
 // in-network by their compose service alias (see each fixture's own compose.yml comment).
-export const E2E_PINOT_CONTROLLER_PORT = 33121;
+export const E2E_PINOT_CONTROLLER_PORT = E2E_HOST_PORTS.engineSwap.pinotController;
 // REQ-1730: the broker's own query/sql endpoint — a SEPARATE host-published port from the
 // controller above (demo/sources/pinot/compose.yml publishes both), since DuckDB's own row-fetch
 // loader (make_pinot_loader, source_loader.py) queries the broker directly rather than going
 // through Trino's connector-style controller-discovers-broker indirection (see that loader's own
 // module doc, provisa/pinot/fetch.py, for why: a client just needs TCP reachability to the
 // broker's listening socket).
-export const E2E_PINOT_BROKER_PORT = 33122;
-export const E2E_DRUID_COORD_PORT = 33131;
-export const E2E_DRUID_BROKER_PORT = 33132;
+export const E2E_PINOT_BROKER_PORT = E2E_HOST_PORTS.engineSwap.pinotBroker;
+export const E2E_DRUID_COORD_PORT = E2E_HOST_PORTS.engineSwap.druidCoordinator;
+export const E2E_DRUID_BROKER_PORT = E2E_HOST_PORTS.engineSwap.druidBroker;
 // REQ-1730: trino-as-a-SOURCE fixture (demo/sources/trino) — a standalone, throwaway Trino
-// coordinator distinct from either engine this harness swaps between. 33141, not 33081
-// (source-to-query.spec.ts's own E2E_TRINO_SOURCE_PORT), so both can provision concurrently.
-export const E2E_TRINO_SOURCE_PORT = 33141;
+// coordinator distinct from either engine this harness swaps between, on a port of its own
+// (source-to-query.spec.ts has another), so both can provision concurrently.
+export const E2E_TRINO_SOURCE_PORT = E2E_HOST_PORTS.engineSwap.trino;
 
 export async function waitForPort(port: number, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -135,20 +135,7 @@ export const SINGLESTORE_AVAILABLE = !!process.env.SINGLESTORE_HOST;
 // both"). One dedicated block, distinct from both the default demo ports (start-ui-install.sh
 // --demo, which a maintainer's local-dev instance may have live) and every other E2E_*_PORT in
 // this file, so this harness never collides with either (three-instance-isolation).
-export const RDB_WIDGETS_PORTS: Record<string, number> = {
-  postgresql: 36001,
-  mysql: 36011,
-  mariadb: 36021,
-  sqlserver: 36031,
-  oracle: 36041,
-  cockroachdb: 36051,
-  yugabytedb: 36061,
-  greenplum: 36071,
-  tidb: 36081,
-  clickhouse: 36091,
-  hiveserver2: 36101,
-  saphana: 36111,
-};
+export const RDB_WIDGETS_PORTS: Record<string, number> = E2E_HOST_PORTS.engineSwapRdbms;
 
 // Mirrors source-to-query-generic-rdbms.spec.ts's own gate: saplabs/hanaexpress's indexserver
 // verified live not to start under Docker Desktop's Apple Silicon VM — a real amd64 Linux host is
@@ -193,6 +180,8 @@ export function provisionSwapSource(
     PROVISA_DEMO_FIREBIRD_PORT: String(E2E_FIREBIRD_PORT),
     PROVISA_DEMO_AIRPORT_PORT: String(E2E_AIRPORT_PORT),
     PROVISA_DEMO_SINGLESTORE_PORT: String(E2E_SINGLESTORE_PORT),
+    PROVISA_DEMO_SAPHANA_PORT_39013: String(E2E_HOST_PORTS.engineSwap.saphanaSystemDb),
+    PROVISA_DEMO_SAPHANA_PORT_39017: String(E2E_HOST_PORTS.engineSwap.saphanaSystemDbSql),
     PROVISA_DEMO_PREFIX: SWAP_PREFIX,
     ...(name in RDB_WIDGETS_PORTS
       ? { [`PROVISA_DEMO_${name.toUpperCase()}_PORT`]: String(RDB_WIDGETS_PORTS[name]) }
@@ -356,7 +345,7 @@ export async function reprovisionSourceOnEngine(engine: EngineTarget, sourceId: 
   // which instead resolves to itself. host.docker.internal is Docker Desktop's address for the
   // host machine. DuckDB's own registration is untouched (the row read above, before this
   // rewrite); only the copy replayed against a Dockerized engine gets translated. `host` is not
-  // always a bare hostname — prometheus stores a full URL there (e.g. "http://localhost:39090",
+  // always a bare hostname — prometheus stores a full URL there (e.g. "http://localhost:<port>",
   // SourceFormFieldsExtended.tsx) — so replace the substring rather than requiring an exact match.
   if (engine.name === "trino" && src!.type === "kafka") {
     // kafka's own wire protocol is two-hop (see provisionSwapSource's `network` param doc): a

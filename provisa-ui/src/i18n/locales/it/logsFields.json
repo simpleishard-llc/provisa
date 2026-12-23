@@ -83,6 +83,32 @@
       "zeek_json": "Zeek (JSON) – log",
       "suricata_eve": "Suricata EVE JSON",
       "snort_fast": "Snort alert (fast)"
+    },
+    "formatByName": "Dal nome del file",
+    "name": "Nome",
+    "nameHint": "Il nome della tabella del log.",
+    "newLog": "Nuovo log",
+    "addLog": "Log",
+    "removeLog": "Rimuovi questo log",
+    "preset": "Log",
+    "presetHelp": "Un log che Provisa conosce: il suo formato o la sua tabella, e quali colonne dicono cosa è stato eseguito, quando e da chi. Scegli la prima voce per qualsiasi altro log.",
+    "via": "Leggi tramite",
+    "viaHelp": "La sorgente registrata che conserva questo log. Viene letto sulla connessione di quella sorgente, con il suo accesso.",
+    "describes": "Descrive",
+    "describesHelp": "La sorgente registrata di cui il log registra l'attività. Le tabelle nominate dalle sue istruzioni sono di quella sorgente.",
+    "linePrefix": "Prefisso di riga",
+    "linePrefixHelp": "Il log_line_prefix del server, per i suoi file di log semplici; lascia vuoto per il valore predefinito di PostgreSQL.",
+    "ownLogin": "Usa un accesso separato per questo log",
+    "ownLoginHint": "Usato solo per leggere questo log.",
+    "username": "Nome utente",
+    "password": "Password",
+    "passwordHint": "Un riferimento a un segreto salvato.",
+    "warehouse": "Warehouse",
+    "role": "Ruolo",
+    "presets": {
+      "none": "Altro: scegli il formato",
+      "postgresql": "Log delle istruzioni PostgreSQL",
+      "snowflake": "Cronologia delle query Snowflake"
     }
   }
 }

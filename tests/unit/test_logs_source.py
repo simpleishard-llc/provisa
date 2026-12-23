@@ -477,7 +477,11 @@ async def _pass(loader, source, landed):
     columns = list(SYSLOG_COLUMNS.items())
     reader = loader.replica_unit_source(source, ("syslog",), {"syslog": columns})
     part = Part(
-        "logs", "syslog", columns, loader.replica_key_columns("syslog"), loader.replica_stamp_column
+        "logs",
+        "syslog",
+        columns,
+        loader.replica_key_columns(source, "syslog"),
+        loader.replica_stamp_column,
     )
 
     async def apply(group):
@@ -535,11 +539,11 @@ async def test_the_files_token_changes_when_a_file_is_written(root):
 
     source = SimpleNamespace(id="syslog", mapping={"glob": f"{root}/*.log", "format": "rfc3164"})
     _write(root / "a.log", LINES[:1])
-    before = files_token(source)
-    assert files_token(source) == before
+    before = files_token(source, "syslog")
+    assert files_token(source, "syslog") == before
     with open(root / "a.log", "a") as f:
         f.write(LINES[1] + "\n")
-    assert files_token(source) != before
+    assert files_token(source, "syslog") != before
 
 
 # --- encodings and binary formats ----------------------------------------------------------------

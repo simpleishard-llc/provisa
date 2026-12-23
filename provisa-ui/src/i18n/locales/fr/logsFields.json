@@ -83,6 +83,32 @@
       "zeek_json": "Zeek (JSON) – journal",
       "suricata_eve": "Suricata EVE JSON",
       "snort_fast": "Snort alert (fast)"
+    },
+    "formatByName": "D'après le nom du fichier",
+    "name": "Nom",
+    "nameHint": "Le nom de la table du journal.",
+    "newLog": "Nouveau journal",
+    "addLog": "Journal",
+    "removeLog": "Retirer ce journal",
+    "preset": "Journal",
+    "presetHelp": "Un journal que Provisa connaît : son format ou sa table, et les colonnes qui disent ce qui a été exécuté, quand et par qui. Choisissez la première entrée pour tout autre journal.",
+    "via": "Lire via",
+    "viaHelp": "La source enregistrée qui conserve ce journal. Il est lu par la connexion de cette source, avec son identifiant.",
+    "describes": "Décrit",
+    "describesHelp": "La source enregistrée dont le journal consigne l'activité. Les tables que nomment ses instructions sont celles de cette source.",
+    "linePrefix": "Préfixe de ligne",
+    "linePrefixHelp": "Le log_line_prefix du serveur, pour ses fichiers journaux simples ; laissez vide pour la valeur par défaut de PostgreSQL.",
+    "ownLogin": "Utiliser un identifiant distinct pour ce journal",
+    "ownLoginHint": "Sert uniquement à lire ce journal.",
+    "username": "Nom d'utilisateur",
+    "password": "Mot de passe",
+    "passwordHint": "Une référence à un secret enregistré.",
+    "warehouse": "Warehouse",
+    "role": "Rôle",
+    "presets": {
+      "none": "Autre : choisir son format",
+      "postgresql": "Journal des instructions PostgreSQL",
+      "snowflake": "Historique des requêtes Snowflake"
     }
   }
 }

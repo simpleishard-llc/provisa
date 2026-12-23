@@ -11,6 +11,7 @@
 // first load took 6 s once.
 
 import { test, expect } from "./coverage";
+import { headActionOffered } from "./source-to-query-helpers";
 
 test("Context Tags lists each tag with where it is applied and what depends on it", async ({
   page,
@@ -63,7 +64,7 @@ test("Context Classification lists the kinds and where each was detected, withou
   await row.click();
   await expect(page).toHaveURL(/[?&]kind=us_ssn\b/);
   await expect(page.getByTestId("classification-kind-detail-us_ssn")).toBeVisible();
-  await expect(page.getByTestId("classification-kind-edit-us_ssn")).toBeVisible();
+  await headActionOffered(page.getByTestId("classification-kind-edit-us_ssn"));
 });
 
 test("Context Metrics shows the metrics with no control that writes", async ({ page }) => {

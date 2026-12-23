@@ -22,6 +22,7 @@ from __future__ import annotations
 from typing import Any
 
 from provisa.api.mcp import model_tools
+from provisa.api.mcp.prompt_guide import CUT, about
 
 _TABLE_ID = {"type": "integer", "description": "From find_table_id."}
 _CHECKER_ID = {
@@ -646,7 +647,9 @@ SYSTEM_SECTION = (
     "get_profile_run_as_declared, "
     "list_profile_constraints, list_profile_checks, list_fake_kinds, get_table_fakes, "
     "propose_fakes, list_synthetic_datasets, list_synthetic_profile_runs, get_synthetic_report, "
-    "export_model_config, list_classification_kinds. The write tools carry their own capability check and act directly once "
+    "export_model_config, list_classification_kinds. "
+    + CUT
+    + "The write tools carry their own capability check and act directly once "
     "the user has asked for that change — no propose/confirm_required flow: set_table_profiler, "
     "run_profiler, run_table_profile, declare_table_profile, decide_profile_constraint, forget_profile_constraint, "
     "export_profile_constraint, create_drift_check, create_expectation_check, set_column_fake, "
@@ -654,12 +657,23 @@ SYSTEM_SECTION = (
     "set_environment_data, set_source_binding, recopy_environment_sources, "
     "generate_environment_model, "
     "reset_environment_mutations, create_classification_kind, change_classification_kind, "
-    "delete_classification_kind "
-    "(get_environment_detail and get_environment_synthetic_plan read). Where a tool says to "
-    "confirm with or ask the user first, ask with present_choice (mode='yes_no'): before "
-    "drop_synthetic_dataset, reset_environment_mutations, set_environment_data discarding kept "
-    "mutations, generate_environment_model's second call, delete_classification_kind, and before "
-    "set_table_profiler removes a table from its profiler. propose_fakes saves nothing. When the "
+    "delete_classification_kind. "
+    + CUT
+    + "get_environment_detail and get_environment_synthetic_plan read. "
+    + CUT
+    + "Where a tool says to confirm with or ask the user first, ask with present_choice "
+    "(mode='yes_no'). "
+    + CUT
+    + "Ask before drop_synthetic_dataset. "
+    + CUT
+    + "Ask before reset_environment_mutations, before set_environment_data discards kept "
+    "mutations and before generate_environment_model's second call. "
+    + CUT
+    + "Ask before delete_classification_kind. "
+    + CUT
+    + "Ask before set_table_profiler removes a table from its profiler. "
+    + CUT
+    + "propose_fakes saves nothing. When the "
     "user only asks what you would propose, answer with each proposal and its fake, and stop: "
     "no question follows. Ask which to save (present_choice, mode='multi') only when the user "
     "asked to save fakes, then call set_column_fake once per chosen column. "
@@ -667,11 +681,23 @@ SYSTEM_SECTION = (
     "each fake yourself: read the column's family (get_table_fakes) and a kind or method that "
     "fits it (list_fake_kinds), save it with set_column_fake, and report each column saved or "
     "refused with the refusal's reason; propose_fakes is only for proposing from a profile run. A "
-    "fake def is a column's fake, never a switch of environment. A "
-    "refusal from any of these is the admin's own message — report it to the user as it is. "
-    "Tables are named by numeric id: get it from find_table_id, never guess one. Per the page-first rule, navigate to /tables before a profiler, constraint, check or fake "
-    "change, to /admin/environments before a synthetic dataset change, and to "
-    "/context/classification?kind=<id> before a classification kind change."
+    "fake def is a column's fake, never a switch of environment. " + CUT + "A "
+    "refusal from any tool is the admin's own message — report it to the user as it is. "
+    + CUT
+    + "Tables are named by numeric id: get it from find_table_id, never guess one. "
+    + about(
+        "set_table_profiler",
+        "run_table_profile",
+        "decide_profile_constraint",
+        "create_drift_check",
+        "set_column_fake",
+    )
+    + "Per the page-first rule, navigate to /tables before a profiler, constraint, check or fake "
+    "change. "
+    + about("define_synthetic_dataset", "generate_synthetic_dataset", "drop_synthetic_dataset")
+    + "Per the page-first rule, navigate to /admin/environments before a synthetic dataset "
+    "change. " + about("change_classification_kind") + "Per the page-first rule, navigate to "
+    "/context/classification?kind=<id> before a classification kind change." + CUT
 )
 
 

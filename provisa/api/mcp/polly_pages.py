@@ -20,10 +20,15 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+from provisa.api.mcp.prompt_guide import CUT, about
+
 FIELDS = "visible fields"
 
 
 class PollyPage(NamedTuple):
+    """A page's row. What is said of an action only some may take is a section of its own
+    (``about`` the action, ended by ``CUT``), left out for a person it is not open to."""
+
     what: str
     sets: str = "nothing beyond opening it"
     reads: str = FIELDS
@@ -41,10 +46,12 @@ PAGES: dict[str, PollyPage] = {
     "/docs": PollyPage("the product documentation"),
     "/demos/:name": PollyPage("a named demo's opening page"),
     "/sources": PollyPage(
-        "data sources. + Source opens the picker of every source type; the JDBC form picks a "
+        "data sources"
+        + about("createSource")
+        + ". + Source opens the picker of every source type; the JDBC form picks a "
         "driver (jdbc-source-driver-select), fills its URL or host fields, and Detect "
         "(jdbc-source-detect) ticks the capabilities the source passes. A driver jar is a file on "
-        "the user's machine: they choose it themselves",
+        "the user's machine: they choose it themselves" + CUT,
         "?source= etc. as its links do",
         tags=True,
     ),
@@ -59,11 +66,13 @@ PAGES: dict[str, PollyPage] = {
         "in /tables?table=<id>&profile=latest&profileView=terrain; review=constraints or "
         "review=classifications (with table: the review of its latest run's proposed constraints "
         "or suggested classifications); suggestions=<table id> (the product suggestions naming "
-        "that table). + Model (tables-model-toggle) "
+        "that table)"
+        + about("registerTable", "registerEntity")
+        + ". + Model (tables-model-toggle) "
         "opens the entity/fact form; "
         "its drop down (tables-model-menu) offers tables-model-entity-fact, tables-model-star "
         "and tables-model-vault, the Star Schema and Data Vault wizards, stepped with wizard-next "
-        "and wizard-back and ended with wizard-create. + Quality tab: "
+        "and wizard-back and ended with wizard-create" + CUT + ". + Quality tab: "
         "table-read-view-profile-runs opens the Profile Runs modal with the profile terrain",
         "inputs: view, table, domains, objects, modeling (entityFact, star, vault or null), "
         "wizardStep (number, count, title), collapsed, layout, layoutUnsaved, profile, "
@@ -158,28 +167,34 @@ PAGES: dict[str, PollyPage] = {
     ),
     "/commands": PollyPage(
         "commands. A system command (provisa.<name>, marked System) has a definition no one "
-        "edits; a holder of table_registration changes the roles it is granted to with its "
+        "edits"
+        + about("registerTable")
+        + "; a holder of table_registration changes the roles it is granted to with its "
         "panel's pencil 'Edit the roles <name> is granted to' (the Visible To picker, then Save), "
-        "and Use default roles returns it to the roles it ships granted to. The model edits are "
+        "and Use default roles returns it to the roles it ships granted to"
+        + about("createSource")
+        + ". Source edits are "
         "system commands too: provisa.register_source, provisa.update_source and "
         "provisa.remove_source register, change and remove a source as the caller (who needs "
         "source_registration), with the Sources page's checks; a credential is never given as a "
         "value: their secrets argument is a JSON object giving each secret field of the type as "
         "a secret reference, ${secret:NAME} (an organization secret) or ${env:NAME} "
         '({"password": "${secret:NAME}"}), and a secret field given in settings is '
-        "refused; "
+        "refused" + about("registerTable") + ". So are table edits: "
         "provisa.register_table, provisa.update_table and provisa.remove_table register, change "
         "and remove a table as the caller (who needs table_registration), with the Register "
         "Table form's checks: columns is a JSON list of its columns (name, visibleTo, "
         "description, alias) and settings a JSON object of the form's other fields by their "
-        "admin names (rootFields, rowMaterialize, cacheTtl, writeGrants, ...); "
-        "provisa.create_relationship, provisa.update_relationship and "
+        "admin names (rootFields, rowMaterialize, cacheTtl, writeGrants, ...)"
+        + about("updateRelationship")
+        + ". So are "
+        "relationship edits: provisa.create_relationship, provisa.update_relationship and "
         "provisa.remove_relationship create, change and remove a relationship as the caller (who "
         "needs create_relationship), with the Relationships page's checks: name, source_table and "
         "target_table as source_id.schema.table, their columns (or target_function, a code "
         "resolver function), kind identity, lookup, hierarchical or related, and settings a "
         "JSON object of the page's other fields by their admin names (cardinality, alias, graphqlAlias, "
-        "materialize, ...)",
+        "materialize, ...)" + CUT,
         "query parameters: command=<name> (its panel), section=<section> (tab within the panel)",
         tags=True,
     ),
@@ -193,11 +208,17 @@ PAGES: dict[str, PollyPage] = {
         "flat true (2D) or false (3D), layout 'auto', 'force' or 'layered', preset 'ontology' or "
         "'taxonomy', layers from 'ontology', 'domains', 'data', 'columns'; or query parameters "
         "panel= and term=, and findTerms=open (the Find terms dialog: its scan form and scans) or "
-        "findTerms=<scan id> (the review of that scan's drafts). Find terms (glossary-generate-menu, "
+        "findTerms=<scan id> (the review of that scan's drafts)"
+        + about("create_glossary_term")
+        + ". Find terms (glossary-generate-menu, "
         "then glossary-find-terms-btn) "
         "reads a document by URL or file, or a registered table; find-terms-start starts the "
-        "scan. A term's delete is glossary-delete-btn, then glossary-delete-confirm-confirm. A term "
-        "that is an entity has term-open-entity, which opens its panel on /context/entities; "
+        "scan. A term's delete is glossary-delete-btn, then glossary-delete-confirm-confirm"
+        + CUT
+        + ". A term "
+        "that is an entity has term-open-entity, which opens its panel on /context/entities"
+        + about("registerTable")
+        + "; "
         "otherwise a holder of table registration in the Entities domain has term-make-entity, "
         "which opens term-entity-form: each grounding of the term (and of every narrower term) "
         "term-entity-grounding-<table id>.<column> with its role term-entity-role-<table id>."
@@ -217,7 +238,7 @@ PAGES: dict[str, PollyPage] = {
         "relationship (term-entity-no-groundings when there are none, term-entity-hidden counting "
         "those in domains the caller cannot read); term-entity-submit makes the entity and opens "
         "it, and a term with no text grounding (a name or identifier whose column is text) is "
-        "refused with the server's reason",
+        "refused with the server's reason" + CUT,
         "inputs: panel, term, termName, editing, graph, findTerms (the dialog is open)",
         tags=True,
     ),
@@ -333,7 +354,9 @@ PAGES: dict[str, PollyPage] = {
         "with entity-hidden-references; and "
         "entity-edges, the entity's edges, read only: entity-edge-<id> each with "
         "entity-edge-relationship-<id> linking to the relationship that states it (none: "
-        "entity-edges-empty). A steward of the entity has entity-refresh-<name> and "
+        "entity-edges-empty)"
+        + about("registerTable")
+        + ". A steward of the entity has entity-refresh-<name> and "
         "entity-edit-<name>, which opens entity-edit-form: the name rules and each identifier "
         "kind's rules, entity-disclosure, entity-survivorship, entity-fuzzy-threshold (blank: "
         "exact matching only), entity-name-frequency-threshold (a share of the name rows above "
@@ -354,7 +377,9 @@ PAGES: dict[str, PollyPage] = {
         "read-only entity-edit-references-<table id>.<column> in place of a role; "
         "entity-edit-no-groundings when there are none); entity-edit-submit saves, a role change in "
         "a domain where the steward may not create relationships going to that domain's stewards "
-        "as a request. The Map tab (entities-map, entity-map-view) is the entity map: the one "
+        "as a request"
+        + CUT
+        + ". The Map tab (entities-map, entity-map-view) is the entity map: the one "
         "ontology graph with its lanes reversed, the terms that have an entity first, joined by "
         "their PART_OF and RELATED_TO term edges (an edge's alias labels its link); focusing "
         "one draws its grounded and related terms, then their columns, then their tables. It is "
@@ -405,7 +430,9 @@ PAGES: dict[str, PollyPage] = {
     ),
     "/admin/import": PollyPage("import"),
     "/admin/tags": PollyPage(
-        "the tag editor: + Tag (tags-create-button) opens the form; the scope tabs "
+        "the tag editor"
+        + about("createTag")
+        + ": + Tag (tags-create-button) opens the form; the scope tabs "
         "(tags-scope-bar), one per kind of object, choose the kind whose tags are listed; a "
         'row\'s edit button, named "Edit tag <tag id>", opens its form, and tags-delete-<tag id> '
         "deletes it. The form's reason, expiry and parameter policies are tags-reason-policy, "
@@ -416,7 +443,7 @@ PAGES: dict[str, PollyPage] = {
         "The form's Required switch (tags-required) makes every object of the kinds "
         "in Applies to carry the tag; one without it is a missing row in the tags report. Its "
         "Allowed Domains field (tags-allowed-domains) offers the tag only on objects of those "
-        "domains and requires it only there; none selected means all domains"
+        "domains and requires it only there; none selected means all domains" + CUT
     ),
     "/admin/classification-kinds": PollyPage("classification kinds"),
     "/admin/reports": PollyPage("reports"),
@@ -452,17 +479,22 @@ TAG_CONTROLS = (
     "inherited from the glossary term a column means, or derived from the object's own "
     "registration), citationGap (the tag requires a citation and the assignment cites "
     "nothing), needsReview (a place it cites changed) and expired. Weigh these to evaluate the "
-    'tags. The controls, each named with "within": <control> since every object has its own: '
+    "tags. "
+    + about("assign_tag")
+    + 'The controls, each named with "within": <control> since every object has its own: '
     "the chip tag-pill-<tag id> opens the assignment form, filled; tag-picker-toggle opens the "
     "picker, where tag-option-<tag id> checks or clears a tag and tag-edit-<tag id> opens an "
     "assigned one's form. The form: tag-param-<tag id>, tag-reason-<tag id>, "
     "tag-expires-<tag id>, its citations tag-citations-<tag id> (added to with "
     "tag-citations-<tag id>-picker-document, tag-citations-<tag id>-picker-section and "
     "tag-citations-<tag id>-picker-add), then Save tag-apply-<tag id> or Cancel "
-    "tag-cancel-<tag id>. To learn more about a tag, what cites it, or which objects a document "
+    "tag-cancel-<tag id>. "
+    + CUT
+    + "To learn more about a tag, what cites it, or which objects a document "
     "covers, query the meta views (SQL, GraphQL or Cypher, as the user): meta.tag_instances, "
-    "meta.tag_citations, meta.section_tags, meta.policy_coverage and meta.library_documents. An "
-    "edit is a proposal the user confirms before it is written: through the form (its Save waits "
+    "meta.tag_citations, meta.section_tags, meta.policy_coverage and meta.library_documents. "
+    + CUT
+    + "An edit is a proposal the user confirms before it is written: through the form (its Save waits "
     "for their yes) or with assign_tag, unassign_tag, cite_tag_assignment, "
     "uncite_tag_assignment, cite_tag_definition or uncite_tag_definition."
 )
@@ -475,8 +507,10 @@ CATALOG_READS = (
     "READING THE CATALOG AND THE ONTOLOGY: there is no information_schema, and run_sql refuses it "
     "as an unregistered relation. Schemas, tables and columns are read with list_schemas, "
     "list_tables and describe_table (the provisa.list_schemas, provisa.list_tables and "
-    "provisa.describe_table catalog commands), and found with search_catalog. Glossary terms are "
-    "read with list_glossary_terms (id, name, status, grounding, ref_count). A term's grounded "
+    "provisa.describe_table catalog commands), and found with search_catalog. "
+    + CUT
+    + "Glossary terms are read with list_glossary_terms (id, name, status, grounding, "
+    "ref_count). " + CUT + "A term's grounded "
     "columns are read with run_sql over the ontology system schema: "
     "SELECT term_id, table_id, column_name, schema_name, table_name FROM ontology._term_refs "
     "(add WHERE term_id IN (...)), ontology._terms has each term's id and name, and "
@@ -525,6 +559,7 @@ SYSTEM_SECTION = (
     "collapses with collapsed=<domain id>. Its Layout menu (erd-layout-menu) chooses "
     "erd-layout-automatic or erd-layout-choose-<name>, saves with erd-layout-save, saves under "
     "a new name with erd-layout-save-as (fill erd-layout-name, press erd-layout-save-as-ok) and "
-    "deletes with erd-layout-delete, then erd-layout-delete-confirm-confirm.\n"
-    + "\n".join(f"- {_row(route, page)}" for route, page in PAGES.items())
+    "deletes with erd-layout-delete, then erd-layout-delete-confirm-confirm."
+    + "".join(f"{CUT}\n- {_row(route, page)}" for route, page in PAGES.items())
+    + CUT
 )

@@ -59,7 +59,12 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
 // effect that depends on it, and one whose answer re-renders the page then runs without end.
 const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../context/DomainFilterContext", () => ({
-  useDomainFilter: () => ({ checkedDomains }),
+  useDomainFilter: () => ({
+    checkedDomains,
+    domains: [],
+    domainsEnabled: true,
+    domainsPending: false,
+  }),
 }));
 // A Cypher frame as far as a step reaches it: the statement it ran and whether it has answered.
 vi.mock("../components/graph/GraphFrame", () => ({

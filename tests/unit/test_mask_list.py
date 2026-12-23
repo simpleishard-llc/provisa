@@ -107,6 +107,7 @@ def test_a_meta_role_is_judged_by_its_own_set(monkeypatch):
         meta_roles={},
         meta_qualifiers={},
         entity_link_inputs=[],  # REQ-2281
+        entity_held_inputs=[],
     )
     from provisa.compiler.rls import RLSContext
 

@@ -1,5 +1,5 @@
 // The frames of an answer over HTTP/1.1, as uvicorn writes them: its head, and its document in
-// chunks (REQ-2399). When each part goes is the core's (core/out.rs).
+// chunks (REQ-2399), or whole behind its length when its headers state one. When each part goes is the core's (core/out.rs).
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -7,11 +7,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::core::replicas::civil;
 use crate::core::Frame;
-use crate::front::{Front, ValuedHeaders};
+use crate::front::{Answers, Front, Piece};
 
 /// An answer's frames.
 pub struct Http<'a> {
     front: &'a Front,
+    answers: &'a Answers,
     origin: Option<&'a str>,
     close: bool,
     /// How old the response cache's answer is, in seconds, when it gave this one.
@@ -22,8 +23,50 @@ pub struct Http<'a> {
 }
 
 impl<'a> Http<'a> {
-    pub fn new(front: &'a Front, origin: Option<&'a str>, close: bool) -> Self {
-        Self { front, origin, close, cache_age: None, warned: None }
+    pub fn new(front: &'a Front, answers: &'a Answers, origin: Option<&'a str>, close: bool) -> Self {
+        Self { front, answers, origin, close, cache_age: None, warned: None }
+    }
+
+    /// The headers this answer has, after its Date.
+    fn headers(&self) -> &'a [Piece] {
+        let answers = self.answers;
+        let written = match (self.cache_age, &self.warned) {
+            (Some(_), _) => answers.hit.as_ref().expect("a front that keeps cached answers has their headers"),
+            (None, Some(_)) => &answers.warned,
+            (None, None) => &answers.headers,
+        };
+        if self.origin.is_some() { &written.to_origin } else { &written.own }
+    }
+
+    /// Whether the document goes whole behind its length: nothing of it is sent before its end.
+    fn is_whole(&self) -> bool {
+        self.headers().contains(&Piece::Length)
+    }
+
+    /// The answer's head as uvicorn writes it, of a document of `length` bytes when it says so.
+    fn write_head(&self, length: Option<usize>, out: &mut Vec<u8>) {
+        out.extend_from_slice(b"HTTP/1.1 200 OK\r\n");
+        if self.front.dated {
+            out.extend_from_slice(b"date: ");
+            out.extend_from_slice(&date());
+            out.extend_from_slice(b"\r\n");
+        }
+        for piece in self.headers() {
+            match piece {
+                Piece::Text(text) => out.extend_from_slice(text),
+                Piece::Length => out.extend_from_slice(length.unwrap_or_default().to_string().as_bytes()),
+                Piece::Age => out.extend_from_slice(self.cache_age.unwrap_or_default().to_string().as_bytes()),
+                Piece::Warned => out.extend_from_slice(self.warned.as_deref().unwrap_or_default().as_bytes()),
+                Piece::Origin => out.extend_from_slice(self.origin.unwrap_or_default().as_bytes()),
+            }
+        }
+        if self.close {
+            out.extend_from_slice(b"connection: close\r\n");
+        }
+        if length.is_none() {
+            out.extend_from_slice(b"transfer-encoding: chunked\r\n");
+        }
+        out.extend_from_slice(b"\r\n");
     }
 }
 
@@ -32,47 +75,27 @@ pub type Sending<'a> = crate::core::Out<Http<'a>>;
 
 impl Frame for Http<'_> {
     fn part(&self, text: &[u8], out: &mut Vec<u8>) {
+        if self.is_whole() {
+            self.write_head(Some(text.len()), out);
+            out.extend_from_slice(text);
+            return;
+        }
         out.extend_from_slice(format!("{:x}\r\n", text.len()).as_bytes());
         out.extend_from_slice(text);
         out.extend_from_slice(b"\r\n");
     }
 
     fn end(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(b"0\r\n\r\n");
+        if !self.is_whole() {
+            out.extend_from_slice(b"0\r\n\r\n");
+        }
     }
 
-    /// The answer's head as uvicorn writes it.
+    /// Written with the document when that goes whole: only then is its length known.
     fn head(&self, out: &mut Vec<u8>) {
-        let front = self.front;
-        out.extend_from_slice(b"HTTP/1.1 200 OK\r\n");
-        if front.dated {
-            out.extend_from_slice(b"date: ");
-            out.extend_from_slice(&date());
-            out.extend_from_slice(b"\r\n");
+        if !self.is_whole() {
+            self.write_head(None, out);
         }
-        let age = self.cache_age.map(|age| age.to_string());
-        let valued: Option<(&ValuedHeaders, &str)> = match (&age, &self.warned) {
-            (Some(age), _) => Some((&front.hit_headers, age)),
-            (None, Some(warned)) => Some((&front.warned_headers, warned)),
-            (None, None) => None,
-        };
-        let headers: &[&[u8]] = match (self.origin, valued) {
-            (None, None) => &[&front.headers],
-            (Some(origin), None) => &[&front.origin_headers.0, origin.as_bytes(), &front.origin_headers.1],
-            (None, Some((headers, value))) => {
-                let [before, after] = &headers.own;
-                &[before, value.as_bytes(), after]
-            }
-            (Some(origin), Some((headers, value))) => {
-                let [before, between, after] = &headers.to_origin;
-                &[before, value.as_bytes(), between, origin.as_bytes(), after]
-            }
-        };
-        out.extend_from_slice(&headers.concat());
-        if self.close {
-            out.extend_from_slice(b"connection: close\r\n");
-        }
-        out.extend_from_slice(b"transfer-encoding: chunked\r\n\r\n");
     }
 }
 

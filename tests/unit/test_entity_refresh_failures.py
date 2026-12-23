@@ -122,6 +122,15 @@ def tables(monkeypatch):
     monkeypatch.setattr(views, "_refresh", refresh_mv)
     monkeypatch.setattr(views, "entity_store", lambda _s, _r: _Store())
     monkeypatch.setattr(_entity_tables, "_signal", signal)
+
+    async def record_value_sources(_conn, _name, _held) -> None:
+        # REQ-2281 (amended 2026-12-14): the model's record of the entity's sources, not under
+        # test here.
+        return None
+
+    from provisa.entities import store
+
+    monkeypatch.setattr(store, "record_value_sources", record_value_sources)
     book = _entity_tables.scan_book()
     # An earlier refresh failed with another error.
     book.statuses["party"] = ScanStatus(

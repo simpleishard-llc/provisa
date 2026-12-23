@@ -113,6 +113,17 @@ class MaskingRule:  # REQ-038, REQ-040, REQ-263
     # the rule each such source's values are read through; a row from no listed source is as is.
     source_column: str | None = None
     by_source: tuple[tuple[str, "MaskingRule"], ...] = ()
+    # REQ-2281 (amended 2026-12-23): a by_source mask the other way round -- the sources whose
+    # values are read (each through ``within``, the reader's own mask of the column, if any); a row
+    # of any other, or naming none, reads as NULL.
+    only_from: tuple[str, ...] | None = None
+    within: "MaskingRule | None" = None
+
+
+def withholds(rule: MaskingRule) -> bool:
+    """Whether ``rule`` reads a value as it is or as NULL, by its row's source
+    (``only_from``): a condition over what it reads tells nothing of a value it does not."""
+    return rule.only_from is not None and rule.within is None
 
 
 class MaskingValidationError(Exception):
@@ -251,8 +262,26 @@ def mask_expression(  # REQ-040, REQ-263, REQ-913
     if rule.mask_type == MaskType.by_source:
         # REQ-2281: the row's source, read beside ``column`` in the same relation.
         assert rule.source_column is not None
-        assert rule.by_source
         source = exp.column(rule.source_column, table=column.args.get("table"), quoted=True)
+        if rule.only_from is not None:
+            if not rule.only_from:
+                return null_of(data_type)
+            read = column.copy()
+            return exp.Case(
+                ifs=[
+                    exp.If(
+                        this=exp.In(
+                            this=source,
+                            expressions=[exp.Literal.string(ref) for ref in rule.only_from],
+                        ),
+                        true=read
+                        if rule.within is None
+                        else mask_expression(rule.within, column, data_type),
+                    )
+                ],
+                default=null_of(data_type),
+            )
+        assert rule.by_source
         return exp.Case(
             ifs=[
                 exp.If(

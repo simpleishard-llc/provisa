@@ -50,7 +50,7 @@ _TRINO_PORT = int(os.environ.get("TRINO_PORT", "8080"))
 
 _DRUID_HOST = os.environ.get("DRUID_HOST", "localhost")
 _DRUID_BROKER_PORT = int(os.environ.get("DRUID_BROKER_PORT", "8082"))
-_DRUID_COORD_PORT = int(os.environ.get("DRUID_COORD_PORT", "8081"))
+_DRUID_COORD_PORT = int(os.environ.get("DRUID_COORD_PORT", "31904"))
 
 _DATASOURCE = "widgets"
 # Druid stores dimensions as strings; the ingestion rows below define these values.

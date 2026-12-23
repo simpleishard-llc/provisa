@@ -122,6 +122,7 @@ async def test_registered_tables_carry_the_settings_their_rows_hold(monkeypatch)
             "dq_contract": None,
             "query_template": None,
             "landing_filter": None,
+            "log": None,
             "read_wait": None,
             "role_ttl": {},  # REQ-1907
             "pagination": None,  # REQ-318: the table sets no paging
@@ -160,6 +161,7 @@ async def test_registered_tables_carry_the_settings_their_rows_hold(monkeypatch)
             "dq_contract": None,
             "query_template": None,
             "landing_filter": None,
+            "log": None,
             "read_wait": None,
             "role_ttl": {},  # REQ-1907
             "pagination": None,  # REQ-318: the table sets no paging

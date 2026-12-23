@@ -27,6 +27,7 @@ from provisa.api.admin.entities_router import (
     _is_steward,
     _pool,
     _refused,
+    _refused_to,
     _require_reader,
     _require_steward,
 )
@@ -51,7 +52,7 @@ async def review(request: Request) -> dict:
     from provisa.api._entity_admission import ALIASED, NAMED, kept_reads
     from provisa.api._entity_text import load_settings
     from provisa.entities.text.builtin import BY_KEY
-    from provisa.entities.text.found import found_values
+    from provisa.entities.text.found import found_texts, found_values
 
     _require_reader(request)
     if not _is_steward(request):
@@ -70,24 +71,37 @@ async def review(request: Request) -> dict:
                 if e["kind"] == "resolved"
             ]
         except EntityRefused as exc:
-            raise _refused(exc) from exc
+            raise await _refused_to(request, c, exc) from exc
         against: dict[str, list[str]] = {}
         for key, setting in (await load_settings(c)).types.items():
             if setting.resolve_against is not None:
                 against.setdefault(setting.resolve_against, []).append(BY_KEY[key].entity)
         found = [v for v in await found_values(c) if v["approved"]]
         reads = await kept_reads(c, request.state.role)
+        scanned = await found_texts(c)
+    # REQ-2281 (amended 2026-12-14): a name found in text records no text it came from, so it is
+    # shown only to a steward reading every text it may have come from (scanned now or at a build)
+    # whole; judged, and its texts asked for, only where such a name would be shown.
+    by_surface: dict[str, list[dict]] = {}
+    for v in found:
+        by_surface.setdefault(str(v["display_value"]), []).append(v)
+
+    def reads_found(surface: str) -> bool:
+        """Whether the name written ``surface`` may be shown: as found for each type it is."""
+        return all(reads.found_name(v, scanned) for v in by_surface[surface])
 
     def admits(e: alias_review.Evidence, entity: str) -> bool:
-        """A conflicting column alias is its table's own two values; any other evidence names a hub
-        row, beside the text it was found in or the name a table holds."""
-        if e.domain_id is None:
-            return reads.hub_names(entity)
+        """A conflicting column alias is its table's own two values, or names what a steward's alias
+        stands for, shown where the entity's aliases are; any other evidence names a hub row, beside the text it was found in or the name a table holds."""
+        if e.domain_id is None:  # a name found in text, seen in no domain
+            return reads.hub_names(entity) and reads_found(e.alias)
         if allowed is not None and e.domain_id not in allowed:
             return False
         assert e.table_name is not None  # evidence seen in a domain names its table
         if e.kind == alias_review.COLUMN:
-            return reads.table(entity, e.domain_id, e.table_name, ALIASED)
+            return reads.table(entity, e.domain_id, e.table_name, ALIASED) and (
+                not e.stewards or reads.aliases(entity)
+            )
         return reads.table(entity, e.domain_id, e.table_name, NAMED) and reads.hub_names(entity)
 
     out: list[dict] = []
@@ -171,7 +185,7 @@ async def accept(request: Request) -> dict:
                     )
                 await _refuse_chained(c, items)
         except EntityRefused as exc:
-            raise _refused(exc) from exc
+            raise await _refused_to(request, c, exc) from exc
     _refresh({i["entity"] for i in items})
     return {"accepted": len(items)}
 
