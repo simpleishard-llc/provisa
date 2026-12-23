@@ -72,15 +72,17 @@ _KINDS = {
     # REQ-1907: the masked role takes a copy an hour old, any other one of the brief TTL.
     "patient_trips": {"cache_ttl": _BRIEF_TTL, "role_ttl": {"masked": 3600}},
     "gated_trips": {"cache_ttl": 3600, "source_id": "gated-pg"},  # REQ-860
-    "keyed_trips": {"cache_ttl": _BRIEF_TTL, "keyed": True},  # indexed anew by each landing
 }
+#: Indexed anew by each landing, on a server of its own: ``_trips``.
+_KEYED_KINDS = {"keyed_trips": {"cache_ttl": _BRIEF_TTL, "keyed": True}}
 
 
 def _trips(table: str, ttl: int, *, keyed: bool = True, **more: Any) -> dict[str, Any]:
     """``keyed``: the model declares its primary key, which each landing of its replica indexes
     anew. The worker that reads the indexes between the two moves the epochs
-    (``source_indexes.read_copies``), so a table refreshed under a test that says what a refresh
-    does to a kept read has none."""
+    (``source_indexes.read_copies``), which ends the kept reads of EVERY table of the server, and
+    a table with a brief TTL lands again every few seconds, read or not. So no table of the shared
+    server has both; the one that does has a server of its own (``keyed_server``)."""
     distance_masks = [
         {"to": ["org_admin", "analyst"], "mask": None},
         {"mask": {"type": "constant", "value": None}},
@@ -107,7 +109,9 @@ def _trips(table: str, ttl: int, *, keyed: bool = True, **more: Any) -> dict[str
 
 
 @contextmanager
-def _launched(postgres: Any, database: str) -> Iterator[WorkerBoot]:
+def _launched(
+    postgres: Any, database: str, kinds: dict[str, dict[str, Any]]
+) -> Iterator[WorkerBoot]:
     config = _config("127.0.0.1", postgres.port, database)
     sales = config["sources"][0]
     fares = {**sales, "id": "fares-pg", "gql_naming_convention": "hasura-default"}
@@ -135,7 +139,7 @@ def _launched(postgres: Any, database: str) -> Iterator[WorkerBoot]:
                 _trips("doomed_trips", 3600),
                 *(
                     _trips(table, **{"ttl": 0, "keyed": False, **kind})
-                    for table, kind in _KINDS.items()
+                    for table, kind in kinds.items()
                 ),
             ],
             "roles": [
@@ -153,7 +157,7 @@ def _launched(postgres: Any, database: str) -> Iterator[WorkerBoot]:
                     "role_id": "masked",
                     "filter": "id <> 3",
                 }
-                for table in ("trips", "brief_trips", *_KINDS)
+                for table in ("trips", "brief_trips", *kinds)
             ],
         },
         env={
@@ -171,7 +175,7 @@ def _launched(postgres: Any, database: str) -> Iterator[WorkerBoot]:
         conn.execute(_TRIPS_TABLE)
         conn.execute(_BRIEF_TABLE)
         conn.execute(_DOOMED_TABLE)
-        for table in _KINDS:
+        for table in kinds:
             copy = sql.SQL("CREATE TABLE public.{} AS SELECT * FROM public.trips")
             conn.execute(copy.format(sql.Identifier(table)))
         for statement in source_login.grant_statements("public"):
@@ -198,7 +202,13 @@ def postgres(embedded_postgres_fdw):
 
 @pytest.fixture(scope="module")
 def server(postgres):
-    with _launched(postgres, "provisa_kept_engine_reads") as boot:
+    with _launched(postgres, "provisa_kept_engine_reads", _KINDS) as boot:
+        yield boot
+
+
+@pytest.fixture
+def keyed_server(postgres):
+    with _launched(postgres, "provisa_kept_keyed_reads", _KEYED_KINDS) as boot:
         yield boot
 
 
@@ -330,11 +340,12 @@ def test_a_kept_engine_read_outlives_the_refreshes_of_its_replica(server, record
     assert _state(server)["generation"] == generation, _moves(server, since)
 
 
-def test_a_kept_read_of_an_indexed_replica_comes_back_after_each_refresh(server, records):
+def test_a_kept_read_of_an_indexed_replica_comes_back_after_each_refresh(keyed_server):
     """A replica with a primary key is indexed anew by each landing, and a worker that reads what
     is built between the two moves the epochs (``source_indexes.read_copies``). That is all of a
     refresh that ends a kept read: Python answers it once, keeps it again, and the adapter's next
     answers are of the new copy, as Python's are."""
+    server, records = keyed_server, Records(keyed_server)
     query, variables = _read("keyed_trips")
     _query_log(server, True)
     _until_kept(server, query, variables)
