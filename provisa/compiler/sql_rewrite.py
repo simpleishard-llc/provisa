@@ -494,8 +494,8 @@ def _same_named_tables(  # REQ-2204
     """The name to read each table by (by node id) where one FROM reads several unaliased tables
     of one name, told apart by schema (``sales.customer JOIN hr.customer``): its schema and name
     (``sales_customer``, which a refusal of its column then says), numbered where the statement
-    uses that already; but a write's target keeps its own. PostgreSQL reads such a FROM; under one name
-    every engine refuses it. One PostgreSQL refuses is left as written, for the engine to refuse:
+    uses that already; but a write's target keeps its own. PostgreSQL reads such a FROM; under one
+    name every engine refuses it. One PostgreSQL refuses is left as written, to be refused:
     the same table twice, a CTE, derived table or alias of that name beside it, or a column
     qualified by the bare name, which is either table's. Names are compared without letter case, as
     the model and DuckDB read them."""
@@ -584,8 +584,9 @@ def bind_schema_qualified_columns(tree: exp.Expr) -> None:  # REQ-2204
         ]
         if len(read) != 1 or (len(named) > 1 and id(read[0]) not in names):
             continue
-        if id(read[0]) in names:
-            col.set("table", exp.to_identifier(names[id(read[0])], quoted=True))
+        name = names.get(id(read[0]), col.table)
+        if name != col.table:
+            col.set("table", exp.to_identifier(name, quoted=True))
         col.set("db", None)
         col.set("catalog", None)
     for table in tables:

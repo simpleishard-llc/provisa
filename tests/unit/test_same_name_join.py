@@ -272,6 +272,8 @@ async def test_the_pipeline_reads_each_table_for_its_own_references(pipeline):  
     state = pipeline.state
     ctx = _related(_ctx(_SCHEMAS[1]))
     state.contexts = {"analyst": ctx}
+    state.source_types = {"src": "postgresql"}
+    state.source_dialects = {"src": "postgres"}
     state.tables = [
         {
             "id": meta.table_id,
