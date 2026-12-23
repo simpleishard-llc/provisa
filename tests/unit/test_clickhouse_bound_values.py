@@ -70,7 +70,7 @@ def test_values_of_each_type_bind_as_their_type(runtime):
     placeholders = ", ".join(f"toTypeName(${i})" for i in range(1, len(values) + 1))
     (row,) = _run(runtime, f"SELECT {placeholders}", values)
     assert row == (
-        "Bool", "Int64", "Float64", "Nullable(String)", "Decimal(38, 2)", "Date", "String",
+        "Bool", "Int64", "Float64", "Nullable(String)", "Decimal(38, 2)", "Date32", "String",
     )  # fmt: skip
 
 

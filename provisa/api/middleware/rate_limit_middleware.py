@@ -7,16 +7,25 @@
 """Per-role request rate limiting (REQ-369).
 
 Enforced at the API layer, before route handlers compile or execute anything.
-Requests over the role's ``requests_per_second`` get HTTP 429 + ``Retry-After``.
+Requests over the role's ``requests_per_second`` get HTTP 429 + ``Retry-After``. They are counted
+in the worker's memory (``provisa.api.rate_limit.RequestRates``), with the compiled adapter's.
 Must run AFTER the auth middleware (which sets ``request.state.role``); in Starlette
 that means it is added BEFORE ``wire_auth`` so auth ends up the outer layer.
 """
 
-# Requirements: REQ-369, REQ-371, REQ-1266, REQ-1327
+# Requirements: REQ-369, REQ-371, REQ-1266, REQ-1327, REQ-2404
 
 from __future__ import annotations
 
 from starlette.responses import JSONResponse
+
+
+def bucket_of(active_org_id: str | None, role_id: str) -> str:
+    """Where the requests of ``role_id`` acting in ``active_org_id`` are counted: the org's role, or
+    a platform role when the request acts in no org."""
+    if active_org_id is None:
+        return f"rl:platform:req:{role_id}"
+    return f"rl:req:{active_org_id}:{role_id}"
 
 
 # Plain ASGI middleware, not starlette.middleware.base.BaseHTTPMiddleware: that class relays the
@@ -41,10 +50,10 @@ class RateLimitMiddleware:  # REQ-369, REQ-371
     async def _process(self, scope):
         from provisa.api.app import state
 
-        limiter = getattr(state, "rate_limiter", None)
+        rates = getattr(state, "request_rates", None)
         request_state = scope.setdefault("state", {})
         role_id = request_state.get("role")
-        if limiter is None or not role_id:
+        if rates is None or not role_id:
             return None
         # REQ-1266/REQ-1327: a request acting in an org is bound to it and its role is that org's.
         # A request acting in no org (the platform plane: a signed-in user with no org named or no
@@ -52,12 +61,8 @@ class RateLimitMiddleware:  # REQ-369, REQ-371
         # The bucket is the org's role, never a role id shared across orgs: one org's traffic
         # must not spend another's limit. The platform plane's roles have a bucket of their own.
         active_org_id = request_state.get("active_org_id")
-        if active_org_id is None:
-            roles = state.platform_roles
-            bucket = f"rl:platform:req:{role_id}"
-        else:
-            roles = state.roles
-            bucket = f"rl:req:{active_org_id}:{role_id}"
+        roles = state.platform_roles if active_org_id is None else state.roles
+        bucket = bucket_of(active_org_id, role_id)
 
         # An empty roles registry means no config was loaded (unsecured / not-yet-set-up native
         # server): there is no role model to validate against and no per-role limits to apply, so
@@ -74,7 +79,9 @@ class RateLimitMiddleware:  # REQ-369, REQ-371
             rate_limit = role.get("rate_limit") or {}
             rps = rate_limit.get("requests_per_second")
             if rps:
-                allowed, retry_after = await limiter.allow(bucket, rps, 1.0)
+                # REQ-2404: counted in this worker's memory, in the count the compiled adapter
+                # counts its own requests in (provisa/api/http_graphql.py); saved in the background.
+                allowed, retry_after = rates.allow(bucket, rps, 1.0)
                 if not allowed:
                     return JSONResponse(
                         status_code=429,

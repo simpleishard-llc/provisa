@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 import dataclasses
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import sqlglot.expressions as exp
@@ -23,6 +24,8 @@ import sqlglot.expressions as exp
 from provisa.compiler.cte_utils import (
     RULE_NAME_AS_JUDGED,
     ctes_read,
+    folded,
+    folded_identifier,
     is_write_target,
     keep_reads,
     lead_with,
@@ -35,7 +38,9 @@ from provisa.compiler.governed_relation import (
     OWN_IDENTIFIER,
     RULE_NAME,
     SOURCE_NAME,
+    StatementReads,
     keep_each_read,
+    names_read_of,
 )
 from provisa.compiler.rls import (
     UNRESOLVED,
@@ -46,6 +51,7 @@ from provisa.compiler.rls import (
     every_row,
     model_only_names,
     name_tables_as_registered,
+    names_held,
     own_names,
     qualified_filter,
     row_names,
@@ -841,6 +847,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
     gov.published = published_columns(ctx)
     gov.published_name = dict(ctx.physical_to_sql)
     gov.join_keys = approved_joins(ctx)
+    _joined_as_read(gov)
 
     # Column visibility is each column's visible_to grant and nothing above it: no capability sees
     # every column regardless (REQ-1327). The lockdown domains (ops) need an explicit grant; the
@@ -1278,6 +1285,25 @@ def _with_member_reads(gov: GovernanceContext, rls_context) -> None:  # REQ-1620
                 gov.masking_rules[(tid, column)] = (fakes[0][1], fakes[0][2])
 
 
+def _joined_as_read(gov: GovernanceContext) -> None:
+    """REQ-2281 (amended 2026-12-23): no join reads a name of an entity withheld from the role by
+    its source: a relationship on one relates the rows by the names the role is shown, not by the
+    real key (REQ-603), which would tell which of its rows a withheld name matches."""
+    named = {key for key, (rule, _) in gov.masking_rules.items() if rule.only_from is not None}
+    for tid, reads in gov.member_reads.items():
+        named |= {
+            (tid, column)
+            for column, given in reads.columns.items()
+            if any(rule is not None and rule.only_from is not None for _, rule, _ in given)
+        }
+    if named:
+        gov.join_keys = {
+            (a, b, c1, c2)
+            for a, b, c1, c2 in gov.join_keys
+            if (a, c1) not in named and (b, c2) not in named
+        }
+
+
 def _bind_fakes(gov: GovernanceContext) -> None:  # REQ-1494
     """The role's faked columns, by table, and the fingerprint of the key they are computed
     under. A faked column is read through its table's faked projection, never substituted per
@@ -1496,33 +1522,68 @@ _GOVERNED = trusted_mark("provisa_governed")  # REQ-039: keyed, as every trusted
 _RELATION = trusted_mark("provisa_relation")  # REQ-039
 
 
-@dataclass
+@dataclass(frozen=True)
 class _Relation:  # REQ-039
     """What a governed relation exposes: each column by the name it is exposed under, with its
     physical name, in the table's order; which of them the reader is not served (exposed only
-    inside a view body); and each column carried as its real value, by its internal name."""
+    inside a view body); each column carried as its real value, by its internal name; and each
+    registered column's type, by its physical name. ``columns`` is every column the relation
+    exposes, those it does not project because the statement reads none of them included
+    (:func:`_columns_read`): a name is judged by it, never by what is projected."""
 
     tid: int
     alias: str
     columns: list[tuple[str, str]]
     hidden: frozenset[str] = frozenset()
     keys: dict[str, str] = field(default_factory=dict)
+    types: dict[str, str] = field(default_factory=dict)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> _Relation:
+        """Itself (REQ-2403): nothing writes to it once built, and a copy of a statement copies
+        what its nodes carry, every column of each table it reads."""
+        return self
+
+    @cached_property
+    def physical(self) -> dict[str, str]:
+        """Each exposed name's physical name."""
+        return dict(self.columns)
+
+    @cached_property
+    def _places(self) -> tuple[dict[str, int], ...]:
+        """The first column of each form of name a reference finds one by (:meth:`exposed`): its
+        exposed name, that in lower case, its physical name, that by the SQL convention, and the
+        last in lower case."""
+        from provisa.compiler.naming import apply_sql_name
+
+        places: tuple[dict[str, int], ...] = ({}, {}, {}, {}, {})
+        for i, (out, phys) in enumerate(self.columns):
+            sql_name = apply_sql_name(phys)
+            for place, form in zip(places, (out, out.lower(), phys, sql_name, sql_name.lower())):
+                place.setdefault(form, i)
+        return places
 
     def exposed(self, name: str, quoted: bool, gov_ctx: GovernanceContext) -> str | None:
         """The exposed name of the column a reference reads as ``name``: by its exposed name as
         PostgreSQL folds an unquoted one, its published name or its physical name. None when the
         relation exposes no such column."""
-        from provisa.compiler.naming import apply_sql_name
-
         folded = name if quoted else name.lower()
         physical = registered_name(gov_ctx, self.tid, name)
-        for out, phys in self.columns:
-            if folded == out or (not quoted and folded == out.lower()):
-                return out
-        for out, phys in self.columns:
-            if physical in (phys, apply_sql_name(phys)) or folded == apply_sql_name(phys).lower():
-                return out
-        return None
+        outs, outs_folded, physicals, sql_names, sql_folded = self._places
+        found = (outs if quoted else outs_folded).get(folded)
+        if found is None:
+            found = min(
+                (
+                    place[form]
+                    for place, form in (
+                        (physicals, physical),
+                        (sql_names, physical),
+                        (sql_folded, folded),
+                    )
+                    if form in place
+                ),
+                default=None,
+            )
+        return None if found is None else self.columns[found][0]
 
 
 def _relation(node: exp.Expr | None) -> _Relation | None:  # pyright: ignore[reportPrivateImportUsage]
@@ -1564,11 +1625,11 @@ def _parameters_named(
     parameters = gov_ctx.parameter_columns.get(tid)
     if not parameters:
         return []
-    alias_folded = alias.lower()
+    alias_folded = folded(alias)
     named = {
         c.name.lower()
         for c in tbl.root().find_all(exp.Column)
-        if not c.table or c.table.lower() == alias_folded
+        if not c.table or folded(c.table) == alias_folded
     }
     return [name for name, _ in parameters if name.lower() in named and _served(gov_ctx, tid, name)]
 
@@ -1588,6 +1649,39 @@ def _pass_up_chain(source: exp.Expr, name: str) -> None:  # pyright: ignore[repo
         )
 
 
+def _columns_read(
+    tbl: exp.Table,
+    alias: str,
+    tid: int,
+    columns: list[tuple[str, str]],
+    reads: StatementReads,
+    gov_ctx: GovernanceContext,
+) -> set[str] | None:  # REQ-039, REQ-2403
+    """The physical names of the ``columns`` (exposed name, physical name) of the governed
+    relation about to take the place of ``tbl``, read under ``alias``, that its statement may
+    read; None when it may read them all (a star, a whole row, a NATURAL join).
+
+    Judged as the prune that ends governance judges it (governed_relation.keep_each_read), on the
+    statement before its names are bound, so by every name :meth:`_Relation.exposed` finds a
+    column by, in any letter case: each column the statement reads is always here. That prune also
+    counts an unqualified name inside another relation's chain, which reads that chain's own
+    column: one named only there is not here."""
+    from provisa.compiler.naming import apply_sql_name
+
+    named = names_read_of(tbl, alias, [out for out, _ in columns], reads)
+    if named is None:
+        return None
+    published = gov_ctx.published.get(tid, {})
+    named |= {published[name].lower() for name in named if name in published}
+    return {
+        physical
+        for out, physical in columns
+        if out.lower() in named
+        or physical.lower() in named
+        or apply_sql_name(physical).lower() in named
+    }
+
+
 def _governed_relation(
     tbl: exp.Table,
     tid: int,
@@ -1595,6 +1689,7 @@ def _governed_relation(
     *,
     view_body: bool = False,
     keys: set[str] | frozenset[str] = frozenset(),
+    reads: StatementReads | None = None,
 ) -> exp.Subquery:  # REQ-039, REQ-040, REQ-603, REQ-1494, REQ-1620, REQ-1942
     """Put the role's governed relation of ``tbl`` in its place, under the alias the statement
     gave it (or its own name): a derived table exposing only the columns the role is served, each
@@ -1610,16 +1705,18 @@ def _governed_relation(
     select lists are judged afterwards (:func:`_judge_view_selects`). ``keys``: the columns the
     statement reads the real value of in an approved join (REQ-603) or as a write's key, carried
     under their internal names (:data:`KEY_MARK`), which no star, whole-row read, NATURAL or USING
-    join ever includes."""
+    join ever includes. ``reads``: what the statement reads, where only the columns it reads are
+    to be projected (:func:`_columns_read`); None projects them all."""
     from provisa.compiler.naming import apply_sql_name
 
     alias = _alias_for(tbl)
     given = tbl.args.get("alias")
     renamed = list(given.args.get("columns") or []) if given is not None else []
-    attached = {k: tbl.args.get(k) for k in ("joins", "laterals", "pivots")}
+    # What the statement hangs on the table hangs on its relation, never on the copy inside.
+    attached = {k: tbl.args.pop(k, None) for k in _HUNG_ON}
     stand = tbl.copy()
-    for k in ("alias", *attached):
-        stand.set(k, None)
+    tbl.args.update(attached)  # still the statement's until the relation takes its place
+    stand.set("alias", None)
     # Under governance's own name at every level of the chain, never the statement's.
     stand.set("alias", _table_alias(SOURCE_NAME))
     # The holder and its copy of the table are this relation's own: built uncopied.
@@ -1640,34 +1737,48 @@ def _governed_relation(
     projections: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     columns: list[tuple[str, str]] = []
     hidden: set[str] = set()
-    # REQ-2378: each projected column's value as the role reads it, by physical name: what a
-    # computed column of the table is computed from.
-    read_as: dict[str, exp.Expr] = {}  # pyright: ignore[reportPrivateImportUsage]
-    names = iter(renamed)
-    for physical, dtype in gov_ctx.all_columns.get(tid, []):
-        served = _served(gov_ctx, tid, physical)
-        if not served and not view_body:
-            continue
-        sql_name = apply_sql_name(physical)
-        out = gov_ctx.published_name.get((tid, physical), sql_name)
-        as_named = next(names, None)
-        if as_named is not None:
-            out = as_named.name if as_named.quoted else as_named.name.lower()
+    types = dict(gov_ctx.all_columns.get(tid, []))
+    computed_as: dict[str, exp.Expr] = {}  # pyright: ignore[reportPrivateImportUsage]
+
+    def read_as(physical: str) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The column ``physical`` as the role reads it, what a computed column of the table is
+        computed from (REQ-2378); None for one the relation does not expose."""
+        if physical in computed_as:
+            return computed_as[physical]
+        if physical not in types or not (view_body or _served(gov_ctx, tid, physical)):
+            return None
         # A column registered at a path in its document is read by its own name: a source whose
         # connector resolves the path holds it so (Trino's live MongoDB catalog holds the
         # document instead, and the routed statement reads the path there,
         # sql_rewrite.read_document_paths); a SQL database's table is read as it stores it
         # (_read_stored), the path extracted from its JSON column.
-        value: exp.Expr = exp.column(sql_name, table=SOURCE_NAME, quoted=True)  # pyright: ignore[reportPrivateImportUsage]
+        value = exp.column(apply_sql_name(physical), table=SOURCE_NAME, quoted=True)
         entry = gov_ctx.masking_rules.get((tid, physical))
-        if entry is not None and not _is_fake(entry[0]):
-            rule, mask_type = entry
-            value = mask_expression(rule, value, mask_type)
-        projections.append(exp.alias_(value, out, quoted=True, copy=False))
+        if entry is None or _is_fake(entry[0]):
+            return value
+        rule, mask_type = entry
+        return mask_expression(rule, value, mask_type)
+
+    names = iter(renamed)
+    for physical, _dtype in gov_ctx.all_columns.get(tid, []):
+        served = _served(gov_ctx, tid, physical)
+        if not served and not view_body:
+            continue
+        out = gov_ctx.published_name.get((tid, physical), apply_sql_name(physical))
+        as_named = next(names, None)
+        if as_named is not None:
+            out = as_named.name if as_named.quoted else as_named.name.lower()
         columns.append((out, physical))
-        read_as[physical] = value
         if not served:
             hidden.add(physical)
+    # REQ-2403: only the columns the statement reads are built. The first is always: a relation
+    # nothing of which is read (``count(*)``) keeps it (governed_relation.keep_read).
+    read = None if reads is None else _columns_read(tbl, alias, tid, columns, reads, gov_ctx)
+    for i, (out, physical) in enumerate(columns):
+        if read is None or i == 0 or physical in read:
+            value = read_as(physical)
+            assert value is not None  # each of ``columns`` is exposed
+            projections.append(exp.alias_(value, out, quoted=True, copy=False))
     for name, expression in _computed_named(tbl, alias, tid, gov_ctx):
         computed = _computed_value(expression, read_as, hidden, tid, name, view_body)
         if computed is None:
@@ -1683,7 +1794,7 @@ def _governed_relation(
         )
         projections.append(exp.alias_(value, out, quoted=True, copy=False))
         columns.append((out, name))
-        read_as[name] = value
+        computed_as[name] = value
         if unserved:
             hidden.add(name)
     extra = list(names)
@@ -1719,7 +1830,7 @@ def _governed_relation(
         )
     # Every projection and the SELECT were built here, for this relation alone: the builders
     # take them as they are, uncopied (``source`` is never copied by ``from_``). A value kept in
-    # ``read_as`` is read again only through ``projected``, which copies it.
+    # ``computed_as`` is read again only through ``projected``, which copies it.
     body = exp.select(*projections, copy=False).from_(source, copy=False)
     if current is None:
         row_filter = _row_filter(gov_ctx, tid, SOURCE_NAME)
@@ -1734,7 +1845,7 @@ def _governed_relation(
             relation.set(k, v)
     relation.meta[_GOVERNED] = True
     relation.meta[_RELATION] = _Relation(
-        tid, _folded(relation.args["alias"].this), columns, frozenset(hidden), carried_keys
+        tid, _folded(relation.args["alias"].this), columns, frozenset(hidden), carried_keys, types
     )
     if tid in gov_ctx.stored_paths:
         _read_stored(relation.this, tbl, tid, gov_ctx)
@@ -1755,18 +1866,18 @@ def _computed_named(
     root = tbl.root()
     if any(not isinstance(star.parent, exp.Count) for star in root.find_all(exp.Star)):
         return computed
-    alias_folded = alias.lower()
+    alias_folded = folded(alias)
     named = {
         c.name.lower()
         for c in root.find_all(exp.Column)
-        if not c.table or c.table.lower() == alias_folded
+        if not c.table or folded(c.table) == alias_folded
     }
     return [(name, tree) for name, tree in computed if name.lower() in named]
 
 
 def _computed_value(
     expression: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-    read_as: dict[str, exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
+    read_as: Callable[[str], exp.Expr | None],  # pyright: ignore[reportPrivateImportUsage]
     hidden: set[str],
     tid: int,
     name: str,
@@ -1780,7 +1891,7 @@ def _computed_value(
     from provisa.compiler.computed_expand import projected
     from provisa.transpiler.computed_pushdown import mark
 
-    value = projected(expression, read_as.get)
+    value = projected(expression, read_as)
     if value is None:
         return None
     unserved = any(c.name in hidden for c in expression.find_all(exp.Column))
@@ -1883,16 +1994,30 @@ def _extracted(column: exp.Column, keys: list[str]) -> exp.Expr:  # pyright: ign
 def _folded(identifier: exp.Identifier | None) -> str:
     if identifier is None:
         return ""
-    return identifier.name if identifier.quoted else identifier.name.lower()
+    return folded_identifier(identifier)
+
+
+#: What the statement hangs on a FROM item's own node: the JOINs after it that the parser nests
+#: there (``a JOIN b JOIN c ON .. ON ..`` hangs ``c`` on ``b``, an UPDATE's ``FROM b JOIN c`` too),
+#: its LATERAL views and its PIVOT.
+_HUNG_ON = ("joins", "laterals", "pivots")
 
 
 def _inside_governed(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-    """Whether ``node`` is inside a governed relation, or anything else governance itself put in."""
-    parent = node.parent
+    """Whether ``node`` is inside a governed relation, or anything else governance itself put in.
+    What the statement hangs on a governed relation (:data:`_HUNG_ON`), and the TABLESAMPLE it
+    gives the table the relation reads, are the statement's own."""
+    below, parent = node, node.parent
+    sampled = False  # in the table's TABLESAMPLE: the statement's, up to the whole relation
     while parent is not None:
+        if below.arg_key == "sample" and parent.alias == SOURCE_NAME:
+            sampled = True
         if parent.meta.get(_GOVERNED):
-            return True
-        parent = parent.parent
+            if sampled:
+                sampled = _relation(parent) is None
+            elif not (isinstance(parent, exp.Subquery) and below.arg_key in _HUNG_ON):
+                return True
+        below, parent = parent, parent.parent
     return False
 
 
@@ -1974,23 +2099,34 @@ def _table_node_in_scope(
 
 
 def _govern_relations(
-    tree: exp.Expr,
-    gov_ctx: GovernanceContext,  # pyright: ignore[reportPrivateImportUsage]
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    gov_ctx: GovernanceContext,
+    *,
+    only_read: bool = False,
 ) -> None:  # REQ-039
     """Replace, IN PLACE, every reference to a registered relation anywhere in ``tree`` -- a
     parenthesised join, a subquery, a CTE body, a LATERAL item, a set-operation branch, a write's
     FROM or USING -- with the role's governed relation, alias kept. Not replaced: a CTE reference,
     a table inside what governance itself put in (a row rule, a mask, a projection), and the
-    table a write writes (``_govern_write`` governs it)."""
+    table a write writes (``_govern_write`` governs it). ``only_read``: each relation projects
+    only the columns ``tree`` reads of it (REQ-2403), where ``tree`` is the whole statement."""
     needed, refs = _approved_keys(tree, gov_ctx)
-    for tbl in list(tree.find_all(exp.Table)):
+    reads = StatementReads(tree) if only_read else None
+    # A table inside another's clauses (a query in its TABLESAMPLE) comes first: the relation
+    # that takes the other's place holds a copy of them.
+    for tbl in reversed(list(tree.find_all(exp.Table))):
         if _inside_governed(tbl) or names_a_cte_in_scope(tbl) or is_write_target(tbl):
             continue
         tid = _table_id_for_node(tbl, gov_ctx)
         if tid is None:
             continue
         _governed_relation(
-            tbl, tid, gov_ctx, view_body=_in_view_body(tbl), keys=needed.get(id(tbl), set())
+            tbl,
+            tid,
+            gov_ctx,
+            view_body=_in_view_body(tbl),
+            keys=needed.get(id(tbl), set()),
+            reads=reads,
         )
     for col, _tbl, physical in refs:
         # The approved join reads the real key the relation carries under its internal name.
@@ -2010,10 +2146,10 @@ def _from_items(select: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPr
     pending.extend(select.args.get("using") or [])
     while pending:
         item = pending.pop(0)
+        items.append(item)
+        pending[:0] = [j.this for j in item.args.get("joins") or []]
         if isinstance(item, exp.Subquery) and not isinstance(item.this, exp.Query):
             pending.insert(0, item.this)  # a parenthesised join: its items, not one relation
-        items.append(item)
-        pending[1:1] = [j.this for j in item.args.get("joins") or []]
     return items
 
 
@@ -2266,7 +2402,7 @@ def _answer_read(
     from provisa.core.catalog_types import is_undeclared_numeric
     from provisa.security.masking import MaskType
 
-    dtype = dict(gov_ctx.all_columns.get(relation.tid, [])).get(physical)
+    dtype = relation.types.get(physical)
     if dtype is None or not is_undeclared_numeric(dtype):
         return col
     entry = gov_ctx.masking_rules.get((relation.tid, physical))
@@ -2276,14 +2412,15 @@ def _answer_read(
 
 
 def _merging_joins(select: exp.Select) -> bool:
+    items = _from_items(select)
     return any(
         j.args.get("using")
         or (j.args.get("method") or "").upper() == "NATURAL"
         or j.args.get("kind") == "NATURAL"
-        for j in select.args.get("joins") or []
+        for holder in (select, *items)
+        for j in holder.args.get("joins") or []
     ) or any(
-        isinstance(item, exp.Subquery) and not isinstance(item.this, exp.Query)
-        for item in _from_items(select)
+        isinstance(item, exp.Subquery) and not isinstance(item.this, exp.Query) for item in items
     )
 
 
@@ -2380,7 +2517,7 @@ def _read_answer_columns(
             if found is None:
                 continue
             relation, out = found
-            physical = dict(relation.columns)[out]
+            physical = relation.physical[out]
             read = _answer_read(col.copy(), relation, physical, gov_ctx)
             if read.__class__ is not exp.Cast:
                 continue
@@ -2405,7 +2542,7 @@ def _judge_view_selects(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # 
                 if found is None:
                     continue
                 relation, out = found
-                if dict(relation.columns)[out] not in relation.hidden:
+                if relation.physical[out] not in relation.hidden:
                     continue
                 null = exp.Null()
                 null.meta[_GOVERNED] = True
@@ -2483,11 +2620,13 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     region's, an action's or a domain's, put in by the context that applies it -- has its tables
     named here, the one point every rule passes into a query, like a role's (REQ-1366,
     :func:`_name_rule_tables`)."""
+    from provisa.compiler.naming import apply_sql_name
+
     if written_as_said(rule):
         rule = _named_rule(rule, gov_ctx)
     rule = rule_in_full(rule, gov_ctx)
     # REQ-1676: each qualifier, and each bare name (a whole row of the table), as written.
-    names = own_names((key for key, held in gov_ctx.table_map.items() if held == tid), rule)
+    names = own_names(names_held(gov_ctx.table_map, tid), rule)
     column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
 
     # REQ-263: a table the rule reads, however it reaches it, holds only its stored columns ...
@@ -2520,6 +2659,14 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
             computed, [name for name, _ in gov_ctx.parameter_columns.get(tid, [])], published
         ),
         answers_of,
+        # Each column's names exactly as served: its physical one and the one it is published
+        # under, as the save reads them (rls_validate ``_Table.columns``).
+        None
+        if physical is None
+        else {
+            *physical,
+            *(gov_ctx.published_name.get((tid, name), apply_sql_name(name)) for name in physical),
+        },
     )
 
 
@@ -3230,7 +3377,8 @@ def _govern_selects(
                 lambda col, a=alias_to_tid: _is_column_visible(col, a, gov_ctx),
                 gov_ctx.role_id,
             )
-    _govern_relations(tree, gov_ctx)
+    # A read is the whole statement, and is pruned to what it reads once governed (:func:`govern`).
+    _govern_relations(tree, gov_ctx, only_read=answers)
     _govern_whole_rows(tree)
     _bind_references(tree, gov_ctx)
     _expand_stars(tree, gov_ctx, answers=answers)
@@ -3335,7 +3483,7 @@ def _govern_plain_write(
     """An UPDATE or DELETE whose expressions read only its target, governed in place: a column the
     role is not served is refused (V003) and a masked one is its mask. Returns the role's WHERE."""
     alias = _alias_for(target)
-    names = {_folded(target.this), alias.lower(), alias}
+    names = {_folded(target.this), folded(alias), alias}
     values = [e.expression for e in write.expressions] if isinstance(write, exp.Update) else []
     for part in [*values, role_where]:
         if part is None:
@@ -3477,7 +3625,7 @@ def _govern_merge(
     from provisa.compiler.write_admission import ADMITTED
 
     alias = _alias_for(target)
-    names = {_folded(target.this), alias.lower(), alias}
+    names = {_folded(target.this), folded(alias), alias}
     on = write.args.get("on")
     if on is not None:
         if on.find(exp.Query) is not None:
@@ -3679,7 +3827,9 @@ def govern(
     """:func:`apply_governance` on a statement already a tree: the governed statement, as a tree.
     ``tree`` is governed in place; the statement returned may be a new root (a ceiling put round
     a LIMIT it cannot lower)."""
-    from provisa.compiler.sql_rewrite import GOVERNED_STATEMENT, bind_schema_qualified_columns
+    from provisa.compiler.name_binding import bind_written_columns
+    from provisa.compiler.relation_columns import model_columns
+    from provisa.compiler.sql_rewrite import GOVERNED_STATEMENT
     from provisa.compiler.write_admission import the_write
     from provisa.core.session_terms import expand_list_settings
 
@@ -3693,7 +3843,7 @@ def govern(
     writes = write is not None
     gov_ctx.admitted_write = None
     if write is not None:
-        bind_schema_qualified_columns(tree)
+        bind_written_columns(tree, model_columns(gov_ctx))
         tree = _govern_write(tree, write, gov_ctx, session_vars, params)
 
     tree = _govern_selects(tree, gov_ctx, answers=not writes)
@@ -3743,7 +3893,11 @@ def govern(
         # reads no other column (a path column it does not read is not extracted at all).
         keep_each_read(
             tree,
-            [(s, r.alias) for s in tree.find_all(exp.Subquery) if (r := _relation(s)) is not None],
+            [
+                (s, r.alias, r.physical)
+                for s in tree.find_all(exp.Subquery)
+                if (r := _relation(s)) is not None
+            ],
         )
     # REQ-039: what its lowering checks it by (sql_rewrite.refuse_ungoverned_reads).
     tree.meta[GOVERNED_STATEMENT] = True

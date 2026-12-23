@@ -117,7 +117,7 @@ async def unlinked_tables(conn: "Connection") -> dict[int, list[Finding]]:
         tables = sorted(
             (
                 {
-                    "name": glossary_repo.table_label(t["domain_id"], t["table_name"]),
+                    "name": glossary_repo.table_label(t["domain_id"], t["table_name"], t["alias"]),
                     "table_id": t["table_id"],
                 }
                 for t in grounded
@@ -331,7 +331,7 @@ async def antonym_value(conn: "Connection") -> dict[int, list[Finding]]:
                 (free,) = (v for v in measured.values if v != value)
                 if free in held:
                     continue
-                column = f"{ref['table']}.{ref['column_name']}"
+                column = ref["column"]
                 out.setdefault(other, []).append(
                     _finding(
                         "antonym_value",
@@ -358,7 +358,7 @@ async def orphaned_value_ref(conn: "Connection") -> dict[int, list[Finding]]:
     a value of what the column means."""
     out: dict[int, list[Finding]] = {}
     for ref in await glossary_repo.orphaned_value_refs(conn):
-        column = f"{ref['table']}.{ref['column_name']}"
+        column = ref["column"]
         params = {
             "column": column,
             "table_id": str(ref["table_id"]),

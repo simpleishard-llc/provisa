@@ -22,8 +22,11 @@ from provisa.logs.settings import LogsSettings
 
 def columns(settings: LogsSettings) -> list[tuple[str, str]]:
     """The table's columns, as (name, IR type): the row's own, its format's, and its landing
-    stamp. A format column named as one of the row's own is the row's."""
-    glob = checked_glob(settings.glob)
+    stamp. A format column named as one of the row's own is the row's. A log its source keeps as
+    a table has its preset's columns."""
+    if not settings.of_files:
+        return [*settings.source_preset().columns.items(), (LANDED_AT, "timestamp")]
+    glob = checked_glob(settings.files())
     lines = first_lines(glob, int(settings_registry.value("logs.preview_lines")))
     own = {name for name, _ in META_COLUMNS} | {LANDED_AT}
     parsed = [
@@ -34,7 +37,7 @@ def columns(settings: LogsSettings) -> list[tuple[str, str]]:
 
 def preview(settings: LogsSettings, rows: int) -> dict[str, Any]:
     """The files, the columns, and up to ``rows`` rows of the newest file."""
-    glob = checked_glob(settings.glob)
+    glob = checked_glob(settings.files())
     paths = matched(glob)
     cols = columns(settings)
     table = Table("preview", dict(cols), int(settings_registry.value("logs.max_line_bytes")))
@@ -47,6 +50,13 @@ def preview(settings: LogsSettings, rows: int) -> dict[str, Any]:
             break
         if sample:
             break
+    return answer(paths, cols, sample[:rows])
+
+
+def answer(
+    paths: list[str], cols: list[tuple[str, str]], rows: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """A preview as its endpoint answers it."""
     return {
         "files": [
             {
@@ -59,6 +69,6 @@ def preview(settings: LogsSettings, rows: int) -> dict[str, Any]:
         "columns": [{"name": name, "type": ir} for name, ir in cols],
         "rows": [
             {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in row.items()}
-            for row in sample[:rows]
+            for row in rows
         ],
     }

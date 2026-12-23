@@ -3,7 +3,7 @@
 # Every such job in the repository is this workflow, called with what is particular to the lane:
 # the suite's matrix lanes (integration-suite-lanes.yml), the amd64-only engines
 # (amd64-engines.yml) and the three UI lanes (ui-e2e-core / -trino / -swap-amd64). The skeleton is
-# fixed -- checkout, drivers, Python, UI toolchain, Java, the Trino plugin and image caches, the
+# fixed -- checkout, drivers, Python, UI toolchain, Java, the Trino plugin cache, the
 # lane's prepare script, the lane's command, its failure script, the caches saved and the results
 # uploaded whatever the outcome -- so a lane cannot be missing a piece of setup another has.
 # What only one lane does before or after its command is a script under scripts/ci/lanes/.
@@ -53,7 +53,14 @@ on:
         type: number
         default: 30
       java:
-        description: Java 21 with the Maven cache (the JDBC driver's integration test).
+        description: Java 21 (the JDBC driver's integration test).
+        type: boolean
+        default: false
+      jdbc-driver-maven:
+        description: >-
+          Restore the Maven repository the JDBC driver's verify needs into ~/.m2/repository; the
+          caller fills it in a job this one needs (integration-suite-lanes.yml jdbc-driver-maven),
+          so no lane asks Maven Central for it.
         type: boolean
         default: false
       trino-plugins:
@@ -99,10 +106,6 @@ on:
         description: >-
           Load the zaychik image the core services start, so the lane never builds it; the caller
           primes it in a job this one needs (.github/actions/zaychik-image).
-        type: boolean
-        default: false
-      image-cache:
-        description: Keep the lane's pulled images between runs.
         type: boolean
         default: false
       splunk-cim-cache:
@@ -282,9 +285,8 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
 
-      # First, before any step that can fail: the result upload and the image cache run on
-      # failure too, and read this step's names. Run after an install that failed, it never ran
-      # and they were named "lane-" and "images--".
+      # First, before any step that can fail: the result upload runs on failure too, and reads
+      # this step's name. Run after an install that failed, it never ran and it was named "lane-".
       - name: Lane cache key
         id: key
         env:
@@ -295,7 +297,6 @@ jobs:
           name="${name//\//of}"
           echo "lane=$name" >> "$GITHUB_OUTPUT"
           echo "LANE_SLUG=$name" >> "$GITHUB_ENV"
-          echo "compose=${{ hashFiles('docker-compose.core.yml', 'docker-compose.test.yml', 'docker-compose.e2e.yml') }}" >> "$GITHUB_OUTPUT"
 
       - name: Install Microsoft ODBC Driver 18 for SQL Server
         if: inputs.odbc
@@ -328,7 +329,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: maven
+
+      # Not setup-java's `cache: maven`: that entry is the unit job's `mvn test` set, without the
+      # package- and verify-phase plugins (release 520 run 51126072038: HTTP 429 fetching them).
+      # A miss fails here, naming the key, rather than sending every core lane to Maven Central.
+      - name: Restore the JDBC driver's Maven repository
+        if: inputs.jdbc-driver-maven
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository
+          key: jdbc-driver-verify-m2-${{ hashFiles('jdbc-driver/pom.xml') }}
+          fail-on-cache-miss: true
 
       - name: Restore Trino plugins
         id: trino-plugins
@@ -373,40 +384,11 @@ jobs:
       - name: Docker Hub registry mirror
         uses: ./.github/actions/dockerhub-mirror
 
-      # Images this lane pulled last time, so a run is not dominated by pulls. Keyed on the compose
-      # files: a changed image tag or digest pin is a new key. REQ-1989: the key names no branch, and only main
-      # and release/* save one (Cache images below), so a feature, fix or merge/* run restores
-      # main's entry under the same key: GitHub's cache scope serves the default branch's entry to
-      # every branch that has none of its own.
-      - name: Restore images
-        id: images
-        if: inputs.image-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/images.tar.zst
-          key: images-${{ steps.key.outputs.lane }}-${{ steps.key.outputs.compose }}
+      # No lane keeps its pulled images in the Actions cache (REQ-1989): one lane's images are about
+      # 5.6 GB of the repository's 10 GB, and saving them evicted main's pinned jar caches
+      # (maven-jars, pgwire-bundles, trino-plugins), so the lanes after it asked Maven Central and
+      # got HTTP 429 (release 520 runs 50973707830 and 50990508638). Images come through the mirror.
 
-      - name: Load images
-        if: inputs.image-cache && steps.images.outputs.cache-hit == 'true'
-        # Each digest-pinned image comes back as <repo>:pin-<hex> (Save images). Its
-        # <repo>@sha256:<hex> reference is a pull, but the daemon finds the image's config already
-        # loaded and fetches only the manifest, no layer.
-        run: |
-          set -o pipefail
-          zstd -dc ~/images.tar.zst | docker load
-          for pin in $(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep ':pin-'); do
-            ref="${pin%:pin-*}@sha256:${pin##*:pin-}"
-            out=$(docker pull "$ref")
-            if grep -q 'Pull complete' <<<"$out"; then
-              echo "::error::$ref pulled layers the image cache holds"
-              echo "$out"
-              exit 1
-            fi
-            echo "restored from the image cache: $ref"
-          done
-
-      # After the lane's own image cache, so a zaychik:latest kept there from an older zaychik/ is
-      # replaced by the one built from this commit's.
       - name: Restore the zaychik image
         if: inputs.zaychik-image
         uses: ./.github/actions/zaychik-image
@@ -590,40 +572,6 @@ jobs:
         env:
           ON_FAILURE: ${{ inputs.on-failure }}
         run: bash $ON_FAILURE
-
-      # REQ-1989: image caches (4-5 GB each) are kept only for main and release/* branches, so the
-      # 10 GB repository quota never evicts the Trino plugin jar cache to make room for a branch's.
-      - name: Save images
-        if: >-
-          always() && inputs.image-cache && steps.images.outputs.cache-hit != 'true'
-          && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
-        # pipefail: without it the step's status is zstd's, and a save that failed left a
-        # truncated archive for the next step to cache and later runs to load.
-        # A digest-pinned image (docker-compose.test.yml) is pulled with no tag, and docker save
-        # restores only tags: each gets the stable local tag <repo>:pin-<digest hex> first, which
-        # Load images turns back into its <repo>@sha256:<hex> reference.
-        run: |
-          set -o pipefail
-          refs=$(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -v '<none>' | grep -v ':pin-')
-          pinned=$(docker image ls --digests --format '{{.Tag}} {{.Repository}}@{{.Digest}}' \
-            | awk '$1 == "<none>" && $2 ~ /@sha256:/ {print $2}' | sort -u)
-          for ref in $pinned; do
-            pin="${ref%@sha256:*}:pin-${ref##*@sha256:}"
-            docker tag "$ref" "$pin"
-            refs="$refs $pin"
-          done
-          echo "saving $(wc -w <<<"$refs") images, $(wc -w <<<"$pinned") of them digest-pinned"
-          docker save $refs | zstd -T0 -3 -o ~/images.tar.zst
-
-      - name: Cache images
-        if: >-
-          always() && inputs.image-cache && steps.images.outputs.cache-hit != 'true'
-          && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
-        uses: actions/cache/save@v4
-        with:
-          path: ~/images.tar.zst
-          key: images-${{ steps.key.outputs.lane }}-${{ steps.key.outputs.compose }}
-
 
       - name: Upload results
         if: always()

@@ -15,7 +15,6 @@ PROVISA_LEAK_PROBE=1 -- no deployment sets it, and without it the route is not t
 
 from __future__ import annotations
 
-import sys
 import tracemalloc
 
 import pytest
@@ -384,15 +383,6 @@ def test_a_count_answers_each_types_objects_with_no_walk_to_their_holders(monkey
         pass
 
     monkeypatch.setenv(leak_probe.ENV, "1")
-    # The heap of a whole unit run holds more than the answer's number of types each more numerous
-    # than these entries (run 50789508817): hold that here, so the count does not depend on what
-    # ran before it in the same process. The answer is then asked for every type, so the entries
-    # are in it whatever their rank.
-    crowd = [type(f"Crowd{i}", (), {}) for i in range(leak_probe._COUNTED)]
-    monkeypatch.setitem(
-        held_sizes.__dict__, "_crowd_of_test", [kind() for kind in crowd for _ in range(6000)]
-    )
-    monkeypatch.setattr(leak_probe, "_COUNTED", sys.maxsize)
     client = TestClient(_app())
     walked: list[int] = []
     referrers = leak_probe.gc.get_referrers
@@ -400,16 +390,37 @@ def test_a_count_answers_each_types_objects_with_no_walk_to_their_holders(monkey
         leak_probe.gc, "get_referrers", lambda *o: walked.append(len(o)) or referrers(*o)
     )
     before = client.get("/debug/leak-probe?objects=count").json()["types"]
-    # The count answers the most numerous types only, so what grew must outnumber the least of
-    # them: in a worker that ran other files first, a type of 5000 objects was not among them
-    # (run 50789822037). Twice the least leaves room for the other types to grow meanwhile.
-    least = min(before.values()) if len(before) == leak_probe._COUNTED else 0
-    grew = max(5000, 2 * least)
-    monkeypatch.setitem(held_sizes.__dict__, "_entries_of_test", [Entry() for _ in range(grew)])
+    monkeypatch.setitem(held_sizes.__dict__, "_entries_of_test", [Entry() for _ in range(5000)])
     after = client.get("/debug/leak-probe?objects=count").json()["types"]
     named = next(t for t in after if t.endswith("Entry"))
-    assert after[named] - before.get(named, 0) == grew
+    assert after[named] - before.get(named, 0) == 5000
     assert not walked
+
+
+def test_a_count_answers_a_type_however_many_types_outnumber_it(monkeypatch):
+    """Run 50792426391: in the whole unit suite's process more than 60 types each held more than
+    5000 objects, so a count of only the most numerous left the grown type out (StopIteration)."""
+    from provisa.core import held_sizes
+
+    class Entry:
+        pass
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    client = TestClient(_app())
+    many = [type(f"Numerous{i}", (), {}) for i in range(80)]
+    monkeypatch.setitem(
+        held_sizes.__dict__, "_numerous_of_test", [[t() for _ in range(6000)] for t in many]
+    )
+    before = client.get("/debug/leak-probe?objects=count").json()["types"]
+    monkeypatch.setitem(held_sizes.__dict__, "_entries_of_test", [Entry() for _ in range(5000)])
+    after = client.get("/debug/leak-probe?objects=count").json()["types"]
+    named = [
+        t
+        for t in after
+        if t.endswith("test_a_count_answers_a_type_however_many_types_outnumber_it.<locals>.Entry")
+    ]
+    assert len(named) == 1, sorted(after, key=after.get)[:5]
+    assert after[named[0]] - before.get(named[0], 0) == 5000
 
 
 def test_what_grew_of_one_type_is_traced_from_that_type_alone(monkeypatch):

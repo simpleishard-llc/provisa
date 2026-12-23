@@ -66,6 +66,7 @@ async def test_execute_plan_refuses_unstamped_plan():
     """An attacker/side-door that assembles a plan and calls the terminal directly is
     rejected — governed data cannot egress around the pipeline."""
     plan = _Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.ENGINE,
         sql="SELECT 1",
@@ -79,6 +80,7 @@ async def test_execute_plan_refuses_unstamped_plan():
 
 async def test_execute_plan_refuses_forged_stamp():
     plan = _Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.ENGINE,
         sql="SELECT 1",
@@ -113,6 +115,7 @@ async def test_execute_plan_accepts_pipeline_minted_plan():
         response_cache_store = NoopCacheStore()  # AppState always holds a store
 
     plan = _Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.ENGINE,
         sql="SELECT 1",
@@ -159,6 +162,7 @@ def test_direct_engine_execution_verifies_the_stamp():
     pipeline-minted one. _execute_plan is not the only terminal — the Arrow/streaming sinks call this
     directly before executing plan SQL, so no terminal can run an ungoverned plan (REQ-1176)."""
     unstamped = _Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.ENGINE,
         sql="x",

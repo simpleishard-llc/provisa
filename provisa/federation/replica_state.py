@@ -69,6 +69,7 @@ if TYPE_CHECKING:
     from provisa.federation.data_replicator import BuildNote
 
     from provisa.core.database import Connection
+    from provisa.core.source_indexes import TableIndexes
 
 _t = replica_state.c
 
@@ -319,7 +320,9 @@ class ReplicaRecord:
     build_progress: dict | None = None
     #: REQ-2015: the indexes the standing landing asked for and how each stands:
     #: {"for", "wanted": [{"name", "columns", "primary"}], "built": [name], "failed": {name:
-    #: {"error", "code", "columns"}}}. None: the landing asked for none.
+    #: {"error", "code", "columns"}}}, and from a PostgreSQL store, once one is built, "told":
+    #: what its catalog tells of the copy's indexes and its columns' types (REQ-2404,
+    #: ``source_indexes.TableIndexes.as_record``). None: the landing asked for none.
     index_state: dict | None = None
     #: REQ-855: what the source's probe answered just before the build this copy came from read
     #: it; None: the build asked no probe, or the probe gave no token.
@@ -538,6 +541,19 @@ async def read(conn: "Connection", key: ReplicaKey) -> ReplicaRecord | None:
 async def read_all(conn: "Connection") -> list[ReplicaRecord]:
     """Every replica's record."""
     return [_record(r) for r in (await conn.execute_core(select(*_COLUMNS))).fetchall()]
+
+
+async def read_many(
+    conn: "Connection", keys: "list[ReplicaKey]"
+) -> dict[ReplicaKey, ReplicaRecord]:
+    """The records of the replicas ``keys``, in one statement (REQ-2404: a worker's background
+    re-read of the replicas it reads). A key with no row is not in the answer."""
+    if not keys:
+        return {}
+    rows = (
+        await conn.execute_core(select(*_COLUMNS).where(or_(*(_is(k) for k in keys))))
+    ).fetchall()
+    return {(record := _record(r)).key: record for r in rows}
 
 
 class Failure(NamedTuple):
@@ -1386,21 +1402,27 @@ async def due_indexes(conn: "Connection") -> list[DueIndexes]:
     return out
 
 
-def _built(state: dict[str, Any] | None) -> tuple[tuple[str, ...], ...]:
-    """The columns of each index ``state`` records as built."""
+def _built(state: dict[str, Any] | None) -> "TableIndexes | tuple[tuple[str, ...], ...]":
+    """Each index ``state`` records as built: with the types its columns are looked up by and those
+    of the copy's columns, once a build has recorded them; by its columns' names until then."""
     if state is None:
         return ()
-    return tuple(tuple(s["columns"]) for s in state["wanted"] if s["name"] in state["built"])
+    built = tuple(tuple(s["columns"]) for s in state["wanted"] if s["name"] in state["built"])
+    if "told" not in state:
+        return built
+    from provisa.core.source_indexes import TableIndexes
+
+    return TableIndexes.from_record(state["told"]).of_columns(built)
 
 
 async def copies_indexes(
     conn: "Connection", state: Any
-) -> dict[tuple[str, str], tuple[tuple[str, ...], ...]]:
-    """REQ-2404: the columns of each index built on each standing copy of ``state``'s engine, by
+) -> "dict[tuple[str, str], TableIndexes | tuple[tuple[str, ...], ...]]":
+    """REQ-2404: each index built on each standing copy of ``state``'s engine, by
     the copy's (schema, table) in its store: a replica's, and a materialized view's once it has
     asked for any. A copy whose indexes are still to build has none."""
     backend = state.federation_engine.engine.backend
-    found: dict[tuple[str, str], tuple[tuple[str, ...], ...]] = {}
+    found: dict[tuple[str, str], TableIndexes | tuple[tuple[str, ...], ...]] = {}
     replicas = await conn.execute_core(
         select(_t.source_id, _t.schema_name, _t.table_name, _t.for_region, _t.index_state).where(
             _t.completed_at.is_not(None), _t.retired_at.is_(None)

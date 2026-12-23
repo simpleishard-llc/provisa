@@ -15,7 +15,7 @@
 // whole, and the set is saved and read back kept incrementally.
 
 import { test, expect, BACKEND_URL, type Page } from "./coverage";
-import { retireTestSourceTables } from "./source-to-query-helpers";
+import { retireTestSourceTables, clickHeadAction } from "./source-to-query-helpers";
 
 // Saving a code source fetches its runtime and installs and reads its code.
 test.describe.configure({ timeout: 900_000 });
@@ -225,6 +225,13 @@ async function pick(page: Page, testId: string, option: string) {
     .click();
 }
 
+/** REQ-2367: a picker over the model's tables or commands shows only the first matches, so the
+ *  name is typed to narrow it before it is picked. */
+async function search(page: Page, testId: string, option: string) {
+  await page.getByTestId(testId).fill(option);
+  await page.getByRole("option", { name: option, exact: true }).click();
+}
+
 test("a code resolver's matches are kept incrementally only where its source has @change", async ({
   page,
 }) => {
@@ -232,12 +239,12 @@ test("a code resolver's matches are kept incrementally only where its source has
   await page.waitForSelector(".page-header", { timeout: 60_000 });
   await page.getByTestId("rels-add-toggle").click();
   await page.getByTestId("rel-form-id").fill(PLAIN);
-  await pick(page, "rel-form-source-table", STORES);
+  await search(page, "rel-form-source-table", STORES);
   await pick(page, "rel-form-source-column", "id");
   await pick(page, "rel-form-target-type", "Code resolver");
-  await pick(page, "rel-form-target-table", REGIONS);
+  await search(page, "rel-form-target-table", REGIONS);
   await pick(page, "rel-form-target-column", "id");
-  await pick(page, "rel-form-resolver", RESOLVER);
+  await search(page, "rel-form-resolver", RESOLVER);
   await pick(page, "rel-form-source-match", "store_id");
   await pick(page, "rel-form-target-match", "region_id");
 
@@ -281,7 +288,7 @@ test("a code resolver's matches are kept incrementally only where its source has
   });
 
   // Opened to change, the form shows the set as it is kept.
-  await page.getByTestId("relationship-detail-change-resolver").click();
+  await clickHeadAction(page.getByTestId("relationship-detail-change-resolver"));
   await expect(page.getByTestId("rel-form-incremental")).toBeChecked();
   await expect(page.getByTestId("rel-form-rebuild-every")).toHaveValue("3600");
 });

@@ -214,6 +214,11 @@ Dentro de un entorno que creó, usted tiene las capacidades del rol Developer se
 La concesión se deriva de `environments.created_by` en el momento de autorizar, nunca se escribe en
 una tabla de concesiones. Eliminar el entorno la retira en el mismo acto.
 
+Los archivos del modelo contienen como texto los alias de steward de cada entidad. Como propietario puede
+leerlos ahí, incluso cuando no pueda leer la columna de origen de la que procede un alias. En los demás
+lugares nada cambia: la página de una entidad y sus consultas muestran sus alias solo si usted lee todos los
+orígenes de la entidad.
+
 La pertenencia a dominios sigue limitando lo que el propietario puede cambiar. Crear una rama cambia
 lo que un miembro puede hacer; nunca cambia sobre qué dominios puede hacerlo.
 

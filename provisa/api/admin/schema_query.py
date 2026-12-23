@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from provisa.compiler.view_definition import DefinitionJudge
     from provisa.core.database import Connection
 
+from provisa.core.table_log import HELD_SCHEMA
 from provisa.core.repositories import domain as domain_repo
 from provisa.core.repositories import rls as rls_repo
 from provisa.core.repositories.table import table_version
@@ -3294,24 +3295,49 @@ async def _qdrant_columns(source_id: str, collection: str) -> list[AvailableColu
     ]
 
 
-async def _logs_columns(source_id: str) -> list[AvailableColumnType]:
-    """REQ-1996: a Logs table's columns: the row's own (its file, offset, raw text and parse
-    error), its format's -- from the files' first lines for a format whose records name their
-    own fields -- and its landing stamp. The file and offset are its key."""
+async def _logs_columns(source_id: str, held_table: str | None = None) -> list[AvailableColumnType]:
+    """REQ-1996: the columns of a Logs source's table: the row's own (its file, offset, raw text and
+    parse error), its format's -- from the files' first lines for a format whose records name
+    their own fields -- and its landing stamp. The file and offset are its key. ``held_table``: the
+    table of the log a registered source holds (REQ-2451), whose columns are its log's too, and
+    the ones it was registered with while the log is switched off."""
     import asyncio as _asyncio
 
     from provisa.api.app import state
-    from provisa.federation.registry_view import registered_sources
-    from provisa.logs import KEY
-    from provisa.logs.loader import source_settings
+    from provisa.federation.registry_view import registered_sources, registered_tables
+    from provisa.logs.held import reading
+    from provisa.logs.loader import key_columns, source_settings
     from provisa.logs.preview import columns
 
     source = next((s for s in await registered_sources(state) if s.id == source_id), None)
     if source is None:
-        raise LookupError(f"no Logs source {source_id!r} is registered")
-    found = await _asyncio.to_thread(columns, source_settings(source))
+        raise LookupError(f"no source {source_id!r} is registered")
+    table = None
+    if held_table is not None:
+        table = next(
+            (
+                t
+                for t in await registered_tables(state)
+                if (t.source_id, t.schema_name, t.table_name)
+                == (source_id, HELD_SCHEMA, held_table)
+            ),
+            None,
+        )
+        if table is None:
+            raise LookupError(f"source {source_id!r} holds no log {held_table!r}")
+        source = reading(source, table)
+    settings = source_settings(source)
+    if table is not None and not settings.on:
+        return [
+            AvailableColumnType(
+                name=c.name, data_type=c.data_type, comment=None, is_primary_key=c.is_primary_key
+            )
+            for c in table.columns
+        ]
+    found = await _asyncio.to_thread(columns, settings)
+    key = key_columns(settings)
     return [
-        AvailableColumnType(name=name, data_type=ir, comment=None, is_primary_key=name in KEY)
+        AvailableColumnType(name=name, data_type=ir, comment=None, is_primary_key=name in key)
         for name, ir in found
     ]
 
@@ -3504,7 +3530,6 @@ async def resolve_available_columns_metadata(
             column.native_type = typing.native_type
             column.native_platform = typing.native_platform
     # REQ-1923 (amended 2026-12-12): what registering the table would tag, shown before it is.
-    # A derived view has no source of a type, and none supplies tags for it.
     source_type = state.source_types.get(source_id)
     if source_type is not None:
         from types import SimpleNamespace
@@ -3515,6 +3540,18 @@ async def resolve_available_columns_metadata(
         table = SimpleNamespace(
             source_id=source_id, schema_name=schema_name, table_name=table_name, columns=columns
         )
+        if source_id == DERIVED_SOURCE_ID:
+            # REQ-2281: what the derived source supplies goes by the view's domain and alias, which
+            # its registration states. A view not registered lists no column, so none is tagged.
+            from provisa.core.repositories.table import get_by_name
+
+            pool = await _get_pool()
+            async with pool.acquire() as conn:
+                registered = await get_by_name(conn, source_id, schema_name, table_name)
+            if registered is None:
+                return columns
+            table.domain_id = registered["domain_id"]
+            table.alias = registered["alias"]
         if descriptor(source_type).brand_tags is None:
             supplied = offered(source_type, table).columns
         else:  # the source's row says its brand
@@ -3686,6 +3723,8 @@ async def _introspect_available_columns(
         ]
     if source_type == "logs":
         return await _logs_columns(source_id)
+    if schema_name == HELD_SCHEMA:
+        return await _logs_columns(source_id, table_name)  # REQ-2451
     if source_type == "jira":
         return await _jira_columns(source_id, schema_name, table_name)
     if source_type == "quickbooks":

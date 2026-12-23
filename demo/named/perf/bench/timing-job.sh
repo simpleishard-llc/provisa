@@ -17,13 +17,27 @@
 #   no-index: the nested forms of the lean timing on the database without the child keys' indexes
 #   cores: every product proven to use every CPU of its cpuset (cores.py), in the flat timing's
 #   smoke and in the nested forms two_lists and parents_children at 16 clients
+#   nested-index: the nested rounds with the child keys' indexes; nested-no-index: the rounds
+#   without them, on a VM of their own
 #   nested-smoke: the smoke of nested-index (every form up to 100 rows, with the child keys' indexes
 #   and without), and the restricted role's table, against every product named that plays it
 #   nested-index-more: the rounds of 2026-12-14 that did not fit its VM, on its bench
 #   nested-index-cpus: the third round of its table by CPUs alone
+#   lean-rounds: the lean timing and the mix with drawn values, uncached, in the rounds of ROUNDS,
+#   each a step; no-index-rounds: the same on the database without the child keys' indexes
 set -uo pipefail
 source ~/step.sh
 SRC=~/src
+
+product_of() {
+  # product_of SHA: the product of SHA in the clone of REF, and nothing of REF's own. A file REF
+  # adds under provisa/ or rust/ is removed: checked out over it, SHA's files would sit beside
+  # it, and a module that imports one of SHA's under a name it no longer has fails at import
+  # (bigquery_lists.quantified, 2026-12-21).
+  git rm -rq --ignore-unmatch provisa rust
+  git checkout -q "$1" -- provisa rust pyproject.toml uv.lock
+  git rev-parse "$1" > ~/out/product.sha
+}
 
 setup() {
   set -e
@@ -31,10 +45,7 @@ setup() {
   curl -fsSL https://sh.rustup.rs | sh -s -- -y -q --profile minimal
   . "$HOME/.cargo/env"
   cd "$SRC" && git checkout -q "$REF" && git rev-parse HEAD > ~/out/setup.sha
-  if [ -n "$PRODUCT_REF" ]; then
-    git checkout -q "$PRODUCT_REF" -- provisa rust pyproject.toml uv.lock
-    git rev-parse "$PRODUCT_REF" > ~/out/product.sha
-  fi
+  if [ -n "$PRODUCT_REF" ]; then product_of "$PRODUCT_REF"; fi
   uv sync --frozen --extra dev -q
   .venv/bin/python scripts/stage_duckdb_extensions.py
   mkdir -p ~/out/setup
@@ -84,9 +95,16 @@ bench() {
   PROVISA_SOURCE_PG_PASSWORD=$(openssl rand -hex 24)
   export PROVISA_SOURCE_PG_PASSWORD
   local script=$1 name=$2; shift 2
+  # Provisa's server log, copied beside the step's results when each server stops
+  # (isolated_server._keep_log)
+  local logs=~/out/"$name"/provisa-log rc=0
   # shellcheck disable=SC2086
+  PROVISA_TEST_SERVER_LOG_DIR=$logs \
   PYTHONPATH=.:demo/named/perf/bench .venv/bin/python "demo/named/perf/bench/$script" run \
-    --out ~/out/"$name" --mem-limit "$MEM_LIMIT" --months $MONTHS $PRODUCTS "$@"
+    --out ~/out/"$name" --mem-limit "$MEM_LIMIT" --months $MONTHS $PRODUCTS "$@" || rc=$?
+  # sync.sh fetches no *.stderr: each kept log is renamed .log before the step's rc line
+  for f in "$logs"/*.stderr; do [ -f "$f" ] && mv "$f" "${f%.stderr}.log"; done
+  return "$rc"
 }
 
 engine() {
@@ -141,12 +159,54 @@ scaled() {
 # Of the smoke of nested-index: each step at its smallest.
 INDEX_SMOKE="--clients 1 16 --warm-s 1 --window-s 1 --mix-warm-s 2 --gate-draws 1"
 
-index_smoke() {
+round() {
+  # round indexed|no_index N: round N of the lean part; the first also reads every plan and the
+  # SQL of the role that may only read
+  local how=$1 n=$2
+  if [ "$how" = indexed ]; then
+    if [ "$n" = 1 ]; then indexed indexed-1 --parts lean plans reader
+    else indexed "indexed-$n" --parts lean --gate-draws 1; fi
+  else
+    if [ "$n" = 1 ]; then no_index no-index-1 --parts lean plans reader --gate-draws 2
+    else no_index "no-index-$n" --parts lean --gate-draws 1; fi
+  fi
+}
+
+smoke_with() {
   # shellcheck disable=SC2086
   indexed smoke-index --parts lean wide plans reader aggregate pools --largest 100 $INDEX_SMOKE \
     --pools 5 10 --pool-rounds 1
+}
+
+smoke_without() {
   # shellcheck disable=SC2086
   no_index smoke-no-index --parts lean plans reader --largest 100 $INDEX_SMOKE
+}
+
+index_smoke() {
+  smoke_with
+  smoke_without
+}
+
+# Of the stages lean-rounds and no-index-rounds (REQ-2396, amended 2026-12-15: a margin of error
+# from at least 3 rounds on one VM): the lean timing, uncached, no cold start and no first-compile
+# stream, the mix with its variables drawn per request, on a load generator of 10 cores and Redis
+# and the OTLP receiver on a core of their own (an n2-standard-32: 1 + 2 + 2 + 1 + 10 cores).
+ROUND_ARGS="--configuration lean --restarts 0 --modes uncached --compile-shapes 0"
+ROUND_SPLIT="--harness-cores 10 --service-cores 1"
+
+rounds() {
+  # rounds NAME ARGS: the smoke, then each round of ROUNDS as a step of its own, so a round that
+  # is finished is fetched whatever becomes of the VM; timing_rounds.py makes their tables
+  local name=$1; shift
+  # shellcheck disable=SC2086
+  step "smoke-$name-rounds" bench competitor_timing.py "smoke-$name-rounds" $ROUND_ARGS "$@" \
+    $ROUND_SPLIT --sizes 1 10 --concurrency 1 4 --warmup-s 0.5 --window-s 1 --mix-requests 20 \
+    --mix-buckets 1 10 100 $TIMING_ARGS
+  for n in $ROUNDS; do
+    # shellcheck disable=SC2086
+    step "$name-$n" bench competitor_timing.py "$name-$n" $ROUND_ARGS "$@" $ROUND_SPLIT $TIMING_ARGS
+  done
 }
 
 compared() {
@@ -156,7 +216,7 @@ compared() {
 }
 
 up_for() {
-  # up_for MINUTES: whether the VM has been up for less
+  # up_for MINUTES: whether the VM has been up for less (nested-index-more)
   [ "$(cut -d. -f1 /proc/uptime)" -lt $(($1 * 60)) ]
 }
 
@@ -198,18 +258,17 @@ for stage in $STAGES; do
         --window-s 4 ${NESTED_ARGS:-}
     done;;
   nested-index)
-    index_smoke
-    indexed indexed-1 --parts lean plans reader
-    no_index no-index-1 --parts lean plans reader --gate-draws 2
+    # Three rounds with the child keys' indexes, or those of ROUNDS. A VM lives four hours at most,
+    # so the many parents and the table by CPUs are nested-index-wide, and the rounds
+    # without the indexes nested-no-index (nested-bench-rerun, lead decision 2026-12-15).
+    for n in $ROUNDS; do round indexed "$n"; done;;
+  nested-index-wide)
     indexed indexed-wide --parts wide plans aggregate pools
-    no_index no-index-wide --parts wide plans
-    indexed indexed-2 --parts lean --gate-draws 1
-    scaled scaling-1
-    indexed indexed-3 --parts lean --gate-draws 1
-    scaled scaling-2
-    scaled scaling-3
-    # The VM ends at 230 minutes; a round without the indexes takes about 45.
-    if up_for 180; then no_index no-index-2 --parts lean --gate-draws 1; fi;;
+    for n in 1 2 3; do scaled "scaling-$n"; done;;
+  nested-no-index)
+    for n in $ROUNDS; do round no_index "$n"; done;;
+  nested-no-index-wide)
+    no_index no-index-wide --parts wide plans;;
   nested-index-more)
     # The rounds of 2026-12-14 that did not fit its VM, played by its bench (366348cffa), which
     # takes no --product, with the windows its rounds 2 and 3 had.
@@ -304,6 +363,10 @@ for stage in $STAGES; do
     # shellcheck disable=SC2086
     step nested-report nested nested_report.py ~/out/nested $EARLIER \
       --scaling ~/out/nested-scaling;;
+  lean-rounds)
+    rounds lean;;
+  no-index-rounds)
+    rounds no-index --no-child-index;;
   no-index)
     NESTED_ALONE="--configuration lean --no-child-index --families zone_trips --no-mix"
     # shellcheck disable=SC2086

@@ -17,6 +17,7 @@
 // grants.
 
 import { test, expect, type Page } from "./coverage";
+import { clickHeadAction } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -67,7 +68,7 @@ async function editTermWithColumns(
   const item = page.getByTestId(`glossary-item-${held?.id}`);
   await expect(item).toBeVisible({ timeout: 90_000 });
   await item.click();
-  await page.getByTestId("glossary-edit-btn").click();
+  await clickHeadAction(page.getByTestId("glossary-edit-btn"));
   await expect(page.getByTestId("glossary-edit-form")).toBeVisible();
   await classTables;
 }

@@ -26,6 +26,7 @@ import pytest
 import sqlglot
 
 from provisa.pgwire import _pipeline as P
+from provisa.transpiler.bind_style import BoundStatement
 from provisa.transpiler.router import Route
 from tests.helpers import RendersTrees
 from tests.bound_statements import Handed
@@ -99,7 +100,9 @@ class _Pools(Handed):
 
 
 # The DIRECT statement as the planner lowered it, written for the driver.
-_DIRECT = SimpleNamespace(bound=lambda style, values: ("SELECT n FROM t", list(values)))
+_DIRECT = SimpleNamespace(
+    bound=lambda style, values: BoundStatement("SELECT n FROM t", tuple(values), style)
+)
 
 
 def _state(engine: Any = None, pools: Any = None) -> Any:
@@ -114,6 +117,7 @@ def _state(engine: Any = None, pools: Any = None) -> Any:
 
 def _plan(route: Route, **fields: Any) -> P._Plan:
     return P._Plan(
+        approval_asked=False,
         route=route,
         sql="SELECT n FROM t",
         source_id="pg",
@@ -234,3 +238,238 @@ def test_graphql_part_keep_names_the_entry_its_life_and_tables(monkeypatch):
     assert P.graphql_part_keep(_plan(Route.ENGINE, warnings=["cut"]), state) is None
     monkeypatch.setattr(P, "_response_cache_key", lambda plan, wire_formats: None)
     assert P.graphql_part_keep(_plan(Route.ENGINE), state) is None
+
+
+# --------------------------------------------------------------------------- the tier ceiling
+
+
+class _Ceiling:
+    """The commercial plugin's contract (REQ-1044): the stream re-wrapped, ended with the tier
+    refusal at the row past the ceiling -- never a short result."""
+
+    def __init__(self, ceiling: int) -> None:
+        self.ceiling = ceiling
+
+    def enforce_output_cap(self, result, caps, plan):
+        from provisa.api.errors import ApiError
+        from provisa.executor.result import StreamingQueryResult
+
+        ceiling = self.ceiling
+
+        def _batches():
+            seen = 0
+            for batch in result.batches():
+                seen += len(batch)
+                if seen > ceiling:
+                    raise ApiError(
+                        402,
+                        "billing.tier_cap_exceeded",
+                        f"The {plan} plan answers at most {ceiling} rows",
+                        plan=plan,
+                    )
+                yield batch
+
+        return StreamingQueryResult(
+            _batches(), column_names=list(result.column_names), column_types=result.column_types
+        )
+
+
+def _capped_plan(route: Route, **fields: Any) -> P._Plan:
+    return _plan(route, tier_caps=object(), tier_plan="trial", **fields)
+
+
+@pytest.mark.parametrize("ceiling", [2, 4], ids=["first-batch", "after-first-batch"])
+async def test_a_direct_read_past_the_tier_ceiling_is_refused_402(audits, monkeypatch, ceiling):
+    from provisa.api.errors import ApiError
+
+    monkeypatch.setattr("provisa.core.commerce.load", lambda: _Ceiling(ceiling))
+    cursor = _Cursor(7)  # batches of 3
+    rows = await P.open_plan_rows(
+        _capped_plan(Route.DIRECT, direct=_DIRECT), _state(pools=_Pools(cursor))
+    )
+    sent = []
+    with pytest.raises(ApiError) as refused:
+        async for batch in rows.batches:
+            sent.append(batch)
+    assert refused.value.status_code == 402
+    assert refused.value.code == "billing.tier_cap_exceeded"
+    assert sum(len(b) for b in sent) <= ceiling  # never a row past the ceiling
+    assert len(sent) == (0 if ceiling < 3 else 1)
+    assert cursor.closed
+    assert audits == [402]
+
+
+async def test_an_engine_read_past_the_tier_ceiling_is_refused_402_the_same(audits, monkeypatch):
+    from provisa.api.errors import ApiError
+
+    monkeypatch.setattr("provisa.core.commerce.load", lambda: _Ceiling(4))
+    stream = _EngineStream(7, 3)
+    rows = await P.open_plan_rows(_capped_plan(Route.ENGINE), _state(_Engine(stream)))
+    assert await anext(rows.batches) == [(0,), (1,), (2,)]
+    with pytest.raises(ApiError) as refused:
+        await anext(rows.batches)
+    assert (refused.value.status_code, refused.value.code) == (402, "billing.tier_cap_exceeded")
+    assert audits == [402]
+
+
+async def test_a_direct_read_under_the_tier_ceiling_is_whole(audits, monkeypatch):
+    monkeypatch.setattr("provisa.core.commerce.load", lambda: _Ceiling(7))
+    cursor = _Cursor(7)
+    plan = _capped_plan(Route.DIRECT, direct=_DIRECT)
+    rows = await P.open_plan_rows(plan, _state(pools=_Pools(cursor)))
+    assert [r for b in [b async for b in rows.batches] for r in b] == [(i,) for i in range(7)]
+    assert cursor.closed
+    assert plan.row_count == 7
+    assert audits == [200]
+
+
+# --------------------------------------------------------------------------- the execute stage
+
+
+@pytest.fixture
+def traced(monkeypatch, sdk_request_spans):
+    """The pipeline's tracer on a provider that samples as setup_otel's does, and its exporter."""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from provisa.api.otel_setup import _trace_detail_sampler
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider(sampler=_trace_detail_sampler(1.0))
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer("test")
+    monkeypatch.setattr(P, "_tracer", tracer)
+    yield tracer, exporter
+    provider.shutdown()
+
+
+class _LentEngine(_Engine):
+    """A PostgreSQL engine that reads a statement on a connection its read pool lends."""
+
+    dialect = "postgres"
+
+    def __init__(self, cursor: _Cursor) -> None:
+        self.cursor = cursor
+
+    def lends(self, statement) -> bool:
+        return True
+
+    def execute_engine_lent(self, statement, *, authorization=None):
+        return self.cursor
+
+
+_READS = {
+    "direct": lambda: (_plan(Route.DIRECT, direct=_DIRECT), _state(pools=_Pools(_Cursor(4)))),
+    "lent": lambda: (_plan(Route.ENGINE), _state(_LentEngine(_Cursor(2)))),
+}
+
+
+async def _read_in_request(tracer: Any, read: str) -> Any:
+    from provisa.otel_compat import request_span
+
+    plan, state = _READS[read]()
+    with request_span(tracer, "POST /data/graphql", transport="http") as request:
+        rows = await P.open_plan_rows(plan, state)
+        [b async for b in rows.batches]
+    return request
+
+
+@pytest.mark.parametrize("read", sorted(_READS))
+async def test_a_streamed_read_is_one_execute_stage(audits, traced, read):
+    """REQ-1910: each streamed GraphQL read is ONE execute stage of its request, counted once."""
+    tracer, exporter = traced
+    await _read_in_request(tracer, read)
+    (request,) = exporter.get_finished_spans()  # normal detail: the request span alone
+    assert request.attributes["stage.execute.ms"] >= 0, request.attributes
+    assert "stage.execute.count" not in request.attributes, request.attributes
+    assert request.attributes["db.system"] == "postgres"
+    assert "db.statement" not in request.attributes  # statement text is debug detail only
+
+
+@pytest.mark.parametrize("read", sorted(_READS))
+async def test_a_streamed_read_in_debug_detail_is_one_execute_span_with_its_statement(
+    audits, traced, read
+):
+    """REQ-1910: in debug detail the read's execute stage is one span carrying db.system and the
+    statement it ran."""
+    from provisa.otel_compat import reset_trace_detail, set_trace_detail
+
+    tracer, exporter = traced
+    token = set_trace_detail("debug")
+    try:
+        await _read_in_request(tracer, read)
+    finally:
+        reset_trace_detail(token)
+    stated = [s for s in exporter.get_finished_spans() if "db.statement" in s.attributes]
+    assert len(stated) == 1, [(s.name, dict(s.attributes)) for s in stated]
+    assert stated[0].attributes["db.statement"] == "SELECT n FROM t"
+    assert stated[0].attributes["db.system"] == "postgres"
+
+
+# ------------------------------------------- pgwire's passthrough: one execute stage, counted once
+
+
+def _opened_rows(stage_name: str, tracer: Any) -> Any:
+    """A decoded terminal's ``open_rows`` that, as each real one does, opens its execute stage."""
+    from provisa.executor.result import StreamingQueryResult
+    from provisa.otel_compat import stage
+
+    def _open() -> Any:
+        with stage(tracer, stage_name, name="execute") as span:
+            span.set_attribute("db.system", "postgres")
+            span.set_attribute("db.statement", "SELECT n FROM t")
+            return StreamingQueryResult(iter([[(1,)]]), column_names=["n"], column_types=["int"])
+
+    return _open
+
+
+def _passthrough(declines: bool) -> Any:
+    from provisa.executor.result import StreamingQueryResult
+    from provisa.pgwire.pg_passthrough import PassthroughError
+
+    def _open() -> Any:
+        if declines:
+            raise PassthroughError("the destination connection is TLS-encrypted")
+        return StreamingQueryResult(iter([[b"D"]]), column_names=["n"], column_types=["int"])
+
+    return ([1], _open)
+
+
+@pytest.mark.parametrize("route", [Route.DIRECT, Route.ENGINE])
+@pytest.mark.parametrize("declines", [False, True], ids=["forwarded", "declined"])
+@pytest.mark.parametrize("detail", ["normal", "debug"])
+def test_a_pgwire_stream_is_one_execute_stage_with_its_statement(traced, route, declines, detail):
+    """REQ-1910: a read pgwire forwards raw (REQ-1863) opens one execute stage carrying db.system
+    and its statement. A declined forward (its prepare round trip at the source) is timed as
+    execute but is no error of the request and carries no statement: the decoded read that follows
+    is the one stage with its statement."""
+    from provisa.otel_compat import request_span, reset_trace_detail, set_trace_detail
+
+    tracer, exporter = traced
+    token = set_trace_detail(detail)
+    try:
+        with request_span(tracer, "pgwire.query", transport="pgwire"):
+            P.serve_stream_through_cache(
+                _plan(route),
+                _state(),
+                run=lambda coro: coro.close(),
+                check_rows=False,
+                passthrough=_passthrough(declines),
+                open_rows=_opened_rows("direct.stream", tracer),
+            )
+    finally:
+        reset_trace_detail(token)
+    spans = exporter.get_finished_spans()
+    (request,) = [s for s in spans if s.name == "pgwire.query"]
+    assert request.attributes["stage.execute.ms"] >= 0, request.attributes
+    assert request.attributes.get("stage.execute.count", 1) == (2 if declines else 1)
+    assert "stage.execute.error" not in request.attributes, request.attributes
+    if detail == "normal":
+        assert list(spans) == [request]
+        assert request.attributes["db.system"] == "postgres"
+        return
+    stated = [s for s in spans if "db.statement" in s.attributes]
+    assert len(stated) == 1, [(s.name, dict(s.attributes)) for s in stated]
+    assert stated[0].attributes["db.statement"] == "SELECT n FROM t"
+    assert stated[0].attributes["db.system"] == "postgres"

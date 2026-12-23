@@ -61,11 +61,15 @@ async def build_views(org_id: str, config: Any) -> list[str]:
     from provisa.api.app import state
     from provisa.api.demo_replicas import built_view_tables
     from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.entities import views as entity_views
     from provisa.reference_library.domain_tables import first_builds, owned_builds
 
     token = set_current_org(org_id)
     try:
         await first_builds(state)
+        # REQ-2281: its entity views (owned reads, checked with the library's tables below) are
+        # the entity machinery's to build, not the library's.
+        await entity_views.first_builds(state)
         unresolved: dict[str, str] = {}
         ids = set(built_view_tables(config))
         for mv_id in _inputs_first(state, ids, unresolved):
@@ -114,13 +118,14 @@ async def _unbuilt(state: Any, ids: set[str], unresolved: dict[str, str]) -> lis
         if not any(r.status == "refreshing" and r.lease_until > now for r in rows):
             break
         await asyncio.sleep(_POLL_S)
-    fresh = {r.mv_id for r in rows if r.status == "fresh"}
+    recorded = {r.mv_id: r.status for r in rows}
+    fresh = {mv_id for mv_id, status in recorded.items() if status == "fresh"}
     out = []
     for mv_id in sorted(ids - fresh):
         mv = state.mv_registry.get(mv_id)
         if mv is None:
             why = "not registered"
         else:
-            why = unresolved.get(mv_id) or mv.last_error or mv.status.value
+            why = unresolved.get(mv_id) or mv.last_error or recorded.get(mv_id, "no build recorded")
         out.append(f"{mv_id}: {why}")
     return out

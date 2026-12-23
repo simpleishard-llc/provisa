@@ -1,0 +1,680 @@
+== parents_children_1, Provisa, {"first": 14949, "last": 14950}
+
+SELECT "t0"."parent_id", "t0"."rank", "t0"."name", COALESCE("t1_read"."_value", CAST('[]' AS TEXT)) AS "children" FROM (SELECT "t0".* FROM (SELECT "_provisa_source"."parent_id" AS "parent_id", "_provisa_source"."rank" AS "rank", "_provisa_source"."name" AS "name" FROM "public"."bench_parents" AS "_provisa_source") AS "t0" WHERE "t0"."rank" >= $1 AND "t0"."rank" < $2 ORDER BY "t0"."parent_id" ASC) AS "t0" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS "_value" FROM (SELECT "t1"."child_id" AS "_v0", "t1"."amount" AS "_v1", "t1"."label" AS "_v2" FROM (SELECT "_provisa_source"."child_id" AS "child_id", "_provisa_source"."of_parent" AS "of_parent", "_provisa_source"."amount" AS "amount", "_provisa_source"."label" AS "label" FROM "public"."bench_children" AS "_provisa_source") AS "t1" WHERE "t1"."of_parent" = "t0"."parent_id" ORDER BY "t1"."child_id" ASC) AS _r) AS "t1_read" ON TRUE ORDER BY "t0"."parent_id" ASC
+-- values: ["14949", "14950"]
+
+Nested Loop Left Join  (cost=24.79..24.82 rows=1 width=53) (actual time=0.154..0.155 rows=1 loops=1)
+  Buffers: shared hit=13
+  ->  Sort  (cost=8.45..8.46 rows=1 width=21) (actual time=0.060..0.061 rows=1 loops=1)
+        Sort Key: _provisa_source.parent_id
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=7
+        ->  Index Scan using bench_parents_rank_idx on bench_parents _provisa_source  (cost=0.42..8.44 rows=1 width=21) (actual time=0.021..0.021 rows=1 loops=1)
+              Index Cond: ((rank >= 14949) AND (rank < 14950))
+              Buffers: shared hit=4
+  ->  Aggregate  (cost=16.34..16.35 rows=1 width=32) (actual time=0.091..0.092 rows=1 loops=1)
+        Buffers: shared hit=6
+        ->  Subquery Scan on _r  (cost=16.27..16.31 rows=3 width=46) (actual time=0.081..0.082 rows=3 loops=1)
+              Buffers: shared hit=6
+              ->  Sort  (cost=16.27..16.28 rows=3 width=22) (actual time=0.061..0.061 rows=3 loops=1)
+                    Sort Key: _provisa_source_1.child_id
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=6
+                    ->  Bitmap Heap Scan on bench_children _provisa_source_1  (cost=4.45..16.25 rows=3 width=22) (actual time=0.031..0.047 rows=3 loops=1)
+                          Recheck Cond: (of_parent = _provisa_source.parent_id)
+                          Heap Blocks: exact=3
+                          Buffers: shared hit=6
+                          ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.016..0.016 rows=3 loops=1)
+                                Index Cond: (of_parent = _provisa_source.parent_id)
+                                Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=137
+Planning Time: 0.478 ms
+Execution Time: 0.231 ms
+
+== parents_children_1, Hasura, {"first": 14949, "last": 14950}
+
+SELECT  coalesce(json_agg("root" ORDER BY "root.pg.parent_id" ASC NULLS LAST), '[]' ) AS "root" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.base"."parent_id" AS "parent_id", "_root.base"."rank" AS "rank", "_root.base"."name" AS "name", "_root.ar.root.children"."children" AS "children"       ) AS "_e"      ) ) AS "root", "_root.base"."parent_id" AS "root.pg.parent_id" FROM  (SELECT  *  FROM "public"."bench_parents"  WHERE ((("public"."bench_parents"."rank") < (($2)::integer)) AND (("public"."bench_parents"."rank") >= (($3)::integer)))   ORDER BY "parent_id" ASC NULLS LAST  ) AS "_root.base" LEFT OUTER JOIN LATERAL (SELECT  coalesce(json_agg("children" ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST), '[]' ) AS "children" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.ar.root.children.base"."child_id" AS "child_id", "_root.ar.root.children.base"."amount" AS "amount", "_root.ar.root.children.base"."label" AS "label"       ) AS "_e"      ) ) AS "children", "_root.ar.root.children.base"."child_id" AS "root.ar.root.children.pg.child_id" FROM  (SELECT  *  FROM "public"."bench_children"  WHERE (("_root.base"."parent_id") = ("of_parent"))   ORDER BY "child_id" ASC NULLS LAST  ) AS "_root.ar.root.children.base"    ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST  ) AS "_root.ar.root.children"      ) AS "_root.ar.root.children" ON ('true')    ORDER BY "root.pg.parent_id" ASC NULLS LAST  ) AS "_root"      
+-- values: ["{\"x-hasura-role\":\"admin\"}", "14950", "14949"]
+
+Aggregate  (cost=24.85..24.86 rows=1 width=32) (actual time=0.123..0.124 rows=1 loops=1)
+  Buffers: shared hit=13
+  ->  Nested Loop Left Join  (cost=24.81..24.85 rows=1 width=36) (actual time=0.121..0.122 rows=1 loops=1)
+        Buffers: shared hit=13
+        ->  Sort  (cost=8.45..8.46 rows=1 width=21) (actual time=0.045..0.046 rows=1 loops=1)
+              Sort Key: bench_parents.parent_id
+              Sort Method: quicksort  Memory: 25kB
+              Buffers: shared hit=7
+              ->  Index Scan using bench_parents_rank_idx on bench_parents  (cost=0.42..8.44 rows=1 width=21) (actual time=0.023..0.024 rows=1 loops=1)
+                    Index Cond: ((rank < 14950) AND (rank >= 14949))
+                    Buffers: shared hit=4
+        ->  Aggregate  (cost=16.36..16.37 rows=1 width=32) (actual time=0.069..0.070 rows=1 loops=1)
+              Buffers: shared hit=6
+              ->  Subquery Scan on "_root.ar.root.children.base"  (cost=16.27..16.35 rows=3 width=36) (actual time=0.062..0.066 rows=3 loops=1)
+                    Buffers: shared hit=6
+                    ->  Sort  (cost=16.27..16.28 rows=3 width=26) (actual time=0.051..0.051 rows=3 loops=1)
+                          Sort Key: bench_children.child_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=6
+                          ->  Bitmap Heap Scan on bench_children  (cost=4.45..16.25 rows=3 width=26) (actual time=0.027..0.043 rows=3 loops=1)
+                                Recheck Cond: (bench_parents.parent_id = of_parent)
+                                Heap Blocks: exact=3
+                                Buffers: shared hit=6
+                                ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.015..0.015 rows=3 loops=1)
+                                      Index Cond: (of_parent = bench_parents.parent_id)
+                                      Buffers: shared hit=3
+                    SubPlan 2
+                      ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.000..0.001 rows=1 loops=3)
+        SubPlan 1
+          ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.000..0.001 rows=1 loops=1)
+Planning:
+  Buffers: shared hit=131
+Planning Time: 0.512 ms
+Execution Time: 0.226 ms
+
+== parents_children_1, PostGraphile, {"first": 14949, "last": 14950}
+
+select
+__bench_parents__."parent_id"::text as "0",
+__bench_parents__."rank"::text as "1",
+__bench_parents__."name" as "2",
+array(select array[
+__bench_children__."child_id"::text,
+__bench_children__."amount"::text,
+__bench_children__."label"
+]::text[]
+from "public"."bench_children" as __bench_children__
+where (__bench_children__."of_parent" = __bench_parents__."parent_id")
+order by __bench_children__."child_id" asc)::text as "3"
+from "public"."bench_parents" as __bench_parents__
+where
+(__bench_parents__."rank" < $1::"int4") and (__bench_parents__."rank" >= $2::"int4")
+order by __bench_parents__."parent_id" asc;
+-- values: ["14950", "14949"]
+
+Sort  (cost=24.78..24.78 rows=1 width=113) (actual time=0.112..0.113 rows=1 loops=1)
+  Sort Key: __bench_parents__.parent_id
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=13
+  ->  Index Scan using bench_parents_rank_idx on bench_parents __bench_parents__  (cost=0.42..24.77 rows=1 width=113) (actual time=0.095..0.096 rows=1 loops=1)
+        Index Cond: ((rank < 14950) AND (rank >= 14949))
+        Buffers: shared hit=10
+        SubPlan 1
+          ->  Sort  (cost=16.30..16.31 rows=3 width=36) (actual time=0.059..0.059 rows=3 loops=1)
+                Sort Key: __bench_children__.child_id
+                Sort Method: quicksort  Memory: 25kB
+                Buffers: shared hit=6
+                ->  Bitmap Heap Scan on bench_children __bench_children__  (cost=4.45..16.28 rows=3 width=36) (actual time=0.030..0.046 rows=3 loops=1)
+                      Recheck Cond: (of_parent = __bench_parents__.parent_id)
+                      Heap Blocks: exact=3
+                      Buffers: shared hit=6
+                      ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.015..0.015 rows=3 loops=1)
+                            Index Cond: (of_parent = __bench_parents__.parent_id)
+                            Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=134
+Planning Time: 0.433 ms
+Execution Time: 0.150 ms
+
+== parents_children_1, Apollo Server + Prisma, {"first": 14949, "last": 14950}
+
+SELECT "public"."bench_parents"."parent_id", "public"."bench_parents"."rank", "public"."bench_parents"."name" FROM "public"."bench_parents" WHERE ("public"."bench_parents"."rank" >= $1 AND "public"."bench_parents"."rank" < $2) ORDER BY "public"."bench_parents"."parent_id" ASC OFFSET $3
+-- values: ["14949", "14950", "0"]
+
+Sort  (cost=8.45..8.46 rows=1 width=21) (actual time=0.041..0.042 rows=1 loops=1)
+  Sort Key: parent_id
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=7
+  ->  Index Scan using bench_parents_rank_idx on bench_parents  (cost=0.42..8.44 rows=1 width=21) (actual time=0.023..0.023 rows=1 loops=1)
+        Index Cond: ((rank >= 14949) AND (rank < 14950))
+        Buffers: shared hit=4
+Planning:
+  Buffers: shared hit=82
+Planning Time: 0.274 ms
+Execution Time: 0.065 ms
+
+SELECT "public"."bench_parents"."parent_id" FROM "public"."bench_parents" WHERE ("public"."bench_parents"."parent_id" = $1 AND 1=1) LIMIT $2 OFFSET $3
+-- values: ["65692", "1", "0"]
+
+Limit  (cost=0.42..4.44 rows=1 width=4) (actual time=0.041..0.042 rows=1 loops=1)
+  Buffers: shared hit=4
+  ->  Index Only Scan using bench_parents_pkey on bench_parents  (cost=0.42..4.44 rows=1 width=4) (actual time=0.041..0.041 rows=1 loops=1)
+        Index Cond: (parent_id = 65692)
+        Heap Fetches: 0
+        Buffers: shared hit=4
+Planning Time: 0.030 ms
+Execution Time: 0.048 ms
+
+SELECT "public"."bench_children"."child_id", "public"."bench_children"."of_parent", "public"."bench_children"."amount", "public"."bench_children"."label" FROM "public"."bench_children" WHERE "public"."bench_children"."of_parent" = $1 ORDER BY "public"."bench_children"."child_id" ASC OFFSET $2
+-- values: ["65692", "0"]
+
+Sort  (cost=16.27..16.28 rows=3 width=26) (actual time=0.046..0.046 rows=3 loops=1)
+  Sort Key: child_id
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=6
+  ->  Bitmap Heap Scan on bench_children  (cost=4.45..16.25 rows=3 width=26) (actual time=0.027..0.042 rows=3 loops=1)
+        Recheck Cond: (of_parent = 65692)
+        Heap Blocks: exact=3
+        Buffers: shared hit=6
+        ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.013..0.013 rows=3 loops=1)
+              Index Cond: (of_parent = 65692)
+              Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=40
+Planning Time: 0.105 ms
+Execution Time: 0.065 ms
+
+== parents_children_20, Provisa, {"first": 135316, "last": 135336}
+
+SELECT "t0"."parent_id", "t0"."rank", "t0"."name", COALESCE("t1_read"."_value", CAST('[]' AS TEXT)) AS "children" FROM (SELECT "t0".* FROM (SELECT "_provisa_source"."parent_id" AS "parent_id", "_provisa_source"."rank" AS "rank", "_provisa_source"."name" AS "name" FROM "public"."bench_parents" AS "_provisa_source") AS "t0" WHERE "t0"."rank" >= $1 AND "t0"."rank" < $2 ORDER BY "t0"."parent_id" ASC) AS "t0" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS "_value" FROM (SELECT "t1"."child_id" AS "_v0", "t1"."amount" AS "_v1", "t1"."label" AS "_v2" FROM (SELECT "_provisa_source"."child_id" AS "child_id", "_provisa_source"."of_parent" AS "of_parent", "_provisa_source"."amount" AS "amount", "_provisa_source"."label" AS "label" FROM "public"."bench_children" AS "_provisa_source") AS "t1" WHERE "t1"."of_parent" = "t0"."parent_id" ORDER BY "t1"."child_id" ASC) AS _r) AS "t1_read" ON TRUE ORDER BY "t0"."parent_id" ASC
+-- values: ["135316", "135336"]
+
+Nested Loop Left Join  (cost=94.18..405.14 rows=20 width=53) (actual time=0.213..0.695 rows=20 loops=1)
+  Buffers: shared hit=146
+  ->  Sort  (cost=77.84..77.89 rows=20 width=21) (actual time=0.131..0.133 rows=20 loops=1)
+        Sort Key: _provisa_source.parent_id
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=26
+        ->  Bitmap Heap Scan on bench_parents _provisa_source  (cost=4.62..77.41 rows=20 width=21) (actual time=0.034..0.112 rows=20 loops=1)
+              Recheck Cond: ((rank >= 135316) AND (rank < 135336))
+              Heap Blocks: exact=20
+              Buffers: shared hit=23
+              ->  Bitmap Index Scan on bench_parents_rank_idx  (cost=0.00..4.62 rows=20 width=0) (actual time=0.021..0.021 rows=20 loops=1)
+                    Index Cond: ((rank >= 135316) AND (rank < 135336))
+                    Buffers: shared hit=3
+  ->  Aggregate  (cost=16.34..16.35 rows=1 width=32) (actual time=0.027..0.027 rows=1 loops=20)
+        Buffers: shared hit=120
+        ->  Subquery Scan on _r  (cost=16.27..16.31 rows=3 width=46) (actual time=0.024..0.025 rows=3 loops=20)
+              Buffers: shared hit=120
+              ->  Sort  (cost=16.27..16.28 rows=3 width=22) (actual time=0.022..0.023 rows=3 loops=20)
+                    Sort Key: _provisa_source_1.child_id
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=120
+                    ->  Bitmap Heap Scan on bench_children _provisa_source_1  (cost=4.45..16.25 rows=3 width=22) (actual time=0.012..0.020 rows=3 loops=20)
+                          Recheck Cond: (of_parent = _provisa_source.parent_id)
+                          Heap Blocks: exact=60
+                          Buffers: shared hit=120
+                          ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.007..0.007 rows=3 loops=20)
+                                Index Cond: (of_parent = _provisa_source.parent_id)
+                                Buffers: shared hit=60
+Planning:
+  Buffers: shared hit=137
+Planning Time: 0.477 ms
+Execution Time: 0.778 ms
+
+== parents_children_20, Hasura, {"first": 135316, "last": 135336}
+
+SELECT  coalesce(json_agg("root" ORDER BY "root.pg.parent_id" ASC NULLS LAST), '[]' ) AS "root" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.base"."parent_id" AS "parent_id", "_root.base"."rank" AS "rank", "_root.base"."name" AS "name", "_root.ar.root.children"."children" AS "children"       ) AS "_e"      ) ) AS "root", "_root.base"."parent_id" AS "root.pg.parent_id" FROM  (SELECT  *  FROM "public"."bench_parents"  WHERE ((("public"."bench_parents"."rank") < (($2)::integer)) AND (("public"."bench_parents"."rank") >= (($3)::integer)))   ORDER BY "parent_id" ASC NULLS LAST  ) AS "_root.base" LEFT OUTER JOIN LATERAL (SELECT  coalesce(json_agg("children" ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST), '[]' ) AS "children" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.ar.root.children.base"."child_id" AS "child_id", "_root.ar.root.children.base"."amount" AS "amount", "_root.ar.root.children.base"."label" AS "label"       ) AS "_e"      ) ) AS "children", "_root.ar.root.children.base"."child_id" AS "root.ar.root.children.pg.child_id" FROM  (SELECT  *  FROM "public"."bench_children"  WHERE (("_root.base"."parent_id") = ("of_parent"))   ORDER BY "child_id" ASC NULLS LAST  ) AS "_root.ar.root.children.base"    ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST  ) AS "_root.ar.root.children"      ) AS "_root.ar.root.children" ON ('true')    ORDER BY "root.pg.parent_id" ASC NULLS LAST  ) AS "_root"      
+-- values: ["{\"x-hasura-role\":\"admin\"}", "135336", "135316"]
+
+Aggregate  (cost=405.79..405.80 rows=1 width=32) (actual time=0.698..0.701 rows=1 loops=1)
+  Buffers: shared hit=146
+  ->  Nested Loop Left Join  (cost=94.20..405.74 rows=20 width=36) (actual time=0.219..0.684 rows=20 loops=1)
+        Buffers: shared hit=146
+        ->  Sort  (cost=77.84..77.89 rows=20 width=21) (actual time=0.146..0.148 rows=20 loops=1)
+              Sort Key: bench_parents.parent_id
+              Sort Method: quicksort  Memory: 25kB
+              Buffers: shared hit=26
+              ->  Bitmap Heap Scan on bench_parents  (cost=4.62..77.41 rows=20 width=21) (actual time=0.040..0.124 rows=20 loops=1)
+                    Recheck Cond: ((rank < 135336) AND (rank >= 135316))
+                    Heap Blocks: exact=20
+                    Buffers: shared hit=23
+                    ->  Bitmap Index Scan on bench_parents_rank_idx  (cost=0.00..4.62 rows=20 width=0) (actual time=0.026..0.027 rows=20 loops=1)
+                          Index Cond: ((rank < 135336) AND (rank >= 135316))
+                          Buffers: shared hit=3
+        ->  Aggregate  (cost=16.36..16.37 rows=1 width=32) (actual time=0.025..0.025 rows=1 loops=20)
+              Buffers: shared hit=120
+              ->  Subquery Scan on "_root.ar.root.children.base"  (cost=16.27..16.35 rows=3 width=36) (actual time=0.021..0.024 rows=3 loops=20)
+                    Buffers: shared hit=120
+                    ->  Sort  (cost=16.27..16.28 rows=3 width=26) (actual time=0.019..0.020 rows=3 loops=20)
+                          Sort Key: bench_children.child_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=120
+                          ->  Bitmap Heap Scan on bench_children  (cost=4.45..16.25 rows=3 width=26) (actual time=0.009..0.018 rows=3 loops=20)
+                                Recheck Cond: (bench_parents.parent_id = of_parent)
+                                Heap Blocks: exact=60
+                                Buffers: shared hit=120
+                                ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.004..0.004 rows=3 loops=20)
+                                      Index Cond: (of_parent = bench_parents.parent_id)
+                                      Buffers: shared hit=60
+                    SubPlan 2
+                      ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=60)
+        SubPlan 1
+          ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=20)
+Planning:
+  Buffers: shared hit=131
+Planning Time: 0.560 ms
+Execution Time: 0.808 ms
+
+== parents_children_20, PostGraphile, {"first": 135316, "last": 135336}
+
+select
+__bench_parents__."parent_id"::text as "0",
+__bench_parents__."rank"::text as "1",
+__bench_parents__."name" as "2",
+array(select array[
+__bench_children__."child_id"::text,
+__bench_children__."amount"::text,
+__bench_children__."label"
+]::text[]
+from "public"."bench_children" as __bench_children__
+where (__bench_children__."of_parent" = __bench_parents__."parent_id")
+order by __bench_children__."child_id" asc)::text as "3"
+from "public"."bench_parents" as __bench_parents__
+where
+(__bench_parents__."rank" < $1::"int4") and (__bench_parents__."rank" >= $2::"int4")
+order by __bench_parents__."parent_id" asc;
+-- values: ["135336", "135316"]
+
+Sort  (cost=404.39..404.44 rows=20 width=113) (actual time=0.599..0.601 rows=20 loops=1)
+  Sort Key: __bench_parents__.parent_id
+  Sort Method: quicksort  Memory: 27kB
+  Buffers: shared hit=146
+  ->  Bitmap Heap Scan on bench_parents __bench_parents__  (cost=4.62..403.95 rows=20 width=113) (actual time=0.111..0.575 rows=20 loops=1)
+        Recheck Cond: ((rank < 135336) AND (rank >= 135316))
+        Heap Blocks: exact=20
+        Buffers: shared hit=143
+        ->  Bitmap Index Scan on bench_parents_rank_idx  (cost=0.00..4.62 rows=20 width=0) (actual time=0.024..0.024 rows=20 loops=1)
+              Index Cond: ((rank < 135336) AND (rank >= 135316))
+              Buffers: shared hit=3
+        SubPlan 1
+          ->  Sort  (cost=16.30..16.31 rows=3 width=36) (actual time=0.021..0.021 rows=3 loops=20)
+                Sort Key: __bench_children__.child_id
+                Sort Method: quicksort  Memory: 25kB
+                Buffers: shared hit=120
+                ->  Bitmap Heap Scan on bench_children __bench_children__  (cost=4.45..16.28 rows=3 width=36) (actual time=0.009..0.019 rows=3 loops=20)
+                      Recheck Cond: (of_parent = __bench_parents__.parent_id)
+                      Heap Blocks: exact=60
+                      Buffers: shared hit=120
+                      ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.004..0.004 rows=3 loops=20)
+                            Index Cond: (of_parent = __bench_parents__.parent_id)
+                            Buffers: shared hit=60
+Planning:
+  Buffers: shared hit=134
+Planning Time: 0.409 ms
+Execution Time: 0.661 ms
+
+== parents_children_20, Apollo Server + Prisma, {"first": 135316, "last": 135336}
+
+SELECT "public"."bench_parents"."parent_id", "public"."bench_parents"."rank", "public"."bench_parents"."name" FROM "public"."bench_parents" WHERE ("public"."bench_parents"."rank" >= $1 AND "public"."bench_parents"."rank" < $2) ORDER BY "public"."bench_parents"."parent_id" ASC OFFSET $3
+-- values: ["135316", "135336", "0"]
+
+Sort  (cost=77.84..77.89 rows=20 width=21) (actual time=0.150..0.152 rows=20 loops=1)
+  Sort Key: parent_id
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=26
+  ->  Bitmap Heap Scan on bench_parents  (cost=4.62..77.41 rows=20 width=21) (actual time=0.040..0.129 rows=20 loops=1)
+        Recheck Cond: ((rank >= 135316) AND (rank < 135336))
+        Heap Blocks: exact=20
+        Buffers: shared hit=23
+        ->  Bitmap Index Scan on bench_parents_rank_idx  (cost=0.00..4.62 rows=20 width=0) (actual time=0.026..0.026 rows=20 loops=1)
+              Index Cond: ((rank >= 135316) AND (rank < 135336))
+              Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=82
+Planning Time: 0.308 ms
+Execution Time: 0.181 ms
+
+SELECT "public"."bench_parents"."parent_id" FROM "public"."bench_parents" WHERE "public"."bench_parents"."parent_id" IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) OFFSET $21
+-- values: ["10675", "28354", "33885", "46033", "51564", "63712", "69243", "81391", "86922", "99070", "104601", "116749", "122280", "134428", "139959", "152107", "157638", "169786", "175317", "192996", "0"]
+
+Index Only Scan using bench_parents_pkey on bench_parents  (cost=0.42..88.75 rows=20 width=4) (actual time=0.035..0.100 rows=20 loops=1)
+  Index Cond: (parent_id = ANY ('{10675,28354,33885,46033,51564,63712,69243,81391,86922,99070,104601,116749,122280,134428,139959,152107,157638,169786,175317,192996}'::integer[]))
+  Heap Fetches: 0
+  Buffers: shared hit=64
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.045 ms
+Execution Time: 0.106 ms
+
+SELECT "public"."bench_children"."child_id", "public"."bench_children"."of_parent", "public"."bench_children"."amount", "public"."bench_children"."label" FROM "public"."bench_children" WHERE "public"."bench_children"."of_parent" IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) ORDER BY "public"."bench_children"."child_id" ASC OFFSET $21
+-- values: ["10675", "28354", "33885", "46033", "51564", "63712", "69243", "81391", "86922", "99070", "104601", "116749", "122280", "134428", "139959", "152107", "157638", "169786", "175317", "192996", "0"]
+
+Sort  (cost=317.74..317.90 rows=62 width=26) (actual time=0.305..0.308 rows=60 loops=1)
+  Sort Key: child_id
+  Sort Method: quicksort  Memory: 28kB
+  Buffers: shared hit=120
+  ->  Bitmap Heap Scan on bench_children  (cost=89.02..315.90 rows=62 width=26) (actual time=0.072..0.297 rows=60 loops=1)
+        Recheck Cond: (of_parent = ANY ('{10675,28354,33885,46033,51564,63712,69243,81391,86922,99070,104601,116749,122280,134428,139959,152107,157638,169786,175317,192996}'::integer[]))
+        Heap Blocks: exact=60
+        Buffers: shared hit=120
+        ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..88.95 rows=62 width=0) (actual time=0.060..0.060 rows=60 loops=1)
+              Index Cond: (of_parent = ANY ('{10675,28354,33885,46033,51564,63712,69243,81391,86922,99070,104601,116749,122280,134428,139959,152107,157638,169786,175317,192996}'::integer[]))
+              Buffers: shared hit=60
+Planning:
+  Buffers: shared hit=40
+Planning Time: 0.113 ms
+Execution Time: 0.328 ms
+
+== parents_children_2000, Provisa, {"first": 64816, "last": 66816}
+
+SELECT "t0"."parent_id", "t0"."rank", "t0"."name", COALESCE("t1_read"."_value", CAST('[]' AS TEXT)) AS "children" FROM (SELECT "t0".* FROM (SELECT "_provisa_source"."parent_id" AS "parent_id", "_provisa_source"."rank" AS "rank", "_provisa_source"."name" AS "name" FROM "public"."bench_parents" AS "_provisa_source") AS "t0" WHERE "t0"."rank" >= $1 AND "t0"."rank" < $2 ORDER BY "t0"."parent_id" ASC) AS "t0" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS "_value" FROM (SELECT "t1"."child_id" AS "_v0", "t1"."amount" AS "_v1", "t1"."label" AS "_v2" FROM (SELECT "_provisa_source"."child_id" AS "child_id", "_provisa_source"."of_parent" AS "of_parent", "_provisa_source"."amount" AS "amount", "_provisa_source"."label" AS "label" FROM "public"."bench_children" AS "_provisa_source") AS "t1" WHERE "t1"."of_parent" = "t0"."parent_id" ORDER BY "t1"."child_id" ASC) AS _r) AS "t1_read" ON TRUE ORDER BY "t0"."parent_id" ASC
+-- values: ["64816", "66816"]
+
+Nested Loop Left Join  (cost=2466.75..22519.81 rows=2070 width=53) (actual time=3.488..24.256 rows=2000 loops=1)
+  Buffers: shared hit=13285
+  ->  Gather Merge  (cost=2450.41..2590.48 rows=1218 width=21) (actual time=3.099..3.598 rows=2000 loops=1)
+        Workers Planned: 1
+        Workers Launched: 1
+        Buffers: shared hit=1285
+        ->  Sort  (cost=1450.40..1453.45 rows=1218 width=21) (actual time=1.308..1.386 rows=1000 loops=2)
+              Sort Key: _provisa_source.parent_id
+              Sort Method: quicksort  Memory: 142kB
+              Buffers: shared hit=1285
+              Worker 0:  Sort Method: quicksort  Memory: 25kB
+              ->  Parallel Bitmap Heap Scan on bench_parents _provisa_source  (cost=45.64..1387.98 rows=1218 width=21) (actual time=0.345..1.195 rows=1000 loops=2)
+                    Recheck Cond: ((rank >= 64816) AND (rank < 66816))
+                    Heap Blocks: exact=1270
+                    Buffers: shared hit=1278
+                    ->  Bitmap Index Scan on bench_parents_rank_idx  (cost=0.00..45.12 rows=2070 width=0) (actual time=0.515..0.520 rows=2000 loops=1)
+                          Index Cond: ((rank >= 64816) AND (rank < 66816))
+                          Buffers: shared hit=8
+  ->  Aggregate  (cost=16.34..16.35 rows=1 width=32) (actual time=0.010..0.010 rows=1 loops=2000)
+        Buffers: shared hit=12000
+        ->  Subquery Scan on _r  (cost=16.27..16.31 rows=3 width=46) (actual time=0.008..0.008 rows=3 loops=2000)
+              Buffers: shared hit=12000
+              ->  Sort  (cost=16.27..16.28 rows=3 width=22) (actual time=0.007..0.007 rows=3 loops=2000)
+                    Sort Key: _provisa_source_1.child_id
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=12000
+                    ->  Bitmap Heap Scan on bench_children _provisa_source_1  (cost=4.45..16.25 rows=3 width=22) (actual time=0.004..0.006 rows=3 loops=2000)
+                          Recheck Cond: (of_parent = _provisa_source.parent_id)
+                          Heap Blocks: exact=6000
+                          Buffers: shared hit=12000
+                          ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.002..0.002 rows=3 loops=2000)
+                                Index Cond: (of_parent = _provisa_source.parent_id)
+                                Buffers: shared hit=6000
+Planning:
+  Buffers: shared hit=137
+Planning Time: 0.505 ms
+Execution Time: 24.478 ms
+
+== parents_children_2000, Hasura, {"first": 64816, "last": 66816}
+
+SELECT  coalesce(json_agg("root" ORDER BY "root.pg.parent_id" ASC NULLS LAST), '[]' ) AS "root" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.base"."parent_id" AS "parent_id", "_root.base"."rank" AS "rank", "_root.base"."name" AS "name", "_root.ar.root.children"."children" AS "children"       ) AS "_e"      ) ) AS "root", "_root.base"."parent_id" AS "root.pg.parent_id" FROM  (SELECT  *  FROM "public"."bench_parents"  WHERE ((("public"."bench_parents"."rank") < (($2)::integer)) AND (("public"."bench_parents"."rank") >= (($3)::integer)))   ORDER BY "parent_id" ASC NULLS LAST  ) AS "_root.base" LEFT OUTER JOIN LATERAL (SELECT  coalesce(json_agg("children" ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST), '[]' ) AS "children" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.ar.root.children.base"."child_id" AS "child_id", "_root.ar.root.children.base"."amount" AS "amount", "_root.ar.root.children.base"."label" AS "label"       ) AS "_e"      ) ) AS "children", "_root.ar.root.children.base"."child_id" AS "root.ar.root.children.pg.child_id" FROM  (SELECT  *  FROM "public"."bench_children"  WHERE (("_root.base"."parent_id") = ("of_parent"))   ORDER BY "child_id" ASC NULLS LAST  ) AS "_root.ar.root.children.base"    ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST  ) AS "_root.ar.root.children"      ) AS "_root.ar.root.children" ON ('true')    ORDER BY "root.pg.parent_id" ASC NULLS LAST  ) AS "_root"      
+-- values: ["{\"x-hasura-role\":\"admin\"}", "66816", "64816"]
+
+Aggregate  (cost=22572.18..22572.19 rows=1 width=32) (actual time=32.278..32.448 rows=1 loops=1)
+  Buffers: shared hit=13285
+  ->  Nested Loop Left Join  (cost=2466.77..22567.00 rows=2070 width=36) (actual time=3.517..31.484 rows=2000 loops=1)
+        Buffers: shared hit=13285
+        ->  Gather Merge  (cost=2450.41..2590.48 rows=1218 width=21) (actual time=3.423..3.941 rows=2000 loops=1)
+              Workers Planned: 1
+              Workers Launched: 1
+              Buffers: shared hit=1285
+              ->  Sort  (cost=1450.40..1453.45 rows=1218 width=21) (actual time=1.349..1.424 rows=1000 loops=2)
+                    Sort Key: bench_parents.parent_id
+                    Sort Method: quicksort  Memory: 142kB
+                    Buffers: shared hit=1285
+                    Worker 0:  Sort Method: quicksort  Memory: 25kB
+                    ->  Parallel Bitmap Heap Scan on bench_parents  (cost=45.64..1387.98 rows=1218 width=21) (actual time=0.363..1.234 rows=1000 loops=2)
+                          Recheck Cond: ((rank < 66816) AND (rank >= 64816))
+                          Heap Blocks: exact=1270
+                          Buffers: shared hit=1278
+                          ->  Bitmap Index Scan on bench_parents_rank_idx  (cost=0.00..45.12 rows=2070 width=0) (actual time=0.568..0.569 rows=2000 loops=1)
+                                Index Cond: ((rank < 66816) AND (rank >= 64816))
+                                Buffers: shared hit=8
+        ->  Aggregate  (cost=16.36..16.37 rows=1 width=32) (actual time=0.012..0.012 rows=1 loops=2000)
+              Buffers: shared hit=12000
+              ->  Subquery Scan on "_root.ar.root.children.base"  (cost=16.27..16.35 rows=3 width=36) (actual time=0.009..0.011 rows=3 loops=2000)
+                    Buffers: shared hit=12000
+                    ->  Sort  (cost=16.27..16.28 rows=3 width=26) (actual time=0.007..0.007 rows=3 loops=2000)
+                          Sort Key: bench_children.child_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=12000
+                          ->  Bitmap Heap Scan on bench_children  (cost=4.45..16.25 rows=3 width=26) (actual time=0.004..0.006 rows=3 loops=2000)
+                                Recheck Cond: (bench_parents.parent_id = of_parent)
+                                Heap Blocks: exact=6000
+                                Buffers: shared hit=12000
+                                ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.002..0.002 rows=3 loops=2000)
+                                      Index Cond: (of_parent = bench_parents.parent_id)
+                                      Buffers: shared hit=6000
+                    SubPlan 2
+                      ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=6000)
+        SubPlan 1
+          ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=2000)
+Planning:
+  Buffers: shared hit=131
+Planning Time: 0.562 ms
+Execution Time: 32.664 ms
+
+== parents_children_2000, PostGraphile, {"first": 64816, "last": 66816}
+
+select
+__bench_parents__."parent_id"::text as "0",
+__bench_parents__."rank"::text as "1",
+__bench_parents__."name" as "2",
+array(select array[
+__bench_children__."child_id"::text,
+__bench_children__."amount"::text,
+__bench_children__."label"
+]::text[]
+from "public"."bench_children" as __bench_children__
+where (__bench_children__."of_parent" = __bench_parents__."parent_id")
+order by __bench_children__."child_id" asc)::text as "3"
+from "public"."bench_parents" as __bench_parents__
+where
+(__bench_parents__."rank" < $1::"int4") and (__bench_parents__."rank" >= $2::"int4")
+order by __bench_parents__."parent_id" asc;
+-- values: ["66816", "64816"]
+
+Sort  (cost=35312.37..35317.54 rows=2070 width=113) (actual time=21.719..21.789 rows=2000 loops=1)
+  Sort Key: __bench_parents__.parent_id
+  Sort Method: quicksort  Memory: 344kB
+  Buffers: shared hit=13281
+  ->  Bitmap Heap Scan on bench_parents __bench_parents__  (cost=45.64..35198.36 rows=2070 width=113) (actual time=0.428..21.081 rows=2000 loops=1)
+        Recheck Cond: ((rank < 66816) AND (rank >= 64816))
+        Heap Blocks: exact=1270
+        Buffers: shared hit=13278
+        ->  Bitmap Index Scan on bench_parents_rank_idx  (cost=0.00..45.12 rows=2070 width=0) (actual time=0.230..0.231 rows=2000 loops=1)
+              Index Cond: ((rank < 66816) AND (rank >= 64816))
+              Buffers: shared hit=8
+        SubPlan 1
+          ->  Sort  (cost=16.30..16.31 rows=3 width=36) (actual time=0.008..0.008 rows=3 loops=2000)
+                Sort Key: __bench_children__.child_id
+                Sort Method: quicksort  Memory: 25kB
+                Buffers: shared hit=12000
+                ->  Bitmap Heap Scan on bench_children __bench_children__  (cost=4.45..16.28 rows=3 width=36) (actual time=0.004..0.007 rows=3 loops=2000)
+                      Recheck Cond: (of_parent = __bench_parents__.parent_id)
+                      Heap Blocks: exact=6000
+                      Buffers: shared hit=12000
+                      ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.002..0.002 rows=3 loops=2000)
+                            Index Cond: (of_parent = __bench_parents__.parent_id)
+                            Buffers: shared hit=6000
+Planning:
+  Buffers: shared hit=134
+Planning Time: 0.418 ms
+Execution Time: 22.003 ms
+
+== parents_children_2000, Apollo Server + Prisma, {"first": 64816, "last": 66816}
+
+SELECT "public"."bench_parents"."parent_id", "public"."bench_parents"."rank", "public"."bench_parents"."name" FROM "public"."bench_parents" WHERE ("public"."bench_parents"."rank" >= $1 AND "public"."bench_parents"."rank" < $2) ORDER BY "public"."bench_parents"."parent_id" ASC OFFSET $3
+-- values: ["64816", "66816", "0"]
+
+Sort  (cost=1514.77..1519.95 rows=2070 width=21) (actual time=2.241..2.310 rows=2000 loops=1)
+  Sort Key: parent_id
+  Sort Method: quicksort  Memory: 142kB
+  Buffers: shared hit=1281
+  ->  Bitmap Heap Scan on bench_parents  (cost=45.64..1400.76 rows=2070 width=21) (actual time=0.396..2.057 rows=2000 loops=1)
+        Recheck Cond: ((rank >= 64816) AND (rank < 66816))
+        Heap Blocks: exact=1270
+        Buffers: shared hit=1278
+        ->  Bitmap Index Scan on bench_parents_rank_idx  (cost=0.00..45.12 rows=2070 width=0) (actual time=0.260..0.260 rows=2000 loops=1)
+              Index Cond: ((rank >= 64816) AND (rank < 66816))
+              Buffers: shared hit=8
+Planning:
+  Buffers: shared hit=82
+Planning Time: 0.274 ms
+Execution Time: 2.420 ms
+
+SELECT "public"."bench_parents"."parent_id" FROM "public"."bench_parents" WHERE "public"."bench_parents"."parent_id" IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50,$51,$52,$53,$54,$55,$56,$57,$58,$59,$60,$61,$62,$63,$64,$65,$66,$67,$68,$69,$70,$71,$72,$73,$74,$75,$76,$77,$78,$79,$80,$81,$82,$83,$84,$85,$86,$87,$88,$89,$90,$91,$92,$93,$94,$95,$96,$97,$98,$99,$100,$101,$102,$103,$104,$105,$106,$107,$108,$109,$110,$111,$112,$113,$114,$115,$116,$117,$118,$119,$120,$121,$122,$123,$124,$125,$126,$127,$128,$129,$130,$131,$132,$133,$134,$135,$136,$137,$138,$139,$140,$141,$142,$143,$144,$145,$146,$147,$148,$149,$150,$151,$152,$153,$154,$155,$156,$157,$158,$159,$160,$161,$162,$163,$164,$165,$166,$167,$168,$169,$170,$171,$172,$173,$174,$175,$176,$177,$178,$179,$180,$181,$182,$183,$184,$185,$186,$187,$188,$189,$190,$191,$192,$193,$194,$195,$196,$197,$198,$199,$200,$201,$202,$203,$204,$205,$206,$207,$208,$209,$210,$211,$212,$213,$214,$215,$216,$217,$218,$219,$220,$221,$222,$223,$224,$225,$226,$227,$228,$229,$230,$231,$232,$233,$234,$235,$236,$237,$238,$239,$240,$241,$242,$243,$244,$245,$246,$247,$248,$249,$250,$251,$252,$253,$254,$255,$256,$257,$258,$259,$260,$261,$262,$263,$264,$265,$266,$267,$268,$269,$270,$271,$272,$273,$274,$275,$276,$277,$278,$279,$280,$281,$282,$283,$284,$285,$286,$287,$288,$289,$290,$291,$292,$293,$294,$295,$296,$297,$298,$299,$300,$301,$302,$303,$304,$305,$306,$307,$308,$309,$310,$311,$312,$313,$314,$315,$316,$317,$318,$319,$320,$321,$322,$323,$324,$325,$326,$327,$328,$329,$330,$331,$332,$333,$334,$335,$336,$337,$338,$339,$340,$341,$342,$343,$344,$345,$346,$347,$348,$349,$350,$351,$352,$353,$354,$355,$356,$357,$358,$359,$360,$361,$362,$363,$364,$365,$366,$367,$368,$369,$370,$371,$372,$373,$374,$375,$376,$377,$378,$379,$380,$381,$382,$383,$384,$385,$386,$387,$388,$389,$390,$391,$392,$393,$394,$395,$396,$397,$398,$399,$400,$401,$402,$403,$404,$405,$406,$407,$408,$409,$410,$411,$412,$413,$414,$415,$416,$417,$418,$419,$420,$421,$422,$423,$424,$425,$426,$427,$428,$429,$430,$431,$432,$433,$434,$435,$436,$437,$438,$439,$440,$441,$442,$443,$444,$445,$446,$447,$448,$449,$450,$451,$452,$453,$454,$455,$456,$457,$458,$459,$460,$461,$462,$463,$464,$465,$466,$467,$468,$469,$470,$471,$472,$473,$474,$475,$476,$477,$478,$479,$480,$481,$482,$483,$484,$485,$486,$487,$488,$489,$490,$491,$492,$493,$494,$495,$496,$497,$498,$499,$500,$501,$502,$503,$504,$505,$506,$507,$508,$509,$510,$511,$512,$513,$514,$515,$516,$517,$518,$519,$520,$521,$522,$523,$524,$525,$526,$527,$528,$529,$530,$531,$532,$533,$534,$535,$536,$537,$538,$539,$540,$541,$542,$543,$544,$545,$546,$547,$548,$549,$550,$551,$552,$553,$554,$555,$556,$557,$558,$559,$560,$561,$562,$563,$564,$565,$566,$567,$568,$569,$570,$571,$572,$573,$574,$575,$576,$577,$578,$579,$580,$581,$582,$583,$584,$585,$586,$587,$588,$589,$590,$591,$592,$593,$594,$595,$596,$597,$598,$599,$600,$601,$602,$603,$604,$605,$606,$607,$608,$609,$610,$611,$612,$613,$614,$615,$616,$617,$618,$619,$620,$621,$622,$623,$624,$625,$626,$627,$628,$629,$630,$631,$632,$633,$634,$635,$636,$637,$638,$639,$640,$641,$642,$643,$644,$645,$646,$647,$648,$649,$650,$651,$652,$653,$654,$655,$656,$657,$658,$659,$660,$661,$662,$663,$664,$665,$666,$667,$668,$669,$670,$671,$672,$673,$674,$675,$676,$677,$678,$679,$680,$681,$682,$683,$684,$685,$686,$687,$688,$689,$690,$691,$692,$693,$694,$695,$696,$697,$698,$699,$700,$701,$702,$703,$704,$705,$706,$707,$708,$709,$710,$711,$712,$713,$714,$715,$716,$717,$718,$719,$720,$721,$722,$723,$724,$725,$726,$727,$728,$729,$730,$731,$732,$733,$734,$735,$736,$737,$738,$739,$740,$741,$742,$743,$744,$745,$746,$747,$748,$749,$750,$751,$752,$753,$754,$755,$756,$757,$758,$759,$760,$761,$762,$763,$764,$765,$766,$767,$768,$769,$770,$771,$772,$773,$774,$775,$776,$777,$778,$779,$780,$781,$782,$783,$784,$785,$786,$787,$788,$789,$790,$791,$792,$793,$794,$795,$796,$797,$798,$799,$800,$801,$802,$803,$804,$805,$806,$807,$808,$809,$810,$811,$812,$813,$814,$815,$816,$817,$818,$819,$820,$821,$822,$823,$824,$825,$826,$827,$828,$829,$830,$831,$832,$833,$834,$835,$836,$837,$838,$839,$840,$841,$842,$843,$844,$845,$846,$847,$848,$849,$850,$851,$852,$853,$854,$855,$856,$857,$858,$859,$860,$861,$862,$863,$864,$865,$866,$867,$868,$869,$870,$871,$872,$873,$874,$875,$876,$877,$878,$879,$880,$881,$882,$883,$884,$885,$886,$887,$888,$889,$890,$891,$892,$893,$894,$895,$896,$897,$898,$899,$900,$901,$902,$903,$904,$905,$906,$907,$908,$909,$910,$911,$912,$913,$914,$915,$916,$917,$918,$919,$920,$921,$922,$923,$924,$925,$926,$927,$928,$929,$930,$931,$932,$933,$934,$935,$936,$937,$938,$939,$940,$941,$942,$943,$944,$945,$946,$947,$948,$949,$950,$951,$952,$953,$954,$955,$956,$957,$958,$959,$960,$961,$962,$963,$964,$965,$966,$967,$968,$969,$970,$971,$972,$973,$974,$975,$976,$977,$978,$979,$980,$981,$982,$983,$984,$985,$986,$987,$988,$989,$990,$991,$992,$993,$994,$995,$996,$997,$998,$999,$1000,$1001,$1002,$1003,$1004,$1005,$1006,$1007,$1008,$1009,$1010,$1011,$1012,$1013,$1014,$1015,$1016,$1017,$1018,$1019,$1020,$1021,$1022,$1023,$1024,$1025,$1026,$1027,$1028,$1029,$1030,$1031,$1032,$1033,$1034,$1035,$1036,$1037,$1038,$1039,$1040,$1041,$1042,$1043,$1044,$1045,$1046,$1047,$1048,$1049,$1050,$1051,$1052,$1053,$1054,$1055,$1056,$1057,$1058,$1059,$1060,$1061,$1062,$1063,$1064,$1065,$1066,$1067,$1068,$1069,$1070,$1071,$1072,$1073,$1074,$1075,$1076,$1077,$1078,$1079,$1080,$1081,$1082,$1083,$1084,$1085,$1086,$1087,$1088,$1089,$1090,$1091,$1092,$1093,$1094,$1095,$1096,$1097,$1098,$1099,$1100,$1101,$1102,$1103,$1104,$1105,$1106,$1107,$1108,$1109,$1110,$1111,$1112,$1113,$1114,$1115,$1116,$1117,$1118,$1119,$1120,$1121,$1122,$1123,$1124,$1125,$1126,$1127,$1128,$1129,$1130,$1131,$1132,$1133,$1134,$1135,$1136,$1137,$1138,$1139,$1140,$1141,$1142,$1143,$1144,$1145,$1146,$1147,$1148,$1149,$1150,$1151,$1152,$1153,$1154,$1155,$1156,$1157,$1158,$1159,$1160,$1161,$1162,$1163,$1164,$1165,$1166,$1167,$1168,$1169,$1170,$1171,$1172,$1173,$1174,$1175,$1176,$1177,$1178,$1179,$1180,$1181,$1182,$1183,$1184,$1185,$1186,$1187,$1188,$1189,$1190,$1191,$1192,$1193,$1194,$1195,$1196,$1197,$1198,$1199,$1200,$1201,$1202,$1203,$1204,$1205,$1206,$1207,$1208,$1209,$1210,$1211,$1212,$1213,$1214,$1215,$1216,$1217,$1218,$1219,$1220,$1221,$1222,$1223,$1224,$1225,$1226,$1227,$1228,$1229,$1230,$1231,$1232,$1233,$1234,$1235,$1236,$1237,$1238,$1239,$1240,$1241,$1242,$1243,$1244,$1245,$1246,$1247,$1248,$1249,$1250,$1251,$1252,$1253,$1254,$1255,$1256,$1257,$1258,$1259,$1260,$1261,$1262,$1263,$1264,$1265,$1266,$1267,$1268,$1269,$1270,$1271,$1272,$1273,$1274,$1275,$1276,$1277,$1278,$1279,$1280,$1281,$1282,$1283,$1284,$1285,$1286,$1287,$1288,$1289,$1290,$1291,$1292,$1293,$1294,$1295,$1296,$1297,$1298,$1299,$1300,$1301,$1302,$1303,$1304,$1305,$1306,$1307,$1308,$1309,$1310,$1311,$1312,$1313,$1314,$1315,$1316,$1317,$1318,$1319,$1320,$1321,$1322,$1323,$1324,$1325,$1326,$1327,$1328,$1329,$1330,$1331,$1332,$1333,$1334,$1335,$1336,$1337,$1338,$1339,$1340,$1341,$1342,$1343,$1344,$1345,$1346,$1347,$1348,$1349,$1350,$1351,$1352,$1353,$1354,$1355,$1356,$1357,$1358,$1359,$1360,$1361,$1362,$1363,$1364,$1365,$1366,$1367,$1368,$1369,$1370,$1371,$1372,$1373,$1374,$1375,$1376,$1377,$1378,$1379,$1380,$1381,$1382,$1383,$1384,$1385,$1386,$1387,$1388,$1389,$1390,$1391,$1392,$1393,$1394,$1395,$1396,$1397,$1398,$1399,$1400,$1401,$1402,$1403,$1404,$1405,$1406,$1407,$1408,$1409,$1410,$1411,$1412,$1413,$1414,$1415,$1416,$1417,$1418,$1419,$1420,$1421,$1422,$1423,$1424,$1425,$1426,$1427,$1428,$1429,$1430,$1431,$1432,$1433,$1434,$1435,$1436,$1437,$1438,$1439,$1440,$1441,$1442,$1443,$1444,$1445,$1446,$1447,$1448,$1449,$1450,$1451,$1452,$1453,$1454,$1455,$1456,$1457,$1458,$1459,$1460,$1461,$1462,$1463,$1464,$1465,$1466,$1467,$1468,$1469,$1470,$1471,$1472,$1473,$1474,$1475,$1476,$1477,$1478,$1479,$1480,$1481,$1482,$1483,$1484,$1485,$1486,$1487,$1488,$1489,$1490,$1491,$1492,$1493,$1494,$1495,$1496,$1497,$1498,$1499,$1500,$1501,$1502,$1503,$1504,$1505,$1506,$1507,$1508,$1509,$1510,$1511,$1512,$1513,$1514,$1515,$1516,$1517,$1518,$1519,$1520,$1521,$1522,$1523,$1524,$1525,$1526,$1527,$1528,$1529,$1530,$1531,$1532,$1533,$1534,$1535,$1536,$1537,$1538,$1539,$1540,$1541,$1542,$1543,$1544,$1545,$1546,$1547,$1548,$1549,$1550,$1551,$1552,$1553,$1554,$1555,$1556,$1557,$1558,$1559,$1560,$1561,$1562,$1563,$1564,$1565,$1566,$1567,$1568,$1569,$1570,$1571,$1572,$1573,$1574,$1575,$1576,$1577,$1578,$1579,$1580,$1581,$1582,$1583,$1584,$1585,$1586,$1587,$1588,$1589,$1590,$1591,$1592,$1593,$1594,$1595,$1596,$1597,$1598,$1599,$1600,$1601,$1602,$1603,$1604,$1605,$1606,$1607,$1608,$1609,$1610,$1611,$1612,$1613,$1614,$1615,$1616,$1617,$1618,$1619,$1620,$1621,$1622,$1623,$1624,$1625,$1626,$1627,$1628,$1629,$1630,$1631,$1632,$1633,$1634,$1635,$1636,$1637,$1638,$1639,$1640,$1641,$1642,$1643,$1644,$1645,$1646,$1647,$1648,$1649,$1650,$1651,$1652,$1653,$1654,$1655,$1656,$1657,$1658,$1659,$1660,$1661,$1662,$1663,$1664,$1665,$1666,$1667,$1668,$1669,$1670,$1671,$1672,$1673,$1674,$1675,$1676,$1677,$1678,$1679,$1680,$1681,$1682,$1683,$1684,$1685,$1686,$1687,$1688,$1689,$1690,$1691,$1692,$1693,$1694,$1695,$1696,$1697,$1698,$1699,$1700,$1701,$1702,$1703,$1704,$1705,$1706,$1707,$1708,$1709,$1710,$1711,$1712,$1713,$1714,$1715,$1716,$1717,$1718,$1719,$1720,$1721,$1722,$1723,$1724,$1725,$1726,$1727,$1728,$1729,$1730,$1731,$1732,$1733,$1734,$1735,$1736,$1737,$1738,$1739,$1740,$1741,$1742,$1743,$1744,$1745,$1746,$1747,$1748,$1749,$1750,$1751,$1752,$1753,$1754,$1755,$1756,$1757,$1758,$1759,$1760,$1761,$1762,$1763,$1764,$1765,$1766,$1767,$1768,$1769,$1770,$1771,$1772,$1773,$1774,$1775,$1776,$1777,$1778,$1779,$1780,$1781,$1782,$1783,$1784,$1785,$1786,$1787,$1788,$1789,$1790,$1791,$1792,$1793,$1794,$1795,$1796,$1797,$1798,$1799,$1800,$1801,$1802,$1803,$1804,$1805,$1806,$1807,$1808,$1809,$1810,$1811,$1812,$1813,$1814,$1815,$1816,$1817,$1818,$1819,$1820,$1821,$1822,$1823,$1824,$1825,$1826,$1827,$1828,$1829,$1830,$1831,$1832,$1833,$1834,$1835,$1836,$1837,$1838,$1839,$1840,$1841,$1842,$1843,$1844,$1845,$1846,$1847,$1848,$1849,$1850,$1851,$1852,$1853,$1854,$1855,$1856,$1857,$1858,$1859,$1860,$1861,$1862,$1863,$1864,$1865,$1866,$1867,$1868,$1869,$1870,$1871,$1872,$1873,$1874,$1875,$1876,$1877,$1878,$1879,$1880,$1881,$1882,$1883,$1884,$1885,$1886,$1887,$1888,$1889,$1890,$1891,$1892,$1893,$1894,$1895,$1896,$1897,$1898,$1899,$1900,$1901,$1902,$1903,$1904,$1905,$1906,$1907,$1908,$1909,$1910,$1911,$1912,$1913,$1914,$1915,$1916,$1917,$1918,$1919,$1920,$1921,$1922,$1923,$1924,$1925,$1926,$1927,$1928,$1929,$1930,$1931,$1932,$1933,$1934,$1935,$1936,$1937,$1938,$1939,$1940,$1941,$1942,$1943,$1944,$1945,$1946,$1947,$1948,$1949,$1950,$1951,$1952,$1953,$1954,$1955,$1956,$1957,$1958,$1959,$1960,$1961,$1962,$1963,$1964,$1965,$1966,$1967,$1968,$1969,$1970,$1971,$1972,$1973,$1974,$1975,$1976,$1977,$1978,$1979,$1980,$1981,$1982,$1983,$1984,$1985,$1986,$1987,$1988,$1989,$1990,$1991,$1992,$1993,$1994,$1995,$1996,$1997,$1998,$1999,$2000) OFFSET $2001
+-- values: ["84", "185", "286", "362", "463", "564", "665", "766", "867", "968", "1069", "1170", "1271", "1372", "1448", "1549", "1650", "1751", "1852", "1953", "2054", "2155", "2256", "2357", "2458", "2534", "2635", "2736", "2837", "2938", "3039", "3140", "3241", "3342", "3443", "3544", "3620", "3721", "3822", "3923", "4024", "4125", "4226", "4327", "4428", "4529", "4630", "4706", "4807", "4908", "5009", "5110", "5211", "5312", "5413", "5514", "5615", "5716", "5817", "5893", "5994", "6095", "6196", "6297", "6398", "6499", "6600", "6701", "6802", "6903", "6979", "7080", "7181", "7282", "7383", "7484", "7585", "7686", "7787", "7888", "7989", "8065", "8166", "8267", "8368", "8469", "8570", "8671", "8772", "8873", "8974", "9075", "9151", "9252", "9353", "9454", "9555", "9656", "9757", "9858", "9959", "10060", "10161", "10237", "10338", "10439", "10540", "10641", "10742", "10843", "10944", "11045", "11146", "11247", "11424", "11525", "11626", "11727", "11828", "11929", "12030", "12131", "12232", "12333", "12434", "12510", "12611", "12712", "12813", "12914", "13015", "13116", "13217", "13318", "13419", "13520", "13596", "13697", "13798", "13899", "14000", "14101", "14202", "14303", "14404", "14505", "14606", "14682", "14783", "14884", "14985", "15086", "15187", "15288", "15389", "15490", "15591", "15692", "15768", "15869", "15970", "16071", "16172", "16273", "16374", "16475", "16576", "16677", "16778", "16955", "17056", "17157", "17258", "17359", "17460", "17561", "17662", "17763", "17864", "17965", "18041", "18142", "18243", "18344", "18445", "18546", "18647", "18748", "18849", "18950", "19051", "19127", "19228", "19329", "19430", "19531", "19632", "19733", "19834", "19935", "20036", "20137", "20213", "20314", "20415", "20516", "20617", "20718", "20819", "20920", "21021", "21122", "21223", "21299", "21400", "21501", "21602", "21703", "21804", "21905", "22006", "22107", "22208", "22309", "22486", "22587", "22688", "22789", "22890", "22991", "23092", "23193", "23294", "23395", "23496", "23572", "23673", "23774", "23875", "23976", "24077", "24178", "24279", "24380", "24481", "24582", "24658", "24759", "24860", "24961", "25062", "25163", "25264", "25365", "25466", "25567", "25668", "25744", "25845", "25946", "26047", "26148", "26249", "26350", "26451", "26552", "26653", "26754", "26830", "26931", "27032", "27133", "27234", "27335", "27436", "27537", "27638", "27739", "27840", "27916", "28017", "28118", "28219", "28320", "28421", "28522", "28623", "28724", "28825", "28926", "29103", "29204", "29305", "29406", "29507", "29608", "29709", "29810", "29911", "30012", "30113", "30189", "30290", "30391", "30492", "30593", "30694", "30795", "30896", "30997", "31098", "31199", "31275", "31376", "31477", "31578", "31679", "31780", "31881", "31982", "32083", "32184", "32285", "32361", "32462", "32563", "32664", "32765", "32866", "32967", "33068", "33169", "33270", "33371", "33447", "33548", "33649", "33750", "33851", "33952", "34053", "34154", "34255", "34356", "34457", "34634", "34735", "34836", "34937", "35038", "35139", "35240", "35341", "35442", "35543", "35644", "35720", "35821", "35922", "36023", "36124", "36225", "36326", "36427", "36528", "36629", "36730", "36806", "36907", "37008", "37109", "37210", "37311", "37412", "37513", "37614", "37715", "37816", "37892", "37993", "38094", "38195", "38296", "38397", "38498", "38599", "38700", "38801", "38902", "38978", "39079", "39180", "39281", "39382", "39483", "39584", "39685", "39786", "39887", "39988", "40165", "40266", "40367", "40468", "40569", "40670", "40771", "40872", "40973", "41074", "41175", "41251", "41352", "41453", "41554", "41655", "41756", "41857", "41958", "42059", "42160", "42261", "42337", "42438", "42539", "42640", "42741", "42842", "42943", "43044", "43145", "43246", "43347", "43423", "43524", "43625", "43726", "43827", "43928", "44029", "44130", "44231", "44332", "44433", "44509", "44610", "44711", "44812", "44913", "45014", "45115", "45216", "45317", "45418", "45519", "45595", "45696", "45797", "45898", "45999", "46100", "46201", "46302", "46403", "46504", "46605", "46782", "46883", "46984", "47085", "47186", "47287", "47388", "47489", "47590", "47691", "47792", "47868", "47969", "48070", "48171", "48272", "48373", "48474", "48575", "48676", "48777", "48878", "48954", "49055", "49156", "49257", "49358", "49459", "49560", "49661", "49762", "49863", "49964", "50040", "50141", "50242", "50343", "50444", "50545", "50646", "50747", "50848", "50949", "51050", "51126", "51227", "51328", "51429", "51530", "51631", "51732", "51833", "51934", "52035", "52136", "52313", "52414", "52515", "52616", "52717", "52818", "52919", "53020", "53121", "53222", "53323", "53399", "53500", "53601", "53702", "53803", "53904", "54005", "54106", "54207", "54308", "54409", "54485", "54586", "54687", "54788", "54889", "54990", "55091", "55192", "55293", "55394", "55495", "55571", "55672", "55773", "55874", "55975", "56076", "56177", "56278", "56379", "56480", "56581", "56657", "56758", "56859", "56960", "57061", "57162", "57263", "57364", "57465", "57566", "57667", "57844", "57945", "58046", "58147", "58248", "58349", "58450", "58551", "58652", "58753", "58854", "58930", "59031", "59132", "59233", "59334", "59435", "59536", "59637", "59738", "59839", "59940", "60016", "60117", "60218", "60319", "60420", "60521", "60622", "60723", "60824", "60925", "61026", "61102", "61203", "61304", "61405", "61506", "61607", "61708", "61809", "61910", "62011", "62112", "62188", "62289", "62390", "62491", "62592", "62693", "62794", "62895", "62996", "63097", "63198", "63274", "63375", "63476", "63577", "63678", "63779", "63880", "63981", "64082", "64183", "64284", "64385", "64461", "64562", "64663", "64764", "64865", "64966", "65067", "65168", "65269", "65370", "65471", "65547", "65648", "65749", "65850", "65951", "66052", "66153", "66254", "66355", "66456", "66557", "66633", "66734", "66835", "66936", "67037", "67138", "67239", "67340", "67441", "67542", "67643", "67719", "67820", "67921", "68022", "68123", "68224", "68325", "68426", "68527", "68628", "68729", "68805", "68906", "69007", "69108", "69209", "69310", "69411", "69512", "69613", "69714", "69815", "69992", "70093", "70194", "70295", "70396", "70497", "70598", "70699", "70800", "70901", "71002", "71078", "71179", "71280", "71381", "71482", "71583", "71684", "71785", "71886", "71987", "72088", "72164", "72265", "72366", "72467", "72568", "72669", "72770", "72871", "72972", "73073", "73174", "73250", "73351", "73452", "73553", "73654", "73755", "73856", "73957", "74058", "74159", "74260", "74336", "74437", "74538", "74639", "74740", "74841", "74942", "75043", "75144", "75245", "75346", "75523", "75624", "75725", "75826", "75927", "76028", "76129", "76230", "76331", "76432", "76533", "76609", "76710", "76811", "76912", "77013", "77114", "77215", "77316", "77417", "77518", "77619", "77695", "77796", "77897", "77998", "78099", "78200", "78301", "78402", "78503", "78604", "78705", "78781", "78882", "78983", "79084", "79185", "79286", "79387", "79488", "79589", "79690", "79791", "79867", "79968", "80069", "80170", "80271", "80372", "80473", "80574", "80675", "80776", "80877", "80953", "81054", "81155", "81256", "81357", "81458", "81559", "81660", "81761", "81862", "81963", "82064", "82140", "82241", "82342", "82443", "82544", "82645", "82746", "82847", "82948", "83049", "83150", "83226", "83327", "83428", "83529", "83630", "83731", "83832", "83933", "84034", "84135", "84236", "84312", "84413", "84514", "84615", "84716", "84817", "84918", "85019", "85120", "85221", "85322", "85398", "85499", "85600", "85701", "85802", "85903", "86004", "86105", "86206", "86307", "86408", "86484", "86585", "86686", "86787", "86888", "86989", "87090", "87191", "87292", "87393", "87494", "87671", "87772", "87873", "87974", "88075", "88176", "88277", "88378", "88479", "88580", "88681", "88757", "88858", "88959", "89060", "89161", "89262", "89363", "89464", "89565", "89666", "89767", "89843", "89944", "90045", "90146", "90247", "90348", "90449", "90550", "90651", "90752", "90853", "90929", "91030", "91131", "91232", "91333", "91434", "91535", "91636", "91737", "91838", "91939", "92015", "92116", "92217", "92318", "92419", "92520", "92621", "92722", "92823", "92924", "93025", "93202", "93303", "93404", "93505", "93606", "93707", "93808", "93909", "94010", "94111", "94212", "94288", "94389", "94490", "94591", "94692", "94793", "94894", "94995", "95096", "95197", "95298", "95374", "95475", "95576", "95677", "95778", "95879", "95980", "96081", "96182", "96283", "96384", "96460", "96561", "96662", "96763", "96864", "96965", "97066", "97167", "97268", "97369", "97470", "97546", "97647", "97748", "97849", "97950", "98051", "98152", "98253", "98354", "98455", "98556", "98632", "98733", "98834", "98935", "99036", "99137", "99238", "99339", "99440", "99541", "99642", "99743", "99819", "99920", "100021", "100122", "100223", "100324", "100425", "100526", "100627", "100728", "100829", "100905", "101006", "101107", "101208", "101309", "101410", "101511", "101612", "101713", "101814", "101915", "101991", "102092", "102193", "102294", "102395", "102496", "102597", "102698", "102799", "102900", "103001", "103077", "103178", "103279", "103380", "103481", "103582", "103683", "103784", "103885", "103986", "104087", "104163", "104264", "104365", "104466", "104567", "104668", "104769", "104870", "104971", "105072", "105173", "105350", "105451", "105552", "105653", "105754", "105855", "105956", "106057", "106158", "106259", "106360", "106436", "106537", "106638", "106739", "106840", "106941", "107042", "107143", "107244", "107345", "107446", "107522", "107623", "107724", "107825", "107926", "108027", "108128", "108229", "108330", "108431", "108532", "108608", "108709", "108810", "108911", "109012", "109113", "109214", "109315", "109416", "109517", "109618", "109694", "109795", "109896", "109997", "110098", "110199", "110300", "110401", "110502", "110603", "110704", "110881", "110982", "111083", "111184", "111285", "111386", "111487", "111588", "111689", "111790", "111891", "111967", "112068", "112169", "112270", "112371", "112472", "112573", "112674", "112775", "112876", "112977", "113053", "113154", "113255", "113356", "113457", "113558", "113659", "113760", "113861", "113962", "114063", "114139", "114240", "114341", "114442", "114543", "114644", "114745", "114846", "114947", "115048", "115149", "115225", "115326", "115427", "115528", "115629", "115730", "115831", "115932", "116033", "116134", "116235", "116311", "116412", "116513", "116614", "116715", "116816", "116917", "117018", "117119", "117220", "117321", "117422", "117498", "117599", "117700", "117801", "117902", "118003", "118104", "118205", "118306", "118407", "118508", "118584", "118685", "118786", "118887", "118988", "119089", "119190", "119291", "119392", "119493", "119594", "119670", "119771", "119872", "119973", "120074", "120175", "120276", "120377", "120478", "120579", "120680", "120756", "120857", "120958", "121059", "121160", "121261", "121362", "121463", "121564", "121665", "121766", "121842", "121943", "122044", "122145", "122246", "122347", "122448", "122549", "122650", "122751", "122852", "123029", "123130", "123231", "123332", "123433", "123534", "123635", "123736", "123837", "123938", "124039", "124115", "124216", "124317", "124418", "124519", "124620", "124721", "124822", "124923", "125024", "125125", "125201", "125302", "125403", "125504", "125605", "125706", "125807", "125908", "126009", "126110", "126211", "126287", "126388", "126489", "126590", "126691", "126792", "126893", "126994", "127095", "127196", "127297", "127373", "127474", "127575", "127676", "127777", "127878", "127979", "128080", "128181", "128282", "128383", "128560", "128661", "128762", "128863", "128964", "129065", "129166", "129267", "129368", "129469", "129570", "129646", "129747", "129848", "129949", "130050", "130151", "130252", "130353", "130454", "130555", "130656", "130732", "130833", "130934", "131035", "131136", "131237", "131338", "131439", "131540", "131641", "131742", "131818", "131919", "132020", "132121", "132222", "132323", "132424", "132525", "132626", "132727", "132828", "132904", "133005", "133106", "133207", "133308", "133409", "133510", "133611", "133712", "133813", "133914", "133990", "134091", "134192", "134293", "134394", "134495", "134596", "134697", "134798", "134899", "135000", "135101", "135177", "135278", "135379", "135480", "135581", "135682", "135783", "135884", "135985", "136086", "136187", "136263", "136364", "136465", "136566", "136667", "136768", "136869", "136970", "137071", "137172", "137273", "137349", "137450", "137551", "137652", "137753", "137854", "137955", "138056", "138157", "138258", "138359", "138435", "138536", "138637", "138738", "138839", "138940", "139041", "139142", "139243", "139344", "139445", "139521", "139622", "139723", "139824", "139925", "140026", "140127", "140228", "140329", "140430", "140531", "140708", "140809", "140910", "141011", "141112", "141213", "141314", "141415", "141516", "141617", "141718", "141794", "141895", "141996", "142097", "142198", "142299", "142400", "142501", "142602", "142703", "142804", "142880", "142981", "143082", "143183", "143284", "143385", "143486", "143587", "143688", "143789", "143890", "143966", "144067", "144168", "144269", "144370", "144471", "144572", "144673", "144774", "144875", "144976", "145052", "145153", "145254", "145355", "145456", "145557", "145658", "145759", "145860", "145961", "146062", "146239", "146340", "146441", "146542", "146643", "146744", "146845", "146946", "147047", "147148", "147249", "147325", "147426", "147527", "147628", "147729", "147830", "147931", "148032", "148133", "148234", "148335", "148411", "148512", "148613", "148714", "148815", "148916", "149017", "149118", "149219", "149320", "149421", "149497", "149598", "149699", "149800", "149901", "150002", "150103", "150204", "150305", "150406", "150507", "150583", "150684", "150785", "150886", "150987", "151088", "151189", "151290", "151391", "151492", "151593", "151669", "151770", "151871", "151972", "152073", "152174", "152275", "152376", "152477", "152578", "152679", "152780", "152856", "152957", "153058", "153159", "153260", "153361", "153462", "153563", "153664", "153765", "153866", "153942", "154043", "154144", "154245", "154346", "154447", "154548", "154649", "154750", "154851", "154952", "155028", "155129", "155230", "155331", "155432", "155533", "155634", "155735", "155836", "155937", "156038", "156114", "156215", "156316", "156417", "156518", "156619", "156720", "156821", "156922", "157023", "157124", "157200", "157301", "157402", "157503", "157604", "157705", "157806", "157907", "158008", "158109", "158210", "158387", "158488", "158589", "158690", "158791", "158892", "158993", "159094", "159195", "159296", "159397", "159473", "159574", "159675", "159776", "159877", "159978", "160079", "160180", "160281", "160382", "160483", "160559", "160660", "160761", "160862", "160963", "161064", "161165", "161266", "161367", "161468", "161569", "161645", "161746", "161847", "161948", "162049", "162150", "162251", "162352", "162453", "162554", "162655", "162731", "162832", "162933", "163034", "163135", "163236", "163337", "163438", "163539", "163640", "163741", "163918", "164019", "164120", "164221", "164322", "164423", "164524", "164625", "164726", "164827", "164928", "165004", "165105", "165206", "165307", "165408", "165509", "165610", "165711", "165812", "165913", "166014", "166090", "166191", "166292", "166393", "166494", "166595", "166696", "166797", "166898", "166999", "167100", "167176", "167277", "167378", "167479", "167580", "167681", "167782", "167883", "167984", "168085", "168186", "168262", "168363", "168464", "168565", "168666", "168767", "168868", "168969", "169070", "169171", "169272", "169348", "169449", "169550", "169651", "169752", "169853", "169954", "170055", "170156", "170257", "170358", "170459", "170535", "170636", "170737", "170838", "170939", "171040", "171141", "171242", "171343", "171444", "171545", "171621", "171722", "171823", "171924", "172025", "172126", "172227", "172328", "172429", "172530", "172631", "172707", "172808", "172909", "173010", "173111", "173212", "173313", "173414", "173515", "173616", "173717", "173793", "173894", "173995", "174096", "174197", "174298", "174399", "174500", "174601", "174702", "174803", "174879", "174980", "175081", "175182", "175283", "175384", "175485", "175586", "175687", "175788", "175889", "176066", "176167", "176268", "176369", "176470", "176571", "176672", "176773", "176874", "176975", "177076", "177152", "177253", "177354", "177455", "177556", "177657", "177758", "177859", "177960", "178061", "178162", "178238", "178339", "178440", "178541", "178642", "178743", "178844", "178945", "179046", "179147", "179248", "179324", "179425", "179526", "179627", "179728", "179829", "179930", "180031", "180132", "180233", "180334", "180410", "180511", "180612", "180713", "180814", "180915", "181016", "181117", "181218", "181319", "181420", "181597", "181698", "181799", "181900", "182001", "182102", "182203", "182304", "182405", "182506", "182607", "182683", "182784", "182885", "182986", "183087", "183188", "183289", "183390", "183491", "183592", "183693", "183769", "183870", "183971", "184072", "184173", "184274", "184375", "184476", "184577", "184678", "184779", "184855", "184956", "185057", "185158", "185259", "185360", "185461", "185562", "185663", "185764", "185865", "185941", "186042", "186143", "186244", "186345", "186446", "186547", "186648", "186749", "186850", "186951", "187027", "187128", "187229", "187330", "187431", "187532", "187633", "187734", "187835", "187936", "188037", "188138", "188214", "188315", "188416", "188517", "188618", "188719", "188820", "188921", "189022", "189123", "189224", "189300", "189401", "189502", "189603", "189704", "189805", "189906", "190007", "190108", "190209", "190310", "190386", "190487", "190588", "190689", "190790", "190891", "190992", "191093", "191194", "191295", "191396", "191472", "191573", "191674", "191775", "191876", "191977", "192078", "192179", "192280", "192381", "192482", "192558", "192659", "192760", "192861", "192962", "193063", "193164", "193265", "193366", "193467", "193568", "193745", "193846", "193947", "194048", "194149", "194250", "194351", "194452", "194553", "194654", "194755", "194831", "194932", "195033", "195134", "195235", "195336", "195437", "195538", "195639", "195740", "195841", "195917", "196018", "196119", "196220", "196321", "196422", "196523", "196624", "196725", "196826", "196927", "197003", "197104", "197205", "197306", "197407", "197508", "197609", "197710", "197811", "197912", "198013", "198089", "198190", "198291", "198392", "198493", "198594", "198695", "198796", "198897", "198998", "199099", "199276", "199377", "199478", "199579", "199680", "199781", "199882", "199983", "0"]
+
+Index Only Scan using bench_parents_pkey on bench_parents  (cost=0.42..3079.00 rows=2000 width=4) (actual time=0.056..2.311 rows=2000 loops=1)
+  Index Cond: (parent_id = ANY ('{84,185,286,362,463,564,665,766,867,968,1069,1170,1271,1372,1448,1549,1650,1751,1852,1953,2054,2155,2256,2357,2458,2534,2635,2736,2837,2938,3039,3140,3241,3342,3443,3544,3620,3721,3822,3923,4024,4125,4226,4327,4428,4529,4630,4706,4807,4908,5009,5110,5211,5312,5413,5514,5615,5716,5817,5893,5994,6095,6196,6297,6398,6499,6600,6701,6802,6903,6979,7080,7181,7282,7383,7484,7585,7686,7787,7888,7989,8065,8166,8267,8368,8469,8570,8671,8772,8873,8974,9075,9151,9252,9353,9454,9555,9656,9757,9858,9959,10060,10161,10237,10338,10439,10540,10641,10742,10843,10944,11045,11146,11247,11424,11525,11626,11727,11828,11929,12030,12131,12232,12333,12434,12510,12611,12712,12813,12914,13015,13116,13217,13318,13419,13520,13596,13697,13798,13899,14000,14101,14202,14303,14404,14505,14606,14682,14783,14884,14985,15086,15187,15288,15389,15490,15591,15692,15768,15869,15970,16071,16172,16273,16374,16475,16576,16677,16778,16955,17056,17157,17258,17359,17460,17561,17662,17763,17864,17965,18041,18142,18243,18344,18445,18546,18647,18748,18849,18950,19051,19127,19228,19329,19430,19531,19632,19733,19834,19935,20036,20137,20213,20314,20415,20516,20617,20718,20819,20920,21021,21122,21223,21299,21400,21501,21602,21703,21804,21905,22006,22107,22208,22309,22486,22587,22688,22789,22890,22991,23092,23193,23294,23395,23496,23572,23673,23774,23875,23976,24077,24178,24279,24380,24481,24582,24658,24759,24860,24961,25062,25163,25264,25365,25466,25567,25668,25744,25845,25946,26047,26148,26249,26350,26451,26552,26653,26754,26830,26931,27032,27133,27234,27335,27436,27537,27638,27739,27840,27916,28017,28118,28219,28320,28421,28522,28623,28724,28825,28926,29103,29204,29305,29406,29507,29608,29709,29810,29911,30012,30113,30189,30290,30391,30492,30593,30694,30795,30896,30997,31098,31199,31275,31376,31477,31578,31679,31780,31881,31982,32083,32184,32285,32361,32462,32563,32664,32765,32866,32967,33068,33169,33270,33371,33447,33548,33649,33750,33851,33952,34053,34154,34255,34356,34457,34634,34735,34836,34937,35038,35139,35240,35341,35442,35543,35644,35720,35821,35922,36023,36124,36225,36326,36427,36528,36629,36730,36806,36907,37008,37109,37210,37311,37412,37513,37614,37715,37816,37892,37993,38094,38195,38296,38397,38498,38599,38700,38801,38902,38978,39079,39180,39281,39382,39483,39584,39685,39786,39887,39988,40165,40266,40367,40468,40569,40670,40771,40872,40973,41074,41175,41251,41352,41453,41554,41655,41756,41857,41958,42059,42160,42261,42337,42438,42539,42640,42741,42842,42943,43044,43145,43246,43347,43423,43524,43625,43726,43827,43928,44029,44130,44231,44332,44433,44509,44610,44711,44812,44913,45014,45115,45216,45317,45418,45519,45595,45696,45797,45898,45999,46100,46201,46302,46403,46504,46605,46782,46883,46984,47085,47186,47287,47388,47489,47590,47691,47792,47868,47969,48070,48171,48272,48373,48474,48575,48676,48777,48878,48954,49055,49156,49257,49358,49459,49560,49661,49762,49863,49964,50040,50141,50242,50343,50444,50545,50646,50747,50848,50949,51050,51126,51227,51328,51429,51530,51631,51732,51833,51934,52035,52136,52313,52414,52515,52616,52717,52818,52919,53020,53121,53222,53323,53399,53500,53601,53702,53803,53904,54005,54106,54207,54308,54409,54485,54586,54687,54788,54889,54990,55091,55192,55293,55394,55495,55571,55672,55773,55874,55975,56076,56177,56278,56379,56480,56581,56657,56758,56859,56960,57061,57162,57263,57364,57465,57566,57667,57844,57945,58046,58147,58248,58349,58450,58551,58652,58753,58854,58930,59031,59132,59233,59334,59435,59536,59637,59738,59839,59940,60016,60117,60218,60319,60420,60521,60622,60723,60824,60925,61026,61102,61203,61304,61405,61506,61607,61708,61809,61910,62011,62112,62188,62289,62390,62491,62592,62693,62794,62895,62996,63097,63198,63274,63375,63476,63577,63678,63779,63880,63981,64082,64183,64284,64385,64461,64562,64663,64764,64865,64966,65067,65168,65269,65370,65471,65547,65648,65749,65850,65951,66052,66153,66254,66355,66456,66557,66633,66734,66835,66936,67037,67138,67239,67340,67441,67542,67643,67719,67820,67921,68022,68123,68224,68325,68426,68527,68628,68729,68805,68906,69007,69108,69209,69310,69411,69512,69613,69714,69815,69992,70093,70194,70295,70396,70497,70598,70699,70800,70901,71002,71078,71179,71280,71381,71482,71583,71684,71785,71886,71987,72088,72164,72265,72366,72467,72568,72669,72770,72871,72972,73073,73174,73250,73351,73452,73553,73654,73755,73856,73957,74058,74159,74260,74336,74437,74538,74639,74740,74841,74942,75043,75144,75245,75346,75523,75624,75725,75826,75927,76028,76129,76230,76331,76432,76533,76609,76710,76811,76912,77013,77114,77215,77316,77417,77518,77619,77695,77796,77897,77998,78099,78200,78301,78402,78503,78604,78705,78781,78882,78983,79084,79185,79286,79387,79488,79589,79690,79791,79867,79968,80069,80170,80271,80372,80473,80574,80675,80776,80877,80953,81054,81155,81256,81357,81458,81559,81660,81761,81862,81963,82064,82140,82241,82342,82443,82544,82645,82746,82847,82948,83049,83150,83226,83327,83428,83529,83630,83731,83832,83933,84034,84135,84236,84312,84413,84514,84615,84716,84817,84918,85019,85120,85221,85322,85398,85499,85600,85701,85802,85903,86004,86105,86206,86307,86408,86484,86585,86686,86787,86888,86989,87090,87191,87292,87393,87494,87671,87772,87873,87974,88075,88176,88277,88378,88479,88580,88681,88757,88858,88959,89060,89161,89262,89363,89464,89565,89666,89767,89843,89944,90045,90146,90247,90348,90449,90550,90651,90752,90853,90929,91030,91131,91232,91333,91434,91535,91636,91737,91838,91939,92015,92116,92217,92318,92419,92520,92621,92722,92823,92924,93025,93202,93303,93404,93505,93606,93707,93808,93909,94010,94111,94212,94288,94389,94490,94591,94692,94793,94894,94995,95096,95197,95298,95374,95475,95576,95677,95778,95879,95980,96081,96182,96283,96384,96460,96561,96662,96763,96864,96965,97066,97167,97268,97369,97470,97546,97647,97748,97849,97950,98051,98152,98253,98354,98455,98556,98632,98733,98834,98935,99036,99137,99238,99339,99440,99541,99642,99743,99819,99920,100021,100122,100223,100324,100425,100526,100627,100728,100829,100905,101006,101107,101208,101309,101410,101511,101612,101713,101814,101915,101991,102092,102193,102294,102395,102496,102597,102698,102799,102900,103001,103077,103178,103279,103380,103481,103582,103683,103784,103885,103986,104087,104163,104264,104365,104466,104567,104668,104769,104870,104971,105072,105173,105350,105451,105552,105653,105754,105855,105956,106057,106158,106259,106360,106436,106537,106638,106739,106840,106941,107042,107143,107244,107345,107446,107522,107623,107724,107825,107926,108027,108128,108229,108330,108431,108532,108608,108709,108810,108911,109012,109113,109214,109315,109416,109517,109618,109694,109795,109896,109997,110098,110199,110300,110401,110502,110603,110704,110881,110982,111083,111184,111285,111386,111487,111588,111689,111790,111891,111967,112068,112169,112270,112371,112472,112573,112674,112775,112876,112977,113053,113154,113255,113356,113457,113558,113659,113760,113861,113962,114063,114139,114240,114341,114442,114543,114644,114745,114846,114947,115048,115149,115225,115326,115427,115528,115629,115730,115831,115932,116033,116134,116235,116311,116412,116513,116614,116715,116816,116917,117018,117119,117220,117321,117422,117498,117599,117700,117801,117902,118003,118104,118205,118306,118407,118508,118584,118685,118786,118887,118988,119089,119190,119291,119392,119493,119594,119670,119771,119872,119973,120074,120175,120276,120377,120478,120579,120680,120756,120857,120958,121059,121160,121261,121362,121463,121564,121665,121766,121842,121943,122044,122145,122246,122347,122448,122549,122650,122751,122852,123029,123130,123231,123332,123433,123534,123635,123736,123837,123938,124039,124115,124216,124317,124418,124519,124620,124721,124822,124923,125024,125125,125201,125302,125403,125504,125605,125706,125807,125908,126009,126110,126211,126287,126388,126489,126590,126691,126792,126893,126994,127095,127196,127297,127373,127474,127575,127676,127777,127878,127979,128080,128181,128282,128383,128560,128661,128762,128863,128964,129065,129166,129267,129368,129469,129570,129646,129747,129848,129949,130050,130151,130252,130353,130454,130555,130656,130732,130833,130934,131035,131136,131237,131338,131439,131540,131641,131742,131818,131919,132020,132121,132222,132323,132424,132525,132626,132727,132828,132904,133005,133106,133207,133308,133409,133510,133611,133712,133813,133914,133990,134091,134192,134293,134394,134495,134596,134697,134798,134899,135000,135101,135177,135278,135379,135480,135581,135682,135783,135884,135985,136086,136187,136263,136364,136465,136566,136667,136768,136869,136970,137071,137172,137273,137349,137450,137551,137652,137753,137854,137955,138056,138157,138258,138359,138435,138536,138637,138738,138839,138940,139041,139142,139243,139344,139445,139521,139622,139723,139824,139925,140026,140127,140228,140329,140430,140531,140708,140809,140910,141011,141112,141213,141314,141415,141516,141617,141718,141794,141895,141996,142097,142198,142299,142400,142501,142602,142703,142804,142880,142981,143082,143183,143284,143385,143486,143587,143688,143789,143890,143966,144067,144168,144269,144370,144471,144572,144673,144774,144875,144976,145052,145153,145254,145355,145456,145557,145658,145759,145860,145961,146062,146239,146340,146441,146542,146643,146744,146845,146946,147047,147148,147249,147325,147426,147527,147628,147729,147830,147931,148032,148133,148234,148335,148411,148512,148613,148714,148815,148916,149017,149118,149219,149320,149421,149497,149598,149699,149800,149901,150002,150103,150204,150305,150406,150507,150583,150684,150785,150886,150987,151088,151189,151290,151391,151492,151593,151669,151770,151871,151972,152073,152174,152275,152376,152477,152578,152679,152780,152856,152957,153058,153159,153260,153361,153462,153563,153664,153765,153866,153942,154043,154144,154245,154346,154447,154548,154649,154750,154851,154952,155028,155129,155230,155331,155432,155533,155634,155735,155836,155937,156038,156114,156215,156316,156417,156518,156619,156720,156821,156922,157023,157124,157200,157301,157402,157503,157604,157705,157806,157907,158008,158109,158210,158387,158488,158589,158690,158791,158892,158993,159094,159195,159296,159397,159473,159574,159675,159776,159877,159978,160079,160180,160281,160382,160483,160559,160660,160761,160862,160963,161064,161165,161266,161367,161468,161569,161645,161746,161847,161948,162049,162150,162251,162352,162453,162554,162655,162731,162832,162933,163034,163135,163236,163337,163438,163539,163640,163741,163918,164019,164120,164221,164322,164423,164524,164625,164726,164827,164928,165004,165105,165206,165307,165408,165509,165610,165711,165812,165913,166014,166090,166191,166292,166393,166494,166595,166696,166797,166898,166999,167100,167176,167277,167378,167479,167580,167681,167782,167883,167984,168085,168186,168262,168363,168464,168565,168666,168767,168868,168969,169070,169171,169272,169348,169449,169550,169651,169752,169853,169954,170055,170156,170257,170358,170459,170535,170636,170737,170838,170939,171040,171141,171242,171343,171444,171545,171621,171722,171823,171924,172025,172126,172227,172328,172429,172530,172631,172707,172808,172909,173010,173111,173212,173313,173414,173515,173616,173717,173793,173894,173995,174096,174197,174298,174399,174500,174601,174702,174803,174879,174980,175081,175182,175283,175384,175485,175586,175687,175788,175889,176066,176167,176268,176369,176470,176571,176672,176773,176874,176975,177076,177152,177253,177354,177455,177556,177657,177758,177859,177960,178061,178162,178238,178339,178440,178541,178642,178743,178844,178945,179046,179147,179248,179324,179425,179526,179627,179728,179829,179930,180031,180132,180233,180334,180410,180511,180612,180713,180814,180915,181016,181117,181218,181319,181420,181597,181698,181799,181900,182001,182102,182203,182304,182405,182506,182607,182683,182784,182885,182986,183087,183188,183289,183390,183491,183592,183693,183769,183870,183971,184072,184173,184274,184375,184476,184577,184678,184779,184855,184956,185057,185158,185259,185360,185461,185562,185663,185764,185865,185941,186042,186143,186244,186345,186446,186547,186648,186749,186850,186951,187027,187128,187229,187330,187431,187532,187633,187734,187835,187936,188037,188138,188214,188315,188416,188517,188618,188719,188820,188921,189022,189123,189224,189300,189401,189502,189603,189704,189805,189906,190007,190108,190209,190310,190386,190487,190588,190689,190790,190891,190992,191093,191194,191295,191396,191472,191573,191674,191775,191876,191977,192078,192179,192280,192381,192482,192558,192659,192760,192861,192962,193063,193164,193265,193366,193467,193568,193745,193846,193947,194048,194149,194250,194351,194452,194553,194654,194755,194831,194932,195033,195134,195235,195336,195437,195538,195639,195740,195841,195917,196018,196119,196220,196321,196422,196523,196624,196725,196826,196927,197003,197104,197205,197306,197407,197508,197609,197710,197811,197912,198013,198089,198190,198291,198392,198493,198594,198695,198796,198897,198998,199099,199276,199377,199478,199579,199680,199781,199882,199983}'::integer[]))
+  Heap Fetches: 0
+  Buffers: shared hit=6004
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.893 ms
+Execution Time: 2.378 ms
+
+SELECT "public"."bench_children"."child_id", "public"."bench_children"."of_parent", "public"."bench_children"."amount", "public"."bench_children"."label" FROM "public"."bench_children" WHERE "public"."bench_children"."of_parent" IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50,$51,$52,$53,$54,$55,$56,$57,$58,$59,$60,$61,$62,$63,$64,$65,$66,$67,$68,$69,$70,$71,$72,$73,$74,$75,$76,$77,$78,$79,$80,$81,$82,$83,$84,$85,$86,$87,$88,$89,$90,$91,$92,$93,$94,$95,$96,$97,$98,$99,$100,$101,$102,$103,$104,$105,$106,$107,$108,$109,$110,$111,$112,$113,$114,$115,$116,$117,$118,$119,$120,$121,$122,$123,$124,$125,$126,$127,$128,$129,$130,$131,$132,$133,$134,$135,$136,$137,$138,$139,$140,$141,$142,$143,$144,$145,$146,$147,$148,$149,$150,$151,$152,$153,$154,$155,$156,$157,$158,$159,$160,$161,$162,$163,$164,$165,$166,$167,$168,$169,$170,$171,$172,$173,$174,$175,$176,$177,$178,$179,$180,$181,$182,$183,$184,$185,$186,$187,$188,$189,$190,$191,$192,$193,$194,$195,$196,$197,$198,$199,$200,$201,$202,$203,$204,$205,$206,$207,$208,$209,$210,$211,$212,$213,$214,$215,$216,$217,$218,$219,$220,$221,$222,$223,$224,$225,$226,$227,$228,$229,$230,$231,$232,$233,$234,$235,$236,$237,$238,$239,$240,$241,$242,$243,$244,$245,$246,$247,$248,$249,$250,$251,$252,$253,$254,$255,$256,$257,$258,$259,$260,$261,$262,$263,$264,$265,$266,$267,$268,$269,$270,$271,$272,$273,$274,$275,$276,$277,$278,$279,$280,$281,$282,$283,$284,$285,$286,$287,$288,$289,$290,$291,$292,$293,$294,$295,$296,$297,$298,$299,$300,$301,$302,$303,$304,$305,$306,$307,$308,$309,$310,$311,$312,$313,$314,$315,$316,$317,$318,$319,$320,$321,$322,$323,$324,$325,$326,$327,$328,$329,$330,$331,$332,$333,$334,$335,$336,$337,$338,$339,$340,$341,$342,$343,$344,$345,$346,$347,$348,$349,$350,$351,$352,$353,$354,$355,$356,$357,$358,$359,$360,$361,$362,$363,$364,$365,$366,$367,$368,$369,$370,$371,$372,$373,$374,$375,$376,$377,$378,$379,$380,$381,$382,$383,$384,$385,$386,$387,$388,$389,$390,$391,$392,$393,$394,$395,$396,$397,$398,$399,$400,$401,$402,$403,$404,$405,$406,$407,$408,$409,$410,$411,$412,$413,$414,$415,$416,$417,$418,$419,$420,$421,$422,$423,$424,$425,$426,$427,$428,$429,$430,$431,$432,$433,$434,$435,$436,$437,$438,$439,$440,$441,$442,$443,$444,$445,$446,$447,$448,$449,$450,$451,$452,$453,$454,$455,$456,$457,$458,$459,$460,$461,$462,$463,$464,$465,$466,$467,$468,$469,$470,$471,$472,$473,$474,$475,$476,$477,$478,$479,$480,$481,$482,$483,$484,$485,$486,$487,$488,$489,$490,$491,$492,$493,$494,$495,$496,$497,$498,$499,$500,$501,$502,$503,$504,$505,$506,$507,$508,$509,$510,$511,$512,$513,$514,$515,$516,$517,$518,$519,$520,$521,$522,$523,$524,$525,$526,$527,$528,$529,$530,$531,$532,$533,$534,$535,$536,$537,$538,$539,$540,$541,$542,$543,$544,$545,$546,$547,$548,$549,$550,$551,$552,$553,$554,$555,$556,$557,$558,$559,$560,$561,$562,$563,$564,$565,$566,$567,$568,$569,$570,$571,$572,$573,$574,$575,$576,$577,$578,$579,$580,$581,$582,$583,$584,$585,$586,$587,$588,$589,$590,$591,$592,$593,$594,$595,$596,$597,$598,$599,$600,$601,$602,$603,$604,$605,$606,$607,$608,$609,$610,$611,$612,$613,$614,$615,$616,$617,$618,$619,$620,$621,$622,$623,$624,$625,$626,$627,$628,$629,$630,$631,$632,$633,$634,$635,$636,$637,$638,$639,$640,$641,$642,$643,$644,$645,$646,$647,$648,$649,$650,$651,$652,$653,$654,$655,$656,$657,$658,$659,$660,$661,$662,$663,$664,$665,$666,$667,$668,$669,$670,$671,$672,$673,$674,$675,$676,$677,$678,$679,$680,$681,$682,$683,$684,$685,$686,$687,$688,$689,$690,$691,$692,$693,$694,$695,$696,$697,$698,$699,$700,$701,$702,$703,$704,$705,$706,$707,$708,$709,$710,$711,$712,$713,$714,$715,$716,$717,$718,$719,$720,$721,$722,$723,$724,$725,$726,$727,$728,$729,$730,$731,$732,$733,$734,$735,$736,$737,$738,$739,$740,$741,$742,$743,$744,$745,$746,$747,$748,$749,$750,$751,$752,$753,$754,$755,$756,$757,$758,$759,$760,$761,$762,$763,$764,$765,$766,$767,$768,$769,$770,$771,$772,$773,$774,$775,$776,$777,$778,$779,$780,$781,$782,$783,$784,$785,$786,$787,$788,$789,$790,$791,$792,$793,$794,$795,$796,$797,$798,$799,$800,$801,$802,$803,$804,$805,$806,$807,$808,$809,$810,$811,$812,$813,$814,$815,$816,$817,$818,$819,$820,$821,$822,$823,$824,$825,$826,$827,$828,$829,$830,$831,$832,$833,$834,$835,$836,$837,$838,$839,$840,$841,$842,$843,$844,$845,$846,$847,$848,$849,$850,$851,$852,$853,$854,$855,$856,$857,$858,$859,$860,$861,$862,$863,$864,$865,$866,$867,$868,$869,$870,$871,$872,$873,$874,$875,$876,$877,$878,$879,$880,$881,$882,$883,$884,$885,$886,$887,$888,$889,$890,$891,$892,$893,$894,$895,$896,$897,$898,$899,$900,$901,$902,$903,$904,$905,$906,$907,$908,$909,$910,$911,$912,$913,$914,$915,$916,$917,$918,$919,$920,$921,$922,$923,$924,$925,$926,$927,$928,$929,$930,$931,$932,$933,$934,$935,$936,$937,$938,$939,$940,$941,$942,$943,$944,$945,$946,$947,$948,$949,$950,$951,$952,$953,$954,$955,$956,$957,$958,$959,$960,$961,$962,$963,$964,$965,$966,$967,$968,$969,$970,$971,$972,$973,$974,$975,$976,$977,$978,$979,$980,$981,$982,$983,$984,$985,$986,$987,$988,$989,$990,$991,$992,$993,$994,$995,$996,$997,$998,$999,$1000,$1001,$1002,$1003,$1004,$1005,$1006,$1007,$1008,$1009,$1010,$1011,$1012,$1013,$1014,$1015,$1016,$1017,$1018,$1019,$1020,$1021,$1022,$1023,$1024,$1025,$1026,$1027,$1028,$1029,$1030,$1031,$1032,$1033,$1034,$1035,$1036,$1037,$1038,$1039,$1040,$1041,$1042,$1043,$1044,$1045,$1046,$1047,$1048,$1049,$1050,$1051,$1052,$1053,$1054,$1055,$1056,$1057,$1058,$1059,$1060,$1061,$1062,$1063,$1064,$1065,$1066,$1067,$1068,$1069,$1070,$1071,$1072,$1073,$1074,$1075,$1076,$1077,$1078,$1079,$1080,$1081,$1082,$1083,$1084,$1085,$1086,$1087,$1088,$1089,$1090,$1091,$1092,$1093,$1094,$1095,$1096,$1097,$1098,$1099,$1100,$1101,$1102,$1103,$1104,$1105,$1106,$1107,$1108,$1109,$1110,$1111,$1112,$1113,$1114,$1115,$1116,$1117,$1118,$1119,$1120,$1121,$1122,$1123,$1124,$1125,$1126,$1127,$1128,$1129,$1130,$1131,$1132,$1133,$1134,$1135,$1136,$1137,$1138,$1139,$1140,$1141,$1142,$1143,$1144,$1145,$1146,$1147,$1148,$1149,$1150,$1151,$1152,$1153,$1154,$1155,$1156,$1157,$1158,$1159,$1160,$1161,$1162,$1163,$1164,$1165,$1166,$1167,$1168,$1169,$1170,$1171,$1172,$1173,$1174,$1175,$1176,$1177,$1178,$1179,$1180,$1181,$1182,$1183,$1184,$1185,$1186,$1187,$1188,$1189,$1190,$1191,$1192,$1193,$1194,$1195,$1196,$1197,$1198,$1199,$1200,$1201,$1202,$1203,$1204,$1205,$1206,$1207,$1208,$1209,$1210,$1211,$1212,$1213,$1214,$1215,$1216,$1217,$1218,$1219,$1220,$1221,$1222,$1223,$1224,$1225,$1226,$1227,$1228,$1229,$1230,$1231,$1232,$1233,$1234,$1235,$1236,$1237,$1238,$1239,$1240,$1241,$1242,$1243,$1244,$1245,$1246,$1247,$1248,$1249,$1250,$1251,$1252,$1253,$1254,$1255,$1256,$1257,$1258,$1259,$1260,$1261,$1262,$1263,$1264,$1265,$1266,$1267,$1268,$1269,$1270,$1271,$1272,$1273,$1274,$1275,$1276,$1277,$1278,$1279,$1280,$1281,$1282,$1283,$1284,$1285,$1286,$1287,$1288,$1289,$1290,$1291,$1292,$1293,$1294,$1295,$1296,$1297,$1298,$1299,$1300,$1301,$1302,$1303,$1304,$1305,$1306,$1307,$1308,$1309,$1310,$1311,$1312,$1313,$1314,$1315,$1316,$1317,$1318,$1319,$1320,$1321,$1322,$1323,$1324,$1325,$1326,$1327,$1328,$1329,$1330,$1331,$1332,$1333,$1334,$1335,$1336,$1337,$1338,$1339,$1340,$1341,$1342,$1343,$1344,$1345,$1346,$1347,$1348,$1349,$1350,$1351,$1352,$1353,$1354,$1355,$1356,$1357,$1358,$1359,$1360,$1361,$1362,$1363,$1364,$1365,$1366,$1367,$1368,$1369,$1370,$1371,$1372,$1373,$1374,$1375,$1376,$1377,$1378,$1379,$1380,$1381,$1382,$1383,$1384,$1385,$1386,$1387,$1388,$1389,$1390,$1391,$1392,$1393,$1394,$1395,$1396,$1397,$1398,$1399,$1400,$1401,$1402,$1403,$1404,$1405,$1406,$1407,$1408,$1409,$1410,$1411,$1412,$1413,$1414,$1415,$1416,$1417,$1418,$1419,$1420,$1421,$1422,$1423,$1424,$1425,$1426,$1427,$1428,$1429,$1430,$1431,$1432,$1433,$1434,$1435,$1436,$1437,$1438,$1439,$1440,$1441,$1442,$1443,$1444,$1445,$1446,$1447,$1448,$1449,$1450,$1451,$1452,$1453,$1454,$1455,$1456,$1457,$1458,$1459,$1460,$1461,$1462,$1463,$1464,$1465,$1466,$1467,$1468,$1469,$1470,$1471,$1472,$1473,$1474,$1475,$1476,$1477,$1478,$1479,$1480,$1481,$1482,$1483,$1484,$1485,$1486,$1487,$1488,$1489,$1490,$1491,$1492,$1493,$1494,$1495,$1496,$1497,$1498,$1499,$1500,$1501,$1502,$1503,$1504,$1505,$1506,$1507,$1508,$1509,$1510,$1511,$1512,$1513,$1514,$1515,$1516,$1517,$1518,$1519,$1520,$1521,$1522,$1523,$1524,$1525,$1526,$1527,$1528,$1529,$1530,$1531,$1532,$1533,$1534,$1535,$1536,$1537,$1538,$1539,$1540,$1541,$1542,$1543,$1544,$1545,$1546,$1547,$1548,$1549,$1550,$1551,$1552,$1553,$1554,$1555,$1556,$1557,$1558,$1559,$1560,$1561,$1562,$1563,$1564,$1565,$1566,$1567,$1568,$1569,$1570,$1571,$1572,$1573,$1574,$1575,$1576,$1577,$1578,$1579,$1580,$1581,$1582,$1583,$1584,$1585,$1586,$1587,$1588,$1589,$1590,$1591,$1592,$1593,$1594,$1595,$1596,$1597,$1598,$1599,$1600,$1601,$1602,$1603,$1604,$1605,$1606,$1607,$1608,$1609,$1610,$1611,$1612,$1613,$1614,$1615,$1616,$1617,$1618,$1619,$1620,$1621,$1622,$1623,$1624,$1625,$1626,$1627,$1628,$1629,$1630,$1631,$1632,$1633,$1634,$1635,$1636,$1637,$1638,$1639,$1640,$1641,$1642,$1643,$1644,$1645,$1646,$1647,$1648,$1649,$1650,$1651,$1652,$1653,$1654,$1655,$1656,$1657,$1658,$1659,$1660,$1661,$1662,$1663,$1664,$1665,$1666,$1667,$1668,$1669,$1670,$1671,$1672,$1673,$1674,$1675,$1676,$1677,$1678,$1679,$1680,$1681,$1682,$1683,$1684,$1685,$1686,$1687,$1688,$1689,$1690,$1691,$1692,$1693,$1694,$1695,$1696,$1697,$1698,$1699,$1700,$1701,$1702,$1703,$1704,$1705,$1706,$1707,$1708,$1709,$1710,$1711,$1712,$1713,$1714,$1715,$1716,$1717,$1718,$1719,$1720,$1721,$1722,$1723,$1724,$1725,$1726,$1727,$1728,$1729,$1730,$1731,$1732,$1733,$1734,$1735,$1736,$1737,$1738,$1739,$1740,$1741,$1742,$1743,$1744,$1745,$1746,$1747,$1748,$1749,$1750,$1751,$1752,$1753,$1754,$1755,$1756,$1757,$1758,$1759,$1760,$1761,$1762,$1763,$1764,$1765,$1766,$1767,$1768,$1769,$1770,$1771,$1772,$1773,$1774,$1775,$1776,$1777,$1778,$1779,$1780,$1781,$1782,$1783,$1784,$1785,$1786,$1787,$1788,$1789,$1790,$1791,$1792,$1793,$1794,$1795,$1796,$1797,$1798,$1799,$1800,$1801,$1802,$1803,$1804,$1805,$1806,$1807,$1808,$1809,$1810,$1811,$1812,$1813,$1814,$1815,$1816,$1817,$1818,$1819,$1820,$1821,$1822,$1823,$1824,$1825,$1826,$1827,$1828,$1829,$1830,$1831,$1832,$1833,$1834,$1835,$1836,$1837,$1838,$1839,$1840,$1841,$1842,$1843,$1844,$1845,$1846,$1847,$1848,$1849,$1850,$1851,$1852,$1853,$1854,$1855,$1856,$1857,$1858,$1859,$1860,$1861,$1862,$1863,$1864,$1865,$1866,$1867,$1868,$1869,$1870,$1871,$1872,$1873,$1874,$1875,$1876,$1877,$1878,$1879,$1880,$1881,$1882,$1883,$1884,$1885,$1886,$1887,$1888,$1889,$1890,$1891,$1892,$1893,$1894,$1895,$1896,$1897,$1898,$1899,$1900,$1901,$1902,$1903,$1904,$1905,$1906,$1907,$1908,$1909,$1910,$1911,$1912,$1913,$1914,$1915,$1916,$1917,$1918,$1919,$1920,$1921,$1922,$1923,$1924,$1925,$1926,$1927,$1928,$1929,$1930,$1931,$1932,$1933,$1934,$1935,$1936,$1937,$1938,$1939,$1940,$1941,$1942,$1943,$1944,$1945,$1946,$1947,$1948,$1949,$1950,$1951,$1952,$1953,$1954,$1955,$1956,$1957,$1958,$1959,$1960,$1961,$1962,$1963,$1964,$1965,$1966,$1967,$1968,$1969,$1970,$1971,$1972,$1973,$1974,$1975,$1976,$1977,$1978,$1979,$1980,$1981,$1982,$1983,$1984,$1985,$1986,$1987,$1988,$1989,$1990,$1991,$1992,$1993,$1994,$1995,$1996,$1997,$1998,$1999,$2000) ORDER BY "public"."bench_children"."child_id" ASC OFFSET $2001
+-- values: ["84", "185", "286", "362", "463", "564", "665", "766", "867", "968", "1069", "1170", "1271", "1372", "1448", "1549", "1650", "1751", "1852", "1953", "2054", "2155", "2256", "2357", "2458", "2534", "2635", "2736", "2837", "2938", "3039", "3140", "3241", "3342", "3443", "3544", "3620", "3721", "3822", "3923", "4024", "4125", "4226", "4327", "4428", "4529", "4630", "4706", "4807", "4908", "5009", "5110", "5211", "5312", "5413", "5514", "5615", "5716", "5817", "5893", "5994", "6095", "6196", "6297", "6398", "6499", "6600", "6701", "6802", "6903", "6979", "7080", "7181", "7282", "7383", "7484", "7585", "7686", "7787", "7888", "7989", "8065", "8166", "8267", "8368", "8469", "8570", "8671", "8772", "8873", "8974", "9075", "9151", "9252", "9353", "9454", "9555", "9656", "9757", "9858", "9959", "10060", "10161", "10237", "10338", "10439", "10540", "10641", "10742", "10843", "10944", "11045", "11146", "11247", "11424", "11525", "11626", "11727", "11828", "11929", "12030", "12131", "12232", "12333", "12434", "12510", "12611", "12712", "12813", "12914", "13015", "13116", "13217", "13318", "13419", "13520", "13596", "13697", "13798", "13899", "14000", "14101", "14202", "14303", "14404", "14505", "14606", "14682", "14783", "14884", "14985", "15086", "15187", "15288", "15389", "15490", "15591", "15692", "15768", "15869", "15970", "16071", "16172", "16273", "16374", "16475", "16576", "16677", "16778", "16955", "17056", "17157", "17258", "17359", "17460", "17561", "17662", "17763", "17864", "17965", "18041", "18142", "18243", "18344", "18445", "18546", "18647", "18748", "18849", "18950", "19051", "19127", "19228", "19329", "19430", "19531", "19632", "19733", "19834", "19935", "20036", "20137", "20213", "20314", "20415", "20516", "20617", "20718", "20819", "20920", "21021", "21122", "21223", "21299", "21400", "21501", "21602", "21703", "21804", "21905", "22006", "22107", "22208", "22309", "22486", "22587", "22688", "22789", "22890", "22991", "23092", "23193", "23294", "23395", "23496", "23572", "23673", "23774", "23875", "23976", "24077", "24178", "24279", "24380", "24481", "24582", "24658", "24759", "24860", "24961", "25062", "25163", "25264", "25365", "25466", "25567", "25668", "25744", "25845", "25946", "26047", "26148", "26249", "26350", "26451", "26552", "26653", "26754", "26830", "26931", "27032", "27133", "27234", "27335", "27436", "27537", "27638", "27739", "27840", "27916", "28017", "28118", "28219", "28320", "28421", "28522", "28623", "28724", "28825", "28926", "29103", "29204", "29305", "29406", "29507", "29608", "29709", "29810", "29911", "30012", "30113", "30189", "30290", "30391", "30492", "30593", "30694", "30795", "30896", "30997", "31098", "31199", "31275", "31376", "31477", "31578", "31679", "31780", "31881", "31982", "32083", "32184", "32285", "32361", "32462", "32563", "32664", "32765", "32866", "32967", "33068", "33169", "33270", "33371", "33447", "33548", "33649", "33750", "33851", "33952", "34053", "34154", "34255", "34356", "34457", "34634", "34735", "34836", "34937", "35038", "35139", "35240", "35341", "35442", "35543", "35644", "35720", "35821", "35922", "36023", "36124", "36225", "36326", "36427", "36528", "36629", "36730", "36806", "36907", "37008", "37109", "37210", "37311", "37412", "37513", "37614", "37715", "37816", "37892", "37993", "38094", "38195", "38296", "38397", "38498", "38599", "38700", "38801", "38902", "38978", "39079", "39180", "39281", "39382", "39483", "39584", "39685", "39786", "39887", "39988", "40165", "40266", "40367", "40468", "40569", "40670", "40771", "40872", "40973", "41074", "41175", "41251", "41352", "41453", "41554", "41655", "41756", "41857", "41958", "42059", "42160", "42261", "42337", "42438", "42539", "42640", "42741", "42842", "42943", "43044", "43145", "43246", "43347", "43423", "43524", "43625", "43726", "43827", "43928", "44029", "44130", "44231", "44332", "44433", "44509", "44610", "44711", "44812", "44913", "45014", "45115", "45216", "45317", "45418", "45519", "45595", "45696", "45797", "45898", "45999", "46100", "46201", "46302", "46403", "46504", "46605", "46782", "46883", "46984", "47085", "47186", "47287", "47388", "47489", "47590", "47691", "47792", "47868", "47969", "48070", "48171", "48272", "48373", "48474", "48575", "48676", "48777", "48878", "48954", "49055", "49156", "49257", "49358", "49459", "49560", "49661", "49762", "49863", "49964", "50040", "50141", "50242", "50343", "50444", "50545", "50646", "50747", "50848", "50949", "51050", "51126", "51227", "51328", "51429", "51530", "51631", "51732", "51833", "51934", "52035", "52136", "52313", "52414", "52515", "52616", "52717", "52818", "52919", "53020", "53121", "53222", "53323", "53399", "53500", "53601", "53702", "53803", "53904", "54005", "54106", "54207", "54308", "54409", "54485", "54586", "54687", "54788", "54889", "54990", "55091", "55192", "55293", "55394", "55495", "55571", "55672", "55773", "55874", "55975", "56076", "56177", "56278", "56379", "56480", "56581", "56657", "56758", "56859", "56960", "57061", "57162", "57263", "57364", "57465", "57566", "57667", "57844", "57945", "58046", "58147", "58248", "58349", "58450", "58551", "58652", "58753", "58854", "58930", "59031", "59132", "59233", "59334", "59435", "59536", "59637", "59738", "59839", "59940", "60016", "60117", "60218", "60319", "60420", "60521", "60622", "60723", "60824", "60925", "61026", "61102", "61203", "61304", "61405", "61506", "61607", "61708", "61809", "61910", "62011", "62112", "62188", "62289", "62390", "62491", "62592", "62693", "62794", "62895", "62996", "63097", "63198", "63274", "63375", "63476", "63577", "63678", "63779", "63880", "63981", "64082", "64183", "64284", "64385", "64461", "64562", "64663", "64764", "64865", "64966", "65067", "65168", "65269", "65370", "65471", "65547", "65648", "65749", "65850", "65951", "66052", "66153", "66254", "66355", "66456", "66557", "66633", "66734", "66835", "66936", "67037", "67138", "67239", "67340", "67441", "67542", "67643", "67719", "67820", "67921", "68022", "68123", "68224", "68325", "68426", "68527", "68628", "68729", "68805", "68906", "69007", "69108", "69209", "69310", "69411", "69512", "69613", "69714", "69815", "69992", "70093", "70194", "70295", "70396", "70497", "70598", "70699", "70800", "70901", "71002", "71078", "71179", "71280", "71381", "71482", "71583", "71684", "71785", "71886", "71987", "72088", "72164", "72265", "72366", "72467", "72568", "72669", "72770", "72871", "72972", "73073", "73174", "73250", "73351", "73452", "73553", "73654", "73755", "73856", "73957", "74058", "74159", "74260", "74336", "74437", "74538", "74639", "74740", "74841", "74942", "75043", "75144", "75245", "75346", "75523", "75624", "75725", "75826", "75927", "76028", "76129", "76230", "76331", "76432", "76533", "76609", "76710", "76811", "76912", "77013", "77114", "77215", "77316", "77417", "77518", "77619", "77695", "77796", "77897", "77998", "78099", "78200", "78301", "78402", "78503", "78604", "78705", "78781", "78882", "78983", "79084", "79185", "79286", "79387", "79488", "79589", "79690", "79791", "79867", "79968", "80069", "80170", "80271", "80372", "80473", "80574", "80675", "80776", "80877", "80953", "81054", "81155", "81256", "81357", "81458", "81559", "81660", "81761", "81862", "81963", "82064", "82140", "82241", "82342", "82443", "82544", "82645", "82746", "82847", "82948", "83049", "83150", "83226", "83327", "83428", "83529", "83630", "83731", "83832", "83933", "84034", "84135", "84236", "84312", "84413", "84514", "84615", "84716", "84817", "84918", "85019", "85120", "85221", "85322", "85398", "85499", "85600", "85701", "85802", "85903", "86004", "86105", "86206", "86307", "86408", "86484", "86585", "86686", "86787", "86888", "86989", "87090", "87191", "87292", "87393", "87494", "87671", "87772", "87873", "87974", "88075", "88176", "88277", "88378", "88479", "88580", "88681", "88757", "88858", "88959", "89060", "89161", "89262", "89363", "89464", "89565", "89666", "89767", "89843", "89944", "90045", "90146", "90247", "90348", "90449", "90550", "90651", "90752", "90853", "90929", "91030", "91131", "91232", "91333", "91434", "91535", "91636", "91737", "91838", "91939", "92015", "92116", "92217", "92318", "92419", "92520", "92621", "92722", "92823", "92924", "93025", "93202", "93303", "93404", "93505", "93606", "93707", "93808", "93909", "94010", "94111", "94212", "94288", "94389", "94490", "94591", "94692", "94793", "94894", "94995", "95096", "95197", "95298", "95374", "95475", "95576", "95677", "95778", "95879", "95980", "96081", "96182", "96283", "96384", "96460", "96561", "96662", "96763", "96864", "96965", "97066", "97167", "97268", "97369", "97470", "97546", "97647", "97748", "97849", "97950", "98051", "98152", "98253", "98354", "98455", "98556", "98632", "98733", "98834", "98935", "99036", "99137", "99238", "99339", "99440", "99541", "99642", "99743", "99819", "99920", "100021", "100122", "100223", "100324", "100425", "100526", "100627", "100728", "100829", "100905", "101006", "101107", "101208", "101309", "101410", "101511", "101612", "101713", "101814", "101915", "101991", "102092", "102193", "102294", "102395", "102496", "102597", "102698", "102799", "102900", "103001", "103077", "103178", "103279", "103380", "103481", "103582", "103683", "103784", "103885", "103986", "104087", "104163", "104264", "104365", "104466", "104567", "104668", "104769", "104870", "104971", "105072", "105173", "105350", "105451", "105552", "105653", "105754", "105855", "105956", "106057", "106158", "106259", "106360", "106436", "106537", "106638", "106739", "106840", "106941", "107042", "107143", "107244", "107345", "107446", "107522", "107623", "107724", "107825", "107926", "108027", "108128", "108229", "108330", "108431", "108532", "108608", "108709", "108810", "108911", "109012", "109113", "109214", "109315", "109416", "109517", "109618", "109694", "109795", "109896", "109997", "110098", "110199", "110300", "110401", "110502", "110603", "110704", "110881", "110982", "111083", "111184", "111285", "111386", "111487", "111588", "111689", "111790", "111891", "111967", "112068", "112169", "112270", "112371", "112472", "112573", "112674", "112775", "112876", "112977", "113053", "113154", "113255", "113356", "113457", "113558", "113659", "113760", "113861", "113962", "114063", "114139", "114240", "114341", "114442", "114543", "114644", "114745", "114846", "114947", "115048", "115149", "115225", "115326", "115427", "115528", "115629", "115730", "115831", "115932", "116033", "116134", "116235", "116311", "116412", "116513", "116614", "116715", "116816", "116917", "117018", "117119", "117220", "117321", "117422", "117498", "117599", "117700", "117801", "117902", "118003", "118104", "118205", "118306", "118407", "118508", "118584", "118685", "118786", "118887", "118988", "119089", "119190", "119291", "119392", "119493", "119594", "119670", "119771", "119872", "119973", "120074", "120175", "120276", "120377", "120478", "120579", "120680", "120756", "120857", "120958", "121059", "121160", "121261", "121362", "121463", "121564", "121665", "121766", "121842", "121943", "122044", "122145", "122246", "122347", "122448", "122549", "122650", "122751", "122852", "123029", "123130", "123231", "123332", "123433", "123534", "123635", "123736", "123837", "123938", "124039", "124115", "124216", "124317", "124418", "124519", "124620", "124721", "124822", "124923", "125024", "125125", "125201", "125302", "125403", "125504", "125605", "125706", "125807", "125908", "126009", "126110", "126211", "126287", "126388", "126489", "126590", "126691", "126792", "126893", "126994", "127095", "127196", "127297", "127373", "127474", "127575", "127676", "127777", "127878", "127979", "128080", "128181", "128282", "128383", "128560", "128661", "128762", "128863", "128964", "129065", "129166", "129267", "129368", "129469", "129570", "129646", "129747", "129848", "129949", "130050", "130151", "130252", "130353", "130454", "130555", "130656", "130732", "130833", "130934", "131035", "131136", "131237", "131338", "131439", "131540", "131641", "131742", "131818", "131919", "132020", "132121", "132222", "132323", "132424", "132525", "132626", "132727", "132828", "132904", "133005", "133106", "133207", "133308", "133409", "133510", "133611", "133712", "133813", "133914", "133990", "134091", "134192", "134293", "134394", "134495", "134596", "134697", "134798", "134899", "135000", "135101", "135177", "135278", "135379", "135480", "135581", "135682", "135783", "135884", "135985", "136086", "136187", "136263", "136364", "136465", "136566", "136667", "136768", "136869", "136970", "137071", "137172", "137273", "137349", "137450", "137551", "137652", "137753", "137854", "137955", "138056", "138157", "138258", "138359", "138435", "138536", "138637", "138738", "138839", "138940", "139041", "139142", "139243", "139344", "139445", "139521", "139622", "139723", "139824", "139925", "140026", "140127", "140228", "140329", "140430", "140531", "140708", "140809", "140910", "141011", "141112", "141213", "141314", "141415", "141516", "141617", "141718", "141794", "141895", "141996", "142097", "142198", "142299", "142400", "142501", "142602", "142703", "142804", "142880", "142981", "143082", "143183", "143284", "143385", "143486", "143587", "143688", "143789", "143890", "143966", "144067", "144168", "144269", "144370", "144471", "144572", "144673", "144774", "144875", "144976", "145052", "145153", "145254", "145355", "145456", "145557", "145658", "145759", "145860", "145961", "146062", "146239", "146340", "146441", "146542", "146643", "146744", "146845", "146946", "147047", "147148", "147249", "147325", "147426", "147527", "147628", "147729", "147830", "147931", "148032", "148133", "148234", "148335", "148411", "148512", "148613", "148714", "148815", "148916", "149017", "149118", "149219", "149320", "149421", "149497", "149598", "149699", "149800", "149901", "150002", "150103", "150204", "150305", "150406", "150507", "150583", "150684", "150785", "150886", "150987", "151088", "151189", "151290", "151391", "151492", "151593", "151669", "151770", "151871", "151972", "152073", "152174", "152275", "152376", "152477", "152578", "152679", "152780", "152856", "152957", "153058", "153159", "153260", "153361", "153462", "153563", "153664", "153765", "153866", "153942", "154043", "154144", "154245", "154346", "154447", "154548", "154649", "154750", "154851", "154952", "155028", "155129", "155230", "155331", "155432", "155533", "155634", "155735", "155836", "155937", "156038", "156114", "156215", "156316", "156417", "156518", "156619", "156720", "156821", "156922", "157023", "157124", "157200", "157301", "157402", "157503", "157604", "157705", "157806", "157907", "158008", "158109", "158210", "158387", "158488", "158589", "158690", "158791", "158892", "158993", "159094", "159195", "159296", "159397", "159473", "159574", "159675", "159776", "159877", "159978", "160079", "160180", "160281", "160382", "160483", "160559", "160660", "160761", "160862", "160963", "161064", "161165", "161266", "161367", "161468", "161569", "161645", "161746", "161847", "161948", "162049", "162150", "162251", "162352", "162453", "162554", "162655", "162731", "162832", "162933", "163034", "163135", "163236", "163337", "163438", "163539", "163640", "163741", "163918", "164019", "164120", "164221", "164322", "164423", "164524", "164625", "164726", "164827", "164928", "165004", "165105", "165206", "165307", "165408", "165509", "165610", "165711", "165812", "165913", "166014", "166090", "166191", "166292", "166393", "166494", "166595", "166696", "166797", "166898", "166999", "167100", "167176", "167277", "167378", "167479", "167580", "167681", "167782", "167883", "167984", "168085", "168186", "168262", "168363", "168464", "168565", "168666", "168767", "168868", "168969", "169070", "169171", "169272", "169348", "169449", "169550", "169651", "169752", "169853", "169954", "170055", "170156", "170257", "170358", "170459", "170535", "170636", "170737", "170838", "170939", "171040", "171141", "171242", "171343", "171444", "171545", "171621", "171722", "171823", "171924", "172025", "172126", "172227", "172328", "172429", "172530", "172631", "172707", "172808", "172909", "173010", "173111", "173212", "173313", "173414", "173515", "173616", "173717", "173793", "173894", "173995", "174096", "174197", "174298", "174399", "174500", "174601", "174702", "174803", "174879", "174980", "175081", "175182", "175283", "175384", "175485", "175586", "175687", "175788", "175889", "176066", "176167", "176268", "176369", "176470", "176571", "176672", "176773", "176874", "176975", "177076", "177152", "177253", "177354", "177455", "177556", "177657", "177758", "177859", "177960", "178061", "178162", "178238", "178339", "178440", "178541", "178642", "178743", "178844", "178945", "179046", "179147", "179248", "179324", "179425", "179526", "179627", "179728", "179829", "179930", "180031", "180132", "180233", "180334", "180410", "180511", "180612", "180713", "180814", "180915", "181016", "181117", "181218", "181319", "181420", "181597", "181698", "181799", "181900", "182001", "182102", "182203", "182304", "182405", "182506", "182607", "182683", "182784", "182885", "182986", "183087", "183188", "183289", "183390", "183491", "183592", "183693", "183769", "183870", "183971", "184072", "184173", "184274", "184375", "184476", "184577", "184678", "184779", "184855", "184956", "185057", "185158", "185259", "185360", "185461", "185562", "185663", "185764", "185865", "185941", "186042", "186143", "186244", "186345", "186446", "186547", "186648", "186749", "186850", "186951", "187027", "187128", "187229", "187330", "187431", "187532", "187633", "187734", "187835", "187936", "188037", "188138", "188214", "188315", "188416", "188517", "188618", "188719", "188820", "188921", "189022", "189123", "189224", "189300", "189401", "189502", "189603", "189704", "189805", "189906", "190007", "190108", "190209", "190310", "190386", "190487", "190588", "190689", "190790", "190891", "190992", "191093", "191194", "191295", "191396", "191472", "191573", "191674", "191775", "191876", "191977", "192078", "192179", "192280", "192381", "192482", "192558", "192659", "192760", "192861", "192962", "193063", "193164", "193265", "193366", "193467", "193568", "193745", "193846", "193947", "194048", "194149", "194250", "194351", "194452", "194553", "194654", "194755", "194831", "194932", "195033", "195134", "195235", "195336", "195437", "195538", "195639", "195740", "195841", "195917", "196018", "196119", "196220", "196321", "196422", "196523", "196624", "196725", "196826", "196927", "197003", "197104", "197205", "197306", "197407", "197508", "197609", "197710", "197811", "197912", "198013", "198089", "198190", "198291", "198392", "198493", "198594", "198695", "198796", "198897", "198998", "199099", "199276", "199377", "199478", "199579", "199680", "199781", "199882", "199983", "0"]
+
+Gather Merge  (cost=9313.09..9914.67 rows=5156 width=26) (actual time=24.363..27.228 rows=6000 loops=1)
+  Workers Planned: 2
+  Workers Launched: 2
+  Buffers: shared hit=4524
+  ->  Sort  (cost=8313.07..8319.51 rows=2578 width=26) (actual time=21.290..21.393 rows=2000 loops=3)
+        Sort Key: child_id
+        Sort Method: quicksort  Memory: 147kB
+        Buffers: shared hit=4524
+        Worker 0:  Sort Method: quicksort  Memory: 127kB
+        Worker 1:  Sort Method: quicksort  Memory: 248kB
+        ->  Parallel Seq Scan on bench_children  (cost=5.00..8167.00 rows=2578 width=26) (actual time=0.083..20.889 rows=2000 loops=3)
+              Filter: (of_parent = ANY ('{84,185,286,362,463,564,665,766,867,968,1069,1170,1271,1372,1448,1549,1650,1751,1852,1953,2054,2155,2256,2357,2458,2534,2635,2736,2837,2938,3039,3140,3241,3342,3443,3544,3620,3721,3822,3923,4024,4125,4226,4327,4428,4529,4630,4706,4807,4908,5009,5110,5211,5312,5413,5514,5615,5716,5817,5893,5994,6095,6196,6297,6398,6499,6600,6701,6802,6903,6979,7080,7181,7282,7383,7484,7585,7686,7787,7888,7989,8065,8166,8267,8368,8469,8570,8671,8772,8873,8974,9075,9151,9252,9353,9454,9555,9656,9757,9858,9959,10060,10161,10237,10338,10439,10540,10641,10742,10843,10944,11045,11146,11247,11424,11525,11626,11727,11828,11929,12030,12131,12232,12333,12434,12510,12611,12712,12813,12914,13015,13116,13217,13318,13419,13520,13596,13697,13798,13899,14000,14101,14202,14303,14404,14505,14606,14682,14783,14884,14985,15086,15187,15288,15389,15490,15591,15692,15768,15869,15970,16071,16172,16273,16374,16475,16576,16677,16778,16955,17056,17157,17258,17359,17460,17561,17662,17763,17864,17965,18041,18142,18243,18344,18445,18546,18647,18748,18849,18950,19051,19127,19228,19329,19430,19531,19632,19733,19834,19935,20036,20137,20213,20314,20415,20516,20617,20718,20819,20920,21021,21122,21223,21299,21400,21501,21602,21703,21804,21905,22006,22107,22208,22309,22486,22587,22688,22789,22890,22991,23092,23193,23294,23395,23496,23572,23673,23774,23875,23976,24077,24178,24279,24380,24481,24582,24658,24759,24860,24961,25062,25163,25264,25365,25466,25567,25668,25744,25845,25946,26047,26148,26249,26350,26451,26552,26653,26754,26830,26931,27032,27133,27234,27335,27436,27537,27638,27739,27840,27916,28017,28118,28219,28320,28421,28522,28623,28724,28825,28926,29103,29204,29305,29406,29507,29608,29709,29810,29911,30012,30113,30189,30290,30391,30492,30593,30694,30795,30896,30997,31098,31199,31275,31376,31477,31578,31679,31780,31881,31982,32083,32184,32285,32361,32462,32563,32664,32765,32866,32967,33068,33169,33270,33371,33447,33548,33649,33750,33851,33952,34053,34154,34255,34356,34457,34634,34735,34836,34937,35038,35139,35240,35341,35442,35543,35644,35720,35821,35922,36023,36124,36225,36326,36427,36528,36629,36730,36806,36907,37008,37109,37210,37311,37412,37513,37614,37715,37816,37892,37993,38094,38195,38296,38397,38498,38599,38700,38801,38902,38978,39079,39180,39281,39382,39483,39584,39685,39786,39887,39988,40165,40266,40367,40468,40569,40670,40771,40872,40973,41074,41175,41251,41352,41453,41554,41655,41756,41857,41958,42059,42160,42261,42337,42438,42539,42640,42741,42842,42943,43044,43145,43246,43347,43423,43524,43625,43726,43827,43928,44029,44130,44231,44332,44433,44509,44610,44711,44812,44913,45014,45115,45216,45317,45418,45519,45595,45696,45797,45898,45999,46100,46201,46302,46403,46504,46605,46782,46883,46984,47085,47186,47287,47388,47489,47590,47691,47792,47868,47969,48070,48171,48272,48373,48474,48575,48676,48777,48878,48954,49055,49156,49257,49358,49459,49560,49661,49762,49863,49964,50040,50141,50242,50343,50444,50545,50646,50747,50848,50949,51050,51126,51227,51328,51429,51530,51631,51732,51833,51934,52035,52136,52313,52414,52515,52616,52717,52818,52919,53020,53121,53222,53323,53399,53500,53601,53702,53803,53904,54005,54106,54207,54308,54409,54485,54586,54687,54788,54889,54990,55091,55192,55293,55394,55495,55571,55672,55773,55874,55975,56076,56177,56278,56379,56480,56581,56657,56758,56859,56960,57061,57162,57263,57364,57465,57566,57667,57844,57945,58046,58147,58248,58349,58450,58551,58652,58753,58854,58930,59031,59132,59233,59334,59435,59536,59637,59738,59839,59940,60016,60117,60218,60319,60420,60521,60622,60723,60824,60925,61026,61102,61203,61304,61405,61506,61607,61708,61809,61910,62011,62112,62188,62289,62390,62491,62592,62693,62794,62895,62996,63097,63198,63274,63375,63476,63577,63678,63779,63880,63981,64082,64183,64284,64385,64461,64562,64663,64764,64865,64966,65067,65168,65269,65370,65471,65547,65648,65749,65850,65951,66052,66153,66254,66355,66456,66557,66633,66734,66835,66936,67037,67138,67239,67340,67441,67542,67643,67719,67820,67921,68022,68123,68224,68325,68426,68527,68628,68729,68805,68906,69007,69108,69209,69310,69411,69512,69613,69714,69815,69992,70093,70194,70295,70396,70497,70598,70699,70800,70901,71002,71078,71179,71280,71381,71482,71583,71684,71785,71886,71987,72088,72164,72265,72366,72467,72568,72669,72770,72871,72972,73073,73174,73250,73351,73452,73553,73654,73755,73856,73957,74058,74159,74260,74336,74437,74538,74639,74740,74841,74942,75043,75144,75245,75346,75523,75624,75725,75826,75927,76028,76129,76230,76331,76432,76533,76609,76710,76811,76912,77013,77114,77215,77316,77417,77518,77619,77695,77796,77897,77998,78099,78200,78301,78402,78503,78604,78705,78781,78882,78983,79084,79185,79286,79387,79488,79589,79690,79791,79867,79968,80069,80170,80271,80372,80473,80574,80675,80776,80877,80953,81054,81155,81256,81357,81458,81559,81660,81761,81862,81963,82064,82140,82241,82342,82443,82544,82645,82746,82847,82948,83049,83150,83226,83327,83428,83529,83630,83731,83832,83933,84034,84135,84236,84312,84413,84514,84615,84716,84817,84918,85019,85120,85221,85322,85398,85499,85600,85701,85802,85903,86004,86105,86206,86307,86408,86484,86585,86686,86787,86888,86989,87090,87191,87292,87393,87494,87671,87772,87873,87974,88075,88176,88277,88378,88479,88580,88681,88757,88858,88959,89060,89161,89262,89363,89464,89565,89666,89767,89843,89944,90045,90146,90247,90348,90449,90550,90651,90752,90853,90929,91030,91131,91232,91333,91434,91535,91636,91737,91838,91939,92015,92116,92217,92318,92419,92520,92621,92722,92823,92924,93025,93202,93303,93404,93505,93606,93707,93808,93909,94010,94111,94212,94288,94389,94490,94591,94692,94793,94894,94995,95096,95197,95298,95374,95475,95576,95677,95778,95879,95980,96081,96182,96283,96384,96460,96561,96662,96763,96864,96965,97066,97167,97268,97369,97470,97546,97647,97748,97849,97950,98051,98152,98253,98354,98455,98556,98632,98733,98834,98935,99036,99137,99238,99339,99440,99541,99642,99743,99819,99920,100021,100122,100223,100324,100425,100526,100627,100728,100829,100905,101006,101107,101208,101309,101410,101511,101612,101713,101814,101915,101991,102092,102193,102294,102395,102496,102597,102698,102799,102900,103001,103077,103178,103279,103380,103481,103582,103683,103784,103885,103986,104087,104163,104264,104365,104466,104567,104668,104769,104870,104971,105072,105173,105350,105451,105552,105653,105754,105855,105956,106057,106158,106259,106360,106436,106537,106638,106739,106840,106941,107042,107143,107244,107345,107446,107522,107623,107724,107825,107926,108027,108128,108229,108330,108431,108532,108608,108709,108810,108911,109012,109113,109214,109315,109416,109517,109618,109694,109795,109896,109997,110098,110199,110300,110401,110502,110603,110704,110881,110982,111083,111184,111285,111386,111487,111588,111689,111790,111891,111967,112068,112169,112270,112371,112472,112573,112674,112775,112876,112977,113053,113154,113255,113356,113457,113558,113659,113760,113861,113962,114063,114139,114240,114341,114442,114543,114644,114745,114846,114947,115048,115149,115225,115326,115427,115528,115629,115730,115831,115932,116033,116134,116235,116311,116412,116513,116614,116715,116816,116917,117018,117119,117220,117321,117422,117498,117599,117700,117801,117902,118003,118104,118205,118306,118407,118508,118584,118685,118786,118887,118988,119089,119190,119291,119392,119493,119594,119670,119771,119872,119973,120074,120175,120276,120377,120478,120579,120680,120756,120857,120958,121059,121160,121261,121362,121463,121564,121665,121766,121842,121943,122044,122145,122246,122347,122448,122549,122650,122751,122852,123029,123130,123231,123332,123433,123534,123635,123736,123837,123938,124039,124115,124216,124317,124418,124519,124620,124721,124822,124923,125024,125125,125201,125302,125403,125504,125605,125706,125807,125908,126009,126110,126211,126287,126388,126489,126590,126691,126792,126893,126994,127095,127196,127297,127373,127474,127575,127676,127777,127878,127979,128080,128181,128282,128383,128560,128661,128762,128863,128964,129065,129166,129267,129368,129469,129570,129646,129747,129848,129949,130050,130151,130252,130353,130454,130555,130656,130732,130833,130934,131035,131136,131237,131338,131439,131540,131641,131742,131818,131919,132020,132121,132222,132323,132424,132525,132626,132727,132828,132904,133005,133106,133207,133308,133409,133510,133611,133712,133813,133914,133990,134091,134192,134293,134394,134495,134596,134697,134798,134899,135000,135101,135177,135278,135379,135480,135581,135682,135783,135884,135985,136086,136187,136263,136364,136465,136566,136667,136768,136869,136970,137071,137172,137273,137349,137450,137551,137652,137753,137854,137955,138056,138157,138258,138359,138435,138536,138637,138738,138839,138940,139041,139142,139243,139344,139445,139521,139622,139723,139824,139925,140026,140127,140228,140329,140430,140531,140708,140809,140910,141011,141112,141213,141314,141415,141516,141617,141718,141794,141895,141996,142097,142198,142299,142400,142501,142602,142703,142804,142880,142981,143082,143183,143284,143385,143486,143587,143688,143789,143890,143966,144067,144168,144269,144370,144471,144572,144673,144774,144875,144976,145052,145153,145254,145355,145456,145557,145658,145759,145860,145961,146062,146239,146340,146441,146542,146643,146744,146845,146946,147047,147148,147249,147325,147426,147527,147628,147729,147830,147931,148032,148133,148234,148335,148411,148512,148613,148714,148815,148916,149017,149118,149219,149320,149421,149497,149598,149699,149800,149901,150002,150103,150204,150305,150406,150507,150583,150684,150785,150886,150987,151088,151189,151290,151391,151492,151593,151669,151770,151871,151972,152073,152174,152275,152376,152477,152578,152679,152780,152856,152957,153058,153159,153260,153361,153462,153563,153664,153765,153866,153942,154043,154144,154245,154346,154447,154548,154649,154750,154851,154952,155028,155129,155230,155331,155432,155533,155634,155735,155836,155937,156038,156114,156215,156316,156417,156518,156619,156720,156821,156922,157023,157124,157200,157301,157402,157503,157604,157705,157806,157907,158008,158109,158210,158387,158488,158589,158690,158791,158892,158993,159094,159195,159296,159397,159473,159574,159675,159776,159877,159978,160079,160180,160281,160382,160483,160559,160660,160761,160862,160963,161064,161165,161266,161367,161468,161569,161645,161746,161847,161948,162049,162150,162251,162352,162453,162554,162655,162731,162832,162933,163034,163135,163236,163337,163438,163539,163640,163741,163918,164019,164120,164221,164322,164423,164524,164625,164726,164827,164928,165004,165105,165206,165307,165408,165509,165610,165711,165812,165913,166014,166090,166191,166292,166393,166494,166595,166696,166797,166898,166999,167100,167176,167277,167378,167479,167580,167681,167782,167883,167984,168085,168186,168262,168363,168464,168565,168666,168767,168868,168969,169070,169171,169272,169348,169449,169550,169651,169752,169853,169954,170055,170156,170257,170358,170459,170535,170636,170737,170838,170939,171040,171141,171242,171343,171444,171545,171621,171722,171823,171924,172025,172126,172227,172328,172429,172530,172631,172707,172808,172909,173010,173111,173212,173313,173414,173515,173616,173717,173793,173894,173995,174096,174197,174298,174399,174500,174601,174702,174803,174879,174980,175081,175182,175283,175384,175485,175586,175687,175788,175889,176066,176167,176268,176369,176470,176571,176672,176773,176874,176975,177076,177152,177253,177354,177455,177556,177657,177758,177859,177960,178061,178162,178238,178339,178440,178541,178642,178743,178844,178945,179046,179147,179248,179324,179425,179526,179627,179728,179829,179930,180031,180132,180233,180334,180410,180511,180612,180713,180814,180915,181016,181117,181218,181319,181420,181597,181698,181799,181900,182001,182102,182203,182304,182405,182506,182607,182683,182784,182885,182986,183087,183188,183289,183390,183491,183592,183693,183769,183870,183971,184072,184173,184274,184375,184476,184577,184678,184779,184855,184956,185057,185158,185259,185360,185461,185562,185663,185764,185865,185941,186042,186143,186244,186345,186446,186547,186648,186749,186850,186951,187027,187128,187229,187330,187431,187532,187633,187734,187835,187936,188037,188138,188214,188315,188416,188517,188618,188719,188820,188921,189022,189123,189224,189300,189401,189502,189603,189704,189805,189906,190007,190108,190209,190310,190386,190487,190588,190689,190790,190891,190992,191093,191194,191295,191396,191472,191573,191674,191775,191876,191977,192078,192179,192280,192381,192482,192558,192659,192760,192861,192962,193063,193164,193265,193366,193467,193568,193745,193846,193947,194048,194149,194250,194351,194452,194553,194654,194755,194831,194932,195033,195134,195235,195336,195437,195538,195639,195740,195841,195917,196018,196119,196220,196321,196422,196523,196624,196725,196826,196927,197003,197104,197205,197306,197407,197508,197609,197710,197811,197912,198013,198089,198190,198291,198392,198493,198594,198695,198796,198897,198998,199099,199276,199377,199478,199579,199680,199781,199882,199983}'::integer[]))
+              Rows Removed by Filter: 198000
+              Buffers: shared hit=4412
+Planning:
+  Buffers: shared hit=40
+Planning Time: 0.990 ms
+Execution Time: 27.524 ms
+
+== parents_children_200000, Provisa, {"first": 1, "last": 200001}
+
+SELECT "t0"."parent_id", "t0"."rank", "t0"."name", COALESCE("t1_read"."_value", CAST('[]' AS TEXT)) AS "children" FROM (SELECT "t0".* FROM (SELECT "_provisa_source"."parent_id" AS "parent_id", "_provisa_source"."rank" AS "rank", "_provisa_source"."name" AS "name" FROM "public"."bench_parents" AS "_provisa_source") AS "t0" WHERE "t0"."rank" >= $1 AND "t0"."rank" < $2 ORDER BY "t0"."parent_id" ASC) AS "t0" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS "_value" FROM (SELECT "t1"."child_id" AS "_v0", "t1"."amount" AS "_v1", "t1"."label" AS "_v2" FROM (SELECT "_provisa_source"."child_id" AS "child_id", "_provisa_source"."of_parent" AS "of_parent", "_provisa_source"."amount" AS "amount", "_provisa_source"."label" AS "label" FROM "public"."bench_children" AS "_provisa_source") AS "t1" WHERE "t1"."of_parent" = "t0"."parent_id" ORDER BY "t1"."child_id" ASC) AS _r) AS "t1_read" ON TRUE ORDER BY "t0"."parent_id" ASC
+-- values: ["1", "200001"]
+
+Nested Loop Left Join  (cost=16378.35..1954871.56 rows=200000 width=53) (actual time=21.974..1615.885 rows=200000 loops=1)
+  Buffers: shared hit=1201330, temp read=771 written=773
+  ->  Gather Merge  (cost=16362.01..29891.41 rows=117647 width=21) (actual time=21.601..57.379 rows=200000 loops=1)
+        Workers Planned: 1
+        Workers Launched: 1
+        Buffers: shared hit=1330, temp read=771 written=773
+        ->  Sort  (cost=15362.00..15656.12 rows=117647 width=21) (actual time=19.750..28.582 rows=100000 loops=2)
+              Sort Key: _provisa_source.parent_id
+              Sort Method: external merge  Disk: 3320kB
+              Buffers: shared hit=1330, temp read=771 written=773
+              Worker 0:  Sort Method: external merge  Disk: 2848kB
+              ->  Parallel Seq Scan on bench_parents _provisa_source  (cost=0.00..3038.71 rows=117647 width=21) (actual time=0.010..7.923 rows=100000 loops=2)
+                    Filter: ((rank >= 1) AND (rank < 200001))
+                    Buffers: shared hit=1274
+  ->  Aggregate  (cost=16.34..16.35 rows=1 width=32) (actual time=0.007..0.007 rows=1 loops=200000)
+        Buffers: shared hit=1200000
+        ->  Subquery Scan on _r  (cost=16.27..16.31 rows=3 width=46) (actual time=0.005..0.006 rows=3 loops=200000)
+              Buffers: shared hit=1200000
+              ->  Sort  (cost=16.27..16.28 rows=3 width=22) (actual time=0.005..0.005 rows=3 loops=200000)
+                    Sort Key: _provisa_source_1.child_id
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=1200000
+                    ->  Bitmap Heap Scan on bench_children _provisa_source_1  (cost=4.45..16.25 rows=3 width=22) (actual time=0.002..0.004 rows=3 loops=200000)
+                          Recheck Cond: (of_parent = _provisa_source.parent_id)
+                          Heap Blocks: exact=600000
+                          Buffers: shared hit=1200000
+                          ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.001..0.001 rows=3 loops=200000)
+                                Index Cond: (of_parent = _provisa_source.parent_id)
+                                Buffers: shared hit=600000
+Planning:
+  Buffers: shared hit=145
+Planning Time: 0.549 ms
+Execution Time: 1630.499 ms
+
+== parents_children_200000, Hasura, {"first": 1, "last": 200001}
+
+SELECT  coalesce(json_agg("root" ORDER BY "root.pg.parent_id" ASC NULLS LAST), '[]' ) AS "root" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.base"."parent_id" AS "parent_id", "_root.base"."rank" AS "rank", "_root.base"."name" AS "name", "_root.ar.root.children"."children" AS "children"       ) AS "_e"      ) ) AS "root", "_root.base"."parent_id" AS "root.pg.parent_id" FROM  (SELECT  *  FROM "public"."bench_parents"  WHERE ((("public"."bench_parents"."rank") < (($2)::integer)) AND (("public"."bench_parents"."rank") >= (($3)::integer)))   ORDER BY "parent_id" ASC NULLS LAST  ) AS "_root.base" LEFT OUTER JOIN LATERAL (SELECT  coalesce(json_agg("children" ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST), '[]' ) AS "children" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.ar.root.children.base"."child_id" AS "child_id", "_root.ar.root.children.base"."amount" AS "amount", "_root.ar.root.children.base"."label" AS "label"       ) AS "_e"      ) ) AS "children", "_root.ar.root.children.base"."child_id" AS "root.ar.root.children.pg.child_id" FROM  (SELECT  *  FROM "public"."bench_children"  WHERE (("_root.base"."parent_id") = ("of_parent"))   ORDER BY "child_id" ASC NULLS LAST  ) AS "_root.ar.root.children.base"    ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST  ) AS "_root.ar.root.children"      ) AS "_root.ar.root.children" ON ('true')    ORDER BY "root.pg.parent_id" ASC NULLS LAST  ) AS "_root"      
+-- values: ["{\"x-hasura-role\":\"admin\"}", "200001", "1"]
+
+Aggregate  (cost=1959930.38..1959930.39 rows=1 width=32) (actual time=2422.035..2422.127 rows=1 loops=1)
+  Buffers: shared hit=1201330, temp read=770 written=772
+  ->  Nested Loop Left Join  (cost=16378.37..1959430.38 rows=200000 width=36) (actual time=22.155..2340.525 rows=200000 loops=1)
+        Buffers: shared hit=1201330, temp read=770 written=772
+        ->  Gather Merge  (cost=16362.01..29891.41 rows=117647 width=21) (actual time=22.058..58.383 rows=200000 loops=1)
+              Workers Planned: 1
+              Workers Launched: 1
+              Buffers: shared hit=1330, temp read=770 written=772
+              ->  Sort  (cost=15362.00..15656.12 rows=117647 width=21) (actual time=19.680..28.239 rows=100000 loops=2)
+                    Sort Key: bench_parents.parent_id
+                    Sort Method: external merge  Disk: 3352kB
+                    Buffers: shared hit=1330, temp read=770 written=772
+                    Worker 0:  Sort Method: external merge  Disk: 2808kB
+                    ->  Parallel Seq Scan on bench_parents  (cost=0.00..3038.71 rows=117647 width=21) (actual time=0.009..7.881 rows=100000 loops=2)
+                          Filter: ((rank < 200001) AND (rank >= 1))
+                          Buffers: shared hit=1274
+        ->  Aggregate  (cost=16.36..16.37 rows=1 width=32) (actual time=0.010..0.010 rows=1 loops=200000)
+              Buffers: shared hit=1200000
+              ->  Subquery Scan on "_root.ar.root.children.base"  (cost=16.27..16.35 rows=3 width=36) (actual time=0.006..0.009 rows=3 loops=200000)
+                    Buffers: shared hit=1200000
+                    ->  Sort  (cost=16.27..16.28 rows=3 width=26) (actual time=0.005..0.005 rows=3 loops=200000)
+                          Sort Key: bench_children.child_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=1200000
+                          ->  Bitmap Heap Scan on bench_children  (cost=4.45..16.25 rows=3 width=26) (actual time=0.002..0.004 rows=3 loops=200000)
+                                Recheck Cond: (bench_parents.parent_id = of_parent)
+                                Heap Blocks: exact=600000
+                                Buffers: shared hit=1200000
+                                ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.001..0.001 rows=3 loops=200000)
+                                      Index Cond: (of_parent = bench_parents.parent_id)
+                                      Buffers: shared hit=600000
+                    SubPlan 2
+                      ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=600000)
+        SubPlan 1
+          ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=200000)
+Planning:
+  Buffers: shared hit=139
+Planning Time: 0.718 ms
+Execution Time: 2428.935 ms
+
+== parents_children_200000, PostGraphile, {"first": 1, "last": 200001}
+
+select
+__bench_parents__."parent_id"::text as "0",
+__bench_parents__."rank"::text as "1",
+__bench_parents__."name" as "2",
+array(select array[
+__bench_children__."child_id"::text,
+__bench_children__."amount"::text,
+__bench_children__."label"
+]::text[]
+from "public"."bench_children" as __bench_children__
+where (__bench_children__."of_parent" = __bench_parents__."parent_id")
+order by __bench_children__."child_id" asc)::text as "3"
+from "public"."bench_parents" as __bench_parents__
+where
+(__bench_parents__."rank" < $1::"int4") and (__bench_parents__."rank" >= $2::"int4")
+order by __bench_parents__."parent_id" asc;
+-- values: ["200001", "1"]
+
+Index Scan using bench_parents_pkey on bench_parents __bench_parents__  (cost=0.42..3272949.30 rows=200000 width=113) (actual time=0.111..1471.348 rows=200000 loops=1)
+  Filter: ((rank < 200001) AND (rank >= 1))
+  Buffers: shared hit=1201826
+  SubPlan 1
+    ->  Sort  (cost=16.30..16.31 rows=3 width=36) (actual time=0.006..0.006 rows=3 loops=200000)
+          Sort Key: __bench_children__.child_id
+          Sort Method: quicksort  Memory: 25kB
+          Buffers: shared hit=1200003
+          ->  Bitmap Heap Scan on bench_children __bench_children__  (cost=4.45..16.28 rows=3 width=36) (actual time=0.003..0.004 rows=3 loops=200000)
+                Recheck Cond: (of_parent = __bench_parents__.parent_id)
+                Heap Blocks: exact=600000
+                Buffers: shared hit=1200000
+                ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.001..0.001 rows=3 loops=200000)
+                      Index Cond: (of_parent = __bench_parents__.parent_id)
+                      Buffers: shared hit=600000
+Planning:
+  Buffers: shared hit=142
+Planning Time: 0.466 ms
+Execution Time: 1487.076 ms
+
+== parents_children_200000, Apollo Server + Prisma, {"first": 1, "last": 200001}
+
+SELECT "public"."bench_parents"."parent_id", "public"."bench_parents"."rank", "public"."bench_parents"."name" FROM "public"."bench_parents" WHERE ("public"."bench_parents"."rank" >= $1 AND "public"."bench_parents"."rank" < $2) ORDER BY "public"."bench_parents"."parent_id" ASC OFFSET $3
+-- values: ["1", "200001", "0"]
+
+Index Scan using bench_parents_pkey on bench_parents  (cost=0.42..7481.42 rows=200000 width=21) (actual time=0.028..25.058 rows=200000 loops=1)
+  Filter: ((rank >= 1) AND (rank < 200001))
+  Buffers: shared hit=1823
+Planning:
+  Buffers: shared hit=90
+Planning Time: 0.334 ms
+Execution Time: 30.703 ms
+

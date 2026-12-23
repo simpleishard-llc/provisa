@@ -19,7 +19,7 @@ import types
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
 import provisa.api.app as appmod
 from provisa.api.admin import entities_router
@@ -466,6 +466,16 @@ async def test_a_reader_of_one_domain_sees_its_reference_and_a_count_of_the_othe
         }
     }
     assert out["hidden_count"] == 1
+    assert out["names"] == {
+        "crm": {"customers": {"email": {"alias": None, "column_alias": None}}},
+    }
+    # Served by aliases, the references keep their registered keys beside the names SQL serves.
+    await _alias(ids["customers"], "buyers", {"email": "email_address"})
+    named = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert named["references"] == out["references"]
+    assert named["names"] == {
+        "crm": {"customers": {"email": {"alias": "buyers", "column_alias": "email_address"}}},
+    }
 
 
 async def test_a_masked_input_columns_links_are_shown_as_the_caller_reads_them(plane, monkeypatch):
@@ -596,6 +606,77 @@ async def test_a_terms_groundings_are_listed_with_their_roles_and_suggestions(pl
     assert out["entity"] == "party"
 
 
+async def test_a_grounding_its_reference_and_an_attribute_carry_the_names_sql_serves(plane):
+    """Each names its table and column by the registered name, which finds them, and by the alias
+    SQL serves them by, None where none is set."""
+    from provisa.core.schema_org import relationships
+
+    term_id, ids = plane
+    db = appmod.state.model_db
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=ids["customers"],
+                domain_id="crm",
+                column_name="ref_eml",
+                alias="referrer",
+                data_type="varchar",
+            )
+        )
+        await conn.execute_core(
+            insert(glossary_term_refs).values(
+                term_id=term_id, table_id=ids["customers"], column_name="ref_eml"
+            )
+        )
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == ids["customers"])
+            .values(alias="buyers", class_term_id=term_id)
+        )
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=ids["customers"],
+                domain_id="crm",
+                column_name="nick",
+                alias="nickname",
+                data_type="varchar",
+            )
+        )
+        await conn.execute_core(
+            insert(relationships).values(
+                id="customer-referrer",
+                source_table_id=ids["customers"],
+                source_column="ref_eml",
+                target_table_id=ids["customers"],
+                target_column="email",
+                cardinality="many-to-one",
+                relation_kind="related",
+                relation_kind_confirmed=True,
+            )
+        )
+    out = await entities_router.term_groundings(_request("entity_steward"), term_id)  # type: ignore[arg-type]
+    rows = {g["column_name"]: g for g in out["groundings"]}
+    named = {c: (g["table_name"], g["alias"], g["column_alias"]) for c, g in rows.items()}
+    assert named == {
+        "email": ("customers", "buyers", None),
+        "ref_eml": ("customers", "buyers", "referrer"),
+    }
+    referenced = rows["ref_eml"]["references"]
+    assert (referenced["table_name"], referenced["alias"], referenced["column_alias"]) == (
+        "customers",
+        "buyers",
+        None,
+    )
+    await _create(term_id)
+    detail = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    [nick] = [c for a in detail["attributes"] for c in a["columns"] if c["column_name"] == "nick"]
+    assert (nick["table_name"], nick["alias"], nick["column_alias"]) == (
+        "customers",
+        "buyers",
+        "nickname",
+    )
+
+
 async def test_a_foreign_key_is_listed_as_a_reference_and_kinds_are_offered(plane):
     """REQ-2281 (amended 2026-12-02): a foreign-key column is shown as referencing its entity
     through its relationship, takes no role and is no source; the identifier kinds offered are the
@@ -641,8 +722,11 @@ async def test_a_foreign_key_is_listed_as_a_reference_and_kinds_are_offered(plan
     assert referrer["references"] == {
         "entity": "party",
         "relationship": "customer-referrer",
+        "table_id": ids["accounts"],
         "table_name": "accounts",
         "column_name": "email",
+        "alias": None,
+        "column_alias": None,
     }
     assert rows["email"]["references"] is None
     kinds = {k["id"]: k for k in out["kinds"]}
@@ -1100,6 +1184,7 @@ async def test_context_health_lists_the_conflicting_column_aliases_the_caller_re
             "column_name": "aka",
             "raw_value": "ACME",
             "conflict": conflict,
+            "stewards": False,
         }
 
     async def column_aliases(name, domains):
@@ -1988,6 +2073,11 @@ async def test_a_steward_adds_an_alias_list_and_a_reader_of_its_domain_sees_it(p
             "canonical": "crm.nicknames.canon",
             "alias": "crm.nicknames.nick",
             "score": "crm.nicknames.conf",
+            "shown": {
+                "canonical": "crm.nicknames.canon",
+                "alias": "crm.nicknames.nick",
+                "score": "crm.nicknames.conf",
+            },
         }
     ]
     # A reader who cannot read crm is shown the list in its place, unnamed.
@@ -2159,6 +2249,13 @@ async def test_a_steward_declares_a_crosswalk_and_a_reader_of_its_domain_sees_it
             "hidden": False,
             "table": "crm.party_xref",
             "mappings": [{**mapping, "table": "crm.customers"}],
+            "shown": {
+                "table": "crm.party_xref",
+                "golden_column": "rowid_object",
+                "system_column": "rowid_system",
+                "key_column": "pkey_src_object",
+                "mappings": [{"system": "CRM", "source_table": None, "table": "crm.customers"}],
+            },
         }
     ]
     # A reader who cannot read crm is shown the adapter in its place, unnamed.
@@ -2171,6 +2268,61 @@ async def test_a_steward_declares_a_crosswalk_and_a_reader_of_its_domain_sees_it
     await _set_crosswalks([])
     read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert read["crosswalks"] == []
+
+
+async def _alias(table_id: int, alias: str, columns: dict[str, str]) -> None:
+    """``table_id`` served by ``alias``, and each of ``columns`` by its own."""
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(
+            update(registered_tables).where(registered_tables.c.id == table_id).values(alias=alias)
+        )
+        for column, column_alias in columns.items():
+            await conn.execute_core(
+                update(table_columns)
+                .where(table_columns.c.table_id == table_id)
+                .where(table_columns.c.column_name == column)
+                .values(alias=column_alias)
+            )
+
+
+async def test_alias_lists_crosswalks_and_exclusions_are_shown_by_the_names_sql_serves(plane):
+    """What an edit sends back stays the registered address; beside it is what a person reads."""
+    term_id, ids = plane
+    await _create(term_id)
+    await _alias(await _nicknames_table(), "known_as", {"nick": "nickname"})
+    await _alias(await _xref_table(), "party_links", {"rowid_object": "golden_id"})
+    await _set_lists([NICKNAMES])
+    await _set_crosswalks([XREF])
+    await _alias(ids["customers"], "buyers", {"email": "email_address"})
+    body = {
+        "hub_key": "k1",
+        "domain_id": "crm",
+        "table_name": "customers",
+        "column_name": "email",
+        "raw_value": "bob@x.com",
+        "reason": "another Bob",
+    }
+    await entities_router.exclude(_request("entity_steward", body), "party")  # type: ignore[arg-type]
+    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    [listed] = read["alias_lists"]
+    assert (listed["canonical"], listed["alias"]) == (NICKNAMES["canonical"], NICKNAMES["alias"])
+    assert listed["shown"] == {
+        "canonical": "crm.known_as.canon",
+        "alias": "crm.known_as.nickname",
+        "score": None,
+    }
+    [walk] = read["crosswalks"]
+    assert (walk["table"], walk["golden_column"]) == ("crm.party_xref", "rowid_object")
+    assert walk["shown"] == {
+        "table": "crm.party_links",
+        "golden_column": "golden_id",
+        "system_column": "rowid_system",
+        "key_column": "pkey_src_object",
+        "mappings": [{"system": "CRM", "source_table": None, "table": "crm.buyers"}],
+    }
+    [excluded] = read["exclusions"]
+    assert (excluded["table_name"], excluded["column_name"]) == ("customers", "email")
+    assert (excluded["alias"], excluded["column_alias"]) == ("buyers", "email_address")
 
 
 async def test_an_entity_is_made_with_its_crosswalks(plane):

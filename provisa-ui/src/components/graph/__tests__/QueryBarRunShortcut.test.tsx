@@ -27,6 +27,7 @@ describe("the query bar's run shortcut", () => {
           initialQuery="MATCH (x:Pet) RETURN x"
           onQueryChange={vi.fn()}
           autoImpute={false}
+          namesOf={() => []}
           onToggleAutoImpute={vi.fn()}
           language="cypher"
         />

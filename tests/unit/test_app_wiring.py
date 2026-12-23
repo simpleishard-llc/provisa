@@ -62,7 +62,7 @@ class _Sched:
     def __init__(self):
         self.jobs: list[str] = []
 
-    def add_job(self, fn, trigger=None, id="", replace_existing=None):
+    def add_job(self, fn, trigger=None, id="", replace_existing=None, **_kw):
         self.jobs.append(id)
 
 
@@ -158,6 +158,7 @@ def _state(*, ready=True):
             "schema_name": "default",
             "table_name": "events",
             "landing_filter": None,
+            "log": None,
             "read_wait": None,
             "columns": [_rcol("id", "bigint", pk=True)],
             "dq_contract": None,
@@ -317,6 +318,7 @@ def _state_with_mv(*, column_types, probed: list | None = None):
                 "schema_name": "public",
                 "table_name": "orders",
                 "landing_filter": None,
+                "log": None,
                 "read_wait": None,
                 "alias": None,
             }
@@ -371,6 +373,7 @@ async def test_registered_checker_table_carries_its_contract_to_the_loop(monkeyp
                 "schema_name": "quality",
                 "table_name": "pets_scan",
                 "landing_filter": None,
+                "log": None,
                 "read_wait": None,
                 "columns": [_rcol("scan_id", "varchar", pk=True)],
                 "dq_contract": contract,
@@ -572,7 +575,7 @@ class _RunnableSched(_Sched):
         super().__init__()
         self.fns: dict[str, object] = {}
 
-    def add_job(self, fn, trigger=None, id="", replace_existing=None):
+    def add_job(self, fn, trigger=None, id="", replace_existing=None, **_kw):
         super().add_job(fn, trigger, id, replace_existing)
         self.fns[id] = fn
 
@@ -773,3 +776,47 @@ async def test_two_inputs_landing_before_the_rewire_runs_each_give_their_views_a
     fanned = {node for entry in posted if isinstance(entry[1], list) for node in entry[1]}
     assert "analytics.mv_view_margins" in {p.node for p in state.event_loop_processors}
     assert "analytics.mv_view_margins" in fanned, posted  # wired, and given its first build
+
+
+@pytest.mark.asyncio
+async def test_a_rewire_the_scheduler_starts_late_still_runs(monkeypatch):
+    """The rewire a landed input asks for is a one-shot: a scheduler that gets to it after its due
+    time (a background pool busy with other work, here a loop held for longer than APScheduler's
+    default one-second grace) runs it then. Dropped as missed, the views waiting on that input were
+    never wired, and a view over another view stayed unbuilt for the life of the process (the
+    provisioning demo's close, run 51032721656)."""
+    import asyncio
+    import time
+
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.events.app_wiring import _wire_views_reading
+
+    rewired: list[bool] = []
+
+    async def _wire(scheduler, *, state, log, seed=True):
+        rewired.append(seed)
+        return 0
+
+    monkeypatch.setattr("provisa.events.app_wiring.wire_event_loop", _wire)
+    state = SimpleNamespace(
+        views_awaiting_input={"analytics.mv_view_close": {"analytics.mv_view_margins"}},
+        event_loop_processors=[],
+        on_input_landed=None,
+    )
+    sched = AsyncIOScheduler()
+    sched.start()
+    token = set_current_org("default")
+    try:
+        _wire_views_reading(sched, state, _LOG, "default")
+        state.on_input_landed("analytics.mv_view_margins")  # margins' first build lands
+        time.sleep(1.5)  # the scheduler cannot start the job until after its grace has passed
+        for _ in range(50):
+            if rewired:
+                break
+            await asyncio.sleep(0.05)
+    finally:
+        reset_current_org(token)
+        sched.shutdown(wait=False)
+    assert rewired == [False]

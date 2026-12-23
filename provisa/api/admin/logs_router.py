@@ -6,7 +6,7 @@
 its files hold before it is saved -- the files its glob matches, the columns its format gives,
 the first rows. Refused by name where the files may not be read (``provisa.logs.roots``)."""
 
-# Requirements: REQ-1996
+# Requirements: REQ-1996, REQ-2451
 from __future__ import annotations
 
 import asyncio
@@ -20,6 +20,7 @@ from provisa.api.errors import ApiError
 from provisa.logparse import catalog
 from provisa.logs import preview as logs_preview
 from provisa.logs import settings as logs_settings
+from provisa.logs.presets import preset_catalog
 from provisa.logs.roots import LogPathRefused
 
 router = APIRouter(prefix="/admin/logs", tags=["admin", "sources"])
@@ -29,14 +30,14 @@ PREVIEW_ROWS = 20
 
 
 class PreviewBody(BaseModel):
-    #: The source's settings, as its mapping states them.
+    #: One log's settings, as its source's mapping states them.
     mapping: dict[str, Any]
 
 
 @router.get("/formats")
 async def formats(request: Request) -> dict:
     require_capability_request(request, "source_registration")
-    return {"formats": catalog()}
+    return {"formats": catalog(), "presets": preset_catalog()}
 
 
 @router.post("/preview")
@@ -46,7 +47,31 @@ async def preview(request: Request, body: PreviewBody) -> dict:
         settings = logs_settings.parse(body.mapping)
     except logs_settings.InvalidLogsSource as invalid:
         raise ApiError(400, "logs.invalid", str(invalid), None, error=str(invalid)) from None
-    try:
-        return await asyncio.to_thread(logs_preview.preview, settings, PREVIEW_ROWS)
-    except LogPathRefused as refused:
-        raise ApiError(403, "logs.path_refused", str(refused), None, reason=str(refused)) from None
+    from provisa.core.secrets_store import bound_to_request_org
+
+    async with bound_to_request_org():
+        try:
+            return await asyncio.to_thread(logs_preview.preview, settings, PREVIEW_ROWS)
+        except logs_settings.InvalidLogsSource as invalid:
+            raise ApiError(400, "logs.invalid", str(invalid), None, error=str(invalid)) from None
+        except LogPathRefused as refused:
+            raise ApiError(
+                403, "logs.path_refused", str(refused), None, reason=str(refused)
+            ) from None
+
+
+@router.get("/held")
+async def held(request: Request, source: str) -> dict:
+    """How the logs ``source`` holds stand, and the logs of Logs sources that may be attached to
+    it (REQ-2451)."""
+    require_capability_request(request, "source_registration")
+    from provisa.api.admin._logs_source import held_status
+    from provisa.api.app import state
+    from provisa.logs.attach import offers
+
+    return {
+        "logs": await held_status(state, source),
+        "offers": [
+            {"logs_source": o.logs_source, "kind": o.kind} for o in await offers(state, source)
+        ],
+    }

@@ -220,6 +220,27 @@ async def _sections_built(srv, document: int) -> None:
         await asyncio.sleep(2)
 
 
+async def _links_built(srv, domain: str) -> None:
+    """REQ-2281 (amended 2026-12-01): a link view's first build runs detached from the schema
+    build that registered it, and a read of its stored rows before that build is recorded is
+    refused (REQ-1920) -- the scanner may have written its mentions there first. Wait for the
+    build; any other answer fails at once."""
+    sql = f"SELECT entity FROM {domain}.{domain}_entity_links"
+    deadline = asyncio.get_running_loop().time() + _FIRST_BUILD_SECONDS
+    while True:
+        async with httpx.AsyncClient(base_url=srv.base_url, timeout=120.0) as c:
+            resp = await c.post("/data/sql", json={"sql": sql}, headers={"X-Provisa-Role": _ADMIN})
+        if resp.status_code == 200:
+            return
+        assert "their build has no completion time" in resp.text, (
+            f"{sql}: {resp.text}\n{srv.dump_stderr_debug()[-6000:]}"
+        )
+        assert asyncio.get_running_loop().time() < deadline, (
+            f"{sql} was never built: {resp.text}\n{srv.dump_stderr_debug()[-6000:]}"
+        )
+        await asyncio.sleep(2)
+
+
 @pytest_asyncio.fixture(scope="module", loop_scope="session")
 async def scanned(tmp_path_factory):
     """The server, with the product entity built, both texts tagged and the scanner run."""
@@ -309,6 +330,8 @@ async def scanned(tmp_path_factory):
         assert {t["handling"] for t in saved["types"]} == {"ignore"}, saved
         status = await _send(srv, "POST", "/admin/entity-text/scan", {})
         assert status["items"] and all(i["current"] for i in status["items"]), status
+        for domain in ("sales", "policy"):
+            await _links_built(srv, domain)
         yield srv, ids
     finally:
         srv.stop_process()
@@ -409,6 +432,10 @@ async def test_near_names_are_reviewed_as_aliases_and_a_decision_ends_the_sugges
         review = await _send(srv, "GET", "/admin/entity-alias-review")
         return {s["alias"]: s for s in review["suggestions"] if s["entity"] == "manual"}
 
+    # Tagging the manuals' text redefined their domain's link view and so the hub that reads it
+    # (``mv.view_read.defined_through``), and the hub is built again detached from the schema build
+    # (``views.first_builds``). Whether that build runs now or is done, the links stand whole: it
+    # puts them in place in one step, scored candidates included.
     found = await suggested()
     assert set(found) == {"Charging handbook", "Charging handbooks"}
     one = found["Charging handbooks"]

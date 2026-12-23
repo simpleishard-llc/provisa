@@ -907,10 +907,7 @@ def test_a_targeted_warehouse_ui_run_runs_only_the_named_specs_in_the_warehouse_
     assert dispatch["default"] == "" and dispatch["required"] is False
     lanes_call = caller["jobs"]["lanes"]
     assert lanes_call["with"]["ui_specs"] == "${{ inputs.ui_specs || '' }}"
-    # A ui_specs run has no tests named, so it queues in the suite-wide group (same as a full run).
-    assert lanes_call["concurrency"]["group"].startswith(
-        "${{ (inputs.tests || '') == '' && 'integration-suite' ||"
-    )
+    # The turn it takes, the full runs': test_ci_suite_queue.py evaluates the lanes job's group.
     lanes = yaml.safe_load((workflows / "integration-suite-lanes.yml").read_text())
     declared = lanes[True]["workflow_call"]["inputs"]["ui_specs"]
     assert declared == {"type": "string", "required": False, "default": ""}
@@ -2367,6 +2364,7 @@ _PRIMED_ARTIFACT = {
     "./.github/actions/trino-plugins": "trino-plugins",
     "./.github/actions/zaychik-image": "zaychik-image",
     "./.github/actions/duckdb-ext-wheels": "duckdb-ext-wheels",
+    "./.github/actions/maven-jars": "maven-jars",
 }
 
 
@@ -3537,10 +3535,67 @@ def test_the_maven_jars_are_checked_on_a_hit_and_on_a_miss():
     restore = steps[names.index("Restore the Maven jars")]
     check = steps[names.index("Fetch what is missing and check every jar")]
     save = steps[names.index("Cache the Maven jars")]
-    assert check["if"] == "inputs.phase == 'keep'"  # whether or not the entry was there
+    assert check["if"] == "inputs.phase != 'restore'"  # whether or not the entry was there
     assert save["if"] == "steps.own.outputs.save == 'true'"
     assert save["with"] == {k: restore["with"][k] for k in ("path", "key")}
     assert names.index(restore["name"]) < names.index(check["name"]) < names.index(save["name"])
+
+
+def _maven_jar_phases(body: dict) -> list[str]:
+    """The maven-jars phases a job runs: its own action steps, or `restore` for a call of the lane
+    workflow with maven-jars switched on."""
+    if body.get("uses") == _LANE_WORKFLOW:
+        return ["restore"] if (body.get("with") or {}).get("maven-jars", False) else []
+    return [w["phase"] for w in _maven_jar_steps(body)]
+
+
+def test_every_maven_jar_restore_waits_for_a_job_that_primed_them():
+    """Integration suite run 50990508638 (release/v0.1.0-alpha.520): main's entry had been evicted,
+    the suite's lanes restored nothing, and every test that loads a jar asked Maven Central itself
+    at once: HTTP 429 past the waiter's limit for sqlite-jdbc and postgresql. One job per run now
+    primes the jars (a hit, or one fetch, checked) and every job that restores them waits for it."""
+    restoring = []
+    for path in WORKFLOWS:
+        if path.name in ("lane.yml", "pgwire-bundle-cache.yml", "ci-leaf-check.yml"):
+            continue  # the callee, main's keeper, and the action's own check
+        jobs = yaml.safe_load(path.read_text()).get("jobs") or {}
+        primers = {j for j, body in jobs.items() if "prime" in _maven_jar_phases(body)}
+        assert len(primers) <= 1, f"{path.name}: Maven jars primed by {sorted(primers)}"
+        for job, body in jobs.items():
+            phases = _maven_jar_phases(body)
+            assert set(phases) <= {"prime", "restore"}, f"{path.name}:{job}: {phases}"
+            if "restore" in phases:
+                restoring.append(f"{path.name}:{job}")
+                assert _needed(jobs, job) & primers, (
+                    f"{path.name}:{job} restores the Maven jars without waiting for a job that "
+                    f"primes them (primers here: {sorted(primers)})"
+                )
+    assert restoring, "no job restores the Maven jars"
+
+
+def test_a_maven_jar_cache_miss_is_answered_by_the_runs_artifact_not_a_download():
+    """The cache is evictable; the run's own artifact is not. Priming uploads the checked jars, and
+    a restore that missed takes them from there and fetches nothing."""
+    step = {"uses": _MAVEN_JARS}
+    given = {"script": "tests/maven_jars.py", "path": "~/.cache/provisa-test-jars"}
+
+    def effective(phase: str) -> list[dict]:
+        return _effective_steps([{**step, "with": {**given, "phase": phase}}])
+
+    def artifacts(phase: str, kind: str) -> list[str]:
+        return [s["with"]["name"] for s in effective(phase) if kind in (s.get("uses") or "")]
+
+    assert artifacts("prime", "upload-artifact") == [_PRIMED_ARTIFACT[_MAVEN_JARS]]
+    assert artifacts("prime", "download-artifact") == []
+    assert artifacts("restore", "upload-artifact") == []
+    assert artifacts("restore", "download-artifact") == [_PRIMED_ARTIFACT[_MAVEN_JARS]]
+    assert artifacts("keep", "upload-artifact") == artifacts("keep", "download-artifact") == []
+    assert not [s for s in effective("restore") if "maven_jars.py" in str(s.get("run") or "")]
+    steps = yaml.safe_load((REPO / ".github/actions/maven-jars/action.yml").read_text())["runs"][
+        "steps"
+    ]
+    down = next(s for s in steps if "download-artifact" in str(s.get("uses")))
+    assert down["if"] == "inputs.phase == 'restore' && steps.restore.outputs.cache-hit != 'true'"
 
 
 def test_main_keeps_the_maven_jars_every_branch_restores():
@@ -3737,10 +3792,13 @@ def test_the_zaychik_image_is_primed_in_the_default_branch_cache_scope():
     "ref, mains, saved",
     [
         ("refs/heads/main", None, "true"),
+        # Run 50922134576: main's kept entries were evicted, and a release that saved no copy of
+        # its own asked Maven Central again on every lane run (HTTP 429).
+        ("refs/heads/release/v0.1.0-alpha.999", None, "true"),
         ("refs/heads/fix/x", "FROM a\n", "false"),
         ("refs/heads/fix/x", "FROM b\n", "true"),
     ],
-    ids=["main", "branch-with-mains-zaychik", "branch-with-its-own-zaychik"],
+    ids=["main", "release", "branch-with-mains-zaychik", "branch-with-its-own-zaychik"],
 )
 def test_a_branch_saves_the_zaychik_image_only_when_its_source_differs_from_mains(
     tmp_path, ref, mains, saved
@@ -4750,11 +4808,13 @@ def test_the_reasoner_jar_is_reproducible_from_its_entries(tmp_path):
     assert (tmp_path / "one.jar").read_bytes() == (tmp_path / "two.jar").read_bytes()
 
 
-# REQ-1989: Docker image caches (images-*, 4-5 GB each) are kept only for main and release/*,
-# so the 10 GB repository cache quota never evicts the pinned Trino plugin jar cache.
-_IMAGE_CACHE_REFS = (
-    "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))"
-)
+# REQ-1989: no workflow keeps Docker images in the GitHub Actions cache. One lane's image cache
+# (images-<lane>-*) is about 5.6 GB, each suite lane saves its own, and the repository's quota is
+# 10 GB: main's nightly and release/* runs saving them evicted main's pinned maven-jars,
+# pgwire-bundles and trino-plugins entries within hours, and the lanes after that fetched from
+# Maven Central and were refused with HTTP 429 (release 520 runs 50973707830 and 50990508638).
+# The hourly keeper (pgwire-bundle-cache.yml) cannot hold them: GitHub fired its schedule 4 to 10
+# hours apart (2026-12-18..22). Images are pulled through the registry mirror instead.
 
 
 def _image_cache_steps():
@@ -4771,38 +4831,17 @@ def _image_cache_steps():
                     yield path, step
 
 
-def test_image_caches_are_saved_only_on_main_or_release_refs():
-    saves = [(p, s) for p, s in _image_cache_steps() if "cache/save" in s.get("uses", "")]
-    assert saves, "no images-* cache save found"
-    for path, step in saves:
-        cond = " ".join(str(step.get("if", "")).split())
-        assert _IMAGE_CACHE_REFS in cond, f"{path.name}: {step.get('name')} saves on any ref"
-    assert not [
-        (p.name, s.get("name"))
-        for p, s in _image_cache_steps()
-        if re.match(r"actions/cache@", s.get("uses", ""))
-    ], "an images-* cache uses actions/cache, whose post step saves on every ref"
-    # The docker save that feeds the cache is skipped on the same refs: it is minutes of work.
-    lane = yaml.safe_load((REPO / ".github/workflows/lane.yml").read_text())
-    for job in lane["jobs"].values():
-        for step in job.get("steps") or []:
-            if step.get("name") == "Save images":
-                assert _IMAGE_CACHE_REFS in " ".join(str(step["if"]).split())
-
-
-def test_every_image_cache_restore_reads_main_s_key():
-    restores = [(p, s) for p, s in _image_cache_steps() if "cache/restore" in s.get("uses", "")]
-    saves = {
-        (p, str(s["with"]["key"])) for p, s in _image_cache_steps() if "cache/save" in s["uses"]
-    }
-    assert restores, "no images-* cache restore found"
-    for path, step in restores:
-        key = str(step["with"]["key"])
-        # No branch in the key: a branch that saves none restores main's entry under it.
-        assert not re.search(r"github\.(ref|head_ref|ref_name|base_ref)|run_id", key), (
-            f"{path.name}: {key} is branch- or run-specific"
-        )
-        assert (path, key) in saves, f"{path.name}: {key} is not the key main saves"
+def test_no_workflow_keeps_docker_images_in_the_actions_cache():
+    assert not [(p.name, s.get("name")) for p, s in _image_cache_steps()]
+    for path in WORKFLOWS + ACTIONS:
+        text = path.read_text()
+        assert "images.tar.zst" not in text, f"{path.name} archives images for the cache"
+        doc = yaml.safe_load(text)
+        on = doc.get(True, doc.get("on")) or {}
+        inputs = (on.get("workflow_call") or {}).get("inputs") or {} if isinstance(on, dict) else {}
+        assert "image-cache" not in inputs, f"{path.name} still offers image-cache"
+        for name, job in (doc.get("jobs") or {}).items():
+            assert "image-cache" not in (job.get("with") or {}), f"{path.name}: {name}"
 
 
 def test_a_cache_prune_workflow_runs_on_branch_delete_and_a_schedule_with_actions_write():
@@ -4824,7 +4863,7 @@ def test_a_cache_prune_workflow_runs_on_branch_delete_and_a_schedule_with_action
     run = "\n".join(s.get("run", "") for s in sweep["steps"])
     assert "repos/$REPO/branches" in run
     assert "images-*" in run
-    assert "refs/heads/main|refs/heads/release/*" in run
+    assert "refs/heads/main|refs/heads/release/*" not in run
     assert "-X DELETE" in run
 
 
@@ -4868,9 +4907,13 @@ def _run_with_fake_gh(tmp_path, script: str, env: dict[str, str]) -> list[str]:
     return log.read_text().split() if log.exists() else []
 
 
-def test_the_sweep_deletes_gone_branches_caches_and_image_caches_off_main_and_release(tmp_path):
+def test_the_sweep_deletes_gone_branches_caches_and_every_image_cache(tmp_path):
+    """An images-* entry saved by a release branch cut before lane.yml stopped saving them is
+    swept on main's schedule too, so a release branch's old lane.yml cannot keep filling the quota."""
     deleted = _run_with_fake_gh(tmp_path, _prune_script("sweep"), {})
     assert deleted == [
+        "repos/o/r/actions/caches/1",
+        "repos/o/r/actions/caches/2",
         "repos/o/r/actions/caches/3",
         "repos/o/r/actions/caches/5",
         "repos/o/r/actions/caches/9",
@@ -4885,7 +4928,6 @@ def test_a_deleted_branch_loses_every_cache_it_saved(tmp_path):
 # REQ-1989 (CI caches): no test image floats. A floating CosmosDB emulator tag broke release 512's
 # integration lane on 2026-11-23, so every image docker-compose.test.yml pulls is pinned by digest.
 _PINNED_IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/-]*(?::[0-9]+/[a-z0-9._/-]+)?@sha256:[0-9a-f]{64}$")
-_TIDB_HEX = "49159e21bdb8671cca48394ab4b6dc4e92527a775d24daf5a4b4c8d6f175a9fe"
 
 
 def test_every_test_compose_image_is_pinned_by_digest_with_its_tag_beside_it():
@@ -4902,87 +4944,6 @@ def test_every_test_compose_image_is_pinned_by_digest_with_its_tag_beside_it():
             ref = line.split("@sha256:")[0].split()[-1]
             comment = line.partition("#")[2].strip()
             assert comment.startswith(f"{ref}:"), f"no tag comment beside: {line.strip()}"
-
-
-def _lane_step(name: str) -> dict:
-    lane = yaml.safe_load((REPO / ".github/workflows/lane.yml").read_text())["jobs"]["lane"]
-    return next(s for s in lane["steps"] if s.get("name") == name)
-
-
-def _run_with_fake_docker(tmp_path: Path, script: str, image_ls: str, digests_ls: str) -> list:
-    """Runs a lane step's script with docker and zstd faked; returns each docker call's argv."""
-    log = tmp_path / "docker.log"
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (tmp_path / "ls.txt").write_text(image_ls)
-    (tmp_path / "digests.txt").write_text(digests_ls)
-    docker = bin_dir / "docker"
-    docker.write_text(
-        "#!/bin/bash\n"
-        'echo "$*" >> "$DOCKER_LOG"\n'
-        'case "$*" in\n'
-        '  "image ls --digests"*) cat "$FAKE_DIR/digests.txt" ;;\n'
-        '  "image ls"*) cat "$FAKE_DIR/ls.txt" ;;\n'
-        '  pull*) echo "Digest: sha256:x"; echo "Status: Downloaded newer image" ;;\n'
-        "  save*|load*) cat >/dev/null 2>&1 || true ;;\n"
-        "esac\n"
-    )
-    zstd = bin_dir / "zstd"
-    zstd.write_text("#!/bin/bash\ncat >/dev/null 2>&1 || true\n")
-    for f in (docker, zstd):
-        f.chmod(0o755)
-    subprocess.run(  # noqa: S603 -- the lane step's own script, against fakes
-        ["bash", "-eo", "pipefail", "-c", script],
-        check=True,
-        cwd=tmp_path,
-        env={
-            **os.environ,
-            "HOME": str(tmp_path),
-            "PATH": f"{bin_dir}:{os.environ['PATH']}",
-            "DOCKER_LOG": str(log),
-            "FAKE_DIR": str(tmp_path),
-        },
-    )
-    return log.read_text().splitlines()
-
-
-def test_the_lane_image_cache_saves_digest_pinned_images_under_a_stable_tag(tmp_path):
-    """A digest-pulled image has no tag, and docker save restores only tags: without one it
-    dropped out of the cache and was pulled again on every run."""
-    calls = _run_with_fake_docker(
-        tmp_path,
-        _lane_step("Save images")["run"],
-        image_ls="trinodb/trino:481\n<none>:<none>\npingcap/tidb:<none>\n",
-        digests_ls=(
-            "481 trinodb/trino@sha256:" + "a" * 64 + "\n"
-            f"<none> pingcap/tidb@sha256:{_TIDB_HEX}\n"
-            "<none> <none>@<none>\n"
-        ),
-    )
-    pin = f"pingcap/tidb:pin-{_TIDB_HEX}"
-    assert f"tag pingcap/tidb@sha256:{_TIDB_HEX} {pin}" in calls
-    [save] = [c for c in calls if c.startswith("save ")]
-    assert save.split()[1:] == ["trinodb/trino:481", pin]
-
-
-def test_the_lane_image_cache_restores_each_pinned_images_digest_reference(tmp_path):
-    calls = _run_with_fake_docker(
-        tmp_path,
-        _lane_step("Load images")["run"],
-        image_ls=f"trinodb/trino:481\npingcap/tidb:pin-{_TIDB_HEX}\n",
-        digests_ls="",
-    )
-    assert "load" in calls
-    assert [c for c in calls if c.startswith("pull")] == [f"pull pingcap/tidb@sha256:{_TIDB_HEX}"]
-
-
-def test_the_lane_image_cache_key_changes_with_every_pin():
-    key = _lane_step("Lane cache key")["run"]
-    assert "hashFiles('docker-compose.core.yml', 'docker-compose.test.yml'" in key
-    for name in ("Restore images", "Cache images"):
-        assert _lane_step(name)["with"]["key"] == (
-            "images-${{ steps.key.outputs.lane }}-${{ steps.key.outputs.compose }}"
-        ), name
 
 
 def _zaychik_dockerfile() -> str:
@@ -5385,10 +5346,12 @@ def _pgwire_step(steps: list[dict], phase: str) -> list[int]:
 
 def _stages_a_bundle(step: dict) -> bool:
     text = f"{step.get('run') or ''}\n{step.get('uses') or ''}"
-    # install-host.sh stages every bundle before it starts the service (stage_assets).
+    # install-host.sh stages every bundle before it starts the service (stage_assets); so does
+    # each clean install's `provisa run --demo` in tests/quickstart (pip-quickstart.yml).
     return (
         "stage_pgwire_bundles" in text
         or "scripts/install-host.sh" in text
+        or "tests/quickstart/" in text
         or _prepare_stages_a_bundle(text)
     )
 
@@ -5422,11 +5385,54 @@ def test_the_bundle_staging_workflows_include_every_lane_that_stages_on_the_runn
         "demo-bundles.yml",
         "integration-suite-lanes.yml",
         "nixos.yml",
+        "pip-quickstart.yml",
         "release-install-host.yml",
         "ui-e2e-core.yml",
         "ui-e2e-trino.yml",
     } <= set(_BUNDLE_STAGING_WORKFLOWS)
     assert "ui-e2e-swap-amd64.yml" not in _BUNDLE_STAGING_WORKFLOWS
+
+
+def test_each_clean_install_is_seeded_with_the_restored_bundles():
+    """REQ-294, REQ-1989: each clean install's ``provisa run --demo`` stages every pgwire bundle
+    (stage_assets). On a shared runner Maven Central refused pgwire-shared-linux-x86_64 with HTTP
+    429 before the demo started (run 51115934409). Each quick start job gives the stager the
+    bundles its pgwire-bundles step restored as its seed, so the real stager copies them and asks
+    Maven nothing; the harness passes the seed through the new user's otherwise clean
+    environment."""
+    from provisa.runtime_deps.stage_pgwire_bundles import SEED_ENV
+
+    jobs = _workflow_jobs("pip-quickstart.yml")
+    quickstarts = [
+        (name, job)
+        for name, job in jobs.items()
+        if any("tests/quickstart/" in (s.get("run") or "") for s in job.get("steps") or [])
+    ]
+    assert {name for name, _ in quickstarts} == {"pypi", "main-wheel"}
+    for name, job in quickstarts:
+        steps = job["steps"]
+        [restored] = _pgwire_step(steps, "restore")
+        [run] = [i for i, s in enumerate(steps) if "tests/quickstart/" in (s.get("run") or "")]
+        assert restored < run, name
+        assert steps[run]["env"][SEED_ENV] == "${{ env.PROVISA_PGWIRE_BUNDLES }}", name
+
+
+def test_the_quickstart_harness_passes_the_seed_to_the_clean_install(monkeypatch, tmp_path):
+    """The new user's environment keeps the runner's seed (above) and nothing else of the
+    session's; without one, as a user's install, it names none."""
+    from provisa.runtime_deps.stage_pgwire_bundles import SEED_ENV
+    from tests.quickstart import harness
+
+    for kept in (
+        "PROVISA_LICENSING_SANDBOX_DIR",
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_PROTOCOL",
+    ):
+        monkeypatch.setenv(kept, "x")
+    monkeypatch.setenv(SEED_ENV, str(tmp_path / "seed"))
+    assert harness._clean_env(tmp_path, tmp_path)[SEED_ENV] == str(tmp_path / "seed")
+    monkeypatch.delenv(SEED_ENV)
+    assert SEED_ENV not in harness._clean_env(tmp_path, tmp_path)
 
 
 @pytest.mark.parametrize("workflow", _BUNDLE_STAGING_WORKFLOWS)
@@ -5801,16 +5807,29 @@ def _rust_crates_with_tests(rust: Path) -> set[str]:
 
 
 def _rust_crates_tested(rust: Path) -> set[str]:
-    """Each crate rust/test.sh runs when it is given none: its CRATES, and the members of one
-    that is a workspace."""
-    (listed,) = re.findall(r"^CRATES=\((.*)\)$", (rust / "test.sh").read_text(), re.M)
-    tested = set()
-    for crate in listed.split():
-        cargo = tomllib.loads((rust / crate / "Cargo.toml").read_text())
-        tested.add(crate)
-        for member in cargo.get("workspace", {}).get("members", []):
-            tested.add((rust / crate / member).resolve().relative_to(rust.resolve()).as_posix())
-    return tested
+    """Each crate rust/test.sh runs when it is given none (REQ-2445): the workspace it tests with
+    ``cargo test --workspace`` and its members, less the packages it excludes, and the packages it
+    then names (``set --``)."""
+    script = (rust / "test.sh").read_text()
+    (workspace,) = re.findall(r'^cd "\$root/rust/(\S+)"$', script, re.M)
+    (run,) = re.findall(r"cargo test --locked --workspace (.*)$", script, re.M)
+    excluded = set(re.findall(r"--exclude (\S+)", run))
+    (named,) = re.findall(r"^\s*set -- (.*)$", script, re.M)
+    by_package = {
+        tomllib.loads(path.read_text())["package"]["name"]: path.parent.relative_to(rust).as_posix()
+        for path in rust.rglob("Cargo.toml")
+        if "target" not in path.relative_to(rust).parts
+        and "package" in tomllib.loads(path.read_text())
+    }
+    package_of = {crate: name for name, crate in by_package.items()}
+    cargo = tomllib.loads((rust / workspace / "Cargo.toml").read_text())
+    members = {workspace} | {
+        (rust / workspace / member).resolve().relative_to(rust.resolve()).as_posix()
+        for member in cargo["workspace"]["members"]
+    }
+    return {crate for crate in members if package_of[crate] not in excluded} | {
+        by_package[name] for name in named.split()
+    }
 
 
 def test_every_rust_crate_with_tests_runs_them_in_a_job():
@@ -5830,15 +5849,23 @@ def test_a_rust_crate_with_tests_that_is_in_no_job_is_named(tmp_path):
         "a": "#[test]\nfn t() {}\n",
         "a/inner": "    #[tokio::test]\n    async fn t() {}\n",
         "ops/b": "#[test]\nfn t() {}\n",
+        "ops/c": "#[test]\nfn t() {}\n",
         "quiet": "fn f() {}\n",
     }.items():
         (tmp_path / crate / "src").mkdir(parents=True)
-        (tmp_path / crate / "Cargo.toml").write_text("[package]\nname = 'x'\n")
+        name = crate.replace("/", "_")
+        (tmp_path / crate / "Cargo.toml").write_text(f"[package]\nname = '{name}'\n")
         (tmp_path / crate / "src" / "lib.rs").write_text(source)
     (tmp_path / "root").mkdir()
-    (tmp_path / "root" / "Cargo.toml").write_text("[workspace]\nmembers = ['../ops/b']\n")
-    (tmp_path / "test.sh").write_text("CRATES=(a root)\n")
-    assert _rust_crates_with_tests(tmp_path) - _rust_crates_tested(tmp_path) == {"a/inner"}
+    (tmp_path / "root" / "Cargo.toml").write_text(
+        "[workspace]\nmembers = ['../ops/b', '../ops/c']\n\n[package]\nname = 'root'\n"
+    )
+    (tmp_path / "test.sh").write_text(
+        'cd "$root/rust/root"\n'
+        "  cargo test --locked --workspace --no-fail-fast --exclude ops_c || failed+=(workspace)\n"
+        "  set -- a\n"
+    )
+    assert _rust_crates_with_tests(tmp_path) - _rust_crates_tested(tmp_path) == {"a/inner", "ops/c"}
 
 
 def test_the_rust_tests_run_on_the_wheels_toolchain_and_uvs_python():
@@ -5915,3 +5942,48 @@ def test_the_rust_tests_run_when_rust_files_changed_since_the_last_green_run(
         text=True,
     )
     assert (done.returncode, done.stdout) == (0, f"run={run}\n"), done.stderr
+
+
+# ── A fixed lane's recorded time leaves room in its budget (REQ-1989) ─────────
+
+
+@pytest.fixture
+def lane_runner():
+    spec = importlib.util.spec_from_file_location(
+        "run_lane", REPO / "scripts" / "ci" / "run_lane.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["run_lane"] = module  # dataclasses resolve their module through sys.modules
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_no_fixed_lanes_recorded_time_passes_80_percent_of_its_budget(lane_runner):
+    """The isolated lane spent its 60 minutes with 228 of its 229 tests run and went red with
+    nothing failing (release 520, run 51362336062)."""
+    assert lane_runner.FIXED_SHARE == 0.8
+    assert not lane_runner.overfull(), "\n".join(lane_runner.overfull())
+
+
+def test_a_fixed_lane_over_80_percent_of_its_budget_is_named(lane_runner, monkeypatch, tmp_path):
+    """kafka's budget is 60 minutes: 80 percent is 48, five of them the session's start."""
+    recorded = json.loads(lane_runner.DURATIONS.read_text())
+    files = lane_runner.lane_files("kafka")
+    durations = tmp_path / "seconds.json"
+    monkeypatch.setattr(lane_runner, "DURATIONS", durations)
+    at_the_line = 43 * 60 / len(files)
+    durations.write_text(json.dumps({**recorded, "kafka": dict.fromkeys(files, at_the_line - 1)}))
+    assert not [line for line in lane_runner.overfull() if line.startswith("kafka:")]
+    durations.write_text(json.dumps({**recorded, "kafka": dict.fromkeys(files, at_the_line + 1)}))
+    [line] = [line for line in lane_runner.overfull() if line.startswith("kafka:")]
+    assert "over 80% of its 60-minute budget" in line
+
+
+def test_a_fixed_lane_with_no_recorded_time_is_named(lane_runner, monkeypatch, tmp_path):
+    recorded = json.loads(lane_runner.DURATIONS.read_text())
+    del recorded["neo4j"]
+    durations = tmp_path / "seconds.json"
+    durations.write_text(json.dumps(recorded))
+    monkeypatch.setattr(lane_runner, "DURATIONS", durations)
+    assert "neo4j: no recorded time in seconds.json" in lane_runner.overfull()

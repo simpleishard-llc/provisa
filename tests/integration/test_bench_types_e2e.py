@@ -262,6 +262,10 @@ def test_a_plain_value_is_exact_on_every_product(
         # a numeric the model records a precision and scale for is exact (REQ-1961)
         ("ty_number", "c_numeric_20_5", "scaled"),
         ("ty_number", "c_numeric_20_5", "neg_small"),
+        # an array psycopg has no reader of: each element its own text, once refused (REQ-2171)
+        ("ty_array_each", "a_pg_snapshot", "first_and_null"),
+        ("ty_array_each", "a_pg_snapshot", "empty"),
+        ("ty_array_each", "a_pg_snapshot", "null"),
     ],
 )
 def test_a_value_past_pythons_types_is_exact_on_provisa(
@@ -310,6 +314,49 @@ def test_a_date_past_pythons_calendar_is_exact_on_provisa(
         if (v.table, v.column, v.label) == ("ty_datetime", "c_date", label)
     )
     assert (got.grade, got.detail) == (tc.EXACT, ""), got
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "label", "written"),
+    [
+        (
+            "ty_array",
+            "c_timestamptz_arr",
+            "edges",
+            '["2020-01-02T03:04:05.123456+00:00", "infinity", "-infinity", null]',
+        ),
+        (
+            "ty_array",
+            "c_timestamptz_arr",
+            "dst",
+            '["2024-03-10T06:59:59.999999+00:00", "2024-11-03T06:00:00+00:00"]',
+        ),
+        (
+            "ty_array",
+            "c_timestamp_arr",
+            "edges",
+            '["2020-01-02T03:04:05.123456", "infinity", null]',
+        ),
+        (
+            "ty_array_each",
+            "a_timestamptz",
+            "first_and_null",
+            '["2020-01-02T03:04:05.123456+00:00", null]',
+        ),
+        ("ty_array_each", "a_timestamp", "first_and_null", '["2020-01-02T03:04:05.123456", null]'),
+    ],
+)
+def test_a_timestamp_array_element_is_written_as_its_scalar_column_on_provisa(
+    results: dict[str, tc.ProductResult], table: str, column: str, label: str, written: str
+) -> None:
+    """Each element as the scalar timestamp or timestamptz column writes it (REQ-1908, REQ-2171):
+    infinity and -infinity kept, an instant in UTC with its +00:00, no trailing zeros."""
+    got = next(
+        v
+        for v in results["provisa"].values
+        if (v.table, v.column, v.label) == (table, column, label)
+    )
+    assert (got.grade, got.detail) == (tc.CHANGED, written), got
 
 
 @pytest.mark.parametrize(

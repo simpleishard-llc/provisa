@@ -95,6 +95,8 @@ class Evidence:
     domain_id: str | None = None
     table_name: str | None = None
     column_name: str | None = None
+    #: A steward's alias alone gives its canonical name (``runner.read_column_aliases``).
+    stewards: bool = False
 
 
 @dataclass
@@ -174,6 +176,7 @@ def conflicting(rows: Iterable[Mapping]) -> list[Evidence]:
                 r["domain_id"],
                 r["table_name"],
                 r["column_name"],
+                r["stewards"],
             )
             for r in rows
             if r["conflict"]

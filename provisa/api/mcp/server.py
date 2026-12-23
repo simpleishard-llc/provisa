@@ -314,6 +314,13 @@ def call_may_name(state: Any, acting: str) -> set[str]:  # REQ-2082
     return switchable_roles(state)
 
 
+def session_owned_rights() -> frozenset[str]:  # REQ-1528, REQ-2082
+    """The rights owning the environment served confers on an MCP session's principal, settled on
+    its identity where the environment was bound; none on a surface that carries no identity here."""
+    identity = _request_identity.get()
+    return frozenset() if identity is None else identity.env_capabilities
+
+
 def principal_rights(state: Any) -> set[str]:  # REQ-2246
     """The rights the roles a tool call may name carry (:func:`switchable_roles`), and what owning
     the environment the session is served by confers on its principal (REQ-1528), as every HTTP
@@ -612,7 +619,8 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def describe_role(role: str | None = None) -> dict:  # REQ-2082
-        """The role you act as and what it is for, and the roles you may switch to."""
+        """The role you act as and what it is for, what you can do now by domain and across the
+        org, and the roles you may switch to."""
         return catalog_commands.role_from_rows(
             await tool_commands.call(state, _role(role), "describe_role", {})
         )
@@ -1023,7 +1031,8 @@ def build_mcp_server(state: Any):
         cypher: str, params: dict | None = None, limit: int | None = None, role: str | None = None
     ) -> dict:
         """Run Cypher under your role; returns rows and the graph's elements (input to
-        render_graph). Get labels and properties from cypher_field_names first."""
+        render_graph). Get labels and properties from cypher_field_names first. Runs in your
+        graph session: labels a CREATE made there match too."""
         # Elements: nodes [{data: {id, label, tableLabel, properties}}], edges [{data: {id, source,
         # target, label, properties}}], properties as the role sees them.
         return await tools.run_cypher(

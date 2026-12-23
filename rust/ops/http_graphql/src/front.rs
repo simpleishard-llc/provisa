@@ -1,7 +1,7 @@
 // What Python publishes for the adapter to serve with, and what the adapter holds for Python.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,9 +15,10 @@ use ops_token::{Principals, Watch};
 use tokio::sync::Notify;
 
 use crate::core::org::locked;
-use crate::core::{Fault, Meter, Named, Recorder, Run, Servable};
-use crate::http::{Ask, Headers, FAILURE_HEADER};
+use crate::core::{Fault, Meter, Named, Recorder, Replica, Run, Servable};
+use crate::http::{Ask, Headers, Surface, FAILURE_HEADER};
 use crate::json::bindable;
+use crate::rate::Rates;
 
 /// The most names of hosts, and failures held for Python, at a time. Past it they are learned
 /// again.
@@ -32,6 +33,8 @@ pub struct Field {
     /// The row limit that bounds it, when the statement's own LIMIT does not: a read that fills
     /// it has Python look for the row after.
     pub cut_at: Option<u64>,
+    /// The replicas its statement reads, judged for each request.
+    pub replicas: Vec<Replica>,
     /// None when its record would be read by nobody.
     pub recorder: Option<Arc<dyn Recorder>>,
 }
@@ -82,16 +85,39 @@ pub struct Cached {
     pub recorders: Vec<Option<Arc<dyn Recorder>>>,
 }
 
+/// A kept SQL read: its one statement, and what of its answer is the same each time.
+pub struct Statement {
+    pub read: Field,
+    /// What follows the rows: `,"columns":[..],"column_types":[..]`.
+    pub columns: Box<[u8]>,
+    /// The role's own value of each session variable the statement reads, for a caller whose
+    /// session holds none of that name.
+    pub constants: Vec<(Box<str>, Box<str>)>,
+}
+
 /// What answers a kept read.
 pub enum Reads {
     /// Its statements, run.
     Fields(Vec<Field>),
+    /// A SQL request's one statement, run.
+    Statement(Box<Statement>),
     /// The response cache; Python when it keeps no answer now.
     Cached(Cached),
 }
 
+/// The role's requests a second (REQ-369): the bucket it is counted in, and its limit.
+pub struct Rate {
+    pub bucket: Box<str>,
+    pub limit: u32,
+}
+
+/// The window a role's requests a second are counted over.
+pub const RATE_WINDOW_S: f64 = 1.0;
+
 pub struct Served {
     pub reads: Reads,
+    /// None when the role has no limit on its requests a second.
+    pub rate: Option<Rate>,
     pub recorder: Option<Arc<dyn Recorder>>,
     /// None when nothing is traced or counted.
     pub tracer: Option<Arc<dyn Tracer>>,
@@ -103,19 +129,25 @@ impl Servable for Served {
     }
 
     fn closed(&self) -> bool {
+        let closed =
+            |field: &Field| field.run.closed() || field.replicas.iter().any(|replica| replica.facts.retired());
         match &self.reads {
-            Reads::Fields(fields) => fields.iter().any(|field| field.run.closed()),
+            Reads::Fields(fields) => fields.iter().any(closed),
+            Reads::Statement(statement) => closed(&statement.read),
             Reads::Cached(_) => false,
         }
     }
 }
 
-/// One org's kept GraphQL reads.
+/// One org's kept reads, every front's.
 pub type Org = crate::core::Org<Served>;
 
 impl Named for Ask<'_> {
     fn stage(&self) -> Stage {
-        Stage::GraphQl
+        match self.surface {
+            Surface::GraphQl => Stage::GraphQl,
+            Surface::Sql => Stage::Sql,
+        }
     }
 
     /// The document without the values written in it (written.rs): texts that differ only in them
@@ -131,6 +163,9 @@ impl Named for Ask<'_> {
         digester.part(b'q', &query[from..]);
         if let Some(operation) = &self.body.operation {
             digester.part(b'o', operation.as_bytes());
+        }
+        if let Some((paged, given)) = self.body.sql {
+            digester.part(b'p', &[paged.into(), given.into()]);
         }
         digester.finish()
     }
@@ -162,12 +197,37 @@ pub struct Secured {
     pub rules: u64,
 }
 
-/// The headers, after its Date, of an answer that says how old it is.
-pub struct HitHeaders {
-    /// Before its age and after it.
-    pub own: [Box<[u8]>; 2],
-    /// For a page of another origin: before its age, between the two, and after the origin.
-    pub to_origin: [Box<[u8]>; 3],
+/// A stretch of an answer's headers as they are sent, or the place of a value of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    Text(Box<[u8]>),
+    /// The document's length, in bytes.
+    Length,
+    /// How old the response cache's answer is, in seconds.
+    Age,
+    /// What the answer says of itself (`X-Provisa-Warnings`).
+    Warned,
+    /// The page of another origin it goes to.
+    Origin,
+}
+
+/// An answer's headers after its Date: to its own origin's client, and to a page of another.
+#[derive(Clone)]
+pub struct Written {
+    pub own: Arc<[Piece]>,
+    pub to_origin: Arc<[Piece]>,
+}
+
+/// How one front's requests are answered.
+#[derive(Clone)]
+pub struct Answers {
+    pub timeout: Duration,
+    pub headers: Written,
+    /// Those of an answer the response cache gave, which says how old it is; None for a front
+    /// that keeps no such read.
+    pub hit: Option<Written>,
+    /// Those of an answer that says something of itself.
+    pub warned: Written,
 }
 
 /// Everything a request is served with, published whole.
@@ -178,25 +238,32 @@ pub struct Front {
     /// Each org served here, with the model stamp its runtime was loaded at.
     pub orgs: HashMap<Arc<str>, (Arc<Org>, u64)>,
     pub anonymous: Arc<str>,
-    pub timeout: Duration,
+    /// `Surface::GraphQl`'s, then `Surface::Sql`'s.
+    pub answers: [Answers; 2],
     /// Whether an answer has a Date.
     pub dated: bool,
     /// The rows Python reads of a statement before it answers: one that fails within them fails
     /// the request, so nothing of an answer is sent before they are past.
     pub batch_rows: u64,
-    /// An answer's headers after its Date.
-    pub headers: Box<[u8]>,
-    /// Those for a page of another origin, before and after the origin itself.
-    pub origin_headers: (Box<[u8]>, Box<[u8]>),
-    /// Those of an answer the response cache gave.
-    pub hit_headers: HitHeaders,
     pub access_log: bool,
+    /// Where this worker counts each role's requests, Python's own path's too.
+    pub rates: Arc<Rates>,
+}
+
+impl Front {
+    pub fn answers(&self, surface: Surface) -> &Answers {
+        match surface {
+            Surface::GraphQl => &self.answers[0],
+            Surface::Sql => &self.answers[1],
+        }
+    }
 }
 
 /// A served request, for the server's access log.
 #[derive(Debug, PartialEq, Eq)]
 pub struct LogLine {
     pub client: SocketAddr,
+    pub path: &'static str,
     pub status: u16,
 }
 
@@ -214,6 +281,9 @@ pub struct Adapter {
     /// The root fields whose rows failed part way, and why, for Python's log.
     cut: Mutex<Vec<(String, String)>>,
     egress: Meter,
+    /// Each org's sources a kept read's statement was sent to since Python last took them: each
+    /// counts as answered (REQ-2404, amended 2026-12-23), as a read Python compiles does.
+    answered: Mutex<HashSet<(Arc<str>, Arc<str>)>>,
     pub(crate) stopping: Notify,
 }
 
@@ -229,6 +299,7 @@ impl Adapter {
             log: Mutex::default(),
             cut: Mutex::default(),
             egress: Meter::default(),
+            answered: Mutex::default(),
             stopping: Notify::new(),
         }
     }
@@ -314,6 +385,20 @@ impl Adapter {
     pub fn take_egress(&self) -> HashMap<Arc<str>, u64> {
         self.egress.take()
     }
+
+    /// `org`'s source `source_id` was sent a kept read's statement. The engine's own reads name no
+    /// source: Python's own path counts none of them either.
+    pub(crate) fn asked(&self, org: &Arc<str>, source_id: &Arc<str>) {
+        if source_id.is_empty() {
+            return;
+        }
+        locked(&self.answered).insert((org.clone(), source_id.clone()));
+    }
+
+    /// Each org's sources sent a kept read's statement since the last call, as (org, source).
+    pub fn take_answered(&self) -> Vec<(Arc<str>, Arc<str>)> {
+        mem::take(&mut *locked(&self.answered)).into_iter().collect()
+    }
 }
 
 #[cfg(test)]
@@ -339,7 +424,7 @@ mod tests {
             valid_until: None,
             destination: Destination { source_id: "s".into(), pool: "s".into() },
             role_limit_ms: None,
-            served: Served { reads: Reads::Fields(Vec::new()), recorder: None, tracer: None },
+            served: Served { reads: Reads::Fields(Vec::new()), rate: None, recorder: None, tracer: None },
             bytes: 0,
         }
     }
@@ -350,13 +435,98 @@ mod tests {
 
     fn with<T>(query: &str, then: impl FnOnce(&Ask<'_>) -> T) -> T {
         let sent = body(query);
-        then(&Ask::of(&[], json::body(sent.as_bytes()).unwrap()).unwrap())
+        then(&Ask::of(Surface::GraphQl, &[], sent.as_bytes()).unwrap())
+    }
+
+    fn asked<T>(sent: &str, then: impl FnOnce(&Ask<'_>) -> T) -> T {
+        then(&Ask::of(Surface::Sql, &[("content-type", "application/json")], sent.as_bytes()).unwrap())
+    }
+
+    #[test]
+    fn a_statement_s_bound_values_share_one_plan() {
+        let org = org();
+        let sent = |id: &str, zone: &str| format!(r#"{{"sql":"s","params":[{id},{zone}]}}"#);
+        assert!(asked(&sent("5", "\"z\""), |ask| org.keep(ask, "r", vec!["$1".into()], plan())));
+        assert!(asked(&sent("7", "\"z\""), |ask| org.find(ask, "r")).is_some());
+        for other in [
+            sent("\"7\"", "\"z\""),
+            sent("7.5", "\"z\""),
+            sent("7", "\"y\""),
+            r#"{"sql":"s","params":[5,"z"],"paged":true}"#.into(),
+            r#"{"sql":"s","params":[5]}"#.into(),
+            r#"{"sql":"s"}"#.into(),
+            r#"{"sql":"t","params":[5,"z"]}"#.into(),
+        ] {
+            assert!(asked(&other, |ask| org.find(ask, "r")).is_none(), "{other}");
+        }
+        assert!(asked(&sent("5", "\"z\""), |ask| org.find(ask, "q")).is_none());
+        // The same words of another front are another document.
+        assert!(asked(r#"{"sql":"{ a }"}"#, |ask| org.keep(ask, "r", vec![], plan())));
+        assert!(with("{ a }", |ask| org.find(ask, "r")).is_none());
     }
 
     const BY_ID: &str = "{ a(where: {id: {_eq: VALUE}, zone: {_neq: \"z\"}}) { id } }";
 
     fn by_id(value: &str) -> String {
         BY_ID.replace("VALUE", value)
+    }
+
+    /// Replica facts that say nothing, until nobody re-reads them.
+    struct Unread(AtomicU64);
+
+    impl crate::core::Judges for Unread {
+        fn answers(
+            &self,
+            _key: &[String],
+            _ask: ops_freshness::Read<'_>,
+        ) -> (ops_freshness::Verdict, Option<ops_freshness::Copied>) {
+            (ops_freshness::Verdict::Python, None)
+        }
+
+        fn retired(&self) -> bool {
+            self.0.load(Ordering::Relaxed) > 0
+        }
+    }
+
+    /// Runs nothing.
+    struct Idle;
+
+    impl crate::core::Statements for Idle {
+        fn start(&self, _values: Vec<ops_bind::Value>, _until: std::time::Instant) -> Option<crate::core::Started> {
+            None
+        }
+
+        fn closed(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_read_whose_replica_facts_are_retired_is_python_s_to_keep_again() {
+        let (org, facts) = (org(), Arc::new(Unread(AtomicU64::new(0))));
+        let written = ops_bind::Written::new(&["SELECT 1"], &[], ops_bind::Style::Dollar, 0, None, None).unwrap();
+        let replica = Replica {
+            facts: facts.clone(),
+            key: Arc::new(vec!["s".into(), "public".into(), "t".into()]),
+            rule: ops_freshness::Rule::Standing,
+            protected: false,
+            store: "here".into(),
+            warning: Arc::new([]),
+        };
+        let field = Field {
+            open: (*b"\"a\":").into(),
+            template: Template::new(Arc::new(written), Arc::new([])).unwrap(),
+            run: Run::Python { statements: Arc::new(Idle), list: true },
+            cut_at: None,
+            replicas: vec![replica],
+            recorder: None,
+        };
+        let mut kept = plan();
+        kept.served.reads = Reads::Fields(vec![field]);
+        assert!(with("{ a { id } }", |ask| org.keep(ask, "r", vec![], kept)));
+        assert!(with("{ a { id } }", |ask| org.holds(ask, "r")));
+        facts.0.store(1, Ordering::Relaxed);
+        assert!(!with("{ a { id } }", |ask| org.holds(ask, "r")));
     }
 
     #[test]
@@ -386,6 +556,21 @@ mod tests {
         assert!(with(&by_id("5"), |ask| org.keep(ask, "r", vec![], plan())));
         assert!(with(&by_id("5"), |ask| org.find(ask, "r")).is_some());
         assert!(with(&by_id("7"), |ask| org.find(ask, "r")).is_none());
+    }
+
+    #[test]
+    fn each_source_a_statement_was_sent_to_is_taken_once() {
+        let adapter = Adapter::new("s");
+        let (org, other): (Arc<str>, Arc<str>) = ("o".into(), "p".into());
+        for (at, source) in [(&org, "a"), (&org, "a"), (&org, "b"), (&other, "a"), (&org, "")] {
+            adapter.asked(at, &source.into());
+        }
+        let mut taken = adapter.take_answered();
+        taken.sort();
+        let expected: Vec<(Arc<str>, Arc<str>)> =
+            vec![(org.clone(), "a".into()), (org.clone(), "b".into()), (other.clone(), "a".into())];
+        assert_eq!(taken, expected);
+        assert!(adapter.take_answered().is_empty());
     }
 
     #[test]

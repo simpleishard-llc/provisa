@@ -33,7 +33,7 @@ import shutil
 import time
 import uuid
 from contextlib import AbstractContextManager
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -313,6 +313,23 @@ def write_batch(root: str, rows: Sequence[dict]) -> list[str]:
         _write_atomic(pa.Table.from_pylist(day_rows, schema=TRACES_SCHEMA), path)
         written.append(path)
     return written
+
+
+def write_days(root: str, days: dict[int, pa.RecordBatch]) -> list[str]:  # REQ-2442
+    """Land the span recorder's rows (``provisa._encoders.trace.Batch.rows``: each day, as days
+    since the epoch, and its rows in ``TRACES_SCHEMA``) as one closed file per day; the paths
+    written."""
+    written = []
+    for day, rows in days.items():
+        folder = _day_dir(root, _EPOCH + timedelta(days=day))
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, f"batch-{uuid.uuid4().hex}.parquet")
+        _write_atomic(pa.Table.from_batches([rows], schema=TRACES_SCHEMA), path)
+        written.append(path)
+    return written
+
+
+_EPOCH = date(1970, 1, 1)
 
 
 def landed_rows(spans: Sequence[Any]) -> list[dict]:

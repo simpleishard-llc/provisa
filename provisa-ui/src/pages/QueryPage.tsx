@@ -26,7 +26,7 @@ import { X } from "lucide-react";
 import * as monaco from "monaco-editor";
 import { GraphiQL } from "graphiql";
 import { createGraphiQLFetcher, type Fetcher } from "@graphiql/toolkit";
-import { parse, getOperationAST, buildClientSchema, type GraphQLSchema } from "graphql";
+import { parse, getOperationAST, type GraphQLSchema } from "graphql";
 import "@graphiql/react/style.css";
 import "@graphiql/plugin-explorer/style.css";
 import "@graphiql/plugin-doc-explorer/style.css";
@@ -35,9 +35,19 @@ import "./QueryPage.css";
 import { ExploreShell } from "../components/explore/ExploreShell";
 import { useAuth } from "../context/AuthContext";
 import { useDomainFilter } from "../context/DomainFilterContext";
+import { OutsideDomainsNote } from "../components/explore/OutsideDomainsNote";
+import { OutsideDomainNames } from "./graphiqlOutsideDomains";
+import { useGraphqlQueryDomains } from "./graphiqlQueryDomains";
+import { introspect, introspectedSchemas, introspectionKey } from "./graphiqlSchemas";
 import { provisaToolsPlugin } from "../plugins/provisa-tools";
 import { ResponseTableOverlay } from "../plugins/table-view";
-import { setLastQueryElapsedMs, subscribeQueryTiming } from "../query-timing";
+import {
+  serverTimingsOf,
+  setLastQueryTiming,
+  subscribeQueryTiming,
+  type QueryTiming,
+} from "../query-timing";
+import { RunTimings } from "../components/QueryTimings";
 import { noteRun } from "../plugins/graphqlResponseStore";
 import { prewarmEngine } from "../lib/engineWake";
 import { HeadersQuickInsert } from "../plugins/headers-quick-insert";
@@ -52,10 +62,9 @@ import {
 import { Explorer } from "graphiql-explorer";
 import { explorerDefaultArgValue } from "./explorerArgDefaults";
 import { useDomains } from "../hooks/useAdminQueries";
-import { serverMessage } from "../i18n/serverMessage";
 import { domainAliasMap, SYSTEM_SCHEMA_GQL_PREFIX } from "../types/admin";
 import { localizedStreamFrame } from "./streamErrors";
-import { getStored, scopedStorage, setStored, storageKey } from "../lib/browserStorage";
+import { getStored, scopedStorage, setStored } from "../lib/browserStorage";
 import { useNamedDemo } from "../context/NamedDemoContext";
 import { OpenFromNav } from "./graphiqlOpenFromNav";
 import { savedActiveTab } from "./graphiqlSavedTab";
@@ -480,7 +489,6 @@ function createProvisaFetch(settingsRef: React.RefObject<RedirectSettings>): (
     const _t0 = performance.now();
     try {
       res = await fetch(input, { ...init, headers, signal: controller.signal });
-      setLastQueryElapsedMs(performance.now() - _t0);
     } finally {
       clearTimeout(timeoutId);
     }
@@ -488,6 +496,12 @@ function createProvisaFetch(settingsRef: React.RefObject<RedirectSettings>): (
 
     if (contentType.includes("application/json")) {
       const body = await res.json();
+      // REQ-2441: the round trip ends with the whole answer read; the server's own phases come
+      // with every document it answers. An error it raised (not ok) carries none.
+      setLastQueryTiming({
+        roundTripMs: performance.now() - _t0,
+        server: res.ok ? serverTimingsOf(body) : null,
+      });
       // Single-field redirect
       if (body.redirect) {
         settings.onRedirect({
@@ -554,6 +568,7 @@ function createProvisaFetch(settingsRef: React.RefObject<RedirectSettings>): (
     }
 
     const body = await res.text();
+    setLastQueryTiming({ roundTripMs: performance.now() - _t0, server: null });
     return new Response(
       JSON.stringify({
         errors: [{ message: body || `HTTP ${res.status}` }],
@@ -617,13 +632,6 @@ function NoQueryResponse({ saidRef }: { saidRef: RefObject<(() => void) | null> 
   return null;
 }
 
-/**
- * The introspected schema of each role set and domain set, for this page load, keyed as browser
- * storage would key it (per control plane and org). Kept in memory, never in browser storage: one
- * org's schema for many roles and domains is larger than the storage quota.
- */
-const introspectedSchemas = new Map<string, GraphQLSchema>();
-
 /** Query development page — embeds GraphiQL with Explorer (REQ-062). */
 export function QueryPage() {
   // REQ-2008: GraphiQL's tabs, history and headers are saved in this control plane's and org's
@@ -679,9 +687,9 @@ export function QueryPage() {
   const [statsEnabled, setStatsEnabled] = useState(
     () => getStored("query:statsEnabled") === "true",
   );
-  const [queryElapsedMs, setQueryElapsedMs] = useState<number | null>(null);
+  const [queryTiming, setQueryTiming] = useState<QueryTiming | null>(null);
   const [redirectResult, setRedirectResult] = useState<RedirectInfo | null>(null);
-  useEffect(() => subscribeQueryTiming(setQueryElapsedMs), []);
+  useEffect(() => subscribeQueryTiming(setQueryTiming), []);
 
   // Stop browser/OS password managers (iCloud Passwords, 1Password, LastPass, Bitwarden) from
   // popping saved-credential autofill when the CodeMirror editors gain focus — GraphiQL's editable
@@ -769,10 +777,9 @@ export function QueryPage() {
     // No domain checked narrows nothing, as on the SQL page: the role's whole schema, asked for
     // with no domain.
     const domain = [...checkedDomains].sort().join(",");
-    const cacheKey = storageKey(`introspection:${roleHeader}:${domain}:${serverSchemaVersion}`, {
-      session: true,
-    });
-    const cached = introspectedSchemas.get(cacheKey);
+    const cached = introspectedSchemas.get(
+      introspectionKey(roleHeader, domain, serverSchemaVersion),
+    );
     if (cached) {
       setDomainSchema(cached);
       setSchemaError(null);
@@ -780,32 +787,26 @@ export function QueryPage() {
     }
     const controller = new AbortController();
     setSchemaError(null);
-    const query = domain ? `?domain=${encodeURIComponent(domain)}` : "";
-    fetch(`/data/introspection${query}`, {
-      headers: { "X-Provisa-Role": roleHeader },
-      signal: controller.signal,
-    })
-      .then((r) => r.json())
-      .then((json) => {
-        if (json.data) {
-          const schema = buildClientSchema(json.data);
-          // One schema kept for this control plane and org: those of prior schema versions go.
-          const scope = storageKey("introspection:", { session: true });
-          for (const k of [...introspectedSchemas.keys()]) {
-            if (k.startsWith(scope)) introspectedSchemas.delete(k);
-          }
-          introspectedSchemas.set(cacheKey, schema);
-          setDomainSchema(schema);
-          setSchemaError(null);
-        } else {
-          setSchemaError(serverMessage(json, "Schema unavailable"));
-        }
+    introspect(roleHeader, domain, serverSchemaVersion, controller.signal)
+      .then((schema) => {
+        setDomainSchema(schema);
+        setSchemaError(null);
       })
       .catch((err) => {
         if (err.name !== "AbortError") setSchemaError(err.message ?? "Schema fetch failed");
       });
     return () => controller.abort();
   }, [roleHeader, checkedDomains, serverSchemaVersion]);
+
+  // REQ-2376 (amended 2026-12-23): the names in the editor outside the selected domains, and a
+  // handed query's domains brought into the selection.
+  const [editorText, setEditorText] = useState("");
+  const { outside, lookupError } = useGraphqlQueryDomains(
+    roleHeader,
+    serverSchemaVersion,
+    handed,
+    editorText,
+  );
 
   const settingsRef = useRef<RedirectSettings>({
     format: redirectFormat,
@@ -1023,21 +1024,18 @@ export function QueryPage() {
             >
               {t("queryPage.redirectHint")}
             </Text>
-            {queryElapsedMs !== null && (
-              <Text className="query-elapsed" size="xs" ml="auto">
-                {Math.round(queryElapsedMs)} ms
-              </Text>
-            )}
+            {queryTiming !== null && <RunTimings timing={queryTiming} />}
             <Checkbox
               label={t("queryPage.queryStats")}
               checked={statsEnabled}
               onChange={onStatsChange}
               data-testid="query-stats-checkbox"
-              ml={queryElapsedMs !== null ? undefined : "auto"}
+              ml={queryTiming !== null ? undefined : "auto"}
             />
           </Group>
         }
       >
+        <OutsideDomainsNote names={outside} error={lookupError} />
         {schemaError && (
           <Alert color="red" variant="light" py={4} radius={0}>
             {t("queryPage.schemaError", { message: schemaError })}
@@ -1111,6 +1109,7 @@ export function QueryPage() {
             )}
           </GraphiQL.Toolbar>
           <PublishToScreen />
+          <OutsideDomainNames onText={setEditorText} names={outside} />
           {handed && <OpenFromNav key={handed.seq} query={handed.query} autoRun={handed.autoRun} />}
           <GraphiQL.Footer>
             <ResponseTableOverlay />

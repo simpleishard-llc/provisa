@@ -27,6 +27,7 @@ sys.path.insert(0, str(BENCH))
 
 import competitor_check as cc  # noqa: E402
 import competitor_timing as ct  # noqa: E402
+import competitor_volume as cv  # noqa: E402
 import mixed_workload as mw  # noqa: E402
 
 ZONE = 132
@@ -351,3 +352,115 @@ def test_the_forms_select_the_trip_columns_given() -> None:
     for form in mw.mix_forms(ZONE, (1,), columns).values():
         assert "fare_amount" not in form.spellings["hasura"].query
         assert "payment_type" in form.spellings["hasura"].query
+
+
+# --------------------------------------------------------------------------------------------
+# Variables that change per request (REQ-2396, amended 2026-12-13; maintainer 2026-12-22)
+# --------------------------------------------------------------------------------------------
+
+# Zones by the trips picked up in each: 10 and 11 hold every bucket, 12 up to 100 rows, 13 one.
+KEYS = mw.MixKeys(
+    zones=((10, 50_000), (11, 20_000), (12, 500), (13, 5)),
+    first_trip=1,
+    last_from=((1, 999_999), (10, 999_990), (100, 999_900), (1_000, 999_000), (10_000, 990_000)),
+)
+
+
+def _drawn(seed: int = 1911, concurrency: int = 4, length: int = 300) -> list[list[mw.Drawn]]:
+    return mw.drawn_sequences(seed, concurrency, length, KEYS)
+
+
+def test_the_draw_is_deterministic_per_seed() -> None:
+    assert _drawn() == _drawn()
+    assert _drawn(seed=1911) != _drawn(seed=1912)
+
+
+def test_the_draw_keeps_the_cell_sequence_of_the_seed() -> None:
+    plain = mw.sequences(1911, 4, 300)
+    assert [[d.cell for d in conn] for conn in _drawn()] == plain
+
+
+def test_the_draw_varies_within_a_cell_and_never_repeats_back_to_back() -> None:
+    for conn in _drawn():
+        last: dict[mw.Cell, int] = {}
+        by_cell: dict[mw.Cell, set[int]] = {}
+        for d in conn:
+            assert last.get(d.cell) != d.value, f"{d.cell} repeats {d.value}"
+            last[d.cell] = d.value
+            by_cell.setdefault(d.cell, set()).add(d.value)
+        assert all(len(v) > 1 for c, v in by_cell.items() if sum(x.cell == c for x in conn) > 1)
+
+
+def test_each_connection_draws_values_from_its_own_stream() -> None:
+    two = mw.drawn_sequences(1911, 2, 100, KEYS)
+    four = mw.drawn_sequences(1911, 4, 100, KEYS)
+    assert four[:2] == two
+    assert [d.value for d in four[0]] != [d.value for d in four[1]]
+
+
+def test_a_zone_is_drawn_only_from_zones_with_the_buckets_rows() -> None:
+    for conn in _drawn():
+        for d in conn:
+            if d.cell.shape in ("filter", "join"):
+                assert dict(KEYS.zones)[d.value] >= d.cell.rows
+
+
+def test_a_flat_read_starts_where_its_rows_remain() -> None:
+    last = dict(KEYS.last_from)
+    for conn in _drawn():
+        for d in conn:
+            if d.cell.shape == "flat":
+                assert KEYS.first_trip <= d.value <= last[d.cell.rows]
+
+
+def test_a_bucket_with_one_eligible_value_is_refused() -> None:
+    one = mw.MixKeys(zones=((10, 50_000),), first_trip=1, last_from=((1, 10),))
+    with pytest.raises(ValueError, match="one value"):
+        mw.connection_draws([mw.Cell("filter", 1), mw.Cell("filter", 1)], 1911, 0, one)
+
+
+def test_the_drawn_requests_are_identical_across_products() -> None:
+    seqs = _drawn(length=120)
+    forms = mw.drawn_forms(seqs)
+    expect = {f.id: 100 for f in forms.values()}
+    played = {p: mw.requests(seqs, forms, p, expect) for p in cc.PRODUCTS}
+    for p in cc.PRODUCTS:
+        assert [[r["cell"] for r in c] for c in played[p]] == [
+            [r["cell"] for r in c] for c in played["provisa"]
+        ]
+        for conn, seq in zip(played[p], seqs, strict=True):
+            for req, d in zip(conn, seq, strict=True):
+                name = mw.VALUE_NAME[d.cell.shape]
+                assert req["body"]["variables"] == {name: d.value, "n": d.cell.rows}
+    json.dumps(played["postgraphile"])
+
+
+def test_every_drawn_value_has_its_own_gated_form() -> None:
+    seqs = _drawn()
+    forms = mw.drawn_forms(seqs)
+    assert set(forms) == {d for conn in seqs for d in conn}
+    assert len({f.id for f in forms.values()}) == len(forms)
+    for d, form in forms.items():
+        assert ct.VOLUME_FORM.match(form.id), form.id
+        assert cv.size_of(form) == d.cell.rows
+        assert set(form.spellings) == set(cc.PRODUCTS)
+
+
+def test_the_flat_read_from_a_trip_is_spelled_for_every_product() -> None:
+    form = mw.from_form(100, 4242)
+    assert form.id == "trips_100.from4242"
+    assert "tripId: {gte: $from}" in form.spellings["provisa"].query
+    assert "trip_id: {_gte: $from}" in form.spellings["hasura"].query
+    assert "filter: {tripId: {greaterThanOrEqualTo: $from}}" in form.spellings["postgraphile"].query
+    assert "trip_id: {gte: $from}" in form.spellings["apollo"].query
+    for p in cc.PRODUCTS:
+        assert dict(form.spellings[p].variables) == {"from": 4242, "n": 100}
+
+
+def test_alone_and_the_counts_follow_the_cell_of_a_drawn_request() -> None:
+    seqs = _drawn(length=200)
+    cell = mw.Cell("join", 1)
+    solo = mw.alone(seqs, cell)
+    assert all(d.cell == cell for conn in solo for d in conn)
+    assert sum(len(s) for c in mw.cells_of(seqs) for s in mw.alone(seqs, c)) == 800
+    assert mw.distinct_sets(seqs) == len({d for conn in seqs for d in conn})

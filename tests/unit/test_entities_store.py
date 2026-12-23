@@ -315,10 +315,9 @@ async def test_aliases_written_apart_that_now_fold_together_must_agree(control_p
         with pytest.raises(EntityRefused) as refused:
             await store.entity_for_build(conn, "party")
     assert refused.value.code == "entity.aliases_fold_together"
-    assert {refused.value.params["alias"], refused.value.params["other"]} == {
-        "Acme, Inc",
-        "acme inc",
-    }
+    told = refused.value.told.params  # type: ignore[attr-defined]
+    assert {told["alias"], told["other"]} == {"Acme, Inc", "acme inc"}
+    assert "acme" not in f"{refused.value} {refused.value.params}".lower()
 
 
 @pytest.mark.asyncio
@@ -343,7 +342,8 @@ async def test_an_alias_stored_without_its_own_text_is_refused_by_name(control_p
         assert await store.remove_alias(conn, "party", "bobby")
         assert (await store.entity_for_build(conn, "party")).aliases == {}
     assert refused.value.code == "entity.alias_without_text"
-    assert refused.value.params["aliases"] == "bobby"
+    assert refused.value.told.params["aliases"] == "bobby"  # type: ignore[attr-defined]
+    assert "bobby" not in f"{refused.value} {refused.value.params}"
 
 
 @pytest.mark.asyncio
@@ -887,6 +887,7 @@ async def test_a_row_with_only_a_foreign_key_references_the_hub_row_through_its_
     assert fks == {
         (orders, "customer_id"): {
             "relationship": "orders-customers",
+            "table_id": customers,
             "table_name": "customers",
             "column_name": "id",
         }
@@ -942,6 +943,7 @@ async def test_a_junction_column_is_a_foreign_key_to_the_table_on_its_side(contr
     assert fks == {
         (members, "pet_id"): {
             "relationship": "pets-in-playgroups",
+            "table_id": pets,
             "table_name": "pets",
             "column_name": "id",
         }

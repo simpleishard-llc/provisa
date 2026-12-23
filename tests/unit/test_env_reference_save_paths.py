@@ -413,6 +413,7 @@ _DIRECT_ENGINE: dict[str, str] = {
     "provisa/core/repositories/standard_roles.py": "the standard roles' search path at schema init",
     "provisa/core/schema_create.py": "an org schema's DDL",
     "provisa/executor/drivers/sqlalchemy_driver.py": "a source's own database (data plane)",
+    "provisa/federation/placed_rows.py": "an entity's links in their store (data plane)",
     "provisa/federation/replica_locks.py": "a lock",
     "provisa/federation/replica_target.py": "a replica's rows (data plane)",
     "provisa/federation/singlestore_kafka.py": "a pipeline in the engine (data plane)",

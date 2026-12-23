@@ -47,6 +47,7 @@ _TAKEN_FOR = {
     ("federation/live_only.py", "read", _GOVERNING),
     ("federation/row_filter.py", "spool_filtered_rows", _GOVERNING),
     ("jdbc_source/table.py", "read", _GOVERNING),
+    ("logs/kept.py", "_reader", _GOVERNING),
     ("pgwire/_pipeline.py", "handles", _PLAN),
     ("pgwire/copy_handler.py", "_insert_rows", _GIVEN),
     ("qdrant/contract.py", "plan", _GOVERNING),
@@ -56,6 +57,7 @@ _TAKEN_FOR = {
 #: compiled under no model, whose statements answer no governed read.
 _AS_IT_STANDS = {
     ("api/admin/_declared_keys.py", "registration_keys", "registration reads declared keys"),
+    ("api/admin/_text_proposal.py", "text_proposal", "registration reads declared lengths"),
     ("api/admin/discovery_schema.py", "_declared_uniques", "registration reads declared keys"),
     ("api/admin/discovery_schema.py", "_get_source_pool", "schema discovery"),
     (
@@ -115,6 +117,7 @@ _REFUSED_BEFORE_KEPT = (
 
 #: Each place the whole registry is read, and what it does with it.
 _REGISTRY_READ = {
+    ("api/admin/_logs_source.py", "logs_notes"): _ADMIN,
     ("api/admin/_query_api_registration.py", "_code_manifest"): _ADMIN,
     ("api/admin/_query_api_registration.py", "_persist_quickbooks_table"): _ADMIN,
     ("api/admin/_query_api_registration.py", "preview_cosmos_query"): _ADMIN,
@@ -155,6 +158,9 @@ _REGISTRY_READ = {
     ("federation/replica_routing.py", "_model_read"): _SAYS,
     ("federation/row_filter.py", "ensure_filtered_rows_resident"): _REFUSED_BEFORE_KEPT,
     ("federation/runtime.py", "reconcile_landed_tables"): _ATTACHES,
+    ("logs/attach.py", "attach"): _ADMIN,
+    ("logs/attach.py", "offers"): _ADMIN,
+    ("logs/loader.py", "_registered"): _SYSTEM,
     ("mv/readable_inputs.py", "_request_cache_schemas"): _SAYS,
     ("mv/readable_inputs.py", "require_row_level_switch_allowed"): _SAYS,
     ("pgwire/_pipeline.py", "_engine_physical"): _SAYS,

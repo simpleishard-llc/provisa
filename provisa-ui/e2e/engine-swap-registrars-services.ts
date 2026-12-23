@@ -33,13 +33,9 @@ import {
   ASKAMERICA_SERVING_BUDGET_MS,
   waitForSourceServing,
   FORM_FIELD,
+  clickHeadAction,
 } from "./source-to-query-helpers";
-import {
-  E2E_RSS_PORT,
-  E2E_WS_PORT,
-  ROOT,
-  SWAP_REGISTER_TIMEOUT_MS,
-} from "./engine-swap-helpers";
+import { E2E_RSS_PORT, E2E_WS_PORT, ROOT, SWAP_REGISTER_TIMEOUT_MS } from "./engine-swap-helpers";
 import type { Registration } from "./engine-swap-helpers";
 import { submitSwapSource } from "./engine-swap-registrars";
 
@@ -89,7 +85,10 @@ export async function registerRedis(
   await page.getByTestId("sources-type-select").selectOption("redis");
   await page.getByLabel(/^Host/).and(page.locator(FORM_FIELD)).fill(host);
   await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_REDIS_PORT));
-  await page.getByLabel(/^Database/).and(page.locator(FORM_FIELD)).fill("0");
+  await page
+    .getByLabel(/^Database/)
+    .and(page.locator(FORM_FIELD))
+    .fill("0");
   await submitSwapSource(page, sourceId);
 
   await openRegisterForm(page, sourceId);
@@ -123,7 +122,10 @@ export async function registerCassandra(
   await page.getByTestId("sources-type-select").selectOption("cassandra");
   await page.getByLabel(/^Host/).and(page.locator(FORM_FIELD)).fill(host);
   await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_CASSANDRA_PORT));
-  await page.getByLabel(/^Database/).and(page.locator(FORM_FIELD)).fill("shelter_ops");
+  await page
+    .getByLabel(/^Database/)
+    .and(page.locator(FORM_FIELD))
+    .fill("shelter_ops");
   await submitSwapSource(page, sourceId);
 
   await openRegisterForm(page, sourceId);
@@ -347,7 +349,10 @@ export async function registerSqlite(page: Page): Promise<Registration> {
   };
 }
 
-export async function registerGraphqlRemote(page: Page, endpointOverride?: string): Promise<Registration> {
+export async function registerGraphqlRemote(
+  page: Page,
+  endpointOverride?: string,
+): Promise<Registration> {
   const stamp = Date.now();
   const sourceId = `e2e_swap_gql_${stamp}`;
   const namespace = `e2e_swap_gql_${stamp}`;
@@ -408,7 +413,9 @@ export async function registerGrpcRemote(page: Page, port: number): Promise<Regi
 
   // REQ-322: adding the source registers nothing; the table is registered on its own.
   // The offered (registered) name keeps the proto's names; SQL addresses it by its snake case alias
-  // <namespace>__animal_catalog__list_breeds (REQ-325).
+  // <namespace>__animal_catalog__list_breeds (REQ-325), qualified by its domain (REQ-641): the physical
+  // schema qualifies only its stored name, and a qualified name never falls back to the bare one
+  // (REQ-1366). registerOfferedTable registers it in domain pet-store.
   await registerOfferedTable(page, sourceId, "grpc_remote", "ListBreeds", [
     "name",
     "species",
@@ -418,7 +425,7 @@ export async function registerGrpcRemote(page: Page, port: number): Promise<Regi
   return {
     label: "grpc_remote",
     sourceId,
-    sql: `SELECT name, species FROM grpc_remote.${namespace}__animal_catalog__list_breeds ORDER BY name`,
+    sql: `SELECT name, species FROM pet_store.${namespace}__animal_catalog__list_breeds ORDER BY name`,
     assertRows: (rows) => {
       expect(rows).toHaveLength(3);
       expect(rows.map((r) => r[0])).toEqual(["Holland Lop", "Labrador Retriever", "Siamese"]);
@@ -596,8 +603,7 @@ export async function registerRss(page: Page): Promise<Registration> {
   // (the row locator resolves and clicks with no error, but the row never expands).
   await openListRow(row);
   const editBtn = page.getByTestId("table-read-view-edit").first();
-  await editBtn.waitFor({ timeout: 10000 });
-  await editBtn.click();
+  await clickHeadAction(editBtn, 10000);
   // Cache TTL is on the table's "Load and timeliness" section.
   await page.getByTestId("table-section-load").click();
   await page.getByLabel(/^Cache TTL/).fill("5");

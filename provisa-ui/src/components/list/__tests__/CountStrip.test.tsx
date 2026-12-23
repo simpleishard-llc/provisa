@@ -46,7 +46,8 @@ describe("CountStrip", () => {
     expect(within(strip).queryAllByRole("checkbox")).toEqual([]);
   });
 
-  it("counts each status in the order given, a status no row has as zero", () => {
+  it("counts each status in the order given, and shows no pill for a status no row has", () => {
+    // REQ-2277 (amended 2026-12-20, A ZERO COUNT HIDES ITS FILTER).
     render(
       <CountStrip
         items={ROWS}
@@ -57,9 +58,28 @@ describe("CountStrip", () => {
     expect(screen.getByTestId("rows-counts-total")).toHaveTextContent("3");
     expect(screen.getByTestId("rows-counts-active")).toHaveTextContent("Active2");
     expect(screen.getByTestId("rows-counts-withdrawn")).toHaveTextContent("Withdrawn1");
-    expect(screen.getByTestId("rows-counts-failing")).toHaveTextContent("Failing0");
+    expect(screen.queryByTestId("rows-counts-failing")).not.toBeInTheDocument();
     const order = screen.getAllByRole("checkbox").map((c) => c.getAttribute("data-status"));
-    expect(order).toEqual(["", "active", "withdrawn", "failing"]);
+    expect(order).toEqual(["", "active", "withdrawn"]);
+  });
+
+  it("keeps the selected status's pill at zero, and brings a pill back when its count rises", () => {
+    const status = { of: (r: Row) => r.state, values: STATUSES, onSelect: vi.fn() };
+    const { rerender } = render(
+      <CountStrip items={ROWS} status={{ ...status, active: "failing" }} testId="rows-counts" />,
+    );
+    expect(screen.getByTestId("rows-counts-failing")).toHaveTextContent("Failing0");
+    expect(screen.getByRole("checkbox", { name: /Failing/ })).toBeChecked();
+    rerender(<CountStrip items={ROWS} status={{ ...status, active: "" }} testId="rows-counts" />);
+    expect(screen.queryByTestId("rows-counts-failing")).not.toBeInTheDocument();
+    rerender(
+      <CountStrip
+        items={[...ROWS, { id: "d", state: "failing" }]}
+        status={{ ...status, active: "" }}
+        testId="rows-counts"
+      />,
+    );
+    expect(screen.getByTestId("rows-counts-failing")).toHaveTextContent("Failing1");
   });
 
   it("selects a status on a click, and clears it on a second click or on All", async () => {

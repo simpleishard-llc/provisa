@@ -75,7 +75,7 @@ export interface SearchHit {
   column: string;
   rowKey: string;
   snippet: string;
-  /** search_text's score, which ranks the results of every source in one list. */
+  /** search_text's score, comparable between sources: the list's Score column. */
   score: number;
   byMeaning: boolean;
   mentions: SearchMention[];
@@ -110,7 +110,7 @@ export interface SearchAnswer {
   corrected: Correction[];
 }
 
-/** The results a search asks for. */
+/** The results a search asks for: of each source, where they are answered source by source. */
 export const SEARCH_RESULTS = 20;
 
 /** The search's statement: `domains` and `tables` (`domain.table`) by SQL name, none being every. */
@@ -274,16 +274,6 @@ export class SearchCut extends Error {
     super("the search's answer ended before its last message");
     this.name = "SearchCut";
   }
-}
-
-/** `incoming` ranked into `current` by score, best first, the first `k` kept: of equal scores,
- *  those already listed first, and each source's own order. */
-export function ranked(
-  current: readonly SearchHit[],
-  incoming: readonly SearchHit[],
-  k: number = SEARCH_RESULTS,
-): SearchHit[] {
-  return [...current, ...incoming].sort((a, b) => b.score - a.score).slice(0, k);
 }
 
 /** The statement reading `columns` (all of them for none) of the row a result is of, by its key. */

@@ -7,13 +7,14 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-# REQ-2404: provisa._encoders.http_graphql (rust/ops/http_graphql), the HTTP GraphQL adapter. All
+# REQ-2404: provisa._encoders.http_graphql (rust/ops/http_graphql), the HTTP adapter of GraphQL and SQL. All
 # but Adapter are missing on Windows, where there is no listener for one to answer on.
 
 from typing import Any, Literal, final
 
 from provisa._encoders.audit import Queue
 from provisa._encoders.bind import Template
+from provisa._encoders.freshness import Rule, Table
 from provisa._encoders.pgexec import Lender
 from provisa._encoders.plans import Epochs
 from provisa._encoders.redis import Store
@@ -21,6 +22,14 @@ from provisa._encoders.token import Principals, Watch
 
 _Address = tuple[str, int]
 _Headers = list[tuple[str, str]]
+#: An answer's headers after its Date, as they are sent: each stretch of text, and in its place the
+#: name of each value an answer has of its own.
+_Parts = list[tuple[Literal["text", "length", "age", "warned", "origin"], bytes]]
+#: To its own origin's client, and to a page of another.
+_Written = tuple[_Parts, _Parts]
+#: Its facts table, its key, the reader's rule, whether the read is load-protected, the store read,
+#: and the parts of its old copy's warning.
+_Replica = tuple[Table, list[str], Rule, bool, str, list[str]]
 
 @final
 class Field:
@@ -28,6 +37,8 @@ class Field:
     ``columns`` what ``json.graphql.encode_field`` takes; ``read`` each result column's type oid
     and its kind for the reader; ``to_one`` the JSON of the warning of each nested path that matched
     several rows for one parent; ``cut_at`` the row limit at which Python looks for another row;
+    ``replicas`` the replicas its statement reads, each with what a request of it asks the replica
+    facts and the warning of its old copy, cut where that says the time (REQ-2404);
     ``record`` the AuditRecord its own read is recorded with, None when nobody would read it."""
 
     def __new__(
@@ -43,8 +54,26 @@ class Field:
         alias: str | None,
         to_one: dict[str, str],
         cut_at: int | None,
+        replicas: list[_Replica],
         record: object | None,
     ) -> Field: ...
+    @staticmethod
+    def of_statement(
+        open: bytes,
+        template: Template,
+        lender: Lender[Any],
+        columns: list[tuple[str, bool]],
+        read: list[tuple[int, int]],
+        *,
+        exact: bool,
+        cut_at: int | None,
+        replicas: list[_Replica],
+        record: object | None,
+    ) -> Field:
+        """The rows of a SQL statement, as the data route's response writes them. ``columns``: each
+        one's name and whether its values are written as integers; ``exact``: a decimal is the
+        string of its digits (REQ-2171)."""
+
     @staticmethod
     def by_python(
         open: bytes,
@@ -54,6 +83,7 @@ class Field:
         *,
         list: bool,
         cut_at: int | None,
+        replicas: list[_Replica],
         record: object | None,
     ) -> Field:
         """A root field whose statement the source's Python driver runs (REQ-2404): each run is
@@ -137,30 +167,37 @@ class Org:
     def publish(self, epochs: Epochs) -> None:
         """The versions in force from now on. A read kept under any other is served no more."""
 
-    def holds(self, headers: _Headers, body: bytes, role: str | None) -> bool:
-        """Whether the request of ``headers`` and ``body`` has a read here that can be served.
+    def holds(self, path: str, headers: _Headers, body: bytes, role: str | None) -> bool:
+        """Whether the ``POST`` to ``path`` of ``headers`` and ``body`` has a read here that can be
+        served.
         ``role``: its principal's; None on a deployment with no authentication, where it is the
         one the request names."""
 
     def keep(
         self,
         adapter: Adapter,
+        path: str,
         headers: _Headers,
         body: bytes,
         role: str | None,
         bound: list[str],
         fields: list[Field],
         *,
+        statement: tuple[bytes, list[tuple[str, str]]] | None = None,
         epochs: Epochs,
         source_id: str,
         pool: str,
         valid_until: float | None,
         role_limit_ms: int | None,
+        rate: tuple[str, int] | None,
         record: object | None,
         queue: Queue,
         trace: object | None,
     ) -> bool:
-        """Keep a read for this request and those that differ in the variables ``bound`` alone.
+        """Keep a read for this request and those that differ in the variables ``bound`` alone (a
+        SQL request's: its placeholders', ``$1`` on). ``statement``: of a SQL read, whose one field
+        is its statement: what of the document follows the rows, and the role's own value of each
+        session variable the statement reads, for a caller whose session holds none.
         ``valid_until``: seconds since the epoch at which it is served no more (None: never).
         ``record``: the AuditRecord of the whole request; ``trace``: what its server span is
         written from (``Adapter.take_traces``). False when ``epochs`` are no longer in force, or
@@ -169,6 +206,7 @@ class Org:
     def keep_cached(
         self,
         adapter: Adapter,
+        path: str,
         headers: _Headers,
         body: bytes,
         role: str | None,
@@ -179,6 +217,7 @@ class Org:
         *,
         epochs: Epochs,
         role_limit_ms: int | None,
+        rate: tuple[str, int] | None,
         record: object | None,
         queue: Queue,
         trace: object | None,
@@ -191,15 +230,46 @@ class Org:
     def __len__(self) -> int: ...
 
 @final
+class Rates:
+    """Where this worker counts each role's requests a second (REQ-369, REQ-2404): Python's
+    middleware and the adapter in one count, saved to the shared store in the background."""
+
+    def __init__(self) -> None: ...
+    def allow(self, key: str, limit: int, window_s: float) -> tuple[bool, float]:
+        """Admits one request of ``key`` when fewer than ``limit`` were within ``window_s``:
+        whether it was, and when it was not the seconds until there is room. Raises RuntimeError
+        when the system clock reads before 1970."""
+    def take(
+        self,
+    ) -> tuple[float, list[tuple[str, float, list[tuple[float, int]], list[tuple[float, int]]]]]:
+        """The time it was taken at, and each bucket asked of lately: its key, its window, the
+        requests admitted here that the shared store has not confirmed, and those it is to let
+        go (refunded), each as its time and its number. Nothing is given up until ``settle``."""
+    def settle(
+        self, key: str, saved: list[int], removed: list[int], total: int, oldest: float | None
+    ) -> None:
+        """The shared store was given the requests numbered ``saved``, let go those numbered
+        ``removed``, and then held ``total`` requests of ``key`` within its window, the oldest at
+        ``oldest``."""
+
+@final
+class Answers:
+    """How one front's requests are answered: the seconds each may take, and the headers of its
+    answers, of one the response cache gave (None: it keeps no such read), and of one that says
+    something of itself. An answer whose headers state its ``length`` goes whole behind it; any
+    other goes in chunks."""
+
+    def __new__(
+        cls, *, timeout_s: float, headers: _Written, hit: _Written | None, warned: _Written
+    ) -> Answers: ...
+
 class Front:
     """Everything a request is served with, published whole. ``orgs``: each org served here, with
     the model stamp its runtime was loaded at. ``secured``: the kept principals, the access stamps
     this worker reads and the authentication settings' generation; None when every caller is
     ``anonymous`` in ``home``. ``batch_rows``: the rows Python reads of a statement before it
-    answers; nothing of an answer is sent before they are read. ``headers`` are an answer's after its Date, as they are sent, and
-    ``origin_headers`` those for a page of another origin, before and after
-    the origin itself. ``hit_headers``: the same two of an answer the response cache gave, with a
-    further break where its age in seconds goes, ahead of the origin."""
+    answers; nothing of an answer is sent before they are read. ``graphql`` and ``sql``: how the
+    requests to ``/data/graphql`` and to ``/data/sql`` are answered."""
 
     def __new__(
         cls,
@@ -208,13 +278,12 @@ class Front:
         home: str,
         secured: tuple[Principals, Watch, int] | None,
         anonymous: str,
-        timeout_s: float,
+        graphql: Answers,
+        sql: Answers,
         batch_rows: int,
         dated: bool,
-        headers: bytes,
-        origin_headers: tuple[bytes, bytes],
-        hit_headers: tuple[tuple[bytes, bytes], tuple[bytes, bytes, bytes]],
         access_log: bool,
+        rates: Rates,
     ) -> Front: ...
 
 @final
@@ -261,8 +330,9 @@ class Adapter:
         """The connections to give back to psycopg's pool, waiting at most ``timeout_s`` for
         one."""
 
-    def take_log(self) -> list[tuple[str, int, int]]:
-        """Each request answered since the last call: the client's address and port, the status."""
+    def take_log(self) -> list[tuple[str, int, str, int]]:
+        """Each request answered since the last call: the client's address and port, the path, the
+        status."""
 
     def take_traces(
         self,
@@ -291,6 +361,10 @@ class Adapter:
 
     def take_egress(self) -> dict[str, int]:
         """The body bytes sent to each org's clients since the last call."""
+
+    def take_answered(self) -> list[tuple[str, str]]:
+        """Each org's source a kept read's statement was sent to since the last call, as (org,
+        source); the engine's own reads name none (REQ-2404)."""
 
     @property
     def served(self) -> int:

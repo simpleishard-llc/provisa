@@ -22,6 +22,7 @@ import os
 from unittest.mock import patch
 
 import pytest
+from tests.timed_answers import untimed
 
 # Each test mounts the data router alone, without the middleware that binds a request's org: the
 # test stands in for that request, served as the org its state names (_with_provisa_directives).
@@ -76,10 +77,10 @@ async def test_identical_graphql_request_twice_returns_the_same_rows():
         assert first.status_code == 200 and second.status_code == 200
         assert first.headers["X-Provisa-Cache"] == "MISS"
         assert second.headers["X-Provisa-Cache"] == "HIT"
-        assert first.json() == {
+        assert untimed(first.json()) == {
             "data": {"orders": [{"id": 1, "region": "us-east", "amount": 9.99}]}
         }
-        assert second.json() == first.json()
+        assert untimed(second.json()) == untimed(first.json())
         assert state.source_pools.execute.await_count == 1  # the HIT never re-ran the source
     finally:
         await store.invalidate_by_pattern("*")
@@ -182,8 +183,8 @@ async def test_a_read_under_another_alias_is_served_the_same_rows():
                 )
         assert first.headers["X-Provisa-Cache"] == "MISS"
         assert second.headers["X-Provisa-Cache"] == "HIT"
-        assert first.json() == {"data": {"a": [{"id": 1, "region": "us-east"}]}}
-        assert second.json() == {"data": {"b": [{"id": 1, "region": "us-east"}]}}
+        assert untimed(first.json()) == {"data": {"a": [{"id": 1, "region": "us-east"}]}}
+        assert untimed(second.json()) == {"data": {"b": [{"id": 1, "region": "us-east"}]}}
         assert state.source_pools.execute.await_count == 1
     finally:
         await store.invalidate_by_pattern("*")

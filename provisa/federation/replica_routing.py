@@ -78,6 +78,8 @@ def owns_replica(source: Any) -> bool:
 
 #: The setting a never-expiring table's floor names (REQ-2031).
 CACHE_TTL = "cache_ttl"
+#: What puts the table of a log its source holds on its replica (REQ-2451).
+HELD_LOG = "log"
 
 
 def resolved_cache_ttl(source: Any, table: Any) -> int | None:
@@ -97,7 +99,10 @@ def table_floor(source: Any, table: Any, *, promoted: bool) -> str | None:
     from provisa.core.cache_ttl import NEVER_EXPIRES
     from provisa.core.operator_floor import floor_setting
     from provisa.core.replicate import floor_of, resolved_load_protected, resolved_replicate
+    from provisa.core.table_log import held_kind
 
+    if held_kind(table) is not None:
+        return HELD_LOG  # REQ-2451: no relation of its source, so never read there
     of_source = floor_setting(source)
     if of_source is not None:
         return of_source
@@ -206,7 +211,10 @@ def live_while_building(source: Any, table: Any, engine: Any) -> bool:
     from provisa.core.replicate import ALWAYS, resolved_load_protected, resolved_replicate
 
     from provisa.core.cache_ttl import NEVER_EXPIRES
+    from provisa.core.table_log import held_kind
 
+    if held_kind(table) is not None:
+        return False  # REQ-2451: no relation of its source
     if not has_live_attach(source, engine) or resolved_load_protected(source, table):
         return False
     if resolved_cache_ttl(source, table) == NEVER_EXPIRES:
@@ -224,7 +232,9 @@ class UnknownRegisteredTable(LookupError):
         )
 
 
-async def registered_table_key(engine: Any, state: Any, table: "TableIdentity") -> TableKey:
+async def registered_table_key(
+    engine: Any, state: Any, table: "TableIdentity", *, registered: list[Any] | None = None
+) -> TableKey:
     """The catalog-physical name the bound ``engine`` gives the registered ``table`` (its
     identity: source, schema, name) — ``(catalog, schema, table)``, the catalog folded into the
     schema on an engine whose SQL has none — exactly as a lowered statement names it.
@@ -232,12 +242,16 @@ async def registered_table_key(engine: Any, state: Any, table: "TableIdentity") 
     For a caller that holds a registered table rather than a statement (a join-pattern view's
     bound inputs, a Hot candidate): its identity is no engine address, live or replica, so it is
     resolved here first and then read through the address seam (``EngineRuntime.read_address``).
-    Refused when no registered table has that identity. ``engine`` is the ``FederationEngine``."""
+    Refused when no registered table has that identity. ``engine`` is the ``FederationEngine``.
+    ``registered``: the registry as a caller holding a control-plane connection read it on that
+    connection (REQ-1900); unset, it is read here through the pool."""
     from provisa.federation.registry_view import registered_tables
 
+    if registered is None:
+        registered = await registered_tables(state)
     found = [
         t
-        for t in await registered_tables(state)
+        for t in registered
         if (t.source_id, t.schema_name, t.table_name)
         == (table.source_id, table.schema_name, table.table_name)
     ]
@@ -388,6 +402,8 @@ def _served_from_replica(
     """The tables with a replica on ``engine`` by the one decision (``reads_replica``), where the
     tables replicated for being busy are ``busy``: the serving set for what reads go to, the
     promoted set for what has (or is to have) a replica."""
+    from provisa.logs.held import reading
+
     registered, sources, synthetic = registry.registered, registry.sources, registry.synthetic
     out: list[tuple[Any, dict]] = []
     for reg in registered:
@@ -396,6 +412,7 @@ def _served_from_replica(
             continue
         if not _data_columns(reg):
             continue
+        src = reading(src, reg)  # REQ-2451: the log a source holds is read as a log
         if reads_replica(src, reg, engine, promoted=_replica_key(reg) in busy):
             out.append((src, reg))
     return out

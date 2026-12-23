@@ -134,7 +134,7 @@ def _built() -> dict[str, list[exp.Expr]]:
             domain,
             edge_table=_t(f"edge_{domain}"),
             obs_table=_t(f"eobs_{domain}"),
-            **{"link_tables": LINKS, **kw},
+            **{"link_tables": LINKS, "entities": ENTITIES, "alias_tables": {}, **kw},
         )
 
     gleif_obs = edge_observation_select([GLEIF, CUSTOMERS], ENTITIES, "gleif")
@@ -281,6 +281,9 @@ class _Broker:
     def execute(self, sql: str, params: list | None = None) -> list[tuple]:
         self.sent.append(sql)
         return []
+
+    def execute_all(self, sqls: list[str]) -> None:
+        self.sent.extend(sqls)
 
     def table_columns(self, schema: str, table: str) -> list[str]:
         return ["from_key"]

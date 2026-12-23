@@ -528,11 +528,15 @@ async def first_builds(state: Any) -> list[str]:
     table the runtime serves that is not both stored and recorded as built is built from every
     document of its domain. A built table is left as it is, and its build registered fresh when
     this runtime did not run it (an earlier process did, or it was carried in with its rows): no
-    cadence would ever build it again to say so. Returns the ids of the builds run."""
+    cadence would ever build it again to say so. Returns the ids of the builds run.
+
+    An entity view is an owned read as well (REQ-2281), but not a library table: its first build
+    is the entity machinery's, on a background worker (``entities.views.start_first_builds``),
+    since this runs in a build's after-answer pass, a boot's included, which /health waits on."""
     from provisa.mv.coordination import fresh_builds
     from provisa.mv.refresh import refresh_mv
 
-    owned = owned_builds(state)
+    owned = [mv for mv in owned_builds(state) if mv.entity_view is None]
     if not owned:
         return []
     store = OwnedStore(state.federation_engine, "library domain tables first build")

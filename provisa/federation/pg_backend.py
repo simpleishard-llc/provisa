@@ -13,7 +13,9 @@ this subclass supplies the PgFederationRuntime and the psycopg driver error type
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import psycopg2
@@ -26,6 +28,7 @@ from provisa.federation.pg_runtime import PgFederationRuntime
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
+    from provisa.federation.placed_rows import PlacedRows
     from provisa.transpiler.bind_style import BoundStatement
 
 _log = logging.getLogger(__name__)
@@ -193,6 +196,15 @@ class PgBackend(NativeEngineBackend):
         from provisa.federation.session_rows import SqlAlchemySessionRows
 
         return SqlAlchemySessionRows(self._runtime_for(state)._engine_dsn)
+
+    async def place_rows(
+        self, state: Any, runtime: Any, placed: Sequence[PlacedRows], *, reason: str
+    ) -> None:
+        """One transaction in this engine's own database."""
+        del runtime, reason
+        from provisa.federation.placed_rows import commit_in_store
+
+        await asyncio.to_thread(commit_in_store, self._runtime_for(state)._engine_dsn, placed)
 
     def replica_indexer(self, state: Any, *, address: Any) -> Any:
         """REQ-2015: a replica in this engine's own database is indexed there, and read through

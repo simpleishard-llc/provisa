@@ -139,6 +139,11 @@ class Found:
         return self.kind is not None
 
 
+def quiet(stat: os.stat_result) -> bool:
+    """Whether a file has not been written for :data:`QUIET_SECONDS`."""
+    return time.time() - stat.st_mtime >= QUIET_SECONDS
+
+
 def matched(glob: str) -> list[str]:
     """The regular files ``glob`` matches, in name order, each inside an allowed root once its
     symlinks are followed (refused by name otherwise)."""
@@ -195,8 +200,7 @@ def identify(paths: list[str], kept: dict[str, FileState]) -> tuple[list[Found],
         if len(head) > state.head_len:
             state.head_len, state.head = len(head), _digest(head)
         state.inode = stat.st_ino
-        quiet = time.time() - stat.st_mtime >= QUIET_SECONDS
-        found[state.id] = Found(path, kind, mtime, stat.st_size, state, quiet)
+        found[state.id] = Found(path, kind, mtime, stat.st_size, state, quiet(stat))
     gone = sorted(set(kept) - set(found))
     return list(found.values()), gone
 
@@ -273,7 +277,8 @@ class Table:
     max_line_bytes: int
 
 
-def _value(value: Any, ir_type: str) -> Any:
+def typed(value: Any, ir_type: str) -> Any:
+    """A value as a column of ``ir_type`` holds it; a time in UTC."""
     kind = log_type(ir_type)
     coerced = coerce(value, kind)
     if isinstance(coerced, datetime) and coerced.tzinfo is not None:
@@ -331,7 +336,7 @@ def _typed(row: dict[str, Any], parsed: dict[str, Any], table: Table) -> dict[st
             continue  # a field named as the row's own: its raw text still holds it
         if name in table.columns and name != "extra":
             try:
-                row[name] = _value(value, table.columns[name])
+                row[name] = typed(value, table.columns[name])
             except (ValueError, TypeError) as exc:
                 row[name] = None
                 errors.append(f"{name}: {exc}")

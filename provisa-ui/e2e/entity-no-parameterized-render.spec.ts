@@ -15,6 +15,8 @@
 // copy's, with nothing pushing the page wider than the window.
 
 import { test, expect, type Route } from "./coverage";
+import { clickHeadAction } from "./source-to-query-helpers";
+import { modelColumnName, modelTableLabel } from "../src/naming";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -62,11 +64,16 @@ const DETAIL = {
   exclusions: [],
 };
 
-type Column = Record<string, unknown> & { columnName: string; nativeFilterType: string | null };
+type Column = Record<string, unknown> & {
+  columnName: string;
+  alias: string | null;
+  nativeFilterType: string | null;
+};
 type Table = Record<string, unknown> & {
   id: number;
   domainId: string;
   tableName: string;
+  alias: string | null;
   withdrawn?: boolean;
   columns: Column[];
 };
@@ -96,6 +103,7 @@ for (const width of [1280, 1900]) {
         ...served!,
         id: Math.max(...tables.map((t) => t.id)) + 1,
         tableName: PARAMETERIZED,
+        alias: null,
         columns: [
           ...served!.columns,
           {
@@ -131,7 +139,7 @@ for (const width of [1280, 1900]) {
     const panel = page.getByTestId("entity-detail-party");
     await expect(panel).toBeVisible({ timeout: 90_000 });
     await panel.getByTestId("entity-tab-matching").click();
-    await page.getByTestId("entity-edit-party").click();
+    await clickHeadAction(page.getByTestId("entity-edit-party"));
     const canonical = page.getByTestId("entity-edit-alias-list-canonical");
     await canonical.scrollIntoViewIfNeeded();
     await expect
@@ -144,9 +152,11 @@ for (const width of [1280, 1900]) {
       await canonical.fill(search);
       return page.locator(`#${await canonical.getAttribute("aria-controls")}`);
     };
-    const offered = `${table.domainId}.${table.tableName}.${table.columns[0].columnName}`;
+    // A picker shows a column by the name SQL serves it by.
+    const label = modelTableLabel(table);
+    const offered = `${label}.${modelColumnName(table.columns[0])}`;
     await expect(
-      (await listbox(`${table.domainId}.${table.tableName}.`)).getByRole("option", {
+      (await listbox(`${label}.`)).getByRole("option", {
         name: offered,
         exact: true,
       }),

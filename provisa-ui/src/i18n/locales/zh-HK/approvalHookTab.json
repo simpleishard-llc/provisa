@@ -7,7 +7,6 @@
     "rememberWarning": "開啟後，審批服務將不再看到每一次查詢：同一個人的同一查詢在 {{seconds}} 秒內使用上一次的答覆，服務端的更改最多需要 {{seconds}} 秒才會生效。命令和寫入仍每次詢問，服務無法使用期間給出的答覆永遠不會被記住。",
     "loading": "載入中...",
     "saved": "已儲存。",
-    "savedRestartRequired": "已儲存。請重新啟動 Provisa 使更改生效。",
     "secondsRequired": "請輸入記住的秒數，範圍為 1 至 {{max}}。"
   }
 }

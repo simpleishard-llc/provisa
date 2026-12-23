@@ -57,7 +57,8 @@ import { useAuth } from "../../context/AuthContext";
 import { useRelationships, useTables } from "../../hooks/useAdminQueries";
 import { DescriptionField } from "../../pages/tables/DescriptionField";
 import { TermImpactPreview } from "./TermImpactPreview";
-import { relationName } from "../../naming";
+import { servedColumn } from "../../lib/servedNames";
+import { modelColumnName, modelTableName, relationName, type SqlNamedTable } from "../../naming";
 import { DetailFields } from "../detail/DetailFields";
 import { PanelBody } from "../list/PanelBody";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../form/FormLayout";
@@ -65,6 +66,10 @@ import { columnKey, columnTerms, type ColumnTerm } from "./claimColumns";
 import { GlossaryRelationships } from "./GlossaryRelationships";
 import { TagLossSummary } from "./TagLossSummary";
 import { tagLossTitle } from "./tagLoss";
+
+/** A table a picker offers, under its domain's SQL name by the name SQL serves it by. */
+const tableNameOf = (tb: SqlNamedTable) =>
+  relationName({ domainId: tb.domainId, tableName: modelTableName(tb) });
 import { TermRoleBadge, TermStatusBadge } from "./TermRoleBadge";
 import {
   changes,
@@ -216,7 +221,7 @@ export function TermEditForm({
         if (own.has(key)) continue;
         out.push({
           value: key,
-          label: `${relationName(tb)}.${c.columnName}`,
+          label: `${tableNameOf(tb)}.${modelColumnName(c)}`,
           from: owners?.get(key) ?? null,
         });
       }
@@ -243,7 +248,7 @@ export function TermEditForm({
     () =>
       tables
         .filter((tb) => !tb.withdrawn)
-        .map((tb) => ({ value: String(tb.id), label: relationName(tb) }))
+        .map((tb) => ({ value: String(tb.id), label: tableNameOf(tb) }))
         .sort((a, b) => a.label.localeCompare(b.label)),
     [tables],
   );
@@ -279,10 +284,7 @@ export function TermEditForm({
   // more. (Amended 2026-12-07) an attribute column of the term that blocks is released by the
   // pick, so only a key, a claimed or command column, or an unread column holds a table back.
   const refLabels = new Map(
-    term.refs.map((r) => [
-      columnKey(r.table_id, r.column_name),
-      `${r.domain_id}.${r.alias || r.table_name}.${r.column_name}`,
-    ]),
+    term.refs.map((r) => [columnKey(r.table_id, r.column_name), servedColumn(r)]),
   );
   const claimLabels = new Map(claimOptions.map((o) => [o.value, o.label]));
   // An identifier column a class claims blocks none of its tables (REQ-2141 amended 2026-12-07).
@@ -608,7 +610,7 @@ export function TermEditForm({
               const held = kind === undefined ? null : heldKind(kind, ref.table_id, read.tables);
               return (
                 <Table.Tr key={key} data-testid={`glossary-ref-${ref.table_id}-${ref.column_name}`}>
-                  <Table.Td>{`${ref.domain_id}.${ref.alias || ref.table_name}.${ref.column_name}`}</Table.Td>
+                  <Table.Td>{servedColumn(ref)}</Table.Td>
                   <Table.Td>
                     {held !== null && (
                       <Text size="xs" c="dimmed" data-testid={`glossary-key-ref-${key}`}>

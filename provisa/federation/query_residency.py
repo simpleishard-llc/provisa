@@ -105,6 +105,26 @@ def change_signal_of(table: Any, source: Any) -> str:
     return table.change_signal if table.change_signal is not None else source.change_signal
 
 
+def replica_rule(source: Any, table: Any, reader_role: str | None) -> Any:
+    """How ``reader_role``'s tolerance of age applies to ``table``'s replica, as the replica facts
+    judge a read of it (``provisa._encoders.freshness.Rule``, REQ-2404): exactly the verdict
+    :func:`is_stale_of` gives a copy that is in this engine's store, fits the model and was last
+    built without failing. A ``freshness_gate`` source is judged by its own predicate, which is
+    Python's (REQ-860); a table kept current by its change path, or that never expires
+    (REQ-2031), is fresh at any age; any other is fresh until the reader's effective TTL
+    (REQ-1907)."""
+    from provisa._encoders.freshness import Rule
+    from provisa.federation.role_ttl import effective_ttl, never_expires
+
+    if source.freshness_gate:
+        return Rule.python()
+    if never_expires(table, source) or change_signal_of(table, source) in (
+        _PUSH_SIGNALS | _PROBE_SIGNALS | _TRIGGER_SIGNALS
+    ):
+        return Rule.standing()
+    return Rule.timed(float(effective_ttl(table, source, reader_role)))
+
+
 def freshness_verdict(
     source: Any, table: Any, stamp: float | None, ok: bool, now: float
 ) -> bool | None:
@@ -199,6 +219,20 @@ def _replicated(state: Any, tables: list[Any]) -> bool:
 
 
 @dataclass(frozen=True)
+class JudgedReplica:
+    """What a read of one replica asks the replica facts (``freshness.Table.judge``, REQ-2404):
+    ``facts`` the org environment's table, ``rule`` how its reader's tolerance of age applies
+    (:func:`replica_rule`), ``protected`` whether the read is load-protected (REQ-1141), and
+    ``store`` the identity of the store the engine reads."""
+
+    facts: Any  # freshness.Table
+    key: ReplicaKey
+    rule: Any  # freshness.Rule
+    protected: bool
+    store: str
+
+
+@dataclass(frozen=True)
 class Residency:
     """What :func:`ensure_resident` did for one statement.
 
@@ -217,13 +251,11 @@ class Residency:
     answered_in: str | None = None
     #: REQ-2224: the tables this statement reads as empty, because nothing of them has landed.
     no_rows: NoRows | None = None
-    #: REQ-2404: whether the replicas read are fresh for their reader by their age alone, as
-    #: this process's copy of their records says, with nothing else to ask: none was answered
-    #: while it is refreshed, kept in another region, or of a source gated on freshness or on a
-    #: probe. Then ``fresh_until`` is when the first of them stops being fresh for the reader
-    #: (None: none ever does), and a read kept for the compiled adapter is kept until then.
-    aged: bool = True
-    fresh_until: datetime | None = None
+    #: REQ-2404: how the replica facts judge this read, one for each replica read, when they alone
+    #: decide the next one like it: a read kept for the compiled adapter is judged so on each
+    #: request. None when more decides it: a replica kept in another region, a source gated on
+    #: freshness, a table read live while its replica is built, or one read as empty.
+    by_facts: tuple[JudgedReplica, ...] | None = ()
     #: REQ-860 (amended 2026-12-14): the replicas read from their last completed copy because
     #: the build that was to refresh them failed, each with the time its copy is current as of.
     #: The answer says so in a statement warning, and its audit record that it is past freshness.
@@ -244,10 +276,22 @@ def old_copy_warning(key: ReplicaKey, current_as_of: datetime) -> Any:
     refresh it failed, says about itself (REQ-860, amended 2026-12-14): the table and the time
     the copy is current as of. Never the build's own error: that is the operator's, on the
     replica's record and in the build log."""
+    return _old_copy_warning(key, current_as_of.astimezone(UTC).isoformat())
+
+
+def old_copy_warning_around(key: ReplicaKey) -> list[str]:
+    """The same warning as an answer's ``extensions.warnings`` holds it, cut where it says the time
+    (UTC, ISO 8601): the compiled adapter writes there the time the facts say (REQ-2404)."""
+    from provisa.api.json_response import dumps
+
+    # No identifier holds a NUL, so the time's places are the only ones.
+    return dumps(_old_copy_warning(key, "\0").as_dict()).decode().split("\\u0000")
+
+
+def _old_copy_warning(key: ReplicaKey, as_of: str) -> Any:
     from provisa.core.statement_warnings import ServerWarning
 
     table = ".".join(key)
-    as_of = current_as_of.astimezone(UTC).isoformat()
     return ServerWarning(
         code=OLD_COPY_CODE,
         params={"table": table, "current_as_of": as_of},
@@ -300,8 +344,7 @@ def put_on_plan(plan: Any, residency: Residency) -> None:
     plan.replicas_read = residency.replicas_read
     plan.views_read = residency.views_read
     plan.answered_in = residency.answered_in
-    plan.replicas_aged = residency.aged
-    plan.replicas_fresh_until = residency.fresh_until
+    plan.replicas_by_facts = residency.by_facts
     plan.replicas_past_freshness = residency.past_freshness
     if residency.past_freshness:
         # REQ-860 (amended 2026-12-14): on the plan's own warnings, which every surface answering
@@ -349,23 +392,37 @@ async def note_stored_views(state: Any, plan: Any) -> None:
     for itself (``consistency: distributed``) has no such record: its own build is read."""
     if not plan.stored_views:
         return
-    from provisa.mv.coordination import built_at
-
     mvs = []
     for mv_id in plan.stored_views:
         mv = state.mv_registry.get(mv_id)
         if mv is None:
             raise ViewAgeUnknown(mv_id)  # removed since the statement was planned
         mvs.append(mv)
+    completed = await builds_completed(state, mvs)
+    for mv in mvs:
+        at = completed.get(mv.id)
+        if at is None:
+            raise ViewAgeUnknown(mv.name)
+        plan.views_read[mv.name] = at
+
+
+async def builds_completed(state: Any, mvs: list[Any]) -> dict[str, datetime]:
+    """REQ-1920: when the build of each of ``mvs``' stored rows completed, by view id, as a read
+    of them finds it: a ``shared`` view's by its region's record (any worker of the region may
+    have built it), any other's by this process's own build. A view with no completed build is
+    left out: its stored rows are not read (:class:`ViewAgeUnknown`)."""
+    from provisa.mv.coordination import built_at
+
     shared = [mv.id for mv in mvs if mv.consistency == "shared"]
     recorded = await built_at(state.tenant_db, shared) if shared else {}
+    out: dict[str, datetime] = {}
     for mv in mvs:
         at = recorded.get(mv.id)
         if mv.consistency != "shared" and mv.built_at is not None:
             at = datetime.fromtimestamp(mv.built_at, UTC)
-        if at is None:
-            raise ViewAgeUnknown(mv.name)
-        plan.views_read[mv.name] = at.astimezone(UTC)
+        if at is not None:
+            out[mv.id] = at.astimezone(UTC)
+    return out
 
 
 class ViewAgeUnknown(RuntimeError):
@@ -1057,6 +1114,8 @@ async def ensure_resident(
     retry = replica_state.retry_policy()
     waiting: list[tuple[Any, Any, replica_state.ReplicaKey]] = []
     refreshing = False
+    facts_decide = not elsewhere
+    judged: list[JudgedReplica] = []
     past_freshness: dict[ReplicaKey, datetime] = {}
 
     def _read_old_copy(key: ReplicaKey, record: Any) -> None:
@@ -1080,6 +1139,43 @@ async def ensure_resident(
             raise ReplicaAgeUnknown(".".join(key))
         replicas_read[key] = record.completed_at
 
+    from provisa._encoders import freshness
+
+    def _judged(source: Any, table: Any, key: ReplicaKey, rule: Any) -> bool:
+        """REQ-2404: whether the replica facts this process holds answer the read of ``key``
+        (``freshness.Table.judge``), with no control-plane read; the statement reads it if so.
+        Fresh, it reads the copy; old, it reads the copy while its refresh runs, with the warning
+        when that refresh failed. A source gated on freshness is judged by its own predicate
+        (:func:`replica_rule`), on the record the facts hold. Otherwise Python's path decides."""
+        nonlocal refreshing
+        verdict, record = view.judge(
+            org_id, key, rule, protected=protected_of[source.id], store=_store(), now=time.time()
+        )
+        if verdict == freshness.FRESH:
+            _read_from(key, record)
+            return True
+        if verdict == freshness.OLD:
+            _read_from(key, record)
+            refreshing = True
+            return True
+        if verdict == freshness.OLD_WARNED:
+            _read_old_copy(key, record)
+            refreshing = True
+            return True
+        if source.freshness_gate:
+            known, record = view.known(org_id, key)
+            if known and not _stale(source, table, record):
+                _read_from(key, record)
+                return True
+        return False
+
+    def _grant_old(key: ReplicaKey, record: Any, *, warn: bool) -> None:
+        """Python answered this read from the old copy by ``record``, with its refresh asked for:
+        the reads of the next moment are answered so from the facts
+        (``replica_state_view.OLD_S``). Granted onto the entry of ``record`` only: the replica's
+        lock has been let go, and a record published since was never judged by this read."""
+        view.grant_old_on(org_id, key, record, warn=warn, now=time.time())
+
     # When the read began, before it first looks at any record: a landing after this answers
     # it whatever its TTL (_landed_since). Taken later, a build that lands between the read's
     # look (still building) and its wait would be one the read never counts, and a table with a
@@ -1099,20 +1195,24 @@ async def ensure_resident(
             require_landing_ttl(t, source)
         for t in tables:
             key = (source.id, t.schema_name, t.table_name)
-            # REQ-1661 (amended 2026-10-01): decided in memory first. A replica this process's
-            # copy says is fresh for this reader is served with no control-plane read.
-            known, record = view.known(org_id, key)
-            if known and not _stale(source, t, record):
-                _read_from(key, record)
+            rule = replica_rule(source, t, reader_role)
+            if source.freshness_gate:
+                facts_decide = False  # judged by its own predicate, on every read (REQ-860)
+            judged.append(
+                JudgedReplica(view.facts(org_id), key, rule, protected_of[source.id], _store())
+            )
+            # REQ-1661 (amended 2026-10-01), REQ-2404: decided in memory first, by the replica
+            # facts. A replica they say is fresh for this reader is served with no control-plane
+            # read, and so is one whose old copy answers while its refresh runs.
+            if _judged(source, t, key, rule):
                 continue
             # Stale or unknown by the copy: re-read this ONE record, and ask for the build,
             # under the replica's lock — a burst of stale reads makes one read and one request.
             async with view.lock(org_id, key):
-                known, record = view.known(org_id, key)
-                if known and not _stale(source, t, record):
+                if _judged(source, t, key, rule):
                     # Another reader of this process re-read it while this one waited.
-                    _read_from(key, record)
                     continue
+                known, record = view.known(org_id, key)
                 if known and _verified_since(source, key, record):
                     _read_from(key, record)  # another reader's probe answered this one too
                     continue
@@ -1142,6 +1242,7 @@ async def ensure_resident(
             if failed and _old_copy_serves(source, key, record):
                 # In the retry wait: answered at once from the copy it holds, with a warning.
                 _read_old_copy(key, record)
+                _grant_old(key, record, warn=True)
                 refreshing = True
                 continue
             if never_expires(t, source) and (
@@ -1159,14 +1260,19 @@ async def ensure_resident(
                 # never reads what the failed build left.
                 raise replica_state.ReplicaBuildFailed(".".join(key), record.last_error)
             if live_while_building(source, t, engine.engine):
-                continue  # read live while the build runs; the build is requested, not awaited
+                # Read live while the build runs; the build is requested, not awaited. The next
+                # read may find the replica built, which no facts of this one say.
+                facts_decide = False
+                continue
             if _old_copy_serves(source, key, record):
                 # The retry of a failed build is requested or running: not waited for.
                 _read_old_copy(key, record)
+                _grant_old(key, record, warn=True)
                 refreshing = True
                 continue
             if _answers_while_refreshing(source, key, record):
                 _read_from(key, record)
+                _grant_old(key, record, warn=False)
                 refreshing = True
                 continue
             if t.read_wait is not None and _nothing_landed(key, record):
@@ -1193,45 +1299,12 @@ async def ensure_resident(
     if waiting or refreshing or no_rows is not None:
         replica_builds.kick(org_id)
 
-    def _by_age() -> tuple[bool, datetime | None]:
-        """REQ-2404: whether the replicas read are fresh by their age alone, and until when
-        (:attr:`Residency.aged`): the earliest of each one's build (or its probe's finding) plus
-        the reader's TTL of it, as ``is_stale_of`` judges it."""
-        from datetime import timedelta
-
-        from provisa.federation.role_ttl import effective_ttl
-
-        if refreshing or elsewhere:
-            return False, None
-        ends: list[datetime] = []
-        judged = set()
-        for source in sources:
-            for t in tables_by_source.get(source.id, []):
-                key = (source.id, t.schema_name, t.table_name)
-                if key not in replicas_read:
-                    continue
-                judged.add(key)
-                if source.freshness_gate or gated_by_probe(source):
-                    return False, None
-                if never_expires(t, source):
-                    continue
-                known, record = view.known(org_id, key)
-                if not known or record is None or record.current_at is None:
-                    return False, None
-                ttl = timedelta(seconds=float(effective_ttl(t, source, reader_role)))
-                ends.append(record.current_at + ttl)
-        if judged != replicas_read.keys():
-            return False, None
-        return True, min(ends, default=None)
-
     if not waiting and no_rows is None:
-        aged, fresh_until = _by_age()
         return Residency(
             replicas_read=replicas_read,
             views_read=views_read,
             answered_in=answered_in,
-            aged=aged,
-            fresh_until=fresh_until,
+            by_facts=tuple(judged) if facts_decide else None,
             past_freshness=past_freshness,
         )
     built = [(key[0], key[2]) for _source, _table, key in waiting]
@@ -1280,15 +1353,13 @@ async def ensure_resident(
             await asyncio.sleep(_BUILD_POLL_S)
     if built:
         log.info("query residency: %s built before the read", built)
-    aged, fresh_until = _by_age()
     return Residency(
         built=built,
         replicas_read=replicas_read,
         views_read=views_read,
         answered_in=answered_in,
         no_rows=no_rows,
-        aged=aged,
-        fresh_until=fresh_until,
+        by_facts=tuple(judged) if facts_decide and no_rows is None else None,
         past_freshness=past_freshness,
     )
 
@@ -2361,8 +2432,8 @@ async def prepare_engine_residency(state: Any, plan: Any) -> None:
     )
     await make_resident(state, plan)
     if await _reads_row_level(state, plan.physical_tree):
-        # REQ-2404: its rows are landed by key for each read (REQ-1865), which no age decides.
-        plan.replicas_aged = False
+        # REQ-2404: its rows are landed by key for each read (REQ-1865), which no facts decide.
+        plan.replicas_by_facts = None
 
 
 async def _reads_row_level(state: Any, physical: exp.Expr) -> bool:

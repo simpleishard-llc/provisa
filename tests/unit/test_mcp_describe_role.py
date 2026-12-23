@@ -9,8 +9,8 @@
 # permission from the copyright holder.
 
 """MCP describe_role (REQ-2082): an agent learns the role it acts as -- a meta-role with its
-members -- and the roles it may switch to, each with its description; never a row rule, mask,
-grant or condition, nor why a result was narrowed."""
+members -- with what its rights let it do, and the roles it may switch to, each with its
+description; never a row rule, mask, grant or condition, nor why a result was narrowed."""
 
 # Requirements: REQ-2082
 
@@ -62,6 +62,7 @@ def _state():
         settings_overrides={
             "derived_roles": [{"attribute": "region", "description": "The member's region."}]
         },
+        platform_roles={},
         config=SimpleNamespace(derived_roles=[]),
         # What a role is granted or denied, which the answer must never carry.
         masking_rules={("orders", "analyst"): {"salary": "SECRET_MASK"}},
@@ -74,8 +75,94 @@ def test_the_answer_is_the_role_and_what_it_is_for():
     out = catalog_commands.describe_role(_state(), "analyst", {"analyst"})
     assert out == {
         "role": {"id": "analyst", "description": "Queries the sales domain."},
+        "can_do": {
+            "across_the_org": ["use the query development features (query_development)"],
+            "in_every_domain": [],
+            "in_domains": [],
+        },
         "can_switch_to": [{"id": "analyst", "description": "Queries the sales domain."}],
     }
+
+
+def _can_do(state, role="analyst"):
+    return catalog_commands.describe_role(state, role, {role})["can_do"]
+
+
+def test_what_a_role_can_do_is_said_by_domain_and_across_the_org():
+    state = _state()
+    state.roles["analyst"]["capabilities"] = ["create_view", "glossary_rw", "org_settings"]
+    assert _can_do(state) == {
+        "across_the_org": ["change this organization's settings (org_settings)"],
+        "in_every_domain": [],
+        "in_domains": [
+            {
+                "domains": ["sales"],
+                "actions": [
+                    "create views and metrics (create_view)",
+                    "edit the glossary (glossary_rw)",
+                ],
+            }
+        ],
+    }
+    state.roles["analyst"]["domain_access"] = ["*"]
+    assert _can_do(state)["in_domains"] == []
+    assert len(_can_do(state)["in_every_domain"]) == 2
+
+
+def test_a_right_is_paired_with_the_domains_of_the_role_that_carries_it():
+    """Two roles never add up to a right in a domain neither gives it in."""
+    state = _state()
+    meta = "meta:analyst+steward"
+    state.roles["analyst"].update(capabilities=["create_view"], domain_access=["finance"])
+    state.meta_roles[meta] = ("analyst", "steward")
+    state.meta_qualifiers[meta] = ()
+    state.roles[meta] = {"id": meta, "description": "both"}
+    assert _can_do(state, meta)["in_domains"] == [
+        {"domains": ["finance"], "actions": ["create views and metrics (create_view)"]},
+        {"domains": ["sales"], "actions": ["set column masks (masking_config)"]},
+    ]
+
+
+def test_a_right_granted_or_removed_since_shows_when_it_is_asked_again():
+    state = _state()
+    state.roles["analyst"]["capabilities"] = ["create_view"]
+    assert "create_view" in json.dumps(_can_do(state))
+    state.roles["analyst"]["capabilities"] = []
+    assert "create_view" not in json.dumps(_can_do(state))
+
+
+def test_a_right_about_the_data_served_is_not_said():
+    """Naming full results, or what sees the governance columns, says why a result is narrowed."""
+    state = _state()
+    state.roles["analyst"]["capabilities"] = ["full_results", "view_governance", "no_aggregations"]
+    assert _can_do(state) == {"across_the_org": [], "in_every_domain": [], "in_domains": []}
+
+
+def test_the_platform_rights_are_read_from_the_deployment_s_own_roles():
+    state = _state()
+    state.platform_roles = {"analyst": {"capabilities": ["platform_settings", "create_view"]}}
+    said = _can_do(state)["across_the_org"]
+    assert "change the whole deployment's settings (platform_settings)" in said
+    assert "create_view" not in json.dumps(_can_do(state))
+
+
+def test_every_right_has_its_words():
+    from provisa.security import can_do
+    from provisa.security.rights import Capability
+
+    rights = {c.value for c in Capability}
+    can_do.check_said(rights)
+    with pytest.raises(RuntimeError, match="a_new_right"):
+        can_do.check_said(rights | {"a_new_right"})
+
+
+async def test_the_sql_command_gives_the_same_answer():
+    state = _state()
+    rows = await catalog_commands.describe_role_command({}, state, "analyst")
+    assert json.loads(rows[0]["can_do"]) == _can_do(state)
+    assert catalog_commands.role_from_rows(rows) == catalog_commands.describe_role(
+        state, "analyst", {"analyst"}
+    )
 
 
 def test_a_meta_role_names_its_members_and_its_derived_roles():

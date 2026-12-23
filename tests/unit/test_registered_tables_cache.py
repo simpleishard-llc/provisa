@@ -58,6 +58,7 @@ _ROW = {
     "dq_contract": None,
     "query_template": None,
     "landing_filter": None,
+    "log": None,
     "read_wait": None,
     "role_ttl": {},  # REQ-1907
     "pagination": None,  # REQ-318: the table sets no paging

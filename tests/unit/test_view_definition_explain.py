@@ -53,7 +53,7 @@ async def test_explain_of_a_view_read_through_its_expansion_is_refused(
 ):
     governed = await _governed_reading_the_view()
     with pytest.raises(PermissionError, match="outside your access"):
-        await _pipeline.route_governed(governed, explain=False)
+        await _pipeline.route_governed(governed, explain=False, approval_asked=False)
     assert withheld == [("analyst",)]
     assert routed == []  # refused before it is routed
 
@@ -62,5 +62,5 @@ async def test_explain_of_a_view_read_through_its_expansion_is_refused(
 async def test_the_statement_itself_still_routes(model, routed, withheld):  # noqa: F811
     governed = await _governed_reading_the_view()
     with pytest.raises(_Routed):
-        await _pipeline.route_governed(governed)
+        await _pipeline.route_governed(governed, approval_asked=False)
     assert withheld == []  # no EXPLAIN, no question

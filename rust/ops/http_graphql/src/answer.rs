@@ -10,11 +10,13 @@ use ops_bind::{Inputs, Value};
 use ops_plans::Kept;
 use ops_token::{Moment, Principal, PrincipalKey, Serving};
 
-use crate::core::{bind, pending, record, Client, Limits, Ready, Short, Source};
-use crate::front::{Adapter, CachedTimes, Front, LogLine, Reads, Seen, Served, Tracer};
+use crate::core::{bind, judged, pending, record, Client, Judged, Limits, Pending, Ready, Short, Source};
+use crate::front::{Adapter, CachedTimes, Front, LogLine, Reads, Seen, Served, Tracer, RATE_WINDOW_S};
 use crate::http::{Ask, Headers};
 use crate::json;
-use crate::sending::{Http, Sending};
+use crate::rate;
+use crate::sending::{warned, Http, Sending};
+use crate::sql::Values;
 
 const BEARER: &str = "bearer ";
 
@@ -43,11 +45,11 @@ pub enum Outcome {
     Failed(String),
 }
 
-/// Adds to `warnings` each of `said` it does not hold yet.
-fn heed(warnings: &mut Vec<Arc<str>>, said: Vec<Arc<str>>) {
-    for warning in said {
-        if !warnings.contains(&warning) {
-            warnings.push(warning);
+/// Adds to `held` each of `said` it does not hold yet.
+fn heed<T: PartialEq>(held: &mut Vec<T>, said: impl IntoIterator<Item = T>) {
+    for one in said {
+        if !held.contains(&one) {
+            held.push(one);
         }
     }
 }
@@ -63,7 +65,7 @@ impl Inputs for Variables<'_, '_> {
     }
 
     fn session(&self, _name: &str) -> Option<Box<str>> {
-        // No plan that reads one is kept (provisa/api/http_graphql.py).
+        // No GraphQL read that reads one is kept (provisa/api/http_graphql.py).
         None
     }
 }
@@ -82,16 +84,21 @@ impl Adapter {
         let (started, at) = (Instant::now(), SystemTime::now());
         let Some(front) = self.front() else { return Outcome::Python };
         let Some(ask) = Ask::read(request) else { return Outcome::Python };
+        let answers = front.answers(ask.surface);
         let stopping = pin!(self.stopping.notified());
-        let mut limits = Limits { until: started + front.timeout, client, stopping, over: false };
-        let mut sending = Sending::new(Http::new(&front, ask.headers.origin, close));
+        let mut limits = Limits { until: started + answers.timeout, client, stopping, over: false };
+        let mut sending = Sending::new(Http::new(&front, answers, ask.headers.origin, close));
         match self.read(&front, &ask, started, &mut limits, &mut sending).await {
             Ok(Read { org, whole, reads, rows, cached, tracer }) => Outcome::Answer(Answer {
                 document: if whole { sending.document() } else { sending.sent() },
                 bytes: if whole { sending.rest() } else { Vec::new() },
                 whole,
                 org,
-                line: front.access_log.then_some(LogLine { client: from, status: 200 }),
+                line: front.access_log.then_some(LogLine {
+                    client: from,
+                    path: ask.surface.path(),
+                    status: 200,
+                }),
                 trace: tracer.map(|tracer| {
                     let (host, agent) = (ask.headers.host.map(Into::into), ask.headers.agent.map(Into::into));
                     (tracer, Seen { client: from, dialled, host, agent, at, took: Duration::ZERO, reads, rows, cached })
@@ -124,14 +131,70 @@ impl Adapter {
         if plan.served.tracer.as_ref().is_some_and(|t| !t.ready()) {
             return Err(Short::Python);
         }
+        // Every root field's replicas, before anything of the request is counted, run or sent.
+        let judged = match &plan.served.reads {
+            Reads::Fields(fields) => {
+                let at = SystemTime::now();
+                let fields = fields.iter().map(|field| judged(&field.replicas, at));
+                fields.collect::<Option<Vec<_>>>().ok_or(Short::Python)?
+            }
+            Reads::Statement(statement) => {
+                vec![judged(&statement.read.replicas, SystemTime::now()).ok_or(Short::Python)?]
+            }
+            Reads::Cached(_) => Vec::new(),
+        };
+        // REQ-369, REQ-2404: counted where Python's middleware counts its own requests. One over the
+        // limit is Python's, which refuses it as it refuses its own; one not served here after all
+        // is given back, for the path that serves it counts it. With the clock before 1970 nothing
+        // can be counted: the request is Python's, whose count raises that by name.
+        let admitted = match &plan.served.rate {
+            Some(rate) => {
+                let at = rate::now().map_err(|_| Short::Python)?;
+                let stamp = front.rates.allow(&rate.bucket, rate.limit, RATE_WINDOW_S, at);
+                Some((rate, stamp.map_err(|_| Short::Python)?))
+            }
+            None => None,
+        };
+        let read = self.serve(front, ask, started, limits, sending, caller, &plan, judged).await;
+        if let (Err(_), Some((rate, at))) = (&read, admitted) {
+            front.rates.refund(&rate.bucket, at);
+        }
+        read
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn serve<C: Client>(
+        &self,
+        front: &Front,
+        ask: &Ask<'_>,
+        started: Instant,
+        limits: &mut Limits<'_, C>,
+        sending: &mut Sending<'_>,
+        caller: Caller,
+        plan: &Kept<Served>,
+        mut judged: Vec<Judged>,
+    ) -> Result<Read, Short> {
         // The role's own, in place of the transport's (REQ-1980).
         if let Some(ms) = plan.role_limit_ms {
             limits.until = started + Duration::from_millis(ms);
         }
         let fields = match &plan.served.reads {
             Reads::Fields(fields) => fields,
+            Reads::Statement(statement) => {
+                self.asked(&caller.org.id, &plan.destination.source_id);
+                let values = Values { body: &ask.body, caller: &caller, constants: &statement.constants };
+                let judged = judged.pop().expect("a statement's replicas are judged once");
+                let (rows, took) = self
+                    .statement(statement, &values, judged, front.batch_rows, started, limits, sending)
+                    .await?;
+                let tracer = plan.served.tracer.clone();
+                let org = caller.org.id.clone();
+                return Ok(Read { org, whole: true, reads: vec![took], rows, cached: None, tracer });
+            }
             Reads::Cached(cached) => return self.hit(cached, &plan.served, caller, started, limits, sending).await,
         };
+        // Its source is in use, and keeps what is known of its indexes (REQ-2404).
+        self.asked(&caller.org.id, &plan.destination.source_id);
         // Every field's, before any of the answer may be sent.
         let variables = Variables(&ask.body);
         let statements = fields
@@ -153,10 +216,18 @@ impl Adapter {
         let mut owed = Vec::with_capacity(fields.len() + 1);
         let (mut rows, mut errors, mut whole) = (0, Vec::new(), true);
         let mut warnings: Vec<Arc<str>> = Vec::new();
+        // What the replicas say is known before the first row: a head sent before the last says it.
+        let mut said_first = Vec::new();
+        heed(&mut said_first, judged.iter().flat_map(|field| field.warnings.iter().cloned()));
+        sending.frame.warned = warned(&said_first);
+        let mut replicas = Vec::new();
         let mut number = 0;
         let holds = source.hold(true);
         for (at, field) in fields.iter().enumerate().filter(|(_, field)| !field.run.is_list()) {
             let begun = Instant::now();
+            let Judged { read: from, warnings: old } = mem::take(&mut judged[at]);
+            heed(&mut warnings, old);
+            heed(&mut replicas, from.iter().cloned());
             let ready = ready[at].take().expect("each field is read once");
             let (said, read) = source
                 .statement(&field.run, ready, field.cut_at, limits, sending)
@@ -166,7 +237,7 @@ impl Adapter {
             rows += said.rows;
             heed(&mut warnings, said.warnings);
             values[at] = Some(mem::take(&mut sending.text));
-            let read = pending(&caller, begun, 200, Some(read));
+            let read = Pending { replicas: from, ..pending(&caller, begun, 200, Some(read)) };
             reads[at] = Some(read.duration);
             owed.push((field.recorder.as_deref(), read));
         }
@@ -182,7 +253,10 @@ impl Adapter {
                 continue;
             }
             let begun = Instant::now();
-            let from = sending.document();
+            let Judged { read: from, warnings: old } = mem::take(&mut judged[at]);
+            heed(&mut warnings, old);
+            heed(&mut replicas, from.iter().cloned());
+            let start = sending.document();
             let ready = ready[at].take().expect("each field is read once");
             let answered = source.statement(&field.run, ready, field.cut_at, limits, sending).await;
             let (status, read) = match answered {
@@ -199,7 +273,7 @@ impl Adapter {
                     match stopped.said() {
                         Some(said) => {
                             // As Python ends a root whose rows fail part way (cache/parts.py).
-                            sending.text.extend_from_slice(field.run.cut_short(sending.document() > from));
+                            sending.text.extend_from_slice(field.run.cut_short(sending.document() > start));
                             let name = &field.open[..field.open.len() - 1];
                             let quoted = json::quoted(&said);
                             errors.push([br#"{"message":"#, quoted.as_bytes(), br#","path":["#, name, b"]}"].concat());
@@ -211,7 +285,7 @@ impl Adapter {
                 }
             };
             number += 1;
-            let read = pending(&caller, begun, status, read);
+            let read = Pending { replicas: from, ..pending(&caller, begun, status, read) };
             reads[at] = Some(read.duration);
             owed.push((field.recorder.as_deref(), read));
             if !whole {
@@ -222,7 +296,9 @@ impl Adapter {
         // first field not read, so each stays beside its own statement.
         let reads: Vec<Duration> = reads.into_iter().map_while(|read| read).collect();
         source.done();
-        owed.push((plan.served.recorder.as_deref(), pending(&caller, started, 200, Some(rows))));
+        let request = Pending { replicas, ..pending(&caller, started, 200, Some(rows)) };
+        owed.push((plan.served.recorder.as_deref(), request));
+        let recording = Instant::now();
         for (recorder, pending) in owed {
             if let Some(recorder) = recorder {
                 match record(recorder, pending, limits.until).await {
@@ -232,15 +308,22 @@ impl Adapter {
                 }
             }
         }
+        let audit = recording.elapsed();
         sending.text.push(b'}');
         if !errors.is_empty() {
             sending.text.extend_from_slice(&[b",\"errors\":[", &*errors.join(&b","[..]), b"]"].concat());
         }
+        if !sending.begun {
+            sending.frame.warned = warned(&warnings);
+        }
+        sending.text.extend_from_slice(b",\"extensions\":{");
         if !warnings.is_empty() {
             let warnings = warnings.join(",");
-            sending.text.extend_from_slice(&[b",\"extensions\":{\"warnings\":[", warnings.as_bytes(), b"]}"].concat());
+            sending.text.extend_from_slice(&[b"\"warnings\":[", warnings.as_bytes(), b"],"].concat());
         }
-        sending.text.push(b'}');
+        let read = reads.iter().sum();
+        sending.text.extend_from_slice(timings(started, read, audit, sending.took).as_bytes());
+        sending.text.extend_from_slice(b"}}");
         let tracer = plan.served.tracer.clone();
         Ok(Read { org: caller.org.id.clone(), whole, reads, rows, cached: None, tracer })
     }
@@ -256,6 +339,8 @@ impl Adapter {
                 user_id: front.anonymous.clone(),
                 // As it was sent: what Python makes of it is the plan's.
                 role: headers.roles.unwrap_or_default().into(),
+                // Python keeps no read of a session variable this caller's request binds.
+                session: Arc::new([]),
             });
         };
         let header = headers.authorization?;
@@ -271,8 +356,31 @@ impl Adapter {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs().try_into().ok()?;
         let serving = Serving { rules: secured.rules, model: *model };
         let principal: Arc<Principal> = secured.principals.settle(found, reading, serving, now)?;
-        Some(Caller { org: org.clone(), user_id: principal.user_id.clone(), role: principal.role_id.clone() })
+        Some(Caller {
+            org: org.clone(),
+            user_id: principal.user_id.clone(),
+            role: principal.role_id.clone(),
+            session: principal.session.clone(),
+        })
     }
+}
+
+/// The request's time in its phases (REQ-2441), as its document's `extensions.timings` names them,
+/// in Python's order: prep is the adapter's time outside its reads and its records (finding the
+/// caller and the read, binding it, writing the document around the rows), query its reads with
+/// their rows written (`read`), audit the handing over of its records. The time the client takes
+/// to be sent the answer (`sent`, within the reads) is in none of them. No stats are collected
+/// here: a request that asks for them is Python's (http.rs).
+pub(crate) fn timings(started: Instant, read: Duration, audit: Duration, sent: Duration) -> String {
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let prep = started.elapsed().saturating_sub(read).saturating_sub(audit);
+    let query = read.saturating_sub(sent);
+    format!(
+        r#""timings":{{"prep_ms":{:.3},"query_ms":{:.3},"audit_ms":{:.3},"stats_ms":0.000}}"#,
+        ms(prep),
+        ms(query),
+        ms(audit)
+    )
 }
 
 pub(crate) struct Read {
@@ -284,7 +392,7 @@ pub(crate) struct Read {
     pub tracer: Option<Arc<dyn Tracer>>,
 }
 
-/// A caller of the GraphQL front, as the core takes it.
+/// A caller, as the core takes it.
 pub(crate) type Caller = crate::core::Caller<Served>;
 
 #[cfg(test)]

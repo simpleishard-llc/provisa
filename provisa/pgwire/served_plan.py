@@ -126,7 +126,7 @@ def slot(
 
 #: A plain read's plan holds none of these: each says its answer is more than its one statement
 #: run on its source, or is decided by more than its model and its request.
-_NOT_KEPT = (
+NOT_KEPT = (
     "materialize",
     "auto_deliver",
     "engine_landing",
@@ -158,6 +158,8 @@ _NOT_KEPT = (
     "session_hints",
     "cache_opt_in",
     "approval_remembered",
+    # REQ-203: the hook covers the statement, which is asked for on every request.
+    "approval_asked",
     "generated_key",
 )
 
@@ -171,9 +173,9 @@ def _keeps(plan: Any, state: Any) -> bool:
 
     if not isinstance(plan, _Plan) or plan.route != Route.DIRECT or not plan.source_id:
         return False
-    if plan.audit_again is None or plan.direct is None or not plan.replicas_aged:
+    if plan.audit_again is None or plan.direct is None or plan.replicas_by_facts is None:
         return False
-    if any(getattr(plan, name) for name in _NOT_KEPT):
+    if any(getattr(plan, name) for name in NOT_KEPT):
         return False
     if plan.role_id is None or names_anyone(state, plan.role_id):
         return False  # REQ-2219: a person's own lists may narrow the role

@@ -477,7 +477,11 @@ async def _pass(loader, source, landed):
     columns = list(SYSLOG_COLUMNS.items())
     reader = loader.replica_unit_source(source, ("syslog",), {"syslog": columns})
     part = Part(
-        "logs", "syslog", columns, loader.replica_key_columns("syslog"), loader.replica_stamp_column
+        "logs",
+        "syslog",
+        columns,
+        loader.replica_key_columns(source, "syslog"),
+        loader.replica_stamp_column,
     )
 
     async def apply(group):
@@ -531,15 +535,33 @@ async def test_a_file_no_longer_matched_is_forgotten_and_its_rows_stay(root, kep
 
 
 async def test_the_files_token_changes_when_a_file_is_written(root):
-    from provisa.logs.loader import files_token
+    from provisa.logs.loader import files_token, source_settings
 
     source = SimpleNamespace(id="syslog", mapping={"glob": f"{root}/*.log", "format": "rfc3164"})
     _write(root / "a.log", LINES[:1])
-    before = files_token(source)
-    assert files_token(source) == before
+    before = files_token(source_settings(source))
+    assert files_token(source_settings(source)) == before
     with open(root / "a.log", "a") as f:
         f.write(LINES[1] + "\n")
-    assert files_token(source) != before
+    assert files_token(source_settings(source)) != before
+
+
+async def test_the_files_token_changes_when_a_file_goes_quiet(root, monkeypatch):
+    """The record a file being written ends with is left unread until the file is quiet: with
+    nothing written after it, going quiet is all that says there is a record to read."""
+    from provisa.logs import files
+    from provisa.logs.loader import files_token, source_settings
+
+    source = SimpleNamespace(id="syslog", mapping={"glob": f"{root}/*.log", "format": "rfc3164"})
+    _write(root / "a.log", LINES[:1])
+    at = os.stat(root / "a.log").st_mtime
+    monkeypatch.setattr(files.time, "time", lambda: at + 0.5)
+    written = files_token(source_settings(source))
+    monkeypatch.setattr(files.time, "time", lambda: at + files.QUIET_SECONDS)
+    quiet = files_token(source_settings(source))
+    assert quiet != written
+    monkeypatch.setattr(files.time, "time", lambda: at + 3600)
+    assert files_token(source_settings(source)) == quiet
 
 
 # --- encodings and binary formats ----------------------------------------------------------------

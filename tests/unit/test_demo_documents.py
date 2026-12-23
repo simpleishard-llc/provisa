@@ -18,6 +18,7 @@ are covered by tests/integration/test_demo_context_pages_e2e.py."""
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 from types import SimpleNamespace
 
@@ -235,7 +236,13 @@ async def test_a_template_is_prepared_with_its_demo_s_documents(monkeypatch, tmp
         loaded.append((current_org.get(), directory))
         return 1
 
+    async def built(*_args):
+        return []
+
     monkeypatch.setattr(demo_context, "load_documents", load)
+    monkeypatch.setattr("provisa.reference_library.domain_tables.first_builds", built)
+    monkeypatch.setattr(demo_templates, "template_seed", lambda _org: None)
+    monkeypatch.setattr(demo_templates, "build_entities", built)
     demo = SimpleNamespace(name="harbor", directory=tmp_path)
     assert await demo_templates.documents_template(demo, "sbxtplharbor") == []
     assert loaded == []
@@ -250,6 +257,90 @@ async def test_a_template_is_prepared_with_its_demo_s_documents(monkeypatch, tmp
     monkeypatch.setattr(demo_context, "load_documents", refuse)
     assert await demo_templates.documents_template(demo, "sbxtplharbor") == [
         "notes.md: the glossary has no term 'vessel'"
+    ]
+
+
+async def test_a_templates_documents_are_followed_by_its_library_tables_and_entities(
+    monkeypatch, tmp_path
+):
+    """REQ-2281, REQ-2282: once a template's documents load, its library's tables are built and
+    then its entities, in its own org, so its record holds a build of the link view of each
+    domain the documents reach (a text target the model declares only now). Built by nothing in
+    the template, its sandbox was refused (hasuramigration: entity_links__store with no record,
+    run 51095907360). Entities not built then leave the template not ready, by name."""
+    from provisa.api import demo_templates
+    from provisa.core.request_context import current_org
+    from provisa.reference_library import domain_tables
+
+    steps: list[tuple[str, str | None]] = []
+    seed = object()
+
+    async def load(state, directory):
+        steps.append(("documents", current_org.get()))
+        return 1
+
+    async def library(state):
+        steps.append(("library", current_org.get()))
+        return []
+
+    async def entities(config, org_id):
+        assert config is seed
+        steps.append(("entities", org_id))
+        return unbuilt
+
+    unbuilt: list[str] = []
+    monkeypatch.setattr(demo_context, "load_documents", load)
+    monkeypatch.setattr(domain_tables, "first_builds", library)
+    monkeypatch.setattr(demo_templates, "template_seed", lambda _org: seed)
+    monkeypatch.setattr(demo_templates, "build_entities", entities)
+    (tmp_path / "documents").mkdir()
+    (tmp_path / "documents" / "documents.yaml").write_text("documents: []\n")
+    demo = SimpleNamespace(name="harbor", directory=tmp_path)
+    assert await demo_templates.documents_template(demo, "sbxtplharbor") == []
+    assert steps == [
+        ("documents", "sbxtplharbor"),
+        ("library", "sbxtplharbor"),
+        ("entities", "sbxtplharbor"),
+    ]
+    unbuilt = ["account: never"]
+    assert await demo_templates.documents_template(demo, "sbxtplharbor") == ["account: never"]
+
+
+async def test_a_templates_entity_views_not_built_are_named(monkeypatch):
+    """REQ-2281: each entity view the template's model registers and has not retired, and only
+    those, is judged by its record, in the template's org: a failed build is recorded on the
+    view, not raised. A demo whose entities have no view registered at all is named too."""
+    from provisa.api import app, demo_template_views, demo_templates
+    from provisa.core.request_context import current_org
+    from provisa.entities import served, views
+
+    link, gone = served.link_table("store"), served.link_table("closed")
+    held = {link.table_name: {"retired": False}, gone.table_name: {"retired": True}}
+    judged: list[tuple[set[str], str | None]] = []
+
+    async def registered(conn):
+        assert conn == "model"
+        return held
+
+    async def unbuilt(state, ids, unresolved):
+        judged.append((ids, current_org.get()))
+        return [f"{i}: stale" for i in sorted(ids)]
+
+    class _Model:
+        @contextlib.asynccontextmanager
+        async def acquire(self):
+            yield "model"
+
+    monkeypatch.setattr(app, "state", SimpleNamespace(model_db=_Model()))
+    monkeypatch.setattr(views, "registered", registered)
+    monkeypatch.setattr(demo_template_views, "_unbuilt", unbuilt)
+    monkeypatch.setattr(demo_templates, "template_seed", lambda _org: None)
+    monkeypatch.setattr(demo_templates, "demo_entities", lambda _seed: ["account"])
+    assert await demo_templates.entity_views_unbuilt("sbxtplharbor") == [f"{link.mv_id}: stale"]
+    assert judged == [({link.mv_id}, "sbxtplharbor")]
+    held.clear()
+    assert await demo_templates.entity_views_unbuilt("sbxtplharbor") == [
+        "no view is registered of its entities: account"
     ]
 
 

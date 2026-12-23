@@ -426,7 +426,54 @@ On the DuckDB engine, `files` is read natively, with a `read_csv_auto` scanner v
 
 #### Logs {: #logs }
 
-A `logs` source turns log files on the Provisa server into one table. You name the files by a full path or a glob, and pick the format their records are written in. Each record becomes a row. A record the format cannot read is kept, with its raw text and the reason, never dropped.
+A log is read into a table, one row per record. There are two places to set one up:
+
+- **The log of a registered source** is switched on at that source, and is one more of its tables. PostgreSQL and Snowflake sources have the switch.
+- **A `logs` source** reads one log from files on the Provisa server. Use it for the log of an application or a web server, or of a database that is not registered.
+
+**The log of a registered source.** In the Sources form, open the source's Settings tab and switch on **Read this source's statement log**. The tab then shows the log's table, how many rows it has, when it was last read, and why the last read failed if it did. In a configuration file the log is under `log` in the source's `mapping`:
+
+```yaml
+sources:
+  - id: orders-pg
+    type: postgresql
+    # host, port, database, username, password
+    mapping:
+      log:
+        query:
+          on: true
+          glob: /var/log/postgresql/*.csv   # the files the server writes its log to
+  - id: warehouse
+    type: snowflake
+    # host, database, username, password, federation_hints
+    mapping:
+      log:
+        query:
+          on: true
+          credential:                       # optional: a login for this log only
+            username: LOG_READER
+            password: ${secret:SF_LOGS}
+            role: AUDITOR
+```
+
+| Source | Reads | Takes |
+| --- | --- | --- |
+| `postgresql` | PostgreSQL's own log files: `.csv`, `.json` or plain `.log`, told by the file name in the glob, or by `format` | `glob`, `format`, `line_prefix` |
+| `snowflake` | `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY` | `credential` |
+
+The table is registered in the `ops` domain as `<source>_query_log`, with the hyphens of the source's id written as underscores: `orders-pg` gives `orders_pg_query_log`. It describes its source without being told. Its files or history are checked for new records every 5 minutes for PostgreSQL and every hour for Snowflake; set the table's Cache TTL to change that, which takes effect when the server next starts. What you set on the table stays when the log's settings change.
+
+Switched off, the log is not read, and the table keeps the rows it has. Switched on again, it is read on from where it stopped. The table cannot be deleted on its own; it goes when its source is deleted.
+
+`line_prefix` is the server's `log_line_prefix`, for its plain log files. Each part of the prefix that names something, such as `%u` for the user, becomes a column. Leave it out when the server uses PostgreSQL's default, `%m [%p] `.
+
+Snowflake's history is read over the source's own connection, with the source's login. That login needs access to the `SNOWFLAKE` database's `ACCOUNT_USAGE` schema. A `credential` gives the log a login of its own, with its own `warehouse` and `role` if you name them. It is used to read that log and for nothing else, so the source's login can go without the privilege. The password must be a reference to a secret.
+
+A refresh of Snowflake's history goes on from the latest `END_TIME` it has read, less 45 minutes, because Snowflake may add a statement to the view that long after it ended. A statement read twice is one row, by its `QUERY_ID`. If the view lacks a column Provisa reads, the refresh fails and names the column.
+
+Saving the source tries Snowflake's history once. The source is saved even when its log cannot be read, and a message gives the reason. You also get a message when the log matches a file that another log reads.
+
+**A log read from files.** A `logs` source names the files by a full path or a glob, and the format their records are written in. A record the format cannot read is kept, with its raw text and the reason, never dropped.
 
 ```yaml
 sources:
@@ -437,7 +484,7 @@ sources:
       format: macos_install
 ```
 
-The mapping takes four keys and refuses any other by name: `glob` and `format` (both required), and `pattern` and `record_start`, which only the `regex` format takes.
+A log of files takes `glob` and `format`, and `pattern` and `record_start`, which only the `regex` format takes. A key the mapping does not know is refused by name.
 
 ```yaml
     mapping:
@@ -447,11 +494,38 @@ The mapping takes four keys and refuses any other by name: `glob` and `format` (
       record_start: '\d{4}-\d{2}-\d{2} '   # a stack trace joins the line it follows
 ```
 
-In the Sources form, a Logs source is "Log files" under File. The **Preview** button shows the files the glob matches, the columns the format gives, and the first 20 rows from the newest file, before anything is saved.
+A `logs` source holds one log. A list of logs (`logs`) and a log read by way of another source (`via`) are refused by name, with a pointer to the source that holds the log.
+
+**The log of a database that is not registered.** Set `preset: postgresql` in place of a format, and name the database in `describes`. The preset says which columns hold the statement, when it ran, and who ran it. It takes `format` and `line_prefix` as above.
+
+```yaml
+    mapping:
+      preset: postgresql
+      glob: /var/log/billing/*.csv
+      describes: billing        # the id the database would be registered under
+```
+
+When a source is registered under that id, its panel offers, above its tabs, to attach the log. **Attach the log** makes it that source's own: the table keeps its name, its settings and its rows, the log is read on from where it had reached, and the `logs` source is deleted.
+
+**A log that already lies in a table.** `kind`, `describes` and the column mapping belong to the table, so a table of any source can carry them, under `log` in the configuration file:
+
+```yaml
+tables:
+  - source_id: ops-pg
+    table: statement_history
+    log:
+      kind: query
+      describes: orders-pg
+      mapping:
+        statement_text: sql_text
+        executed_at: ran_at
+```
+
+In the Sources form, a Logs source is "Log files" under File. The **Preview** button shows the files the glob matches, the columns the format gives, and the first 20 rows from the newest file, before anything is saved. A PostgreSQL source's log has the same button.
 
 **The glob.** It must be a full path; `~` is expanded, and a relative path is refused ("name the files by their full path"). It is matched with Python's `glob` in non-recursive mode, so `**` behaves like `*` and matches within one directory level. Only regular files are taken, in name order. An empty file is skipped until it has bytes. The glob may name an environment variable, as in `${env:LOG_DIR}/*.log`. The source keeps the reference as written and resolves it each time the files are read; a variable that is not set is refused by name.
 
-**Every row's own columns.** These come before the format's columns:
+**Every row's own columns.** In a log of files, these come before the format's columns:
 
 | Column | Type | Holds |
 | --- | --- | --- |
@@ -518,7 +592,7 @@ Two checks apply. The fixed part of the glob, up to its first wildcard, must res
 /home/me/app.log resolves to /home/me/app.log, outside the directories log files may be read from: /var/log
 ```
 
-On save the code is `schema.logs_path_refused`; on preview it is a 403 with `logs.path_refused`.
+On save the code is `schema.logs_path_refused`, or `schema.log_path_refused` for a registered source's log; on preview it is a 403 with `logs.path_refused`.
 
 **Hosted (SaaS) refusal.** A deployment that holds many organisations reads no log file of its own. Every path check refuses first, on save, preview and read, with "`<path>`: a server that holds many organizations reads no log file of its own". The files are the server's, not any one organisation's, so no tenant may read them. The deployment says whether it holds many organisations from its multitenancy state.
 

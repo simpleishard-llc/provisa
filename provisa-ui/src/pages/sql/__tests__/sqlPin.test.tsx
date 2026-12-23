@@ -17,7 +17,10 @@ import * as pinsApi from "../../../api/pins";
 import { SqlEditorPanel } from "../SqlEditorPanel";
 import type { SqlTab } from "../types";
 
-vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ authEnabled: true }) }));
+const auth = vi.hoisted(() => ({ authEnabled: true }));
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ authEnabled: auth.authEnabled }),
+}));
 vi.mock("../../../api/pins", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/pins")>()),
   createPin: vi.fn(),
@@ -42,6 +45,8 @@ const props = {
   setSqlText: noop,
   role: "analyst",
   sqlExtensions: [],
+  outside: [],
+  outsideError: null,
   editorViewRef: { current: null },
   copied: false,
   handleCopy: noop,
@@ -78,7 +83,33 @@ const props = {
 
 describe("pinning in SQL Explorer", () => {
   beforeEach(() => {
+    auth.authEnabled = true;
     createPin.mockReset();
+  });
+
+  it("pins the statement with sign-in off, for the dev's My pins", async () => {
+    // REQ-2425 amended 2026-12-21: the server keeps it under the dev identity.
+    auth.authEnabled = false;
+    createPin.mockResolvedValue({
+      id: 1,
+      kind: "query",
+      label: "Orders by region",
+      language: "sql",
+      text: "select 1",
+      objectId: null,
+      createdAt: "2026-12-21T00:00:00Z",
+      available: true,
+      target: null,
+    });
+    renderWithProviders(<SqlEditorPanel {...props} sqlText="select 1" />);
+    fireEvent.click(screen.getByTestId("sql-pin"));
+    await waitFor(() =>
+      expect(createPin).toHaveBeenCalledWith("Orders by region", {
+        kind: "query",
+        language: "sql",
+        text: "select 1",
+      }),
+    );
   });
 
   it("pins the statement as a SQL query under its tab's title", async () => {

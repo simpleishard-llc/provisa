@@ -16,6 +16,7 @@
 // in -- available and id, both bigint -- and four it cannot.
 
 import { test, expect } from "./coverage";
+import { clickHeadAction } from "./source-to-query-helpers";
 
 test.beforeEach(async ({ page }) => {
   // Demo mode auto-starts the guided tour in a fresh profile, which navigates away from /tables.
@@ -31,8 +32,7 @@ test("a derived view's watermark picker offers only the columns its types allow"
   await row.waitFor({ timeout: 15000 });
   await row.click();
   const editBtn = page.getByTestId("table-read-view-edit").first();
-  await editBtn.waitFor({ timeout: 15000 });
-  await editBtn.click();
+  await clickHeadAction(editBtn, 15000);
   await page.getByTestId("table-section-load").click({ timeout: 30000 });
 
   const live = page.getByTestId("live-delivery-enable");

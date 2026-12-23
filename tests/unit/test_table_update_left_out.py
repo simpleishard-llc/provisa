@@ -48,6 +48,7 @@ TABLE_SETTINGS: dict[str, Any] = {
     "unique_constraints": [{"name": "uq", "columns": ["email"]}],
     "landing_filter": "amount > 0",
     "read_wait": 7,
+    "log": {"kind": "usage", "describes": None, "mapping": {}},
     "load_protected": False,
     "off_peak_window": "01:00-05:00",
     "off_peak_tz": "UTC",
@@ -448,3 +449,39 @@ async def test_a_grpc_sources_refresh_keeps_what_an_admin_set_on_its_table(edito
         ).one()
     assert column.alias == "staff_id"
     assert [e["mask"] for e in column.masks] == [{**MASK, "value": None}]
+
+
+LOG = {
+    "kind": "query",
+    "describes": "pg",
+    "mapping": {
+        "executed_at": "id",
+        "statement_text": {"column": "email", "pattern": "^statement: (.*)$"},
+    },
+}
+
+
+async def test_a_table_is_said_to_be_a_log_kept_when_left_out_and_cleared_by_null(editor):
+    """REQ-2451: kind, describes and the mapping are the table's own."""
+    await _saved(editor, log=LOG)
+    assert (await _row(editor))["log"] == LOG
+    await _saved(editor)
+    assert (await _row(editor))["log"] == LOG
+    await _saved(editor, log=None)
+    assert (await _row(editor))["log"] is None
+
+
+@pytest.mark.parametrize(
+    ("given", "says"),
+    [
+        ({"describes": None}, "names the registered source it describes"),
+        ({"describes": "nope"}, "no source nope is registered"),
+        ({"mapping": {**LOG["mapping"], "db_user": "who"}}, "columns the table has not: who"),
+        ({"mapping": {**LOG["mapping"], "colour": "id"}}, "a statement has no colour"),
+    ],
+)
+async def test_a_log_a_table_cannot_be_is_refused_by_name(editor, given, says):
+    result = await _save(editor, log={**LOG, **given})
+    assert (result["success"], result["code"]) == (False, "schema.table_log_invalid")
+    assert says in result["message"]
+    assert (await _row(editor))["log"] is None

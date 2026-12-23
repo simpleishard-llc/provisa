@@ -190,6 +190,7 @@ _DECIDES_A_PLAN = frozenset(
         "hot_manager",
         "multitenancy",
         "rate_limiter",
+        "request_rates",
         "schema_boot_id",
         "schema_version",
         "security_high",
@@ -263,6 +264,9 @@ class AppState:
     auth_middleware_active: bool = False  # True only when wire_auth installed AuthMiddleware
     redis_url: str | None = None  # resolved Redis URL (REDIS_URL env or cache.redis_url)
     rate_limiter: Any | None = None  # REQ-369-371: Redis-backed RateLimiter (None until startup)
+    # REQ-369, REQ-2404: each role's requests a second, counted in memory (None until startup).
+    request_rates: Any | None = None
+    _request_rates_task: LongLived | None = None  # REQ-2404: their save to the shared store
     # REQ-1905: server-wide Arrow Flight concurrency ceiling — protects pgwire/Bolt/gRPC/GraphQL
     # (which share the asyncio default executor with Flight) from being starved by a burst of
     # long-running Flight scans. Distinct from max_flight_streams (REQ-369, per-role fairness
@@ -272,6 +276,7 @@ class AppState:
     _hot_refresh_task: LongLived | None = None
     _replica_hot_task: LongLived | None = None  # REQ-826: the Hot promotion evaluation
     _temp_keeper_task: LongLived | None = None  # REQ-1926: the keeper of sessions' temp tables
+    _replica_facts_task: LongLived | None = None  # REQ-2404: re-reads replica records
     _graph_session_task: LongLived | None = None  # REQ-2176: the sweep of graph sessions
     _resume_watch_task: LongLived | None = None  # REQ-2006: reconnects after a VM resume
     _term_scan_task: LongLived | None = None  # REQ-2179: the watch over document scans
@@ -1361,6 +1366,15 @@ class AppState:
         self._active_runtime().role_chains = value
 
     @property
+    def inactivity_rule(self) -> bool:
+        # REQ-2077: a role of this build sets inactivity_days (GovernedModel.inactivity_rule).
+        return self._active_runtime().inactivity_rule
+
+    @inactivity_rule.setter
+    def inactivity_rule(self, value: bool) -> None:
+        self._active_runtime().inactivity_rule = value
+
+    @property
     def compiled_query_cache(self) -> "CompiledQueryCache":
         # REQ-1877: per-org compiled-query-outcome cache — see provisa/compiler/compiled_query_cache.py.
         return self._active_runtime().compiled_query_cache
@@ -1416,6 +1430,22 @@ class AppState:
     @entity_value_inputs.setter
     def entity_value_inputs(self, value: dict[int, frozenset[int]]) -> None:
         self._active_runtime().entity_value_inputs = value
+
+    @property
+    def entity_held_inputs(self) -> list[Any]:  # REQ-2281
+        return self._active_runtime().entity_held_inputs
+
+    @entity_held_inputs.setter
+    def entity_held_inputs(self, value: list[Any]) -> None:
+        self._active_runtime().entity_held_inputs = value
+
+    @property
+    def entity_held_whole(self) -> frozenset[tuple[str, int]]:  # REQ-2281
+        return self._active_runtime().entity_held_whole
+
+    @entity_held_whole.setter
+    def entity_held_whole(self, value: frozenset[tuple[str, int]]) -> None:
+        self._active_runtime().entity_held_whole = value
 
     @property
     def masked_columns(self) -> list[tuple[int, str, list[dict], str]]:
@@ -1929,12 +1959,8 @@ async def _load_and_build(
     # REQ-2095: a ${secret:NAME} its demo declares, before the org's vault is bound.
     with resolving(launched_directory(_launch_config), state.org_id):
         config = parse_config_dict(raw_config)
-    # A configured embedding model whose provider library is not installed stops the start here,
-    # naming the model and the extra, rather than failing at its first embedding in a background
-    # task (the glossary's term embeddings, catalog search, the reference library).
-    from provisa.vector.providers import require_provider_libraries
-
-    require_provider_libraries(config.vector_models)
+    # REQ-2443: an embedding model whose provider library is not installed does not stop the
+    # start; its use is refused naming the extra (vector.providers.require_provider_library).
     state.config = config
     state.multitenancy = config.multitenancy
     # REQ-1337: org_admin holds the platform_settings right only in a single-tenant deployment.
@@ -3658,6 +3684,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.relationships = model.relationships
     _rt.roles = model.roles
     _rt.role_chains = model.role_chains
+    _rt.inactivity_rule = model.inactivity_rule
     _rt.withdrawn_table_ids = prod_rt.withdrawn_table_ids
     _rt.view_context = model.view_context
     _rt.view_path_map = model.view_path_map
@@ -3692,6 +3719,8 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.ruled_columns = model.ruled_columns  # REQ-2278
     _rt.entity_link_inputs = model.entity_link_inputs  # REQ-2281
     _rt.entity_value_inputs = model.entity_value_inputs  # REQ-203
+    _rt.entity_held_inputs = model.entity_held_inputs  # REQ-2281
+    _rt.entity_held_whole = model.entity_held_whole  # REQ-2281
     if _rt.data_mode == TEST_FAKE:
         async with state.model_db.acquire() as conn:
             await _load_masking_rules(
@@ -3700,8 +3729,11 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
                 list(model.roles.values()),
                 model.role_chains,
             )
+        from provisa.entities.governance import carrying_held_masks
         from provisa.fakes.measured import measure_model as _measure_model
 
+        # REQ-2281: an entity's names withheld from a role are withheld from it here.
+        _rt.masking_rules = carrying_held_masks(_rt.masking_rules, model.masking_rules)
         await _measure_model(state)
     _rt.tracked_functions = model.tracked_functions
     _rt.tracked_webhooks = model.tracked_webhooks
@@ -3921,6 +3953,8 @@ async def _load_roles(conn: Any) -> list[dict[str, Any]]:
                     # REQ-005, REQ-1919: the role's own ceiling and join guard, as stored.
                     _roles_t.c.max_rows,
                     _roles_t.c.relationship_guard,
+                    # REQ-2077: whether a grant of the role is removed for going unused.
+                    _roles_t.c.inactivity_days,
                 )
             )
         ).fetchall()
@@ -3986,6 +4020,11 @@ async def _rebuild_schemas_impl(
         from provisa.reference_library.domain_tables import sync as _sync_library_tables
 
         await _sync_library_tables(cast("Connection", _names_conn))
+        # REQ-2451: the log a registered source holds is one more of its tables, registered here,
+        # so one switched on by a save, a configuration or another worker is served as it stands.
+        from provisa.logs.held import sync as _sync_held_logs
+
+        await _sync_held_logs(cast("Connection", _names_conn))
         # REQ-2281 (amended 2026-12-01): each entity's hub and values view, and each domain's link
         # and edge view, registered as the model now declares them. Before the stamp read for the
         # same reason: a registration advances it, and a build loaded at the stamp before its own
@@ -4326,6 +4365,10 @@ async def _rebuild_schemas_impl(
         expand_meta_grants(tables, roles)  # REQ-1132
         expand_write_grants(tables, role_parents_by_id)  # REQ-2074
         state.role_chains = role_chains_by_id
+        # REQ-2077 (amended 2026-12-21): whether a grant's use has a reader at all.
+        from provisa.auth.role_grants import inactivity_rule
+
+        state.inactivity_rule = inactivity_rule(roles)
 
         # Merge PG-stored allowed_domains into state; inject source naming into table dicts.
         for src_id, src_row in sources.items():
@@ -4482,6 +4525,21 @@ async def _rebuild_schemas_impl(
         from provisa.entities.governance import with_link_rules
 
         rls_rules = with_link_rules(rls_rules, tables, state.entity_link_inputs, roles)
+        # REQ-2281 (amended 2026-12-14): each hub and values table's rows held to their sources.
+        from provisa.entities.governance import held_whole, with_held_masks, with_held_rules
+
+        state.entity_held_whole = held_whole(
+            rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
+        )
+        # REQ-2281 (amended 2026-12-23): a hub's to their names alone, for a role not reading every
+        # source of it whole. Both are read from the rules and masks of the sources.
+        held_masks = with_held_masks(
+            rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
+        )
+        rls_rules = with_held_rules(
+            rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
+        )
+        state.masking_rules = held_masks
         # REQ-2282 GOVERNANCE: a schema mention in a link table only for a role that sees the
         # table or column it names.
         from provisa.entities.served import LINKS, served_ids
@@ -4757,13 +4815,15 @@ async def _rebuild_schemas_impl(
         ),
     )
     _build.after = _after.record
-    build_after_answer.publish(_after)
-    if not is_connection_loop(asyncio.get_running_loop()):
+    _runs_it_here = not is_connection_loop(asyncio.get_running_loop())
+    build_after_answer.publish(_after, claimed=_runs_it_here)
+    if _runs_it_here:
         # REQ-1882 (amended 2026-09-29), ``run_lifecycle_work``'s rule: at lifespan startup, on
         # the process loop before any request is served, the pass runs here so boot is ordered
         # (listeners, ingest engines and scheduler jobs are wired before the next startup step)
         # and a step that fails is the boot build's failure (J743). The warm-up is never waited
-        # for: the entry hands it to a background worker with every other build's pass.
+        # for here: the entry hands it to a background worker with every other build's pass, and
+        # readiness waits for that (REQ-2403, app_startup._warmup_readiness).
         await build_after_answer.run(_after, before=rebuild_trace.WARM_UP)
 
 
@@ -4921,10 +4981,21 @@ def _after_answer_steps(
         from provisa.reference_library.domain_tables import first_builds
 
         await first_builds(state)
-        # REQ-2281: an entity view just registered gets its first build.
-        from provisa.entities.views import first_builds as entity_first_builds
+        # REQ-2281 (amended 2026-12-01): an entity view just registered gets its first build,
+        # on a background worker as the redefined views' rebuilds are: the pass (a boot's
+        # included, which /health waits on) never waits for it.
+        from provisa.api import demo_templates
+        from provisa.api.sandbox_tier import is_template_org
+        from provisa.entities.views import start_first_builds
 
-        await entity_first_builds(state)
+        if is_template_org(runtime.org_id) and demo_templates.from_image():
+            # REQ-2006: a template imported from the demo image holds every entity view built,
+            # each with its record, and the open that builds its runtime copies both next. Started
+            # here, a build held a view's claim as that open read its record, and the visitor was
+            # refused. A template prepared here is rebuilt from its configuration, its records
+            # with it (demo_templates.rebuild_template), so its views are still built here.
+            return
+        start_first_builds(state)
 
     warm_inputs = runtime.role_build_inputs
 
@@ -4942,7 +5013,7 @@ def _after_answer_steps(
             # that serves them all in one process; a sandbox's tour roles are built by its tour's
             # warm-up (demo_warmup).
             return
-        await warm_role_surfaces(runtime, warm_inputs, build=build)
+        await warm_role_surfaces(runtime, warm_inputs, build=build, serving=lambda: state.is_warm)
 
     return {
         rebuild_trace.DERIVED_WRITES: functools.partial(_as_the_system, derived_writes),
@@ -5452,6 +5523,10 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
         await _stop_long_lived(state._term_scan_task)
     if state._temp_keeper_task:
         await _stop_long_lived(state._temp_keeper_task)
+    if state._replica_facts_task:
+        await _stop_long_lived(state._replica_facts_task)
+    if state._request_rates_task:
+        await _stop_long_lived(state._request_rates_task)
     if state.hot_manager is not None:
         from provisa.cache.hot_tables import HotTableManager
 
@@ -5740,6 +5815,17 @@ def create_app() -> FastAPI:
     async def _function_refused_handler(_req: _Request, exc: _FunctionRefused):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
         """REQ-2167: a function the routed dialect neither has nor has a form of: refused by name,
         never an engine's error."""
+        return _JSONResponse(
+            status_code=422,
+            content={"detail": str(exc), "code": exc.code, "params": exc.params},
+        )
+
+    from provisa.vector.providers import EmbeddingLibraryMissing as _EmbeddingLibraryMissing
+
+    @app.exception_handler(_EmbeddingLibraryMissing)
+    async def _embedding_library_missing_handler(_req: _Request, exc: _EmbeddingLibraryMissing):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
+        """REQ-2443: a use of an embedding model whose provider library is not installed (a bare
+        pip install has no vector extra): refused by name, naming the extra that installs it."""
         return _JSONResponse(
             status_code=422,
             content={"detail": str(exc), "code": exc.code, "params": exc.params},
@@ -6281,7 +6367,7 @@ def create_app() -> FastAPI:
             await ensure_serving_runtime(env_org, selected_env)
             from provisa.api.sandbox_tier import is_sandbox_tier_org, is_template_org
 
-            from provisa.api.demo_warmup import WARMING
+            from provisa.core.request_thread import WARMING
 
             if is_sandbox_tier_org(env_org) and not is_template_org(env_org) and not WARMING.get():
                 # REQ-2006, REQ-1600: a request to a demo sandbox restarts its idle expiry -- the

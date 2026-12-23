@@ -82,12 +82,14 @@ impl PyEvent {
             region: region.map(Into::into),
             cache_age,
             cache_reads: cache_reads.map(Into::into),
+            replicas: Vec::new(),
         })
     }
 }
 
 /// The `AuditRecord` a request without Python would have made: `constant.with_event(...)`.
 fn joined<'py>(py: Python<'py>, constant: &Py<PyAny>, event: &crate::Event) -> PyResult<Bound<'py, PyAny>> {
+    let replicas: Vec<_> = event.replicas.iter().map(|read| (&*read.key, read.built_us, read.past)).collect();
     constant.bind(py).call_method1(
         "with_event",
         (
@@ -100,6 +102,7 @@ fn joined<'py>(py: Python<'py>, constant: &Py<PyAny>, event: &crate::Event) -> P
             event.region.as_deref(),
             event.cache_age,
             event.cache_reads.as_deref(),
+            replicas,
         ),
     )
 }

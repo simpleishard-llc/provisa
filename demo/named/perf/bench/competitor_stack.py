@@ -14,8 +14,12 @@ The bench PostgreSQL with the TLC months loaded, Hasura, PostGraphile and Apollo
 project, and Provisa on the host in a cgroup of its own, each on a whole-core set of its own side of
 the split (``CpuPlan``). A candidate is started in a configuration (configurations.py), which names
 what is on in it: ``Stack.bring_up`` starts it, or starts it again from nothing in another one.
-Where OpenTelemetry is on, a no-op OTLP receiver (noop_otlp_receiver.py) runs on the system's core,
-so a candidate pays for its export and for nothing past the wire. ``Stack.prove_cores`` proves, in a
+Where OpenTelemetry is on, every candidate that exports sends to one no-op OTLP receiver
+(noop_otlp_receiver.py), so it pays for its export and for nothing past the wire. Provisa's cache is
+an external Redis server in a container of its own, with its own memory limit (maintainer
+2026-12-22): not the embedded one, whose work would be charged to Provisa's cgroup. Redis and the
+receiver run on the services cores (``CpuPlan.services``), outside every candidate's cgroup: whole
+cores of their own with ``--service-cores``, else the system's core. ``Stack.prove_cores`` proves, in a
 saturating warm-up before anything is timed, that a candidate uses every CPU of its cpuset
 (cores.py): a CPU left idle stops the run.
 """
@@ -53,6 +57,8 @@ NODE_SERVERS = cl.NODE_SERVERS
 MAX_CONNECTIONS = 1000
 # The OTLP receiver's service: the stock Python image runs the bench's own script.
 RECEIVER, RECEIVER_IMAGE, RECEIVER_PORT = "otlp", "python:3.12.12-alpine", 4318
+# Provisa's external cache (maintainer 2026-12-22), as soak_local.py runs it.
+REDIS, REDIS_IMAGE, REDIS_PORT = "redis", "redis:7.4-alpine", 6379
 
 
 # --------------------------------------------------------------------------------------------
@@ -88,25 +94,34 @@ class CpuPlan:
     postgresql: tuple[int, ...]
     product: tuple[int, ...]
     harness: tuple[int, ...]
+    # Redis and the OTLP receiver: cores of their own, or the system's
+    services: tuple[int, ...]
 
 
 def cpu_plan(
-    cores: Sequence[tuple[int, ...]], postgresql: int, product: int, harness: int
+    cores: Sequence[tuple[int, ...]],
+    postgresql: int,
+    product: int,
+    harness: int,
+    services: int = 0,
 ) -> CpuPlan:
     """Whole physical cores for each part, in core order: one for the system (docker, sshd), then
-    PostgreSQL's, the product's and the load generator's."""
-    need = 1 + postgresql + product + harness
+    PostgreSQL's, the product's, the services' (Redis and the OTLP receiver) and the load
+    generator's. With no services cores, Redis and the receiver run on the system's core."""
+    need = 1 + postgresql + product + services + harness
     if len(cores) < need:
         raise ValueError(f"the split needs {need} physical cores, the host has {len(cores)}")
 
     def take(start: int, n: int) -> tuple[int, ...]:
         return tuple(sorted(c for core in cores[start : start + n] for c in core))
 
+    system = take(0, 1)
     return CpuPlan(
-        take(0, 1),
+        system,
         take(1, postgresql),
         take(1 + postgresql, product),
-        take(1 + postgresql + product, harness),
+        take(1 + postgresql + product + services, harness),
+        take(1 + postgresql + product, services) if services else system,
     )
 
 
@@ -157,10 +172,13 @@ def check_placement(
 ) -> dict[str, Any]:
     """Read every placement back: each container's cpuset, every Provisa process's affinity and
     the load generator's own. A mismatch stops the run."""
-    want = {
-        name: cpuset_text(plan.postgresql if name == "postgresql" else plan.product)
-        for name in containers
-    }
+
+    def cpus(name: str) -> tuple[int, ...]:
+        if name == "postgresql":
+            return plan.postgresql
+        return plan.services if name in (REDIS, RECEIVER) else plan.product
+
+    want = {name: cpuset_text(cpus(name)) for name in containers}
     got: dict[str, Any] = {
         name: cl._docker("inspect", "-f", "{{.HostConfig.CpusetCpus}}", c).strip()
         for name, c in containers.items()
@@ -258,14 +276,15 @@ def host_facts(plan: CpuPlan) -> dict[str, Any]:
 
 
 def receiver_service(port: int, plan: CpuPlan) -> dict[str, Any]:
-    """The OTLP receiver beside the candidates, on the system's core: its work is no candidate's."""
+    """The OTLP receiver beside the candidates, on the services cores: its work is no
+    candidate's."""
     script = "noop_otlp_receiver.py"
     return {
         "image": RECEIVER_IMAGE,
         "command": ["python", f"/bench/{script}", str(RECEIVER_PORT), "--host", "0.0.0.0"],
         "volumes": [f"{Path(__file__).resolve().parent / script}:/bench/{script}:ro"],
         "ports": [f"127.0.0.1:{port}:{RECEIVER_PORT}"],
-        "cpuset": cpuset_text(plan.system),
+        "cpuset": cpuset_text(plan.services),
         "labels": {"com.provisa.benchlimits": "1"},
         "healthcheck": {
             "test": ["CMD-SHELL", f"wget -qO /dev/null http://127.0.0.1:{RECEIVER_PORT}/received"],
@@ -274,6 +293,26 @@ def receiver_service(port: int, plan: CpuPlan) -> dict[str, Any]:
             "retries": 30,
         },
     }
+
+
+def redis_service(port: int, plan: CpuPlan, mem_limit: str) -> dict[str, Any]:
+    """Provisa's external Redis (maintainer 2026-12-22): a container of its own on the services
+    cores with its own memory limit, kept in memory only."""
+    return {
+        "image": REDIS_IMAGE,
+        "command": ["redis-server", "--save", "", "--appendonly", "no"],
+        "ports": [f"127.0.0.1:{port}:{REDIS_PORT}"],
+        "cpuset": cpuset_text(plan.services),
+        "mem_limit": mem_limit,
+        "labels": {"com.provisa.benchlimits": "1"},
+        "healthcheck": {"test": ["CMD", "redis-cli", "ping"], "interval": "2s", "retries": 30},
+    }
+
+
+def redis_env(port: int) -> dict[str, str]:
+    """Provisa's environment for the external Redis: the embedded one is turned off, since the
+    isolated server turns it on."""
+    return {"PROVISA_REDIS_EMBEDDED": "0", "REDIS_URL": f"redis://127.0.0.1:{port}/0"}
 
 
 def configured_services(
@@ -307,7 +346,9 @@ class Stack:
             args.postgresql_cores,
             args.product_cores,
             args.harness_cores,
+            args.service_cores,
         )
+        self.redis_mem_limit: str = args.redis_mem_limit
         self.workers: int = args.provisa_workers or len(self.plan.product)
         self._mem_bytes = cl.parse_bytes(args.mem_limit)
         self._compose_path = self.out / "docker-compose.timing.yml"
@@ -343,11 +384,11 @@ class Stack:
         from provisa.core.port_lease import lease_ports
 
         os.sched_setaffinity(0, self.plan.harness)
-        names = ["postgresql", RECEIVER, *cc.PRODUCTS, *self.more_names]
+        names = ["postgresql", RECEIVER, REDIS, *cc.PRODUCTS, *self.more_names]
         self.ports = dict(zip(names, lease_ports(len(names)), strict=True))
         self._write_compose()
         try:
-            self._up("postgresql", RECEIVER)
+            self._up("postgresql", RECEIVER, REDIS)
             began = time.perf_counter()
             cache = Path(self._args.cache_dir).expanduser()
             self.loaded = tlc.load(self.dsn, cache, months=self._args.months)
@@ -384,6 +425,9 @@ class Stack:
         for setting in self.postgresql_settings:
             services["services"]["postgresql"]["command"] += ["-c", setting]
         services["services"][RECEIVER] = receiver_service(self.ports[RECEIVER], self.plan)
+        services["services"][REDIS] = redis_service(
+            self.ports[REDIS], self.plan, self.redis_mem_limit
+        )
         services["services"].update(self.more_services())
         self.adjust_services(services["services"])
         conf = self.confs.get("constellation")
@@ -580,7 +624,9 @@ class Stack:
         return {p: self.container(p) for p in self.confs if p != "provisa"}
 
     def placement(self) -> dict[str, Any]:
-        containers = {n: self.container(n) for n in ("postgresql", *self.containers())}
+        containers = {
+            n: self.container(n) for n in ("postgresql", REDIS, RECEIVER, *self.containers())
+        }
         return check_placement(self.plan, containers, self.cgroups)
 
     def postgresql_cgroup(self) -> Path:
@@ -589,6 +635,30 @@ class Stack:
     def postgresql_cpu_seconds(self) -> float:
         """PostgreSQL's CPU: the bench database's and Provisa's control plane's, one server."""
         return cl.Cgroup("postgresql", self.postgresql_cgroup()).read().cpu_s
+
+    def service_cpu_seconds(self, name: str) -> float:
+        """The CPU of ``REDIS`` or ``RECEIVER``, from its container's cgroup."""
+        return cl.Cgroup(name, cl.container_cgroup(self.container(name))).read().cpu_s
+
+    def service_memory(self) -> dict[str, dict[str, int]]:
+        """PostgreSQL's, Redis's and the receiver's memory: the most each container has held since
+        it started (cgroup v2 ``memory.peak``) and what it holds now."""
+        out = {}
+        for name in ("postgresql", REDIS, RECEIVER):
+            path = cl.container_cgroup(self.container(name))
+            out[name] = {
+                "peak_bytes": int((path / "memory.peak").read_text()),
+                "current_bytes": int((path / "memory.current").read_text()),
+            }
+        return out
+
+    def services(self) -> dict[str, dict[str, str]]:
+        """Redis and the receiver as the setup states them."""
+        cpus = cpuset_text(self.plan.services)
+        return {
+            REDIS: {"image": REDIS_IMAGE, "cpuset": cpus, "mem_limit": self.redis_mem_limit},
+            RECEIVER: {"image": RECEIVER_IMAGE, "cpuset": cpus, "script": "noop_otlp_receiver.py"},
+        }
 
     def cpu_seconds(self, product: str) -> float:
         return cl.Cgroup(product, self.cgroups[product]).read().cpu_s
@@ -672,6 +742,7 @@ class Stack:
                 "PROVISA_BENCH_POSTGRESQL_HOST": "localhost",
                 "PROVISA_BENCH_POSTGRESQL_PORT": str(self.ports["postgresql"]),
                 **cf.environment(conf, self.receiver_url),
+                **redis_env(self.ports[REDIS]),
                 **self.extra_env.get("provisa", {}),
             },
         )
@@ -788,6 +859,7 @@ class Stack:
     def facts(self) -> dict[str, Any]:
         return host_facts(self.plan) | {
             "pools": self.pools(),
+            "services": self.services(),
             "cores": dict(self.cores),
             "placement": self.placement(),
             "trip_rows": cv.trip_rows(self.dsn),
@@ -849,6 +921,13 @@ def add_arguments(run: argparse.ArgumentParser) -> None:
     run.add_argument("--postgresql-cores", type=int, default=2)
     run.add_argument("--product-cores", type=int, default=2)
     run.add_argument("--harness-cores", type=int, default=3)
+    run.add_argument(
+        "--service-cores",
+        type=int,
+        default=0,
+        help="whole cores for Redis and the OTLP receiver (default: the system's core)",
+    )
+    run.add_argument("--redis-mem-limit", default="2g", help="the external Redis's memory limit")
     run.add_argument("--product", action="append", choices=cc.PRODUCTS)
     run.add_argument(
         "--provisa-workers",

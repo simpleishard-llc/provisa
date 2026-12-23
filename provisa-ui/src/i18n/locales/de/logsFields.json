@@ -83,6 +83,33 @@
       "zeek_json": "Zeek (JSON) – Protokoll",
       "suricata_eve": "Suricata EVE JSON",
       "snort_fast": "Snort alert (fast)"
+    },
+    "formatByName": "Nach dem Dateinamen",
+    "preset": "Log",
+    "presetHelp": "Ein Log, das Provisa kennt: sein Format oder seine Tabelle und welche seiner Spalten sagen, was wann und von wem ausgeführt wurde. Wählen Sie für jedes andere Log den ersten Eintrag.",
+    "describes": "Beschreibt",
+    "describesHelp": "Die ID der Datenbank, zu der das Log gehört. Wird eine Quelle unter dieser ID registriert, wird ihr das Log mit seinen Zeilen angeboten.",
+    "heldNote": "Das Log einer registrierten Quelle wird an dieser Quelle eingeschaltet:",
+    "heldLink": "Quellen",
+    "ownLog": "Anweisungslog dieser Quelle lesen",
+    "ownLogHelp": "Was auf dieser Quelle ausgeführt wurde, wann und von wem, als eigene Tabelle. Nach dem Ausschalten bleiben die bisher gelesenen Zeilen erhalten.",
+    "ownLogTable": "Log-Tabelle",
+    "neverRead": "{{table}}: noch nicht gelesen",
+    "lastRead": "{{table}}: {{rows}} Zeilen, zuletzt gelesen {{at}}",
+    "offer": "Die Quelle {{source}} liest das Log dieser Datenbank. Hängen Sie das Log an diese Quelle an, um Tabelle, Zeilen und Leseposition zu behalten.",
+    "attach": "Log anhängen",
+    "linePrefix": "Zeilenpräfix",
+    "linePrefixHelp": "Das log_line_prefix des Servers für seine einfachen Logdateien; leer lassen für den PostgreSQL-Standard.",
+    "ownLogin": "Eigene Anmeldung für dieses Log verwenden",
+    "ownLoginHint": "Wird nur zum Lesen dieses Logs verwendet.",
+    "username": "Benutzername",
+    "password": "Passwort",
+    "passwordHint": "Ein Verweis auf ein gespeichertes Secret.",
+    "warehouse": "Warehouse",
+    "role": "Rolle",
+    "presets": {
+      "none": "Anderes: Format wählen",
+      "postgresql": "PostgreSQL-Anweisungslog"
     }
   }
 }

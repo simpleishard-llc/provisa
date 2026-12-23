@@ -324,6 +324,7 @@ async def resolve_entity(
     Each name match names the hub row's name it matched and its explanation (REQ-2372)."""
     require_role(role, state)
     from provisa.api import _entity_tables
+    from provisa.api._entity_admission import built_as_told
     from provisa.api.admin.entities_router import _require_reader
     from provisa.entities import store
     from provisa.entities.model import EntityRefused
@@ -337,7 +338,8 @@ async def resolve_entity(
     async with state.model_db.acquire() as conn:
         c = cast("Connection", conn)
         try:
-            built = await store.entity_for_build(c, entity)
+            # REQ-2281 (amended 2026-12-14): its aliases fold a value for a role shown them alone.
+            built = await built_as_told(c, role, entity)
             folded = await store._normalized(c, list(built.name_rules), value)
             normalized = (
                 folded
@@ -356,6 +358,11 @@ async def resolve_entity(
     if fuzzy and not _entity_tables.entity_store(state, f"resolve {entity}").matches_fuzzy:
         raise FuzzyMatchUnavailable(entity)
     rows = await _governed(_resolve_sql(entity, key_value, kind, bound), role)
+    if not rows and key_value != normalized:
+        # REQ-2281 (amended 2026-12-14): the name an alias stands for is shown only to a role
+        # reading every source it may be of; the value itself to one reading its own column.
+        key_value = normalized
+        rows = await _governed(_resolve_sql(entity, key_value, kind, bound), role)
     # An exact read matched the value itself; a similarity read names the value it matched.
     matched = [(k, dn, sc, r[0] if fuzzy else key_value) for k, dn, sc, *r in rows]
     matches = [{"hub_key": k, "display_name": dn, "score": float(sc)} for k, dn, sc, _n in matched]

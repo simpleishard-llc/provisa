@@ -10,12 +10,15 @@
 
 """``main:app`` with routes of a test's own (tests/unit/test_http_graphql_adapter.py): what the
 compiled adapter has answered, the signals it left, a setting stored, the approval hook configured,
-and the process's GIL held for a while."""
+the orgs' plan set, and the process's GIL held for a while."""
 
 from __future__ import annotations
 
+import collections
 import ctypes
 import logging
+import time
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -25,13 +28,14 @@ from starlette.routing import Route, Router
 
 import main
 from provisa import otel_compat
-from provisa.api import http_graphql, otel_setup
-from provisa.core import model_epochs
+from provisa.api import build_after_answer, http_graphql, otel_setup
+from provisa.core import egress, model_epochs
 
 # Why a read was not kept, in the server's log.
-_why = logging.getLogger("provisa.api.http_graphql")
-_why.setLevel(logging.DEBUG)
-_why.addHandler(logging.StreamHandler())
+for _front in ("http_graphql", "http_sql"):
+    _why = logging.getLogger(f"provisa.api.{_front}")
+    _why.setLevel(logging.DEBUG)
+    _why.addHandler(logging.StreamHandler())
 
 # PyDLL keeps the GIL through the call, as no Python code can.
 _usleep = ctypes.PyDLL(None).usleep
@@ -46,8 +50,27 @@ async def _state(_request: Request) -> JSONResponse:
             "generation": model_epochs.current(),
             "kept": sum(len(org) for org in serving._orgs.values()),
             "refused": len(serving._refused),
+            "passes": build_after_answer.pending(),
         }
     )
+
+
+#: Where each move of the model's epochs came from, the latest last: what ended the kept reads.
+_moves: collections.deque[tuple[float, str]] = collections.deque(maxlen=50)
+_moved = model_epochs.moved
+
+
+def _recorded_move() -> None:
+    _moves.append((time.time(), "".join(traceback.format_stack(limit=8)[:-1])))
+    _moved()
+
+
+model_epochs.moved = _recorded_move
+
+
+async def _epoch_moves(_request: Request) -> JSONResponse:
+    """When each of the latest moves of the epochs was, and where it came from, oldest first."""
+    return JSONResponse(list(_moves))
 
 
 async def _hold(request: Request) -> JSONResponse:
@@ -108,6 +131,28 @@ async def _approval_hook(request: Request) -> JSONResponse:
     return JSONResponse({})
 
 
+#: The commercial plugin of a test's own, while one is installed (tests/plan_limits_plugin.py).
+_plugin: Any = None
+
+
+async def _plan(request: Request) -> JSONResponse:
+    """Put every org on a plan, as the commercial plugin does (``{"plan": "trial"}``; None: no
+    plugin), or say how many ops it has metered."""
+    global _plugin
+    from provisa.core import commerce, model_epochs
+
+    if request.method == "PUT":
+        from tests.plan_limits_plugin import Plugin
+
+        plan = (await request.json())["plan"]
+        _plugin = None if plan is None else Plugin(plan)
+        commerce._PLUGIN, commerce._LOADED = _plugin, True
+        # A plugin is loaded at startup, before any read is kept; put in a running process, it
+        # stands in for a restart: what was kept without it is dropped.
+        model_epochs.moved()
+    return JSONResponse({"ops": None if _plugin is None else _plugin.ops})
+
+
 class _Counted:
     """The query instruments, in the place of those a collector is sent: what each was given."""
 
@@ -126,21 +171,46 @@ otel_setup.query_counter = _counted
 otel_compat.register_query_instruments(_counted, _counted)
 
 
-async def _signals(_request: Request) -> JSONResponse:
-    """The GraphQL requests' server spans, newest first, and what was counted."""
-    spans = [s for s in otel_setup.span_buffer.recent() if s["name"] == "POST /data/graphql"]
+async def _signals(request: Request) -> JSONResponse:
+    """The server spans of the requests to ``path`` (GraphQL's when it names none), newest first,
+    and what was counted."""
+    name = f"POST {request.query_params.get('path', '/data/graphql')}"
+    # REQ-2442: a span is put in the recent-spans view off the request path, after its response.
+    assert otel_setup.spans_handed_on()
+    spans = [s for s in otel_setup.span_buffer.recent() if s["name"] == name]
     return JSONResponse({"spans": spans, "counted": _counted.given})
+
+
+#: The bytes each org's answers were metered as (REQ-1452), by either path, since the start.
+_metered: collections.Counter[str] = collections.Counter()
+_report = egress.report
+
+
+def _recorded_report(org_id: str | None, n_bytes: int) -> None:
+    if org_id is not None:
+        _metered[org_id] += n_bytes
+    _report(org_id, n_bytes)
+
+
+egress.report = _recorded_report
+
+
+async def _egress(_request: Request) -> JSONResponse:
+    return JSONResponse(_metered)
 
 
 _OWN = Router(
     [
         Route("/test/state", _state),
         Route("/test/hold", _hold),
+        Route("/test/moves", _epoch_moves),
         Route("/test/watcher", _watcher, methods=["PUT"]),
         Route("/test/scratch", _scratch),
         Route("/test/signals", _signals),
+        Route("/test/egress", _egress),
         Route("/test/setting", _setting, methods=["PUT"]),
         Route("/test/approval-hook", _approval_hook, methods=["PUT"]),
+        Route("/test/plan", _plan, methods=["GET", "PUT"]),
     ]
 )
 

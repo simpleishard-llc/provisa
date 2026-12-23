@@ -600,17 +600,20 @@ class RegistryMarking:
                 await record(error=change[1]["error"])
                 return
             built = self._started[mv.id]  # the processor tells each start (MVTableProcessor)
+            # REQ-1920: recorded before the registry is told. A read of the view's stored rows is
+            # answered from the record's completion time; marked fresh first, a reader that saw it
+            # fresh (mvList) read it while its record held none and was refused (ViewAgeUnknown).
             if change is None:
-                registry.mark_unchanged(mv.id, built)
                 await record(definition_version=built.version, unchanged=True)
+                registry.mark_unchanged(mv.id, built)
                 return
             event_type, payload = change
             if event_type == "replace" and "rows" in payload:
-                registry.mark_refreshed(mv.id, payload["rows"], built)
                 await record(row_count=payload["rows"], definition_version=built.version)
+                registry.mark_refreshed(mv.id, payload["rows"], built)
             else:
-                registry.mark_refreshed(mv.id, None, built)
                 await record(definition_version=built.version)
+                registry.mark_refreshed(mv.id, None, built)
             if plan_indexes is not None:
                 await plan_indexes(mv)
             if on_built is not None:
@@ -676,7 +679,12 @@ def _wire_views_reading(scheduler: Any, state: Any, log: Any, org_id: str) -> An
                 reset_current_org(token)
 
         scheduler.add_job(
-            _wire_again, id=f"events:wire-awaiting:org_{org_id}", replace_existing=True
+            _wire_again,
+            id=f"events:wire-awaiting:org_{org_id}",
+            replace_existing=True,
+            # Late is fine: a one-shot a busy background pool starts after its due time is run
+            # then, never dropped as missed -- its views would wait for a wiring nothing asks again.
+            misfire_grace_time=None,
         )
 
     state.on_input_landed = _landed
@@ -720,7 +728,9 @@ def _views_built_here(registry: Any, org_id: str) -> list[Any]:
 
     REQ-2281: a demo template's entity views are left out: they are built by its preparation alone
     (demo_templates.build_entities). Nobody reads the template, and a refresh of one would rewrite
-    the tables its sandboxes are copied from."""
+    the tables its sandboxes are copied from. On its loop every fire of one rebuilt its hub and
+    values whole, in every template already ready, for the tier's life: the demo image's
+    preparation ran past its deadline (Build Provisa Packages run 51195041756)."""
     from provisa.core.org_ids import is_template_org
     from provisa.entities.views import view_of_build
     from provisa.federation.replica_converge import builds_here
@@ -975,6 +985,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         from provisa.events.freshness_reader import make_db_freshness_of
         from provisa.federation.engine import UnreachableSource
         from provisa.federation.strategy import Strategy, federate
+        from provisa.logs.held import reading
 
         # REQ-1922: calendars are the model (model store); the loop's own db is this region's state.
         assert state.model_db is not None  # bound with the runtime, before its event loop
@@ -989,6 +1000,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             _src = _src_by_id.get(_tbl.source_id)
             if _src is None:
                 continue
+            _src = reading(_src, _tbl)  # REQ-2451
             try:
                 if federate(_src, engine.engine) is not Strategy.MATERIALIZED:
                     always_current.add(

@@ -51,7 +51,6 @@ from provisa.core.repositories import retirement
 from provisa.core.repositories.consequences import (
     Assessment,
     Change,
-    admit_delete,
     assess,
     settle,
 )
@@ -812,6 +811,7 @@ async def _upsert(
         "cache_ttl": getattr(table, "cache_ttl", None),
         "role_ttl": dict(table.role_ttl),  # REQ-1907
         "root_fields": dict(table.root_fields),  # REQ-194, REQ-627
+        "log": None if table.log is None else table.log.model_dump(),  # REQ-2451
         "pagination": paging_row(table.pagination),  # REQ-318
         "arguments": dict(table.arguments) or None,  # REQ-2061
         "landing_filter": table.landing_filter,  # REQ-2062
@@ -882,6 +882,7 @@ async def _upsert(
         "cache_ttl",  # REQ-1865
         "role_ttl",  # REQ-1907
         "root_fields",  # REQ-194, REQ-627
+        "log",  # REQ-2451
         "pagination",  # REQ-318
         "arguments",  # REQ-2061
         "landing_filter",  # REQ-2062
@@ -1243,6 +1244,7 @@ async def _upsert(
 KEPT_ON_FORM_EDIT: tuple[str, ...] = (
     "approval_hook",  # REQ-204: kept unless the form carries it (TableInput.approval_hook)
     "hot",
+    "log",  # REQ-2451: kept unless the form carries it (TableInput.log)
     "promotions",
     "relay_pagination",
     "root_fields",  # REQ-627: kept unless the form carries it (TableInput.root_fields)
@@ -1281,6 +1283,10 @@ async def keep_unedited(conn: "Connection", table: Table) -> Table:
     ]
     kept: dict[str, Any] = {name: stored[name] for name in KEPT_ON_FORM_EDIT}
     kept["promotions"] = list(kept["promotions"])
+    if kept["log"] is not None:
+        from provisa.core.table_log import TableLog
+
+        kept["log"] = TableLog.model_validate(kept["log"])
     # REQ-2281: who adopted an entity's records, and when, is no field of the form; a view no
     # longer materialized is no golden record.
     if stored["golden_record"] is not None and table.view_sql and table.materialize:
@@ -1883,7 +1889,9 @@ async def delete(  # REQ-014, REQ-1918, REQ-2248
 
     Refused (:class:`TableDeleteRefused`), naming each dependent, while a relationship takes
     part in it — at either end, or through it — a view or materialized view reads it, a metric's
-    expression reads it, or a command or webhook returns it. One transaction.
+    expression reads it, or a command or webhook returns it. An entity view that reads it is
+    generated from the model, not made by anyone, and does not refuse it: the entity views are
+    registered again without it, a view left with no input removed (REQ-2281). One transaction.
 
     Data kept for the table outside the control plane (replica, row-level rows, a view's
     storage relation, cache entries) is not removed here; the caller runs what exists for it.
@@ -1899,14 +1907,21 @@ async def delete(  # REQ-014, REQ-1918, REQ-2248
                 model_uri.named_table_uri, row["domain_id"], row["alias"] or row["table_name"]
             ),
         )
-        await admit_delete(
-            conn, ref, lambda blocking: TableDeleteRefused(table_id, row["table_name"], blocking)
-        )
+        from provisa.entities import views as entity_views  # noqa: PLC0415 — it registers
+        # its views through this module
+
+        dependents = [a.dependent for a in (await assess(conn, Change(ref, deletes=True))).affected]
+        generated = await entity_views.generated(conn, [d.ref for d in dependents])
+        blocking = [d for d in dependents if d.ref not in generated]
+        if blocking:
+            raise TableDeleteRefused(table_id, row["table_name"], blocking)
         await conn.execute_core(
             update(registered_tables)
             .where(registered_tables.c.id == table_id)
             .values(**retirement.values(reason))
         )
+        if generated:
+            await entity_views.sync(conn)
     return True
 
 

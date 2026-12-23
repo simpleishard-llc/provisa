@@ -17,6 +17,7 @@
 
 import type { Page } from "@playwright/test";
 import { test, expect } from "./coverage";
+import { headActionOffered } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -214,7 +215,7 @@ test("Polly sets an entity's tax_id rules in the picker and saves them on the us
     results,
   );
   await page.goto("/context/entities?entity=company");
-  await expect(page.getByTestId("entity-edit-company")).toBeVisible({ timeout: 90_000 });
+  await headActionOffered(page.getByTestId("entity-edit-company"), 90_000);
 
   await ask(page, "Set the tax_id rules to trim and digits only, and save");
   // Save changes the entity: the steps wait for the user's yes in the chat's choice modal (the
@@ -257,7 +258,7 @@ test("a fill on the rules picker is refused, naming the options it offers", asyn
     results,
   );
   await page.goto("/context/entities?entity=company");
-  await expect(page.getByTestId("entity-edit-company")).toBeVisible({ timeout: 90_000 });
+  await headActionOffered(page.getByTestId("entity-edit-company"), 90_000);
 
   await ask(page, "Set the tax_id rules to trim and digits only");
   await expect(page.getByTestId("chat-panel").getByText("Done.")).toBeVisible({ timeout: 30_000 });

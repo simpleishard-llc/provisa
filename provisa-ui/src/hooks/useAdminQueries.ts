@@ -74,6 +74,7 @@ import {
   KaggleTokenValid,
   KaggleDatasets,
   StageKaggleDataset,
+  AttachLog,
   RefreshKaggleSource,
   AvailableFunctions,
   ColumnDependents,
@@ -544,6 +545,18 @@ export function useRefreshKaggleSource() {
         success: false,
         message: "",
       }) as MutationResult;
+    },
+    loading,
+  };
+}
+
+/** REQ-2451: attach the log a Logs source reads to the registered source it describes. */
+export function useAttachLog() {
+  const [attachLog, { loading }] = useMutation<{ attachLog: MutationResult }>(AttachLog);
+  return {
+    attachLog: async (sourceId: string, logsSourceId: string) => {
+      const result = await attachLog({ variables: { sourceId, logsSourceId } });
+      return (result.data?.attachLog ?? { success: false, message: "" }) as MutationResult;
     },
     loading,
   };

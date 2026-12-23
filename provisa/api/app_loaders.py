@@ -58,7 +58,7 @@ from provisa.core.models import ProvisaConfig, Source  # noqa: F401
 from typing import TYPE_CHECKING, Any, cast  # noqa: F401
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from provisa.api.app import AppState
     from provisa.api.org_runtime import OrgRuntime
@@ -161,7 +161,8 @@ def apply_telemetry_settings(state: "AppState") -> None:
 
 
 def apply_redis_settings(state: "AppState") -> None:
-    """Resolve which Redis the deployment uses and build the rate limiter on it.
+    """Resolve which Redis the deployment uses, build the rate limiters on it, and start the save
+    of each role's requests a second.
 
     The URL is resolved whether or not the response cache is enabled, because rate limiting
     (REQ-371) needs it either way. The limiter is built here, once per process — where the config
@@ -174,6 +175,18 @@ def apply_redis_settings(state: "AppState") -> None:
     state.redis_url = redis_url()
     if state.rate_limiter is None:
         state.rate_limiter = rate_limit.build_rate_limiter(state.redis_url)
+    if state.request_rates is None:
+        state.request_rates = rate_limit.build_request_rates(state.redis_url)
+    # REQ-2404: the count is saved from the moment it exists, whichever load built it: the boot's,
+    # or one after it (the setup flow's, a settings upload's) on a worker that booted with no config.
+    # A shutdown stops the save; the next start's load starts it again.
+    task = state._request_rates_task
+    if task is None or task.done():
+        from provisa.core.connection_loop import spawn_long_lived
+
+        state._request_rates_task = spawn_long_lived(
+            state.request_rates.keep(), name="request-rates"
+        )
 
 
 def _apply_server_and_engine_config(
@@ -2289,19 +2302,30 @@ class _RoleParts:
             )
 
 
-#: The pause between two roles' builds in the warm-up, so it yields to requests.
+#: The least pause between two roles' builds in the warm-up, so it yields to requests.
 _WARM_PAUSE_S = 0.05
+#: The share of the event loop the warm-up may hold: after a role's build it pauses long enough
+#: that requests get the rest. A role's build holds the loop for most of a second; with a fixed
+#: 50 ms pause the warm-up held it 90% of the time, and a read beside it that needs the loop
+#: often (the Tables page's tables list) waited for the whole warm-up: the table editor's Save
+#: stayed busy 8-15 s after the write answered (e2e source-to-query, run 51222388776).
+_WARM_SHARE = 0.25
 #: A warm-up that held the loop this long is logged at WARNING, as a slow build is.
 _WARM_SLOW_S = 2.0
 
 
 async def warm_role_surfaces(
-    runtime: Any, inputs: Any, *, build: "rebuild_trace.BuildRecord | None"
+    runtime: Any,
+    inputs: Any,
+    *,
+    build: "rebuild_trace.BuildRecord | None",
+    serving: Callable[[], bool] = lambda: True,
 ) -> None:
-    """Build every role's surface, at low priority: the last phase of a build's after-answer pass
-    (``build_after_answer``). A role whose build fails is found (logged as an ERROR naming it)
-    within seconds of the change, not at someone's first request, and later requests find their
-    role built. Until it has run a role's surface is built by the first request that reads it.
+    """Build every role's surface, at low priority (at most ``_WARM_SHARE`` of the loop once this
+    worker is ``serving``; before it reports ready it waits for this, so the least pause): the
+    last phase of a build's after-answer pass (``build_after_answer``). A role whose build fails
+    is found (logged as an ERROR naming it) within seconds of the change, not at someone's first
+    request, and later requests find their role built. Until it has run a role's surface is built by the first request that reads it.
     A newer rebuild supersedes it: it stops as soon as the runtime's build inputs are no longer
     ``inputs``, the ones of the build it follows. What it spent goes on ``build``'s record
     (REQ-1914): the build's own time ended before this began."""
@@ -2324,9 +2348,11 @@ async def warm_role_surfaces(
             except RoleSurfaceUnbuilt:
                 pass  # held and logged by the surface itself; its requests raise it
             finally:
+                took = time.perf_counter() - began
                 warmed.roles += 1
-                warmed.busy_s += time.perf_counter() - began
-            await asyncio.sleep(_WARM_PAUSE_S)
+                warmed.busy_s += took
+            rest = took * (1 - _WARM_SHARE) / _WARM_SHARE if serving() else 0.0
+            await asyncio.sleep(max(_WARM_PAUSE_S, rest))
     finally:
         rebuild_trace.warm_up_ended(build, runtime.org_id, warmed, slow_s=_WARM_SLOW_S)
 

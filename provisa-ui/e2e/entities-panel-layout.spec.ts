@@ -22,6 +22,7 @@
 // that define the entity's term, beside its column scan.
 
 import { test, expect } from "./coverage";
+import { clickHeadAction } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -73,7 +74,9 @@ const grounding = (s: ReturnType<typeof source>) => ({
   domain_id: s.domain_id,
   table_id: s.table_id,
   table_name: s.table_name,
+  alias: null,
   column_name: s.column_name,
+  column_alias: null,
   data_type: "varchar",
   integer: false,
   text: true,
@@ -99,7 +102,15 @@ const DETAIL = {
       attribute: "tier",
       survivorship: "most_complete",
       columns: [
-        { domain_id: "crm", table_id: 1, table_name: "customers", column_name: "tier", term_id: 7 },
+        {
+          domain_id: "crm",
+          table_id: 1,
+          table_name: "customers",
+          alias: null,
+          column_name: "tier",
+          column_alias: null,
+          term_id: 7,
+        },
       ],
       hidden_columns: 0,
     },
@@ -124,6 +135,7 @@ const DETAIL = {
       canonical: "ref.nicknames.canon",
       alias: "ref.nicknames.nick",
       score: null,
+      shown: { canonical: "ref.nicknames.canon", alias: "ref.nicknames.nick", score: null },
     },
   ],
   // REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): one cross-reference table.
@@ -146,6 +158,13 @@ const DETAIL = {
           table: "crm.customers",
         },
       ],
+      shown: {
+        table: "mdm.c_party_xref",
+        golden_column: "rowid_object",
+        system_column: "rowid_system",
+        key_column: "pkey_src_object",
+        mappings: [{ system: "CRM", source_table: null, table: "crm.customers" }],
+      },
     },
   ],
   exclusions: [
@@ -166,6 +185,7 @@ const REFERENCES = {
   references: {
     crm: { customers: { email: [{ raw_value: "bob@x.com", hub_key: "k1", score: 1 }] } },
   },
+  names: { crm: { customers: { email: { alias: null, column_alias: null } } } },
   hidden_count: 1,
 };
 
@@ -215,6 +235,10 @@ const STATING = {
       target_table_id: 20,
       target_table_name: "companies",
       target_column: "id",
+      alias: null,
+      column_alias: null,
+      target_alias: null,
+      target_column_alias: null,
       edge_type: "EMPLOYS",
       origin: "accepted",
       row_entity: "party",
@@ -327,7 +351,7 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("entity-edge-rel-9")).toContainText("EMPLOYS");
     await panel.getByTestId("entity-tab-matching").click();
     await expect(page.getByTestId("entity-matching-party")).toContainText("Common-name threshold");
-    await page.getByTestId("entity-edit-party").click();
+    await clickHeadAction(page.getByTestId("entity-edit-party"));
     const threshold = page.getByTestId("entity-name-frequency-threshold");
     await expect(threshold).toBeVisible();
     await expect(threshold).toHaveValue("0.02");

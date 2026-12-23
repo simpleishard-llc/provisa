@@ -237,3 +237,42 @@ async def test_rows_of_another_definition_are_built_whole_by_the_loop(control_pl
         view._on_started = told
         await view.process_pending(conn)
     assert forced == [another]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [("replace", {"rows": 5, "landed": "x"}), ("delta", {"rows": 2, "landed": "x"}), None],
+    ids=["replace", "delta", "unchanged"],
+)
+@pytest.mark.asyncio
+async def test_a_view_is_fresh_only_once_its_build_is_recorded(
+    change, control_plane, region_launch, monkeypatch
+):
+    """REQ-1920: a read of a view's stored rows is answered from its record's completion time.
+    The loop marked the registry fresh before it recorded the build, so a reader that listed the
+    view fresh (provisioning's setup, run 51051256062) read it while the record held no completion
+    time and was refused. The record is written first."""
+    from provisa.mv import coordination
+
+    order: list[str] = []
+    recorded = coordination.record_build
+
+    async def record_build(*args, **kwargs):
+        await recorded(*args, **kwargs)
+        order.append("recorded")
+
+    monkeypatch.setattr(coordination, "record_build", record_build)
+
+    class _Told(_Registry):
+        def mark_refreshed(self, mv_id, row_count, built):
+            order.append("fresh")
+
+        def mark_unchanged(self, mv_id, built):
+            order.append("fresh")
+
+    region_launch(EU_US, requested="eu")
+    marking = RegistryMarking(_Told(), control_plane.org(), control_plane.org(holds="state"))
+    mv = _gold()
+    await marking.started(mv)()
+    await marking(mv)(change)
+    assert order == ["recorded", "fresh"]

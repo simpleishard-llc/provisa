@@ -257,6 +257,12 @@
       "role_grant_notice_days": {
         "label": "Benachrichtigung, bevor eine Rollenzuweisung oder ihre Einträge enden",
         "help": "Wie viele Tage bevor eine Rollenzuweisung oder einer ihrer Berechtigungseinträge endet oder die Zuweisung wegen Nichtnutzung entfernt wird, der Inhaber und die Administratoren der Organisation per E-Mail benachrichtigt werden."
+      },
+      "approval_hook": {
+        "remember_s": {
+          "label": "Genehmigungen merken für",
+          "help": "Wie viele Sekunden die Antwort des Genehmigungsdienstes auf eine Abfrage für dieselbe Abfrage derselben Person wiederverwendet wird; 0, die Voreinstellung, fragt den Dienst jedes Mal. Ist dies aktiviert, sieht der Dienst nicht mehr jede Abfrage, und eine Änderung am Dienst kann bis zu dieser Zeit brauchen, um wirksam zu werden. Befehle und Schreibvorgänge werden immer erfragt. Eine Änderung gilt ab der nächsten Abfrage, ohne Neustart."
+        }
       }
     },
     "server": {

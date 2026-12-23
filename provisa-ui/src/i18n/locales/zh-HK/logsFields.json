@@ -83,6 +83,33 @@
       "zeek_json": "Zeek (JSON) – 日誌",
       "suricata_eve": "Suricata EVE JSON",
       "snort_fast": "Snort alert (fast)"
+    },
+    "formatByName": "按檔案名稱判斷",
+    "preset": "日誌",
+    "presetHelp": "Provisa 已知的日誌：其格式或資料表，以及哪些欄位說明執行了甚麼、何時、由誰執行。其他日誌請選擇第一項。",
+    "describes": "描述對象",
+    "describesHelp": "該日誌所屬資料庫的 ID。當以此 ID 註冊資料來源時，會將日誌連同其資料列提供給該資料來源。",
+    "heldNote": "已註冊資料來源的日誌在該資料來源中開啟：",
+    "heldLink": "資料來源",
+    "ownLog": "讀取此資料來源的陳述式日誌",
+    "ownLogHelp": "在此資料來源上執行了甚麼、何時執行、由誰執行，存為獨立的資料表。關閉後，已讀取的資料列會保留。",
+    "ownLogTable": "日誌資料表",
+    "neverRead": "{{table}}：尚未讀取",
+    "lastRead": "{{table}}：{{rows}} 列，上次讀取 {{at}}",
+    "offer": "資料來源 {{source}} 正在讀取此資料庫的日誌。將日誌附加到此資料來源，可保留其資料表、資料列和讀取位置。",
+    "attach": "附加日誌",
+    "linePrefix": "行前綴",
+    "linePrefixHelp": "伺服器的 log_line_prefix，用於其純文字日誌檔案；留空則使用 PostgreSQL 的預設值。",
+    "ownLogin": "為此日誌使用獨立登入",
+    "ownLoginHint": "只用於讀取此日誌。",
+    "username": "使用者名稱",
+    "password": "密碼",
+    "passwordHint": "對已儲存密鑰的參照。",
+    "warehouse": "倉庫",
+    "role": "角色",
+    "presets": {
+      "none": "其他：選擇格式",
+      "postgresql": "PostgreSQL 陳述式日誌"
     }
   }
 }

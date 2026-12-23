@@ -1,0 +1,9 @@
+{
+  "queryDomains": {
+    "brought": "このクエリのために選択したドメインに追加しました: {{domains}}",
+    "undo": "元に戻す",
+    "outside": "選択したドメインの外: {{names}}（ドメイン: {{domain}}）",
+    "add": "{{domain}} を追加",
+    "lookupFailed": "このクエリ内の名前のドメインを検索できませんでした: {{message}}"
+  }
+}

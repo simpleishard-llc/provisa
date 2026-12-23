@@ -38,7 +38,7 @@ from typing import Any, cast
 
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse as StarletteJSONResponse, Response
 from graphql import GraphQLSyntaxError, OperationType
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -74,6 +74,7 @@ from provisa.executor.serialize import to_one_truncated
 from graphql.language.ast import OperationDefinitionNode
 from provisa.api.data.graphql_http import (
     GraphQLDocumentError,
+    document_error_response,
     get_parameters,
     negotiated,
     post_parameters,
@@ -86,6 +87,7 @@ from provisa.api.data.endpoint_helpers import (
     _check_role_capability,
     _detect_introspection,
     _inject_stats_into_response,
+    _inject_timings_into_response,
     _inject_warnings_into_response,
     _parse_accept,
     StreamedDocument,
@@ -236,7 +238,8 @@ async def _handle_normalized(document, ctx, state, variables, role_id):
             compiled=nt.compiled,
             sdl_joins=True,
         )
-        handle = (await _execute_plan(plan, state)).redirect
+        with _qs_mod.phase("query"):  # REQ-2441
+            handle = (await _execute_plan(plan, state)).redirect
         assert handle is not None, "a forced delivery answers with its handle"
         manifest.append(
             {
@@ -371,6 +374,9 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
     """
     from provisa.api.app import state
 
+    # REQ-2441: the request's time is measured in its phases from here, and returned with its answer.
+    clock = _qs_mod.begin_phases()
+
     # REQ-273: the acting role is the auth layer's (identity, or X-Provisa-Role when unsecured);
     # a body `role` that differs from it is refused.
     from provisa.api.acting_role import acting_role, sent_role
@@ -392,20 +398,41 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
 
     # The request is governed, planned and recorded on the model that surface was built for, to
     # its end: every statement it lowers to takes its surface in here.
-    with governed_on(state, surface, role_id, request.query or ""):
-        return await _answer_graphql(
-            raw_request,
-            request,
-            surface,
-            role_id,
-            accept=accept,
-            x_provisa_redirect=x_provisa_redirect,
-            x_provisa_redirect_threshold=x_provisa_redirect_threshold,
-            x_provisa_redirect_format=x_provisa_redirect_format,
-            x_provisa_stats=x_provisa_stats,
-            x_provisa_normalized=x_provisa_normalized,
-            x_provisa_trace=x_provisa_trace,
-        )
+    try:
+        with governed_on(state, surface, role_id, request.query or ""):
+            response = await _answer_graphql(
+                raw_request,
+                request,
+                surface,
+                role_id,
+                accept=accept,
+                x_provisa_redirect=x_provisa_redirect,
+                x_provisa_redirect_threshold=x_provisa_redirect_threshold,
+                x_provisa_redirect_format=x_provisa_redirect_format,
+                x_provisa_stats=x_provisa_stats,
+                x_provisa_normalized=x_provisa_normalized,
+                x_provisa_trace=x_provisa_trace,
+                clock=clock,
+            )
+    except GraphQLDocumentError as exc:
+        # REQ-2167: a document that did not parse, validate or coerce is answered as negotiated
+        # answers one -- here, so that its document carries its time too (REQ-2441).
+        response = document_error_response(exc, accept)
+    return _timed(response, clock)
+
+
+def _timed(response: Any, clock: _qs_mod.PhaseClock) -> Any:  # noqa: ANN401 -- a handler's answer
+    """``response`` with the request's phase timings in its document's ``extensions.timings``
+    (REQ-2441). A streamed document writes them at its end, once its rows are read and its
+    request recorded (``StreamedDocument.clock``); a subscription's event stream and a file
+    format's bytes are no GraphQL document, and carry none."""
+    if isinstance(response, StreamedDocument):
+        if response.clock is not clock:
+            raise RuntimeError("a streamed GraphQL document was not given its request's clock")
+        return response
+    if isinstance(response, (StarletteJSONResponse, dict)):
+        return _inject_timings_into_response(response, clock.to_dict())
+    return response
 
 
 async def _answer_graphql(
@@ -421,8 +448,10 @@ async def _answer_graphql(
     x_provisa_stats: str | None,
     x_provisa_normalized: str | None,
     x_provisa_trace: str | None,
+    clock: _qs_mod.PhaseClock,
 ):
-    """:func:`graphql_endpoint` for ``role_id`` on ``surface``, the one it took."""
+    """:func:`graphql_endpoint` for ``role_id`` on ``surface``, the one it took; ``clock`` times
+    its phases (REQ-2441)."""
     from provisa.api.app import state
     from provisa.security.rights import require_role
 
@@ -730,44 +759,61 @@ async def _answer_graphql(
                 _audit_outcome,
             )
             raise
+    # REQ-2441: the handler has its answer; what is sent from here is the client's round trip.
+    clock.answered()
     # A handler that returned a body rather than a Response completed normally.
     _status = response.status_code if isinstance(response, Response) else 200
     if isinstance(response, StreamedDocument):
         # REQ-074, REQ-2399: a streamed answer's lists may be sent as their cursors are read,
         # their rows noted as each drain ends: the request's record follows its fields' records
-        # once the body has ended, with every row it returned, under the request's own identity
-        # wherever the body is sent from.
+        # once every row is read, with every row it returned, under the request's own identity
+        # wherever the body is sent from -- before the document's end, which carries its time
+        # (REQ-2441), or, for a body that never reached its end, once it has ended.
         _audit_context, _query = contextvars.copy_context(), request.query
+        _recorded: list[bool] = []
+
+        def _audit_once() -> None:
+            if _recorded:
+                return
+            _recorded.append(True)
+            with clock.phase("audit"):
+                _audit_context.run(
+                    audit_graphql_request,
+                    state,
+                    role_id,
+                    _query,
+                    surface,
+                    _status,
+                    _audit_started,
+                    _audit_outcome,
+                )
 
         async def _audit_once_ended(sent: bool) -> None:  # noqa: ARG001 -- recorded either way
-            _audit_context.run(
-                audit_graphql_request,
-                state,
-                role_id,
-                _query,
-                surface,
-                _status,
-                _audit_started,
-                _audit_outcome,
-            )
+            _audit_once()
 
+        response.clock = clock
+        response.finishing = _audit_once
         response.when_ended(_audit_once_ended)
     else:
-        audit_graphql_request(
-            state, role_id, request.query, surface, _status, _audit_started, _audit_outcome
-        )
+        with clock.phase("audit"):
+            audit_graphql_request(
+                state, role_id, request.query, surface, _status, _audit_started, _audit_outcome
+            )
     if _request_warnings:
         if observed is not None:
-            observed.warned = True
+            observed.warnings = list(_request_warnings)
         response = _inject_warnings_into_response(response, _request_warnings)
     if (x_provisa_normalized or "").lower() == "true" and not is_mut:
         return response
 
     if stats_enabled:
-        qs = _qs_mod.current()
-        if qs is not None:
-            log.info("[STATS] entries=%d fields=%s", len(qs.entries), [e.field for e in qs.entries])
-            response = _inject_stats_into_response(response, qs.to_dict())
+        with clock.phase("stats"):
+            qs = _qs_mod.current()
+            if qs is not None:
+                log.info(
+                    "[STATS] entries=%d fields=%s", len(qs.entries), [e.field for e in qs.entries]
+                )
+                response = _inject_stats_into_response(response, qs.to_dict())
 
     # AN (REQ-291): store APQ hash only after successful execution
     if apq_hash and request.query and response is not None:
@@ -910,60 +956,68 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
         # REQ-1224 (amended 2026-12-14): a result saved to a file names its columns as the
         # field's answer does, by their fields.
         name_deliveries(plan, answer_names(compiled.columns))
-    result = await _executed(plan, state, root_field)
-    if result.redirect is not None:
-        return root_field, None, result.redirect, hit
+    # REQ-2441: the field's query phase -- its statement run, and its answer written.
+    with _qs_mod.phase("query"):
+        result = await _executed(plan, state, root_field)
+        if result.redirect is not None:
+            return root_field, None, result.redirect, hit
 
-    # REQ-1867 (ENCODED RESPONSES): a hit answers the field's bytes kept beside its entry for
-    # this field's shape; a shape not yet kept is encoded from the Arrow entry below and kept.
-    entry = result.cache_entry
-    encoded_field = (
-        _graphql_encoded_field(compiled, output_format)
-        if entry is not None and output_format == "json"
-        else None
-    )
-    answer = None
-    if encoded_field is not None and entry is not None:
-        kept = await encoded.served(state, entry, encoded_field)
-        if kept is not None:
-            facts = kept.facts
-            answer = FieldAnswer(kept.parts[0], facts["rows"], facts["joined"], facts["truncated"])
-    if answer is None:
-        raised_before = raised()
-        if compiled.is_aggregate:
-            # REQ-196: an aggregate's answer is a map ({aggregate, nodes}), not rows.
-            body = graphql_aggregate(
-                result_batches(result),
-                compiled.columns,
-                compiled.agg_alias,
-                written_by(plan, result),
-            )
-            answer = FieldAnswer(body, None, {}, [])
-        else:
-            answer = _format_response(
-                result,
-                compiled.columns,
-                root_field,
-                output_format,
-                result_limit=compiled.result_limit,
-                written_by=written_by(plan, result),
-            )
-            if compiled.single_row and isinstance(answer, FieldAnswer):
-                # REQ-194: a Hasura _by_pk read answers its row, or null.
+        # REQ-1867 (ENCODED RESPONSES): a hit answers the field's bytes kept beside its entry for
+        # this field's shape; a shape not yet kept is encoded from the Arrow entry below and kept.
+        entry = result.cache_entry
+        encoded_field = (
+            _graphql_encoded_field(compiled, output_format)
+            if entry is not None and output_format == "json"
+            else None
+        )
+        answer = None
+        if encoded_field is not None and entry is not None:
+            kept = await encoded.served(state, entry, encoded_field)
+            if kept is not None:
+                facts = kept.facts
                 answer = FieldAnswer(
-                    single_row_body(answer), answer.rows, answer.joined, answer.truncated
+                    kept.parts[0], facts["rows"], facts["joined"], facts["truncated"]
                 )
-        if encoded_field is not None and entry is not None and isinstance(answer, FieldAnswer):
-            await encoded.keep(
-                state,
-                entry,
-                encoded_field,
-                encoded.Encoded(
-                    (answer.body,),
-                    {"rows": answer.rows, "joined": answer.joined, "truncated": answer.truncated},
-                    encoded.warnings_since(raised_before),
-                ),
-            )
+        if answer is None:
+            raised_before = raised()
+            if compiled.is_aggregate:
+                # REQ-196: an aggregate's answer is a map ({aggregate, nodes}), not rows.
+                body = graphql_aggregate(
+                    result_batches(result),
+                    compiled.columns,
+                    compiled.agg_alias,
+                    written_by(plan, result),
+                )
+                answer = FieldAnswer(body, None, {}, [])
+            else:
+                answer = _format_response(
+                    result,
+                    compiled.columns,
+                    root_field,
+                    output_format,
+                    result_limit=compiled.result_limit,
+                    written_by=written_by(plan, result),
+                )
+                if compiled.single_row and isinstance(answer, FieldAnswer):
+                    # REQ-194: a Hasura _by_pk read answers its row, or null.
+                    answer = FieldAnswer(
+                        single_row_body(answer), answer.rows, answer.joined, answer.truncated
+                    )
+            if encoded_field is not None and entry is not None and isinstance(answer, FieldAnswer):
+                await encoded.keep(
+                    state,
+                    entry,
+                    encoded_field,
+                    encoded.Encoded(
+                        (answer.body,),
+                        {
+                            "rows": answer.rows,
+                            "joined": answer.joined,
+                            "truncated": answer.truncated,
+                        },
+                        encoded.warnings_since(raised_before),
+                    ),
+                )
     if isinstance(answer, FieldAnswer):
         # What the encoder found about the answer (a to-one that matched several rows) goes to
         # the request's warnings, which reach the client's extensions.warnings (REQ-1350).
@@ -971,11 +1025,32 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
             warn(to_one_truncated(path))
     _elapsed_ms = (_time.perf_counter() - _t0) * 1000
     _n_rows = answer.rows or 0 if isinstance(answer, FieldAnswer) else 0
+    with _qs_mod.phase("stats"):  # REQ-2441
+        _record_field_stats(
+            compiled, plan, route, answer, ctx, state, root_field, _elapsed_ms, _n_rows
+        )
+    return root_field, answer, None, hit
+
+
+def _record_field_stats(
+    compiled: Any,  # noqa: ANN401 -- a CompiledQuery
+    plan: Any,  # noqa: ANN401 -- a governed plan
+    route: Route,
+    answer: Any,  # noqa: ANN401 -- a FieldAnswer or a Response
+    ctx: Any,  # noqa: ANN401
+    state: Any,  # noqa: ANN401
+    root_field: str,
+    elapsed_ms: float,
+    n_rows: int,
+) -> None:
+    """A buffered field's query stats: its per-source entries and its part of the diagram."""
+    from provisa.executor.json_encoders import FieldAnswer
+
     _record_per_source_stats(
         root_field,
         set(plan.sources or ()),
-        _elapsed_ms,
-        _n_rows,
+        elapsed_ms,
+        n_rows,
         ctx,
         state,
         compiled.canonical_field,
@@ -990,8 +1065,7 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
     )
     qs = _qs_mod.current()
     if qs is not None and compiled.sources:
-        _append_mermaid(qs, compiled, ctx, root_field, None, _elapsed_ms, _n_rows, None)
-    return root_field, answer, None, hit
+        _append_mermaid(qs, compiled, ctx, root_field, None, elapsed_ms, n_rows, None)
 
 
 # Each part entry is the roots one cursor batch closed (the field writer's bytes for that batch),
@@ -1067,11 +1141,15 @@ class _StreamedField:
         """What the field's answer said, as ``_execute_one_field`` records it: its truncated
         to-one paths as the request's warnings (REQ-1350), its rows on the audit outcome
         (REQ-074) and its per-source stats."""
-        compiled, plan = self.compiled, self.plan
         for path in truncated:
             warn(to_one_truncated(path))
         self.rows_written = rows
         note_request_rows(rows)
+        with _qs_mod.phase("stats"):  # REQ-2441
+            self._record_stats(rows, joined)
+
+    def _record_stats(self, rows: int, joined: dict | None) -> None:
+        compiled, plan = self.compiled, self.plan
         elapsed_ms = (_time.perf_counter() - self.started) * 1000
         _record_per_source_stats(
             compiled.root_field,
@@ -1268,13 +1346,15 @@ async def _answer_of_parts(  # REQ-2399
     # and may be refused: the answer is then looked for once every field is routed.
     held = all(f.plan.route_when_missed is not None for f in fields)
     keep = _keep() if held else None
-    kept = None if keep is None else await parts.kept(keep.key)
+    with _qs_mod.phase("query"):  # REQ-2441: the answer read from the cache is the query's
+        kept = None if keep is None else await parts.kept(keep.key)
     if kept is None:
         for f in fields:
             await f.route()
         keep = _keep()
         if not held and keep is not None:
-            kept = await parts.kept(keep.key)
+            with _qs_mod.phase("query"):
+                kept = await parts.kept(keep.key)
     if kept is not None:
         for n, f in enumerate(fields):
             f.drop_unread()
@@ -1290,19 +1370,22 @@ async def _answer_of_parts(  # REQ-2399
             observed.hit = kept.cached  # REQ-2404
         return StreamedDocument(named.body(), headers=build_cache_headers(kept.cached))
     roots = []
-    for f in fields:
-        note_request_route(cast(Route, f.plan.route).name.lower())  # REQ-074
-        if f.compiled.is_aggregate or f.compiled.single_row:
-            roots.append(await f.value())
-        else:
-            roots.append(ListRoot(f.compiled.root_field, f.rows()))
-    try:
-        # An answer the cache will not keep is held in the process while it fits in one batch's
-        # room, and past it is sent as its cursor is read, never landed (REQ-2399: flat memory,
-        # first byte without waiting for the cursor).
-        landing = await parts.land(roots, held_bytes=HELD_ANSWER_BYTES if keep is None else 0)
-    except Unanswered as exc:
-        raise exc.error from exc.__cause__  # the request's answer, as a buffered answer's
+    # REQ-2441: each root's read, and the rows landed before the body, are the query phase; the
+    # rows read as the body is sent are its too (StreamedDocument.clock).
+    with _qs_mod.phase("query"):
+        for f in fields:
+            note_request_route(cast(Route, f.plan.route).name.lower())  # REQ-074
+            if f.compiled.is_aggregate or f.compiled.single_row:
+                roots.append(await f.value())
+            else:
+                roots.append(ListRoot(f.compiled.root_field, f.rows()))
+        try:
+            # An answer the cache will not keep is held in the process while it fits in one
+            # batch's room, and past it is sent as its cursor is read, never landed (REQ-2399:
+            # flat memory, first byte without waiting for the cursor).
+            landing = await parts.land(roots, held_bytes=HELD_ANSWER_BYTES if keep is None else 0)
+        except Unanswered as exc:
+            raise exc.error from exc.__cause__  # the request's answer, as a buffered answer's
     landing.rows = sum(f.rows_written for f in fields)
     landing.reads = [read_from(f.plan) for f in fields]  # REQ-1920: every root has been read
     # A warned answer (a to-one cut to its first row) is the request's, never kept as the

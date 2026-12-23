@@ -80,6 +80,9 @@ class GovernedModel:
     surfaces: dict[str, RoleSurface | LazySurface] = field(default_factory=dict)
     # REQ-1677: role id → [role, parent, grandparent, …], the chain folded into the build.
     role_chains: dict[str, list[str]] = field(default_factory=dict)
+    # REQ-2077 (amended 2026-12-21): a role of this build sets inactivity_days, the one reader of a
+    # grant's use. With the query audit log off, a grant's use is recorded only while one does.
+    inactivity_rule: bool = False
     # meta-role id → the held roles it acts as (security/meta_role.py), this generation.
     meta_roles: dict = field(default_factory=dict)
     # meta-role id -> the derived roles it was named with (REQ-2057), which enter its grants only.
@@ -98,6 +101,13 @@ class GovernedModel:
     # REQ-203: the further tables each served entity table's values come from, by its id
     # (provisa.entities.governance.value_inputs): what the approval hook is asked for with it.
     entity_value_inputs: dict[int, frozenset[int]] = field(default_factory=dict)
+    # REQ-2281 (amended 2026-12-14): the columns each served hub and values table's rows may come
+    # from (provisa.entities.governance.HeldInput): its rows of a source a role does not read
+    # whole are withheld from it.
+    entity_held_inputs: list[Any] = field(default_factory=list)
+    # REQ-2281 (amended 2026-12-14): (role id, table id) of each hub and values table whose rule a
+    # role is given withholds no row of a known source (provisa.entities.governance.held_whole).
+    entity_held_whole: frozenset[tuple[str, int]] = field(default_factory=frozenset)
     # REQ-1942: why every request into this environment is refused, while it stands -- a Test
     # (fake) environment whose model holds a sensitive column with no fake. None when the
     # environment serves.

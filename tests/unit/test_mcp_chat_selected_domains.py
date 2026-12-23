@@ -95,7 +95,7 @@ def _state(domain_access: list[str]) -> RoleState:
     )
     return RoleState(
         contexts={"analyst": ctx},
-        roles={"analyst": {"id": "analyst", "domain_access": domain_access}},
+        roles={"analyst": {"id": "analyst", "description": "", "domain_access": domain_access}},
         config=SimpleNamespace(
             domains=[
                 SimpleNamespace(id="sales", description="Sales"),
@@ -258,6 +258,7 @@ async def test_the_compiled_pipeline_refuses_a_table_outside_the_selection():
                 cache_missed=(),
                 row_level=None,  # type: ignore[arg-type]
                 travel=None,
+                approval_asked=False,
             )
 
 

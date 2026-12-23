@@ -1,0 +1,597 @@
+// REQ-2404: the facts of each replica a worker reads, and the verdict on a read of it
+// (lead/reports/kept-read-freshness-design.md, sections 2, 3 and 10).
+//
+// One `Table` per org environment in each worker holds, for each replica it has read, what the
+// replica's record last said: when its copy was built and found current, whether that copy is in
+// the store this engine reads and fits the model, whether its last build failed. Python publishes
+// each entry whole, from the record it read, so a reader never sees half an update; the record
+// itself is kept beside the facts, so it is the one copy of it the worker has.
+//
+// A read asks `verdict`: fresh, the old copy (with or without the warning that its refresh failed),
+// or Python's to decide. An old copy is served only while the permission Python gave lasts
+// (`Old::until`); nobody extends it but whoever re-reads the record, so when that stops the
+// permission lapses and the reads go back to Python.
+//
+// Every instant is an argument, in seconds (Python's `time.time()`): the crate reads no clock.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+#[cfg(feature = "python")]
+pub mod python;
+
+/// A replica's key: `(source_id, schema_name, table_name[, for_region])`.
+pub type Key = Vec<String>;
+
+/// How a reader's tolerance of age applies to a replica. Python gives it with each verdict, from
+/// the model and the reader's role: a change to either ends the kept read that holds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Rule {
+    /// Python judges every read (a source gated on freshness, REQ-860): the table says nothing.
+    Python,
+    /// Fresh while the copy is no older than this many seconds: the reader's effective TTL
+    /// (REQ-1907).
+    Timed(f64),
+    /// Fresh at any age while the copy is usable: a table kept current by its change path (pushed,
+    /// probed or triggered, REQ-929, REQ-1149) or one that never expires (REQ-2031).
+    Standing,
+}
+
+/// What a replica's record last said, as Python published it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Facts {
+    /// When the build the copy came from completed (for the audit record). None: no copy.
+    pub completed_at: Option<f64>,
+    /// As of when the copy is known to hold what its source holds: its completion, or the later
+    /// moment its probe found the source unchanged (REQ-855). Age is reckoned from here.
+    pub current_at: Option<f64>,
+    /// The identity of the store the copy was built in.
+    pub built_store: Option<String>,
+    /// The copy fits the model this worker serves (it is not waiting for a definition).
+    pub fits: bool,
+    /// The last build failed.
+    pub failed: bool,
+}
+
+impl Facts {
+    /// Whether there is a copy a read of the store `store` identifies can answer from: one was
+    /// built there, and it fits the model.
+    pub fn resident(&self, store: &str) -> bool {
+        self.completed_at.is_some() && self.built_store.as_deref() == Some(store) && self.fits
+    }
+}
+
+/// A permission to answer from the old copy while its refresh runs: until `until`, with the
+/// warning that the refresh failed when `warn` (REQ-860). `state`: the build state of the record
+/// it was given on, which whoever extends it compares the records it reads since against.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Old {
+    pub until: f64,
+    pub warn: bool,
+    pub state: String,
+}
+
+/// The verdict on one read of one replica.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Fresh for the reader: answer from the copy.
+    Fresh,
+    /// Past its freshness, and its refresh asked for: answer from the copy, saying so when `warn`.
+    Old { warn: bool },
+    /// Python decides.
+    Python,
+}
+
+/// What a read asks of the facts: the rule its reader's tolerance of age follows, whether it is
+/// load-protected (REQ-1141: a read never refreshes the replica, and any copy it holds answers
+/// it), the identity of the store its engine reads, and when it asks.
+#[derive(Clone, Copy, Debug)]
+pub struct Read<'a> {
+    pub rule: Rule,
+    pub protected: bool,
+    pub store: &'a str,
+    pub now: f64,
+}
+
+/// The verdict on the read `ask` of the replica `facts` describe, with the permission `old` held:
+///
+/// 1. `Rule::Python`: Python.
+/// 2. Fresh: load-protected and resident; or resident, last build not failed, and either timed
+///    with `now - current_at <= ttl` or standing.
+/// 3. Otherwise, resident, before `old.until`, and either warned or the last build not failed:
+///    the old copy. A permission given while a refresh ran never serves a copy whose build has
+///    failed since; only a warned one, given on the failure, does.
+/// 4. Otherwise: Python.
+///
+/// Resident: a copy built in the store the read's engine reads, fitting the model.
+pub fn verdict(facts: &Facts, old: Option<&Old>, ask: Read<'_>) -> Verdict {
+    let resident = facts.resident(ask.store);
+    let fresh = match ask.rule {
+        Rule::Python => return Verdict::Python,
+        _ if ask.protected => resident,
+        _ if !resident || facts.failed => false,
+        Rule::Standing => true,
+        Rule::Timed(ttl) => facts.current_at.is_some_and(|at| ask.now - at <= ttl),
+    };
+    if fresh {
+        return Verdict::Fresh;
+    }
+    match old {
+        Some(old) if resident && ask.now < old.until && (old.warn || !facts.failed) => Verdict::Old { warn: old.warn },
+        _ => Verdict::Python,
+    }
+}
+
+/// One replica's entry as published: its facts, when Python read its record (on Python's own
+/// clock, which the crate only hands back), and the record itself.
+#[derive(Debug)]
+pub struct Entry<P> {
+    pub facts: Facts,
+    pub read_at: f64,
+    pub record: P,
+}
+
+struct Held<P> {
+    entry: Arc<Entry<P>>,
+    /// Which publish put the entry in place: what a grant and a conditional publish compare.
+    /// `read_at` cannot tell two entries apart, since a coarse clock gives one instant to two
+    /// publishes (Python 3.12's `time.monotonic` ticks every 15.6 ms on Windows).
+    seq: u64,
+    old: Option<Old>,
+    /// When a read last asked for its verdict; what the background reader goes by.
+    judged_at: f64,
+}
+
+/// The copy a read is answered from: when the build it came from completed, and as of when it is
+/// known to hold what its source holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Copied {
+    pub completed_at: f64,
+    pub current_at: f64,
+}
+
+struct Inner<P> {
+    held: HashMap<Key, Held<P>>,
+    /// The number of the last publish.
+    published: u64,
+    /// Nobody re-reads its records any more (`Table::retire`).
+    retired: bool,
+}
+
+/// The replica facts of one org environment in one worker.
+pub struct Table<P> {
+    inner: Mutex<Inner<P>>,
+}
+
+impl<P> Default for Table<P> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<P> Table<P> {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(Inner {
+                held: HashMap::new(),
+                published: 0,
+                retired: false,
+            }),
+        }
+    }
+
+    fn inner(&self) -> MutexGuard<'_, Inner<P>> {
+        // Nothing panics while holding it; a poisoned lock is that bug, and says so.
+        self.inner.lock().expect("the replica facts' lock was poisoned")
+    }
+
+    /// Replace the entry of `key` with `entry` and the permission `old`, at once. `judged_at`: the
+    /// read that read the record, or None for the background reader, which keeps the last read's.
+    /// `if_seq`: replace only the entry that publish numbered (`known`) put in place (a
+    /// compare-and-set: none held, or one published since, and nothing is published). Returns the
+    /// entry it replaced; None when it replaced none.
+    pub fn publish(
+        &self,
+        key: Key,
+        entry: Entry<P>,
+        old: Option<Old>,
+        judged_at: Option<f64>,
+        if_seq: Option<u64>,
+    ) -> Option<Arc<Entry<P>>> {
+        let mut inner = self.inner();
+        let before = inner.held.get(&key);
+        if let Some(seq) = if_seq {
+            if before.is_none_or(|h| h.seq != seq) {
+                return None;
+            }
+        }
+        let judged_at = judged_at.or(before.map(|h| h.judged_at)).unwrap_or(f64::NEG_INFINITY);
+        inner.published += 1;
+        let seq = inner.published;
+        inner
+            .held
+            .insert(
+                key,
+                Held {
+                    entry: Arc::new(entry),
+                    seq,
+                    old,
+                    judged_at,
+                },
+            )
+            .map(|h| h.entry)
+    }
+
+    /// The verdict on the read `ask` of `key` (`verdict`), with the entry it was judged on. No
+    /// entry: Python. The read is remembered as recent.
+    pub fn judge(&self, key: &[String], ask: Read<'_>) -> (Verdict, Option<Arc<Entry<P>>>) {
+        let mut inner = self.inner();
+        match inner.held.get_mut(key) {
+            None => (Verdict::Python, None),
+            Some(h) => {
+                h.judged_at = ask.now;
+                (verdict(&h.entry.facts, h.old.as_ref(), ask), Some(Arc::clone(&h.entry)))
+            }
+        }
+    }
+
+    /// The verdict on the read `ask` of `key`, as `judge` gives it, with the copy that answers it
+    /// unless Python decides. For a caller without the GIL: no hold on the record is taken, whose
+    /// release may need it. A retired table has every read Python's.
+    pub fn answers(&self, key: &[String], ask: Read<'_>) -> (Verdict, Option<Copied>) {
+        let mut inner = self.inner();
+        if inner.retired {
+            return (Verdict::Python, None);
+        }
+        let Some(h) = inner.held.get_mut(key) else { return (Verdict::Python, None) };
+        h.judged_at = ask.now;
+        let facts = &h.entry.facts;
+        match (verdict(facts, h.old.as_ref(), ask), facts.completed_at, facts.current_at) {
+            (said, Some(completed_at), Some(current_at)) if said != Verdict::Python => {
+                (said, Some(Copied { completed_at, current_at }))
+            }
+            _ => (Verdict::Python, None),
+        }
+    }
+
+    /// The table is held for no org environment any more, so nobody re-reads its records: whoever
+    /// still holds it (a kept read) is to ask Python, which reads another. Its entries are dropped.
+    pub fn retire(&self) {
+        let mut inner = self.inner();
+        inner.retired = true;
+        inner.held.clear();
+    }
+
+    pub fn is_retired(&self) -> bool {
+        self.inner().retired
+    }
+
+    /// The entry of `key` and the number of the publish that put it in place, if one is held.
+    pub fn known(&self, key: &[String]) -> Option<(Arc<Entry<P>>, u64)> {
+        self.inner().held.get(key).map(|h| (Arc::clone(&h.entry), h.seq))
+    }
+
+    /// Let reads of `key` answer from its old copy under `old`, if the entry held is the one the
+    /// publish numbered `seq` put in place: the one the read that gives it judged. False when it
+    /// is not (none held, or one published since), and nothing is granted.
+    pub fn grant_old(&self, key: &[String], seq: u64, old: Old) -> bool {
+        match self.inner().held.get_mut(key) {
+            Some(h) if h.seq == seq => {
+                h.old = Some(old);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The permission held for `key`, lapsed or not.
+    pub fn old(&self, key: &[String]) -> Option<Old> {
+        self.inner().held.get(key).and_then(|h| h.old.clone())
+    }
+
+    /// Drop the entry of `key`: the next read of it is Python's. True when one was held.
+    pub fn forget(&self, key: &[String]) -> bool {
+        self.inner().held.remove(key).is_some()
+    }
+
+    /// Drop every entry.
+    pub fn clear(&self) {
+        self.inner().held.clear();
+    }
+
+    /// The keys a read asked about at or after `since`.
+    pub fn recent(&self, since: f64) -> Vec<Key> {
+        self.inner()
+            .held
+            .iter()
+            .filter(|(_, h)| h.judged_at >= since)
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
+    /// Of those, the ones that hold a permission to serve the old copy that has not lapsed at
+    /// `now`: a lapsed one is the next read's to give again.
+    pub fn served_old(&self, since: f64, now: f64) -> Vec<Key> {
+        self.inner()
+            .held
+            .iter()
+            .filter(|(_, h)| h.judged_at >= since && h.old.as_ref().is_some_and(|old| now < old.until))
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner().held.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.inner().held.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HERE: &str = "store-a";
+
+    fn key(name: &str) -> Key {
+        vec!["src".into(), "public".into(), name.into()]
+    }
+
+    fn landed(at: f64) -> Facts {
+        Facts {
+            completed_at: Some(at),
+            current_at: Some(at),
+            built_store: Some(HERE.into()),
+            fits: true,
+            failed: false,
+        }
+    }
+
+    fn ask(rule: Rule, protected: bool, now: f64) -> Read<'static> {
+        Read {
+            rule,
+            protected,
+            store: HERE,
+            now,
+        }
+    }
+
+    #[test]
+    fn a_timed_copy_is_fresh_up_to_its_ttl_and_not_after() {
+        let facts = landed(100.0);
+        assert_eq!(
+            verdict(&facts, None, ask(Rule::Timed(60.0), false, 160.0)),
+            Verdict::Fresh
+        );
+        assert_eq!(
+            verdict(&facts, None, ask(Rule::Timed(60.0), false, 160.5)),
+            Verdict::Python
+        );
+        assert_eq!(
+            verdict(&facts, None, ask(Rule::Timed(0.0), false, 100.0)),
+            Verdict::Fresh
+        );
+        assert_eq!(
+            verdict(&facts, None, ask(Rule::Timed(0.0), false, 100.001)),
+            Verdict::Python
+        );
+    }
+
+    #[test]
+    fn a_standing_copy_is_fresh_at_any_age_while_usable() {
+        let facts = landed(0.0);
+        assert_eq!(verdict(&facts, None, ask(Rule::Standing, false, 1e9)), Verdict::Fresh);
+        let failed = Facts {
+            failed: true,
+            ..landed(0.0)
+        };
+        assert_eq!(verdict(&failed, None, ask(Rule::Standing, false, 1.0)), Verdict::Python);
+        let unfitting = Facts {
+            fits: false,
+            ..landed(0.0)
+        };
+        assert_eq!(
+            verdict(&unfitting, None, ask(Rule::Standing, false, 1.0)),
+            Verdict::Python
+        );
+    }
+
+    fn old(until: f64, warn: bool) -> Old {
+        Old {
+            until,
+            warn,
+            state: "requested".into(),
+        }
+    }
+
+    #[test]
+    fn a_copy_in_another_store_answers_nothing() {
+        let there = Read {
+            store: "store-b",
+            ..ask(Rule::Standing, true, 1.0)
+        };
+        assert_eq!(verdict(&landed(0.0), Some(&old(1e9, false)), there), Verdict::Python);
+    }
+
+    #[test]
+    fn python_rules_are_pythons_whatever_the_facts() {
+        assert_eq!(
+            verdict(&landed(0.0), Some(&old(1e9, false)), ask(Rule::Python, true, 1.0)),
+            Verdict::Python
+        );
+    }
+
+    #[test]
+    fn a_load_protected_read_takes_any_copy_held_even_after_a_failed_build() {
+        let failed = Facts {
+            failed: true,
+            ..landed(0.0)
+        };
+        assert_eq!(verdict(&failed, None, ask(Rule::Timed(1.0), true, 1e9)), Verdict::Fresh);
+        let none = Facts::default();
+        assert_eq!(verdict(&none, None, ask(Rule::Timed(1.0), true, 1.0)), Verdict::Python);
+    }
+
+    #[test]
+    fn an_old_copy_is_served_only_until_its_permission_lapses() {
+        let facts = landed(0.0);
+        let warned = old(100.2, true);
+        assert_eq!(
+            verdict(&facts, Some(&warned), ask(Rule::Timed(1.0), false, 100.1)),
+            Verdict::Old { warn: true }
+        );
+        assert_eq!(
+            verdict(&facts, Some(&warned), ask(Rule::Timed(1.0), false, 100.2)),
+            Verdict::Python
+        );
+    }
+
+    #[test]
+    fn an_unwarned_permission_never_serves_a_failed_copy() {
+        let failed = Facts {
+            failed: true,
+            ..landed(0.0)
+        };
+        let ask_ = ask(Rule::Timed(1.0), false, 100.1);
+        assert_eq!(verdict(&failed, Some(&old(100.2, false)), ask_), Verdict::Python);
+        assert_eq!(
+            verdict(&failed, Some(&old(100.2, true)), ask_),
+            Verdict::Old { warn: true }
+        );
+    }
+
+    fn entry(at: f64, record: &'static str) -> Entry<&'static str> {
+        entry_read(at, record, 7.0)
+    }
+
+    fn entry_read(at: f64, record: &'static str, read_at: f64) -> Entry<&'static str> {
+        Entry {
+            facts: landed(at),
+            read_at,
+            record,
+        }
+    }
+
+    #[test]
+    fn the_table_judges_each_entry_and_remembers_who_asked() {
+        let table: Table<&str> = Table::new();
+        assert_eq!(
+            table.judge(&key("a"), ask(Rule::Standing, false, 1.0)).0,
+            Verdict::Python
+        );
+        assert!(table
+            .publish(key("a"), entry(0.0, "r1"), None, Some(1.0), None)
+            .is_none());
+        table.publish(key("b"), entry(0.0, "r2"), None, None, None);
+        let (v, held) = table.judge(&key("a"), ask(Rule::Timed(10.0), false, 5.0));
+        assert_eq!((v, held.map(|e| e.record)), (Verdict::Fresh, Some("r1")));
+        assert_eq!(table.recent(5.0), vec![key("a")]);
+        assert!(table.served_old(0.0, 5.0).is_empty());
+        let (_, seq) = table.known(&key("a")).unwrap();
+        assert!(table.grant_old(&key("a"), seq, old(6.0, false)));
+        assert!(!table.grant_old(&key("c"), seq, old(6.0, false)));
+        assert_eq!(table.served_old(0.0, 5.0), vec![key("a")]);
+        assert_eq!(table.old(&key("a")), Some(old(6.0, false)));
+        // A lapsed permission is no longer one being served.
+        assert!(table.served_old(0.0, 6.0).is_empty());
+        // The background reader's publish keeps when the entry was last asked about.
+        let before = table.publish(key("a"), entry(3.0, "r3"), None, None, None);
+        assert_eq!(before.map(|e| e.record), Some("r1"));
+        assert_eq!(table.recent(5.0), vec![key("a")]);
+        assert_eq!(table.old(&key("a")), None);
+        assert!(table.forget(&key("a")));
+        assert_eq!(table.len(), 1);
+        table.clear();
+        assert!(table.is_empty());
+    }
+
+    fn seq_of(table: &Table<&'static str>, name: &str) -> u64 {
+        table.known(&key(name)).unwrap().1
+    }
+
+    #[test]
+    fn a_permission_is_granted_only_onto_the_entry_its_read_judged() {
+        let table: Table<&str> = Table::new();
+        table.publish(key("a"), entry_read(0.0, "judged", 1.0), None, Some(1.0), None);
+        let judged = seq_of(&table, "a");
+        // Another read publishes the record before the grant of the read that judged the first.
+        table.publish(key("a"), entry_read(0.0, "later", 2.0), None, Some(2.0), None);
+        assert!(!table.grant_old(&key("a"), judged, old(9.0, true)));
+        assert_eq!(table.old(&key("a")), None);
+        assert!(table.grant_old(&key("a"), seq_of(&table, "a"), old(9.0, true)));
+    }
+
+    #[test]
+    fn two_entries_read_at_one_instant_are_still_two() {
+        // A coarse clock (15.6 ms ticks) gives two publishes the same read_at.
+        let table: Table<&str> = Table::new();
+        table.publish(key("a"), entry_read(0.0, "judged", 1.0), None, Some(1.0), None);
+        let judged = seq_of(&table, "a");
+        table.publish(key("a"), entry_read(0.0, "later", 1.0), None, Some(1.0), None);
+        assert!(!table.grant_old(&key("a"), judged, old(9.0, true)));
+        assert!(table
+            .publish(key("a"), entry_read(0.0, "reader", 1.0), None, None, Some(judged))
+            .is_none());
+        assert_eq!(table.known(&key("a")).map(|(e, _)| e.record), Some("later"));
+    }
+
+    #[test]
+    fn a_conditional_publish_replaces_only_the_entry_it_names() {
+        let table: Table<&str> = Table::new();
+        // Nothing held: nothing published.
+        assert!(table
+            .publish(key("a"), entry_read(0.0, "r", 1.0), None, None, Some(1))
+            .is_none());
+        assert!(table.known(&key("a")).is_none());
+        table.publish(key("a"), entry_read(0.0, "listed", 1.0), None, Some(1.0), None);
+        let listed = seq_of(&table, "a");
+        table.publish(key("a"), entry_read(5.0, "newer", 3.0), None, Some(3.0), None);
+        let newer = seq_of(&table, "a");
+        // The reader listed the entry it numbered first: the newer one stays.
+        assert!(table
+            .publish(key("a"), entry_read(0.0, "reader", 2.0), None, None, Some(listed))
+            .is_none());
+        assert_eq!(table.known(&key("a")).map(|(e, _)| e.record), Some("newer"));
+        let replaced = table.publish(key("a"), entry_read(5.0, "reader", 4.0), None, None, Some(newer));
+        assert_eq!(replaced.map(|e| e.record), Some("newer"));
+        assert_eq!(table.known(&key("a")).map(|(e, _)| e.record), Some("reader"));
+    }
+
+    fn holding(facts: Facts) -> Entry<()> {
+        Entry { facts, read_at: 0.0, record: () }
+    }
+
+    #[test]
+    fn a_read_without_python_is_told_the_copy_it_is_answered_from() {
+        let table = Table::new();
+        let verified = Facts { current_at: Some(150.0), ..landed(100.0) };
+        table.publish(key("t"), holding(verified), None, None, None);
+        let copy = Copied { completed_at: 100.0, current_at: 150.0 };
+        let timed = |now| ask(Rule::Timed(60.0), false, now);
+        assert_eq!(table.answers(&key("t"), timed(210.0)), (Verdict::Fresh, Some(copy)));
+        assert_eq!(table.recent(210.0), [key("t")]);
+        assert_eq!(table.answers(&key("t"), timed(211.0)), (Verdict::Python, None));
+        assert_eq!(table.answers(&key("other"), timed(100.0)), (Verdict::Python, None));
+        assert_eq!(table.answers(&key("t"), ask(Rule::Python, true, 100.0)), (Verdict::Python, None));
+        // The old copy, until the permission lapses.
+        let (_, seq) = table.known(&key("t")).unwrap();
+        table.grant_old(&key("t"), seq, Old { until: 211.2, warn: true, state: "failed".into() });
+        assert_eq!(table.answers(&key("t"), timed(211.0)), (Verdict::Old { warn: true }, Some(copy)));
+        assert_eq!(table.answers(&key("t"), timed(211.2)), (Verdict::Python, None));
+    }
+
+    #[test]
+    fn a_retired_table_answers_nothing_whatever_is_published_in_it_later() {
+        let table = Table::new();
+        table.publish(key("t"), holding(landed(100.0)), None, None, None);
+        let standing = ask(Rule::Standing, false, 100.0);
+        assert_eq!(table.answers(&key("t"), standing).0, Verdict::Fresh);
+        assert!(!table.is_retired());
+        table.retire();
+        assert!(table.is_retired() && table.is_empty());
+        table.publish(key("t"), holding(landed(100.0)), None, None, None);
+        assert_eq!(table.answers(&key("t"), standing), (Verdict::Python, None));
+    }
+}

@@ -369,6 +369,7 @@ async def test_run_sql_routes_through_govern_and_route(state, monkeypatch):
     import provisa.pgwire._pipeline as pipeline
 
     plan = pipeline._Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.ENGINE,
         sql="SELECT 1",
@@ -429,6 +430,7 @@ async def test_run_sql_composed_command_routes_to_pipeline(state, monkeypatch):
     import provisa.pgwire._pipeline as pipeline
 
     plan = pipeline._Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.ENGINE,
         sql="SELECT 1",
@@ -465,7 +467,12 @@ async def test_run_sql_applies_row_cap(state, monkeypatch):
 
     monkeypatch.setenv("PROVISA_MCP_MAX_ROWS", "2")
     plan = pipeline._Plan(
-        read_table_ids=(), route=Route.DIRECT, sql="SELECT 1", source_id="pg", dialect="postgres"
+        approval_asked=False,
+        read_table_ids=(),
+        route=Route.DIRECT,
+        sql="SELECT 1",
+        source_id="pg",
+        dialect="postgres",
     )
     rows = [(i,) for i in range(10)]
     monkeypatch.setattr(pipeline, "_govern_and_route", AsyncMock(return_value=plan))
@@ -509,6 +516,7 @@ async def test_explain_sql_returns_plan_without_executing(state, monkeypatch):
     import provisa.pgwire._pipeline as pipeline
 
     plan = pipeline._Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.ENGINE,
         sql="SELECT 1",
@@ -966,6 +974,7 @@ async def test_run_sql_forces_a_delivery_and_answers_its_handle(state, monkeypat
     import provisa.pgwire._pipeline as pipeline
 
     plan = pipeline._Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.ENGINE,
         sql="SELECT 1",

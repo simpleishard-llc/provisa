@@ -211,6 +211,10 @@ Inside an environment you created, you hold the Developer role's capabilities wh
 The grant is derived from `environments.created_by` at authorization time, never written into a
 grant table. Deleting the environment removes it in the same act.
 
+The model files hold each entity's steward aliases as text. You can read them there as the owner,
+even where you may not read the source column an alias came from. Elsewhere nothing changes: an
+entity's page and your queries show its aliases only if you read every source of the entity.
+
 Domain membership still limits what the owner may change. Branching changes what a member may do;
 it never changes which domains they may do it to.
 

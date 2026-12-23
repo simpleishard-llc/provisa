@@ -21,8 +21,9 @@ so the templates are prepared and exported by the very code that imports them:
 and its ``stores.env`` written (scripts/demo_stores.py up-all, run by the build job beside this).
 A sandbox tier is started on a throwaway embedded control plane under ``<work>`` -- the tier's own
 preparation (provisa.api.demo_templates), nothing of its own -- and each demo's status is asked
-until every template is ready. A template that fails to prepare, or is not ready in ``--timeout``
-seconds, fails the run by name, and so the job and the image. The tier is then stopped, so its
+until every template is ready. A template that fails to prepare fails the run by name, and so the
+job and the image; so do the templates not ready when none has changed state for ``--timeout``
+seconds. How long all of them take together is bounded by the job's own limit only. The tier is then stopped, so its
 DuckDB stores are closed, and each template is exported into ``DIR/<demo>``
 (provisa.core.template_export).
 
@@ -62,6 +63,9 @@ from provisa.core.fake_redis_server import FakeRedisServer
 
 #: How much of the tier's log a failed run shows.
 _LOG_TAIL = 200
+#: How long a run waits with no template changing state: the slowest single template of release run
+#: 51239177390, provisioning, took 10 minutes to build.
+_STALL_S = 900.0
 #: How often an open waiting for a place asks the tier's status again.
 _PLACE_POLL_S = 5.0
 #: The refusals a demo's status gives that end its preparation: it failed. A demo image's tier
@@ -275,19 +279,26 @@ def _wait_ready(
     base: str, tier: subprocess.Popen, log: Path, demos: list[str], timeout: float
 ) -> None:
     """Wait until every template of ``demos`` is ready; refused by name when one fails, the tier
-    exits, or one is not ready in ``timeout`` seconds."""
-    deadline = time.monotonic() + timeout
-    said: dict[str, str] = {}
+    exits, or no template has changed state for ``timeout`` seconds. An ask the tier does not
+    answer is no change: each template keeps the state it was last said to be in."""
+    states = dict.fromkeys(demos, "the tier is starting")
+    since = dict.fromkeys(demos, time.monotonic())
+    print(f"templates: {states}", flush=True)
     while True:
         if tier.poll() is not None:
             raise PrepareError(f"the tier exited ({tier.returncode}):\n{_tail(log)}")
+        unanswered = None
         try:
-            states = _states(base, demos)
-        except httpx.TransportError:
-            # Not listening yet: the tier is still starting; its exit and the deadline end the wait.
-            states = dict.fromkeys(demos, "the tier is starting")
-        if states != said:
+            said = _states(base, demos)
+        except httpx.TransportError as lost:
+            # Not listening yet, or too busy to answer: its exit and the stall end the wait.
+            unanswered = lost
             said = states
+        now = time.monotonic()
+        changed = [name for name in demos if said[name] != states[name]]
+        if changed:
+            since.update(dict.fromkeys(changed, now))
+            states = said
             print(f"templates: {states}", flush=True)
         failed = {name: state for name, state in states.items() if state.startswith("failed")}
         if failed:
@@ -298,10 +309,16 @@ def _wait_ready(
             )
         if all(state == "ready" for state in states.values()):
             return
-        if time.monotonic() > deadline:
-            waiting = sorted(name for name, state in states.items() if state != "ready")
+        if now - max(since.values()) >= timeout:
+            waiting = "; ".join(
+                f"{name}: {state} for {now - since[name]:.0f}s"
+                for name, state in sorted(states.items())
+                if state != "ready"
+            )
+            silent = "" if unanswered is None else f" (the tier is not answering: {unanswered!r})"
             raise PrepareError(
-                f"templates not ready in {timeout:.0f}s: {', '.join(waiting)}\n{_tail(log)}"
+                f"no template changed state in {timeout:.0f}s{silent}; not ready: {waiting}"
+                f"\n{_tail(log)}"
             )
         time.sleep(5)
 
@@ -612,7 +629,13 @@ def main(argv: list[str] | None = None) -> int:
         c.add_argument("work", type=Path)
         c.add_argument("--demos", required=True, help="the demos, comma-separated")
         c.add_argument("--init-sql", type=Path, required=True)
-        c.add_argument("--timeout", type=float, default=3600.0)
+        c.add_argument(
+            "--timeout",
+            type=float,
+            default=_STALL_S,
+            help="the longest wait, in seconds, with no template changing state; when opening, "
+            "also for a place and for a read",
+        )
         if command == "prepare":
             c.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)

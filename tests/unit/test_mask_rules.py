@@ -467,6 +467,7 @@ def test_a_member_of_a_meta_role_no_entry_matches_reads_the_complete_mask():
     }
     state = SimpleNamespace(
         entity_link_inputs=[],
+        entity_held_inputs=[],
         role_build_inputs={"role_chains": {"vip": ["vip"], "x": ["x"]}},
         masked_columns=[(1, "email", LISTED, "varchar")],
         masking_rules={},

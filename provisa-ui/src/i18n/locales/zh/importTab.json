@@ -47,6 +47,14 @@
     "port": "端口",
     "database": "数据库",
     "username": "用户名",
-    "password": "密码"
+    "password": "密码",
+    "textProposalsHeading": "建议的自然语言列 ({{count}})",
+    "textProposalsHelp": "此次导入首次注册的每个表都会读取一份样本，建议其中哪些文本列读起来是自然语言。这不会添加任何标签：在表中为列添加 natural_language 标签，才会嵌入并搜索其文本。",
+    "textProposalTable": "表",
+    "textProposalColumns": "自然语言列",
+    "textProposalFailed": "无法读取样本：{{error}}",
+    "textProposalNotRead": "此数据源不提供样本，因此没有建议。",
+    "textProposalSourceDeclares": "其数据源自行声明其自然语言列。",
+    "textProposalSuggestsKey": "样本建议使用 {{column}}。"
   }
 }

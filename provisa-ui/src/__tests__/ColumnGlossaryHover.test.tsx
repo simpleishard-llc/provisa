@@ -58,6 +58,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
     {
       table_id: 10,
       column_name: "amount",
+      column_alias: null,
       source_id: "pet-store-pg",
       schema_name: "public",
       table_name: "orders",

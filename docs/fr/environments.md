@@ -215,6 +215,11 @@ Dans un environnement que vous avez créé, vous détenez les capacités du rôl
 L'octroi est dérivé d'`environments.created_by` au moment de l'autorisation, jamais écrit dans une
 table d'octrois. Supprimer l'environnement le retire du même geste.
 
+Les fichiers du modèle contiennent, sous forme de texte, les alias d'intendant de chaque entité. En tant que
+propriétaire, vous pouvez les y lire, même si vous n'avez pas le droit de lire la colonne source d'où vient un
+alias. Ailleurs, rien ne change : la page d'une entité et vos requêtes n'affichent ses alias que si vous lisez
+toutes les sources de l'entité.
+
 L'appartenance aux domaines limite toujours ce que le propriétaire peut modifier. Créer une branche
 change ce qu'un membre peut faire ; cela ne change jamais à quels domaines il peut le faire
 .

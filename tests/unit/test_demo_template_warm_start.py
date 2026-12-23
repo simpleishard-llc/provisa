@@ -292,6 +292,7 @@ _NOT_ORG_SCHEMA_DDL = {
     "api/_ontology_quality_views.py": "built-in views every runtime build makes again (startup_seed._seed_view)",
     "api/_pg_catalog_views.py": "built-in views every runtime build makes again (startup_seed._seed_view)",
     "api/startup_seed.py": "built-in views every runtime build makes again (startup_seed._seed_view)",
+    "api/view_commands.py": "names the provisa.create_view system command; a model edit, no DDL",
     "core/schema_create.py": "creates the schema its caller names, under a lock; no table",
     "core/schema_admin.py": "the platform plane, never an org's schema",
     "core/boot_lock.py": "the platform plane's boot lock",
@@ -356,6 +357,7 @@ _NOT_ORG_SCHEMA_DDL = {
     "federation/materialize_broker.py": "replicas in the materialization store (data)",
     "federation/mssql_warehouse_runtime.py": "a warehouse engine",
     "federation/pg_runtime.py": "a pg engine's views of a source",
+    "federation/placed_rows.py": "names CREATE TABLE in its docstrings",
     "federation/replica_target.py": "replicas in their store (data)",
     "federation/replica_target_warehouse.py": "replicas in a warehouse (data)",
     "federation/session_rows.py": "indexes of a replica (data)",
@@ -628,7 +630,7 @@ async def test_a_regions_tiers_finished_template_is_recorded_and_not_replaced_at
     async def _all_landed(_rt):
         return 1, [], 1, ""
 
-    async def _no_failed_runs(_demo, _org_id):
+    async def _no_failed_runs(*_args):
         return []
 
     monkeypatch.setattr("provisa.api.demo_region_seed.regional", lambda: True)
@@ -641,6 +643,7 @@ async def test_a_regions_tiers_finished_template_is_recorded_and_not_replaced_at
     monkeypatch.setattr(demo_templates, "profile_template", _no_failed_runs)
     monkeypatch.setattr(demo_templates, "template_seed", lambda _org: object())
     monkeypatch.setattr(demo_templates, "build_entities", _no_failed_runs)
+    monkeypatch.setattr(demo_templates, "entity_views_unbuilt", _no_failed_runs)
     monkeypatch.setattr(demo_templates, "_ready_hooks", [])
     monkeypatch.setattr("provisa.api.demo_synthetic.prepare", _nothing)
     monkeypatch.setattr("provisa.api.demo_synthetic.synthetic_envs", lambda _envs: [])

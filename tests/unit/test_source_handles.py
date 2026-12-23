@@ -76,6 +76,7 @@ class _State:
 
 def _plan(state: _State, source_id: str, sql: str = "SELECT 1 AS x", **kw: Any) -> Any:  # noqa: ANN401
     return _pipeline._Plan(
+        approval_asked=False,
         route=Route.DIRECT,
         sql=sql,
         source_id=source_id,

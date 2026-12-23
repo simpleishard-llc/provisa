@@ -1885,7 +1885,23 @@ def provisa_server(_reserve_flight_port):
 
 
 @pytest.fixture
-def otel_spans():
+def sdk_request_spans():
+    """REQ-2442: request spans are the OpenTelemetry SDK's for the test, put back after it. A
+    process that set up OTel (setup_otel, from any earlier test in the worker) records its request
+    spans with the span recorder, which no SDK processor is given; a test that reads request spans
+    from an SDK provider's exporter reads the SDK's."""
+    from provisa import otel_compat
+
+    recorded = otel_compat._recorded_sample
+    otel_compat.use_span_recorder(None)
+    try:
+        yield
+    finally:
+        otel_compat._recorded_sample = recorded
+
+
+@pytest.fixture
+def otel_spans(sdk_request_spans):
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor

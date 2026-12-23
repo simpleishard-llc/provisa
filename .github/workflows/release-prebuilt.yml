@@ -198,6 +198,30 @@ jobs:
         with:
           phase: prime
 
+      # zaychik's Dockerfile resolves its Maven plugins in a go-offline layer. A bare docker build
+      # asked Maven Central for every one on every release and was refused with HTTP 429 (Build
+      # Provisa Packages run 51221218493, maven-dependency-plugin 3.11.0). The gha layer cache keeps
+      # that layer between runs (one scope per platform: a scope holds one manifest). The builder
+      # is not made the default (use: false): the app image and wheel builds below stay on the
+      # docker driver, which loads what they build into the image store they save from.
+      - name: Set up Docker Buildx for the zaychik build
+        id: buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          use: false
+
+      - name: Build the zaychik image
+        uses: docker/build-push-action@v6
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: ./zaychik
+          platforms: linux/arm64
+          load: true
+          provenance: false
+          cache-from: type=gha,scope=zaychik-image-arm64
+          cache-to: type=gha,scope=zaychik-image-arm64,mode=max
+          tags: provisa/zaychik:local
+
       - name: Pull core images and build zaychik
         env:
           DUCKDB_EXT_WHEELS: ${{ runner.temp }}/duckdb-ext-wheels
@@ -233,7 +257,6 @@ jobs:
           mkdir -p trino-inner
           docker save --platform linux/arm64 trinodb/trino:481 | gzip -9 > trino-inner/trino-481.tar.gz
           tar -czf "trino-image/${{ needs.metadata.outputs.trino_image_name }}" -C trino-inner trino-481.tar.gz
-          docker build --platform linux/arm64 -t provisa/zaychik:local ./zaychik
           docker save --platform linux/arm64 provisa/zaychik:local | gzip -9 > images/zaychik-local.tar.gz
           # App image in the core-images tarball so the Docker tier can docker load it
           # on demand (macOS/arm64) — no in-VM/host build needed.
@@ -350,6 +373,30 @@ jobs:
         with:
           phase: prime
 
+      # zaychik's Dockerfile resolves its Maven plugins in a go-offline layer. A bare docker build
+      # asked Maven Central for every one on every release and was refused with HTTP 429 (Build
+      # Provisa Packages run 51221218493, maven-dependency-plugin 3.11.0). The gha layer cache keeps
+      # that layer between runs (one scope per platform: a scope holds one manifest). The builder
+      # is not made the default (use: false): the app image and wheel builds below stay on the
+      # docker driver, which loads what they build into the image store they save from.
+      - name: Set up Docker Buildx for the zaychik build
+        id: buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          use: false
+
+      - name: Build the zaychik image
+        uses: docker/build-push-action@v6
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: ./zaychik
+          platforms: linux/amd64
+          load: true
+          provenance: false
+          cache-from: type=gha,scope=zaychik-image
+          cache-to: type=gha,scope=zaychik-image,mode=max
+          tags: provisa/zaychik:local
+
       - name: Pull core images (amd64), build zaychik and provisa
         env:
           DUCKDB_EXT_WHEELS: ${{ runner.temp }}/duckdb-ext-wheels
@@ -384,7 +431,6 @@ jobs:
           mkdir -p trino-inner
           docker save --platform linux/amd64 trinodb/trino:481 | gzip -9 > trino-inner/trino-481.tar.gz
           tar -czf "trino-image/${{ needs.metadata.outputs.trino_image_amd64_name }}" -C trino-inner trino-481.tar.gz
-          docker build --platform linux/amd64 -t provisa/zaychik:local ./zaychik
           docker save --platform linux/amd64 provisa/zaychik:local | gzip -9 > images/zaychik-local.tar.gz
           docker build --platform linux/amd64 \
             --build-context pyodide-downloads="$PROVISA_NOTEBOOK_DOWNLOADS" \
@@ -602,7 +648,7 @@ jobs:
   # ── Windows build jobs ───────────────────────────────────────────────────────
 
   build-ui-dist:
-    name: Build provisa-ui dist (Linux, for Windows native tier)
+    name: Build provisa-ui dist (for every installer)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

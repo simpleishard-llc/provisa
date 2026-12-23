@@ -74,8 +74,25 @@ def catalog() -> list[dict[str, str | bool]]:
     return out
 
 
-def format_for(name: str, pattern: str | None = None, record_start: str | None = None) -> Format:
-    """The format a source names; ``regex`` takes the source's pattern and record start."""
+#: The format that is read by the server's own setting for how a line begins (REQ-2451).
+LINE_PREFIX_FORMAT = "postgresql_stderr"
+
+
+def format_for(
+    name: str,
+    pattern: str | None = None,
+    record_start: str | None = None,
+    line_prefix: str | None = None,
+) -> Format:
+    """The format a source names; ``regex`` takes the source's pattern and record start, and
+    PostgreSQL's plain log its server's log_line_prefix (PostgreSQL's default where none is
+    given, as the server's is)."""
+    if line_prefix is not None:
+        if name != LINE_PREFIX_FORMAT:
+            raise ValueError(f"the {name} format takes no log_line_prefix")
+        from provisa.logparse.presets.databases import pg_stderr
+
+        return pg_stderr(line_prefix)
     if name == "regex":
         if not pattern:
             raise ValueError("the regex format needs a pattern")

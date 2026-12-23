@@ -85,8 +85,9 @@ def test_a_shard_runs_only_its_files():
     cmd = run_lane.command("core", f"2/{total}", [])
     files = run_lane.pack(run_lane.lane_files("core"), run_lane.recorded_seconds("core"), total)[1]
     assert cmd[3 : 3 + len(files)] == files
-    cmd = run_lane.command("app", "2/2", [])
-    files = run_lane.shard(run_lane.test_files(("tests/integration", "tests/steps")), 2, 2)
+    total = run_lane.SUITE["app"][0]
+    cmd = run_lane.command("app", f"{total}/{total}", [])
+    files = run_lane.pack(run_lane.lane_files("app"), run_lane.recorded_seconds("app"), total)[-1]
     assert cmd[3 : 3 + len(files)] == files
     assert "--durations=50" in cmd
 
@@ -99,7 +100,10 @@ def test_all_is_every_suite_lane_with_its_shards(monkeypatch):
     assert [m["shard"] for m in include if m["lane"] == "core"] == [
         f"{k}/{core}" for k in range(1, core + 1)
     ]
-    assert [m["shard"] for m in include if m["lane"] == "app"] == ["1/2", "2/2"]
+    app = run_lane.SUITE["app"][0]
+    assert [m["shard"] for m in include if m["lane"] == "app"] == [
+        f"{k}/{app}" for k in range(1, app + 1)
+    ]
     assert {"lane": "kafka", "shard": "", "timeout": 90} in include
     assert not [m for m in include if m["lane"] in ("cluster", *_runner().LIVE)]
 
@@ -158,12 +162,12 @@ def _suite_job() -> dict:
 
 def _suite_steps() -> list[dict]:
     """The steps a suite lane runs: the suite's matrix job IS the one lane workflow (lane.yml),
-    called with the Splunk CIM cache, the plugin cache and the image cache switched on."""
+    called with the Splunk CIM cache and the plugin cache switched on."""
     import yaml
 
     suite = _suite_job()
     assert suite["uses"] == LANE
-    for switch in ("trino-plugins", "image-cache", "splunk-cim-cache", "client", "odbc"):
+    for switch in ("trino-plugins", "splunk-cim-cache", "client", "odbc"):
         assert suite["with"][switch] is True, switch
     lane = yaml.safe_load((REPO / ".github" / "workflows" / "lane.yml").read_text())
     return lane["jobs"]["lane"]["steps"]
@@ -619,8 +623,8 @@ def test_every_collecting_job_loads_the_zaychik_image_before_its_lane(job):
     if job == "suite":
         assert _suite_job()["with"]["zaychik-image"] is True
         assert steps[at]["if"] == "inputs.zaychik-image"
-        # After the lane's own image cache, whose zaychik:latest may be from an older zaychik/.
-        assert names.index("Load images") < at
+        # No lane image cache loads a zaychik:latest from an older zaychik/ over it (REQ-1989).
+        assert "Load images" not in names
     else:
         assert "trino-plugins" in _lanes_workflow()["jobs"][job]["needs"]
 

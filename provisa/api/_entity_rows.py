@@ -123,10 +123,13 @@ def rows_sql(entity: str, search: RowSearch | None) -> str:
     return select.order_by(*order).limit(ROWS_SHOWN + 1).sql(dialect="postgres")
 
 
-async def _search_of(conn: "Connection", entity: str, text: str) -> RowSearch | None:
+async def _search_of(conn: "Connection", entity: str, text: str, role: str) -> RowSearch | None:
     """``text`` as entity ``entity``'s values are normalized; None where no value can hold it: it
-    is a negative alias, or normalizes to nothing under every rule."""
-    built = await store.entity_for_build(conn, entity)
+    is a negative alias, or normalizes to nothing under every rule. An alias finds a row for a role
+    shown the entity's aliases alone (REQ-2281, amended 2026-12-14)."""
+    from provisa.api._entity_admission import built_as_told
+
+    built = await built_as_told(conn, role, entity)
     name = await store.normalize_value(conn, built.name_rules, text)
     if name is not None and name in built.negative_aliases:
         return None
@@ -155,11 +158,13 @@ async def find_rows(pool: "Database", entity: str, text: str, role: str) -> dict
     async with pool.acquire() as acquired:
         conn = cast("Connection", acquired)
         if text.strip():
-            search = await _search_of(conn, entity, text)
+            search = await _search_of(conn, entity, text, role)
             if search is None:
                 return {"rows": [], "more": False}
         else:
-            await store.entity_for_build(conn, entity)
+            from provisa.api._entity_admission import built_as_told
+
+            await built_as_told(conn, role, entity)  # refuses one the store cannot build
             search = None
     rows = await _governed(rows_sql(entity, search), role)
     return {

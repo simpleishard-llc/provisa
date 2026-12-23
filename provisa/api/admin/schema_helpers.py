@@ -28,7 +28,7 @@ import httpx
 
 from sqlalchemy import func, or_, select
 
-from provisa.core.class_identifiers import projected_keys
+from provisa.core.class_identifiers import projected_keys_of
 from provisa.core.http_failure import describe_http_failure
 from provisa.api.rebuild_trace import passes_on
 from provisa.core.org_settings import graphql_remote_max_rows
@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 from provisa.api_source.openapi_endpoint import normalize_op_id
 from provisa.core.ir_types import measured_type
 from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.api.admin._table_reads import TableReads
 from provisa.api.admin.types import (
     ComputedColumnType,
     ImplicitMeasureType,
@@ -300,6 +301,8 @@ class TableListing:
     # OpenAPI source -> why its document could not be read: its tables are listed all the same,
     # saying so, since one source out of reach fails no listing.
     endpoint_errors: dict[str, str] = field(default_factory=dict)
+    # What the set's lazily resolved fields read, once for the set when one is first asked for.
+    reads: TableReads = field(default_factory=TableReads)
 
 
 #: Each OpenAPI source's operations, parsed once per spec it holds: (that spec, its queries).
@@ -395,9 +398,10 @@ async def table_listing(conn, rows: list[dict]) -> TableListing:
         endpoint_errors=endpoint_errors,
         withdrawn_sources=frozenset(r.id for r in source_rows if r.withdrawn),
         projected_keys={
-            r["id"]: frozenset(await projected_keys(conn, r["id"]))
-            for r in rows
-            if r.get("view_sql")
+            view_id: frozenset(keys)
+            for view_id, keys in (
+                await projected_keys_of(conn, [r["id"] for r in rows if r.get("view_sql")])
+            ).items()
         },
     )
 
@@ -561,6 +565,7 @@ async def _fetch_table_with_columns(
         role_ttl=[
             RoleTtlType(role=role, ttl=ttl) for role, ttl in dict(row["role_ttl"]).items()
         ],  # REQ-1907
+        log=row["log"],  # REQ-2451
         root_fields=RootFieldsType(**dict(row["root_fields"])),  # REQ-194, REQ-627
         paging_kind=_paging_kind,  # REQ-318
         pagination=paging_type(row["pagination"]),
@@ -617,6 +622,7 @@ async def _fetch_table_with_columns(
         delta=_delta_type_from_row(row.get("delta")),  # REQ-874
         implicit_measures=implicit_measures,  # REQ-1360
         implicit_dimensions=implicit_dimensions,  # REQ-1360
+        reads=listing.reads,
     )
 
 

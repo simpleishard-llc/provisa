@@ -83,6 +83,33 @@
       "zeek_json": "Zeek (JSON) – journal",
       "suricata_eve": "Suricata EVE JSON",
       "snort_fast": "Snort alert (fast)"
+    },
+    "formatByName": "D'après le nom du fichier",
+    "preset": "Journal",
+    "presetHelp": "Un journal que Provisa connaît : son format ou sa table, et les colonnes qui disent ce qui a été exécuté, quand et par qui. Choisissez la première entrée pour tout autre journal.",
+    "describes": "Décrit",
+    "describesHelp": "L'identifiant de la base de données dont c'est le journal. Quand une source est enregistrée sous cet identifiant, le journal lui est proposé avec ses lignes.",
+    "heldNote": "Le journal d'une source enregistrée s'active depuis cette source :",
+    "heldLink": "Sources",
+    "ownLog": "Lire le journal des requêtes de cette source",
+    "ownLogHelp": "Ce qui a été exécuté sur cette source, quand et par qui, dans une table à part. Une fois désactivé, les lignes déjà lues restent.",
+    "ownLogTable": "Table du journal",
+    "neverRead": "{{table}} : pas encore lue",
+    "lastRead": "{{table}} : {{rows}} lignes, dernière lecture {{at}}",
+    "offer": "La source {{source}} lit le journal de cette base de données. Rattachez le journal à cette source pour conserver sa table, ses lignes et sa position de lecture.",
+    "attach": "Rattacher le journal",
+    "linePrefix": "Préfixe de ligne",
+    "linePrefixHelp": "Le log_line_prefix du serveur, pour ses fichiers journaux simples ; laissez vide pour la valeur par défaut de PostgreSQL.",
+    "ownLogin": "Utiliser un identifiant distinct pour ce journal",
+    "ownLoginHint": "Sert uniquement à lire ce journal.",
+    "username": "Nom d'utilisateur",
+    "password": "Mot de passe",
+    "passwordHint": "Une référence à un secret enregistré.",
+    "warehouse": "Warehouse",
+    "role": "Rôle",
+    "presets": {
+      "none": "Autre : choisir son format",
+      "postgresql": "Journal des instructions PostgreSQL"
     }
   }
 }

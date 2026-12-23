@@ -13,7 +13,8 @@
 The governed, admitted mutation is never run on the source. What it would write is read first,
 through the one pipeline as the same role -- so the row filter and the environment's already kept
 mutations apply -- under what the approval hook answered for the mutation, which is asked for once
-(REQ-203) -- and kept in the table's change log (:mod:`provisa.core.env_changes`):
+and whose filter holds on every table read (REQ-203) -- and kept in the table's change log
+(:mod:`provisa.core.env_changes`):
 
 * INSERT: each row it supplies, as a new version of its key;
 * UPDATE: each row its WHERE reaches, with its SET expressions applied, as a new version;
@@ -31,6 +32,7 @@ A table written this way needs a primary key, by which the versions are applied.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -47,6 +49,11 @@ class KeptMutation:
     table_id: int
     role_id: str
     params: list | None
+    # REQ-203: the row rules the approval hook's filter gave the mutation, by table; None where it
+    # added none. ``statement`` holds the target's alone: its reads are governed with them all.
+    approval_rules: Mapping[int, Any] | None = None
+    # The session variables the mutation's caller gave out of band; None: the role's own.
+    session_vars: dict[str, str] | None = None
 
 
 #: A read that says what a write gives: its statement (None: nothing to read), the kept op, the
@@ -204,9 +211,15 @@ async def keep(mutation: KeptMutation, state: Any) -> Any:
         rows: list[dict[str, Any]] = []
         if read is not None:
             # A view's own rules stand in it under governance's names: Provisa's own (REQ-266).
-            # REQ-203: the mutation was asked for, and any filter the hook added is in its tree.
+            # REQ-203: the mutation was asked for, and any filter the hook added to it holds on
+            # every table read here.
             plan = await govern_own_statement(
-                read, mutation.role_id, params=mutation.params, approved=True
+                read,
+                mutation.role_id,
+                params=mutation.params,
+                session_vars=mutation.session_vars,
+                approved=True,
+                approval_rules=mutation.approval_rules,
             )
             result = await _execute_plan(plan, state)
             rows = [dict(zip(given, r, strict=True)) for r in result.rows]

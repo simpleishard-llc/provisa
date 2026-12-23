@@ -50,6 +50,7 @@ import { useAuth } from "../context/AuthContext";
 import { SchemaDiscovery } from "../components/SchemaDiscovery";
 import { TagControl } from "../components/TagControl";
 import { refusalError, requestFailed, serverMessage } from "../i18n/serverMessage";
+import { showLogNotes } from "./sources/logNotes";
 import { TableMappingBuilder } from "../components/TableMappingBuilder";
 import type { TableMapping } from "../components/TableMappingBuilder";
 import type { Source } from "../types/admin";
@@ -87,6 +88,8 @@ import { sparqlCredentials, sparqlMappingJson } from "./sources/sparqlReasoner";
 import { GOOGLE_WORKSPACE, gwMapping } from "./sources/googleWorkspace";
 import { MICROSOFT_365, m365Mapping } from "./sources/microsoft365";
 import { LOGS, logsMapping } from "./sources/logs";
+import { HeldLogOffer } from "./sources/HeldLogOffer";
+import { holdsLog, mappingWithHeldLog } from "./sources/heldLog";
 import { COSMOSDB, cosmosHints } from "./sources/cosmosdb";
 import { JDBC_SOURCE, jdbcSourceHints } from "./sources/jdbcSource";
 import { ODATA_SOURCE, odataMappingJson } from "./sources/odataSource";
@@ -156,6 +159,7 @@ import { PanelActions, SplitPane } from "../components/list/SplitPane";
 import { useRememberedDetail } from "../components/list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../components/list/leftOut";
 import { CountStrip } from "../components/list/CountStrip";
+import { FilterLine } from "../components/list/FilterLine";
 import { statusNarrowing, useStatusFilter } from "../components/list/statusFilter";
 import { PageLoading } from "../components/PageLoading";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
@@ -584,6 +588,7 @@ export function SourcesPage() {
       port: getDefaultPort(type),
       description: "",
       changeSignal,
+      log: undefined, // REQ-2451: another type's log is read by other settings
       ...(offered ? connectorFormValues(offered) : {}),
     };
     // REQ-1923: Wikidata fills its endpoint and scheduled replication.
@@ -832,6 +837,7 @@ export function SourcesPage() {
         cacheEnabled: _ce,
         replicate: _rep,
         region: _region, // REQ-1921: saved on its own (setSourceRegion)
+        log: heldLog, // REQ-2451: saved in the source's mapping
         ...coreForm
       } = heldForm;
       // Warehouse-specific extras that host/port/database/username/password can't carry
@@ -997,7 +1003,13 @@ export function SourcesPage() {
                                           ? JSON.stringify(
                                               hiveMapping(form.type, authType, authFields),
                                             )
-                                          : undefined;
+                                          : holdsLog(form.type) // REQ-2451
+                                            ? mappingWithHeldLog(
+                                                form.type,
+                                                editingSourceId ? editingSourceMappingJson : null,
+                                                heldLog,
+                                              )
+                                            : undefined;
       const sourcePayload = {
         ...coreForm,
         ...authCredentials,
@@ -1086,6 +1098,7 @@ export function SourcesPage() {
         }
         const result = await updateSource({ ...sourcePayload, id: effectiveId });
         if (!result.success) throw refusalError(result);
+        showLogNotes(result);
         // REQ-1921: the region its new tables start in, saved on its own when it changed.
         const savedRegion = sources.find((s) => s.id === effectiveId)?.region ?? null;
         if (form.region !== savedRegion) {
@@ -1096,6 +1109,7 @@ export function SourcesPage() {
         // REQ-1921: a new source's region is created with it.
         const createResult = await createSource({ ...sourcePayload, region: form.region });
         if (!createResult.success) throw refusalError(createResult);
+        showLogNotes(createResult);
       }
       const created = editingSourceId ? null : form.id.trim();
       if (created) keepFolderAs(created); // REQ-2121
@@ -1423,6 +1437,10 @@ export function SourcesPage() {
     // A source read is a registered source, as one being edited is.
     editingSourceId: editingSourceId ?? (showForm ? null : readSeeded),
     takenSourceIds: new Set(sources.map((s) => s.id)),
+    onOpenHolder: (id) => {
+      handleCancelForm();
+      detail.open(id, { tab: "settings" });
+    },
     cdc,
     setCdc,
     domainsEnabled,
@@ -1871,6 +1889,9 @@ export function SourcesPage() {
                 />
               </PanelStrip>
             )}
+            {editingSourceId !== s.id && holdsLog(s.type) && !s.isSystem && (
+              <HeldLogOffer key={s.id} sourceId={s.id} onAttached={load} />
+            )}
             {/* REQ-2366: a panel with one section fits as it is, without tabs. */}
             {shown.length > 1 && (
               <PanelStrip>
@@ -1951,10 +1972,30 @@ export function SourcesPage() {
           hidden={regionHidden}
           error={regionError}
         />
-        <FilterInput
-          value={sourceSearch}
-          onChange={updateSearch}
-          placeholder={t("sourcesPage.filterPlaceholder")}
+        {/* REQ-2277 (amended 2026-12-22): the status pills on the filter's line. */}
+        <FilterLine
+          filter={
+            <FilterInput
+              value={sourceSearch}
+              onChange={updateSearch}
+              placeholder={t("sourcesPage.filterPlaceholder")}
+            />
+          }
+          counts={
+            <CountStrip
+              items={countedSources}
+              status={{
+                of: sourceStatusOf,
+                values: [
+                  { value: "active", label: t("sourcesPage.active") },
+                  { value: "withdrawn", label: t("sourcesPage.withdrawn"), color: "gray" },
+                ],
+                active: sourceStatus,
+                onSelect: setSourceStatus,
+              }}
+              testId="sources-counts"
+            />
+          }
         />
         <PageActions>
           {/* Not shown while its form is open: the panel has its own close. */}
@@ -2010,19 +2051,6 @@ export function SourcesPage() {
         }}
         list={
           <>
-            <CountStrip
-              items={countedSources}
-              status={{
-                of: sourceStatusOf,
-                values: [
-                  { value: "active", label: t("sourcesPage.active") },
-                  { value: "withdrawn", label: t("sourcesPage.withdrawn"), color: "gray" },
-                ],
-                active: sourceStatus,
-                onSelect: setSourceStatus,
-              }}
-              testId="sources-counts"
-            />
             {/* REQ-1587: the page owns the vertical scroll, so the table's own scroller is the plain
                 horizontal one — a Table.ScrollContainer would become the scrollport the header sticks to
                 and, growing to its content, would never scroll vertically. */}

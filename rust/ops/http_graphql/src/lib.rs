@@ -1,9 +1,9 @@
 // REQ-2404: the HTTP GraphQL adapter (docs/arch/compiled-operations.md, sections 7 and 8).
 //
-// What does not depend on GraphQL or HTTP is one core (core/), which each front uses: GraphQL over
-// HTTP is the first.
+// What does not depend on GraphQL, SQL or HTTP is one core (core/), which each front uses: GraphQL
+// over HTTP (answer.rs) is the first, SQL over HTTP (sql.rs) the second.
 //
-// It answers a `POST /data/graphql` whose plan is kept, on the listener's thread, without the GIL:
+// It answers a `POST /data/graphql` or `POST /data/sql` whose plan is kept, on the listener's thread, without the GIL:
 // the principal (ops_token), the plan (ops_plans), each root field's values (ops_bind), its
 // statement (ops_pgexec), its rows as JSON (json_encoder) and its audit records (ops_audit). A read
 // that opted into the response cache is answered by the answer kept there (ops_redis). It
@@ -27,19 +27,26 @@ mod json;
 #[cfg(unix)]
 mod sending;
 #[cfg(unix)]
+mod sql;
+#[cfg(unix)]
 mod written;
+// Python's own path counts in it too, wherever it runs.
+pub mod rate;
 
 #[cfg(unix)]
 pub use answer::{Answer, Outcome};
 #[cfg(unix)]
 pub use crate::core::{
-    Cancel, Client, Connection, Connections, Encoder, Fault, Part, Pending, Recorder, Run, Said, Started, Statements,
+    Cancel, Client, Connection, Connections, Encoder, Fault, Judges, Part, Pending, Recorder, Replica, Run, Said, Started, Statements,
     Thrown, Unwritten, Writing,
 };
 #[cfg(unix)]
-pub use front::{Adapter, Cached, CachedTimes, Field, Front, HitHeaders, LogLine, Org, Reads, Secured, Seen, Served, Tracer};
+pub use front::{
+    Adapter, Answers, Cached, CachedTimes, Field, Front, LogLine, Org, Piece, Rate, Reads, Secured, Seen, Served,
+    Statement, Tracer, Written, RATE_WINDOW_S,
+};
 #[cfg(unix)]
-pub use http::{next, Ask, Next, FAILURE_HEADER};
+pub use http::{next, Ask, Next, Surface, FAILURE_HEADER};
 
 #[cfg(feature = "python")]
 pub mod python;

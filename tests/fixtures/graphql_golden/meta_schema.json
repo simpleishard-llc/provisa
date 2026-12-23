@@ -1135,6 +1135,13 @@
     {
      "fields": [
       {
+       "name": "columnAlias",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
        "name": "columnKey",
        "type": {
         "kind": "SCALAR",
@@ -1171,6 +1178,13 @@
       },
       {
        "name": "sourceId",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "tableAlias",
        "type": {
         "kind": "SCALAR",
         "name": "String"

@@ -28,9 +28,16 @@ What is timed, after the same-rows gate passes for every form (``gate``; nothing
 * throughput: each form at each of ``CONCURRENCY`` concurrent connections for ``WINDOW_S``
   seconds after ``WARMUP_S`` seconds discarded, requests a second and p50/p95/p99, uncached and
   (Provisa) cached. A step whose load generator nearly fills its cores is marked client-limited;
-* the seeded mixed workload (mixed_workload, internal analysis): one seeded request sequence of
-  flat reads, filters and joins at 1 to 10k rows, the same on every product, then each cell
-  alone: p50, p99 and CPU per request per shape and bucket, and the interference ratio.
+* the seeded mixed workload (mixed_workload): one seeded request sequence of flat reads, filters
+  and joins at 1 to 10k rows, every request's value drawn from its connection's stream (a zone, a
+  first trip id) so that the variables change from request to request, the same on every
+  product, then each cell alone: p50, p99 and CPU per request per shape and bucket, and the
+  interference ratio. Every distinct drawn value is gated on every product before timing; the
+  result counts them (``distinct_variable_sets``).
+
+Each throughput step keeps a seeded sample of its answers' times (``KEPT_SAMPLES``, all of them when
+fewer) and its timeouts, which the margin of error of the rounds resamples (timing_rounds.py,
+margin.py); a sample in place of every answer only widens the interval.
 
 Every product is started in one published configuration (configurations.py, ``--configuration``):
 lean, or observed, with its query log and OpenTelemetry export on. The result names it.
@@ -53,6 +60,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
 import subprocess
 import sys
@@ -88,9 +96,14 @@ COMPILE_SIZE = 10
 CLIENT_LIMIT_SHARE = 0.9
 REQUEST_TIMEOUT = httpx.Timeout(600.0, connect=30.0)
 ERROR_SAMPLES = 3
+# The answers' times a throughput step keeps for the margin of error, drawn with a seed.
+KEPT_SAMPLES = 2000
 # The bytes of an answer's ends read for a GraphQL ``errors`` member, which a product may put
 # before or after ``data``.
 ERRORS_SCAN = 4096
+# The bytes of an answer a step keeps when its size is not the gate's, beside the same bytes of
+# one that was: what tells a changed rendering from changed rows.
+MISMATCH_BYTES = 65536
 # The saturating warm-up that proves every product uses every CPU it is given (cores.py): the forms
 # up to this many rows.
 CORES_SIZE = 100
@@ -131,16 +144,42 @@ def request_body(form: cc.Form, product: str, mode: str) -> dict[str, Any]:
     return {"query": query, "variables": dict(spelling.variables)}
 
 
+def data_size(body: bytes) -> int:
+    """The bytes of an answer before its closing ``extensions`` member, all of them when it has
+    none. Provisa ends every answer with the request's phase timings (REQ-2441,
+    ``extensions.timings``), whose figures change in width from one request to the next; the
+    rows before them do not."""
+    at = body.rfind(b',"extensions":', max(0, len(body) - ERRORS_SCAN))
+    return len(body) if at < 0 else at
+
+
 def answer_failure(status: int, body: bytes, expect_bytes: int) -> str | None:
     """Why one timed answer does not count, None when it does: a status other than 200, a GraphQL
-    ``errors`` member, or a size other than the answer the gate checked."""
+    ``errors`` member, or a size before its ``extensions`` (``data_size``) other than that of the
+    answer the gate checked."""
     if status != 200:
         return f"HTTP {status}"
     if b'"errors"' in body[:ERRORS_SCAN] or b'"errors"' in body[-ERRORS_SCAN:]:
         return f"GraphQL errors: {body[:300].decode(errors='replace')}"
-    if len(body) != expect_bytes:
-        return f"answer of {len(body)} bytes, the gate's was {expect_bytes}"
+    if data_size(body) != expect_bytes:
+        return f"answer of {data_size(body)} bytes before its extensions, the gate's was {expect_bytes}"
     return None
+
+
+def expected_size(
+    url: str,
+    body: Mapping[str, Any],
+    headers: Mapping[str, str],
+    failure: Callable[[int, bytes], str | None],
+) -> int:
+    """One answer's ``data_size``, which every timed answer of the same request must have; an
+    answer ``failure`` refuses stops the run."""
+    with httpx.Client(timeout=REQUEST_TIMEOUT) as client:
+        _, status, content = timed_request(client, url, body, headers)
+    why = failure(status, content)
+    if why is not None:
+        raise RuntimeError(f"request failed: {why}")
+    return data_size(content)
 
 
 def timed_request(
@@ -214,6 +253,9 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
     lock = threading.Lock()
     latencies: list[float] = []
     errors: list[str] = []
+    timeouts = [0]
+    # the first answer of the gate's size and the first of another size, each cut short
+    kept: dict[str, str] = {}
     # every answer finished from the go time on, the warm-up's and the window's: the requests the
     # product's and PostgreSQL's CPU over the whole step is shared by
     answered = [0]
@@ -225,8 +267,15 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
             try:
                 ms, status, body = timed_request(client, spec["url"], spec["body"], spec["headers"])
                 failure = answer_failure(status, body, spec["expect_bytes"])
+                which = "matched" if failure is None else "mismatched"
+                if status == 200 and which not in kept:
+                    with lock:
+                        kept.setdefault(which, body[:MISMATCH_BYTES].decode(errors="replace"))
             except httpx.HTTPError as exc:
                 ms, failure = 0.0, f"connection: {type(exc).__name__}: {exc}"
+                if isinstance(exc, httpx.TimeoutException) and measure_at <= time.monotonic():
+                    with lock:
+                        timeouts[0] += 1
             done = time.monotonic()
             with lock:
                 answered[0] += 1
@@ -250,7 +299,33 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
         t.join()
     for c in clients:
         c.close()
-    return {"latencies_ms": latencies, "errors": errors, "cpu_s": cpu_s, "answered": answered[0]}
+    return {
+        "latencies_ms": latencies,
+        "errors": errors,
+        "cpu_s": cpu_s,
+        "answered": answered[0],
+        "timeouts": timeouts[0],
+        "kept": kept,
+    }
+
+
+def mismatch_sample(results: Sequence[Mapping[str, Any]]) -> dict[str, str] | None:
+    """The first answer of another size than the gate's that any load process kept, beside the
+    first of the gate's size, each cut to ``MISMATCH_BYTES``: None when every answer matched."""
+    got = next((r["kept"]["mismatched"] for r in results if "mismatched" in r["kept"]), None)
+    if got is None:
+        return None
+    want = next((r["kept"]["matched"] for r in results if "matched" in r["kept"]), None)
+    return {"matched": want, "mismatched": got}
+
+
+def kept_samples(latencies: Sequence[float], cap: int = KEPT_SAMPLES, seed: int = 2396) -> list:
+    """Up to ``cap`` of a step's answer times, drawn without replacement by a fixed seed, ascending
+    and rounded to the microsecond: every one of them when there are no more."""
+    chosen = (
+        list(latencies) if len(latencies) <= cap else random.Random(seed).sample(latencies, cap)
+    )
+    return sorted(round(ms, 3) for ms in chosen)
 
 
 def throughput_step(
@@ -328,6 +403,11 @@ def throughput_step(
         },
         "errors": len(errors),
         "error_samples": sorted(set(errors))[:ERROR_SAMPLES],
+        "timeouts": sum(r["timeouts"] for r in results),
+        # an answer of another size than the gate's beside one of its size, when a step had one
+        "mismatch": mismatch_sample(results),
+        # the margin of error's resampled answers (margin.round_of)
+        "took_ms": kept_samples(latencies),
         "rps": len(latencies) / window_s,
         "p50_ms": cv.percentile(latencies, 50) if measured else None,
         "p95_ms": cv.percentile(latencies, 95) if measured else None,
@@ -543,8 +623,15 @@ def measure_product(
                     mode,
                     cv.ITERATIONS[cv.size_of(form)],
                 )
+                # the size every timed answer of the form must have, before its extensions
+                expect = expected_size(
+                    product.url,
+                    request_body(form, product.name, mode),
+                    cc.headers_for(product.name),
+                    lambda status, body: answer_failure(status, body, data_size(body)),
+                )
                 if mode == "uncached":
-                    cold_bytes[form.id] = warm["payload_bytes"]
+                    cold_bytes[form.id] = expect
                 latency.append(row | {"warm": warm})
                 steps = []
                 for c in concurrency:
@@ -552,7 +639,7 @@ def measure_product(
                         product.url,
                         request_body(form, product.name, mode),
                         cc.headers_for(product.name),
-                        warm["payload_bytes"],
+                        expect,
                         c,
                         cpus,
                         warmup_s,
@@ -563,7 +650,7 @@ def measure_product(
                     if not step["alive_after"]:
                         product.restart()
                     steps.append(step)
-                    log(row | {"step": step})
+                    log(row | {"step": {k: v for k, v in step.items() if k != "took_ms"}})
                 throughput.append(row | {"steps": steps})
     if restarts == 0:
         for row in latency:
@@ -646,12 +733,16 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
     startup = fc.startup_form(args.compile_size)
     shapes = fc.compile_shapes(zone, args.compile_size, args.compile_shapes)
     endpoints = cc.Endpoints(**{p: stack.urls[p] for p in cc.PRODUCTS})
-    mixed_forms = {} if args.no_mix else mw.mix_forms(zone, args.mix_buckets)
+    mixed_seqs: list[list[mw.Drawn]] = []
+    if not args.no_mix:
+        # every request's value drawn (REQ-2396, amended 2026-12-13): the same on every product
+        keys = mw.read_mix_keys(stack.dsn, args.mix_buckets)
+        mixed_seqs = mw.drawn_sequences(
+            args.mix_seed, args.mix_concurrency, args.mix_requests, keys, args.mix_buckets
+        )
+    mixed_forms = mw.drawn_forms(mixed_seqs)
     measured_ids = {f.id for f in [*forms, startup, *shapes]}
     mixed_new = [f for f in mixed_forms.values() if f.id not in measured_ids]
-    mixed_seqs = mw.sequences(
-        args.mix_seed, args.mix_concurrency, args.mix_requests, args.mix_buckets
-    )
     outcomes = gate(
         [*forms, startup, *shapes, *mixed_new], lambda fs: cc.check(endpoints, 600.0, fs)
     )
@@ -662,6 +753,7 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
     throughput: list[dict[str, Any]] = []
     streams: list[dict[str, Any]] = []
     mixed: list[dict[str, Any]] = []
+    service_memory: dict[str, Any] = {}
     with (out / "progress.jsonl").open("a") as progress:
 
         def log(row: dict[str, Any]) -> None:
@@ -671,13 +763,7 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
         for name in args.product or cc.PRODUCTS:
             stack.run_alone(name)
             product = Product(
-                name,
-                endpoints,
-                lambda name=name: stack.restart(name),
-                {
-                    name: lambda name=name: stack.cpu_seconds(name),
-                    "postgresql": stack.postgresql_cpu_seconds,
-                },
+                name, endpoints, lambda name=name: stack.restart(name), cpu_meters(stack, name)
             )
             lat, thr, stream = measure_product(
                 product,
@@ -696,6 +782,8 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
             latency += lat
             throughput += thr
             streams.append(stream)
+            # the most PostgreSQL, Redis and the receiver have held, once this product has run
+            service_memory[name] = stack.service_memory()
             if not args.no_mix:
                 mixed.append(
                     mw.measure_mix(
@@ -710,6 +798,7 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
                         settle_s=args.settle_s,
                     )
                     | cc.report_fields(name)
+                    | {"distinct_variable_sets": mw.distinct_sets(mixed_seqs)}
                 )
             result = {
                 "configuration": args.configuration,
@@ -727,9 +816,21 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
                 "throughput": throughput,
                 "first_compile_stream": streams,
                 "mixed": mixed,
+                "service_memory": service_memory,
             }
             (out / "timing.json").write_text(json.dumps(result, indent=2))
     stack.thaw()
+
+
+def cpu_meters(stack: cs.Stack, product: str) -> dict[str, Callable[[], float]]:
+    """What each step reads the CPU of: the product, PostgreSQL, and apart from them the external
+    Redis and the OTLP receiver on the services cores (maintainer 2026-12-22)."""
+    return {
+        product: lambda: stack.cpu_seconds(product),
+        "postgresql": stack.postgresql_cpu_seconds,
+        cs.REDIS: lambda: stack.service_cpu_seconds(cs.REDIS),
+        cs.RECEIVER: lambda: stack.service_cpu_seconds(cs.RECEIVER),
+    }
 
 
 def prove_cores(
@@ -768,7 +869,7 @@ def settings(args: argparse.Namespace, startup: cc.Form) -> dict[str, Any]:
         "warm_discarded": cv.WARMUP,
         "mem_limit": args.mem_limit,
         "months": args.months,
-        "mixed": mw.settings(args),
+        "mixed": mw.drawn_settings(args),
     }
 
 

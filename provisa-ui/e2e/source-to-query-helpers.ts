@@ -119,6 +119,61 @@ export async function fillCheckerConnection(page: Page, backendUrl: string = BAC
     .fill("provisa");
 }
 
+/** The (...) More actions button whose menu holds `action`, or null when the action stands in its
+ * panel head's row. A head may have more than one (...): the menu names its own. */
+async function menuButtonOf(action: Locator, timeout: number): Promise<Locator | null> {
+  const id = await action.evaluate(
+    (el) => {
+      const menu = el.closest("[data-testid='panel-actions-menu']");
+      return menu === null ? null : menu.getAttribute("aria-labelledby");
+    },
+    undefined,
+    { timeout },
+  );
+  return id === null ? null : action.page().locator(`[id="${id}"]`);
+}
+
+/** Bounds one look at a head, or one try of an action in it: the head may lay itself out again
+ * meanwhile, and the next look follows it. */
+const HEAD_LOOK_MS = 2000;
+/** Bounds the click itself, whose answer includes what the page draws for it. */
+const HEAD_CLICK_MS = 10000;
+
+/** Brings an action of a detail panel's head into view, wherever the head has it. The head is one
+ * line that never wraps (REQ-2277, PANEL HEAD OVERFLOW): beside a long name, the actions that do
+ * not fit are in its (...) More actions menu, in the page but hidden while the menu is closed. An
+ * action moves between the two as the head's name, labels and width change, so this looks again
+ * until it holds. Name `action` from the page: the menu is drawn outside the panel. */
+export async function revealHeadAction(action: Locator, timeout = 60000): Promise<void> {
+  await expect(async () => {
+    const more = await menuButtonOf(action, HEAD_LOOK_MS);
+    if (more !== null) {
+      const open = await more.getAttribute("aria-expanded", { timeout: HEAD_LOOK_MS });
+      if (open !== "true") await more.click({ timeout: HEAD_LOOK_MS });
+    }
+    await expect(action).toBeVisible({ timeout: HEAD_LOOK_MS });
+  }).toPass({ timeout });
+}
+
+/** Clicks an action of a detail panel's head, in its row or in its (...) menu
+ * (revealHeadAction). */
+export async function clickHeadAction(action: Locator, timeout = 60000): Promise<void> {
+  await expect(async () => {
+    await revealHeadAction(action, timeout);
+    // A trial first: only a click that can land is made, so none is made twice.
+    await action.click({ trial: true, timeout: HEAD_LOOK_MS });
+    await action.click({ timeout: HEAD_CLICK_MS });
+  }).toPass({ timeout });
+}
+
+/** Waits until a detail panel's head offers an action, in its row or behind its (...) button. */
+export async function headActionOffered(action: Locator, timeout = 60000): Promise<void> {
+  await expect(async () => {
+    const more = await menuButtonOf(action, HEAD_LOOK_MS);
+    await expect(more ?? action).toBeVisible({ timeout: HEAD_LOOK_MS });
+  }).toPass({ timeout });
+}
+
 /** `setupFlow: false` for a type whose tables Provisa itself produces (Data Profiler, Great
  * Expectations, Soda): REQ-2234 (amended 2026-11-27) gives it no setup flow, so the new source's
  * panel opens straight on its read view. */
@@ -138,25 +193,25 @@ export async function submitSourceAndExpectListed(
   // REQ-2234 / REQ-2262: the panel opens first on the source's setup, at its "Register tables"
   // step; Finish later shows the source, saved, in its read view (REQ-1974).
   if (setupFlow) {
-    await page.getByTestId("source-setup-finish-later").click({ timeout: 60000 });
+    await clickHeadAction(page.getByTestId("source-setup-finish-later"));
   } else {
     await expect(page.getByTestId("source-setup-finish-later")).toHaveCount(0);
   }
   const edit = page.getByTestId("source-detail-edit");
-  await expect(edit).toBeVisible({ timeout: 60000 });
+  await headActionOffered(edit);
   const seconds = askedCacheTtl.get(page);
   if (seconds === undefined) return;
   askedCacheTtl.delete(page);
   // The new source is selected and read, everything else at defaults: Edit opens its form.
   // The edit form is in sections; the cache TTL is on the Load and timeliness one.
-  await edit.click();
+  await clickHeadAction(edit);
   const save = page.getByTestId("sources-edit-submit");
   await expect(save).toBeVisible({ timeout: 60000 });
   await page.getByTestId("source-section-load").click();
   await page.getByTestId("cache-ttl-input").fill(String(seconds));
   await save.click();
   // Saved: the panel shows the source's detail again.
-  await expect(edit).toBeVisible({ timeout: 60000 });
+  await headActionOffered(edit);
 }
 
 /**
@@ -164,7 +219,7 @@ export async function submitSourceAndExpectListed(
  * just-created source's is: its Discover button is in the panel's head.
  */
 export async function openSourceDiscovery(page: Page, sourceId: string) {
-  await page.getByTestId(`sources-discover-${sourceId}`).click({ timeout: 60000 });
+  await clickHeadAction(page.getByTestId(`sources-discover-${sourceId}`));
   await expect(page.getByTestId("schema-discovery")).toBeVisible({ timeout: 10000 });
 }
 
@@ -615,9 +670,7 @@ export async function openTableEditor(page: Page, sourceId: string, table: strin
   const row = (await named.count()) > 0 ? named.first() : rows.first();
   await row.waitFor({ timeout: 120000 });
   await openListRowDetail(row);
-  const edit = page.getByTestId("table-read-view-edit").first();
-  await edit.waitFor({ timeout: 15000 });
-  await edit.click();
+  await clickHeadAction(page.getByTestId("table-read-view-edit").first(), 15000);
   await expect(page.getByTestId("table-edit-save")).toBeVisible({ timeout: 30000 });
 }
 

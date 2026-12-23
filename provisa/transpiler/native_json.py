@@ -17,8 +17,10 @@ known -- ``transpile`` -- and replaces each marker with that backend's own to-JS
 from the one table below. Provisa executes nothing and touches no value.
 
 Exactness inside the JSON, for an array of one primitive type (depth 1 or more): a decimal with a
-declared precision is written as a string; a timestamp as ISO 8601 with ``T``, a timestamp with
-time zone taken to UTC first; binary as a scalar binary value reads (``\\x00ff``,
+declared precision is written as a string; a timestamp as the scalar column of its type writes
+it (``json_response.dumps``): ISO 8601 with ``T``, no trailing zeros in its fraction,
+``infinity`` and ``-infinity`` kept, a timestamp with time zone in UTC with its ``+00:00``;
+binary as a scalar binary value reads (``\\x00ff``,
 ``ir_types.bytea_hex``); a float that is not a number or is
 infinite is refused by the backend, naming ``json.non_finite_number``. A struct, a map or an array
 of them (depth 0) gets the backend's plain to-JSON: nothing inside it is typed.
@@ -143,7 +145,8 @@ def _base(element_type: str) -> str:
 
 
 def _has_time_zone(native_type: str) -> bool:
-    return "time zone" in native_type or "timestamptz" in native_type
+    # PostgreSQL's catalog spells a plain timestamp "timestamp without time zone".
+    return "with time zone" in native_type or "timestamptz" in native_type
 
 
 # An element's own expression: a template over ``{x}``, None for "as the backend writes it", or a
@@ -201,10 +204,41 @@ def _sized_decimal(as_text: str) -> _ElementForm:
     return lambda nested: as_text if "(" in (nested.element_type or "") else None
 
 
-def _timestamp(plain: str, with_time_zone: str) -> _ElementForm:
-    """A timestamp keeps its instant: one with a time zone is taken to UTC before it is written
-    (the native type, not the element type, says which)."""
+def _timestamp(plain: str | None, with_time_zone: str) -> _ElementForm:
+    """A timestamp element as the scalar column of its type writes it (REQ-1908, REQ-2171): one
+    with a time zone at its instant in UTC, with ``+00:00`` (the native type, not the element type,
+    says which); ``infinity`` and ``-infinity`` as themselves."""
     return lambda nested: with_time_zone if _has_time_zone(nested.native_type) else plain
+
+
+# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
+_DUCKDB_CLOCK = "rtrim(rtrim(strftime({v}, '%Y-%m-%dT%H:%M:%S.%f'), '0'), '.')"
+# A finite timestamp's ISO text, its fraction's trailing zeros dropped (the fraction too when it
+# is zero); an infinite one is DuckDB's own text of it, infinity or -infinity.
+# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
+_DUCKDB_TIMESTAMP = (
+    "CASE WHEN isfinite({x}) THEN " + _DUCKDB_CLOCK.format(v="{x}") + " "
+    "ELSE CAST({x} AS VARCHAR) END"
+)
+# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
+_DUCKDB_TIMESTAMPTZ = (
+    "CASE WHEN isfinite({x}) THEN "
+    + _DUCKDB_CLOCK.format(v="({x} AT TIME ZONE 'UTC')")
+    + " || '+00:00' ELSE CAST({x} AS VARCHAR) END"
+)
+# PostgreSQL's own JSON of a timestamp is the scalar's text, era and infinities with it: the
+# instant is taken to UTC and written so, its +00:00 before the era a BC one ends with.
+# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
+_POSTGRES_TIMESTAMPTZ = (
+    "CASE WHEN isfinite({x}) THEN regexp_replace("
+    "btrim(CAST(to_jsonb({x} AT TIME ZONE 'UTC') AS TEXT), '\"'), '( BC)?$', '+00:00\\1') "
+    "ELSE CAST({x} AS TEXT) END"
+)
+# Trino's timestamp holds no infinity; a timestamp(6)'s text always has its six digits.
+# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
+_TRINO_CLOCK = (
+    "regexp_replace(replace(CAST(CAST({v} AS TIMESTAMP(6)) AS VARCHAR), ' ', 'T'), '\\.?0+$', '')"
+)
 
 
 # A float element that is not a number or is infinite is not JSON. The backend refuses it, naming
@@ -241,10 +275,7 @@ _BACKENDS: dict[str, _Backend] = {
             "date": _AS_VARCHAR,
             "time": _AS_VARCHAR,
             "uuid": _AS_VARCHAR,
-            "timestamp": _timestamp(
-                "strftime({x}, '%Y-%m-%dT%H:%M:%S.%f')",
-                "strftime({x} AT TIME ZONE 'UTC', '%Y-%m-%dT%H:%M:%S.%f')",
-            ),
+            "timestamp": _timestamp(_DUCKDB_TIMESTAMP, _DUCKDB_TIMESTAMPTZ),
             "bytea": "'\\x' || lower(hex({x}))",
             "float": _DUCKDB_FINITE,
             "double": _DUCKDB_FINITE,
@@ -267,10 +298,7 @@ _BACKENDS: dict[str, _Backend] = {
             # Pinned by tests/unit/test_native_json_postgres_finite.py on the embedded server.
             "interval": _AS_TEXT,
             "uuid": _AS_WRITTEN,
-            "timestamp": _timestamp(
-                "to_char({x}, 'YYYY-MM-DD\"T\"HH24:MI:SS.US')",
-                "to_char({x} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US')",
-            ),
+            "timestamp": _timestamp(_AS_WRITTEN, _POSTGRES_TIMESTAMPTZ),
             "bytea": "'\\x' || encode({x}, 'hex')",
             "float": _POSTGRES_FINITE,
             "double": _POSTGRES_FINITE,
@@ -292,8 +320,8 @@ _BACKENDS: dict[str, _Backend] = {
             # date_format's %f carries milliseconds only: a timestamp(6) lost its microseconds.
             # A timestamp(6) written as text keeps all six digits, whatever precision it held.
             "timestamp": _timestamp(
-                "replace(CAST(CAST({x} AS TIMESTAMP(6)) AS VARCHAR), ' ', 'T')",
-                "replace(CAST(CAST({x} AT TIME ZONE 'UTC' AS TIMESTAMP(6)) AS VARCHAR), ' ', 'T')",
+                _TRINO_CLOCK.format(v="{x}"),
+                _TRINO_CLOCK.format(v="{x} AT TIME ZONE 'UTC'") + " || '+00:00'",
             ),
             "bytea": "'\\x' || lower(to_hex({x}))",
             "float": _TRINO_FINITE,
@@ -346,19 +374,39 @@ def _read_natively(nested: NestedColumn, dialect: str) -> bool:
     return typed is not None and read_natively(typed, dialect)
 
 
+#: The subtypes held as their text whose array psycopg has no reader of (it ships no number for the
+#: type, and PostGIS's have none of their own), so the array comes back as PostgreSQL's one text of
+#: it, ``{"10:20:10,14,15",NULL}``. Its source casts it to the text[] the model holds it as, each
+#: element the text its type writes. No other array is cast: an inet's cast to text writes the /32
+#: its own text leaves out, and a char(n)'s drops its padding.
+_ARRAY_CAST_TO_TEXT = frozenset({"pg_snapshot", "geometry", "geography"})
+
+
+def _array_read(column: exp.Expr, nested: NestedColumn, dialect: str) -> exp.Expr:
+    """``column``, a typed array read as the engine's own array value: a list of its elements."""
+    from provisa.core.ir_types import element_subtype
+
+    if dialect not in ("postgres", "postgresql"):
+        return column
+    if element_subtype(nested.native_type, nested.platform or None) not in _ARRAY_CAST_TO_TEXT:
+        return column
+    return exp.Cast(this=column, to=exp.DataType.build("TEXT[]", dialect="postgres"))
+
+
 def resolve_native_json(tree: exp.Expr, dialect: str, product: str | None = None) -> exp.Expr:
     """``tree`` (to be written in ``dialect``) with every marker replaced by that backend's to-JSON
     expression, in place -- except a result column that is a typed array the backend holds
-    natively (``ir_arrays.read_natively``), which is read as the bare column. ``product``: the one
-    the statement is written for, where several share the dialect."""
+    natively (``ir_arrays.read_natively``), which is read as that array (``_array_read``).
+    ``product``: the one the statement is written for, where several share the dialect."""
     for node in list(tree.find_all(exp.Anonymous)):
         marked = marked_column(node)
         if marked is None:
             continue
         column, nested = marked
-        if (_projected(node) and _read_natively(nested, dialect)) or reads_its_array(
-            node, dialect, product
-        ):
+        if _projected(node) and _read_natively(nested, dialect):
+            node.replace(_array_read(column, nested, dialect))
+            continue
+        if reads_its_array(node, dialect, product):
             node.replace(column)
             continue
         # The backend's form, its column a hole the column's node takes.
@@ -382,6 +430,22 @@ def strip_native_json(tree: exp.Expr, served_as_json: Callable[[exp.Expr], bool]
             node.replace(column)
         else:
             node.set("this", HELD_AS_JSON)
+
+
+def _spatial_array_landing(col: str, nested: NestedColumn, dialect: str) -> str | None:
+    """How a PostgreSQL source hands over ``col``, an array of a PostGIS type, for landing: each
+    element in the form a scalar column of its type lands in (WKT), where the server's own JSON of a
+    geometry is a GeoJSON object. None for any other column."""
+    from provisa.core.ir_types import element_subtype, landing_form
+
+    if dialect != "postgres" or nested.array_depth == 0:
+        return None
+    subtype = element_subtype(nested.native_type, nested.platform or None)
+    if subtype not in ("geometry", "geography"):
+        return None
+    backend = _BACKENDS[dialect]
+    element = landing_form(subtype, dialect).format(col="{x}")
+    return backend.to_json.format(col=backend.each(col, nested.array_depth, element))
 
 
 def source_projection(columns: list, dialect: str) -> list[exp.Expr]:
@@ -414,7 +478,9 @@ def source_projection(columns: list, dialect: str) -> list[exp.Expr]:
             continue
         nested = NestedColumn(native, getattr(c, "array_depth", 0) or 0, c.element_type)
         # The backend's to-JSON form, its column a hole the column's node takes.
-        written = to_json_sql("__col", nested, dialect, c.name)
+        written = _spatial_array_landing("__col", nested, dialect)
+        if written is None:
+            written = to_json_sql("__col", nested, dialect, c.name)
         parts.append(_named(fill(written, col=column, dialect=dialect), c.name))
     return parts
 

@@ -92,10 +92,43 @@
           "name": "database",
           "at": "input",
           "required": true
+        },
+        {
+          "name": "log.query.on",
+          "at": "mappingJson",
+          "note": "true reads the source's own query log into a table of it"
+        },
+        {
+          "name": "log.query.glob",
+          "at": "mappingJson",
+          "when": "log.query.on",
+          "note": "the files the server writes it to; needed while on"
+        },
+        {
+          "name": "log.query.format",
+          "at": "mappingJson",
+          "when": "log.query.on",
+          "note": "by the file's name",
+          "choices": [
+            "postgresql_csvlog",
+            "postgresql_jsonlog",
+            "postgresql_stderr"
+          ]
+        },
+        {
+          "name": "log.query.line_prefix",
+          "at": "mappingJson",
+          "when": "log.query.on",
+          "note": "its log_line_prefix, for plain files"
         }
       ],
       "note": "",
-      "mapping_json": [],
+      "mapping_json": [
+        "log.query.on",
+        "log.query.glob",
+        "log.query.format",
+        "log.query.line_prefix"
+      ],
       "federation_hints": [],
       "setup_flow": true
     },
@@ -912,10 +945,43 @@
           "required": true,
           "secret": true,
           "when": "auth=password"
+        },
+        {
+          "name": "log.query.on",
+          "at": "mappingJson",
+          "note": "true reads the source's own query log into a table of it"
+        },
+        {
+          "name": "log.query.credential.username",
+          "at": "mappingJson",
+          "when": "log.query.on",
+          "note": "to read the log with, alone"
+        },
+        {
+          "name": "log.query.credential.password",
+          "at": "mappingJson",
+          "secret": true,
+          "when": "log.query.on"
+        },
+        {
+          "name": "log.query.credential.warehouse",
+          "at": "mappingJson",
+          "when": "log.query.on"
+        },
+        {
+          "name": "log.query.credential.role",
+          "at": "mappingJson",
+          "when": "log.query.on"
         }
       ],
       "note": "",
-      "mapping_json": [],
+      "mapping_json": [
+        "log.query.on",
+        "log.query.credential.username",
+        "log.query.credential.password",
+        "log.query.credential.warehouse",
+        "log.query.credential.role"
+      ],
       "federation_hints": [
         "warehouse",
         "schema",
@@ -3017,13 +3083,30 @@
         {
           "name": "glob",
           "at": "mappingJson",
-          "required": true
+          "required": true,
+          "note": "the files of the one log it reads; the log of a registered source is switched on at that source instead (its log.query.on)"
         },
         {
           "name": "format",
           "at": "mappingJson",
-          "required": true,
           "note": "a server log format (GET /admin/logs/formats)"
+        },
+        {
+          "name": "preset",
+          "at": "mappingJson",
+          "note": "postgresql: a PostgreSQL server's statement log, in place of format"
+        },
+        {
+          "name": "describes",
+          "at": "mappingJson",
+          "required": true,
+          "when": "preset",
+          "note": "the id of the database it is of"
+        },
+        {
+          "name": "line_prefix",
+          "at": "mappingJson",
+          "note": "for postgresql_stderr files: the server's log_line_prefix"
         },
         {
           "name": "pattern",
@@ -3041,6 +3124,9 @@
       "mapping_json": [
         "glob",
         "format",
+        "preset",
+        "describes",
+        "line_prefix",
         "pattern",
         "record_start"
       ],

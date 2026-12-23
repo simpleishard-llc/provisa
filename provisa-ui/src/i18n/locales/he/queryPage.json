@@ -15,6 +15,8 @@
     "formatArrow": "Arrow",
     "formatCsv": "CSV",
     "formatNdjson": "NDJSON",
-    "formatJson": "JSON"
+    "formatJson": "JSON",
+    "roundTripMs": "הלוך ושוב {{ms}} ms",
+    "serverPhasesMs": "שרת: הכנה {{prep}} · שאילתה {{query}} · ביקורת {{audit}} · נתונים {{stats}} ms"
   }
 }

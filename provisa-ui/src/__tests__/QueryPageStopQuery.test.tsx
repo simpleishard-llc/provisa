@@ -79,8 +79,7 @@ const graphiql = vi.hoisted(() => {
         };
         try {
           const value = (await g.fetcher!({ query: "{ orders { id } }" }, { headers: {} })) as
-            | AsyncIterable<unknown>
-            | unknown;
+            AsyncIterable<unknown> | unknown;
           if (value && typeof value === "object" && Symbol.asyncIterator in value) {
             const iterable = value as AsyncIterable<unknown>;
             g.set({
@@ -154,7 +153,12 @@ vi.mock("../context/AuthContext", () => ({
 // page's introspection effect on every render, and its answer re-renders the page, without end.
 const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../context/DomainFilterContext", () => ({
-  useDomainFilter: () => ({ checkedDomains }),
+  useDomainFilter: () => ({
+    checkedDomains,
+    domains: [],
+    domainsEnabled: true,
+    domainsPending: false,
+  }),
 }));
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),
@@ -207,7 +211,11 @@ async function startRun(honorAbort = true): Promise<Held[]> {
   return held;
 }
 
-const LATE = () => json({ data: { orders: [{ id: "late" }] } });
+const LATE = () =>
+  json({
+    data: { orders: [{ id: "late" }] },
+    extensions: { timings: { prep_ms: 1, query_ms: 1, audit_ms: 0, stats_ms: 0 } },
+  });
 
 describe("stopping a running GraphQL query", () => {
   beforeEach(() => {

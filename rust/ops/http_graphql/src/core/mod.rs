@@ -9,12 +9,14 @@
 pub mod org;
 pub mod out;
 pub mod record;
+pub mod replicas;
 pub mod run;
 pub mod source;
 
 pub use org::{Caller, Named, Org, Servable};
 pub use out::{Frame, Out};
 pub use record::{pending, record, Meter, Pending, Recorder};
+pub use replicas::{judged, Judged, Judges, Replica};
 pub use run::{Client, Limits};
 pub use source::{
     bind, Cancel, Connection, Connections, Encoder, Fault, Lending, Part, Ready, Run, Said, Short, Source, Started,
@@ -200,7 +202,7 @@ mod tests {
         assert!(org.keep(&first, "analyst", vec!["1".into()], kept(driver.clone(), recorder.clone())));
 
         // The caller comes in resolved; another value of a bound place is the same plan.
-        let caller = Caller { org: org.clone(), user_id: "u".into(), role: "analyst".into() };
+        let caller = Caller { org: org.clone(), user_id: "u".into(), role: "analyst".into(), session: Arc::new([]) };
         let asked = Asked { text: TEXT, values: vec![7] };
         let plan = caller.org.find(&asked, &caller.role).expect("kept");
         assert!(caller.org.find(&asked, "another role").is_none());

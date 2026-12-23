@@ -8,16 +8,26 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2396, claim 4 (setup ease): Provisa's admin-UI path to the setup-effort bench's API, counted
-// the way Hasura's console path is, on a fresh install: the UI is routed to the backend
-// playwright.config.ts boots from the install skeleton (domains off, nothing registered). The bench PostgreSQL with the TLC trips comes up in a container
-// of this spec's own; then, in the browser only, the source is registered, the two tables published
-// (aggregates are on by default, REQ-2400), the relationship added, the restricted role and its row
-// rule added. Every click, typed field and pick goes through one recorder, and the recorded path must
-// equal the console steps of demo/named/perf/bench/setup-effort/provisa-ui/steps.yaml, page for page: a UI that takes a
-// step the manifest does not list fails here, and the report's Provisa UI row is that manifest's
-// tally. The five forms are then asked of the backend the UI configured, and each must give the rows
-// PostgreSQL gives (setup_effort.py ui-check, the harness every product is checked with).
+// REQ-2396, claim 4 (setup ease), REQ-2400: Provisa's admin-UI path to one data source with all
+// its tables and no relationship discovery, counted the way Hasura's console path is, on a fresh
+// install: the UI is routed to the backend playwright.config.ts boots from the install skeleton
+// (domains off, nothing registered). The bench PostgreSQL with the TLC trips comes up in a container
+// of this spec's own; then, in the browser only, the source is registered from its connection URI,
+// its two tables published (aggregates are on by default, REQ-2400) and the setup flow's Review
+// samples step skipped. The restricted role, the row rule and the relationship of the bench API are
+// outside this measure (maintainer 2026-12-22). Every click, typed field and pick goes through one
+// recorder, and the recorded path must equal the console steps of
+// demo/named/perf/bench/setup-effort/provisa-ui/steps.yaml, page for page: a UI that takes a step
+// the manifest does not list fails here, and the report's Provisa UI row is that manifest's tally.
+// The forms the manifest names are then asked of the backend the UI configured, and each must give
+// the rows PostgreSQL gives (setup_effort.py ui-check, the harness every product is checked with).
+//
+// Hasura v2 CE's console is measured the same way, to the same place (maintainer 2026-12-22): the
+// engine starts with only its metadata database and no source (setup_effort.py hasura-up runs
+// hasura-ui/steps.yaml's own start command), then, in the browser only, the same bench database is
+// connected by its URL and both tables tracked. Its recorded path must equal the console steps of
+// demo/named/perf/bench/setup-effort/hasura-ui/steps.yaml, and the same forms must give PostgreSQL's
+// rows from it.
 
 import { execFileSync } from "node:child_process";
 import os from "node:os";
@@ -26,6 +36,7 @@ import { fileURLToPath } from "node:url";
 
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, FRESH_BACKEND_URL, routeUiToFreshBackend } from "./coverage";
+import { E2E_HOST_PORTS } from "./demo-source-containers";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -40,7 +51,11 @@ const HARNESS = path.join(
 );
 const PRODUCT = "provisa-ui";
 const DB_NAME = "provisa-e2e-bench-setup-pg";
-const DB_PORT = 35891;
+const DB_PORT = E2E_HOST_PORTS.benchSetup.postgresql;
+const HASURA_PRODUCT = "hasura-ui";
+// The Hasura engine's container and the docker network it shares with the database.
+const HASURA_NAME = "provisa-e2e-bench-setup-hasura";
+const HASURA_PORT = E2E_HOST_PORTS.benchSetup.hasura;
 // The TLC downloads, kept between runs (checksums are verified on every load).
 const TLC_CACHE = path.join(os.homedir(), ".cache", "provisa-bench", "tlc");
 
@@ -69,20 +84,28 @@ function harness(...args: string[]): string {
   }
 }
 
-/** Every action a user takes in the browser, with the page it is taken on. */
+/** The admin UI's page: the first segment of the address (/sources). */
+function firstSegment(url: URL): string {
+  return `/${url.pathname.split("/")[1] ?? ""}`;
+}
+
+/** Every action a user takes in the browser, with the page it is taken on. A UI whose pages the
+ * manifest does not count records none (Hasura's console: every address is under /console). */
 class Recorder {
   readonly steps: ConsoleStep[] = [];
-  constructor(private readonly page: Page) {}
+  constructor(
+    private readonly page: Page,
+    private readonly pageOf: (url: URL) => string | null = firstSegment,
+  ) {}
 
   private record(action: string, input: ConsoleStep["input"]): void {
-    const first = new URL(this.page.url()).pathname.split("/")[1] ?? "";
-    this.steps.push({ action, input, page: `/${first}` });
+    this.steps.push({ action, input, page: this.pageOf(new URL(this.page.url())) });
   }
 
-  /** Opening the UI's address: recorded on the page it lands on. */
-  async open(url: string, action: string): Promise<void> {
+  /** Opening the UI's address: recorded on the page it lands on, once ``ready`` shows. */
+  async open(url: string, action: string, ready = ".page-header"): Promise<void> {
     await this.page.goto(url);
-    await this.page.waitForSelector(".page-header", { timeout: 60000 });
+    await this.page.waitForSelector(ready, { timeout: 60000 });
     this.record(action, "click");
   }
 
@@ -128,6 +151,7 @@ class Recorder {
 }
 
 let db: Db;
+let hasura: { url: string; database_url: string };
 
 // An action whose target never appears fails in half a minute, not at the test's end.
 test.use({ actionTimeout: 30000, screenshot: "only-on-failure" });
@@ -135,17 +159,39 @@ test.use({ actionTimeout: 30000, screenshot: "only-on-failure" });
 test.beforeAll(() => {
   test.setTimeout(600000);
   // docker rm -f: a container left by an interrupted run is removed, and no container is no error.
+  harness("hasura-down", "--name", HASURA_NAME, "--pg-name", DB_NAME);
   harness("ui-db-down", "--name", DB_NAME);
   db = JSON.parse(
     harness("ui-db-up", "--name", DB_NAME, "--port", String(DB_PORT), "--cache-dir", TLC_CACHE),
   );
+  // Hasura, started as hasura-ui/steps.yaml's start command says: its metadata database only, no
+  // source. It comes up here, before any page loads: its docker network and container change the
+  // host's interfaces, and Chromium aborts a load in flight when they change (ERR_NETWORK_CHANGED,
+  // run 51177595466, when it came up inside the test). The link-local addresses its interfaces get
+  // stay tentative a second or two after it answers, and their settling changed the host's
+  // addresses under the first page load (run 51187168331): ui-db-up and hasura-up return only once
+  // no host address is tentative.
+  hasura = JSON.parse(
+    harness(
+      "hasura-up",
+      "--name",
+      HASURA_NAME,
+      "--pg-name",
+      DB_NAME,
+      "--pg-port",
+      String(DB_PORT),
+      "--port",
+      String(HASURA_PORT),
+    ),
+  );
 });
 
 test.afterAll(() => {
+  harness("hasura-down", "--name", HASURA_NAME, "--pg-name", DB_NAME);
   harness("ui-db-down", "--name", DB_NAME);
 });
 
-test("a fresh install's admin UI sets up the bench API in the manifest's console steps, and it answers every form", async ({
+test("a fresh install's admin UI creates the source and all its tables in the manifest's console steps, and they answer the forms", async ({
   page,
 }) => {
   test.setTimeout(900000);
@@ -153,64 +199,22 @@ test("a fresh install's admin UI sets up the bench API in the manifest's console
   // The fresh-install backend: domains off, nothing registered (playwright.config.ts).
   await routeUiToFreshBackend(page);
   const ui = new Recorder(page);
-  const panel = page.getByRole("complementary");
   await ui.open("/", "Open the admin UI");
-
-  // The restricted role, before the tables: a table's columns are registered visible to the roles
-  // that exist then.
-  await ui.click(page.getByRole("button", { name: "Security" }), "Click Security");
-  await expect(page).toHaveURL(/\/security\/roles/);
-  await ui.click(page.getByTestId("toggle-role-form"), "Click + Role");
-  await ui.click(page.getByRole("menuitem", { name: "Role", exact: true }), "Click Role");
-  await ui.type(page.getByTestId("role-id-input"), "card_analyst", "Type the role id card_analyst");
-  await ui.type(
-    page.getByTestId("role-description-input"),
-    "Reads card-paid trips only.",
-    "Type the description",
-  );
-  // A role reaches one or more domains, or all. With domains off there is one domain of the
-  // user's tables, and All Domains is the one choice that does not name it.
-  await panel.getByRole("combobox", { name: /Domain Access/i }).click();
-  await ui.pickOption(
-    page.getByRole("option", { name: "All Domains", exact: true }).first(),
-    "Pick All Domains",
-  );
-  await page.keyboard.press("Escape");
-  await ui.click(page.getByTestId("save-role"), "Click Save");
-  await expect(page).toHaveURL(/role=card_analyst/, { timeout: 30000 });
-  // The create form has no capabilities: they are set in the role's detail, after the first save.
-  await panel.getByRole("textbox", { name: "Capabilities" }).click();
-  await ui.pickOption(
-    page.getByRole("option", { name: /^usage/ }).first(),
-    "Pick the capability usage",
-  );
-  await page.keyboard.press("Escape");
-  await ui.click(panel.getByRole("button", { name: "Save" }), "Click Save");
-  await expect(page.getByRole("row").filter({ hasText: "card_analyst" }).first()).toContainText(
-    "usage",
-    {
-      timeout: 30000,
-    },
-  );
-
-  // The source, and its two tables from its setup flow.
-  await ui.click(page.getByRole("button", { name: "Data" }), "Click Data");
   await expect(page).toHaveURL(/\/sources/);
+
+  // The source, from its connection URI: the URI field fills the detail fields and proposes the id
+  // when it loses focus (REQ-2400). The port is in the URI because the bench database is not on 5432.
   await ui.click(page.getByTestId("sources-add-toggle"), "Click + Source");
   await ui.pickOption(page.getByTestId("source-type-option-postgresql").first(), "Pick PostgreSQL");
-  await ui.type(page.getByTestId("sources-id-input"), "tlc-pg", "Type the source id tlc-pg");
-  const field = (label: RegExp) =>
-    page.getByLabel(label).and(page.locator("input, select, textarea"));
-  await ui.type(field(/^Host/), db.host, "Type the host");
-  // The port is typed only because the bench database is not on 5432.
-  await ui.type(field(/^Port/), String(db.port), "Type the port");
-  await ui.type(field(/^Username/), db.user, "Type the username");
-  await ui.type(field(/^Password/), db.password, "Type the password");
-  await ui.type(field(/^Database/), db.database, "Type the database");
+  const uri =
+    `postgresql://${encodeURIComponent(db.user)}:${encodeURIComponent(db.password)}` +
+    `@${db.host}:${db.port}/${db.database}`;
+  const uriField = page.getByTestId("source-uri-input");
+  await ui.click(uriField, "Click the URI field");
+  await ui.type(uriField, uri, "Paste the URI");
   await ui.click(page.getByTestId("sources-submit"), "Click Save");
   await expect(page.getByTestId("source-setup-register-step")).toBeVisible({ timeout: 60000 });
-  // Domains off: the Register step asks no domain, and both tables are selected. Until issue #435
-  // is fixed it then refuses both ("Choose the domain the tables are registered in.").
+  // Domains off: the Register step asks no domain, and both tables are selected.
   await expect(page.getByTestId("register-table-domain-select")).toHaveCount(0);
   await ui.click(
     page.getByRole("button", { name: "Register 2 tables" }),
@@ -219,82 +223,18 @@ test("a fresh install's admin UI sets up the bench API in the manifest's console
   await expect(page.getByRole("button", { name: "Reviewed data" })).toBeVisible({
     timeout: 120000,
   });
-
-  // Nothing turns aggregates on: a registered table serves them by default (REQ-2400), and the
-  // aggregate form below is answered without an action here.
-
-  // The zone-to-trips relationship: the tables declare no foreign key, so nothing is discovered.
-  await ui.click(
-    page.getByRole("link", { name: "Relationships", exact: true }),
-    "Click Relationships",
-  );
-  await ui.click(page.getByTestId("rels-add-toggle"), "Click + Relationship");
-  await ui.type(page.getByTestId("rel-form-id"), "zone-trips", "Type the id zone-trips");
-  await ui.pickFrom(
-    page.getByTestId("rel-form-source-table"),
-    "taxi_zones",
-    "Pick the source table taxi_zones",
-  );
-  await ui.pickFrom(
-    page.getByTestId("rel-form-source-column"),
-    "location_id",
-    "Pick the source column location_id",
-  );
-  await ui.pickFrom(
-    page.getByTestId("rel-form-target-table"),
-    "taxi_trips",
-    "Pick the target table taxi_trips",
-  );
-  await ui.pickFrom(
-    page.getByTestId("rel-form-target-column"),
-    "pickup_zone_id",
-    "Pick the target column pickup_zone_id",
-  );
-  await ui.pickFrom(
-    page.getByTestId("rel-form-cardinality"),
-    "one-to-many",
-    "Pick the cardinality one-to-many",
-  );
-  await ui.click(page.getByTestId("rel-form-save"), "Click Save");
-  await expect(page).toHaveURL(/relationship=zone-trips/, { timeout: 30000 });
-
-  // The row rule.
-  await ui.click(page.getByRole("button", { name: "Security" }), "Click Security");
-  await ui.click(page.getByRole("link", { name: "RLS Rules", exact: true }), "Click RLS Rules");
-  await ui.click(page.getByTestId("toggle-rule-form"), "Click + RLS");
-  await ui.pickFrom(
-    panel.getByRole("textbox", { name: "Table" }),
-    "taxi_trips",
-    "Pick the table taxi_trips",
-  );
-  await ui.pickFrom(
-    page.getByTestId("rule-role-select"),
-    "card_analyst",
-    "Pick the role card_analyst",
-  );
-  await ui.type(
-    panel.getByLabel(/Filter expression/i),
-    "payment_type = 1",
-    "Type the filter payment_type = 1",
-  );
-  await ui.type(
-    page.getByTestId("rule-description"),
-    "Card-paid trips only.",
-    "Type the description",
-  );
-  await ui.click(page.getByTestId("save-rule"), "Click Save");
-  await expect(page.getByTestId("save-rule")).toHaveCount(0, { timeout: 30000 });
-  await expect(
-    page
-      .getByRole("row")
-      .filter({ hasText: "card_analyst" })
-      .filter({ hasText: "payment_type = 1" }),
-  ).toHaveCount(1, { timeout: 30000 });
+  // Review samples is skipped; no relationship is discovered: the flow then rests on Discover
+  // relationships, undecided.
+  await ui.click(page.getByTestId("source-setup-skip"), "Click Skip step");
+  await expect(page.getByTestId("source-setup-stepper")).toHaveAttribute("data-active", "3", {
+    timeout: 30000,
+  });
 
   // The path taken is the manifest's, step for step and page for page.
   expect(ui.steps).toEqual(JSON.parse(harness("ui-steps", "--product", PRODUCT)));
 
-  // Every form answers with PostgreSQL's rows (exit 1 and the wrong answers otherwise).
+  // Every form the manifest names answers with PostgreSQL's rows (exit 1 and the wrong answers
+  // otherwise).
   expect(
     JSON.parse(
       harness(
@@ -309,5 +249,132 @@ test("a fresh install's admin UI sets up the bench API in the manifest's console
     ),
   ).toEqual({
     wrong: [],
+  });
+});
+
+test.describe("Hasura v2 CE's console", () => {
+  // The coverage fixture names this worker's Provisa backend on every request (x-e2e-worker), for
+  // the Vite dev server. Hasura's console is not served by it, and the header turns the console's
+  // script loads from Hasura's CDN into cross-origin requests with a custom header, which the CDN
+  // refuses at their preflight (run 51163815827). The console is loaded as a browser loads it.
+  test.use({
+    extraHTTPHeaders: {},
+    // The console's own failed requests are logged by the browser as this generic line; each one is
+    // named and held to the list below (refused), so none passes unread.
+    allowedBrowserErrors: ["the server responded with a status of 400 (Bad Request)"],
+  });
+
+  test("Hasura v2 CE's console, started with only its metadata database, connects the source by URL and tracks both tables in the manifest's console steps, and they answer the forms", async ({
+    page,
+  }) => {
+    test.setTimeout(900000);
+    // What the console shows at each step, in the lane's log: the measure is read from it.
+    const look = async (label: string): Promise<void> => {
+      console.log(
+        `[hasura console] ${label}: ${page.url()}\n${await page.locator("body").ariaSnapshot()}`,
+      );
+    };
+    // The first-run notices, set aside as the Provisa test sets aside its tour offer: the
+    // getting-started guide, fixed at the bottom right, and the version banner along the bottom
+    // both lie over the Connect Database button at the lane's 1280x720 (run 51168180942). Each is
+    // set aside by the key the console itself writes when the user closes it (Hasura's own e2e
+    // specs hide the guide the same way).
+    await page.addInitScript(() => {
+      localStorage.setItem("console:showConsoleOnboarding", "false");
+      localStorage.setItem("console:versionUpdateCheckLastClosed", "v2.51.9");
+    });
+    // Every request the console has refused, as status, method, path and the engine's error.
+    const refused: string[] = [];
+    page.on("response", async (response) => {
+      if (response.status() < 400) return;
+      const body = await response.text();
+      console.log(`[hasura console] refused: ${response.status()} ${response.url()} ${body}`);
+      const error = (JSON.parse(body) as { error: string }).error;
+      refused.push(
+        `${response.status()} ${response.request().method()} ${new URL(response.url()).pathname} ${error}`,
+      );
+    });
+    const ui = new Recorder(page, () => null);
+    const dataTab = page.locator('[data-test="data-tab-link"]');
+    await ui.open(
+      `${hasura.url}/console`,
+      "Open the console at http://localhost:8080/console",
+      '[data-test="data-tab-link"]',
+    );
+    await look("opened");
+
+    // The source, from its URL: PostgreSQL is the connect page's default driver.
+    await ui.click(dataTab, "Click Data");
+    const connectExisting = page.getByTestId("connect-existing-button");
+    await expect(connectExisting).toBeVisible({ timeout: 60000 });
+    await look("data");
+    await ui.click(connectExisting, "Click Connect Existing Database");
+    const nameField = page.locator('input[name="name"]');
+    await expect(nameField).toBeVisible({ timeout: 60000 });
+    await look("connect form");
+    await ui.click(nameField, "Click the Database name field");
+    await ui.type(nameField, "default", "Type the database name default");
+    await ui.pickOption(
+      page.getByRole("radio", { name: "Database URL", exact: true }),
+      "Pick Database URL under Connect Database via",
+    );
+    const urlField = page.locator('input[name="configuration.connectionInfo.databaseUrl.url"]');
+    await ui.click(urlField, "Click the Database URL field");
+    await ui.type(urlField, hasura.database_url, "Paste the URL");
+    await ui.click(
+      page.getByRole("button", { name: "Connect Database", exact: true }),
+      "Click Connect Database",
+    );
+    await expect(page.getByText("Database added successfully!")).toBeVisible({ timeout: 120000 });
+    await look("connected");
+
+    // Both tables, tracked from the database's page.
+    await ui.click(
+      page
+        .locator('div[role="button"]')
+        .filter({ has: page.getByText("default", { exact: true }) })
+        .first(),
+      "Click the database default in the sidebar",
+    );
+    const untracked = page.getByTestId("trackable-resource-tabs");
+    await expect(untracked.getByText("taxi_trips")).toBeVisible({ timeout: 120000 });
+    await look("database");
+    await ui.click(
+      untracked.locator("thead").getByRole("checkbox").first(),
+      "Tick every untracked table",
+    );
+    await ui.click(
+      page.getByRole("button", { name: "Track Selected (2)", exact: true }),
+      "Click Track Selected (2)",
+    );
+    await expect(page.getByText("2 tables tracked!")).toBeVisible({ timeout: 120000 });
+    await look("tracked");
+    // The one refusal the console may make on the way (run 51177595466): just after Connect
+    // Database it reads the new source's tables (/v2/query, pg_run_sql) before its own copy of
+    // the metadata holds the source, and the engine answers that the source does not exist yet.
+    // Any other refusal fails here.
+    expect(
+      refused.filter((r) => r !== '400 POST /v2/query source with name "default" does not exist'),
+    ).toEqual([]);
+
+    // The path taken is the manifest's, step for step.
+    expect(ui.steps).toEqual(JSON.parse(harness("ui-steps", "--product", HASURA_PRODUCT)));
+
+    // Every form the manifest names answers with PostgreSQL's rows.
+    expect(
+      JSON.parse(
+        harness(
+          "ui-check",
+          "--product",
+          HASURA_PRODUCT,
+          "--base-url",
+          hasura.url,
+          "--port",
+          String(DB_PORT),
+        ),
+      ),
+    ).toEqual({
+      wrong: [],
+    });
   });
 });

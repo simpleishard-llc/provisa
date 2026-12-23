@@ -7,6 +7,9 @@
 // their records are in; a regular-expression format names its pattern and, for records that
 // span lines, what a record's first line starts with. All of it rides in the source's mapping
 // (provisa/logs/settings.py).
+//
+// REQ-2451: a Logs source holds one log, read from files. The log of a registered source is that
+// source's own: a switch and its few settings in that source's form (heldLog.ts).
 
 import { requestFailed, serverMessage } from "../../i18n/serverMessage";
 import { mappingKey, whenChoices } from "./descriptor";
@@ -55,39 +58,79 @@ export const LOGS_OWN_COLUMNS = new Set([
   "_landed_at",
 ]);
 
+/** A log the server knows by name: what it reads, and what it asks for. */
+export interface LogPreset {
+  name: string;
+  /** The formats its files are in; none for a log a source keeps. */
+  formats: string[];
+  /** The type of source whose log it is. */
+  source_type: string;
+  /** Whether it is files; else the source keeps it as a table. */
+  files: boolean;
+  /** What its own credential may hold beside a login. */
+  credential: string[];
+}
+
+/** One log's fields, by `logs_<key>`. */
+export type LogFieldsOf = Record<string, string>;
+
+/** What a log's mapping holds that the form has no field for (a mapping of its own), kept. */
+const KEPT = field("kept");
+
 const trimmed = (value: string | undefined) => (value ?? "").trim();
 
-/** The fields still needed before the source can be saved. */
-export function logsMissing(fields: Record<string, string>): string[] {
-  const missing: string[] = [];
-  if (!trimmed(fields[field(GLOB)])) missing.push(field(GLOB));
-  if (!trimmed(fields[field(FORMAT)])) missing.push(field(FORMAT));
-  if (fields[field(FORMAT)] === LOGS_REGEX && !trimmed(fields[field(PATTERN)])) {
-    missing.push(field(PATTERN));
-  }
-  return missing;
+/** The fields still needed before the log can be saved. */
+export function logsMissing(log: LogFieldsOf): string[] {
+  const needed = [field(GLOB)];
+  if (log.logs_preset) needed.push("logs_describes");
+  else needed.push(field(FORMAT));
+  if (log[field(FORMAT)] === LOGS_REGEX) needed.push(field(PATTERN));
+  return needed.filter((key) => !trimmed(log[key]));
 }
 
 /** The source's mapping for what the fields say. */
-export function logsMapping(fields: Record<string, string>): Record<string, string> {
-  const mapping: Record<string, string> = {
-    [GLOB]: trimmed(fields[field(GLOB)]),
-    [FORMAT]: trimmed(fields[field(FORMAT)]),
+export function logsMapping(log: LogFieldsOf): Record<string, unknown> {
+  const mapping: Record<string, unknown> = {
+    ...(log[KEPT] ? (JSON.parse(log[KEPT]) as Record<string, unknown>) : {}),
   };
+  const put = (key: string, value: string) => {
+    if (value) mapping[key] = value;
+  };
+  put("preset", trimmed(log.logs_preset));
+  put("describes", trimmed(log.logs_describes));
+  mapping[GLOB] = trimmed(log[field(GLOB)]);
+  if (log.logs_preset) put(FORMAT, trimmed(log[field(FORMAT)]));
+  else mapping[FORMAT] = trimmed(log[field(FORMAT)]);
+  // As written: a prefix ends in the blank that keeps it apart from the message.
+  put("line_prefix", log.logs_line_prefix ?? "");
   if (mapping[FORMAT] === LOGS_REGEX) {
-    mapping[PATTERN] = trimmed(fields[field(PATTERN)]);
-    const start = trimmed(fields[field(RECORD_START)]);
-    if (start) mapping[RECORD_START] = start;
+    mapping[PATTERN] = trimmed(log[field(PATTERN)]);
+    put(RECORD_START, trimmed(log[field(RECORD_START)]));
   }
   return mapping;
 }
 
 /** The fields an existing source's mapping fills in. */
-export function logsFieldsFromMapping(mappingJson: string): Record<string, string> {
-  const mapping = JSON.parse(mappingJson) as Record<string, string>;
-  return Object.fromEntries(
-    [GLOB, FORMAT, PATTERN, RECORD_START].map((key) => [field(key), mapping[key] ?? ""]),
+export function logsFieldsFromMapping(mappingJson: string): LogFieldsOf {
+  const mapping = JSON.parse(mappingJson) as Record<string, unknown>;
+  const own = Object.fromEntries(
+    [GLOB, FORMAT, PATTERN, RECORD_START].map((key) => [
+      field(key),
+      (mapping[key] as string | undefined) ?? "",
+    ]),
   );
+  const rest = Object.fromEntries(
+    ["preset", "describes", "line_prefix"]
+      .filter((key) => mapping[key])
+      .map((key) => [field(key), mapping[key] as string]),
+  );
+  const known = new Set(Object.keys({ ...own, ...rest }));
+  const kept = Object.entries(mapping).filter(([key]) => !known.has(field(key)));
+  return {
+    ...own,
+    ...rest,
+    ...(kept.length > 0 && { [KEPT]: JSON.stringify(Object.fromEntries(kept)) }),
+  };
 }
 
 async function answered<T>(res: Response, op: string): Promise<T> {
@@ -96,17 +139,16 @@ async function answered<T>(res: Response, op: string): Promise<T> {
   return said as T;
 }
 
-/** The formats a Logs source may name. */
-export async function fetchLogFormats(): Promise<LogFormat[]> {
-  const said = await answered<{ formats: LogFormat[] }>(
+/** The formats and the presets a log may name. */
+export async function fetchLogFormats(): Promise<{ formats: LogFormat[]; presets: LogPreset[] }> {
+  return answered<{ formats: LogFormat[]; presets: LogPreset[] }>(
     await fetch(`${API_BASE}/admin/logs/formats`),
     "fetchLogFormats",
   );
-  return said.formats;
 }
 
-/** What the files hold, read as the mapping says: refused by name where they may not be read. */
-export async function previewLogs(mapping: Record<string, string>): Promise<LogsPreview> {
+/** What a log holds, read as the mapping says: refused by name where they may not be read. */
+export async function previewLogs(mapping: Record<string, unknown>): Promise<LogsPreview> {
   return answered<LogsPreview>(
     await fetch(`${API_BASE}/admin/logs/preview`, {
       method: "POST",

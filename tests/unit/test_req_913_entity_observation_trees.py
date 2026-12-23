@@ -210,6 +210,10 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     async def landed_table_exists(**_kw: object) -> bool:
         return True
 
+    async def place_rows(placed: Any, *, reason: str) -> None:
+        """The resolution's own (tests/unit/test_placed_rows.py), after the observation path."""
+
+    monkeypatch.setattr(runtime, "place_rows", place_rows)
     monkeypatch.setattr(runtime, "execute_engine", execute_engine)
     monkeypatch.setattr(runtime, "replica_address", replica_address)
     monkeypatch.setattr(runtime, "landed_table_exists", landed_table_exists)
@@ -232,13 +236,13 @@ def _refresh(store: Any) -> None:
 #: its columns were added, dropped (REQ-2281: replaced), after an engine store probes its columns
 #: (a broker store reads them from its broker); each feeding domain's observations (create, the two
 #: alias list columns added where absent -- REQ-2281 amended 2026-12-08 --, delete, insert); the
-#: withdrawn domain's observations (create, the two columns, delete) and its rows of the link,
-#: veto, weights, blocks and aliases tables. The resolution's statements follow.
+#: withdrawn domain's observations (create, the two columns, delete) and its rows of the veto,
+#: weights, blocks and aliases tables; its links go with the step that places the new ones. The resolution's statements follow.
 DOMAINS = 3
 
 
 def _refresh_statements(*, probed: bool) -> int:
-    return 1 + DOMAINS * (2 if probed else 1) + 2 * 5 + 4 + 5
+    return 1 + DOMAINS * (2 if probed else 1) + 2 * 5 + 4 + 4
 
 
 def _observation_path(sent: list[str], *, probed: bool) -> list[str]:
@@ -271,6 +275,9 @@ class _Broker:
     def execute(self, sql: str, params: list | None = None) -> list[tuple]:
         self.sent.append(sql)
         return _counted(sql)
+
+    def execute_all(self, sqls: list[str]) -> None:
+        self.sent.extend(sqls)
 
     def table_columns(self, schema: str, table: str) -> list[str]:
         return ["entity"]

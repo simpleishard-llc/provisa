@@ -68,6 +68,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { test, expect } from "./coverage";
+import { E2E_HOST_PORTS } from "./demo-source-containers";
 import { retireSource } from "./retire-source-tables";
 import {
   ASKAMERICA_SERVING_BUDGET_MS,
@@ -235,7 +236,7 @@ test.describe("govdata: source to query through the UI (REQ-1742)", () => {
 });
 
 test.describe("grpc_remote: source to query through the UI (REQ-1742)", () => {
-  const PORT = 51072;
+  const PORT = E2E_HOST_PORTS.specialCases.grpcRemote;
   let server: ChildProcess | null = null;
 
   test.beforeAll(async () => {
@@ -305,7 +306,9 @@ test.describe("grpc_remote: source to query through the UI (REQ-1742)", () => {
     await submitSourceAndExpectListed(page, sourceId);
 
     // 2. Register the one table wanted, with the columns wanted.
-    // SQL addresses the offered table by its snake case alias (REQ-325).
+    // SQL addresses the offered table by its domain and snake case alias (REQ-325, REQ-641): the
+    // physical schema qualifies only its stored name, and a qualified name never falls back to the
+    // bare one (REQ-1366). registerOfferedTable registers it in domain pet-store.
     await registerOfferedTable(page, sourceId, "grpc_remote", "ListBreeds", [
       "name",
       "species",
@@ -315,7 +318,7 @@ test.describe("grpc_remote: source to query through the UI (REQ-1742)", () => {
     // 3. SQL page — the demo server's 3 deterministic breed rows
     const rows = await runSqlOnPage(
       page,
-      `SELECT name, species FROM grpc_remote.${namespace}__animal_catalog__list_breeds ORDER BY name`,
+      `SELECT name, species FROM pet_store.${namespace}__animal_catalog__list_breeds ORDER BY name`,
     );
     expect(rows).toHaveLength(3);
     expect(rows.map((r) => r[0])).toEqual(["Holland Lop", "Labrador Retriever", "Siamese"]);

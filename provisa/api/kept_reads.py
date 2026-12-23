@@ -35,6 +35,7 @@ from provisa.transpiler.router import Route
 if TYPE_CHECKING:
     from provisa.api.otel_setup import ServedTemplate
     from provisa.audit.writer import AuditRecord
+    from provisa.core.statement_warnings import ServerWarning
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +78,7 @@ def check_deployment(state: Any) -> None:
 
 def check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str) -> None:
     """What decides a request of ``role`` in the org by more than the model."""
+    from provisa.core import commerce
     from provisa.core.environments import PROD
     from provisa.core.org_ids import is_demo_sandbox
     from provisa.core.request_context import active_env
@@ -85,10 +87,12 @@ def check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str) -> No
 
     if active_env() != PROD:
         raise Pythons("it is served by another environment than production")
+    if commerce.load() is not None:
+        # REQ-1044: a hosted org's plan is asked for on every request, as pgwire's kept plans do
+        # (served_plan._serves): a change of plan applies on the next read, in every worker.
+        raise Pythons("the org's plan is asked for on every request")
     if is_demo_sandbox(org_id):
         raise Pythons("a sandbox's every request is recorded as its use")  # REQ-2006
-    if (role.get("rate_limit") or {}).get("requests_per_second") is not None:
-        raise Pythons("Python counts the role's requests")  # REQ-1174
     if names_anyone(state, role_id):
         raise Pythons("a person's own lists may narrow the role")  # REQ-2219
     # REQ-1910: an open window traces whatever it covers; unread, it is not known to be closed.
@@ -168,17 +172,25 @@ OF_THE_RUN = frozenset(
 )
 
 
-def check_answer(plan: Any, *, cached: bool) -> None:
+def check_answer(plan: Any, *, cached: bool, probed: bool = False) -> None:
     """Whether the field's answer is one statement's and nothing more, or one the response cache
-    keeps (``cached``), and the role's."""
-    if not cached and not plan.replicas_aged:
-        raise Pythons("more than their age says the replicas it reads are fresh")
+    keeps (``cached``), and the role's. ``probed``: the front answers a read whose rows are measured
+    against the delivery threshold on its own source (``engine_landing``, REQ-1224) only while they
+    fit it, so ``auto_deliver`` alone does not make it Python's."""
+    if not cached:
+        if plan.replicas_by_facts is None:
+            raise Pythons("more than the replica facts decides whether its replicas answer it")
+        # Each replica it reads is judged on every request, or it would be served at any age.
+        if {judged.key for judged in plan.replicas_by_facts} != set(plan.replicas_read):
+            raise Pythons("it reads a replica the replica facts were not asked of")
     for name in MORE_THAN_A_READ:
         if not getattr(plan, name) or (cached and name in OF_THE_RUN):
             continue
         if name == "replicas_read" and not cached:
-            # REQ-2404: fresh for its reader by their age alone, the read is kept until the first
-            # is not (Observed._compiled), and a new generation of any ends it (replica_state_view).
+            continue  # REQ-2404: judged by the replica facts on each request (judged_replicas)
+        if name == "warnings" and not cached and only_old_copies(plan.warnings):
+            continue  # what the adapter says itself, while it is so (core/replicas.rs)
+        if name == "auto_deliver" and probed and plan.engine_landing is not None:
             continue
         raise Pythons(f"its plan has {name}")
     # A view is read in its tables' place until its refresh time passes, which moves no epoch:
@@ -189,6 +201,26 @@ def check_answer(plan: Any, *, cached: bool) -> None:
 
     if temp_tables.slot_key():
         raise Pythons("its session holds temporary tables")
+
+
+def only_old_copies(warnings: Collection[ServerWarning]) -> bool:
+    """Whether ``warnings`` say only that a replica's old copy answered after its refresh failed
+    (REQ-860): the adapter warns of it on each request it is so for. Any other is of the answer
+    just given, and its read is not kept."""
+    from provisa.federation.query_residency import OLD_COPY_CODE
+
+    return all(warning.code == OLD_COPY_CODE for warning in warnings)
+
+
+def judged_replicas(plan: Any) -> list[tuple[Any, ...]]:
+    """The replicas ``plan``'s statement reads, as a kept field is given them: what each request of
+    it asks the replica facts, and the warning of an old copy whose refresh failed (REQ-2404)."""
+    from provisa.federation.query_residency import old_copy_warning_around
+
+    return [
+        (r.facts, list(r.key), r.rule, r.protected, r.store, old_copy_warning_around(r.key))
+        for r in plan.replicas_by_facts
+    ]
 
 
 def check_route(plan: Any, libpq_columns: Any, state: Any) -> None:
@@ -273,9 +305,11 @@ def owed(record: AuditRecord) -> AuditRecord | None:
     return record if record.is_read else None
 
 
-def template(org_id: str, plans: list[Any], *, cached: bool) -> ServedTemplate | None:
+def template(
+    org_id: str, plans: list[Any], *, cached: bool, transport: str, whole: bool
+) -> ServedTemplate | None:
     """What the server span and the metrics of each request of the read are written from: this
-    request's. None when neither is."""
+    request's. None when neither is. ``whole``: Python writes its answer as one message."""
     from provisa.api import otel_setup
     from provisa.observability.request_facts import NO_ENGINE
 
@@ -295,7 +329,7 @@ def template(org_id: str, plans: list[Any], *, cached: bool) -> ServedTemplate |
         )
     if span is None and not statements:
         return None
-    return otel_setup.ServedTemplate(org_id, span, statements)
+    return otel_setup.ServedTemplate(org_id, span, statements, transport, whole)
 
 
 def run_by_python(driver: Any) -> bool:

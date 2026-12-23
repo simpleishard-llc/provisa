@@ -20,9 +20,13 @@ import { Badge, Checkbox, Group, Tabs, Text } from "@mantine/core";
 import { DataMultiSelect as MultiSelect, Select } from "../components/Select";
 import { useAuth } from "../context/AuthContext";
 import { useDomainFilter } from "../context/DomainFilterContext";
+import { useModelNames } from "../api/modelNames";
+import { useBringDomains, useSelectionNarrows } from "../hooks/useQueryDomains";
+import { grpcMethod } from "./data-products/tableExamples";
 import "./GrpcPage.css";
 import { ExploreMain, ExploreShell, ExploreSide } from "../components/explore/ExploreShell";
 import { ResultPanel } from "../components/explore/ResultPanel";
+import { OutsideDomainsNote } from "../components/explore/OutsideDomainsNote";
 import { requestFailed, serverMessage, type ServerMessageShape } from "../i18n/serverMessage";
 import { Tip } from "../components/Tip";
 import { ShortcutButton } from "../components/shortcut/ShortcutButton";
@@ -317,6 +321,31 @@ export function GrpcPage() {
       parseGrpcHandoff(signature, body, payload.autoRun === true, (prev?.seq ?? 0) + 1),
     );
   });
+  // REQ-2376: the domain of the table or command the handed method calls.
+  const narrows = useSelectionNarrows();
+  const { names: model, error: modelError } = useModelNames(
+    actingRoles,
+    narrows && handoff !== null,
+  );
+  const handedNames = useMemo(() => {
+    if (handoff === null) return null;
+    if (!narrows) return { seq: handoff.seq, names: [] };
+    if (model === null) return { seq: handoff.seq, names: null };
+    const called = handoff.method.replace(/\(.*$/s, "");
+    // A system domain's type keeps its prefix's capitals in the proto (QueryON_Terms).
+    const spoken = (method: string) => method.toLowerCase();
+    const domains = handoff.command
+      ? model.commands.filter((c) => c.grpc === called).map((c) => c.domainId)
+      : model.rootFields
+          .filter((r) =>
+            (["", "Aggregate", "GroupBy"] as const).some(
+              (variant) => spoken(grpcMethod(r.field, variant)) === spoken(`${called}()`),
+            ),
+          )
+          .map((r) => r.domainId);
+    return { seq: handoff.seq, names: [{ text: called, from: 0, to: 0, domains }] };
+  }, [handoff, narrows, model]);
+  useBringDomains(handedNames);
   // The hand-off the page has selected, which is when it may run: a hand-off of the method already
   // selected must not run the body already on screen.
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
@@ -895,6 +924,7 @@ export function GrpcPage() {
       {/* Right: Response */}
       {/* REQ-2010: marked once a response is in, which a demo tour step waits for. */}
       <ExploreMain className="grpc-panel-right" answered={response !== ""}>
+        <OutsideDomainsNote names={[]} error={modelError} />
         <ResultPanel
           testId="grpc-response"
           title={t("grpcPage.response")}

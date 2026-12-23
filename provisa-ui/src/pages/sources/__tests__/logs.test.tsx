@@ -8,10 +8,11 @@
 // before the source is saved.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, renderInForm, screen, waitFor } from "../../../test-utils/render";
+import { useState } from "react";
+import { fireEvent, renderInForm, screen, waitFor, within } from "../../../test-utils/render";
 import { LogsFields } from "../LogsFields";
 import { SOURCE_TYPES } from "../constants";
-import { logsFieldsFromMapping, logsMapping, logsMissing } from "../logs";
+import { logsFieldsFromMapping, logsMapping, logsMissing, type LogFieldsOf } from "../logs";
 import { seedSource } from "../sourceSeed";
 import type { Source } from "../../../types/admin";
 
@@ -20,6 +21,37 @@ const FORMATS = [
   { name: "jsonl", label: "JSON lines", group: "core", pattern: false },
   { name: "regex", label: "Regular expression", group: "custom", pattern: true },
 ];
+
+const PRESETS = [
+  {
+    name: "postgresql",
+    formats: ["postgresql_stderr", "postgresql_csvlog"],
+    source_type: "postgresql",
+    files: true,
+    credential: [],
+  },
+  {
+    name: "snowflake",
+    formats: [],
+    source_type: "snowflake",
+    files: false,
+    credential: ["warehouse", "role"],
+  },
+];
+const CATALOG = { formats: FORMATS, presets: PRESETS };
+
+vi.mock("../../../hooks/useAdminQueries", async (original) => ({
+  ...(await original<object>()),
+  useSources: () => ({
+    sources: [
+      { id: "orders-pg", type: "postgresql" },
+      { id: "warehouse", type: "snowflake" },
+      { id: "provisa-admin", type: "postgresql", isSystem: true },
+    ],
+  }),
+}));
+
+const onOpenHolder = vi.fn();
 
 const PREVIEW = {
   files: [{ path: "/var/log/system.log", bytes: 120, modified: "2026-10-12T12:00:00+00:00" }],
@@ -118,25 +150,36 @@ describe("LogsFields", () => {
   it("asks for a pattern only for a format of the source's own", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(() => answer({ formats: FORMATS })),
+      vi.fn(() => answer(CATALOG)),
     );
     const { rerender } = renderInForm(
-      <LogsFields fields={{ logs_format: "jsonl" }} setFields={vi.fn()} />,
+      <LogsFields
+        fields={{ logs_format: "jsonl" }}
+        setFields={vi.fn()}
+        onOpenHolder={onOpenHolder}
+      />,
     );
     expect(screen.getByTestId("logs-glob")).toBeInTheDocument();
     expect(screen.queryByTestId("logs-pattern")).not.toBeInTheDocument();
-    rerender(<LogsFields fields={{ logs_format: "regex" }} setFields={vi.fn()} />);
+    rerender(
+      <LogsFields
+        fields={{ logs_format: "regex" }}
+        setFields={vi.fn()}
+        onOpenHolder={onOpenHolder}
+      />,
+    );
     expect(screen.getByTestId("logs-pattern")).toBeInTheDocument();
     expect(screen.getByTestId("logs-record-start")).toBeInTheDocument();
   });
 
   it("shows the files, the format's columns and the first rows, a parse error among them", async () => {
     const fetchMock = vi.fn((url: string) =>
-      url.endsWith("/formats") ? answer({ formats: FORMATS }) : answer(PREVIEW),
+      url.endsWith("/formats") ? answer(CATALOG) : answer(PREVIEW),
     );
     vi.stubGlobal("fetch", fetchMock);
     renderInForm(
       <LogsFields
+        onOpenHolder={onOpenHolder}
         fields={{ logs_glob: "/var/log/system.log*", logs_format: "rfc3164" }}
         setFields={vi.fn()}
       />,
@@ -162,7 +205,7 @@ describe("LogsFields", () => {
       "fetch",
       vi.fn((url: string) =>
         url.endsWith("/formats")
-          ? answer({ formats: FORMATS })
+          ? answer(CATALOG)
           : answer(
               {
                 detail:
@@ -176,6 +219,7 @@ describe("LogsFields", () => {
     );
     renderInForm(
       <LogsFields
+        onOpenHolder={onOpenHolder}
         fields={{ logs_glob: "/etc/*.log", logs_format: "rfc3164" }}
         setFields={vi.fn()}
       />,
@@ -191,9 +235,96 @@ describe("LogsFields", () => {
   it("cannot preview before the files and their format are named", () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(() => answer({ formats: FORMATS })),
+      vi.fn(() => answer(CATALOG)),
     );
-    renderInForm(<LogsFields fields={{ logs_glob: "/var/log/x" }} setFields={vi.fn()} />);
+    renderInForm(
+      <LogsFields
+        fields={{ logs_glob: "/var/log/x" }}
+        setFields={vi.fn()}
+        onOpenHolder={onOpenHolder}
+      />,
+    );
     expect(screen.getByTestId("logs-preview")).toBeDisabled();
+  });
+});
+
+describe("a Logs source's one log (REQ-2451)", () => {
+  const BILLING = {
+    preset: "postgresql",
+    glob: "/var/log/postgresql/*.log",
+    describes: "billing",
+    line_prefix: "%m [%p] %u@%d ",
+  };
+
+  let saved: LogFieldsOf;
+  function Form({ mapping }: { mapping: object }) {
+    const [fields, setFields] = useState(logsFieldsFromMapping(JSON.stringify(mapping)));
+    saved = fields;
+    return <LogsFields fields={fields} setFields={setFields} onOpenHolder={onOpenHolder} />;
+  }
+  const open = async (mapping: object) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => answer(CATALOG)),
+    );
+    renderInForm(<Form mapping={mapping} />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    await screen.findByTestId("logs-preset");
+  };
+
+  it("is saved as it was opened, with what the form has no field for", () => {
+    for (const mapping of [
+      BILLING,
+      { glob: "/var/log/x", format: "jsonl" },
+      { glob: "/var/log/x", format: "jsonl", kind: "usage", mapping: { x: "y" } },
+    ])
+      expect(logsMapping(logsFieldsFromMapping(JSON.stringify(mapping)))).toEqual(mapping);
+  });
+
+  it("offers no list and no other source to read through", async () => {
+    await open({ glob: "/var/log/x", format: "jsonl" });
+    expect(screen.queryByTestId("logs-add")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("logs-name")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("logs-via")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("logs-preset"));
+    expect(await screen.findByText("PostgreSQL statement log")).toBeInTheDocument();
+    expect(screen.queryByText(/Snowflake/)).not.toBeInTheDocument();
+  });
+
+  it("says where the log of a registered source is switched on, and links there", async () => {
+    await open({ glob: "/var/log/x", format: "jsonl" });
+    const note = screen.getByTestId("logs-held-note");
+    expect(note).toHaveTextContent(
+      "The log of a registered source is switched on from that source",
+    );
+    const links = within(note).getAllByRole("link");
+    expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["orders-pg", "/sources?expanded=orders-pg&section=settings"],
+      ["warehouse", "/sources?expanded=warehouse&section=settings"],
+    ]);
+    fireEvent.click(links[1]);
+    expect(onOpenHolder).toHaveBeenCalledExactlyOnceWith("warehouse");
+  });
+
+  it("describes a database that is not registered, by the id it will have", async () => {
+    await open(BILLING);
+    expect(screen.getByTestId("logs-describes")).toHaveValue("billing");
+    expect(screen.getByTestId("logs-line-prefix")).toHaveValue("%m [%p] %u@%d ");
+    fireEvent.change(screen.getByTestId("logs-describes"), { target: { value: "" } });
+    expect(screen.getByTestId("logs-preview")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("logs-describes"), { target: { value: "ledger" } });
+    expect(logsMapping(saved)).toEqual({ ...BILLING, describes: "ledger" });
+  });
+
+  it("shows no log what another's preview found", async () => {
+    await open(BILLING);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => answer(PREVIEW)),
+    );
+    fireEvent.click(screen.getByTestId("logs-preview"));
+    await screen.findByTestId("logs-preview-result");
+    fireEvent.change(screen.getByTestId("logs-glob"), { target: { value: "/var/log/other" } });
+    expect(screen.queryByTestId("logs-preview-result")).not.toBeInTheDocument();
   });
 });

@@ -217,6 +217,10 @@ async def _warm_data_query(_log: logging.Logger) -> None:  # REQ-2403
     )
     from provisa.core.request_thread import RequestThreadMiddleware
     from provisa.entitlements.runtime import bound_request_scope
+
+    # A person's query writes its span attributes with it; this read has no person, so it would
+    # leave the module for the first client's request to load (run 51395549043).
+    from provisa.observability import span_attrs  # noqa: F401
     from provisa.security.rights import ORG_ADMIN_ROLE
 
     org_token = set_current_org(state.org_id)
@@ -337,6 +341,7 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
     never open the browser). It logs loudly and still flips ready; the same operation re-runs and
     surfaces any genuine error on the real query.
     """
+    from provisa.api import build_after_answer
     from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
     from provisa.audit.pipeline import unlogged_reports
     from provisa.federation.engine_wake import defer_to_engine
@@ -381,6 +386,11 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
     # when its work ends, failed or not (spawn_background logs a failure by name).
     while _READY_AFTER:
         await asyncio.wrap_future(_READY_AFTER.pop(0))
+    # REQ-2403: and so do the after-answer passes of the boot's builds, whose last phase builds
+    # every role's surface. It ran on beside the first requests after ready, and held them up.
+    passes = build_after_answer.draining(state.org_id)
+    if passes is not None:
+        await asyncio.wrap_future(passes)
     # REQ-2403: every part's resources are ready before the worker reports ready, and before its
     # heap is frozen (what they build lives as long as the worker).
     await _run_ready_hooks(_log)
@@ -496,6 +506,7 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
     #   idle reaper        NOT gated — it measures idleness from THIS process's activity.
     #   temp-tables        NOT gated — a session's liveness is known only to the worker holding it;
     #                      each worker renews its own sessions and drops what gone ones left.
+    #   replica-facts      NOT gated — each worker keeps the facts of the replicas it reads.
     _holder = _scheduler_holders(state).region
 
     # REQ-1915: spool files a build left when its process died are removed at node start. A
@@ -608,6 +619,12 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
     from provisa.pgwire.temp_keeper import keep as _keep_temp_tables
 
     state._temp_keeper_task = spawn_long_lived(_keep_temp_tables(state), name="temp-tables")
+    # REQ-2404: and re-reads the records of the replicas it has read recently, so its replica
+    # facts follow every completion and failure, and an old copy is served only while its
+    # refresh is still asked for.
+    from provisa.federation.replica_state_view import keep as _keep_replica_facts
+
+    state._replica_facts_task = spawn_long_lived(_keep_replica_facts(state), name="replica-facts")
     # REQ-2176: and sweeps the principals' graph sessions: one past its retention, or whose
     # principal's roles changed, is ended.
     from provisa.api.graph_session import keep as _keep_graph_sessions
@@ -618,6 +635,8 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
     from provisa.api.admin.term_finding_router import keep as _keep_term_scans
 
     state._term_scan_task = spawn_long_lived(_keep_term_scans(state), name="term-scans")
+    # REQ-2404: the save of each role's requests a second starts where its count is built
+    # (app_loaders.apply_redis_settings), on the boot's load or on one after it.
 
     # REQ-1448: release the node under any engine shard that stops being queried. Started here with
     # the other background loops; it returns immediately on a deployment that does not provision its

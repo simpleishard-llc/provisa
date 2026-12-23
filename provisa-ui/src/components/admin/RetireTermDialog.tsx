@@ -24,6 +24,7 @@ import {
   type GlossaryTermSummary,
   type GlossaryTermTable,
 } from "../../api/glossary";
+import { servedTable, servedTableColumn } from "../../lib/servedNames";
 import { RetireDialog } from "../lifecycle/RetireDialog";
 import { successorOptions } from "./retireSuccessors";
 import { TagLossSummary } from "./TagLossSummary";
@@ -78,14 +79,14 @@ export function RetireTermDialog({
             {term.refs.length > 0 && (
               <Text size="xs">
                 {t("glossaryTab.retireMovesColumns", {
-                  columns: term.refs.map((r) => `${r.table_name}.${r.column_name}`).join(", "),
+                  columns: term.refs.map(servedTableColumn).join(", "),
                 })}
               </Text>
             )}
             {tables !== null && tables.length > 0 && (
               <Text size="xs">
                 {t("glossaryTab.retireMovesTables", {
-                  tables: tables.map((g) => `${g.domain_id}.${g.table_name}`).join(", "),
+                  tables: tables.map(servedTable).join(", "),
                 })}
               </Text>
             )}

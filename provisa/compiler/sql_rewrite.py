@@ -31,11 +31,19 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import (
     RULE_NAME_AS_JUDGED,
+    folded,
     is_write_target,
     lead_with,
     names_a_cte_in_scope,
 )
-from provisa.compiler.governed_relation import RULE_NAME, ReadThrough, read_name, read_through
+from provisa.compiler.governed_relation import (
+    RULE_NAME,
+    SOURCE_NAME,
+    ReadThrough,
+    read_name,
+    read_through,
+)
+from provisa.compiler.name_binding import bind_schema_qualified_columns
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.domain_policy import trusted_mark
@@ -450,51 +458,6 @@ def make_semantic_sql(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
     return _renamed(tree, context_derived(ctx, "physical_to_semantic", _physical_to_semantic))
 
 
-def _from_entries(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """The relations ``node`` (a SELECT, UPDATE or DELETE) names in its own FROM, JOINs, target
-    and USING -- never a nested query's."""
-    entries = [node.this] if isinstance(node, (exp.Update, exp.Delete)) else []
-    from_ = node.args.get("from_")
-    if from_ is not None:
-        entries.append(from_.this)
-    entries.extend(j.this for j in node.args.get("joins") or [])
-    entries.extend(node.args.get("using") or [])
-    return [e for e in entries if isinstance(e, (exp.Table, exp.Subquery))]
-
-
-def bind_schema_qualified_columns(tree: exp.Expr) -> None:  # REQ-2204
-    """Each column reference qualified by its table's schema -- ``"s"."t"."c"``, as Metabase
-    writes every data query -- rebound to the name the table has in FROM: ``"t"."c"``. While the
-    table is unaliased the two are one reference to PostgreSQL; once a later step aliases it
-    (normalize_table_refs pins its own name) or puts a governed projection in its place (stage2),
-    the schema-qualified form names nothing and PostgreSQL refuses it (42P01 "invalid reference
-    to FROM-clause entry"). Bound before those steps, the reference reads the name they keep.
-
-    The nearest scope with a relation of the reference's table name decides: an unaliased table
-    of that schema (and catalog, when the reference names one) binds it; anything else -- an
-    alias, another schema's table, a derived relation -- leaves it as written."""
-    for col in list(tree.find_all(exp.Column)):
-        db = col.args.get("db")
-        if db is None:
-            continue
-        scope = col.find_ancestor(exp.Select, exp.Update, exp.Delete)
-        while scope is not None:
-            named = [e for e in _from_entries(scope) if e.alias_or_name == col.table]
-            if named:
-                entry = named[0]
-                catalog = col.args.get("catalog")
-                if (
-                    isinstance(entry, exp.Table)
-                    and not entry.alias
-                    and entry.db == db.name
-                    and (catalog is None or entry.catalog == catalog.name)
-                ):
-                    col.set("db", None)
-                    col.set("catalog", None)
-                break
-            scope = scope.find_ancestor(exp.Select, exp.Update, exp.Delete)
-
-
 TableLookups = tuple[
     dict[str, list[tuple[str, str]]],
     dict[tuple[str, str], tuple[str, str, str]],
@@ -771,13 +734,25 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
             # block-sampled profile statement became a whole-table read.
             sample=node.args.get("sample"),
         )
+        if isinstance(node.parent, exp.Join):
+            # The JOINs written on a joined ref: ``a JOIN b JOIN c ON .. ON ..`` hangs ``c`` on
+            # ``b``. Those of a parenthesised group (a row rule's: a statement's is flattened or
+            # refused, stage2.parenthesised_join_tables) are not carried: ClickHouse reads a name
+            # of the group as the row's, and serves rows the rule excludes.
+            new_tbl.set("joins", node.args.get("joins"))
         if node.meta.get(RULE_FREE):
             new_tbl.meta[RULE_FREE] = True
         return new_tbl
 
-    tree = tree.transform(_rewrite, copy=False)  # the caller's tree, changed in place
-    _lower_column_aliases(tree, ctx)
-    _lower_virtual_columns(tree, ctx)
+    # The caller's tree, changed in place; a ref hung on another, or in its clauses, before it.
+    for ref in reversed(list(tree.find_all(exp.Table))):
+        named = _rewrite(ref)
+        if ref is tree:
+            tree = named
+        elif named is not ref:
+            ref.replace(named)
+    _lower_column_aliases(cast(exp.Expression, tree), ctx)
+    _lower_virtual_columns(cast(exp.Expression, tree), ctx)
 
     for col in tree.find_all(exp.Column):
         tbl_id = col.args.get("table")
@@ -882,12 +857,39 @@ def answered_reads_stand(tree: exp.Expr, ctx: CompilationContext) -> None:  # RE
 
 def _stands_free(tbl: exp.Table) -> bool:
     """Whether ``tbl`` is left standing (:data:`RULE_FREE`), itself or the reference whose
-    derived table it is in."""
-    node: exp.Expr | None = tbl
+    derived table it is in; what is joined to that reference is not in it."""
+    if tbl.meta.get(RULE_FREE):
+        return True
+    below: exp.Expr = tbl
+    node = tbl.parent
     while node is not None:
-        if node.meta.get(RULE_FREE):
+        if node.meta.get(RULE_FREE) and isinstance(node, exp.Subquery) and node.this is below:
             return True
-        node = node.parent
+        below, node = node, node.parent
+    return False
+
+
+def _put_in_by_governance(tbl: exp.Table) -> bool:
+    """Whether ``tbl`` is a relation governance itself reads: in the query of a governed relation
+    (its base table, or a table its row rule or projections read), or in an expression or a query
+    marked as governance's. Reached any other way -- joined to a governed relation, or hung on the
+    base table inside one -- it is read under no rule. This is the lowering's own test,
+    deliberately not the one governance passes a table over by
+    (``stage2._inside_governed``): a mistake in either is caught by the other."""
+    from provisa.compiler.stage2 import _GOVERNED
+
+    below: exp.Expr = tbl
+    node = tbl.parent
+    while node is not None:
+        if isinstance(node, exp.Table) and node.alias == SOURCE_NAME:
+            return False
+        if node.meta.get(_GOVERNED):
+            if isinstance(node, exp.Subquery):
+                if node.this is below:
+                    return True
+            elif node.args.get("with_") is not below:  # the CTEs it is led by (split_read)
+                return True
+        below, node = node, node.parent
     return False
 
 
@@ -896,7 +898,6 @@ def _ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> Iterator[exp.T
     that ``tree`` reads outside every governed relation, and not left standing there
     (:data:`RULE_FREE`); and each name of a rule's own (:data:`RULE_NAME`) the role defines."""
     from provisa.compiler import temp_tables
-    from provisa.compiler.stage2 import _inside_governed
 
     registered = context_derived(ctx, "registered_relations", _registered_relations)
     for tbl in tree.find_all(exp.Table):
@@ -911,7 +912,7 @@ def _ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> Iterator[exp.T
             judged = (tbl.db.lower(), tbl.name.lower()) in registered
         else:
             judged = tbl.name not in temp_tables.names()
-        if not judged or _stands_free(tbl) or _inside_governed(tbl):
+        if not judged or _stands_free(tbl) or _put_in_by_governance(tbl):
             continue
         if not is_write_target(tbl) and not names_a_cte_in_scope(tbl):
             yield tbl
@@ -1088,7 +1089,7 @@ def rename_write_columns(
     target = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
     if not isinstance(target, exp.Table) or not mapping:
         return
-    names = {target.name.lower(), (target.alias or target.name).lower()}
+    names = {folded(target.name), folded(target.alias or target.name)}
     if isinstance(tree, exp.Insert):
         names.add("excluded")  # ON CONFLICT DO UPDATE's row as it was proposed
     if isinstance(tree.this, exp.Schema):
@@ -1104,7 +1105,7 @@ def rename_write_columns(
         scope = col.find_ancestor(exp.Subquery, exp.Select, exp.Insert, exp.Update, exp.Delete)
         if scope is not tree:
             continue
-        if col.table and col.table.lower() not in names:
+        if col.table and folded(col.table) not in names:
             continue
         physical = mapping.get(col.name.lower())
         if physical is None:

@@ -7,7 +7,6 @@
     "rememberWarning": "Con esto activado, el servicio de aprobación ya no ve cada consulta: la misma consulta de la misma persona se responde con su última respuesta durante {{seconds}} segundos, y un cambio en el servicio tarda hasta {{seconds}} segundos en surtir efecto. Los comandos y las escrituras se siguen consultando cada vez, y una respuesta dada mientras el servicio no estaba disponible nunca se recuerda.",
     "loading": "Cargando...",
     "saved": "Guardado.",
-    "savedRestartRequired": "Guardado. Reinicie Provisa para que el cambio surta efecto.",
     "secondsRequired": "Introduzca los segundos que se recordará, de 1 a {{max}}."
   }
 }

@@ -58,7 +58,7 @@
     "relationshipsPairRolledUp": "{{from}} – {{to}}, met specifiekere termen",
     "relationshipsUnstated": "Termranden die geen tabelrelatie vastlegt",
     "relationshipsNoEntityEdges": "Termranden tussen entiteiten zonder entiteitsranden",
-    "relationshipsWaiting": "Tabelrelaties die wachten op goedkeuring van een term",
+    "relationshipsWaiting": "Tabelrelaties waarvan de termen van de tabellen nog concepten zijn",
     "relationshipsProposed": "Voorgestelde termranden om te bevestigen",
     "relationshipsKeyed": "Entiteiten op sleutel, nooit verdacht",
     "relationshipsScheduled": "Bevindingen bij de geplande uitvoering van {{when}}",

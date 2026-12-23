@@ -60,6 +60,8 @@ class RoleState(SimpleNamespace):
         # As the real state of an org serving no entity link table (REQ-2281).
         attrs.setdefault("entity_link_inputs", [])
         attrs.setdefault("entity_value_inputs", {})
+        attrs.setdefault("entity_held_inputs", [])
+        attrs.setdefault("entity_held_whole", frozenset())
         # As the real state of an org with no tag- or classification-keyed column rule (REQ-2278).
         attrs.setdefault("ruled_columns", {})
         # As the real state bound to no org: no control plane (AppState.model_db).
@@ -69,7 +71,11 @@ class RoleState(SimpleNamespace):
         attrs.setdefault("http_surfaces", frozenset())
         # As the real state: each role it serves a surface for is a stored role (here, with no
         # limits of its own).
-        attrs.setdefault("roles", {r: {"id": r} for r in parts.get("contexts") or {}})
+        attrs.setdefault(
+            "roles", {r: {"id": r, "description": ""} for r in parts.get("contexts") or {}}
+        )
+        # As the real state of a deployment granting no platform right (AppState.platform_roles).
+        attrs.setdefault("platform_roles", {})
         # As the real state: a generation, its plan store and the sources' types (no source here).
         attrs.setdefault("schema_boot_id", "boot")
         attrs.setdefault("schema_version", 1)

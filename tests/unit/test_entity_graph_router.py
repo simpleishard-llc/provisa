@@ -232,6 +232,36 @@ async def test_a_relationship_states_edges_only_under_a_confirmed_term_edge(plan
     assert (hidden["relationships"], hidden["hidden_count"]) == ([], 2)
 
 
+async def test_a_stating_relationship_carries_the_names_sql_serves_its_ends_by(plane):
+    from sqlalchemy import update
+
+    await _confirm_edges()
+    before = (await router.list_stating(_request("gleif_steward")))["relationships"]  # type: ignore[arg-type]
+    [region] = [r for r in before if r["relationship_id"] == "level2_region"]
+    named = ("alias", "column_alias", "target_alias", "target_column_alias")
+    assert [region[k] for k in named] == [None] * 4
+    async with appmod.state.model_db.acquire() as conn:
+        for table_id, column, alias in (
+            (region["table_id"], region["source_column"], "holdings"),
+            (region["target_table_id"], region["target_column"], "entities"),
+        ):
+            await conn.execute_core(
+                update(registered_tables)
+                .where(registered_tables.c.id == table_id)
+                .values(alias=alias)
+            )
+            await conn.execute_core(
+                update(table_columns)
+                .where(table_columns.c.table_id == table_id)
+                .where(table_columns.c.column_name == column)
+                .values(alias=f"{alias}_key")
+            )
+    after = (await router.list_stating(_request("gleif_steward")))["relationships"]  # type: ignore[arg-type]
+    [shown] = [r for r in after if r["relationship_id"] == "level2_region"]
+    assert [shown[k] for k in named] == ["holdings", "holdings_key", "entities", "entities_key"]
+    assert shown["table_name"] == region["table_name"]
+
+
 async def test_the_stating_list_needs_the_entities_domain(plane):
     """A caller without the Entities domain is refused the stating relationships."""
     with pytest.raises(ApiError) as refused:
@@ -543,7 +573,30 @@ async def test_an_attributes_value_and_a_withdrawn_row_find_nothing(plane, hub):
     assert await _found("excluded") == []
 
 
-async def test_a_hub_row_is_found_by_a_stewards_alias(plane, hub):
+@pytest.fixture
+async def read_whole(plane, monkeypatch):
+    """The plane's tables served to every role, each row and column as it is: a role is shown the
+    aliases of an entity whose every source it reads so (REQ-2281, amended 2026-12-14)."""
+    from provisa.compiler.stage2 import GovernanceContext
+
+    async with appmod.state.model_db.acquire() as conn:
+        held = await conn.execute_core(
+            select(registered_tables.c.table_name, registered_tables.c.id)
+        )
+        ids = {r.table_name: r.id for r in held.fetchall()}
+    gov = GovernanceContext()
+    gov.all_columns = {i: [("lei", "varchar"), ("legal_name", "varchar")] for i in ids.values()}
+    gov.visible_columns = {i: None for i in ids.values()}
+    served = [
+        {"id": i, "table_name": t, "domain_id": "gleif", "source_id": "pg", "columns": []}
+        for t, i in ids.items()
+    ]
+    monkeypatch.setattr(appmod.state, "tables", served, raising=False)
+    monkeypatch.setattr("provisa.api.role_surface.role_surface", lambda _state, role_id: role_id)
+    monkeypatch.setattr("provisa.pgwire.governed_plan.role_governance", lambda *_a: gov)
+
+
+async def test_a_hub_row_is_found_by_a_stewards_alias(plane, hub, read_whole):
     async with appmod.state.model_db.acquire() as conn:
         await store.add_alias(conn, "lei", "Firstco", canonical="Alpha", by="s")
         await store.add_negative_alias(conn, "lei", "Holdings", reason="not a name", by="s")

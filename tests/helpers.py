@@ -21,6 +21,7 @@ from provisa.federation import store_writer
 from provisa.pgwire._pipeline import _Plan, resolve_settings
 from provisa.security.rights import PLATFORM_RIGHTS, Capability
 from provisa.transpiler.router import Route
+from provisa.transpiler.transpile import transpile
 from tests.role_state import RoleState
 from tests.bound_statements import held_remote
 
@@ -288,9 +289,9 @@ def stand_in_plan(**fields: Any) -> _Plan:
     ``_govern_and_route`` or calls a step of the pipeline on its own.
 
     It is a real ``_Plan``: a field the test does not name holds the plan's own default, so a
-    field added to the plan is in every stand-in at once. The four fields a plan has no default
+    field added to the plan is in every stand-in at once. The five fields a plan has no default
     for are filled here when the test does not name them: no route, no source and no text, in the
-    governed dialect. A stand-in whose test names no ``read_table_ids`` reads the tables it names
+    governed dialect, and the approval hook not asked for it. A stand-in whose test names no ``read_table_ids`` reads the tables it names
     (``table_ids``): a statement with no row rule reading another table, as every pipeline
     constructor sets it. ``fields`` may also replace a method of the plan (``bound_statement``); a
     name the plan does not have is refused."""
@@ -301,6 +302,7 @@ def stand_in_plan(**fields: Any) -> _Plan:
         "source_id": None,
         "dialect": "postgres",
         "read_table_ids": tuple(fields.get("table_ids", ())),
+        "approval_asked": False,
     }
     plan = _Plan(**{**unnamed, **fields})
     for name, method in methods.items():
@@ -772,6 +774,26 @@ def addressed_sql(pg_sql: str, routes) -> str:
         return pg_sql
     tree = sqlglot.parse_one(pg_sql, read="postgres")
     return tree.sql(dialect="postgres") if addressed_replicas(tree, routes) else pg_sql
+
+
+def finishing(resolution: Any) -> list[Any]:
+    """Every statement of an entity ``resolution`` after its labels settle, in the order a store
+    that commits an entity's links together runs them (``runner._resolve``)."""
+    placed = [s for rows in resolution.placed() for s in rows.statements()]
+    return [*resolution.aside(), *resolution.served(), *placed, *resolution.cleared()]
+
+
+def place_in_duckdb(con: Any, placed: Any) -> None:
+    """``placed`` put in place in one transaction of the DuckDB connection standing in for a
+    serving engine and its store (``EngineBackend.place_rows``)."""
+    con.execute("BEGIN TRANSACTION")
+    try:
+        for statement in (s for rows in placed for s in rows.statements()):
+            con.execute(transpile(statement, "duckdb", generated=False))
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    con.execute("COMMIT")
 
 
 def store_ref(store: Any, table: Any) -> str:

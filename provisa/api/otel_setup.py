@@ -31,6 +31,7 @@ from provisa.otel_compat import (
     in_request_scope,
     register_query_instruments,
     trace_detail,
+    use_span_recorder,
 )
 
 # Matches SQL string literals ('...') and bare numeric literals outside identifiers.
@@ -44,6 +45,9 @@ def shutdown_otel() -> None:  # REQ-545
     _shutdown_log_pipeline()
     # The trace and meter providers stay installed (OTel accepts one per process); what stops is
     # their exporting -- each export thread and its HTTP client.
+    if _span_switch_processor is not None:
+        # REQ-2442: the spans already ended are handed on first, then the channels shut down.
+        _span_switch_processor.shutdown_handoff()
     if _span_exports is not None:
         _span_exports.clear()
     if _metric_exports is not None:
@@ -85,6 +89,8 @@ def _shutdown_log_pipeline() -> None:
 
 _tracer_provider: "object | None" = None
 _span_exports: "_SpanExports | None" = None
+#: The provider's span switch (``_span_switch``), built with it.
+_span_switch_processor: Any = None
 _metric_exports: "_MetricExports | None" = None
 
 
@@ -113,41 +119,335 @@ class _SpanExports:
         with self._lock:
             return list(self._by_channel.values())
 
+    def by_channel(self) -> dict[str, Any]:
+        with self._lock:
+            return dict(self._by_channel)
+
+
+class _SpanHandoff:  # REQ-2442
+    """The end-of-span work, done off the request path: the thread that ends a span only queues it
+    (with the context it ended in) and returns; one worker thread does the work, in that context,
+    in the order the spans ended.
+
+    The worker is started by the first span a process ends -- and started again in a process forked
+    from one that had it, whose thread the child does not have -- with a queue of its own."""
+
+    def __init__(self, work: Any) -> None:
+        self._work = work
+        self._lock = Lock()
+        self._pid: int | None = None
+        self._queue: Any = None
+
+    def put(self, span: Any) -> None:
+        import contextvars
+
+        queue = self._queue if self._pid == os.getpid() else self._start()
+        # The context the span ended in: the org it ended for (the recent-spans view's) and the
+        # redaction rules bound there are read by the work as they would be on this thread.
+        queue.put((span, contextvars.copy_context()))
+
+    def _start(self) -> Any:
+        import queue as _queue
+        import threading
+
+        with self._lock:
+            if self._pid != os.getpid():
+                self._queue = _queue.SimpleQueue()
+                threading.Thread(
+                    target=self._run, args=(self._queue,), name="provisa-otel-spans", daemon=True
+                ).start()
+                self._pid = os.getpid()
+            return self._queue
+
+    def _run(self, queue: Any) -> None:
+        import threading
+
+        while True:
+            item = queue.get()
+            if isinstance(item, threading.Event):  # a flush: everything queued before it is done
+                item.set()
+                continue
+            span, context = item
+            try:
+                context.run(self._work, span)
+            except Exception:  # allow-ble: the worker's boundary -- reported, the next span goes on
+                logging.getLogger(__name__).exception(
+                    "OTel span %r was not processed; it is dropped", getattr(span, "name", None)
+                )
+
+    def flush(self, timeout_s: float) -> bool:
+        """Wait until every span queued so far is done; whether it was within ``timeout_s``."""
+        import threading
+
+        if self._pid != os.getpid():
+            return True  # no span ended in this process: nothing is queued
+        done = threading.Event()
+        self._queue.put(done)
+        return done.wait(timeout_s)
+
+
+#: How long the recorded spans' drain waits for a batch before it takes what is pending.
+_RECORDS_INTERVAL_S = 1.0
+#: How many recorded spans pending make a batch taken at once.
+_RECORDS_BATCH = 512
+
+
+class _SpanRecords:  # REQ-2442
+    """The spans the span recorder (provisa._encoders.trace) recorded, taken off the request path
+    in batches by one thread, ``provisa-otel-records``, which waits for them without the
+    interpreter lock. Per batch, Python does only what must be Python's: each distinct string of
+    the batch is redacted once (``redaction_otel``), and the native lane's own filter is applied
+    to what it lands. The rows of the trace store are built by the recorder, as Arrow, and written
+    here as the native lane writes its files; the recent-spans view is given the newest; and only a
+    collector or support channel, when one is configured, is handed each span as an SDK span.
+
+    The thread is started with the first recording (``start``), and again in a process forked from
+    one that had it. It is stopped at the process's exit, before the interpreter finalizes: a thread
+    still waiting outside the interpreter lock then would return to an interpreter it can no longer
+    run in, which ends the thread by unwinding it through the recorder, and that aborts the
+    process."""
+
+    def __init__(self) -> None:
+        self._exports: _SpanExports | None = None
+        self._buffer: SpanBuffer | None = None
+        self._lock = Lock()
+        self._pid: int | None = None
+        self._waiting: list[Any] = []
+        self._resource: Any = None
+        self._thread: Any = None
+        self._stopped = False
+
+    def start(self, resource: Any, exports: "_SpanExports", buffer: "SpanBuffer | None") -> None:
+        """Take the recorded spans from now on and hand them to ``exports`` and ``buffer``;
+        ``resource`` is the process's. The recorder's queue is the process's one: the last start
+        says where its spans go."""
+        import json
+
+        self._exports, self._buffer = exports, buffer
+        self._resource = resource
+        attributes = dict(resource.attributes)
+        self._row_resource = (
+            attributes.get("service.name"),
+            attributes.get("service.namespace"),
+            json.dumps(attributes),
+        )
+        from provisa._encoders import trace as _recorder
+
+        _recorder.set_batch(_RECORDS_BATCH)
+        if self._pid is None:
+            import atexit
+
+            os.register_at_fork(after_in_child=self._forked)
+            atexit.register(self._stop)
+        self._run_here()
+
+    def _forked(self) -> None:
+        from provisa._encoders import trace as _recorder
+
+        _recorder.forked()
+        self._pid = None
+        self._waiting = []
+        self._lock = Lock()
+        self._thread = None
+        self._stopped = False
+        if self._resource is not None:
+            self._run_here()
+
+    def _run_here(self) -> None:
+        import threading
+
+        with self._lock:
+            if self._pid != os.getpid():
+                self._thread = threading.Thread(
+                    target=self._run, name="provisa-otel-records", daemon=True
+                )
+                self._thread.start()
+                self._pid = os.getpid()
+
+    def _stop(self) -> None:
+        """At exit: the drain hands on what is recorded and ends, before the interpreter
+        finalizes."""
+        if self._pid != os.getpid() or self._thread is None:
+            return  # no drain runs in this process
+        from provisa._encoders import trace as _recorder
+
+        self._stopped = True
+        _recorder.wake()
+        self._thread.join(_SHUTDOWN_FLUSH_S)
+
+    def _run(self) -> None:
+        from provisa._encoders import trace as _recorder
+
+        while True:
+            with self._lock:
+                waiting, self._waiting = self._waiting, []
+            batch = _recorder.take(0.0 if waiting else _RECORDS_INTERVAL_S)
+            try:
+                if len(batch):
+                    self._hand_on(batch)
+            except Exception:  # allow-ble: the drain's boundary -- reported, the next batch goes on
+                logging.getLogger(__name__).exception(
+                    "%d recorded OTel spans were not handed on; they are dropped", len(batch)
+                )
+            for done in waiting:
+                done.set()
+            if self._stopped:
+                return
+
+    def _hand_on(self, batch: Any) -> None:
+        from provisa.observability.redaction_otel import _attribute
+
+        redact_sql, dropped = _internal_redaction
+        changed = []
+        native = []
+        for org, name, value in batch.strings():
+            redacted = _attribute(name, value, org)
+            if redacted != value:
+                changed.append((org, name, value, redacted))
+            if redact_sql and name == "db.statement":
+                scrubbed = _SQL_LITERAL_RE.sub("?", redacted)
+                if scrubbed != redacted:
+                    native.append((org, name, redacted, scrubbed))
+        batch.replace(changed)
+        if self._buffer is not None:
+            self._buffer.push_recorded(batch.spans(self._buffer.maxlen))
+        assert self._exports is not None  # started with them
+        channels = self._exports.by_channel()
+        if channels.pop("native", None) is not None:
+            from provisa.observability import native_traces
+
+            native_traces.write_days(
+                native_traces.traces_dir(), batch.rows(*self._row_resource, dropped, native)
+            )
+        if channels:
+            spans = [self._sdk_span(span) for span in reversed(batch.spans())]
+            for processor in channels.values():
+                for span in spans:
+                    processor.on_end(span)
+
+    def _sdk_span(self, recorded: tuple) -> Any:
+        """A recorded span as the SDK's finished span, for a channel's exporter: its name, facts and
+        status already redacted; its events redacted here."""
+        from opentelemetry.sdk.trace import Event, ReadableSpan
+        from opentelemetry.sdk.util.instrumentation import InstrumentationScope
+        from opentelemetry.trace import SpanContext, SpanKind, Status, StatusCode, TraceFlags
+
+        from provisa.observability.redaction_otel import _attribute, _attributes
+
+        (name, scope, kind, trace_id, span_id, parent, start, end, code, message, attrs, events) = (
+            recorded
+        )
+        org = attrs.get(ORG_ATTRIBUTE)
+        return ReadableSpan(
+            name=name,
+            context=SpanContext(trace_id, span_id, False, TraceFlags(TraceFlags.SAMPLED)),
+            parent=None
+            if parent is None
+            else SpanContext(trace_id, parent, False, TraceFlags(TraceFlags.SAMPLED)),
+            resource=self._resource,
+            attributes=attrs,
+            events=[
+                Event(_attribute(None, n, org), _attributes(a, org), timestamp=t)
+                for n, a, t in events or ()
+            ],
+            kind=SpanKind(kind - 1),
+            instrumentation_scope=InstrumentationScope(scope),
+            status=Status(StatusCode(code), message),
+            start_time=start,
+            end_time=end,
+        )
+
+    def flush(self, timeout_s: float) -> bool:
+        """Wait until every span recorded so far is handed on; whether it was within
+        ``timeout_s``."""
+        import threading
+
+        if self._pid != os.getpid():
+            return True  # nothing is recorded in this process
+        if self._stopped:
+            return True  # the drain handed on what was recorded when it stopped, at exit
+        from provisa._encoders import trace as _recorder
+
+        done = threading.Event()
+        with self._lock:
+            self._waiting.append(done)
+        _recorder.wake()
+        return done.wait(timeout_s)
+
+
+#: The process's one drain of the span recorder's queue.
+_span_records = _SpanRecords()
+
 
 def _span_switch(exports: "_SpanExports", buffer: "SpanBuffer | None" = None) -> Any:
     """The one span processor the process provider holds: it hands each span to the channels'
-    current export processors, and to ``buffer`` (the recent-spans view) when it is given."""
+    current export processors, and to ``buffer`` (the recent-spans view) when it is given.
+
+    REQ-2442: all of that is done off the request path. Ending a span queues it
+    (:class:`_SpanHandoff`); redaction, the recent-spans view and every channel (the collector,
+    support, the native lane) are given it by the worker."""
     from opentelemetry.sdk.trace import SpanProcessor
 
+    def _hand_on(span: Any) -> None:
+        processors = exports.current()
+        if not processors and buffer is None:
+            return
+        # REQ-2087: one redacted copy, handed to every channel (collector, support, the
+        # native lane) and to the recent-spans view, so no span leaves the process
+        # unredacted. Redacted once: about 300 µs a request span, and the view and the channels
+        # each redacting their own copy doubled it (the competitor rerun's observed stage,
+        # 2026-12-18).
+        from provisa.observability.redaction_otel import redacted_span
+
+        redacted = redacted_span(span)
+        if buffer is not None:
+            buffer.push(redacted)
+        for processor in processors:
+            processor.on_end(redacted)
+
+    handoff = _SpanHandoff(_hand_on)
+    records = _span_records
+
     class _Switch(SpanProcessor):
+        def record_spans(self, resource: Any) -> None:
+            """REQ-2442: the span recorder's spans are handed on from now on, as this switch hands
+            on the SDK's."""
+            records.start(resource, exports, buffer)
+
+        def handed_on(self, timeout_s: float) -> bool:
+            """Wait until every span ended so far is redacted, in the recent-spans view and given
+            to the channels; whether it was within ``timeout_s``."""
+            return handoff.flush(timeout_s) and records.flush(timeout_s)
+
         def on_start(self, span: Any, parent_context: Any = None) -> None:
             for processor in exports.current():
                 processor.on_start(span, parent_context)
 
         def on_end(self, span: Any) -> None:
-            processors = exports.current()
-            if not processors and buffer is None:
-                return
-            # REQ-2087: one redacted copy, handed to every channel (collector, support, the
-            # native lane) and to the recent-spans view, so no span leaves the process
-            # unredacted. Redacted once: it runs on the request's thread, about 300 µs a request
-            # span, and the view and the channels each redacting their own copy doubled it
-            # (the competitor rerun's observed stage, 2026-12-18).
-            from provisa.observability.redaction_otel import redacted_span
+            handoff.put(span)
 
-            redacted = redacted_span(span)
-            if buffer is not None:
-                buffer.push(redacted)
-            for processor in processors:
-                processor.on_end(redacted)
+        def shutdown_handoff(self) -> None:
+            if not (handoff.flush(_SHUTDOWN_FLUSH_S) and records.flush(_SHUTDOWN_FLUSH_S)):
+                logging.getLogger(__name__).warning(
+                    "OTel spans still queued after %.0f s at shutdown are not handed on",
+                    _SHUTDOWN_FLUSH_S,
+                )
 
         def shutdown(self) -> None:
+            self.shutdown_handoff()
             exports.clear()
 
         def force_flush(self, timeout_millis: int = 30000) -> bool:
+            # The queue first: a channel flushed before it is handed the spans flushes nothing.
+            if not (handoff.flush(timeout_millis / 1000) and records.flush(timeout_millis / 1000)):
+                return False
             return all(p.force_flush(timeout_millis) for p in exports.current())
 
     return _Switch()
+
+
+#: How long a shutdown waits for the spans already ended to be handed on.
+_SHUTDOWN_FLUSH_S = 5.0
 
 
 class _CollectorReport:
@@ -355,7 +655,7 @@ class OrgLogFilter(logging.Filter):
 def _process_tracer_provider(sampler: Any, resource: Any) -> Any:
     """The process's trace provider, built and installed by the first call. It always buffers
     spans in memory for the live trace panel, and exports through ``_span_exports``."""
-    global _tracer_provider, _span_exports
+    global _tracer_provider, _span_exports, _span_switch_processor
     if _tracer_provider is not None:
         return _tracer_provider
     from opentelemetry import trace
@@ -365,10 +665,19 @@ def _process_tracer_provider(sampler: Any, resource: Any) -> Any:
     provider.add_span_processor(OrgSpanProcessor())
     _span_exports = _SpanExports()
     # REQ-2087: the recent-spans view is handed the channels' redacted copy.
-    provider.add_span_processor(_span_switch(_span_exports, span_buffer))
+    _span_switch_processor = _span_switch(_span_exports, span_buffer)
+    provider.add_span_processor(_span_switch_processor)
     trace.set_tracer_provider(provider)
     _tracer_provider = provider
     return provider
+
+
+def spans_handed_on(timeout_s: float = 5.0) -> bool:  # REQ-2442
+    """Wait until every span this process has ended so far is handed on off the request path (the
+    recent-spans view and each channel given it); whether it was within ``timeout_s``."""
+    if _span_switch_processor is None:
+        return True  # no provider: no span was ever handed to the switch
+    return _span_switch_processor.handed_on(timeout_s)
 
 
 def _export_metrics(exporter: Any, resource: Any, endpoint: str) -> None:
@@ -393,6 +702,27 @@ class SpanBuffer:  # REQ-302, REQ-303
     def __init__(self, maxlen: int = 100) -> None:
         self._buf: deque[dict[str, Any]] = deque(maxlen=maxlen)
         self._lock = Lock()
+        self.maxlen = maxlen
+
+    def push_recorded(self, spans: list[tuple]) -> None:  # REQ-2442
+        """The span recorder's spans (``provisa._encoders.trace.Batch.spans``, newest first), each
+        entered as :meth:`push` enters an SDK span: the org is the one it was started for."""
+        _status = ("UNSET", "OK", "ERROR")
+        entries = [
+            {
+                "ts": end / 1e9,
+                "org": attrs.get(ORG_ATTRIBUTE),
+                "trace_id": format(trace_id, "032x"),
+                "span_id": format(span_id, "016x"),
+                "name": name,
+                "status": _status[code],
+                "duration_ms": round((end - start) / 1e6, 2) if end and start else None,
+                "attrs": attrs,
+            }
+            for (name, _s, _k, trace_id, span_id, _p, start, end, code, _m, attrs, _e) in spans
+        ]
+        with self._lock:
+            self._buf.extendleft(reversed(entries))
 
     def push(self, span: Any) -> None:
         from provisa.core.request_context import current_org
@@ -465,6 +795,11 @@ class ServedTemplate:  # REQ-2404, REQ-1910
     span: tuple[str, dict[str, Any]] | None
     #: In the order they ran; empty where no collector is sent metrics.
     statements: tuple[ServedStatement, ...]
+    #: What they are counted under: the request's (``otel_compat.request_transport``).
+    transport: str
+    #: Whether the answer is written as one message. Python writes that one once the request is over
+    #: (``core.request_thread``), so its span ends outside the org; a streamed one's ends in it.
+    whole: bool
 
 
 def served_span() -> "tuple[str, dict[str, Any]] | None":  # REQ-2404, REQ-1910
@@ -502,7 +837,7 @@ def record_served(
 
     span = None
     if template.span is not None:
-        # Begun outside the org, as a request's is: only its end is the org's.
+        # Begun outside the org, as a request's is: only a streamed answer's end is the org's.
         span = _served_span(template.span, client, server, host, agent, began_ns)
         span.set_attribute("db.row_count", rows)
         if cached_ns is not None:
@@ -512,16 +847,18 @@ def record_served(
     try:
         for statement, read_ns in zip(template.statements, reads_ns):
             record_query(
-                transport="graphql",
+                transport=template.transport,
                 route=statement.route,
                 engine=statement.engine,
                 status_code=200,
                 duration_ms=read_ns / 1e6,
             )
-        if span is not None:
+        if span is not None and not template.whole:
             span.end(end_time=began_ns + took_ns)
     finally:
         reset_current_org(token)
+    if span is not None and template.whole:
+        span.end(end_time=began_ns + took_ns)
 
 
 def _served_span(
@@ -767,18 +1104,35 @@ def apply_exporter_settings() -> None:
     global _attached
     current = exporter_settings()
     endpoint, service_name, protocol = current
-    if endpoint is None or current == _attached:
-        return
-    attach_otlp_exporters(endpoint, service_name, protocol)
-    _attached = (endpoint, service_name, protocol)
+    if endpoint is not None and current != _attached:
+        attach_otlp_exporters(endpoint, service_name, protocol)
+        _attached = (endpoint, service_name, protocol)
+    if _engine_reads_traces is not None:
+        # REQ-2442: a collector set or removed decides whether the traces land here too.
+        _apply_native_lane()
 
 
-def land_traces_natively(on: bool) -> None:  # REQ-862
-    """Land this process's trace records for a native engine (``observability.native_traces``),
-    or stop. The engine reads them at ``otel.signals.traces``, as Trino reads its Iceberg table;
-    an engine with the ``otel`` catalog, or one reading no signals, has no native lane."""
+#: Whether the engine reads the traces this process lands (``land_traces_natively``); None until
+#: the app's startup has said, before which no native lane is decided.
+_engine_reads_traces: bool | None = None
+
+
+def land_traces_natively(engine_reads: bool) -> None:  # REQ-862, REQ-2442
+    """Land this process's trace records in its trace store (``observability.native_traces``):
+    while the engine reads them -- a native engine, at ``otel.signals.traces``, as Trino reads its
+    Iceberg table -- and, REQ-2442, whenever no collector is configured, so the traces are always
+    logged, not only held in memory for the live panel. An engine with the ``otel`` catalog that a
+    collector feeds, or one reading no signals beside a collector, has no native lane."""
+    global _engine_reads_traces
+    _engine_reads_traces = engine_reads
+    _apply_native_lane()
+
+
+def _apply_native_lane() -> None:  # REQ-862, REQ-2442
+    """Start or stop the native lane as ``land_traces_natively`` says it lands, for the collector
+    endpoint in force now."""
     assert _span_exports is not None  # setup_otel builds the provider when the app is created
-    if not on:
+    if not (_engine_reads_traces or not exporter_settings()[0]):
         _span_exports.set("native", None)
         return
     from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -1043,8 +1397,12 @@ def setup_otel(
 
         resource = Resource.create({"service.name": service_name})
         # The process's provider: built by the first setup, reused by every later one.
-        _process_tracer_provider(_trace_detail_sampler(sample_rate), resource)
+        provider = _process_tracer_provider(_trace_detail_sampler(sample_rate), resource)
         assert _span_exports is not None  # built with the provider
+        if not _sdk_disabled():
+            # REQ-2442: a request span with nothing around it is recorded by the span recorder.
+            _span_switch_processor.record_spans(provider.resource)
+            use_span_recorder(sample_rate)
         if endpoint:
             from opentelemetry.sdk.trace.export import BatchSpanProcessor
 

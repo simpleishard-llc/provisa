@@ -22,6 +22,7 @@ at attach.
 
 from __future__ import annotations
 
+import threading
 import pytest
 
 from provisa.api.admin.schema_mutation import _validate_source_load_management
@@ -116,6 +117,8 @@ def test_the_runtime_configures_the_pool_right_after_the_attach(workers):
     # The extension's own bring-up (duckdb_extensions) is not under test.
     runtime._pg_ext_loaded = True
     runtime._raw_attached = set()
+    runtime._raw_attach_lock = threading.Lock()
+    runtime._released = set()
     runtime._raw_attach_ddl = {}
     runtime._unreachable = {}
     runtime._attach_source = {}
@@ -150,6 +153,8 @@ def test_an_environments_own_attach_has_its_own_pool_configured(workers):
     )()
     runtime._pg_ext_loaded = True
     runtime._raw_attached = set()
+    runtime._raw_attach_lock = threading.Lock()
+    runtime._released = set()
     runtime._raw_attach_ddl = {}
     runtime._unreachable = {}
     runtime._attach_source = {}

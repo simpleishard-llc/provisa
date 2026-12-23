@@ -85,6 +85,7 @@ def _plan(*, surface: str | None = "http"):
         )
     )
     return _pipeline._Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.DIRECT,
         sql="SELECT 1",

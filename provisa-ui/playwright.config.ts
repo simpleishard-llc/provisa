@@ -107,8 +107,9 @@ const backendPort = (worker: number) => E2E_API_PORT + worker * 10;
 // exited" -- a spec that passes alone failing beside another worker's (file-connector beside
 // file-connector-multi-format). A block per worker, as the pytest harness leases its own.
 // Above provisa/core/port_lease.py's range (21100-25599), from which a pytest session on the same machine
-// leases its ports: a block inside it could be handed to a test stack mid-run.
-const PGWIRE_PORTS_BASE = Number(process.env.PROVISA_E2E_PGWIRE_PORTS_BASE ?? 25600);
+// leases its ports: a block inside it could be handed to a test stack mid-run. In the span
+// e2e/demo-source-containers.ts E2E_HOST_PORTS keeps for the test stacks, past its last port.
+const PGWIRE_PORTS_BASE = Number(process.env.PROVISA_E2E_PGWIRE_PORTS_BASE ?? 31400);
 const PGWIRE_PORTS_PER_WORKER = 40;
 const pgwirePorts = (worker: number) =>
   Array.from(

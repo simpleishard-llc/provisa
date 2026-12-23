@@ -272,10 +272,14 @@ def locations(source_type: str, fields: dict[str, Any]) -> list[str]:
         directory = code.get("path")
         if isinstance(directory, str) and directory:
             found.append(directory)
-    # A Logs source's glob (REQ-1996), read by logs.roots.checked_glob and checked_file.
-    glob = mapping.get("glob") if source_type == "logs" and isinstance(mapping, dict) else None
-    if isinstance(glob, str) and glob:
-        found.append(glob)
+    # A Logs source's glob, or that of each log a registered source holds (REQ-1996, REQ-2451),
+    # read by logs.roots.checked_glob and checked_file.
+    if isinstance(mapping, dict):
+        held = mapping.get("log")
+        logs = [mapping] if source_type == "logs" else []
+        logs += held.values() if isinstance(held, dict) else ()
+        globs = [log.get("glob") for log in logs if isinstance(log, dict)]
+        found.extend(glob for glob in globs if isinstance(glob, str) and glob)
     return found
 
 

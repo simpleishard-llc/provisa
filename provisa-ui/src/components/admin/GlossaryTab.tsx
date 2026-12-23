@@ -47,6 +47,7 @@ import { TermHeadActions } from "./TermHeadActions";
 import { TermPanel } from "./TermPanel";
 import { TermListBadges } from "./TermRoleBadge";
 import { TermStatusStrip } from "./TermStatusStrip";
+import { FilterLine } from "../list/FilterLine";
 import { TermToReview, type FindingFix } from "./TermToReview";
 import { TermImpactPreview } from "./TermImpactPreview";
 import { defaultFindDomains, unlinkedTablesFixes, valueFindingFix } from "./termFindings";
@@ -627,12 +628,24 @@ export function GlossaryTab() {
           list/detail split below it is this page's own layout. */}
       <div className="page-header">
         <PageTitle icon={BookOpen}>{t("glossaryTab.title")}</PageTitle>
-        <FilterInput
-          value={query}
-          onChange={setQuery}
-          placeholder={t("glossaryTab.searchPlaceholder")}
-          testId="glossary-search"
-          remember={false}
+        {/* REQ-2277: the status strip drives the Status filter (amended 2026-12-20) and sits on
+            the filter's line (amended 2026-12-22), shown with the term list only. */}
+        <FilterLine
+          filter={
+            <FilterInput
+              value={query}
+              onChange={setQuery}
+              placeholder={t("glossaryTab.searchPlaceholder")}
+              testId="glossary-search"
+              remember={false}
+            />
+          }
+          counts={
+            !(imports && canEdit) &&
+            !ontology && (
+              <TermStatusStrip terms={terms} filters={filters} onSelect={setStatusFilter} />
+            )
+          }
         />
         <PageActions>
           {canEdit && (
@@ -754,8 +767,6 @@ export function GlossaryTab() {
           <DetailOutOfList outOfList={outOfList} />
           <div style={{ display: "flex", gap: "0.75rem", flex: 1, minHeight: 0 }}>
             <TermListColumn>
-              {/* REQ-2277 (amended 2026-12-20): the status strip drives the Status filter. */}
-              <TermStatusStrip terms={terms} filters={filters} onSelect={setStatusFilter} />
               {/* Each filter's label on one line; the filters wrap where a language's labels are long. */}
               <Group gap="sm" px="xs" pb={6} wrap="wrap">
                 <Checkbox
