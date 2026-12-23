@@ -72,6 +72,7 @@ _KINDS = {
     # REQ-1907: the masked role takes a copy an hour old, any other one of the brief TTL.
     "patient_trips": {"cache_ttl": _BRIEF_TTL, "role_ttl": {"masked": 3600}},
     "gated_trips": {"cache_ttl": 3600, "source_id": "gated-pg"},  # REQ-860
+    "keyed_trips": {"cache_ttl": _BRIEF_TTL, "keyed": True},  # indexed anew by each landing
 }
 
 
@@ -129,7 +130,10 @@ def _launched(postgres: Any, database: str) -> Iterator[WorkerBoot]:
                 _trips("trips", 3600),
                 _trips("brief_trips", _BRIEF_TTL, keyed=False),
                 _trips("doomed_trips", 3600),
-                *(_trips(table, ttl=0, keyed=False, **kind) for table, kind in _KINDS.items()),
+                *(
+                    _trips(table, **{"ttl": 0, "keyed": False, **kind})
+                    for table, kind in _KINDS.items()
+                ),
             ],
             "roles": [
                 {
@@ -212,11 +216,11 @@ def _served_after(boot: WorkerBoot, *asked: Any, **how: Any) -> int:
     return _state(boot)["served"] - served
 
 
-def _moves(boot: WorkerBoot, since: float) -> str:
+def _moves(boot: WorkerBoot, since: float) -> list[str]:
     """Where each move of the epochs from ``since`` on came from: what ended the kept reads."""
     with _connect(boot) as sock:
         moves = json.loads(_send(sock, "GET", "/test/moves", b"", {}).body)
-    return "\n".join(where for at, where in moves if at >= since)
+    return [where for at, where in moves if at >= since]
 
 
 def _until_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> None:
@@ -317,6 +321,26 @@ def test_a_kept_engine_read_outlives_the_refreshes_of_its_replica(server, record
         records.settled()
     assert len(built) == 3, built
     assert _state(server)["generation"] == generation, _moves(server, since)
+
+
+def test_a_kept_read_of_an_indexed_replica_comes_back_after_each_refresh(server, records):
+    """A replica with a primary key is indexed anew by each landing, and a worker that reads what
+    is built between the two moves the epochs (``source_indexes.read_copies``). That is all of a
+    refresh that ends a kept read: Python answers it once, keeps it again, and the adapter's next
+    answers are of the new copy, as Python's are."""
+    query, variables = _read("keyed_trips")
+    _query_log(server, True)
+    _until_kept(server, query, variables)
+    since, built = time.time(), set()
+    for _ in range(4):
+        _alike(server, records, query, variables)
+        _ask(server, query, variables)
+        built.add(_replicas(records.take(2)[0])[0]["built_at"])
+        time.sleep(_BRIEF_TTL + 0.5)
+        _until(lambda: _served_after(server, query, variables) == 1, server)
+        records.settled()
+    assert len(built) == 4, built
+    assert [where for where in _moves(server, since) if "in read_copies" not in where] == []
 
 
 @pytest.mark.parametrize("role", ["analyst", "masked"])

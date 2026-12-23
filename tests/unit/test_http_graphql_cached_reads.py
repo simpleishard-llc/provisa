@@ -940,6 +940,7 @@ def test_what_says_only_how_the_rows_are_read_says_nothing_of_a_cached_answer(na
     if name == "replicas_read":
         # REQ-2404: replicas the facts alone judge are one statement's read, judged on each
         # request.
+        plan.replicas_by_facts = tuple(SimpleNamespace(key=key) for key in plan.replicas_read)
         kept_reads.check_answer(plan, cached=False)
     else:
         with pytest.raises(kept_reads.Pythons):
@@ -958,6 +959,18 @@ def test_replicas_more_than_the_facts_judge_keep_an_uncached_read_pythons():
     plan = _plan(replicas_read=("s.sch.orders",), replicas_by_facts=None)
     with pytest.raises(kept_reads.Pythons, match="more than the replica facts"):
         kept_reads.check_answer(plan, cached=False)
+
+
+def test_a_replica_read_with_no_facts_to_judge_it_by_stays_pythons():
+    """REQ-2404: it would be served at any age."""
+    one, two = ("s", "sch", "orders"), ("s", "sch", "pets")
+    for judged in ((), (one,), (one, two, ("s", "sch", "third"))):
+        plan = _plan(
+            replicas_read={one: None, two: None},
+            replicas_by_facts=tuple(SimpleNamespace(key=key) for key in judged),
+        )
+        with pytest.raises(kept_reads.Pythons, match="were not asked of"):
+            kept_reads.check_answer(plan, cached=False)
 
 
 def test_only_the_warning_the_adapter_says_itself_leaves_a_read_kept():

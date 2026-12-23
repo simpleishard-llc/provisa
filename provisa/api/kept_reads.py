@@ -175,8 +175,12 @@ OF_THE_RUN = frozenset(
 def check_answer(plan: Any, *, cached: bool) -> None:
     """Whether the field's answer is one statement's and nothing more, or one the response cache
     keeps (``cached``), and the role's."""
-    if not cached and plan.replicas_by_facts is None:
-        raise Pythons("more than the replica facts decides whether its replicas answer it")
+    if not cached:
+        if plan.replicas_by_facts is None:
+            raise Pythons("more than the replica facts decides whether its replicas answer it")
+        # Each replica it reads is judged on every request, or it would be served at any age.
+        if {judged.key for judged in plan.replicas_by_facts} != set(plan.replicas_read):
+            raise Pythons("it reads a replica the replica facts were not asked of")
     for name in MORE_THAN_A_READ:
         if not getattr(plan, name) or (cached and name in OF_THE_RUN):
             continue
