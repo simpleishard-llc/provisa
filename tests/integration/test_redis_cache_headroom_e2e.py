@@ -27,6 +27,7 @@ import pytest
 import redis
 
 from tests.integration.test_graphql_response_cache_hit import _with_provisa_directives
+from tests.timed_answers import untimed
 
 _ORG = "graphql_cache_itest"
 
@@ -211,7 +212,7 @@ async def test_a_query_past_the_line_is_answered_uncached_under_its_role_s_limit
         assert [a.status_code for a in answers] == [200, 200, 429]
         for answer in answers[:2]:
             assert answer.headers["X-Provisa-Cache"] == "MISS"
-            assert answer.json() == {
+            assert untimed(answer.json()) == {
                 "data": {"orders": [{"id": 1, "region": "us-east", "amount": 9.99}]}
             }
         assert state.source_pools.execute.await_count == 2  # neither was kept
