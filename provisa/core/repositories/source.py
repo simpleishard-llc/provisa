@@ -257,6 +257,12 @@ async def get(conn: "Connection", source_id: str) -> dict | None:  # REQ-012
     return dict(row._mapping) if row is not None else None
 
 
+async def get_many(conn: "Connection", source_ids: list[str]) -> dict[str, dict]:
+    """The sources at ``source_ids``, by id (:func:`get`); one that is not there is absent."""
+    result = await conn.execute_core(select(sources).where(sources.c.id.in_(source_ids)))
+    return {r._mapping["id"]: dict(r._mapping) for r in result.fetchall()}
+
+
 async def list_all(conn: "Connection", *, retired: bool = False) -> list[dict]:  # REQ-012
     """Every source in service; ``retired`` lists the retired ones instead (REQ-2248), each with
     who retired it, when and why, and the id it had (``retired_id``)."""

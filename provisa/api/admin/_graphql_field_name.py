@@ -19,14 +19,15 @@ from __future__ import annotations
 def resolve_graphql_field_name(*, domain_id: str, schema_name: str, table_name: str) -> str | None:
     """Return the gql field name for (domain_id, schema_name, table_name), or None if no role's
     compiled schema currently exposes it (startup, or every role's data capabilities exclude it)."""
+    return graphql_field_names().get((domain_id, schema_name, table_name))
+
+
+def graphql_field_names() -> dict[tuple[str, str, str], str]:
+    """Every exposed table's gql field name, by its (domain_id, schema_name, table_name)."""
     from provisa.api.app import state
 
     # The model-wide path map (no role's surface is built to read it).
+    names: dict[tuple[str, str, str], str] = {}
     for field_name, info in (state.view_path_map or {}).items():
-        if (
-            info["domain_id"] == domain_id
-            and info["schema_name"] == schema_name
-            and info["table_name"] == table_name
-        ):
-            return field_name
-    return None
+        names.setdefault((info["domain_id"], info["schema_name"], info["table_name"]), field_name)
+    return names
