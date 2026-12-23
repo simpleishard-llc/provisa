@@ -284,4 +284,3 @@ def test_a_nested_read_served_only_by_the_adapter_stays_per_row(stack):
     # the first count may be in the second one alone.
     assert scanned == 0, read
     assert len(counted) * _ROWS_A_READ <= fetched <= len(sent) * _ROWS_A_READ, read
-    print(read)
