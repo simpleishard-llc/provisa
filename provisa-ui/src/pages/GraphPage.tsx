@@ -54,18 +54,14 @@ import {
   withUsedPrefixes,
 } from "../components/graph/sparql";
 import { useSparqlExplorer } from "../components/graph/useSparqlExplorer";
+import { useGraphSchema, useModelReread } from "../components/graph/useGraphSchema";
 import { SparqlEndpointBar } from "../components/graph/SparqlEndpointBar";
 import {
   SparqlVocabularyPanel,
   type VocabularyPick,
 } from "../components/graph/SparqlVocabularyPanel";
 import type { Favorite } from "../components/graph/graph-persistence";
-import type {
-  SchemaNodeLabel,
-  SchemaRel,
-  CypherSchema,
-  GraphCounts,
-} from "../components/graph/graph-schema-types";
+import type { CypherSchema, GraphCounts } from "../components/graph/graph-schema-types";
 import { Sidebar } from "../components/graph/GraphSidebar";
 import { SessionPills } from "../components/graph/SessionPills";
 import { QueryBar } from "../components/graph/QueryBar";
@@ -107,6 +103,10 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
   const roleHeaderValue =
     selectedRoles.length > 0 ? selectedRoles.map((r) => r.id).join(",") : role?.id;
   const { checkedDomains } = useDomainFilter();
+  // Counts the model's changes: the schema and the SPARQL vocabulary are read again on each.
+  const modelReread = useModelReread();
+  const { schemaNodeLabels, schemaRels, schemaLoading, schemaError, clusterMapRef } =
+    useGraphSchema(roleHeaderValue, modelReread);
   // REQ-2376: a statement's wildcards reach only the navbar filter's selection (null: none).
   const viewDomains = useViewDomains();
   // A query forwarded from NL "Open in Cypher" or the guided tour, captured ONCE at mount.
@@ -160,13 +160,8 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
     const newest = framesRef.current[0];
     if (view && newest) setFrameViews((views) => ({ ...views, [newest.id]: view }));
   });
-  const [schemaNodeLabels, setSchemaNodeLabels] = useState<SchemaNodeLabel[]>([]);
-  const [schemaRels, setSchemaRels] = useState<SchemaRel[]>([]);
   // The viewer's max-nodes setting: the most distinct nodes a frame draws.
   const [maxNodes, setMaxNodes] = useMaxNodes();
-  const [schemaLoading, setSchemaLoading] = useState(true);
-  // Why /data/graph-schema gave no schema (a refused request, or none reached); null when it did.
-  const [schemaError, setSchemaError] = useState<string | null>(null);
   // What /data/graph-counts last said for this role and domain selection; null until it has.
   const [counts, setCounts] = useState<GraphCounts | null>(null);
   // Why /data/graph-counts gave no counts (a refused request, or none reached); null when it did.
@@ -248,9 +243,6 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
     },
     [],
   );
-  const clusterMapRef = useRef<
-    Record<string, { scl1: number | null; scl2: number | null; scl3: number | null }>
-  >({});
 
   const handleAddFavorite = useCallback(
     (query: string) => {
@@ -305,106 +297,13 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
     expandResource,
     describeResource,
     describeResources,
-  } = useSparqlExplorer({ active: sparql, roleHeader: roleHeaderValue, framesRef, changeFrame });
-
-  // Fetch schema when role changes via dedicated graph-schema endpoint. The SPARQL view reads it too:
-  // its labels' domains are where a drop's path may go (REQ-2135).
-  useEffect(() => {
-    setSchemaLoading(true);
-    const headers: Record<string, string> = {};
-    if (roleHeaderValue) headers["X-Provisa-Role"] = roleHeaderValue;
-    fetch("/data/graph-schema", { headers })
-      .then(async (r) => {
-        // A refused request's body is its error, never a schema.
-        if (!r.ok) throw new Error(refusalOf(await r.text()));
-        return r.json();
-      })
-      .then((data) => {
-        const nodeLabels: SchemaNodeLabel[] = (data.node_labels ?? []).map(
-          (n: {
-            label: string;
-            domain_label: string | null;
-            domain_id: string | null;
-            system_domain: boolean;
-            table_label: string;
-            table_id: number;
-            properties: string[];
-            pk_columns: string[];
-            id_column?: string;
-            native_filter_columns?: { name: string; type: string }[];
-            property_types?: Record<string, string>;
-            scl1?: number | null;
-            scl2?: number | null;
-            scl3?: number | null;
-          }) => ({
-            domainLabel: n.domain_label ?? null,
-            domainId: n.domain_id ?? null,
-            systemDomain: n.system_domain,
-            tableLabel: n.table_label,
-            tableId: n.table_id,
-            properties: n.properties ?? [],
-            pkColumns: n.pk_columns ?? [],
-            idColumn: n.id_column ?? null,
-            nativeFilterColumns: n.native_filter_columns ?? [],
-            propertyTypes: n.property_types ?? {},
-            scl1: n.scl1 ?? null,
-            scl2: n.scl2 ?? null,
-            scl3: n.scl3 ?? null,
-          }),
-        );
-        const seenRel = new Set<string>();
-        const rels: SchemaRel[] = (data.relationship_types ?? [])
-          .filter((r: { type: string; source: string; target: string }) => {
-            const key = `${r.type}::${r.source ?? ""}→${r.target ?? ""}`;
-            if (seenRel.has(key)) return false;
-            seenRel.add(key);
-            return true;
-          })
-          .map(
-            (r: {
-              type: string;
-              source: string;
-              target: string;
-              properties?: string[];
-              join: string;
-              constant_source: boolean;
-            }) => ({
-              type: r.type,
-              source: r.source ?? "",
-              target: r.target ?? "",
-              properties: r.properties ?? [],
-              join: r.join,
-              constantSource: r.constant_source,
-            }),
-          );
-        const seen = new Set<string>();
-        const uniqueNodeLabels = nodeLabels.filter((n) => {
-          const key = n.domainLabel ? `${n.domainLabel}:${n.tableLabel}` : n.tableLabel;
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
-        const newClusterMap: Record<
-          string,
-          { scl1: number | null; scl2: number | null; scl3: number | null }
-        > = {};
-        for (const node of uniqueNodeLabels) {
-          const entry = { scl1: node.scl1, scl2: node.scl2, scl3: node.scl3 };
-          newClusterMap[node.tableLabel] = entry;
-          if (node.domainLabel) newClusterMap[`${node.domainLabel}:${node.tableLabel}`] = entry;
-        }
-        clusterMapRef.current = newClusterMap;
-        setSchemaNodeLabels(uniqueNodeLabels);
-        setSchemaRels(rels.sort((a, b) => a.type.localeCompare(b.type)));
-        setSchemaError(null);
-      })
-      .catch((e: unknown) => {
-        setSchemaNodeLabels([]);
-        setSchemaRels([]);
-        setSchemaError(e instanceof Error ? e.message : String(e));
-      })
-      .finally(() => setSchemaLoading(false));
-  }, [roleHeaderValue]);
+  } = useSparqlExplorer({
+    active: sparql,
+    roleHeader: roleHeaderValue,
+    modelReread,
+    framesRef,
+    changeFrame,
+  });
 
   useEffect(() => {
     // The counts are the Cypher sidebar's; the SPARQL view shows none.
@@ -522,7 +421,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
         settle(() => ({ status: "error" as const, error: String(err) }));
       }
     },
-    [roleHeaderValue, maxNodes, sparql, framePrefixes, changeFrame, viewDomains],
+    [roleHeaderValue, maxNodes, sparql, framePrefixes, changeFrame, viewDomains, clusterMapRef],
   );
 
   /** Stop frame ``id``: its request, if one is out, is aborted, and a frame still running says it

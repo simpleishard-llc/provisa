@@ -22,7 +22,8 @@ import { Copy } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useEditorContext } from "@graphiql/react";
 import { parse, print, visit, Kind } from "graphql";
-import { lastQueryElapsedMs } from "../query-timing";
+import { lastQueryTiming, type QueryTiming } from "../query-timing";
+import { InlineRunTimings } from "../components/QueryTimings";
 import { setCurrentQueryStats, subscribeQueryStats, type QueryStats } from "../query-stats";
 import { useAuth } from "../context/AuthContext";
 import { MermaidDiagram } from "../components/MermaidDiagram";
@@ -205,7 +206,7 @@ export function ResponseTableOverlay() {
   const [copiedCsv, setCopiedCsv] = useState(false);
   const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set());
   const [expandedStatRows, setExpandedStatRows] = useState<Set<number>>(new Set());
-  const [elapsedMs, setElapsedMs] = useState<number | null>(null);
+  const [timing, setTiming] = useState<QueryTiming | null>(null);
   const strippingRef = useRef(false);
   const lastStrippedRef = useRef<string | null>(null);
   const editorContext = useEditorContext();
@@ -248,7 +249,7 @@ export function ResponseTableOverlay() {
       }
     ).editor;
     const applyStats = (text: string) => {
-      setElapsedMs(lastQueryElapsedMs);
+      setTiming(lastQueryTiming);
       try {
         const parsed = JSON.parse(text);
         const stats = parsed?.extensions?.provisa_stats ?? null;
@@ -716,9 +717,7 @@ export function ResponseTableOverlay() {
           <div className="response-table-info">
             {rows.length} row{rows.length !== 1 ? "s" : ""}
             {tables.length === 1 && currentTable ? ` in ${currentTable.key}` : ""}
-            {elapsedMs !== null && page === 0 && (
-              <span className="response-table-elapsed"> · {Math.round(elapsedMs)} ms</span>
-            )}
+            {timing !== null && page === 0 && <InlineRunTimings timing={timing} />}
             {hasData && (
               <span className="response-table-pager">
                 <Tip text="Previous page">

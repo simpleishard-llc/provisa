@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import types
+from importlib.machinery import ModuleSpec
 
 import pytest
 
@@ -21,6 +22,9 @@ from provisa.vector.providers import (
     get_provider,
 )
 from provisa.vector.registry import VectorModel, VectorModelError, VectorModelRegistry
+
+#: An imported module carries its spec; the provider's library check reads it (REQ-2443).
+_LIBRARY_SPEC = ModuleSpec("sentence_transformers", None)
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session")]
 
@@ -111,7 +115,9 @@ class TestProviders:
         done: list[int] = []
 
         monkeypatch.setitem(
-            sys.modules, "sentence_transformers", types.SimpleNamespace(SentenceTransformer=_Model)
+            sys.modules,
+            "sentence_transformers",
+            types.SimpleNamespace(SentenceTransformer=_Model, __spec__=_LIBRARY_SPEC),
         )
         monkeypatch.setitem(
             sys.modules,
@@ -158,7 +164,9 @@ class TestProviders:
             return str(tmp_path / "snapshots" / "abc123")
 
         monkeypatch.setitem(
-            sys.modules, "sentence_transformers", types.SimpleNamespace(SentenceTransformer=_Model)
+            sys.modules,
+            "sentence_transformers",
+            types.SimpleNamespace(SentenceTransformer=_Model, __spec__=_LIBRARY_SPEC),
         )
         monkeypatch.setitem(
             sys.modules,

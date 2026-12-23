@@ -257,6 +257,12 @@
       "role_grant_notice_days": {
         "label": "Aviso antes de que termine una concesión de rol o sus entradas",
         "help": "Cuántos días antes de que termine una concesión de rol, o una de sus entradas de derechos, o de que se retire la concesión por falta de uso, se envía un correo a su titular y a los administradores de la organización."
+      },
+      "approval_hook": {
+        "remember_s": {
+          "label": "Recordar las aprobaciones durante",
+          "help": "Cuántos segundos se reutiliza la respuesta del servicio de aprobación a una consulta para la misma consulta de la misma persona; 0, el valor predeterminado, pregunta al servicio cada vez. Activado, el servicio ya no ve cada consulta, y un cambio en el servicio tarda hasta este tiempo en surtir efecto. Los comandos y las escrituras se preguntan siempre. Un cambio se aplica en la siguiente consulta, sin reiniciar."
+        }
       }
     },
     "server": {

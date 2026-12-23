@@ -16,7 +16,7 @@ else: a run that names it without the wheel fails on the unset variable. The PyP
 checked by test_pip_quickstart.py; the steps are tests/quickstart/harness.py.
 """
 
-# Requirements: REQ-1126
+# Requirements: REQ-1126, REQ-2443
 
 from __future__ import annotations
 
@@ -25,12 +25,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.quickstart.harness import (
-    BARE,
-    STARTING,
-    check_bare_install_refuses,
-    check_starts_the_demo,
-)
+from tests.quickstart.harness import STARTING, check_starts_the_demo
 
 pytestmark = [pytest.mark.local_platform]
 
@@ -49,8 +44,3 @@ def _from_wheel(requirement: str) -> str:
 @pytest.mark.parametrize("name", list(STARTING))
 def test_quickstart_starts_the_demo(name: str, tmp_path: Path) -> None:
     check_starts_the_demo(_from_wheel(STARTING[name]), tmp_path)
-
-
-def test_bare_install_refuses_to_start_naming_the_extra(tmp_path: Path) -> None:
-    """``pip install provisa`` carries no embedding library; startup names what to install."""
-    check_bare_install_refuses(_from_wheel(BARE), tmp_path)

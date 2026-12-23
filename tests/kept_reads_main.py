@@ -10,7 +10,7 @@
 
 """``main:app`` with routes of a test's own (tests/unit/test_http_graphql_adapter.py): what the
 compiled adapter has answered, the signals it left, a setting stored, the approval hook configured,
-and the process's GIL held for a while."""
+the orgs' plan set, and the process's GIL held for a while."""
 
 from __future__ import annotations
 
@@ -108,6 +108,28 @@ async def _approval_hook(request: Request) -> JSONResponse:
     return JSONResponse({})
 
 
+#: The commercial plugin of a test's own, while one is installed (tests/plan_limits_plugin.py).
+_plugin: Any = None
+
+
+async def _plan(request: Request) -> JSONResponse:
+    """Put every org on a plan, as the commercial plugin does (``{"plan": "trial"}``; None: no
+    plugin), or say how many ops it has metered."""
+    global _plugin
+    from provisa.core import commerce, model_epochs
+
+    if request.method == "PUT":
+        from tests.plan_limits_plugin import Plugin
+
+        plan = (await request.json())["plan"]
+        _plugin = None if plan is None else Plugin(plan)
+        commerce._PLUGIN, commerce._LOADED = _plugin, True
+        # A plugin is loaded at startup, before any read is kept; put in a running process, it
+        # stands in for a restart: what was kept without it is dropped.
+        model_epochs.moved()
+    return JSONResponse({"ops": None if _plugin is None else _plugin.ops})
+
+
 class _Counted:
     """The query instruments, in the place of those a collector is sent: what each was given."""
 
@@ -143,6 +165,7 @@ _OWN = Router(
         Route("/test/signals", _signals),
         Route("/test/setting", _setting, methods=["PUT"]),
         Route("/test/approval-hook", _approval_hook, methods=["PUT"]),
+        Route("/test/plan", _plan, methods=["GET", "PUT"]),
     ]
 )
 

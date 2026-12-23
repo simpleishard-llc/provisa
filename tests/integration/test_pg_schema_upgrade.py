@@ -690,6 +690,7 @@ _CREATE_ONLY = {
         "found_by decided_by decided_at first_found tenant_id"
     ),
     "user_role_assignments": "id user_id role_id domain_id created_at",
+    "pins": "id user_id kind label language text object_id created_at",
 }
 _NOT_A_COLUMN = {"PRIMARY", "UNIQUE", "CONSTRAINT", "FOREIGN", "CHECK", "EXCLUDE", "LIKE"}
 

@@ -19,7 +19,7 @@ Run it on a CI runner or a test machine only, by naming it (tests/quickstart/con
     .venv/bin/python -m pytest tests/quickstart/test_pip_quickstart.py --no-cov -v
 """
 
-# Requirements: REQ-1126
+# Requirements: REQ-1126, REQ-2443
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ import pytest
 
 from tests.quickstart.harness import (
     BARE,
-    STARTING,
+    STARTING_RELEASED,
     check_bare_install_refuses,
     check_starts_the_demo,
 )
@@ -37,11 +37,12 @@ from tests.quickstart.harness import (
 pytestmark = [pytest.mark.local_platform]
 
 
-@pytest.mark.parametrize("name", list(STARTING))
+@pytest.mark.parametrize("name", list(STARTING_RELEASED))
 def test_quickstart_starts_the_demo(name: str, tmp_path: Path) -> None:
-    check_starts_the_demo(STARTING[name], tmp_path)
+    check_starts_the_demo(STARTING_RELEASED[name], tmp_path)
 
 
 def test_bare_install_refuses_to_start_naming_the_extra(tmp_path: Path) -> None:
-    """``pip install provisa`` carries no embedding library; startup names what to install."""
+    """The current release: ``pip install provisa`` carries no embedding library; startup names
+    what to install (harness.BARE)."""
     check_bare_install_refuses(BARE, tmp_path)

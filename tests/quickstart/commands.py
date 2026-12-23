@@ -19,14 +19,14 @@ from __future__ import annotations
 #: provisa requires Python >=3.12,<3.13 (pyproject.toml requires-python).
 VENV = "python3.12 -m venv .venv"
 ACTIVATE = "source .venv/bin/activate"
-#: The requirement the quick start installs. ``embedded`` carries the library of the default
-#: embedding model (the default config registers a huggingface model, refused at startup without
-#: sentence-transformers); ``demo`` carries the checker the demo's data-quality scan runs.
-REQUIREMENT = "provisa[embedded,demo]"
-INSTALL = f'pip install "{REQUIREMENT}"'
-#: PyPI's Linux torch wheel is the CUDA build; the CPU index keeps its GPU libraries out.
+#: The requirement the quick start installs: the bare package, with no extra (REQ-2443). An extra
+#: adds capability (``vector``: the library local embedding models run on; ``demo``: the checker
+#: the demo's data-quality scan runs); a feature whose extra is missing is refused when used.
+REQUIREMENT = "provisa"
+INSTALL = f"pip install {REQUIREMENT}"
+#: PyPI's Linux torch wheel is the CUDA build; the CPU index keeps its GPU libraries out of an
+#: install with the vector extra. The pages name it beside that extra.
 TORCH_CPU_INDEX = "https://download.pytorch.org/whl/cpu"
-LINUX_INSTALL = f"{INSTALL} --extra-index-url {TORCH_CPU_INDEX}"
 RUN = "provisa run --demo"
 #: The first query the quick start gives, answered by the demo.
 FIRST_QUERY = "SELECT * FROM pet_store.inquiries LIMIT 5"

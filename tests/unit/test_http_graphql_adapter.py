@@ -229,14 +229,39 @@ class Answer(NamedTuple):
     body: bytes
 
 
+#: A request's phase timings in its document (REQ-2441): measured on every request, so two answers
+#: of one read differ in them alone. ``_send`` writes each value as 0 unless asked for them.
+_TIMINGS = re.compile(
+    rb'"timings":\{"prep_ms":[0-9.]+,"query_ms":[0-9.]+,"audit_ms":[0-9.]+,"stats_ms":[0-9.]+\}'
+)
+_UNTIMED = b'"timings":{"prep_ms":0,"query_ms":0,"audit_ms":0,"stats_ms":0}'
+#: The extensions of an answer that carries nothing but its timings, as ``_send`` gives them.
+UNTIMED = {"timings": {"prep_ms": 0, "query_ms": 0, "audit_ms": 0, "stats_ms": 0}}
+
+
+def _untimed(fields: list[tuple[str, str]], body: bytes) -> tuple[list[tuple[str, str]], bytes]:
+    """``body`` with its timings' values written as 0, and a length that says so."""
+    body, found = _TIMINGS.subn(_UNTIMED, body)
+    if not found:
+        return fields, body
+    return [(k, str(len(body)) if k == "content-length" else v) for k, v in fields], body
+
+
 def _connect(boot: WorkerBoot) -> socket.socket:
     return socket.create_connection(("127.0.0.1", boot.ports["http"]), timeout=60)
 
 
 def _send(
-    sock: socket.socket, method: str, path: str, body: bytes, headers: dict[str, str]
+    sock: socket.socket,
+    method: str,
+    path: str,
+    body: bytes,
+    headers: dict[str, str],
+    *,
+    timed: bool = False,
 ) -> Answer:
-    """One request on a connection kept alive, and its answer as it was sent, unchunked."""
+    """One request on a connection kept alive, and its answer as it was sent, unchunked; with its
+    timings' values written as 0 unless ``timed``."""
     head = {"Host": "127.0.0.1", "Content-Type": "application/json", **headers}
     lines = "".join(f"{k}: {v}\r\n" for k, v in head.items())
     sock.sendall(
@@ -262,7 +287,10 @@ def _send(
             rest += _more(sock, rest)
         answer = rest
     assert re.fullmatch(r"\w{3}, \d\d \w{3} \d{4} \d\d:\d\d:\d\d GMT", dict(fields)["date"])
-    return Answer(int(first.split()[1]), [f for f in fields if f[0] != "date"], answer)
+    fields = [f for f in fields if f[0] != "date"]
+    if not timed:
+        fields, answer = _untimed(fields, answer)
+    return Answer(int(first.split()[1]), fields, answer)
 
 
 def _more(sock: socket.socket, got: bytes) -> bytes:
@@ -277,6 +305,7 @@ def _ask(
     variables: dict[str, Any] | None = None,
     *,
     role: str = "analyst",
+    timed: bool = False,
     **headers: str,
 ) -> Answer:
     body: dict[str, Any] = {"query": query}
@@ -284,7 +313,7 @@ def _ask(
         body["variables"] = variables
     sent = {"X-Provisa-Role": role, **headers}
     with _connect(boot) as sock:
-        return _send(sock, "POST", "/data/graphql", json.dumps(body).encode(), sent)
+        return _send(sock, "POST", "/data/graphql", json.dumps(body).encode(), sent, timed=timed)
 
 
 def _state(boot: WorkerBoot) -> dict[str, int]:
@@ -455,6 +484,43 @@ def test_a_page_of_another_origin_reads_the_answer(server):
     pythons = _ask(server, query, **origin, **_PYTHONS)
     assert ("access-control-allow-origin", "https://ui.example") in pythons.headers
     assert _kept(server, query, **origin) == pythons
+
+
+_PHASES = ("prep_ms", "query_ms", "audit_ms", "stats_ms")
+
+
+def _timings(server: WorkerBoot, *asked: Any, **how: Any) -> dict[str, float]:
+    """The server's own time for a request in its four phases (REQ-2441), as its answer carries
+    them: each a time, all of them within the request's round trip, its rows' read among them."""
+    begun = time.perf_counter()
+    answer = _ask(server, *asked, timed=True, **how)
+    took_ms = (time.perf_counter() - begun) * 1000
+    assert answer.status == 200, answer
+    document = json.loads(answer.body)
+    assert "errors" not in document, document
+    timings = document["extensions"]["timings"]
+    assert tuple(timings) == _PHASES, timings
+    assert all(isinstance(ms, int | float) and ms >= 0 for ms in timings.values()), timings
+    assert sum(timings.values()) <= took_ms, (timings, took_ms)
+    assert timings["prep_ms"] > 0 and timings["query_ms"] > 0, timings
+    return timings
+
+
+@pytest.mark.parametrize("name", ["rows", "two roots", "one row by its key", "an aggregate"])
+def test_each_phase_of_a_requests_time_is_returned_on_both_routes(server, name):
+    """REQ-2441: Python's answer and the adapter's each carry the request's prep, query, audit and
+    stats times, Query Stats on or off."""
+    query, variables, _ = READS[name]
+    _timings(server, query, variables, role="masked", **_PYTHONS)
+    _kept(server, query, variables, role="masked")
+    served = _state(server)["served"]
+    _timings(server, query, variables, role="masked")
+    assert _state(server)["served"] == served + 1
+    # A request that asks for the query stats is Python's, and its stats take their time.
+    stats = {"X-Provisa-Stats": "true"}
+    with_stats = _timings(server, query, variables, role="masked", **stats)
+    assert with_stats["stats_ms"] > 0, with_stats
+    assert _state(server)["served"] == served + 1
 
 
 def test_a_bound_variables_other_values_are_answered_from_the_same_read(server):
@@ -830,7 +896,8 @@ def test_a_comparison_with_each_kind_of_value_is_answered(
     for _ in range(3):
         answer = _ask(server, query, variables)
         assert answer.status == 200, answer
-        assert json.loads(answer.body) == {"data": {"trips": [{"id": n} for n in ids]}}
+        expected = {"data": {"trips": [{"id": n} for n in ids]}, "extensions": UNTIMED}
+        assert json.loads(answer.body) == expected
 
 
 #: Each condition on a sized numeric, with its value and the trips whose fare (17.70, NULL and

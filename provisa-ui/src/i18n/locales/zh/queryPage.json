@@ -15,6 +15,8 @@
     "formatArrow": "Arrow",
     "formatCsv": "CSV",
     "formatNdjson": "NDJSON",
-    "formatJson": "JSON"
+    "formatJson": "JSON",
+    "roundTripMs": "往返 {{ms}} 毫秒",
+    "serverPhasesMs": "服务器：准备 {{prep}} · 查询 {{query}} · 审计 {{audit}} · 统计 {{stats}} 毫秒"
   }
 }

@@ -17,6 +17,7 @@ import { FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayou
 
 // REQ-203: remembering the approval service's answers for a short time. Off by default; on, a
 // change at the service takes up to that time to hold and the service no longer sees every query.
+// The time is an operator setting (REQ-1913): a save holds on every worker's next query.
 export function ApprovalHookTab() {
   const { t } = useTranslation();
   const [s, setS] = useState<ApprovalHookState | null>(null);
@@ -24,7 +25,6 @@ export function ApprovalHookTab() {
   // What the seconds box holds: a number, or "" while it is empty.
   const [seconds, setSeconds] = useState<number | string>(0);
   const [saving, setSaving] = useState(false);
-  const [restartMsg, setRestartMsg] = useState("");
   const [error, setError] = useState("");
 
   const load = () =>
@@ -42,7 +42,6 @@ export function ApprovalHookTab() {
 
   // Called from the form, which is shown only once the hook's state is loaded.
   const save = async (hook: ApprovalHookState) => {
-    setRestartMsg("");
     setError("");
     // An empty or out-of-range box is refused here, saying so: it never turns remembering off.
     if (on && (typeof seconds !== "number" || seconds < 1 || seconds > hook.remember_max_s)) {
@@ -51,10 +50,8 @@ export function ApprovalHookTab() {
     }
     setSaving(true);
     try {
-      const res = await setApprovalHook({ remember_s: on ? (seconds as number) : 0 });
-      // REQ-2386: a save that needs a restart stays inline as a warning; a plain save is a toast.
-      if (res.restart_required) setRestartMsg(t("approvalHookTab.savedRestartRequired"));
-      else notifySuccess(t("approvalHookTab.saved"));
+      await setApprovalHook({ remember_s: on ? (seconds as number) : 0 });
+      notifySuccess(t("approvalHookTab.saved"));
       load();
     } catch (e) {
       setError(String(e));
@@ -100,6 +97,7 @@ export function ApprovalHookTab() {
               max={s.remember_max_s}
               step={1}
               allowNegative={false}
+              allowDecimal={false}
               onChange={setSeconds}
               data-testid="approval-hook-remember-seconds"
             />
@@ -118,11 +116,6 @@ export function ApprovalHookTab() {
         saving={saving}
         saveProps={{ "data-testid": "approval-hook-save-button" }}
       >
-        {restartMsg && (
-          <Text c="orange" size="sm">
-            {restartMsg}
-          </Text>
-        )}
         {error && (
           <Text c="red" size="sm">
             {error}

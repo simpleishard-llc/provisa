@@ -7,7 +7,6 @@
     "rememberWarning": "开启后，审批服务将不再看到每一次查询：同一个人的同一查询在 {{seconds}} 秒内使用上一次的答复，服务端的更改最多需要 {{seconds}} 秒才能生效。命令和写入仍每次询问，服务不可用期间给出的答复永远不会被记住。",
     "loading": "加载中...",
     "saved": "已保存。",
-    "savedRestartRequired": "已保存。请重启 Provisa 使更改生效。",
     "secondsRequired": "请输入记住的秒数，范围为 1 到 {{max}}。"
   }
 }
