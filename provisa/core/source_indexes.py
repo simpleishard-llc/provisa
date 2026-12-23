@@ -24,8 +24,10 @@ A nested field is read per row of its parent only where the child's key is index
   the order it keeps the column in, which a list ordered by it and limited is walked in per parent;
 * a copy of Provisa's own in the PostgreSQL engine's store (a replica, a materialized view,
   REQ-2015), from the copy's own record: its indexes are built after it lands, and only one
-  recorded as built counts. Each change of a record moves the ``indexes`` stamp, which every
-  process watches (``core.config_watch``).
+  recorded as built counts. Each build of one records with it what the store's catalog tells of
+  the copy, as above; a copy with none recorded yet is known by its indexes' columns alone. Each
+  change of a record moves the ``indexes`` stamp, which every process watches
+  (``core.config_watch``).
 
 Each process holds them on its org's runtime and replaces them only when they changed, which makes
 every plan they decided again (:func:`turn`; ``core.model_epochs``). No request reads or waits for
@@ -146,6 +148,49 @@ class TableIndexes:
         double equals every bigint it rounds."""
         return all(_exact(self.types[name], value) for name, value in keys)
 
+    def of_columns(self, built: Iterable[tuple[str, ...]]) -> TableIndexes:
+        """These, of the indexes on the column lists ``built`` alone."""
+        kept = set(built)
+        return replace(
+            self, indexes=tuple(i for i in self.indexes if tuple(c.name for c in i) in kept)
+        )
+
+    def as_record(self) -> dict[str, Any]:
+        """These as JSON, for the record of a copy (``replica_state``)."""
+        return {
+            "types": {name: [t.oid, t.collation] for name, t in self.types.items()},
+            "indexes": [
+                [
+                    {
+                        "name": c.name,
+                        "types": sorted(c.types),
+                        "collation": c.collation,
+                        "order": None if c.order is None else list(c.order),
+                    }
+                    for c in index
+                ]
+                for index in self.indexes
+            ],
+        }
+
+    @classmethod
+    def from_record(cls, rec: dict[str, Any]) -> TableIndexes:
+        return cls(
+            tuple(
+                tuple(
+                    IndexedColumn(
+                        c["name"],
+                        frozenset(c["types"]),
+                        c["collation"],
+                        None if c["order"] is None else (c["order"][0], c["order"][1]),
+                    )
+                    for c in index
+                )
+                for index in rec["indexes"]
+            ),
+            {name: ColumnType(oid, collation) for name, (oid, collation) in rec["types"].items()},
+        )
+
 
 #: The types, as ``pg_catalog`` numbers them, whose values are equal across them by one rule that
 #: loses nothing: int8, int2, int4 and numeric; text and varchar.
@@ -161,8 +206,8 @@ def _exact(own: ColumnType, value: ColumnType) -> bool:
     return own.collation == value.collation or max(own.collation, value.collation) < _FIRST_MADE
 
 
-#: What is known of the indexes of each table, by its (schema, name): a source's tables with their
-#: columns' types, a copy of Provisa's own by the columns of each index alone.
+#: What is known of the indexes of each table, by its (schema, name), with its columns' types. A copy
+#: of Provisa's own none of whose indexes is recorded with them is told by the columns of each alone.
 Indexes = Mapping[tuple[str, str], TableIndexes | tuple[tuple[str, ...], ...]]
 
 #: How often the indexes are read again (REQ-2404, amended 2026-12-13).
@@ -179,13 +224,13 @@ _COPIES = ""
 #: index's family: one the family names, the column's own, or one that is turned into the column's.
 #: Of two types each turned into the other and each with an equality (text and char), the preferred
 #: one is compared.
-_CATALOG = """
+_CATALOG_OF = """
 WITH tables AS (
   SELECT c.oid, n.nspname::text AS schema_name, c.relname::text AS table_name
   FROM pg_catalog.pg_class c
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
-    AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+    AND {chosen}
 ), columns AS (
   SELECT a.attrelid, a.attnum, a.attname::text AS column_name, a.attcollation AS collation_id,
          CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END AS type_id
@@ -249,6 +294,11 @@ WHERE i.indisvalid AND i.indisready AND i.indpred IS NULL
   AND k.place <= i.indnkeyatts
 ORDER BY schema_name, table_name, index_id, place
 """
+#: Of every table of a database, and of the one named by (schema, name).
+_CATALOG = _CATALOG_OF.format(
+    chosen="n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')"
+)
+CATALOG_OF_ONE = _CATALOG_OF.format(chosen="n.nspname = %s AND c.relname = %s")
 
 
 #: How the encoder reads the text of each type of PostgreSQL's it reads in a row
@@ -497,9 +547,14 @@ def _order_of(options: int | None) -> tuple[bool, bool] | None:
 
 async def read_catalog(conn: _Fetches) -> dict[tuple[str, str], TableIndexes]:
     """The indexes of every table of a PostgreSQL database, and its columns' types, in one query."""
+    return indexes_told(await conn.fetch(_CATALOG))
+
+
+def indexes_told(rows: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], TableIndexes]:
+    """The indexes of each table, and its columns' types, by the catalog's ``rows``."""
     types: dict[tuple[str, str], dict[str, ColumnType]] = {}
     indexes: dict[tuple[str, str], dict[int, list[IndexedColumn | None]]] = {}
-    for row in await conn.fetch(_CATALOG):
+    for row in rows:
         table, name = (row["schema_name"], row["table_name"]), row["column_name"]
         if row["index_id"] is None:
             types.setdefault(table, {})[name] = ColumnType(row["types"], row["collation_id"])
