@@ -44,9 +44,8 @@
 // Firebird's official macOS .pkg once, caches the patched libfbclient.dylib under
 // ~/.cache/provisa-fdw/firebird-client-<version>-<arch>/) to resolve that path.
 //
-// Ports: 34051 (firebird)/34061 (airport) — distinct from engine-swap.spec.ts's 33051/33061 and
-// source-to-query.spec.ts's extra-RDBMS 33062/33081, so every file's demo containers can run
-// concurrently without a port clash. singlestore has no local port — it's the live cloud workspace.
+// Ports: demo-source-containers.ts E2E_HOST_PORTS.communityExt. singlestore has no local
+// port — it's the live cloud workspace.
 //
 // Run:
 //   cd provisa-ui && env PROVISA_E2E_LANE=core \
@@ -59,6 +58,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { test, expect } from "./coverage";
+import { E2E_HOST_PORTS } from "./demo-source-containers";
 import {
   expectDiscoveredColumns,
   openRegisterForm,
@@ -77,8 +77,8 @@ const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const WIDGETS_DUCKDB_PATH = path.join(ROOT, "demo", "files", "widgets.duckdb");
 const CEXT_PREFIX = "provisa-s2q-cext";
 
-const E2E_FIREBIRD_PORT = 34051;
-const E2E_AIRPORT_PORT = 34061;
+const E2E_FIREBIRD_PORT = E2E_HOST_PORTS.communityExt.firebird;
+const E2E_AIRPORT_PORT = E2E_HOST_PORTS.communityExt.airport;
 
 function provisionSources(cmd: "up" | "down"): void {
   const names = ["firebird", "airport"];
