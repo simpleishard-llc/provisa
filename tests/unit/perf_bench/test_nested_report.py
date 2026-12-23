@@ -277,3 +277,79 @@ def test_before_and_after_has_the_servers_cpu(tmp_path: Path) -> None:
     table = said.split("## Before and after")[1].split("\n## ")[0]
     assert "Before server CPU ms" in table and "Now server CPU ms" in table
     assert "| 449 | 2 | 365 | 9.00 | 111 | 0.25 | 10.00 | 100 | 1.50 |" in table
+
+
+def _job_steps(tmp_path: Path, stage: str, *more: str) -> list[str]:
+    out, home = tmp_path / "out", tmp_path / "home"
+    home.mkdir(parents=True)
+    asked = ["--ref", "abc", "--stages", stage, "--product", "hasura", "--product", "apollo"]
+    env = os.environ | {"SPOT_BENCH": "true", "OUT": str(out)}
+    subprocess.run(["bash", str(BENCH / "timing.sh"), *asked, *more], check=True, env=env)
+    (home / "step.sh").write_text('step() { echo "$*" >> ~/steps; }; finish() { :; }\n')
+    job = ["bash", str(out / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    return (home / "steps").read_text().splitlines()
+
+
+def _names(steps: list[str]) -> list[str]:
+    return [s.split()[0] for s in steps]
+
+
+def test_the_rounds_without_the_index_are_a_vm_of_their_own(tmp_path: Path) -> None:
+    """Lead decision 2026-12-15 (nested-bench-rerun): the rounds without the child keys' indexes
+    run on a VM of their own, three of them, so no case is left undecided for want of rounds.
+    cloud.provisa.dev's cost guard stops a VM after 4 hours (2026-12-21), so the many parents and
+    the table by CPUs are VMs of their own too, and --rounds plays some of the rounds."""
+    indexed = _job_steps(tmp_path / "a", "nested-index")
+    assert _names(indexed) == ["setup", "indexed-1", "indexed-2", "indexed-3"]
+    assert not any("--no-child-index" in s for s in indexed)
+    assert "--parts lean plans reader" in indexed[1]
+    assert all("--parts lean --gate-draws 1" in s for s in indexed[2:])
+    without = _job_steps(tmp_path / "b", "nested-no-index")
+    assert _names(without) == ["setup", "no-index-1", "no-index-2", "no-index-3"]
+    assert all("--no-child-index" in s for s in without[1:])
+    assert "--parts lean plans reader --gate-draws 2" in without[1]
+    assert all("--parts lean --gate-draws 1" in s for s in without[2:])
+    some = _job_steps(tmp_path / "c", "nested-no-index", "--rounds", "2 3")
+    assert _names(some) == ["setup", "no-index-2", "no-index-3"]
+    wide = _job_steps(tmp_path / "d", "nested-index-wide")
+    assert _names(wide) == ["setup", "indexed-wide", "scaling-1", "scaling-2", "scaling-3"]
+    assert "--parts wide plans aggregate pools" in wide[1]
+    wide_without = _job_steps(tmp_path / "e", "nested-no-index-wide")
+    assert _names(wide_without) == ["setup", "no-index-wide"]
+    assert "--no-child-index" in wide_without[1] and "--parts wide plans" in wide_without[1]
+
+
+def _git(at: Path, *args: str) -> str:
+    asked = ["git", "-C", str(at), "-c", "user.name=t", "-c", "user.email=t@t", *args]
+    return subprocess.run(asked, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def test_the_product_of_another_commit_keeps_none_of_the_bench_commit_s_files(
+    tmp_path: Path,
+) -> None:
+    """``--product-ref``: the product's files are those of the product's commit alone. A module
+    the bench's commit added under provisa/ is gone, so nothing imports it (2026-12-21: the
+    518 product with main's bench failed at ``bigquery_lists.quantified``)."""
+    repo, home = tmp_path / "src", tmp_path / "home"
+    (repo / "provisa").mkdir(parents=True)
+    (repo / "rust").mkdir()
+    (home / "out").mkdir(parents=True)
+    _git(tmp_path, "init", "-q", str(repo))
+    for name in ("pyproject.toml", "uv.lock", "rust/lib.rs", "provisa/old.py"):
+        (repo / name).write_text("product\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "product")
+    product = _git(repo, "rev-parse", "HEAD")
+    (repo / "provisa" / "new.py").write_text("bench\n")
+    (repo / "provisa" / "old.py").write_text("bench\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "bench")
+    (home / "step.sh").write_text("step() { :; }; finish() { :; }\n")
+    job = BENCH / "timing-job.sh"
+    script = f'STAGES= ; source "{job}"; cd "{repo}"; product_of {product}'
+    env = os.environ | {"HOME": str(home), "REF": "abc"}
+    subprocess.run(["bash", "-c", script], check=True, env=env)
+    assert sorted(p.name for p in (repo / "provisa").iterdir()) == ["old.py"]
+    assert (repo / "provisa" / "old.py").read_text() == "product\n"
+    assert (home / "out" / "product.sha").read_text().strip() == product
