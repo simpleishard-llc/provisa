@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -306,13 +306,26 @@ def complete_audit_record(record: Any, started: float, status_code: int, row_cou
     from provisa._encoders.audit import Event  # pyright: ignore[reportMissingModuleSource]
     from provisa.audit.writer import audit_writer
 
+    duration_ms, ended = int((time.monotonic() - started) * 1000), datetime.now(timezone.utc)
+    if status_code == 403:  # noqa: PLR2004 - HTTP Forbidden
+        # REQ-2410: handed over whole, for a full queue holds a denial's caller and drops the rest.
+        audit_writer().enqueue(
+            replace(
+                record,
+                status_code=status_code,
+                duration_ms=duration_ms,
+                logged_at=ended,
+                row_count=row_count,
+            )
+        )
+        return
     audit_writer().enqueue(
         record,
         Event(
             user_id=record.user_id,
             status_code=status_code,
-            duration_ms=int((time.monotonic() - started) * 1000),
-            logged_at=datetime.now(timezone.utc),
+            duration_ms=duration_ms,
+            logged_at=ended,
             trace_id=record.trace_id,
             row_count=row_count,
         ),
@@ -368,13 +381,14 @@ def build_audit_record(
     definition of a user query exactly: no surface can execute governed SQL and bill nothing.
 
     REQ-2410: None too for a statement refused because its start could not be saved: it did not
-    run, and the store that would hold its record takes none. A statement that says it was served
+    run, and its start, if the store holds one, has the refusal already (``start.Start.give_up``);
+    a denial is recorded whatever became of its start. A statement that says it was served
     with its start never committed ran past every terminal's :func:`commit_start`; that is a defect
     of the terminal, and its answer is withheld."""
     if pending is None:
         return None
     if pending.start is not None and pending.start.id is None:
-        if pending.start.refused:
+        if pending.start.refused and status_code != 403:  # noqa: PLR2004 - HTTP Forbidden
             return None
         if status_code == 200:  # noqa: PLR2004 - HTTP OK
             raise RuntimeError(

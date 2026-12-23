@@ -15,7 +15,7 @@ mode is applied under the org's own (REQ-1919, A FILE THAT STATES NO DOMAIN MODE
 Both doors, PUT /admin/config and the import's apply, run the real apply on a real control plane;
 what follows it (engine catalogs, pools, the schema build) is stood in for."""
 
-# Requirements: REQ-1919, REQ-1327, REQ-2222
+# Requirements: REQ-1919, REQ-1327, REQ-2222, REQ-2410
 
 from __future__ import annotations
 
@@ -552,3 +552,18 @@ async def test_a_domain_left_from_before_domains_were_turned_off_is_in_no_export
     assert [d.id for d in (await _model_for_export()).domains] == ["old"]
     ossie = await ossie_router.download_ossie(_request())
     assert len(yaml.safe_load(ossie.body)["datasets"]) == 1
+
+
+async def test_an_upload_the_next_start_would_stop_on_is_refused_and_not_written(
+    runtime, monkeypatch, tmp_path
+):
+    """REQ-2410: High security with an explicit Best effort audit failure level."""
+    for name in ("SECURITY_MODE", "AUDIT_FAILURE_LEVEL", "AUDIT_QUERY_LOG"):
+        monkeypatch.delenv(f"PROVISA_{name}", raising=False)
+    text = yaml.safe_dump(
+        {"security": {"mode": "high"}, "audit": {"failure_level": "best_effort"}, "sources": []}
+    )
+    with pytest.raises(ApiError) as err:
+        await _put(text, monkeypatch, tmp_path)
+    assert err.value.params["reason"] == "high_security_audit"
+    assert list(tmp_path.iterdir()) == []

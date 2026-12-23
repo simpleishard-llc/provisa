@@ -12,7 +12,8 @@
 gap entries once the store is back.
 
 A gap entry says that the log of one org lacks a number of records between two times. The counts
-are in this process's memory until it is written: a process killed before then leaves no entry.
+are in this process's memory until it is written. A process that stops in order keeps those not
+written in a file (:mod:`provisa.audit.gap_files`); one killed before then leaves no entry.
 
 What else was owed for a dropped record, its metering and the grants its statement used, is no
 part of the log and is kept here too, as counts (:meth:`Drops.take_owed`), for the writer to save.
@@ -26,6 +27,7 @@ import logging
 import threading
 import time
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -66,6 +68,24 @@ class Gap:
         }
 
 
+type _Key = tuple[int, str | None, str]
+
+
+def _key(gap: Gap) -> _Key:
+    return (id(gap.record_db), gap.tenant_id, gap.region)
+
+
+def _joined(one: Gap, other: Gap) -> Gap:
+    return replace(
+        one,
+        missing=one.missing + other.missing,
+        first=min(one.first, other.first),
+        last=max(one.last, other.last),
+        since=min(one.since, other.since),
+        latest=max(one.latest, other.latest),
+    )
+
+
 class Owed(NamedTuple):
     """What dropped records still owe: (control plane, org, statements) to meter, and (store, user,
     role) grants used."""
@@ -76,7 +96,9 @@ class Owed(NamedTuple):
 
 @dataclass
 class _Tally:
-    gaps: dict[tuple[int, str | None, str], Gap] = field(default_factory=dict)
+    gaps: "dict[_Key, Gap]" = field(default_factory=dict)
+    # Those whose entry is being written: what is dropped meanwhile is a gap of its own.
+    writing: "dict[_Key, Gap]" = field(default_factory=dict)
     meters: "Counter[tuple[int, str]]" = field(default_factory=Counter)
     pools: dict[int, Any] = field(default_factory=dict)
     used: dict[tuple[int, str, str], tuple[Any, str, str]] = field(default_factory=dict)
@@ -98,7 +120,8 @@ class Drops:
     @property
     def records_missing(self) -> int:
         """The records dropped that no gap entry holds yet."""
-        return sum(gap.missing for gap in list(self._tally.gaps.values()))
+        tally = self._tally
+        return sum(gap.missing for gap in [*tally.gaps.values(), *tally.writing.values()])
 
     def add(
         self,
@@ -125,18 +148,17 @@ class Drops:
         with self._held():
             tally = self._tally
             if missing:
-                key = (id(record.record_db), record.tenant_id, record.region)
-                gap = tally.gaps.get(key)
-                if gap is None:
-                    gap = Gap(
-                        record.record_db, record.tenant_id, record.region, 0, first, last, now, now
+                self._miss(
+                    Gap(
+                        record.record_db,
+                        record.tenant_id,
+                        record.region,
+                        count,
+                        first,
+                        last,
+                        now,
+                        now,
                     )
-                tally.gaps[key] = replace(
-                    gap,
-                    missing=gap.missing + count,
-                    first=min(gap.first, first),
-                    last=max(gap.last, last),
-                    latest=now,
                 )
             if record.owes_meter:
                 tally.pools[id(record.meter_pool)] = record.meter_pool
@@ -159,6 +181,22 @@ class Drops:
                 record.tenant_id,
             )
 
+    def _miss(self, gap: Gap) -> None:
+        """Add ``gap`` to its org's. Called with the lock held."""
+        key = _key(gap)
+        held = self._tally.gaps.get(key)
+        self._tally.gaps[key] = gap if held is None else _joined(held, gap)
+
+    def unsaved(self, records: "Iterable[AuditRecord]") -> None:
+        """``records`` were accepted and are given up at a stop: the log lacks them too. One whose
+        start is in the log is not missing from it."""
+        now = time.monotonic()
+        with self._held():
+            for rec in records:
+                if rec.appends_row and rec.start_id is None:
+                    at = rec.logged_at
+                    self._miss(Gap(rec.record_db, rec.tenant_id, rec.region, 1, at, at, now, now))
+
     def take_owed(self) -> Owed:
         tally = self._tally
         if not tally.meters and not tally.used:
@@ -170,23 +208,34 @@ class Drops:
 
     def due(self, *, everything: bool) -> list[Gap]:
         """The gaps to write now: those nothing was added to for a while, and those that have gone
-        on for long; or all of them."""
+        on for long; or all of them. Each is then :meth:`written` or :meth:`not_written`."""
         now = time.monotonic()
-        return [
-            gap
-            for gap in list(self._tally.gaps.values())
-            if everything or now - gap.latest >= self._quiet_s or now - gap.since >= self._most_s
-        ]
+        with self._held():
+            tally = self._tally
+            due = [
+                gap
+                for gap in tally.gaps.values()
+                if everything
+                or now - gap.latest >= self._quiet_s
+                or now - gap.since >= self._most_s
+            ]
+            for gap in due:
+                tally.writing[_key(gap)] = tally.gaps.pop(_key(gap))
+        return due
 
     def written(self, gap: Gap) -> None:
-        """An entry holds ``gap``: what has been dropped since it was read stays, as a gap of its
-        own that begins where the entry ends."""
-        key = (id(gap.record_db), gap.tenant_id, gap.region)
+        """An entry holds ``gap``."""
         with self._held():
-            now = self._tally.gaps[key]
-            if now.missing == gap.missing:
-                del self._tally.gaps[key]
-            else:
-                self._tally.gaps[key] = replace(
-                    now, missing=now.missing - gap.missing, first=gap.last, since=gap.latest
-                )
+            del self._tally.writing[_key(gap)]
+
+    def not_written(self, gap: Gap) -> None:
+        """No entry holds ``gap`` yet: it is one with what has been dropped since."""
+        with self._held():
+            self._miss(self._tally.writing.pop(_key(gap)))
+
+    def left(self) -> list[Gap]:
+        """Every gap no entry holds, at a stop."""
+        with self._held():
+            for gap in list(self._tally.writing.values()):
+                self._miss(self._tally.writing.pop(_key(gap)))
+            return list(self._tally.gaps.values())

@@ -16,13 +16,17 @@ calls): the request waits for that commit, and a statement whose start cannot be
 refused with :class:`AuditUnavailable`. Its outcome follows as a ``query_audit_log`` row of the
 same id, handed to the audit writer without waiting.
 
-One thread a process commits the starts (:class:`StartLane`). It takes every start waiting when it
-is free, so requests that arrive during one commit share the next. The commit runs on that thread,
-not on a request's: it serves many requests, and none of their deadlines may end it.
+One thread a record store commits the starts (:class:`StartLane`), so an org whose store is stuck
+holds up its own statements only. It takes every start waiting when it is free, so requests that
+arrive during one commit share the next. The commit runs on that thread, not on a request's: it
+serves many requests, and none of their deadlines may end it.
 
 Requests do not pile up behind a store that is down. The first commit to fail, or to take longer
-than ``COMMIT_S``, refuses everything waiting; from then on a statement is refused at once, except
-one every ``PROBE_S`` that is let through to try the store again.
+than ``COMMIT_S``, refuses everything waiting; from then on a statement is refused at once. The
+thread itself asks the store every ``PROBE_S``, with an insert of no row, whether it answers.
+
+A statement that gives up waiting leaves no start, or, where the store was already saving it, one
+whose outcome is the refusal.
 """
 
 # Requirements: REQ-2410
@@ -30,7 +34,6 @@ one every ``PROBE_S`` that is let through to try the store again.
 from __future__ import annotations
 
 import asyncio
-import collections
 import contextvars
 import hashlib
 import logging
@@ -38,7 +41,7 @@ import queue
 import threading
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -48,18 +51,21 @@ from provisa.core.read_refusal import ReadRefused
 
 if TYPE_CHECKING:
     from provisa.audit.pipeline import PendingAudit
+    from provisa.audit.writer import AuditRecord
     from provisa.core.connection_loop import LongLived
 
 log = logging.getLogger(__name__)
 
 #: How long one commit of starts may take before the store counts as down.
 COMMIT_S = 5.0
-#: How often one statement is let through to a store that is down.
+#: How often a store that is down is asked whether it answers.
 PROBE_S = 1.0
 #: Starts one commit carries.
 BATCH_SIZE = 1_000
 # How often a lane with nothing to commit looks whether its thread has been cancelled.
 _IDLE_S = 1.0
+# How long a store's thread stays with nothing to commit; the next start begins another.
+_STAY_S = 60.0
 
 
 class AuditUnavailable(ReadRefused):
@@ -78,39 +84,79 @@ class AuditUnavailable(ReadRefused):
 class Start:
     """One statement's start: not committed, committed under :attr:`id`, or refused."""
 
-    __slots__ = ("_answered", "_row", "id", "record_db", "refused", "row")
+    __slots__ = (
+        "_answered",
+        "_outcome",
+        "_refusal",
+        "_row",
+        "_taken",
+        "_turn",
+        "id",
+        "record_db",
+        "refused",
+        "row",
+    )
 
-    def __init__(self, record_db: Any, row: Callable[[], dict[str, Any]]) -> None:
+    def __init__(
+        self,
+        record_db: Any,
+        row: Callable[[], dict[str, Any]],
+        refusal: "Callable[[], AuditRecord]",
+    ) -> None:
         self.record_db = record_db
         self._row = row
+        # The record of this statement refused, made on the request's thread.
+        self._refusal = refusal
         self.row: dict[str, Any] = {}
         self.id: int | None = None
         self.refused = False
+        # Who has it: the lane takes it to save it, the request may give it up. One at a time.
+        self._turn = threading.Lock()
+        self._taken = False
+        self._outcome: "AuditRecord | None" = None
         # Released by the lane once it has answered. A lock, not an Event: releasing one never
         # waits, wherever a deadline interrupts the request that waits on it.
         self._answered = threading.Lock()
         self._answered.acquire()
 
-    def answer(self, audit_id: int | None) -> None:
-        """The lane's: committed as ``audit_id``, or (None) refused."""
-        if audit_id is None:
-            self.refused = True
-        else:
-            self.id = audit_id
+    def take(self) -> bool:
+        """The lane's, before it saves this start: False when its statement gave up already, and
+        nothing of it is saved."""
+        with self._turn:
+            self._taken = not self.refused
+            return self._taken
+
+    def answer(self, audit_id: int | None) -> "AuditRecord | None":
+        """The lane's: committed as ``audit_id``, or (None) refused. The outcome to record when it
+        was committed for a statement that gave up meanwhile."""
+        with self._turn:
+            outcome = self._outcome
+            if audit_id is None:
+                self.refused = True
+            elif not self.refused:
+                self.id = audit_id
         self._answered.release()
+        if audit_id is None or outcome is None:
+            return None
+        return replace(outcome, start_id=audit_id)
 
     def wait(self, seconds: float) -> bool:
-        """Whether the lane answered within ``seconds`` and the request's own deadline."""
+        """Whether the lane answered within ``seconds`` and the request's own deadline. Called in
+        the request's shield; a request ended early leaves by its deadline's own error."""
         left = request_deadline.remaining()
         most = seconds if left is None else min(seconds, max(left, 0.0))
-        shield = request_deadline.shielded()
-        with shield.lock:
-            shield.settle()
-            answered = request_deadline.take_turn(self._answered, most)
-        if not answered:
+        return request_deadline.take_turn(self._answered, most)
+
+    def give_up(self) -> "AuditRecord | None":
+        """The statement will not run. The outcome to record when its start is committed already;
+        one being committed has it from the lane (:meth:`answer`)."""
+        outcome = self._refusal()
+        with self._turn:
+            committed, self.id = self.id, None
+            if committed is None and self._taken and not self.refused:
+                self._outcome = outcome
             self.refused = True
-            request_deadline.check()
-        return answered
+        return None if committed is None else replace(outcome, start_id=committed)
 
     def commit(self) -> None:
         """Commit this start and wait until it is, once; raise :class:`AuditUnavailable` when it
@@ -139,6 +185,7 @@ def open_start(pending: "PendingAudit", state: Any = None) -> "PendingAudit":
         return pending
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
+    from provisa.audit.pipeline import build_audit_record
     from provisa.audit.query_log import qualified_table_names
     from provisa.audit.writer import RecordRefused
     from provisa.core import process_region
@@ -179,7 +226,10 @@ def open_start(pending: "PendingAudit", state: Any = None) -> "PendingAudit":
             "started_at": started_at,
         }
 
-    pending.start = Start(record_db, row)
+    def refusal() -> "AuditRecord":
+        return build_audit_record(pending, 503, state)
+
+    pending.start = Start(record_db, row, refusal)
     return pending
 
 
@@ -203,19 +253,20 @@ async def _insert(record_db: Any, rows: list[dict[str, Any]]) -> list[int]:
     return await log_starts(record_db, rows)
 
 
-@dataclass
-class _Down:
-    """A record store that did not take a commit."""
+@dataclass(eq=False)
+class _Store:
+    """One record store and the thread that commits its starts."""
 
     record_db: Any
-    probe_at: float
-    # One item: a statement may be let through to try the store. Taken with pop(), which no other
-    # thread can also do.
-    probe: "collections.deque[bool]" = field(default_factory=lambda: collections.deque(maxlen=1))
+    waiting: "queue.SimpleQueue[Start | None]" = field(default_factory=queue.SimpleQueue)
+    down: bool = False
+    # Its thread takes no more starts.
+    ended: bool = False
+    thread: "LongLived | None" = None
 
 
 class StartLane:
-    """The one thread that commits this process's starts."""
+    """The threads that commit this process's starts, one a record store that has any."""
 
     def __init__(
         self,
@@ -227,145 +278,201 @@ class StartLane:
         self._insert = insert
         self._commit_s = commit_s
         self._probe_s = probe_s
-        self._waiting: "queue.SimpleQueue[Start | None]" = queue.SimpleQueue()
-        self._down: dict[int, _Down] = {}
+        # By the id of its record store, which the entry holds, so no id is reused meanwhile.
+        self._stores: dict[int, _Store] = {}
+        # Held to find, add or take away a store, and to hand one a start: a thread that ends for
+        # want of work leaves none behind.
+        self._lock = threading.Lock()
+        self._open = False
         self._stopping = threading.Event()
-        self._thread: "LongLived | None" = None
 
     # -- request side ---------------------------------------------------------------------------
 
     def commit(self, start: Start) -> None:
-        down = self._down.get(id(start.record_db))
-        if down is not None:
-            try:
-                down.probe.pop()
-            except IndexError:
+        from provisa.audit.writer import audit_writer
+
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            if not self._hand(start):
                 start.refused = True
                 _count_refused()
-                raise AuditUnavailable from None
-        if not self.running():
-            raise RuntimeError("audit starts are not being committed: the audit writer is stopped")
-        self._waiting.put(start)
-        # Longer than the lane allows a commit, so this wait ends by itself only when the lane is
-        # held up; the store then counts as down for the statements behind this one too.
-        if not start.wait(self._commit_s + self._probe_s):
+                raise AuditUnavailable
+            answered = False
+            try:
+                # Longer than the lane allows a commit, so this wait ends by itself only when the
+                # lane is held up; the store then counts as down for the statements behind this
+                # one too.
+                answered = start.wait(self._commit_s + self._probe_s)
+            finally:
+                if not answered:
+                    outcome = start.give_up()
+                    if outcome is not None:
+                        audit_writer().enqueue(outcome)
+        if not answered:
+            request_deadline.check()
             self._mark_down(start.record_db, "no answer")
         if start.id is None:
             _count_refused()
             raise AuditUnavailable
 
-    def down(self) -> bool:
-        """Whether a record store is refusing starts now."""
-        return bool(self._down)
+    def _hand(self, start: Start) -> bool:
+        """Give ``start`` to its store's thread; False when the store is down."""
+        with self._lock:
+            store = self._store(start.record_db)
+            if store.down:
+                return False
+            store.waiting.put(start)
+            return True
 
-    def running(self) -> bool:
-        return self._thread is not None and not self._thread.done() and not self._stopping.is_set()
-
-    # -- lane side ------------------------------------------------------------------------------
-
-    def start(self) -> "StartLane":
+    def _store(self, record_db: Any) -> _Store:
+        """The entry of ``record_db``, its thread running. Called with the lock held."""
         from provisa.core.connection_loop import spawn_long_lived
 
-        # An empty context: the lane carries no request's org, identity or deadline.
-        self._thread = contextvars.Context().run(spawn_long_lived, self._run(), name="audit-starts")
+        if not self.running():
+            raise RuntimeError("audit starts are not being committed: the audit writer is stopped")
+        store = self._stores.get(id(record_db))
+        if store is None or store.ended:
+            store = _Store(record_db)
+            # An empty context: the thread carries no request's org, identity or deadline.
+            store.thread = contextvars.Context().run(
+                spawn_long_lived, self._run(store), name="audit-starts"
+            )
+            self._stores[id(record_db)] = store
+        return store
+
+    def down(self) -> bool:
+        """Whether a record store is refusing starts now."""
+        return any(store.down for store in list(self._stores.values()))
+
+    def running(self) -> bool:
+        return self._open and not self._stopping.is_set()
+
+    def start(self) -> "StartLane":
+        self._open = True
         return self
 
     def close(self, timeout: float) -> None:
         """Stop: what is waiting is refused."""
-        self._stopping.set()
-        self._waiting.put(None)
-        if self._thread is not None and not self._thread.join(timeout):
-            log.error("the thread committing audit starts did not finish within %.1fs", timeout)
+        ends = time.monotonic() + timeout
+        with self._lock:
+            self._stopping.set()
+            stores = list(self._stores.values())
+        for store in stores:
+            store.waiting.put(None)
+        for store in stores:
+            left = max(ends - time.monotonic(), 0.0)
+            if store.thread is not None and not store.thread.join(left):
+                log.error("a thread committing audit starts did not finish within %.1fs", timeout)
 
     def _mark_down(self, record_db: Any, why: str) -> None:
-        if id(record_db) not in self._down:
+        with request_deadline.holding(self._lock.acquire, self._lock.release):
+            # A store known already is marked while the lane stops too.
+            store = self._stores.get(id(record_db)) or self._store(record_db)
+            was, store.down = store.down, True
+        if not was:
             log.error(
                 "ALERT: the audit store takes no record (%s): statements are refused until it does "
                 "(%s is guaranteed)",
                 why,
                 LEVEL_SETTING,
             )
-        self._down[id(record_db)] = _Down(record_db, time.monotonic() + self._probe_s)
 
-    def _grant_probes(self) -> None:
-        now = time.monotonic()
-        for down in list(self._down.values()):
-            if now >= down.probe_at:
-                down.probe_at = now + self._probe_s
-                down.probe.append(True)
+    # -- a store's thread -----------------------------------------------------------------------
 
-    def _take(self) -> list[Start]:
-        idle = min(self._probe_s, _IDLE_S) if self._down else _IDLE_S
+    def _take(self, store: _Store) -> list[Start]:
+        idle = min(self._probe_s, _IDLE_S) if store.down else _IDLE_S
         try:
-            first = self._waiting.get(timeout=idle)
+            first = store.waiting.get(timeout=idle)
         except queue.Empty:
             return []
         batch = [] if first is None else [first]
         while len(batch) < BATCH_SIZE:
             try:
-                more = self._waiting.get_nowait()
+                more = store.waiting.get_nowait()
             except queue.Empty:
                 break
             if more is not None:
                 batch.append(more)
         return batch
 
-    def _take_waiting(self, record_db: Any) -> list[Start]:
-        """The starts that wait for a store found down: refused with those it did not take, so none
-        waits out a commit of its own."""
-        taken: list[Start] = []
-        others: list[Start | None] = []
-        while not self._waiting.empty():
-            start = self._waiting.get_nowait()
-            if start is not None and start.record_db is record_db:
-                taken.append(start)
-            else:
-                others.append(start)
-        for start in others:
-            self._waiting.put(start)
-        return taken
+    def _leave(self, store: _Store) -> bool:
+        """Whether ``store`` has nothing for its thread to do, and is taken away."""
+        with self._lock:
+            if store.down or not store.waiting.empty():
+                return False
+            store.ended = True
+            del self._stores[id(store.record_db)]
+            return True
 
-    async def _run(self) -> None:
+    async def _run(self, store: _Store) -> None:
         from opentelemetry.instrumentation.utils import suppress_instrumentation
 
         try:
             with suppress_instrumentation():  # REQ-1910: a shared commit is in no request's trace
+                used = asked = time.monotonic()
                 while not self._stopping.is_set():
-                    self._grant_probes()
-                    by_db: dict[int, list[Start]] = {}
-                    for start in self._take():
-                        by_db.setdefault(id(start.record_db), []).append(start)
-                    for group in by_db.values():
-                        await self._commit_group(group)
+                    batch = [start for start in self._take(store) if start.take()]
+                    now = time.monotonic()
+                    if batch:
+                        await self._commit_group(store, batch)
+                        used = asked = time.monotonic()
+                    elif store.down and now - asked >= self._probe_s:
+                        await self._probe(store)
+                        used = asked = time.monotonic()
+                    elif now - used >= _STAY_S and self._leave(store):
+                        return
                     # A suspension point per pass, so a cancel of this task is delivered here.
                     await asyncio.sleep(0)
         finally:
-            self._stopping.set()
-            while not self._waiting.empty():
-                start = self._waiting.get_nowait()
-                if start is not None:
-                    start.answer(None)
+            with self._lock:
+                store.ended = True
+            self._refuse_waiting(store)
 
-    async def _commit_group(self, group: list[Start]) -> None:
-        from provisa.audit.writer import refusal, store_refuses
+    def _refuse_waiting(self, store: _Store) -> None:
+        while not store.waiting.empty():
+            start = store.waiting.get_nowait()
+            if start is not None:
+                start.answer(None)
 
-        record_db = group[0].record_db
+    async def _probe(self, store: _Store) -> None:
+        """Ask a store that is down for an insert of no row."""
+        from provisa.audit.writer import refusal
+
         try:
             with request_deadline.within(self._commit_s):
-                ids = await self._insert(record_db, [start.row for start in group])
+                await self._insert(store.record_db, [])
+        except Exception as exc:
+            log.warning("the audit store still takes no record: %s", refusal(exc))
+        else:
+            self._answers(store)
+
+    def _answers(self, store: _Store) -> None:
+        if store.down:
+            store.down = False
+            log.warning("the audit store takes records again: statements run")
+
+    async def _commit_group(self, store: _Store, group: list[Start]) -> None:
+        from provisa.audit.writer import audit_writer, refusal, store_refuses
+
+        try:
+            with request_deadline.within(self._commit_s):
+                ids = await self._insert(store.record_db, [start.row for start in group])
         except Exception as exc:
             if store_refuses(exc):
                 # The store works and refuses a value: the statement at fault alone is refused.
                 if len(group) > 1:
                     half = len(group) // 2
-                    await self._commit_group(group[:half])
-                    await self._commit_group(group[half:])
+                    await self._commit_group(store, group[:half])
+                    await self._commit_group(store, group[half:])
                     return
                 log.error("audit start refused by the store: %s", refusal(exc))
+                self._answers(store)
             else:
-                self._mark_down(record_db, refusal(exc))
-                log.warning("audit starts not committed", exc_info=True)
-                group = group + self._take_waiting(record_db)
+                log.warning("audit starts not committed: %s", refusal(exc))
+                self._mark_down(store.record_db, refusal(exc))
+                # Those that wait for it are refused with them: none waits out a commit of its own.
+                self._refuse_waiting(store)
             for start in group:
                 start.answer(None)
             return
@@ -373,10 +480,11 @@ class StartLane:
             for start in group:
                 start.answer(None)
             raise
-        if self._down.pop(id(record_db), None) is not None:
-            log.warning("the audit store takes records again: statements run")
-        for start, audit_id in zip(group, ids, strict=True):
-            start.answer(audit_id)
+        self._answers(store)
+        given_up = [start.answer(audit_id) for start, audit_id in zip(group, ids, strict=True)]
+        for outcome in given_up:
+            if outcome is not None:
+                audit_writer().enqueue(outcome)
 
 
 def _count_refused() -> None:

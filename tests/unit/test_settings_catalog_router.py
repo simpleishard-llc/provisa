@@ -473,3 +473,58 @@ async def test_guaranteed_is_refused_while_the_query_audit_log_is_off(
     with pytest.raises(ApiError) as err:
         await catalog.put_catalog(caller(*PLATFORM_ADMIN, body=body))
     assert (err.value.params["field"], err.value.params["reason"]) == (key, "audit_log_off")
+
+
+async def test_high_security_in_force_never_runs_at_best_effort(
+    caller, level_plane, settings_plane
+):
+    """The mode changes at the restart and the level at once: until then High is in force."""
+    mode, level = "security.mode", "audit.failure_level"
+    settings_registry.store(settings_plane, {mode: "high"}, updated_by="grace")
+    settings_registry.freeze()
+    assert settings_registry.value(level) == "guaranteed"
+    both = {mode: "standard", level: "best_effort"}
+    with pytest.raises(ApiError) as err:
+        await catalog.put_catalog(
+            caller(*PLATFORM_ADMIN, body={"values": both, "confirm": [mode, level]})
+        )
+    assert err.value.params["reason"] == "high_security_audit"
+    await catalog.put_catalog(
+        caller(*PLATFORM_ADMIN, body={"values": {mode: "standard"}, "confirm": [mode]})
+    )
+    with pytest.raises(ApiError) as err:
+        await catalog.put_catalog(
+            caller(*PLATFORM_ADMIN, body={"values": {level: "best_effort"}, "confirm": [level]})
+        )
+    assert err.value.params["reason"] == "high_security_audit"
+    assert settings_registry.value(level) == "guaranteed"
+    settings_registry.freeze()  # the restart: the level may be lowered now
+    assert settings_registry.value(level) == "best_effort"
+
+
+@pytest.mark.parametrize("reason", ["high_security_audit", "audit_log_off"])
+async def test_a_config_file_the_next_start_would_stop_on_is_refused(
+    level_plane, monkeypatch, reason
+):
+    config: dict = {"security": {"mode": "high"}}
+    if reason == "high_security_audit":
+        config["audit"] = {"failure_level": "best_effort"}
+    else:
+        monkeypatch.setenv("PROVISA_AUDIT_QUERY_LOG", "false")
+    with pytest.raises(ApiError) as err:
+        await catalog.accept_config(provisa.api.app.state, config, updated_by="alice")
+    assert err.value.params["reason"] == reason
+    assert _trail(level_plane) == []
+
+
+async def test_a_config_file_that_changes_the_level_is_in_the_trail(level_plane):
+    state = provisa.api.app.state
+    await catalog.accept_config(state, {"security": {"mode": "high"}}, updated_by="alice")
+    await catalog.accept_config(state, {"sources": []}, updated_by="alice")
+    assert _trail(level_plane) == [
+        (
+            "audit_failure_level_changed",
+            "alice",
+            {"from": "best_effort", "to": "guaranteed", "by": "configuration"},
+        )
+    ]

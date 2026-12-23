@@ -422,7 +422,8 @@ def test_requests_that_wait_together_share_a_commit(guaranteed, lane, starts, st
     others = [_asking(lambda: commit_start(_begin(state))) for _ in range(30)]
     for thread in others:
         thread.start()
-    _until(lambda: lane._waiting.qsize() == 30)  # noqa: SLF001
+    (held,) = lane._stores.values()  # noqa: SLF001
+    _until(lambda: held.waiting.qsize() == 30)
     starts.gate.set()
     for thread in (first, *others):
         thread.join(5)
@@ -467,6 +468,336 @@ def test_the_outcome_of_a_recorded_statement_never_waits_and_is_no_gap(small, st
     small.enqueue(dataclasses.replace(_record(3), start_id=9))
     assert time.monotonic() - begun < 0.2
     assert small.records_missing == 0
+
+
+def test_a_denial_whose_start_is_saved_is_not_dropped(small, store):
+    from provisa.audit.pipeline import complete_audit_record
+
+    _fill(small, store)
+    with request_deadline.within(0.2), pytest.raises(AuditQueueFull):
+        small.enqueue(dataclasses.replace(_record(3, status_code=403), start_id=9))
+    monkey = pytest.MonkeyPatch()
+    with monkey.context() as patched:
+        patched.setattr(writer_mod, "_writer", small)
+        served = dataclasses.replace(_record(4), start_id=10)
+        with request_deadline.within(0.2), pytest.raises(AuditQueueFull):
+            complete_audit_record(served, time.monotonic(), 403, 0)
+
+
+def test_a_statement_that_gives_up_before_its_start_is_saved_leaves_none(
+    guaranteed, lane, starts, state
+):
+    starts.gate.clear()
+    first = _asking(lambda: commit_start(_begin(state)))
+    first.start()
+    assert starts.entered.wait(2)
+    pending = _begin(state, "SELECT 2")
+    with pytest.raises(TimeoutError), request_deadline.within(0.05):
+        commit_start(pending)
+    assert build_audit_record(pending, 503, state) is None
+    starts.gate.set()
+    first.join(5)
+    commit_start(_begin(state, "SELECT 3"))
+    texts = [row["query_text_enc"] for batch in starts.batches for row in batch]
+    assert texts == [_SQL.encode(), b"SELECT 3"]
+
+
+def test_a_statement_that_gives_up_while_its_start_is_saved_has_its_refusal_as_outcome(
+    guaranteed, lane, starts, state, monkeypatch
+):
+    seen: list[Any] = []
+    monkeypatch.setattr(writer_mod, "audit_writer", lambda: SimpleNamespace(enqueue=seen.append))
+    starts.gate.clear()
+    pending = _begin(state)
+    with pytest.raises(TimeoutError), request_deadline.within(0.05):
+        commit_start(pending)
+    assert seen == []
+    starts.gate.set()
+    _until(lambda: seen)
+    (record,) = seen
+    assert (record.start_id, record.status_code, record.query_text) == (100, 503, _SQL)
+    assert build_audit_record(pending, 503, state) is None  # not recorded a second time
+    with pytest.raises(AuditUnavailable):
+        commit_start(pending)
+
+
+def test_a_store_that_hangs_holds_up_its_own_statements_only(guaranteed, monkeypatch, state):
+    stuck, healthy = SimpleNamespace(), SimpleNamespace()
+    let_go = threading.Event()
+
+    def begin(db: object) -> Any:
+        pending = _begin(state)
+        pending.start.record_db = db
+        return pending
+
+    async def insert(db: object, rows: list[dict[str, Any]]) -> list[int]:
+        while db is stuck and not let_go.is_set():
+            time.sleep(0.01)  # a driver's call blocks its thread
+        return list(range(len(rows)))
+
+    lane = StartLane(insert=insert, commit_s=1.0, probe_s=0.2).start()
+    monkeypatch.setattr(start_mod, "_lane", lane)
+    refused: list[bool] = []
+
+    def ask() -> None:
+        with pytest.raises(AuditUnavailable):
+            commit_start(begin(stuck))
+        refused.append(True)
+
+    held = [_asking(ask) for _ in range(3)]
+    try:
+        for thread in held:
+            thread.start()
+        _until(lambda: len(lane._stores) == 1)  # noqa: SLF001
+        for _ in range(20):
+            begun = time.monotonic()
+            commit_start(begin(healthy))
+            assert time.monotonic() - begun < 0.5
+        for thread in held:
+            thread.join(5)
+        assert len(refused) == 3 and lane.down()
+        commit_start(begin(healthy))
+    finally:
+        let_go.set()
+        lane.close(5.0)
+
+
+def test_the_store_down_warning_clears_once_the_store_answers(guaranteed, lane, starts, state):
+    starts.fail = True
+    with pytest.raises(AuditUnavailable):
+        commit_start(_begin(state))
+    assert start_mod.store_down()
+    time.sleep(0.5)
+    assert start_mod.store_down()
+    starts.fail = False
+    _until(lambda: not start_mod.store_down())  # with no statement asking
+    assert all(batch == [] for batch in starts.batches)
+
+
+def test_a_stores_thread_ends_when_it_has_nothing_to_do(guaranteed, lane, state, monkeypatch):
+    monkeypatch.setattr(start_mod, "_STAY_S", 0.0)
+    monkeypatch.setattr(start_mod, "_IDLE_S", 0.01)
+    commit_start(_begin(state))
+    _until(lambda: not lane._stores)  # noqa: SLF001
+    commit_start(_begin(state))
+
+
+def test_closing_the_lane_refuses_what_waits(guaranteed, lane, starts, state):
+    starts.hang = True
+    ended: list[bool] = []
+
+    def ask() -> None:
+        with pytest.raises(AuditUnavailable):
+            commit_start(_begin(state))
+        ended.append(True)
+
+    threads = [_asking(ask) for _ in range(5)]
+    for thread in threads:
+        thread.start()
+    assert starts.entered.wait(2)
+    lane.close(5.0)
+    for thread in threads:
+        thread.join(5)
+    assert len(ended) == 5
+    with pytest.raises(RuntimeError, match="stopped"):
+        commit_start(_begin(state))
+
+
+# -- over a restart ---------------------------------------------------------------------------------
+
+
+class _Db(SimpleNamespace):
+    search_path = "org_default"
+
+
+def _kept_writer(folder: Any, store: _Store, gaps: Any, served: Any, **given: Any) -> AuditWriter:
+    from provisa.audit.gap_files import GapFiles
+
+    return AuditWriter(
+        capacity=2,
+        batch_size=1,
+        interval_s=0.01,
+        retry_s=0.01,
+        insert=store.insert,
+        insert_gaps=gaps.insert,
+        gap_quiet_s=0.05,
+        gap_files=GapFiles(folder, lambda schema: served.get(schema)),
+        **given,
+    ).start()
+
+
+@pytest.mark.parametrize("hangs", [False, True])
+def test_a_gap_open_at_a_stop_is_entered_after_the_restart(tmp_path, gaps, hangs):
+    """The store fails, or never answers, up to and through the stop."""
+    db = _Db()
+    down = _Store()
+    let_go = threading.Event()
+
+    async def insert(_db: object, _rows: list[dict[str, Any]]) -> None:
+        down.entered.set()
+        while hangs and not let_go.is_set():
+            time.sleep(0.01)  # a driver's call blocks its thread
+        raise ConnectionError("store unreachable")
+
+    down.insert = insert  # type: ignore[method-assign]
+    unreachable = SimpleNamespace(insert=insert)
+    folder = tmp_path / "gaps"
+    first = _kept_writer(folder, down, unreachable, {})
+    lost = [_record(n, db=db) for n in range(10)]
+    first.enqueue(lost[0])
+    assert down.entered.wait(2)
+    for record in lost[1:]:
+        first.enqueue(record)
+    begun = time.monotonic()
+    first.close(0.1)
+    assert time.monotonic() - begun < 4.0
+    let_go.set()
+    (kept,) = folder.glob("*.json")
+    assert kept.stat().st_mode & 0o777 == 0o600 and "SELECT" not in kept.read_text()
+
+    served: dict[str, Any] = {}
+    second = _kept_writer(folder, _Store(), gaps, served)
+    try:
+        time.sleep(0.1)
+        assert gaps.rows == [] and kept.exists()  # its org is not served yet
+        served["org_default"] = _Db()
+        _until(lambda: not kept.exists())
+    finally:
+        second.close(5.0)
+    (row,) = gaps.rows
+    assert (row["missing"], row["tenant_id"], row["region"]) == (10, "default", "default")
+    assert (row["started_at"], row["ended_at"]) == (lost[0].logged_at, lost[-1].logged_at)
+
+
+def test_a_kept_gap_is_tried_until_it_is_entered_and_counts_as_missing(tmp_path, gaps):
+    from provisa.audit.gap_files import GapFiles
+    from provisa.audit.gaps import Gap
+
+    at = _record(0).logged_at
+    GapFiles(tmp_path).save([Gap(_Db(), "default", "default", 4, at, at, 0.0, 0.0)])
+    up = [False]
+    insert = gaps.insert
+
+    async def answers(db: object, rows: list[dict[str, Any]]) -> None:
+        if not up[0]:
+            raise ConnectionError("store unreachable")
+        await insert(db, rows)
+
+    gaps.insert = answers
+    writer = _kept_writer(tmp_path, _Store(), gaps, {"org_default": _Db()})
+    try:
+        _until(lambda: writer.records_missing == 4)
+        up[0] = True
+        _until(lambda: writer.records_missing == 0)
+    finally:
+        writer.close(5.0)
+    assert [row["missing"] for row in gaps.rows] == [4]
+    assert not list(tmp_path.glob("*.json"))
+
+
+def test_a_statement_dropped_while_an_entry_is_written_begins_its_own_gap():
+    from provisa.audit.gaps import Drops
+
+    drops = Drops(quiet_s=0.0, most_s=0.0)
+    first, second, third = (_record(n) for n in range(3))
+    drops.add(first)
+    drops.add(third)
+    (gap,) = drops.due(everything=False)
+    drops.add(second)  # it ended before the last one the entry holds
+    assert drops.records_missing == 3
+    drops.written(gap)
+    (rest,) = drops.due(everything=False)
+    assert (rest.missing, rest.first, rest.last) == (1, second.logged_at, second.logged_at)
+    drops.add(third)
+    drops.not_written(rest)
+    (whole,) = drops.due(everything=False)
+    assert (whole.missing, whole.first, whole.last) == (2, second.logged_at, third.logged_at)
+
+
+def test_a_store_failure_is_logged_without_the_rows_values(guaranteed, monkeypatch, state, caplog):
+    from sqlalchemy.exc import OperationalError
+
+    async def insert(_db: object, _rows: list[dict[str, Any]]) -> list[int]:
+        raise OperationalError("INSERT", {"user_id": "a-users-name"}, Exception("gone"))
+
+    lane = StartLane(insert=insert, commit_s=0.3, probe_s=0.2).start()
+    monkeypatch.setattr(start_mod, "_lane", lane)
+    writer = AuditWriter(retry_s=0.01, interval_s=0.01, insert=insert, insert_gaps=insert).start()  # type: ignore[arg-type]
+    try:
+        with pytest.raises(AuditUnavailable):
+            commit_start(_begin(state))
+        writer.enqueue(_record(1))
+        _until(lambda: writer.last_error is not None)
+        assert "a-users-name" not in writer.status()
+    finally:
+        lane.close(5.0)
+        writer.close(0.0)
+    assert "gone" in caplog.text and "a-users-name" not in caplog.text
+
+
+# -- a search answered as a stream ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("ends", ["done", "closed", "failed", "denied"])
+async def test_a_streamed_search_is_recorded_as_it_ended(
+    guaranteed, lane, starts, state, monkeypatch, small, store, ends
+):
+    from provisa.api.data import action_exec
+    from provisa.api.errors import ApiError
+    from provisa.vector import text_runtime
+
+    monkeypatch.setattr(writer_mod, "_writer", small)
+    state.tracked_functions = {text_runtime.SEARCH_TEXT: {"arguments": []}}
+
+    async def approved(_name: str, _fn: dict, args: dict, _state: Any, _role: Any) -> dict:
+        return args
+
+    async def messages(*_a: Any) -> Any:
+        yield {"type": "start", "rows": [{}, {}]}
+        if ends == "failed":
+            raise ConnectionError("the engine went away")
+        if ends == "denied":
+            raise ApiError(403, "authz.x", "refused")
+        yield {"type": "done"}
+
+    monkeypatch.setattr(action_exec, "_approved", approved)
+    monkeypatch.setattr(action_exec, "bind_named_args", lambda _n, given, _s, _r: given)
+    monkeypatch.setattr(text_runtime, "_search_messages", messages)
+    with audit_identity_scope("alice", "rest"):
+        stream = text_runtime.search_text_stream(state, "analyst", {})
+        await anext(stream)
+        assert (
+            len(starts.batches) == 1 and small.pending() == 0
+        )  # started, and not yet said to be served
+        if ends == "closed":
+            await stream.aclose()
+        else:
+            try:
+                assert [m["type"] async for m in stream] == ["done"]
+            except (ConnectionError, ApiError):
+                assert ends in ("failed", "denied")
+    assert small.flush(2.0), small.status()
+    (row,) = store.rows()
+    assert (row["id"], row["row_count"]) == (100, 2)
+    assert row["status_code"] == {"failed": 500, "denied": 403}.get(ends, 200)
+
+
+async def test_a_grpc_stream_its_client_closes_is_recorded_with_the_rows_read(monkeypatch):
+    import inspect
+
+    from provisa.grpc import server
+    from provisa.pgwire import _pipeline
+
+    ended: list[tuple[int, int]] = []
+
+    async def finalize(plan: Any, status: int, _state: Any) -> None:
+        ended.append((status, plan.row_count))
+
+    monkeypatch.setattr(_pipeline, "finalize_audit", finalize)
+    await server._record_closed(SimpleNamespace(row_count=None), 7, None)  # noqa: SLF001
+    assert ended == [(200, 7)]
+    source = inspect.getsource(server.ProvisaServicer._handle_query_bound)  # noqa: SLF001
+    assert source.count("await _record_closed(") == 3  # each of its streams
 
 
 # -- every terminal ---------------------------------------------------------------------------------

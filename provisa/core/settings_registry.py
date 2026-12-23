@@ -397,10 +397,11 @@ def _env_raw(s: Setting) -> str | None:
     return os.environ.get(s.env) or None
 
 
-def _config_raw(s: Setting) -> Any | None:
+def _config_raw(s: Setting, config: dict[str, Any] | None = None) -> Any | None:
+    """What the config file states: the one this process runs on, or ``config``."""
     if s.config_path is None:
         return None
-    node: Any = _config
+    node: Any = _config if config is None else config
     for part in s.config_path:
         if not isinstance(node, dict) or part not in node:
             return None
@@ -418,8 +419,8 @@ class _Raws(NamedTuple):
     config: Any | None
 
 
-def _raws(s: Setting) -> _Raws:
-    return _Raws(_stored_raw(s), _env_raw(s), _config_raw(s))
+def _raws(s: Setting, config: dict[str, Any] | None = None) -> _Raws:
+    return _Raws(_stored_raw(s), _env_raw(s), _config_raw(s, config))
 
 
 def _stated(raws: _Raws) -> list[tuple[str, Any]]:
@@ -527,6 +528,11 @@ def freeze_at_boot() -> None:
     reload, and a reload is not a restart: the restart settings keep what the process booted on."""
     if _frozen is None:
         freeze()
+
+
+def booted() -> bool:
+    """Whether this process has fixed its restart settings (:func:`freeze`)."""
+    return _frozen is not None
 
 
 def adopt_created(key: str) -> None:
@@ -771,50 +777,75 @@ def check_pairs(values: dict[str, Any] | None = None) -> None:
                 other_value=floor if field == higher else top,
                 where="as they would be stored",
             )
-    _check_audit_level(values)
+    check_audit_level(values)
 
 
-def _check_audit_level(values: dict[str, Any] | None) -> None:
+_LEVEL, _QUERY_LOG, _MODE = AUDIT_LEVEL_KEYS = (
+    "audit.failure_level",
+    "audit.query_log",
+    "security.mode",
+)
+
+
+def audit_level_after(
+    values: dict[str, Any], config: dict[str, Any] | None = None, mode: str | None = None
+) -> str:
+    """REQ-2410: the audit failure level once ``values`` are stored and the process has started on
+    them (with ``config``: on that config file). Not set anywhere, it follows the security mode:
+    ``mode``, or None for the one that would be in force then."""
+    if _is_set(_LEVEL, values, config):
+        return prospective(_LEVEL, values, config)
+    if mode is None:
+        mode = prospective(_MODE, values, config)
+    return "guaranteed" if mode == "high" else "best_effort"
+
+
+def check_audit_level(
+    values: dict[str, Any] | None = None, config: dict[str, Any] | None = None
+) -> None:
     """REQ-2410: high security mode is Guaranteed, so an explicit Best effort is refused there;
     and Guaranteed, set or by that mode, is refused while the query audit log is off. ``values``
-    as :func:`check_pairs` takes them."""
-    level, query_log, mode = "audit.failure_level", "audit.query_log", "security.mode"
-    keys = (level, query_log, mode)
-    if any(key not in _settings for key in keys):
+    as :func:`check_pairs` takes them. ``config``: a config file this process is to run on.
+
+    The mode takes effect at a restart, the other two at once. So they are judged against the mode
+    this process runs in and against the one the next start will."""
+    if any(key not in _settings for key in AUDIT_LEVEL_KEYS):
         return  # a registry that does not declare them has no such pair (a test's own catalog)
     saved = values or {}
-    if values is not None and not any(key in saved for key in keys):
+    if values is not None and not any(key in saved for key in AUDIT_LEVEL_KEYS):
         return
-    would = {key: prospective(key, saved) for key in keys}
-    explicit = _is_set(level, saved)
-    if not explicit:  # the level then follows the mode as it would be stored
-        would[level] = "guaranteed" if would[mode] == "high" else "best_effort"
-    if explicit and would[level] == "best_effort" and would[mode] == "high":
-        pair, reason = (level, mode), "high_security_audit"
-    elif would[level] == "guaranteed" and not would[query_log]:
-        pair, reason = (level if explicit else mode, query_log), "audit_log_off"
-    else:
-        return
-    field, other = pair if values is None or pair[0] in saved else pair[::-1]
-    raise SettingsConflict(
-        field,
-        other,
-        reason,
-        value=would[field],
-        other_value=would[other],
-        where="as they would be stored"
-        if values is not None
-        else f"{field} from {_named(field, resolve(field).source)}, "
-        f"{other} from {_named(other, resolve(other).source)}",
-    )
+    explicit = _is_set(_LEVEL, saved, config)
+    logs = prospective(_QUERY_LOG, saved, config)
+    for mode in dict.fromkeys((prospective(_MODE, saved, config), value(_MODE))):
+        level = audit_level_after(saved, config, mode)
+        if explicit and level == "best_effort" and mode == "high":
+            pair, reason = (_LEVEL, _MODE), "high_security_audit"
+        elif level == "guaranteed" and not logs:
+            pair, reason = (_LEVEL if explicit else _MODE, _QUERY_LOG), "audit_log_off"
+        else:
+            continue
+        would = {_LEVEL: level, _QUERY_LOG: logs, _MODE: mode}
+        field, other = pair if values is None or pair[0] in saved else pair[::-1]
+        if values is not None:
+            where = "as they would be stored"
+        elif config is not None:
+            where = "as the configuration would set them"
+        else:
+            where = (
+                f"{field} from {_named(field, resolve(field).source)}, "
+                f"{other} from {_named(other, resolve(other).source)}"
+            )
+        raise SettingsConflict(
+            field, other, reason, value=would[field], other_value=would[other], where=where
+        )
 
 
-def _is_set(key: str, values: dict[str, Any]) -> bool:
+def _is_set(key: str, values: dict[str, Any], config: dict[str, Any] | None = None) -> bool:
     """Whether ``key`` is set anywhere -- stored, environment or config -- once ``values`` are
     stored."""
     if values.get(key) is not None:
         return True
-    stated = _stated(_raws(setting(key)))
+    stated = _stated(_raws(setting(key), config))
     return any(name != "stored" or key not in values for name, _raw in stated)
 
 
@@ -835,17 +866,17 @@ def validate(values: dict[str, Any]) -> None:
         _to_store(setting(key), raw)
 
 
-def prospective(key: str, values: dict[str, Any]) -> Any:
+def prospective(key: str, values: dict[str, Any], config: dict[str, Any] | None = None) -> Any:
     """What ``key`` resolves to once ``values`` are stored: the saved value when it is one of
     them (a saved ``None`` clears the stored value, leaving environment, config and default),
-    else what it resolves to now."""
+    else what it resolves to now. ``config``: read in place of the config file in force."""
     s = setting(key)
     if key not in values:
-        return resolve(key).value
+        return _resolve_from(s, _stated(_raws(s, config))).value
     raw = values[key]
     if raw is not None:
         return _dereferenced(s, parse(s, raw, "stored"))
-    below = [(name, raw) for name, raw in _stated(_raws(s)) if name != "stored"]
+    below = [(name, raw) for name, raw in _stated(_raws(s, config)) if name != "stored"]
     if s.env_adds_to_config and below:
         return _resolve_union(s, below).value
     for name, raw in below:

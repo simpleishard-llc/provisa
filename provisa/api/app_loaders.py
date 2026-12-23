@@ -204,12 +204,16 @@ def _apply_server_and_engine_config(
     """
     from provisa.api.app import state
 
-    state.server_cfg = raw_config.get("server", {}) if isinstance(raw_config, dict) else {}
     # REQ-1913: the operator settings resolve their config-file values from this config. A config
     # that is not a mapping (an empty file) states none.
     from provisa.core import settings_registry
 
     _config = raw_config if isinstance(raw_config, dict) else {}
+    if settings_registry.booted():
+        # REQ-2410: a reload's live settings are in force at once, beside the security mode this
+        # process booted in. A boot judges its own below (freeze).
+        settings_registry.check_audit_level(config=_config)
+    state.server_cfg = _config.get("server", {})
     settings_registry.bind_config(_config)
     # A stored secret setting is sealed by the deployment's encryption provider, and may be a
     # reference into its secrets service: both are configured before the first one is read.

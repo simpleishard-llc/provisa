@@ -148,11 +148,29 @@ def _check_guards(request: Request, values: dict[str, Any], confirmed: set[str])
             raise _refused(key, "confirmation_required")
 
 
-async def _record_audit_level(state: Any, actor_id: str, stored: Any) -> None:
+async def record_audit_level(
+    state: Any, actor_id: str, values: dict[str, Any], config: dict[str, Any] | None = None
+) -> None:
     """REQ-2410: who changed what a statement does when its audit record cannot be saved, in the
-    administrative trail of the deployment's own org. Written before the change is: one that cannot
-    be recorded is not made. ``stored`` None: the stored value is cleared."""
+    administrative trail of the deployment's own org: by saving ``values``, or by putting the config
+    file ``config`` in place. Saving the level is always recorded; so is anything else that changes
+    it, as the security mode does. Written before the change is: one that cannot be recorded is not
+    made."""
     from provisa.core.org_membership import record_admin_action
+
+    detail: dict[str, Any]
+    if LEVEL_SETTING in values:  # a stored value of None: it is cleared
+        detail = {
+            "from": settings_registry.value(LEVEL_SETTING),
+            "stored": values[LEVEL_SETTING],
+        }
+    else:
+        before = settings_registry.audit_level_after({})
+        after = settings_registry.audit_level_after(values, config)
+        if before == after:
+            return
+        by = "security.mode" if config is None else "configuration"
+        detail = {"from": before, "to": after, "by": by}
 
     model_db = state.platform_model_db
     assert model_db is not None, "the deployment org's model store holds its administrative trail"
@@ -162,8 +180,39 @@ async def _record_audit_level(state: Any, actor_id: str, stored: Any) -> None:
         action="audit_failure_level_changed",
         actor_id=actor_id,
         subject_id=LEVEL_SETTING,
-        detail={"from": settings_registry.value(LEVEL_SETTING), "stored": stored},
+        detail=detail,
     )
+
+
+async def store_settings(state: Any, values: dict[str, Any], *, updated_by: str) -> None:
+    """Check ``values``, each and with the settings it only works together with, record a change of
+    the audit failure level, and store them. The one way the security mode and that level are saved
+    (REQ-2410), whichever page they are saved from: what one refuses, no other accepts."""
+    # Judged on what is stored now, not on what this worker last read of it.
+    await settings_registry.reload_and_apply()
+    try:
+        settings_registry.validate(values)
+        settings_guards.check(values)
+        if any(key in values for key in settings_registry.AUDIT_LEVEL_KEYS):
+            await record_audit_level(state, updated_by, values)
+        settings_registry.store(state.admin_db, values, updated_by=updated_by)
+    except SettingInvalid as err:
+        raise _invalid(err) from None
+    except settings_guards.Refused as err:
+        raise _refused(err.field, err.reason, **err.params) from None
+
+
+async def accept_config(state: Any, config: dict[str, Any], *, updated_by: str) -> None:
+    """The same for a config file about to be put in place, which may set both (REQ-2410)."""
+    if state.admin_db is not None:  # a deployment without a control plane has nothing stored
+        await settings_registry.reload_and_apply()
+    try:
+        settings_registry.check_audit_level(config=config)
+        await record_audit_level(state, updated_by, {}, config)
+    except SettingInvalid as err:
+        raise _invalid(err) from None
+    except settings_registry.SettingsConflict as err:
+        raise _refused(err.field, err.reason, other=err.other) from None
 
 
 @router.put("/admin/settings/catalog")
@@ -177,17 +226,7 @@ async def put_catalog(request: Request) -> dict[str, Any]:  # REQ-1913
     _check_guards(request, values, confirmed)
     assert state.admin_db is not None, "the settings catalog needs the platform control plane"
     identity = getattr(request.state, "identity", None)
-    try:
-        settings_registry.validate(values)
-        settings_guards.check(values)
-        updated_by = getattr(identity, "user_id", _ANONYMOUS)
-        if LEVEL_SETTING in values:
-            await _record_audit_level(state, updated_by, values[LEVEL_SETTING])
-        settings_registry.store(state.admin_db, values, updated_by=updated_by)
-    except SettingInvalid as err:
-        raise _invalid(err) from None
-    except settings_guards.Refused as err:
-        raise _refused(err.field, err.reason, **err.params) from None
+    await store_settings(state, values, updated_by=getattr(identity, "user_id", _ANONYMOUS))
     # The engine's own files (and the launch-settings file beside them) are rendered from the
     # engine-scoped settings, so a save of one renders them at once; the engine starts on them next.
     if any(settings_registry.setting(key).restart_scope == "engine" for key in values):

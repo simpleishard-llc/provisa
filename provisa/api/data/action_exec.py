@@ -18,7 +18,7 @@ Authorizes by contract (REQ-869) then hands off to the extensible-function dispa
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -636,21 +636,31 @@ async def _approved(name: str, fn: dict, args: dict, state, role_id: str | None)
     return args
 
 
-async def admitted_call(name: str, given: dict, state, role_id: str) -> tuple[dict, dict]:
+async def admitted_call(
+    name: str, given: dict, state, role_id: str
+) -> tuple[dict, dict, Callable[[int, int], None]]:
     """A call of the built-in command ``name`` that its own surface runs part by part (REQ-2282, a
     search streamed by source): admitted, its named arguments bound and read as their declared
-    types, approved and recorded as :func:`invoke_command` does, and not run. The command and its
-    arguments; each part's rows pass :func:`answered_rows`."""
-    from provisa.audit.pipeline import enqueue_audit
+    types and approved as :func:`invoke_command` does, and not run; at Guaranteed (REQ-2410) the
+    record that it started is committed. The command, its arguments, and what records the call once
+    it has ended, however it ended: called with its status and the rows it answered. Each part's
+    rows pass :func:`answered_rows`."""
+    from provisa.audit.pipeline import build_audit_record, complete_audit_record
 
     bound = bind_named_args(name, given, state, role_id)
     fn = state.tracked_functions[name]
     declared = [a for a in fn.get("arguments") or [] if a.get("name")]
     bound = _of_declared_types(name, declared, bound)
     args = await _approved(name, fn, bound, state, role_id)
-    # Its surface runs it once this has answered: recorded here as admitted, at Guaranteed too.
-    enqueue_audit(_open_call(name, args, state, role_id), 200, state, route="command")
-    return fn, args
+    pending = _open_call(name, args, state, role_id)
+    # Built here, in the caller's context, which may be gone when its stream ends.
+    record = build_audit_record(pending, 200, state, route="command")
+
+    def ended(status_code: int, rows: int) -> None:
+        if pending is not None and record is not None:
+            complete_audit_record(record, pending.started, status_code, rows)
+
+    return fn, args, ended
 
 
 async def answered_rows(rows: list[dict], fn: dict, role_id: str, state) -> list[dict]:

@@ -25,12 +25,14 @@ from __future__ import annotations
 
 from provisa.api.role_surface import role_surface
 
+import asyncio
 import functools
 import importlib.util
 import json
 import logging
 import sys
 from decimal import Decimal
+from typing import Any
 
 from provisa.federation.execution_auth import plan_authorization
 
@@ -210,6 +212,15 @@ def _audit_status(exc: BaseException) -> int:
     """The status a failed stream's audit row records: a stream ended at its tier ceiling is the
     tier's refusal (402, REQ-1044); any other failure is the server's (500)."""
     return 402 if getattr(exc, "status_code", None) == 402 else 500
+
+
+async def _record_closed(plan: Any, rows: int, state: Any) -> None:
+    """The audit row of a stream its client closed: served, with the ``rows`` read for it so far, as
+    the other surfaces record one (``pgwire._pipeline._AuditedDrain``)."""
+    from provisa.pgwire._pipeline import finalize_audit
+
+    plan.row_count = rows
+    await finalize_audit(plan, 200, state)
 
 
 def _load_module(path: str, name: str):
@@ -1245,13 +1256,16 @@ class ProvisaServicer:  # REQ-045, REQ-143
             # REQ-074/REQ-1386: this streaming terminal never reaches _execute_plan, so the audit
             # row is written here — after the last batch, or on the way out of a failed drain.
 
+            _delivered = 0  # query_audit_log.row_count
             try:
-                _delivered = 0  # query_audit_log.row_count
                 # REQ-2194, REQ-2195: the engine's result, Arrow or rows, straight to the encoder.
                 for rows, messages in _encoded(_encoder_for(stream.column_names), stream):
                     _delivered += rows
                     for m in messages:
                         yield m
+            except (GeneratorExit, asyncio.CancelledError):
+                await _record_closed(plan, _delivered, state)
+                raise
             except Exception as exc:
                 await finalize_audit(plan, _audit_status(exc), state)
                 await context.abort(_status_for_exception(exc), str(exc))
@@ -1357,6 +1371,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
                                 yield m
                         for m in encoder.finish():
                             yield m
+                    except (GeneratorExit, asyncio.CancelledError):
+                        await _record_closed(plan, _delivered, state)
+                        raise
                     except Exception as exc:
                         await finalize_audit(plan, _audit_status(exc), state)
                         await context.abort(_status_for_exception(exc), str(exc))
@@ -1395,6 +1412,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
                     for _rows, messages in _encoded(_encoder_for(result.column_names), capped):
                         for m in messages:
                             yield m
+                except (GeneratorExit, asyncio.CancelledError):
+                    await _record_closed(plan, len(result.rows), state)
+                    raise
                 except Exception as exc:
                     await finalize_audit(plan, _audit_status(exc), state)
                     await context.abort(_status_for_exception(exc), str(exc))
