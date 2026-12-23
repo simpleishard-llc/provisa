@@ -26,7 +26,7 @@ vi.mock("../../../api/admin", async (orig) => ({
 const SETTINGS = {
   naming: { use_domains: true, default_domain: "default", convention: "apollo_graphql" },
   names: { clash_policy: "refuse" },
-  federation: { enabled: false, subgraph_name: "provisa", role: null },
+  federation: { enabled: false, subgraph_name: "provisa", sdl_role: null },
 };
 
 describe("NameClashPolicyCard", () => {

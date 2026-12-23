@@ -86,9 +86,9 @@ class TestFederationConfig:
         cfg = FederationConfig()
         assert not cfg.enabled
 
-    def test_enabled_names_its_role(self):
-        """A subgraph is an endpoint with a declared role: enabling it without one is refused."""
-        with pytest.raises(ValueError, match="no role"):
+    def test_enabled_names_its_sdl_role(self):
+        """A subgraph publishes one role's schema: enabling it without one is refused."""
+        with pytest.raises(ValueError, match="no sdl_role"):
             FederationConfig(enabled=True)
 
     def test_role_is_one_of_the_config(self):
@@ -98,17 +98,25 @@ class TestFederationConfig:
             domains=[],
             tables=[],
             roles=[role],
-            federation=FederationConfig(enabled=True, role="partner"),
+            federation=FederationConfig(enabled=True, sdl_role="partner"),
         )
-        assert ok.federation.role == "partner"
+        assert ok.federation.sdl_role == "partner"
         with pytest.raises(ValueError, match="not a role of this configuration"):
             ProvisaConfig(
                 sources=[],
                 domains=[],
                 tables=[],
                 roles=[role],
-                federation=FederationConfig(enabled=True, role="nobody"),
+                federation=FederationConfig(enabled=True, sdl_role="nobody"),
             )
+
+
+def test_published_root_fields_are_nullable():
+    """A root field the router's caller cannot see is null, which a non-null one would not hold."""
+    row = GraphQLObjectType("Orders", {"id": GraphQLField(GraphQLInt)})
+    root = GraphQLField(GraphQLNonNull(GraphQLList(GraphQLNonNull(row))))
+    schema = GraphQLSchema(query=GraphQLObjectType("Query", {"orders_group_by": root}))
+    assert "orders_group_by: [Orders!]\n" in generate_federation_sdl(schema)
 
 
 # --- build_federation_schema ---

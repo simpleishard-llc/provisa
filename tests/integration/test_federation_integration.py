@@ -10,16 +10,16 @@
 
 """E2E: Provisa composed into a real Apollo Router supergraph as a subgraph (REQ-259).
 
-A supergraph cannot pass its caller's identity, so the subgraph is an endpoint with a declared
-role: the config's ``federation.role``. The router signs in as that role (here: the
-``x-provisa-role`` header every subgraph request carries), and every entity it fetches from
-Provisa -- ``_entities`` -- is governed as that role.
+The router forwards its caller's own token (``Authorization`` propagation), and Provisa answers
+each subgraph request, ``_entities`` included, as that user. The declared role
+(``federation.sdl_role``) only publishes the schema: it is held by the user who composes the
+supergraph, sees every row and column unmasked, and must never be who a request runs as.
 
 The supergraph is Provisa plus a second subgraph, ``reviews``, whose reviews each point at an
 order by key and resolve none of its fields. Asking the router for a review's order makes it fetch
-the order from Provisa's ``_entities``. The declared role ``partner`` has a row rule (no ``eu``
-orders), a mask (``customer`` is ``***``) and a column it cannot see (``internal_note``); each is
-checked to hold through the router.
+the order from Provisa's ``_entities``. Two users ask, in different roles: ``partner`` reads no
+``eu`` order, reads ``customer`` as ``***`` and sees neither ``internal_note`` nor the ``payouts``
+table; ``auditor`` reads no order under 200, reads ``customer`` as ``[held]`` and sees both.
 
 Everything here is the ``test`` instance: a Postgres this module starts on a leased port (the
 source, the engine and the control plane), an isolated Provisa server, the reviews subgraph in
@@ -39,6 +39,7 @@ import threading
 import time
 from pathlib import Path
 
+import bcrypt
 import httpx
 import pytest
 import yaml
@@ -47,7 +48,25 @@ from tests import source_login
 
 pytestmark = [pytest.mark.integration]
 
-_ROLE = "partner"
+_PUBLISHER, _PARTNER, _AUDITOR = "publisher", "partner", "auditor"
+_PASSWORD = "apollo-subgraph-password"
+_AUTH = {
+    "provider": "simple",
+    "allow_simple_auth": True,
+    "jwt_secret": "apollo-subgraph-test-signing-key-0123456789",
+    "default_role": _PARTNER,
+    "simple": {
+        # One user per role, each named as the role is.
+        "users": [
+            {
+                "username": role,
+                "password_hash": bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt(4)).decode(),
+                "roles": [role],
+            }
+            for role in (_PUBLISHER, _PARTNER, _AUDITOR)
+        ]
+    },
+}
 _ROUTER_IMAGE = "ghcr.io/apollographql/router:v1.57.1"
 _NODE_IMAGE = "node:20.18.0-slim"
 _COMPOSITION = ["@apollo/composition@2.9.3", "graphql@16.9.0"]
@@ -113,6 +132,8 @@ class _Postgres:
                 "CREATE TABLE public.orders (id integer PRIMARY KEY, region varchar,"
                 " amount integer, customer varchar, internal_note varchar)"
             )
+            conn.execute("CREATE TABLE public.payouts (id integer PRIMARY KEY, total integer)")
+            conn.execute("INSERT INTO public.payouts VALUES (7, 70)")
             with conn.cursor() as cur:
                 cur.executemany("INSERT INTO public.orders VALUES (%s, %s, %s, %s, %s)", _ORDERS)
 
@@ -134,25 +155,22 @@ def postgres():
 def provisa(postgres, tmp_path_factory):
     from tests.integration.isolated_server import IsolatedServer
 
-    both = ["org_admin", _ROLE]
+    every = ["org_admin", _PUBLISHER, _PARTNER, _AUDITOR]
+    unrestricted = ["org_admin", _PUBLISHER, _AUDITOR]
     cfg = {
         "federation_engine": "pg",
-        "auth": {
-            "provider": "none",
-            "assignments_source": "provisa",
-            "default_assignments": [{"domain_id": "*", "role_id": r} for r in both],
-        },
         "naming": {"domain_prefix": False, "rules": []},
         "cache": {"enabled": False},
         "domains": [{"id": "sales", "description": "Apollo subgraph e2e"}],
         # org_admin is the reserved administrative role (REQ-1349): not declared.
         "roles": [
             {
-                "id": _ROLE,
-                "description": "The role the supergraph's router reads as.",
+                "id": role,
+                "description": "Apollo subgraph e2e role.",
                 "capabilities": ["query_development"],
                 "domain_access": ["*"],
             }
+            for role in (_PUBLISHER, _PARTNER, _AUDITOR)
         ],
         "sources": [
             {
@@ -176,32 +194,54 @@ def provisa(postgres, tmp_path_factory):
                         "name": "id",
                         "data_type": "integer",
                         "is_primary_key": True,
-                        "visible_to": both,
+                        "visible_to": every,
                     },
-                    {"name": "region", "data_type": "varchar", "visible_to": both},
-                    {"name": "amount", "data_type": "integer", "visible_to": both},
+                    {"name": "region", "data_type": "varchar", "visible_to": every},
+                    {"name": "amount", "data_type": "integer", "visible_to": every},
                     {
                         "name": "customer",
                         "data_type": "varchar",
-                        "visible_to": both,
+                        "visible_to": every,
                         "masks": [
-                            {"to": ["org_admin"], "mask": None},
+                            {"to": ["org_admin", _PUBLISHER], "mask": None},
+                            {"to": [_AUDITOR], "mask": {"type": "constant", "value": "[held]"}},
                             {"mask": {"type": "constant", "value": "***"}},  # every other reader
                         ],
                     },
-                    {"name": "internal_note", "data_type": "varchar", "visible_to": ["org_admin"]},
+                    {"name": "internal_note", "data_type": "varchar", "visible_to": unrestricted},
                 ],
-            }
+            },
+            {
+                "source_id": "fed-pg",
+                "domain_id": "sales",
+                "schema": "public",
+                "table": "payouts",
+                "columns": [
+                    {
+                        "name": "id",
+                        "data_type": "integer",
+                        "is_primary_key": True,
+                        "visible_to": unrestricted,
+                    },
+                    {"name": "total", "data_type": "integer", "visible_to": unrestricted},
+                ],
+            },
         ],
         "rls_rules": [
             {
                 "description": "The partner reads no EU order.",
                 "table_id": "orders",
-                "role_id": _ROLE,
+                "role_id": _PARTNER,
                 "filter": "region <> 'eu'",
-            }
+            },
+            {
+                "description": "The auditor reads no order under 200.",
+                "table_id": "orders",
+                "role_id": _AUDITOR,
+                "filter": "amount >= 200",
+            },
         ],
-        "federation": {"enabled": True, "role": _ROLE, "subgraph_name": "orders"},
+        "federation": {"enabled": True, "sdl_role": _PUBLISHER, "subgraph_name": "orders"},
     }
     path = tmp_path_factory.mktemp("apollo_subgraph") / "config.yaml"
     path.write_text(yaml.safe_dump(cfg))
@@ -211,6 +251,7 @@ def provisa(postgres, tmp_path_factory):
         engine="pg",
         config=str(path),
         control_plane="postgres",
+        auth=_AUTH,
         env={
             "PLATFORM_DATABASE_URL": control_plane,
             "TENANT_DATABASE_URL": control_plane,
@@ -226,18 +267,33 @@ def provisa(postgres, tmp_path_factory):
         srv.stop_process()
 
 
-def _graphql(provisa, role: str, query: str, variables: dict | None = None) -> httpx.Response:
+@pytest.fixture(scope="module")
+def tokens(provisa) -> dict[str, dict[str, str]]:
+    """Each user's ``Authorization`` header, signed in as any client signs in."""
+    held = {}
+    for user in (_PUBLISHER, _PARTNER, _AUDITOR):
+        resp = httpx.post(
+            f"{provisa.base_url}/auth/login",
+            json={"username": user, "password": _PASSWORD},
+            timeout=60,
+        )
+        assert resp.status_code == 200, resp.text
+        held[user] = {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    return held
+
+
+def _graphql(provisa, headers: dict, query: str, variables: dict | None = None) -> httpx.Response:
     return httpx.post(
         f"{provisa.base_url}/data/graphql",
         json={"query": query, "variables": variables or {}},
-        headers={"x-provisa-role": role},
+        headers=headers,
         timeout=provisa.request_timeout + 30,
     )
 
 
 @pytest.fixture(scope="module")
-def provisa_sdl(provisa) -> str:
-    resp = _graphql(provisa, _ROLE, "query { _service { sdl } }")
+def provisa_sdl(provisa, tokens) -> str:
+    resp = _graphql(provisa, tokens[_PUBLISHER], "query { _service { sdl } }")
     assert resp.status_code == 200, resp.text
     return resp.json()["data"]["_service"]["sdl"]
 
@@ -399,9 +455,11 @@ def router(provisa, provisa_sdl, order_type, reviews, tmp_path_factory):
                 "supergraph": {"listen": listen},
                 "health_check": {"listen": health_listen},
                 "include_subgraph_errors": {"all": True},
-                # The router signs in as the subgraph's declared role, an ordinary client.
+                # The router's caller is who Provisa is asked by.
                 "headers": {
-                    "all": {"request": [{"insert": {"name": "x-provisa-role", "value": _ROLE}}]}
+                    "subgraphs": {
+                        "orders": {"request": [{"propagate": {"named": "authorization"}}]}
+                    }
                 },
             }
         )
@@ -437,19 +495,29 @@ def router(provisa, provisa_sdl, order_type, reviews, tmp_path_factory):
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 
 
-def _supergraph_reviews(router: str) -> dict:
-    resp = httpx.post(
-        router,
-        json={"query": "{ partnerReviews { body order { id region amount customer } } }"},
-        timeout=120,
-    )
+def _ask(router: str, headers: dict, query: str) -> dict:
+    resp = httpx.post(router, json={"query": query}, headers=headers, timeout=120)
     assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert "data" in body, body
+    return resp.json()
+
+
+def _reviewed_orders(router: str, headers: dict) -> dict:
+    body = _ask(
+        router,
+        headers,
+        "{ partnerReviews { body order { id region amount customer internal_note } } }",
+    )
+    assert body.get("data"), body
+    assert "errors" not in body, body
     return {r["body"]: r["order"] for r in body["data"]["partnerReviews"]}
 
 
-# -- the subgraph as the declared role ---------------------------------------------------------
+def _unread(order: dict | None) -> bool:
+    """Nothing of the order but the key the review itself holds."""
+    return order is None or {v for k, v in order.items() if k != "id"} == {None}
+
+
+# -- the published schema ----------------------------------------------------------------------
 
 
 def test_sdl_keys_the_entity_by_its_designated_primary_key(provisa_sdl, order_type):
@@ -458,52 +526,114 @@ def test_sdl_keys_the_entity_by_its_designated_primary_key(provisa_sdl, order_ty
     assert "extend schema @link" in provisa_sdl
 
 
-def test_sdl_is_the_declared_roles_visibility(provisa_sdl):
-    assert "internal_note" not in provisa_sdl
+def test_sdl_is_the_declared_roles_schema(provisa_sdl):
+    assert "internal_note" in provisa_sdl
+    assert "payouts" in provisa_sdl
 
 
-def test_only_the_declared_role_is_served_as_the_subgraph(provisa):
-    resp = _graphql(provisa, "org_admin", "query { _service { sdl } }")
-    # Another role's schema has no _service: the document does not validate, answered with its
-    # errors and no data -- 200 under application/json (REQ-2167).
+def test_the_sdl_is_given_to_the_declared_role_alone(provisa, tokens):
+    # It names what the declared role sees, which another role may not.
+    resp = _graphql(provisa, tokens[_PARTNER], "query { _service { sdl } }")
+    # A document that does not validate is answered with its errors and no data -- 200 under
+    # application/json (REQ-2167).
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert "data" not in body, body
     assert any("'_service'" in e["message"] for e in body["errors"]), body
+    assert "internal_note" not in resp.text
 
 
-def test_entities_hold_the_declared_roles_row_rule_and_mask(provisa, order_type):
+# -- each subgraph request as its caller -------------------------------------------------------
+
+
+def test_entities_hold_each_callers_row_rule_mask_and_visibility(provisa, tokens, order_type):
     type_name, _ = order_type
     query = (
         "query ($r: [_Any!]!) { _entities(representations: $r) {"
-        f" ... on {type_name} {{ id region customer }} }} }}"
+        f" ... on {type_name} {{ id region customer internal_note }} }} }}"
     )
     reps = [{"__typename": type_name, "id": i} for i in (1, 2, 3)]
-    resp = _graphql(provisa, _ROLE, query, {"r": reps})
-    assert resp.status_code == 200, resp.text
-    entities = resp.json()["data"]["_entities"]
-    assert entities[0] == {"__typename": type_name, "id": 1, "region": "us", "customer": "***"}
-    assert entities[1] is None  # the row rule: no EU order
-    assert entities[2]["customer"] == "***"
+
+    def entities(user: str) -> list:
+        resp = _graphql(provisa, tokens[user], query, {"r": reps})
+        assert resp.status_code == 200, resp.text
+        return resp.json()["data"]["_entities"]
+
+    def order(i: int, region: str, customer: str, note: str | None) -> dict:
+        row = {"id": i, "region": region, "customer": customer, "internal_note": note}
+        return {"__typename": type_name, **row}
+
+    partner = [order(1, "us", "***", None), None, order(3, "us", "***", None)]
+    assert entities(_PARTNER) == partner
+    assert entities(_AUDITOR) == [
+        None,
+        order(2, "eu", "[held]", "n2"),
+        order(3, "us", "[held]", "n3"),
+    ]
+    assert entities(_PARTNER) == partner  # nothing of the auditor's answer is kept for it
+
+
+def test_a_condition_on_a_field_the_caller_cannot_see_is_refused(provisa, tokens):
+    query = '{ orders(where: {internal_note: {eq: "n1"}}) { id internal_note } }'
+    body = _graphql(provisa, tokens[_PARTNER], query).json()
+    assert body.get("data") is None, body
+    assert body["errors"], body
 
 
 # -- through the router ------------------------------------------------------------------------
 
 
-def test_router_fetches_entities_as_the_declared_role(router):
-    orders = _supergraph_reviews(router)
-    assert orders["fast"] == {"id": 1, "region": "us", "amount": 100, "customer": "***"}
-    assert orders["fine"] == {"id": 3, "region": "us", "amount": 300, "customer": "***"}
+def test_router_fetches_entities_as_each_caller(router, tokens):
+    partner = _reviewed_orders(router, tokens[_PARTNER])
+    auditor = _reviewed_orders(router, tokens[_AUDITOR])
+
+    assert partner["fast"] == {
+        **{"id": 1, "region": "us", "amount": 100},
+        **{"customer": "***", "internal_note": None},
+    }
+    assert _unread(partner["late"]), partner  # its row rule: no EU order
+    assert partner["fine"] == {
+        **{"id": 3, "region": "us", "amount": 300},
+        **{"customer": "***", "internal_note": None},
+    }
+
+    assert _unread(auditor["fast"]), auditor  # its row rule: no order under 200
+    assert auditor["late"] == {
+        **{"id": 2, "region": "eu", "amount": 200},
+        **{"customer": "[held]", "internal_note": "n2"},
+    }
+    assert auditor["fine"] == {
+        **{"id": 3, "region": "us", "amount": 300},
+        **{"customer": "[held]", "internal_note": "n3"},
+    }
 
 
-def test_router_answers_no_row_the_declared_role_cannot_read(router):
-    late = _supergraph_reviews(router)["late"]
-    # The EU order is no row of the partner's: nothing of it but the key the review holds.
-    assert late is None or (late["region"] is None and late["amount"] is None), late
+def test_router_reads_root_fields_as_each_caller(router, tokens):
+    query = "{ orders(order_by: [{id: asc}]) { id customer internal_note } }"
+
+    def rows(user: str) -> list[tuple]:
+        body = _ask(router, tokens[user], query)
+        assert "errors" not in body, body
+        return [(r["id"], r["customer"], r["internal_note"]) for r in body["data"]["orders"]]
+
+    assert rows(_PARTNER) == [(1, "***", None), (3, "***", None)]
+    assert rows(_AUDITOR) == [(2, "[held]", "n2"), (3, "[held]", "n3")]
 
 
-def test_router_never_carries_an_unmasked_value(router):
-    text = json.dumps(_supergraph_reviews(router))
-    for _, _, _, customer, _ in _ORDERS:
-        assert customer not in text
-    assert "eu" not in text and "200" not in text
+def test_router_answers_a_table_the_caller_cannot_see_as_null(router, tokens):
+    query = "{ payouts { id total } }"
+    assert _ask(router, tokens[_PARTNER], query)["data"] == {"payouts": None}
+    assert _ask(router, tokens[_AUDITOR], query)["data"] == {"payouts": [{"id": 7, "total": 70}]}
+
+
+def test_router_never_carries_a_value_neither_caller_may_read(router, tokens):
+    for user in (_PARTNER, _AUDITOR):
+        text = json.dumps(_reviewed_orders(router, tokens[user]))
+        for _, _, _, customer, _ in _ORDERS:
+            assert f'"{customer}"' not in text
+
+
+def test_router_caller_with_no_token_reads_nothing(router):
+    body = _ask(router, {}, "{ orders { id region } }")
+    assert not (body.get("data") or {}).get("orders"), body
+    assert body["errors"], body

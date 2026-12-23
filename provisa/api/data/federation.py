@@ -11,7 +11,7 @@
 """Provisa as an Apollo Federation v2 subgraph (REQ-259), served on /data/graphql.
 
 A supergraph cannot pass its caller's identity, so the subgraph is an endpoint with a declared
-role: the org's ``federation.role``. The router authenticates as an ordinary client acting as that
+role: the org's ``federation.sdl_role``. The router authenticates as an ordinary client acting as that
 role, and that role's schema -- and no other's -- carries ``_service`` and ``_entities``.
 
 ``_entities`` is not read with a query of its own. Each batch of representations of one type is

@@ -23,7 +23,7 @@ New coverage here:
   - @key directive is emitted for every entity type in the schema
   - _entities field accepts a list argument named "representations"
   - SDL contains the correct federation URL (v2.3 spec)
-  - FederationConfig subgraph name and declared role
+  - FederationConfig subgraph name and declared sdl_role
   - generate_federation_sdl with an empty key_directives dict emits no @key
   - Subgraph schema retains all original root query fields after federation wrap
   - _Any scalar is present and its name is exactly "_Any"
@@ -281,15 +281,16 @@ class TestFederationConfigExtended:
         cfg = FederationConfig(subgraph_name="my-subgraph")
         assert cfg.subgraph_name == "my-subgraph"
 
-    def test_enabled_with_role(self):
-        cfg = FederationConfig(enabled=True, role="partner")
+    def test_enabled_with_sdl_role(self):
+        cfg = FederationConfig(enabled=True, sdl_role="partner")
         assert cfg.enabled is True
-        assert cfg.role == "partner"
+        assert cfg.sdl_role == "partner"
 
-    def test_disabled_needs_no_role(self):
-        assert FederationConfig(enabled=False).role is None
+    def test_disabled_needs_no_sdl_role(self):
+        assert FederationConfig(enabled=False).sdl_role is None
 
     def test_retired_fields_are_gone(self):
         """The retired ``version``/``service_name`` fields are no settings of the model."""
         assert "version" not in FederationConfig.model_fields
         assert "service_name" not in FederationConfig.model_fields
+        assert "role" not in FederationConfig.model_fields

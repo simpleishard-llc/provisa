@@ -126,7 +126,8 @@ def fed():
 
 
 def _read(fed, query: str, variables: dict | None = None):
-    return fed_mod.federation_read(parse(query), variables, fed)
+    own = fed_mod.reader(fed.surface, "org-a", "partner")
+    return fed_mod.federation_read(parse(query), variables, fed, own)
 
 
 ENTITIES = """
@@ -269,10 +270,10 @@ class TestEntitiesAnswer:
 class TestSubgraph:
     def test_org_override_replaces_the_file(self):
         state = SimpleNamespace(
-            settings_overrides={"federation": {"enabled": True, "role": "partner"}},
+            settings_overrides={"federation": {"enabled": True, "sdl_role": "partner"}},
             config=SimpleNamespace(federation=FederationConfig()),
         )
-        assert fed_mod.subgraph(state).role == "partner"
+        assert fed_mod.subgraph(state).sdl_role == "partner"
 
     def test_file_when_no_override(self):
         cfg = FederationConfig(subgraph_name="s")
@@ -282,3 +283,206 @@ class TestSubgraph:
     def test_no_config_serves_no_subgraph(self):
         state = SimpleNamespace(settings_overrides={}, config=None)
         assert fed_mod.subgraph(state).enabled is False
+
+
+# --- each request as its caller ---------------------------------------------------------------
+
+
+def _root(gql_type, where):
+    return GraphQLField(
+        GraphQLList(GraphQLNonNull(gql_type)),
+        args={"where": GraphQLArgument(where), "limit": GraphQLArgument(GraphQLInt)},
+    )
+
+
+def _role_surface(tables: dict[str, dict], keyless: tuple[str, ...] = ()):
+    """A role's surface of ``tables`` (type name -> its fields), each keyed by ``id``; a field
+    whose value names another type is a relationship to it."""
+    types: dict = {}
+
+    def fields(columns):
+        return lambda: {
+            c: GraphQLField(types[t] if isinstance(t, str) else t) for c, t in columns.items()
+        }
+
+    for name, columns in tables.items():
+        types[name] = GraphQLObjectType(name, fields(columns))
+    comparisons = {GraphQLInt: _INT, GraphQLString: _STR}
+    roots, metas, keys, names = {}, {}, {}, {}
+    for i, (name, columns) in enumerate(tables.items()):
+        scalars = {c: comparisons[t] for c, t in columns.items() if not isinstance(t, str)}
+        roots[name.lower()] = _root(types[name], _where(f"{name}Where", scalars))
+        metas[name.lower()] = SimpleNamespace(
+            table_id=i, field_name=name.lower(), type_name=name, table_name=name.lower()
+        )
+        keys[i] = ["id"]
+        if name not in keyless:
+            names[(i, "id")] = "id"
+    context = SimpleNamespace(
+        tables=metas,
+        pk_columns=keys,
+        physical_to_gql=names,
+        left_out_fields={},
+        missing_capability={},
+        listed_only={},
+        role_id="r",
+    )
+    return SimpleNamespace(
+        schema=GraphQLSchema(query=GraphQLObjectType("Query", roots)), context=context
+    )
+
+
+_PUBLISHED = {
+    "Orders": {
+        "id": GraphQLInt,
+        "region": GraphQLString,
+        "note": GraphQLString,
+        "customer": "Customers",
+    },
+    "Customers": {"id": GraphQLInt, "name": GraphQLString, "email": GraphQLString},
+    "Payouts": {"id": GraphQLInt, "total": GraphQLInt},
+}
+_CALLER = {
+    "Orders": {"id": GraphQLInt, "region": GraphQLString, "customer": "Customers"},
+    "Customers": {"id": GraphQLInt, "name": GraphQLString},
+}
+
+
+def _routed(query: str, variables=None, *, caller=None, enabled=True, published=_PUBLISHED):
+    surfaces = {"publisher": _role_surface(published)} if published else {}
+    block = {"enabled": enabled, "sdl_role": "publisher"}
+    state = SimpleNamespace(
+        settings_overrides={"federation": block}, surfaces=surfaces, active_org_id="org-a"
+    )
+    own = caller or _role_surface(_CALLER)
+    found = fed_mod.routed_read(state, own, "caller", query, variables)
+    return None if found is None else found[1]
+
+
+_ENTITY_READ = "query ($r: [_Any!]!) {{ _entities(representations: $r) {{ {} }} }}"
+
+
+class TestEntitiesAsTheCaller:
+    def test_unseen_field_is_not_read_and_is_null(self):
+        query = _ENTITY_READ.format("... on Orders { region note }")
+        read = _routed(query, {"r": [{"__typename": "Orders", "id": 1}]})
+        assert "note" not in print_ast(read.document)
+        body = {"data": {"e0": [{"id": 1, "region": "us"}]}}
+        assert read.answer(body)["data"]["_entities"] == [
+            {"__typename": "Orders", "id": 1, "region": "us", "note": None}
+        ]
+
+    def test_only_unseen_fields_still_answers_the_row(self):
+        query = _ENTITY_READ.format("... on Orders { note }")
+        read = _routed(query, {"r": [{"__typename": "Orders", "id": 1}]})
+        assert read.answer({"data": {"e0": [{"id": 1}]}})["data"]["_entities"] == [
+            {"__typename": "Orders", "id": 1, "note": None}
+        ]
+
+    def test_unseen_type_is_null_and_the_others_are_read(self):
+        query = _ENTITY_READ.format("... on Payouts { total } ... on Orders { region }")
+        reps = [{"__typename": "Payouts", "id": 7}, {"__typename": "Orders", "id": 1}]
+        read = _routed(query, {"r": reps})
+        assert "payouts" not in print_ast(read.document)
+        found = read.answer({"data": {"e0": [{"id": 1, "region": "us"}]}})["data"]["_entities"]
+        assert found[0] is None
+        assert found[1]["region"] == "us"
+
+    def test_nothing_seen_reads_nothing(self):
+        query = _ENTITY_READ.format("... on Payouts { total }")
+        read = _routed(query, {"r": [{"__typename": "Payouts", "id": 7}]})
+        assert read.document is None
+        assert read.answer({"data": {}}) == {"data": {"_entities": [None]}}
+
+    def test_unseen_key_is_no_row(self):
+        caller = _role_surface({"Orders": {"region": GraphQLString}}, keyless=("Orders",))
+        query = _ENTITY_READ.format("... on Orders { region }")
+        read = _routed(query, {"r": [{"__typename": "Orders", "id": 1}]}, caller=caller)
+        assert read.document is None
+        assert read.answer({"data": {}}) == {"data": {"_entities": [None]}}
+
+    def test_a_type_nobody_publishes_is_refused(self):
+        caller = _role_surface({**_CALLER, "Secrets": {"id": GraphQLInt}})
+        query = _ENTITY_READ.format("... on Orders { region }")
+        with pytest.raises(ApiError) as exc:
+            _routed(query, {"r": [{"__typename": "Secrets", "id": 1}]}, caller=caller)
+        assert exc.value.code == "data.entity_type_unknown"
+
+
+class TestRootFieldsAsTheCaller:
+    def test_unseen_fields_at_every_depth_are_null(self):
+        read = _routed("{ o: orders { id n: note customer { name email } } }")
+        printed = print_ast(read.document)
+        assert "note" not in printed and "email" not in printed
+        rows = [{"id": 1, "customer": {"name": "Ada"}}, {"id": 2, "customer": None}]
+        assert read.answer({"data": {"o": rows}, "extensions": {"x": 1}}) == {
+            "data": {
+                "o": [
+                    {"id": 1, "customer": {"name": "Ada", "email": None}, "n": None},
+                    {"id": 2, "customer": None, "n": None},
+                ]
+            },
+            "extensions": {"x": 1},
+        }
+
+    def test_rows_with_nothing_seen_of_them_are_kept(self):
+        read = _routed("{ orders { note } }")
+        body = {"data": {"orders": [{"__typename": "Orders"}, {"__typename": "Orders"}]}}
+        assert read.answer(body) == {"data": {"orders": [{"note": None}, {"note": None}]}}
+
+    def test_unseen_table_is_null(self):
+        read = _routed("{ payouts { total } orders { id } }")
+        assert "payouts" not in print_ast(read.document)
+        assert read.answer({"data": {"orders": []}}) == {"data": {"orders": [], "payouts": None}}
+        nothing = _routed("{ payouts { total } }")
+        assert nothing.document is None
+        assert nothing.answer({"data": {}}) == {"data": {"payouts": None}}
+
+    def test_fragments_are_expanded_and_decided(self):
+        read = _routed(
+            """query ($no: Boolean = false, $region: String) {
+                 orders(where: {region: {eq: $region}}) { ...O region @include(if: $no) }
+               }
+               fragment O on Orders { id note ... on Orders { customer { email name } } }""",
+            {"region": "us"},
+        )
+        printed = print_ast(read.document)
+        assert "fragment" not in printed and "@include" not in printed
+        assert printed.count("region") == 3  # the variable's declaration, the condition, its use
+        assert read.variables == {"region": "us"}
+        assert read.hidden.within["orders"].keys == ["note"]
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            '{ orders(where: {note: {eq: "x"}}) { id note } }',
+            '{ orders(where: {_or: [{note: {eq: "x"}}]}) { note } }',
+        ],
+    )
+    def test_condition_on_an_unseen_field_is_refused(self, query):
+        assert _routed(query) is None
+
+    def test_redirected_answer_refused(self):
+        with pytest.raises(ApiError) as exc:
+            _routed("{ orders { id note } }").answer({"data": {"orders": None}, "redirect": {}})
+        assert exc.value.status_code == 413
+
+
+class TestWhatIsNoRoutersRead:
+    def test_field_the_subgraph_does_not_publish(self):
+        assert _routed("{ orders { id nonesuch } }") is None
+
+    def test_service_is_the_declared_roles_alone(self):
+        assert _routed("{ _service { sdl } }") is None
+
+    def test_no_subgraph_served(self):
+        assert _routed("{ orders { id note } }", enabled=False) is None
+
+    def test_declared_role_removed_since(self):
+        assert _routed("{ orders { id note } }", published=None) is None
+
+    def test_introspection_beside_data(self):
+        assert _routed("{ __typename orders { note } }") is None
+
+    def test_several_operations(self):
+        assert _routed("query A { orders { note } } query B { orders { id } }") is None

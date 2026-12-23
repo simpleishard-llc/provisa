@@ -1040,7 +1040,7 @@ class TestVendorModelListing:
             parse_model_ids({"result": []})
 
 
-# --- Apollo Federation subgraph: the org's declared role (REQ-259) ---------------
+# --- Apollo Federation subgraph: the org's sdl_role (REQ-259) ---------------
 
 
 @pytest.fixture
@@ -1055,24 +1055,33 @@ def subgraph_org(org_overrides):
 
 class TestSettingsFederation:
     def test_put_persists_the_orgs_whole_subgraph(self, client, subgraph_org):
-        r = client.put("/admin/settings", json={"federation": {"enabled": True, "role": "partner"}})
+        r = client.put(
+            "/admin/settings", json={"federation": {"enabled": True, "sdl_role": "partner"}}
+        )
         assert r.status_code == 200, r.text
         assert subgraph_org["federation"] == {
             "enabled": True,
             "subgraph_name": "provisa",
-            "role": "partner",
+            "sdl_role": "partner",
         }
-        assert set(r.json()["updated"]) == {"federation.enabled", "federation.role"}
+        assert set(r.json()["updated"]) == {"federation.enabled", "federation.sdl_role"}
 
-    def test_enabled_without_a_role_refused(self, client, subgraph_org):
+    def test_enabled_without_an_sdl_role_refused(self, client, subgraph_org):
         r = client.put("/admin/settings", json={"federation": {"enabled": True}})
         assert r.status_code == 400
         assert "federation" not in subgraph_org
 
-    def test_role_not_of_the_org_refused(self, client, subgraph_org):
-        r = client.put("/admin/settings", json={"federation": {"enabled": True, "role": "ghost"}})
+    def test_sdl_role_not_of_the_org_refused(self, client, subgraph_org):
+        r = client.put(
+            "/admin/settings", json={"federation": {"enabled": True, "sdl_role": "ghost"}}
+        )
         assert r.status_code == 400
         assert "ghost" in r.text
+
+    def test_the_former_name_is_no_setting(self, client, subgraph_org):
+        r = client.put("/admin/settings", json={"federation": {"role": "partner"}})
+        assert r.status_code == 400
+        assert "federation" not in subgraph_org
 
     def test_unknown_field_refused(self, client, subgraph_org):
         r = client.put("/admin/settings", json={"federation": {"version": 2}})

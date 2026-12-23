@@ -386,8 +386,8 @@ export function RedirectSettingsCard() {
 }
 
 /**
- * REQ-259: the org's Apollo Federation subgraph (org-scoped). A supergraph cannot pass its
- * caller's identity, so the subgraph is served as one declared role, chosen here.
+ * REQ-259: the org's Apollo Federation subgraph (org-scoped). The role chosen here is whose schema
+ * the subgraph publishes; every request through the router runs as the user it forwards.
  */
 export function ApolloSubgraphCard() {
   const { t } = useTranslation();
@@ -411,10 +411,10 @@ export function ApolloSubgraphCard() {
           <Select
             label={t("adminPage.apolloSubgraphRole")}
             data={roles.map((r) => r.id)}
-            value={settings.federation.role}
-            onChange={(v) => update("role", v)}
+            value={settings.federation.sdl_role}
+            onChange={(v) => update("sdl_role", v)}
             searchable
-            data-testid="apollo-subgraph-role"
+            data-testid="apollo-subgraph-sdl-role"
           />
         </FormField>
         <FormField

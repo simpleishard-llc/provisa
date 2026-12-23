@@ -67,7 +67,7 @@ vi.mock("../api/admin", async (orig) => ({
   fetchSettings: vi.fn(async () => ({
     naming: { use_domains: true },
     names: { clash_policy: "refuse" },
-    federation: { enabled: false, subgraph_name: "provisa", role: null },
+    federation: { enabled: false, subgraph_name: "provisa", sdl_role: null },
   })),
 }));
 

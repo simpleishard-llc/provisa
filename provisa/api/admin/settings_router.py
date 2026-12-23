@@ -494,12 +494,12 @@ def _org_federation(state, f: dict) -> dict:
         block = FederationConfig.model_validate({**current, **f})
     except ValueError as exc:
         raise ApiError(400, "settings.federation_invalid", str(exc), error=str(exc))
-    if block.enabled and block.role not in (state.roles or {}):
+    if block.enabled and block.sdl_role not in (state.roles or {}):
         raise ApiError(
             400,
             "settings.federation_role_unknown",
-            f"federation role {block.role!r} is not a role of this organization",
-            role=str(block.role),
+            f"federation sdl_role {block.sdl_role!r} is not a role of this organization",
+            role=str(block.sdl_role),
         )
     return block.model_dump()
 

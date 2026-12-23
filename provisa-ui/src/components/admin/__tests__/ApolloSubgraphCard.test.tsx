@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-259: the org's Apollo Federation subgraph is served as one declared role. The card saves
+// REQ-259: the org's Apollo Federation subgraph publishes one declared role's schema. The card saves
 // the org's `federation` block alone.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -29,7 +29,7 @@ vi.mock("../../../hooks/useAdminQueries", async (orig) => ({
 
 const SETTINGS = {
   naming: { use_domains: true, default_domain: "default" },
-  federation: { enabled: false, subgraph_name: "provisa", role: "partner" },
+  federation: { enabled: false, subgraph_name: "provisa", sdl_role: "partner" },
   redirect: { enabled: true, threshold: 10, default_format: "parquet", ttl: 60 },
 };
 
@@ -51,7 +51,7 @@ describe("ApolloSubgraphCard", () => {
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     await waitFor(() =>
       expect(api.updateSettings).toHaveBeenCalledWith({
-        federation: { enabled: true, subgraph_name: "provisa", role: "partner" },
+        federation: { enabled: true, subgraph_name: "provisa", sdl_role: "partner" },
       }),
     );
   });
