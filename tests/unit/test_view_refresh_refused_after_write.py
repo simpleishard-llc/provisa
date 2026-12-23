@@ -88,7 +88,7 @@ async def test_rows_a_build_left_unfinished_are_claimed_by_the_next(store, defin
     """Of no finished build: any definition's claim takes them, its inputs unchanged or not, and no
     worker waits for the model stored before it does (``refresh_mv``)."""
     await _built(store, "d1")
-    assert await claim_refresh(store, MV_ID, INST_A, "v1", definition_version="d1")
+    assert await claim_refresh(store, MV_ID, INST_A, "v2", definition_version="d1")
     assert await release_refresh(store, MV_ID, INST_A, "refused", written="d1")
     held = (await _row(store))["materialized_definition_version"]
     assert not finished_build_of_another(held, definition)
