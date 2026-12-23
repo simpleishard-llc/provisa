@@ -607,7 +607,9 @@
       "tags_at_registration": "Kolom {{column}}: tags worden gezet wanneer een tabel wordt geregistreerd. Zet of verwijder bij een geregistreerde tabel de tag zelf.",
       "source_setting_null": "{{setting}} kan niet null zijn: laat het weg om de waarde van de bron te behouden",
       "name_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Gebruik een andere naam.",
-      "source_column_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Geef de kolom een alias om een bronkolom met die naam te registreren."
+      "source_column_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Geef de kolom een alias om een bronkolom met die naam te registreren.",
+      "logs_saved_with_notes": "Bron '{{source}}' opgeslagen: {{notes}}",
+      "table_log_invalid": "Tabel '{{table}}': {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",

@@ -129,6 +129,8 @@ def _state(
         },
         tracked_functions={"rank_suppliers": RANK_SUPPLIERS},
         relationships=[],
+        entity_held_inputs=[],
+        entity_held_whole=frozenset(),
     )
     if stored is None:
         from provisa.mv.transform_view_rules import kept_inputs, roles_rules, rule_input
@@ -371,6 +373,28 @@ def test_a_build_folding_its_inputs_together_keeps_none_and_a_row_rule_reader_is
     assert kept_inputs(grouped, _gov().table_map, roles_rules(state)) == []
     with pytest.raises(PermissionError, match="fx.suppliers"):
         _answered(STATEMENT, state, _reader(row_rule=True))
+
+
+def _held(definition: str) -> str:
+    """The view of ``definition`` over a table whose rows are held to their sources, as an entity's
+    hub is (REQ-2281, amended 2026-12-14), read by a role shown one of them."""
+    from provisa.compiler.rls import read_rule
+
+    rule = read_rule("(region IS NULL) OR (region IN ('crm.name'))")
+    gov = _reader()
+    gov.rls_rules = {1: rule}
+    return _answered(STATEMENT, _state(MVStatus.FRESH, {1: rule}, definition=definition), gov)
+
+
+def test_a_view_over_rows_held_to_their_sources_shows_a_reader_those_it_is_shown():
+    assert '"clean_suppliers"."__rule_input_suppliers__region" IN (\'crm.name\')' in _held(
+        DEFINITION
+    )
+
+
+def test_a_grouped_view_over_rows_held_to_their_sources_is_refused():
+    with pytest.raises(PermissionError, match="fx.suppliers"):
+        _held("SELECT clean_address(raw_address) FROM fx.suppliers GROUP BY raw_address")
 
 
 def test_a_row_rule_on_a_table_read_inside_a_derived_table_is_refused():

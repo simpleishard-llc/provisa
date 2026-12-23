@@ -607,7 +607,9 @@
       "tags_at_registration": "Colonna {{column}}: i tag si mettono quando si registra una tabella. Su una tabella registrata, metta o tolga invece il singolo tag.",
       "source_setting_null": "{{setting}} non può essere null: omettilo per mantenere il valore dell'origine",
       "name_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Usa un altro nome.",
-      "source_column_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Per registrare una colonna di origine con quel nome, assegna un alias alla colonna."
+      "source_column_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Per registrare una colonna di origine con quel nome, assegna un alias alla colonna.",
+      "logs_saved_with_notes": "Sorgente '{{source}}' salvata: {{notes}}",
+      "table_log_invalid": "Tabella '{{table}}': {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",

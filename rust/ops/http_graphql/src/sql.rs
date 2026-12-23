@@ -1,0 +1,128 @@
+// A kept SQL read answered: its one statement, and the document of POST /data/sql around its rows
+// (provisa/api/data/endpoint_dev.py).
+
+use std::time::{Duration, Instant};
+
+use ops_bind::{Inputs, Slot, Value};
+use ops_pgexec::Failure;
+use ops_token::SessionValue;
+
+use crate::answer::Caller;
+use crate::core::{bind, pending, record, Client, Fault, Judged, Limits, Pending, Short, Source};
+use crate::front::{Adapter, Statement};
+use crate::json;
+use crate::sending::{warned, Sending};
+
+/// What a request's statement is bound with: its values, by their placeholders' names, and its
+/// caller's session.
+pub(crate) struct Values<'a> {
+    pub body: &'a json::Body<'a>,
+    pub caller: &'a Caller,
+    /// The role's own of each session variable the statement reads.
+    pub constants: &'a [(Box<str>, Box<str>)],
+}
+
+impl Inputs for Values<'_> {
+    fn variable(&self, name: &str, path: &[Box<str>]) -> Option<Value> {
+        if !path.is_empty() {
+            return None;
+        }
+        json::bindable(self.body.variable(name)?)
+    }
+
+    /// What the request binds, over the role's own (`request_context.session_vars_for`).
+    fn session(&self, name: &str) -> Option<Box<str>> {
+        let bound = self.caller.session.iter().find(|(held, _)| **held == *name);
+        match bound {
+            Some((_, SessionValue::One(text))) => Some(text.clone()),
+            Some((_, SessionValue::Each(texts))) => Some(texts.join(",").into()),
+            None => self.constants.iter().find(|(held, _)| **held == *name).map(|(_, text)| text.clone()),
+        }
+    }
+}
+
+impl Adapter {
+    /// The statement run and the document written around its rows, none of it sent: its length is
+    /// in its head. How many rows, and how long the statement took.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn statement<C: Client>(
+        &self,
+        statement: &Statement,
+        values: &Values<'_>,
+        judged: Judged,
+        batch_rows: u64,
+        started: Instant,
+        limits: &mut Limits<'_, C>,
+        sending: &mut Sending<'_>,
+    ) -> Result<(u64, Duration), Short> {
+        let read = &statement.read;
+        let ready = bind(&read.template, &read.run, values).ok_or(Short::Python)?;
+        let mut source = Source::new(batch_rows, true);
+        sending.text.extend_from_slice(b"{\"data\":{");
+        sending.text.extend_from_slice(&read.open);
+        let (said, _) = source.statement(&read.run, ready, read.cut_at, limits, sending).await.map_err(|stopped| {
+            match stopped.short(0) {
+                // The source's error quotes the statement around the value that failed, and Python's
+                // statement has the session's values in its text: only Python's own says it.
+                Short::Failed(_, Fault::Statement(Failure::Server(_))) if reads_session(statement) => Short::Python,
+                short => short,
+            }
+        })?;
+        source.done();
+        sending.text.push(b'}');
+        sending.text.extend_from_slice(&statement.columns);
+        let mut warnings = judged.warnings;
+        for warning in said.warnings {
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+        }
+        if !warnings.is_empty() {
+            sending.frame.warned = warned(&warnings);
+            let warnings = warnings.join(",");
+            sending.text.extend_from_slice(&[b",\"extensions\":{\"warnings\":[", warnings.as_bytes(), b"]}"].concat());
+        }
+        sending.text.push(b'}');
+        // The statement's record is the request's: one, from its governance to its last row.
+        let read_from = Pending { replicas: judged.read, ..pending(values.caller, started, 200, Some(said.rows)) };
+        let took = read_from.duration;
+        if let Some(recorder) = read.recorder.as_deref() {
+            record(recorder, read_from)?;
+        }
+        Ok((said.rows, took))
+    }
+}
+
+fn reads_session(statement: &Statement) -> bool {
+    let slots = statement.read.template.slots();
+    slots.iter().any(|slot| matches!(slot, Slot::Session { .. } | Slot::SessionList { .. }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    use ops_plans::Room;
+
+    #[test]
+    fn a_session_value_is_the_caller_s_over_the_role_s_own() {
+        let held = |name: &str, text: &str| (name.into(), SessionValue::One(text.into()));
+        let caller = Caller {
+            org: Arc::new(crate::front::Org::new("o".into(), Room { entries: 1, bytes: 1 })),
+            user_id: "u".into(),
+            role: "r".into(),
+            session: Arc::new([held("tenant", "theirs"), held("empty", "")]),
+        };
+        let (body, _) = json::sql(br#"{"sql":"q","params":[7,"a",1.5]}"#).unwrap();
+        let constants = [("tenant".into(), "role's".into()), ("team".into(), "blue".into())];
+        let values = Values { body: &body, caller: &caller, constants: &constants };
+        assert_eq!(values.session("tenant").as_deref(), Some("theirs"));
+        assert_eq!(values.session("empty").as_deref(), Some(""));
+        assert_eq!(values.session("team").as_deref(), Some("blue"));
+        assert_eq!(values.session("region"), None);
+        assert_eq!(values.variable("$1", &[]), Some(Value::Int(7)));
+        assert_eq!(values.variable("$2", &[]), Some(Value::Text("a".into())));
+        assert_eq!(values.variable("$3", &[]), None);
+    }
+}

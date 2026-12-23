@@ -75,6 +75,20 @@ pub struct KeptRows {
 }
 
 impl KeptField {
+    /// The rows of a data route's statement (`/data/sql`), each column by its name, whether its values
+    /// are written as integers, and the form of its decimals: as `json_response.dumps` writes them.
+    pub fn of_statement(columns: Vec<(String, bool)>, exact: bool, read: Vec<(u32, Kind)>) -> Self {
+        let column = |(field, integer)| Col {
+            field,
+            nested_in: None,
+            one_to_many: false,
+            is_agg: false,
+            mode: Mode::Response { integer, exact },
+            row_id: None,
+        };
+        Self { spec: columns.into_iter().map(column).collect(), shape: Shape::Rows(None), columns: read, json: Vec::new() }
+    }
+
     /// `columns` as `graphql.encode_field` takes them, `kind` `"rows"`, `"one"` or `"aggregate"`.
     pub fn new(
         columns: &Bound<'_, PyAny>,

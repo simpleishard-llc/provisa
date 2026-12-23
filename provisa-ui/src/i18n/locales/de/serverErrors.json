@@ -607,7 +607,9 @@
       "tags_at_registration": "Spalte {{column}}: Tags werden bei der Registrierung einer Tabelle gesetzt. Setzen oder entfernen Sie an einer registrierten Tabelle stattdessen das einzelne Tag.",
       "source_setting_null": "{{setting}} darf nicht null sein: Lassen Sie es weg, um den Wert der Quelle beizubehalten",
       "name_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Verwenden Sie einen anderen Namen.",
-      "source_column_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Um eine Quellspalte dieses Namens zu registrieren, geben Sie der Spalte einen Alias."
+      "source_column_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Um eine Quellspalte dieses Namens zu registrieren, geben Sie der Spalte einen Alias.",
+      "logs_saved_with_notes": "Quelle '{{source}}' gespeichert: {{notes}}",
+      "table_log_invalid": "Tabelle '{{table}}': {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",

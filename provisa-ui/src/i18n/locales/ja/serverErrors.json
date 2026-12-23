@@ -607,7 +607,9 @@
       "tags_at_registration": "列 {{column}}：タグはテーブルの登録時に付けます。登録済みのテーブルでは、タグを個別に付けるか外してください。",
       "source_setting_null": "{{setting}} を null にはできません。ソースの値を維持するには省略してください",
       "name_reserved_prefix": "名前 '{{table}}' は予約されています。_provisa_ で始まる名前は Provisa 専用です。別の名前を使用してください。",
-      "source_column_reserved_prefix": "名前 '{{table}}' は予約されています。_provisa_ で始まる名前は Provisa 専用です。この名前のソース列を登録するには、列に別名を付けてください。"
+      "source_column_reserved_prefix": "名前 '{{table}}' は予約されています。_provisa_ で始まる名前は Provisa 専用です。この名前のソース列を登録するには、列に別名を付けてください。",
+      "logs_saved_with_notes": "ソース '{{source}}' を保存しました: {{notes}}",
+      "table_log_invalid": "テーブル '{{table}}': {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",

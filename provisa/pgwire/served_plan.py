@@ -126,7 +126,7 @@ def slot(
 
 #: A plain read's plan holds none of these: each says its answer is more than its one statement
 #: run on its source, or is decided by more than its model and its request.
-_NOT_KEPT = (
+NOT_KEPT = (
     "materialize",
     "auto_deliver",
     "engine_landing",
@@ -175,7 +175,7 @@ def _keeps(plan: Any, state: Any) -> bool:
         return False
     if plan.audit_again is None or plan.direct is None or plan.replicas_by_facts is None:
         return False
-    if any(getattr(plan, name) for name in _NOT_KEPT):
+    if any(getattr(plan, name) for name in NOT_KEPT):
         return False
     if plan.role_id is None or names_anyone(state, plan.role_id):
         return False  # REQ-2219: a person's own lists may narrow the role

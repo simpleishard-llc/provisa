@@ -475,6 +475,13 @@ async def sync(conn: "Connection") -> bool:
     for name in sorted(set(held) - set(wanted)):
         await table_repo.discard(conn, held[name]["id"])
         changed = True
+    # REQ-2281 (amended 2026-12-14): the columns each reads values from, recorded with its views: a
+    # schema build reads them with the registrations, and no build of a view then moves the model.
+    from provisa.entities.store import record_value_sources
+
+    for d in wanted.values():
+        if d.view.kind == HUB:
+            await record_value_sources(conn, d.view.key, ())
     return changed
 
 
@@ -618,11 +625,24 @@ async def _plans(state: Any, book: Any, failing: Sequence[str]) -> list["EntityP
             raise
 
 
+async def _record_sources(state: Any, name: str, held: Iterable[str]) -> None:
+    """``store.record_value_sources``, a change of the model whoever runs the build: a request's
+    scope is joined, a background refresh opens its own (REQ-1524)."""
+    from provisa.core import model_change
+    from provisa.entities.store import record_value_sources
+
+    async with model_change.scope(f"sources of entity {name}"):
+        async with state.model_db.acquire() as conn:
+            async with conn.transaction():
+                await record_value_sources(conn, name, held)
+
+
 async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) -> None:
     from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, signals_read
     from provisa.entities.model import EntityRefused
     from provisa.entities.runner import (
         EntityRefreshFailed,
+        held_sources,
         map_broader,
         refresh_observations,
         refresh_plan,
@@ -670,7 +690,12 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
         try:
             signals = await signals_read(state, plan.signalled)
             plan = await _checked(state, plan, book)
+            # REQ-2281 (amended 2026-12-14): the columns it reads values from, recorded before
+            # they are read, where they moved since the views were registered (:func:`sync`).
+            await _record_sources(state, key, ())
             await refresh_plan(plan, store, book=book, now=now, signals=signals)
+            # And every source its rows name, a retired row's included, that none of those is.
+            await _record_sources(state, key, await held_sources(store, key))
         except Exception as exc:
             # refresh_plan recorded its own failure; one before it (a watermark that cannot be
             # read, WatermarkReadError, with no domain's observations written) is recorded here,

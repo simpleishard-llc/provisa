@@ -83,6 +83,32 @@
       "zeek_json": "Zeek (JSON) – יומן",
       "suricata_eve": "Suricata EVE JSON",
       "snort_fast": "Snort alert (fast)"
+    },
+    "formatByName": "לפי שם הקובץ",
+    "name": "שם",
+    "nameHint": "שם הטבלה של היומן.",
+    "newLog": "יומן חדש",
+    "addLog": "יומן",
+    "removeLog": "הסרת יומן זה",
+    "preset": "יומן",
+    "presetHelp": "יומן ש-Provisa מכירה: התבנית או הטבלה שלו, ואילו עמודות אומרות מה הורץ, מתי ועל ידי מי. לכל יומן אחר בחרו באפשרות הראשונה.",
+    "via": "קריאה דרך",
+    "viaHelp": "המקור הרשום ששומר את היומן הזה. הוא נקרא דרך החיבור של אותו מקור ועם פרטי הכניסה שלו.",
+    "describes": "מתאר",
+    "describesHelp": "המקור הרשום שהיומן מתעד את הפעילות בו. הטבלאות שנזכרות בהצהרות שלו שייכות לאותו מקור.",
+    "linePrefix": "קידומת שורה",
+    "linePrefixHelp": "ה-log_line_prefix של השרת, עבור קובצי היומן הפשוטים שלו; השאירו ריק לברירת המחדל של PostgreSQL.",
+    "ownLogin": "שימוש בכניסה נפרדת ליומן זה",
+    "ownLoginHint": "משמש רק לקריאת היומן הזה.",
+    "username": "שם משתמש",
+    "password": "סיסמה",
+    "passwordHint": "הפניה לסוד שמור.",
+    "warehouse": "Warehouse",
+    "role": "תפקיד",
+    "presets": {
+      "none": "אחר: בחירת התבנית",
+      "postgresql": "יומן הצהרות PostgreSQL",
+      "snowflake": "היסטוריית שאילתות Snowflake"
     }
   }
 }

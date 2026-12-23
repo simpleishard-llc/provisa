@@ -22,6 +22,7 @@
 // that define the entity's term, beside its column scan.
 
 import { test, expect } from "./coverage";
+import { clickHeadAction } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -327,7 +328,7 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("entity-edge-rel-9")).toContainText("EMPLOYS");
     await panel.getByTestId("entity-tab-matching").click();
     await expect(page.getByTestId("entity-matching-party")).toContainText("Common-name threshold");
-    await page.getByTestId("entity-edit-party").click();
+    await clickHeadAction(page.getByTestId("entity-edit-party"));
     const threshold = page.getByTestId("entity-name-frequency-threshold");
     await expect(threshold).toBeVisible();
     await expect(threshold).toHaveValue("0.02");

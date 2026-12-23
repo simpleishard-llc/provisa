@@ -718,8 +718,17 @@ _OWN: dict[str, tuple[Field, ...]] = {
         _map("excel_hints", note="how a workbook's sheets are read as tables"),
     ),
     "logs": (
-        _map("glob", required=True),
-        _map("format", required=True, note="a server log format (GET /admin/logs/formats)"),
+        # REQ-2451: a list of logs, each {name, and glob + format or via + preset, ...}; or one
+        # log's settings on their own, whose table is named for the source.
+        _map(
+            "logs",
+            note="a list of logs, each its own table: name; glob (with format, or preset), or via "
+            "(a registered source's id) with preset; describes (the source a query log is of); "
+            "kind, mapping, line_prefix, credential (GET /admin/logs/formats gives both the "
+            "formats and the presets)",
+        ),
+        _map("glob", note="for one log on its own, in place of logs"),
+        _map("format", note="a server log format (GET /admin/logs/formats)"),
         _map("pattern", when="format=regex", required=True),
         _map("record_start", when="format=regex"),
     ),

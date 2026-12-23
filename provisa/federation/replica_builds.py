@@ -1008,7 +1008,7 @@ async def _kept_in_place(
     store = store_identity(state)
     async with state.tenant_db.acquire() as conn:
         for key, (src, table, args, address) in prepared.items():
-            if not loader.replica_key_columns(table.table_name):
+            if not loader.replica_key_columns(src, table.table_name):
                 return False
             record = await replica_state.read(conn, key)
             if (
@@ -1056,10 +1056,10 @@ async def _land_units(
             address.schema,
             address.table,
             list(args.columns),
-            tuple(loader.replica_key_columns(table.table_name)),
+            tuple(loader.replica_key_columns(src, table.table_name)),
             loader.replica_stamp_column,
         )
-        for _src, table, args, address in prepared.values()
+        for src, table, args, address in prepared.values()
     }
     hashes = {
         key: replica_definition(src, address, args)

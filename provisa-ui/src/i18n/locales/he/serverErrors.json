@@ -607,7 +607,9 @@
       "tags_at_registration": "עמודה {{column}}: תגים מוצמדים בעת רישום טבלה. בטבלה רשומה, הצמידו או הסירו את התג עצמו.",
       "source_setting_null": "{{setting}} לא יכול להיות null: השמיטו אותו כדי לשמור על הערך של המקור",
       "name_reserved_prefix": "השם '{{table}}' שמור: שמות המתחילים ב-_provisa_ שייכים ל-Provisa. השתמשו בשם אחר.",
-      "source_column_reserved_prefix": "השם '{{table}}' שמור: שמות המתחילים ב-_provisa_ שייכים ל-Provisa. כדי לרשום עמודת מקור בשם זה, תנו לעמודה כינוי."
+      "source_column_reserved_prefix": "השם '{{table}}' שמור: שמות המתחילים ב-_provisa_ שייכים ל-Provisa. כדי לרשום עמודת מקור בשם זה, תנו לעמודה כינוי.",
+      "logs_saved_with_notes": "המקור '{{source}}' נשמר: {{notes}}",
+      "table_log_invalid": "הטבלה '{{table}}': {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",

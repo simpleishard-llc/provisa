@@ -409,6 +409,8 @@ class OrgRuntime:
     ruled_columns = ModelPart[dict[Any, Any]]()
     entity_link_inputs = ModelPart[list[Any]]()
     entity_value_inputs = ModelPart[dict[int, frozenset[int]]]()
+    entity_held_inputs = ModelPart[list[Any]]()
+    entity_held_whole = ModelPart[frozenset[tuple[str, int]]]()
     data_refusal = ModelPart[str | None]()
     kept = ModelPart[dict[int, tuple[tuple[str, ...], list[str]]]]()
     tables = ModelPart[list[dict]]()

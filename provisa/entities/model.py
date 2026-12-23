@@ -145,6 +145,22 @@ class EntityRefused(ValueError):
         self.params = params
 
 
+class AliasesRefused(EntityRefused):
+    """An entity refused for its stewards' aliases. It names the entity and no alias, so what
+    records or logs it holds none (REQ-2281, amended 2026-12-14); ``told`` is the refusal naming
+    them, answered only to a role shown the entity's aliases
+    (``api._entity_admission.refusal_told``)."""
+
+    def __init__(self, entity: str, told: EntityRefused) -> None:
+        super().__init__(
+            f"Entity {entity!r} has aliases its build refuses; a steward shown its aliases is told "
+            "which",
+            told.code,
+            entity=entity,
+        )
+        self.told = told
+
+
 @dataclass(frozen=True)
 class Entity:
     """An entity as a build reads it: its name, its normalization rules per role and identifier

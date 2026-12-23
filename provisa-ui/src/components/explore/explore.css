@@ -177,3 +177,10 @@
 .sql-editor-input .cm-scroller {
   font-family: var(--editor-font-mono);
 }
+
+/* REQ-2376: a name in a query outside the selected domains, underlined as information, not as an
+ * error. */
+.outside-domains-mark {
+  text-decoration: underline dotted var(--mantine-color-blue-5);
+  text-underline-offset: 3px;
+}

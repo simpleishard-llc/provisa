@@ -47,6 +47,7 @@ import provisa.api.app as app_mod  # noqa: F401
 from provisa.core import org_secrets, secrets_providers
 from provisa.core.org_secrets import AI_KEY_ENV, AiKeyRequired
 from provisa.core.sandbox_ai import ENDPOINT_ID
+from tests.polly_people import everyone_may
 
 _DB = object()
 
@@ -267,11 +268,24 @@ async def _chat_turn(chat_mod, vendor: str) -> list[dict]:
     convo = [{"role": "user", "content": "hi"}]
     if vendor == "anthropic":
         turns = chat_mod._run_chat_anthropic(
-            state, "analyst", convo, max_iterations=1, budget=_Budget(), scope=None
+            state,
+            "analyst",
+            convo,
+            max_iterations=1,
+            budget=_Budget(),
+            scope=None,
+            person=everyone_may(),
         )
     else:
         turns = chat_mod._run_chat_aisuite(
-            state, "analyst", convo, vendor, max_iterations=1, budget=_Budget(), scope=None
+            state,
+            "analyst",
+            convo,
+            vendor,
+            max_iterations=1,
+            budget=_Budget(),
+            scope=None,
+            person=everyone_may(),
         )
     return [event async for event in turns]
 

@@ -700,7 +700,9 @@ export function SourceFormFieldsExtended({
       {form.type === "wikipedia" && (
         <WikipediaFields fields={authFields} setFields={setAuthFields} /> // REQ-1960
       )}
-      {form.type === LOGS && <LogsFields fields={authFields} setFields={setAuthFields} />}
+      {form.type === LOGS && (
+        <LogsFields sourceId={form.id} fields={authFields} setFields={setAuthFields} />
+      )}
       {form.type === "cloudops" && <CloudopsFields fields={authFields} setFields={setAuthFields} />}
       {form.type === "salesforce" && <SalesforceFields {...typed} />}
       {form.type === "servicenow" && <ServiceNowFields form={form} setForm={setForm} />}

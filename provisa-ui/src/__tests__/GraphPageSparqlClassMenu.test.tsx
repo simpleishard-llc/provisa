@@ -26,7 +26,12 @@ vi.mock("../context/AuthContext", () => ({
 // effect that depends on it, and one whose answer re-renders the page then runs without end.
 const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../context/DomainFilterContext", () => ({
-  useDomainFilter: () => ({ checkedDomains }),
+  useDomainFilter: () => ({
+    checkedDomains,
+    domains: [],
+    domainsEnabled: true,
+    domainsPending: false,
+  }),
 }));
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),
@@ -42,8 +47,7 @@ const seen = vi.hoisted(() => ({
   sizedBy: {} as Record<string, string>,
   multipliers: {} as Record<string, number>,
   onEffectiveDataChange: undefined as
-    | undefined
-    | ((frameId: string, nodes: Map<string, GNode>, edges: Map<string, never>) => void),
+    undefined | ((frameId: string, nodes: Map<string, GNode>, edges: Map<string, never>) => void),
 }));
 vi.mock("../components/graph/GraphFrame", () => ({
   GraphFrame: (p: {
@@ -78,8 +82,22 @@ const VOCABULARY = {
     "pet-store": `${BASE}/vocab/pet-store/`,
   },
   classes: [
-    { iri: PETS, kind: "table", labels: ["pets"], parameterized: false, parameterized_labels: [], superclasses: [] },
-    { iri: `${BASE}/vocab/pet-store/vets`, kind: "table", labels: ["vets"], parameterized: false, parameterized_labels: [], superclasses: [] },
+    {
+      iri: PETS,
+      kind: "table",
+      labels: ["pets"],
+      parameterized: false,
+      parameterized_labels: [],
+      superclasses: [],
+    },
+    {
+      iri: `${BASE}/vocab/pet-store/vets`,
+      kind: "table",
+      labels: ["vets"],
+      parameterized: false,
+      parameterized_labels: [],
+      superclasses: [],
+    },
   ],
   predicates: [
     {
@@ -97,7 +115,15 @@ const VOCABULARY = {
       datatype: `${XSD}decimal`,
     },
   ],
-  edges: [{ iri: `${BASE}/vocab/rel/TREATED_BY`, type: "TREATED_BY", source: "pets", target: "vets", join: "TREATED_BY" }],
+  edges: [
+    {
+      iri: `${BASE}/vocab/rel/TREATED_BY`,
+      type: "TREATED_BY",
+      source: "pets",
+      target: "vets",
+      join: "TREATED_BY",
+    },
+  ],
   concepts: [],
 };
 const LABEL = "pet-store:pets";
@@ -126,7 +152,9 @@ const optionsOf = async (name: string) => {
   const input = screen.getByRole("textbox", { name });
   fireEvent.click(input);
   await waitFor(() => expect(input).toHaveAttribute("aria-controls"));
-  return within(document.getElementById(input.getAttribute("aria-controls") as string) as HTMLElement);
+  return within(
+    document.getElementById(input.getAttribute("aria-controls") as string) as HTMLElement,
+  );
 };
 const choose = async (name: string, option: string) => {
   fireEvent.click((await optionsOf(name)).getByRole("option", { name: option, hidden: true }));
@@ -137,7 +165,15 @@ describe("the SPARQL class menu", () => {
     localStorage.clear();
     Object.assign(graphStateOf("sparql"), {
       frames: [
-        { id: "f", query: "x", status: "done", nodes: new Map(), edges: new Map(), rows: [], columns: [] },
+        {
+          id: "f",
+          query: "x",
+          status: "done",
+          nodes: new Map(),
+          edges: new Map(),
+          rows: [],
+          columns: [],
+        },
       ],
       history: [],
       currentQuery: DEFAULT_QUERY.sparql,
@@ -278,7 +314,14 @@ describe("the SPARQL panel's first look", () => {
   it("opens with every section closed", async () => {
     page();
     await screen.findByTestId("sparql-vocabulary");
-    for (const section of ["domains", "classes", "properties", "relationships", "concepts", "prefixes"])
+    for (const section of [
+      "domains",
+      "classes",
+      "properties",
+      "relationships",
+      "concepts",
+      "prefixes",
+    ])
       expect(screen.getByTestId(`sparql-vocab-${section}-toggle`)).toHaveAttribute(
         "aria-expanded",
         "false",
@@ -290,10 +333,7 @@ describe("the SPARQL panel's first look", () => {
   });
 
   it("keeps a section the viewer left open", async () => {
-    setStored(
-      "provisa.collapsibles",
-      JSON.stringify({ "sparql.vocabulary": { classes: true } }),
-    );
+    setStored("provisa.collapsibles", JSON.stringify({ "sparql.vocabulary": { classes: true } }));
     page();
     await screen.findByTestId("sparql-vocabulary");
     expect(screen.getByTestId("sparql-vocab-classes-toggle")).toHaveAttribute(
@@ -317,7 +357,9 @@ describe("the SPARQL panel's first look", () => {
       ".node-ctx-menu",
     ) as HTMLElement;
     expect(menu).toBeInTheDocument();
-    expect((await optionsOf("Size by")).getByRole("option", { name: "price", hidden: true })).toBeTruthy();
+    expect(
+      (await optionsOf("Size by")).getByRole("option", { name: "price", hidden: true }),
+    ).toBeTruthy();
   });
 
   it("opens a relationship's menu, kept by the name its edges are drawn with", async () => {
@@ -327,6 +369,8 @@ describe("the SPARQL panel's first look", () => {
       clientX: 40,
       clientY: 80,
     });
-    expect(await screen.findByText("TREATED_BY", { selector: ".node-ctx-title" })).toBeInTheDocument();
+    expect(
+      await screen.findByText("TREATED_BY", { selector: ".node-ctx-title" }),
+    ).toBeInTheDocument();
   });
 });

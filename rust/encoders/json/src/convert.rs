@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::fmt;
 use crate::json;
 use crate::pyval::{err, Dec, Res, P};
 use crate::pywrite;
@@ -32,6 +33,10 @@ pub enum Mode {
     Integer,
     /// `col.number`: declared a GraphQL Float (money, an unsized numeric; REQ-2171).
     Number,
+    /// A column of a data route's rows (`/data/sql`), as `json_response.dumps` writes the value
+    /// Python read: `Integer` or `Convert`/`Digits` by `exact`, and a float, at any depth, in that
+    /// response's spelling (`fmt::response_float`).
+    Response { integer: bool, exact: bool },
     /// `col.json`.
     Json(Arc<JsonPaths>),
     /// `col.built` (REQ-2404): JSON the engine built from the statement Provisa compiled. Its text is
@@ -190,6 +195,22 @@ fn walk<'a>(v: P<'a>, field: &str, paths: &JsonPaths, path: &mut Vec<u8>) -> Res
     })
 }
 
+/// `p` with each float the text a data route's response has of it.
+fn response_floats(p: P<'_>) -> P<'_> {
+    let spelled = |f: f64, real: bool| match fmt::response_float(f, real) {
+        Some(t) => P::JNum(Cow::Owned(String::from_utf8(t).expect("a number is ASCII"))),
+        None => P::None,
+    };
+    match p {
+        P::Float(f) => spelled(f, false),
+        P::Float4(f) => spelled(f as f64, true),
+        P::List(v) => P::List(v.into_iter().map(response_floats).collect()),
+        P::Tuple(v) => P::Tuple(v.into_iter().map(response_floats).collect()),
+        P::Dict(e) => P::Dict(e.into_iter().map(|(k, v)| (k, response_floats(v))).collect()),
+        other => other,
+    }
+}
+
 /// `column_value(p, col)`.
 pub fn column_value<'a>(p: P<'a>, mode: &Mode, field: &str) -> Res<P<'a>> {
     match mode {
@@ -197,6 +218,9 @@ pub fn column_value<'a>(p: P<'a>, mode: &Mode, field: &str) -> Res<P<'a>> {
         Mode::Digits => Ok(convert(p, false)),
         Mode::Integer => integer(p, field),
         Mode::Number => Ok(number(p)),
+        Mode::Response { integer: whole, exact } => {
+            Ok(response_floats(convert(if *whole { integer(p, field)? } else { p }, *exact)))
+        }
         Mode::Json(paths) | Mode::Built { paths, .. } => json_value(p, field, paths),
     }
 }

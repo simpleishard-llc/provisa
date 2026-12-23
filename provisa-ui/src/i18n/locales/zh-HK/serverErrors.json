@@ -607,7 +607,9 @@
       "tags_at_registration": "欄位 {{column}}：標籤在註冊資料表時加上。對於已註冊的資料表，請直接加上或移除該標籤。",
       "source_setting_null": "{{setting}} 不能為 null：省略它即可保留數據來源的現有值",
       "name_reserved_prefix": "名稱 '{{table}}' 為保留名稱：以 _provisa_ 開頭的名稱歸 Provisa 專用。請使用其他名稱。",
-      "source_column_reserved_prefix": "名稱 '{{table}}' 為保留名稱：以 _provisa_ 開頭的名稱歸 Provisa 專用。要註冊該名稱的來源欄，請為該欄設定別名。"
+      "source_column_reserved_prefix": "名稱 '{{table}}' 為保留名稱：以 _provisa_ 開頭的名稱歸 Provisa 專用。要註冊該名稱的來源欄，請為該欄設定別名。",
+      "logs_saved_with_notes": "資料來源「{{source}}」已儲存：{{notes}}",
+      "table_log_invalid": "資料表「{{table}}」：{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",

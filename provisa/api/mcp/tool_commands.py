@@ -95,6 +95,7 @@ OUT_OF_SCOPE: dict[str, str] = {
     "source_types": "static metadata",
     "navigate": "UI route change",
     "present_choice": "UI widget",
+    "show_plan": "chat UI: the plan Polly shows for the turn",
     "read_screen": "UI state",
     "web_search": "hosted by the model vendor",
     "web_fetch": "hosted by the model vendor",

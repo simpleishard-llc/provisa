@@ -607,7 +607,9 @@
       "tags_at_registration": "Colonne {{column}} : les étiquettes sont posées à l'enregistrement d'une table. Sur une table enregistrée, posez ou retirez plutôt l'étiquette.",
       "source_setting_null": "{{setting}} ne peut pas être null : omettez-le pour conserver la valeur de la source",
       "name_reserved_prefix": "Le nom '{{table}}' est réservé : les noms commençant par _provisa_ appartiennent à Provisa. Utilisez un autre nom.",
-      "source_column_reserved_prefix": "Le nom '{{table}}' est réservé : les noms commençant par _provisa_ appartiennent à Provisa. Pour enregistrer une colonne source de ce nom, donnez un alias à la colonne."
+      "source_column_reserved_prefix": "Le nom '{{table}}' est réservé : les noms commençant par _provisa_ appartiennent à Provisa. Pour enregistrer une colonne source de ce nom, donnez un alias à la colonne.",
+      "logs_saved_with_notes": "Source « {{source}} » enregistrée : {{notes}}",
+      "table_log_invalid": "Table « {{table}} » : {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",

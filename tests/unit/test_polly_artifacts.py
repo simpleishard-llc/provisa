@@ -29,6 +29,7 @@ from provisa.api import graph_session
 from provisa.api.mcp import chat as chat_mod
 from provisa.api.mcp import cypher_check
 from provisa.api.mcp import tools as mcp_tools
+from tests.polly_people import APP
 from tests.unit.test_mcp_chat import (  # the chat's fakes, and the key its vendor is configured with
     _block,
     _install_fake_anthropic,
@@ -66,9 +67,10 @@ async def _chat(monkeypatch, name: str, args: dict):
     convo = [{"role": "user", "content": "go"}]
     # The user behind the chat: its drawings run in that user's graph session (REQ-2176).
     request = SimpleNamespace(
+        app=APP,
         state=SimpleNamespace(
             identity=SimpleNamespace(user_id="ada", roles=["analyst"], derived_roles={})
-        )
+        ),
     )
     events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo, request=request)]
     # The tool's result as the model got it: the last message of the call after the tool ran.

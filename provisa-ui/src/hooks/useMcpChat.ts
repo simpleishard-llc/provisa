@@ -66,16 +66,33 @@ export function artifactFromEvent(ev: { type: string }): ChatArtifact {
   return artifact as ChatArtifact;
 }
 
+/** One step of Polly's plan (REQ-2455), in her words. `result` is what an ended step gave, or why
+ *  it failed. */
+export interface ChatPlanStep {
+  text: string;
+  status: "pending" | "running" | "done" | "failed";
+  result?: string;
+}
+
+/** The plan Polly states and updates herself (the server's `plan` event). `live` while the turn
+ *  that states it still runs. */
+export interface ChatPlan {
+  steps: ChatPlanStep[];
+  live: boolean;
+}
+
 export interface ChatMsg {
   role: "user" | "assistant";
   text: string;
   artifacts?: ChatArtifact[];
+  plan?: ChatPlan;
 }
 
-/** One assistant reply as it streams in: its text, and anything it hands over. */
+/** One assistant reply as it streams in: its text, its plan, and anything it hands over. */
 interface AssistantTurn {
   text: (chunk: string) => void;
   artifact: (artifact: ChatArtifact) => void;
+  plan: (plan: ChatPlan) => void;
 }
 
 export interface ToolEvent {
@@ -142,6 +159,7 @@ export function useMcpChat(
   const streamOnce = async (
     convo: RawTurn[],
     turn: AssistantTurn,
+    showPlan: (steps: ChatPlanStep[]) => void,
     signal: AbortSignal,
   ): Promise<Record<string, unknown> | null> => {
     const viewDomains = readViewDomains();
@@ -193,6 +211,7 @@ export function useMcpChat(
         else if (ev.type === "artifact") {
           turn.artifact(artifactFromEvent(ev));
         }
+        else if (ev.type === "plan") showPlan(ev.steps);
         else if (ev.type === "tool_use")
           setTools((p) => [...p, { name: ev.name, input: ev.input, running: true }]);
         else if (ev.type === "tool_result") {
@@ -245,6 +264,10 @@ export function useMcpChat(
           // An updater may run twice (React StrictMode): the artifact is added once.
           if (!msg.artifacts?.includes(artifact)) msg.artifacts = [...(msg.artifacts ?? []), artifact];
         }),
+      plan: (plan: ChatPlan) =>
+        update((msg) => {
+          msg.plan = plan;
+        }),
     };
   };
 
@@ -263,10 +286,20 @@ export function useMcpChat(
       { role: "user", content: text },
     ];
 
+    // REQ-2455: one plan an answer. It stays on the message that first showed it, through every
+    // round the turn takes (each has a message of its own, above).
+    let endPlan = () => {};
+    let planHolder: AssistantTurn | null = null;
+
     try {
       for (;;) {
         const turn = beginAssistantTurn();
-        const awaiting = await streamOnce(convo, turn, controller.signal);
+        const showPlan = (steps: ChatPlanStep[]) => {
+          const holder = (planHolder ??= turn);
+          holder.plan({ steps, live: true });
+          endPlan = () => holder.plan({ steps, live: false });
+        };
+        const awaiting = await streamOnce(convo, turn, showPlan, controller.signal);
         if (!awaiting) break; // the model finished for real — no pending client tools
 
         const pending = awaiting.pending as {
@@ -322,6 +355,7 @@ export function useMcpChat(
         setError({ message: e instanceof Error ? e.message : String(e) });
       }
     } finally {
+      endPlan();
       abortRef.current = null;
       setBusy(false);
     }

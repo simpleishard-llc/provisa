@@ -16,6 +16,7 @@ use crate::http::{Ask, Headers};
 use crate::json;
 use crate::rate;
 use crate::sending::{warned, Http, Sending};
+use crate::sql::Values;
 
 const BEARER: &str = "bearer ";
 
@@ -64,7 +65,7 @@ impl Inputs for Variables<'_, '_> {
     }
 
     fn session(&self, _name: &str) -> Option<Box<str>> {
-        // No plan that reads one is kept (provisa/api/http_graphql.py).
+        // No GraphQL read that reads one is kept (provisa/api/http_graphql.py).
         None
     }
 }
@@ -83,16 +84,21 @@ impl Adapter {
         let (started, at) = (Instant::now(), SystemTime::now());
         let Some(front) = self.front() else { return Outcome::Python };
         let Some(ask) = Ask::read(request) else { return Outcome::Python };
+        let answers = front.answers(ask.surface);
         let stopping = pin!(self.stopping.notified());
-        let mut limits = Limits { until: started + front.timeout, client, stopping, over: false };
-        let mut sending = Sending::new(Http::new(&front, ask.headers.origin, close));
+        let mut limits = Limits { until: started + answers.timeout, client, stopping, over: false };
+        let mut sending = Sending::new(Http::new(&front, answers, ask.headers.origin, close));
         match self.read(&front, &ask, started, &mut limits, &mut sending).await {
             Ok(Read { org, whole, reads, rows, cached, tracer }) => Outcome::Answer(Answer {
                 document: if whole { sending.document() } else { sending.sent() },
                 bytes: if whole { sending.rest() } else { Vec::new() },
                 whole,
                 org,
-                line: front.access_log.then_some(LogLine { client: from, status: 200 }),
+                line: front.access_log.then_some(LogLine {
+                    client: from,
+                    path: ask.surface.path(),
+                    status: 200,
+                }),
                 trace: tracer.map(|tracer| {
                     let (host, agent) = (ask.headers.host.map(Into::into), ask.headers.agent.map(Into::into));
                     (tracer, Seen { client: from, dialled, host, agent, at, took: Duration::ZERO, reads, rows, cached })
@@ -131,6 +137,9 @@ impl Adapter {
                 let at = SystemTime::now();
                 let fields = fields.iter().map(|field| judged(&field.replicas, at));
                 fields.collect::<Option<Vec<_>>>().ok_or(Short::Python)?
+            }
+            Reads::Statement(statement) => {
+                vec![judged(&statement.read.replicas, SystemTime::now()).ok_or(Short::Python)?]
             }
             Reads::Cached(_) => Vec::new(),
         };
@@ -171,6 +180,17 @@ impl Adapter {
         }
         let fields = match &plan.served.reads {
             Reads::Fields(fields) => fields,
+            Reads::Statement(statement) => {
+                self.asked(&caller.org.id, &plan.destination.source_id);
+                let values = Values { body: &ask.body, caller: &caller, constants: &statement.constants };
+                let judged = judged.pop().expect("a statement's replicas are judged once");
+                let (rows, took) = self
+                    .statement(statement, &values, judged, front.batch_rows, started, limits, sending)
+                    .await?;
+                let tracer = plan.served.tracer.clone();
+                let org = caller.org.id.clone();
+                return Ok(Read { org, whole: true, reads: vec![took], rows, cached: None, tracer });
+            }
             Reads::Cached(cached) => return self.hit(cached, &plan.served, caller, started, limits, sending).await,
         };
         // Its source is in use, and keeps what is known of its indexes (REQ-2404).
@@ -319,6 +339,8 @@ impl Adapter {
                 user_id: front.anonymous.clone(),
                 // As it was sent: what Python makes of it is the plan's.
                 role: headers.roles.unwrap_or_default().into(),
+                // Python keeps no read of a session variable this caller's request binds.
+                session: Arc::new([]),
             });
         };
         let header = headers.authorization?;
@@ -334,7 +356,12 @@ impl Adapter {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs().try_into().ok()?;
         let serving = Serving { rules: secured.rules, model: *model };
         let principal: Arc<Principal> = secured.principals.settle(found, reading, serving, now)?;
-        Some(Caller { org: org.clone(), user_id: principal.user_id.clone(), role: principal.role_id.clone() })
+        Some(Caller {
+            org: org.clone(),
+            user_id: principal.user_id.clone(),
+            role: principal.role_id.clone(),
+            session: principal.session.clone(),
+        })
     }
 }
 
@@ -365,7 +392,7 @@ pub(crate) struct Read {
     pub tracer: Option<Arc<dyn Tracer>>,
 }
 
-/// A caller of the GraphQL front, as the core takes it.
+/// A caller, as the core takes it.
 pub(crate) type Caller = crate::core::Caller<Served>;
 
 #[cfg(test)]

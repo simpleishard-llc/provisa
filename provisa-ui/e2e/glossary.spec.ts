@@ -10,6 +10,7 @@
 
 import { test, expect } from "./coverage";
 import type { Page } from "@playwright/test";
+import { clickHeadAction, revealHeadAction } from "./source-to-query-helpers";
 
 /**
  * REQ-1387: admin business-glossary curation, end to end against the real backend.
@@ -81,7 +82,7 @@ async function selectTerm(page: Page, name: string) {
 
 /** Open the term shown as one form. */
 async function editTerm(page: Page) {
-  await page.getByTestId("glossary-edit-btn").click();
+  await clickHeadAction(page.getByTestId("glossary-edit-btn"));
   await expect(page.getByTestId("glossary-edit-form")).toBeVisible(ROUND_TRIP);
 }
 
@@ -217,6 +218,7 @@ test.describe("REQ-1387 glossary curation", () => {
     // REQ-1643: a term with a relationship cannot be deleted -- the button is disabled and the
     // hint says why. (The abstract term has no refs; the edge alone is enough to block it.)
     await expect(page.getByTestId("glossary-delete-btn")).toBeDisabled();
+    await revealHeadAction(page.getByTestId("glossary-delete-btn"));
     await page.getByTestId("glossary-delete-btn").hover({ force: true });
     await expect(
       page.getByText("This term is grounded in columns or has relationships", { exact: false }),

@@ -177,9 +177,11 @@ OF_THE_RUN = frozenset(
 )
 
 
-def check_answer(plan: Any, *, cached: bool) -> None:
+def check_answer(plan: Any, *, cached: bool, probed: bool = False) -> None:
     """Whether the field's answer is one statement's and nothing more, or one the response cache
-    keeps (``cached``), and the role's."""
+    keeps (``cached``), and the role's. ``probed``: the front answers a read whose rows are measured
+    against the delivery threshold on its own source (``engine_landing``, REQ-1224) only while they
+    fit it, so ``auto_deliver`` alone does not make it Python's."""
     if not cached:
         if plan.replicas_by_facts is None:
             raise Pythons("more than the replica facts decides whether its replicas answer it")
@@ -193,6 +195,8 @@ def check_answer(plan: Any, *, cached: bool) -> None:
             continue  # REQ-2404: judged by the replica facts on each request (judged_replicas)
         if name == "warnings" and not cached and only_old_copies(plan.warnings):
             continue  # what the adapter says itself, while it is so (core/replicas.rs)
+        if name == "auto_deliver" and probed and plan.engine_landing is not None:
+            continue
         raise Pythons(f"its plan has {name}")
     # A view is read in its tables' place until its refresh time passes, which moves no epoch:
     # from then on the record of a cached answer names the tables' sources, not the view's.
@@ -306,9 +310,11 @@ def owed(record: AuditRecord) -> AuditRecord | None:
     return record if record.is_read else None
 
 
-def template(org_id: str, plans: list[Any], *, cached: bool) -> ServedTemplate | None:
+def template(
+    org_id: str, plans: list[Any], *, cached: bool, transport: str, whole: bool
+) -> ServedTemplate | None:
     """What the server span and the metrics of each request of the read are written from: this
-    request's. None when neither is."""
+    request's. None when neither is. ``whole``: Python writes its answer as one message."""
     from provisa.api import otel_setup
     from provisa.observability.request_facts import NO_ENGINE
 
@@ -328,7 +334,7 @@ def template(org_id: str, plans: list[Any], *, cached: bool) -> ServedTemplate |
         )
     if span is None and not statements:
         return None
-    return otel_setup.ServedTemplate(org_id, span, statements)
+    return otel_setup.ServedTemplate(org_id, span, statements, transport, whole)
 
 
 def run_by_python(driver: Any) -> bool:

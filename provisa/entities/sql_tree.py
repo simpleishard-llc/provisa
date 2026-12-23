@@ -429,14 +429,19 @@ def value_expr(
     column_rules: Iterable[str],
     raw: exp.Expr,
 ) -> exp.Expr:
-    """``raw``'s normalized value as a value of ``role`` (of kind
-    ``key_space``) compares it; an alias of a name is matched as the name it stands for."""
-    rules = effective_rules(entity.rules_for(role, key_space), column_rules)
-    normalized = normalize_expr(raw, rules)
-    if role != "name" or not entity.aliases:
-        return normalized
+    """``raw``'s normalized value as a value of ``role`` (of kind ``key_space``) compares it: its
+    own (REQ-2281 amended 2026-12-14); a build matches an alias as the name it stands for
+    (:func:`matched_name`)."""
+    return normalize_expr(raw, effective_rules(entity.rules_for(role, key_space), column_rules))
+
+
+def matched_name(entity: Entity, name: exp.Expr) -> exp.Expr:
+    """The name ``name``, a name of ``entity`` normalized, is matched as: the one a steward's alias
+    says it stands for, else itself."""
+    if not entity.aliases:
+        return name
     whens = [
         exp.If(this=lit(alias), true=lit(canonical))
         for alias, canonical in sorted(entity.aliases.items())
     ]
-    return exp.Case(this=normalized, ifs=whens, default=normalized.copy())
+    return exp.Case(this=name, ifs=whens, default=name.copy())

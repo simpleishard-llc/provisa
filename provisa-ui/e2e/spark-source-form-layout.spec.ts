@@ -14,6 +14,7 @@
 
 import { test, expect } from "./coverage";
 import type { Page } from "@playwright/test";
+import { clickHeadAction } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 240_000 });
 
@@ -124,7 +125,7 @@ for (const width of [1280, 1900]) {
     await page.goto(`/sources?expanded=${SOURCE}`);
     await expect(page.getByTestId("source-read")).toBeVisible({ timeout: 90_000 });
     await shot("read");
-    await page.getByTestId("source-detail-edit").click();
+    await clickHeadAction(page.getByTestId("source-detail-edit"));
     await expect(page.getByTestId("sources-edit-submit")).toBeVisible();
     for (const section of ["overview", "authentication", "load", "governance"]) {
       const tab = page.getByTestId(`source-section-${section}`);

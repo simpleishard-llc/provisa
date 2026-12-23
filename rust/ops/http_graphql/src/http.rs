@@ -6,7 +6,30 @@ use crate::json;
 const MAX_BODY: u64 = 1024 * 1024;
 /// A head longer than this is Python's to take or refuse.
 const MAX_HEAD: usize = 64 * 1024;
-const PATH: &str = "/data/graphql";
+
+/// The front a request is of, by its path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    GraphQl,
+    /// SQL over HTTP: one statement and the values of its placeholders.
+    Sql,
+}
+
+impl Surface {
+    pub const ALL: [Self; 2] = [Self::GraphQl, Self::Sql];
+
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::GraphQl => "/data/graphql",
+            Self::Sql => "/data/sql",
+        }
+    }
+
+    pub fn at(path: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|surface| surface.path() == path)
+    }
+}
+
 /// Names the failure of a kept read Python is to raise: its value is the adapter's own secret and
 /// the failure's number, so one a client sends says nothing.
 pub const FAILURE_HEADER: &str = "x-provisa-kept-failure";
@@ -26,7 +49,7 @@ pub enum Next {
         head_only: bool,
         /// The client asked for the connection to be closed after the answer.
         close: bool,
-        /// Worth reading whole: a `POST /data/graphql` with a body within `MAX_BODY`.
+        /// Worth reading whole: a `POST` to a front's path with a body within `MAX_BODY`.
         ask: bool,
     },
 }
@@ -132,7 +155,7 @@ pub fn next(read: &[u8]) -> Next {
         length,
         head_only: head.method == "HEAD",
         close,
-        ask: head.method == "POST" && head.target == PATH && body.is_some_and(|b| b <= MAX_BODY),
+        ask: head.method == "POST" && Surface::at(head.target).is_some() && body.is_some_and(|b| b <= MAX_BODY),
     }
 }
 
@@ -180,10 +203,11 @@ impl<'a> Headers<'a> {
     }
 }
 
-/// What a kept plan may answer: a plain GraphQL read asked for as JSON, with nothing about it only
-/// Python knows.
+/// What a kept plan may answer: a plain read asked for as JSON, with nothing about it only Python
+/// knows.
 #[derive(Debug)]
 pub struct Ask<'a> {
+    pub surface: Surface,
     pub headers: Headers<'a>,
     pub body: json::Body<'a>,
 }
@@ -192,14 +216,36 @@ impl<'a> Ask<'a> {
     /// None when the request, head and body, is Python's.
     pub fn read(request: &'a [u8]) -> Option<Self> {
         let Parsed::Head(head) = parse(request) else { return None };
-        let body = json::body(&request[head.length..])?;
-        Self::of(&head.headers, body)
+        Self::of(Surface::at(head.target)?, &head.headers, &request[head.length..])
     }
 
     /// As `read`, from a request's headers (names in any case) and body apart.
-    pub fn of(headers: &[(&'a str, &'a str)], body: json::Body<'a>) -> Option<Self> {
-        Some(Self { headers: Headers::of(headers, plain_json)?, body })
+    pub fn of(surface: Surface, sent: &[(&'a str, &'a str)], body: &'a [u8]) -> Option<Self> {
+        let headers = Headers::of(sent, plain_json)?;
+        let body = match surface {
+            Surface::GraphQl => json::body(body)?,
+            Surface::Sql => {
+                if !says_json(sent) {
+                    return None;
+                }
+                let (body, role) = json::sql(body)?;
+                // The body's role is the header's, in the header's words, or Python's to judge
+                // (api/acting_role.py).
+                if role.is_some_and(|role| headers.roles != Some(&*role)) {
+                    return None;
+                }
+                body
+            }
+        };
+        Some(Self { surface, headers, body })
     }
+}
+
+/// Whether the body is said once to be JSON: FastAPI reads no other as the request's fields.
+fn says_json(headers: &[(&str, &str)]) -> bool {
+    let mut said = headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+    let (Some((_, kind)), None) = (said.next(), said.next()) else { return false };
+    kind.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("application/json")
 }
 
 /// Whether what is accepted is JSON and no other form Provisa writes an answer in.
@@ -289,5 +335,30 @@ mod tests {
             let given = request(&format!("{ASK}\r\n{header}"), body);
             assert_eq!(Ask::read(&given).is_some(), read, "{header}");
         }
+    }
+
+    #[test]
+    fn a_statement_is_read_when_its_body_is_said_to_be_json() {
+        const SQL: &str = "POST /data/sql HTTP/1.1\r\nHost: a.example";
+        let (plain, named) = (r#"{"sql":"SELECT 1"}"#, r#"{"sql":"SELECT 1","role":"analyst"}"#);
+        let json = "Content-Type: application/json";
+        for (headers, body, read) in [
+            (json, plain, true),
+            ("content-type: Application/JSON; charset=utf-8", plain, true),
+            ("Accept: */*", plain, false),
+            ("Content-Type: text/plain", plain, false),
+            ("Content-Type: application/json\r\nContent-Type: application/json", plain, false),
+            (json, named, false),
+            ("Content-Type: application/json\r\nX-Provisa-Role: analyst", named, true),
+            ("Content-Type: application/json\r\nX-Provisa-Role: clerk", named, false),
+            ("Content-Type: application/json\r\nX-Provisa-Stats: true", plain, false),
+            (json, r#"{"query":"{ a }"}"#, false),
+        ] {
+            let given = request(&format!("{SQL}\r\n{headers}"), body);
+            assert!(matches!(next(&given), Next::Request { ask: true, .. }));
+            assert_eq!(Ask::read(&given).is_some(), read, "{headers} {body}");
+        }
+        let stated = request(&format!("POST /data/sql/statements HTTP/1.1\r\n{json}"), plain);
+        assert!(matches!(next(&stated), Next::Request { ask: false, .. }));
     }
 }

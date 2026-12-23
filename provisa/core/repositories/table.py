@@ -811,6 +811,7 @@ async def _upsert(
         "cache_ttl": getattr(table, "cache_ttl", None),
         "role_ttl": dict(table.role_ttl),  # REQ-1907
         "root_fields": dict(table.root_fields),  # REQ-194, REQ-627
+        "log": None if table.log is None else table.log.model_dump(),  # REQ-2451
         "pagination": paging_row(table.pagination),  # REQ-318
         "arguments": dict(table.arguments) or None,  # REQ-2061
         "landing_filter": table.landing_filter,  # REQ-2062
@@ -881,6 +882,7 @@ async def _upsert(
         "cache_ttl",  # REQ-1865
         "role_ttl",  # REQ-1907
         "root_fields",  # REQ-194, REQ-627
+        "log",  # REQ-2451
         "pagination",  # REQ-318
         "arguments",  # REQ-2061
         "landing_filter",  # REQ-2062
@@ -1242,6 +1244,7 @@ async def _upsert(
 KEPT_ON_FORM_EDIT: tuple[str, ...] = (
     "approval_hook",  # REQ-204: kept unless the form carries it (TableInput.approval_hook)
     "hot",
+    "log",  # REQ-2451: kept unless the form carries it (TableInput.log)
     "promotions",
     "relay_pagination",
     "root_fields",  # REQ-627: kept unless the form carries it (TableInput.root_fields)
@@ -1280,6 +1283,10 @@ async def keep_unedited(conn: "Connection", table: Table) -> Table:
     ]
     kept: dict[str, Any] = {name: stored[name] for name in KEPT_ON_FORM_EDIT}
     kept["promotions"] = list(kept["promotions"])
+    if kept["log"] is not None:
+        from provisa.core.table_log import TableLog
+
+        kept["log"] = TableLog.model_validate(kept["log"])
     # REQ-2281: who adopted an entity's records, and when, is no field of the form; a view no
     # longer materialized is no golden record.
     if stored["golden_record"] is not None and table.view_sql and table.materialize:

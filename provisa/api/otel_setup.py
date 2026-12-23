@@ -795,6 +795,11 @@ class ServedTemplate:  # REQ-2404, REQ-1910
     span: tuple[str, dict[str, Any]] | None
     #: In the order they ran; empty where no collector is sent metrics.
     statements: tuple[ServedStatement, ...]
+    #: What they are counted under: the request's (``otel_compat.request_transport``).
+    transport: str
+    #: Whether the answer is written as one message. Python writes that one once the request is over
+    #: (``core.request_thread``), so its span ends outside the org; a streamed one's ends in it.
+    whole: bool
 
 
 def served_span() -> "tuple[str, dict[str, Any]] | None":  # REQ-2404, REQ-1910
@@ -832,7 +837,7 @@ def record_served(
 
     span = None
     if template.span is not None:
-        # Begun outside the org, as a request's is: only its end is the org's.
+        # Begun outside the org, as a request's is: only a streamed answer's end is the org's.
         span = _served_span(template.span, client, server, host, agent, began_ns)
         span.set_attribute("db.row_count", rows)
         if cached_ns is not None:
@@ -842,16 +847,18 @@ def record_served(
     try:
         for statement, read_ns in zip(template.statements, reads_ns):
             record_query(
-                transport="graphql",
+                transport=template.transport,
                 route=statement.route,
                 engine=statement.engine,
                 status_code=200,
                 duration_ms=read_ns / 1e6,
             )
-        if span is not None:
+        if span is not None and not template.whole:
             span.end(end_time=began_ns + took_ns)
     finally:
         reset_current_org(token)
+    if span is not None and template.whole:
+        span.end(end_time=began_ns + took_ns)
 
 
 def _served_span(

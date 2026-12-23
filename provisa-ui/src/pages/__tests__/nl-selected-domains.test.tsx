@@ -41,7 +41,9 @@ vi.mock("@uiw/react-codemirror", () => ({
 }));
 vi.mock("@codemirror/lang-sql", () => ({ sql: () => [], PostgreSQL: {} }));
 vi.mock("@codemirror/theme-one-dark", () => ({ oneDark: [] }));
-vi.mock("@codemirror/view", () => ({ EditorView: { lineWrapping: [] } }));
+vi.mock("@codemirror/view", () => ({
+  EditorView: { lineWrapping: [], decorations: { of: () => [] } },
+}));
 
 // The navbar narrowed to "sales": the selection both NL entry points must send.
 const SELECTED = new Set(["sales"]);
@@ -54,7 +56,12 @@ vi.mock("../../lib/viewDomains", async (importOriginal) => ({
 // effect that depends on it, and one whose answer re-renders the page then runs without end.
 const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../../context/DomainFilterContext", () => ({
-  useDomainFilter: () => ({ checkedDomains }),
+  useDomainFilter: () => ({
+    checkedDomains,
+    domains: [],
+    domainsEnabled: true,
+    domainsPending: false,
+  }),
 }));
 
 vi.mock("../../context/AuthContext", () => ({
