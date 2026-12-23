@@ -157,10 +157,16 @@ def _relation(command: dict, rows: list[dict], yields: list[str], alias: exp.Tab
     if not rows:
         empty = exp.select(*[exp.Cast(this=exp.Null(), to=t) for t in types]).where(exp.false())
         return exp.Subquery(this=empty, alias=alias)
+
+    def cell(value: Any, to: exp.DataType) -> exp.Expression:
+        if isinstance(value, list) and to.is_type("json", "jsonb"):
+            return exp.Literal.string(json.dumps(value, default=str))  # one JSON value, no array
+        return _cell(value)
+
     tuples = [
         exp.Tuple(
             expressions=[
-                exp.Cast(this=_cell(row.get(c)), to=t) if i == 0 else _cell(row.get(c))
+                exp.Cast(this=cell(row.get(c), t), to=t) if i == 0 else cell(row.get(c), t)
                 for c, t in zip(yields, types, strict=True)
             ]
         )

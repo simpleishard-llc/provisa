@@ -276,17 +276,21 @@ async def project(
     for rm in caller.relationships.values():
         if rm.rel_type not in types:
             continue
-        if rm.source_label not in labels or rm.target_label not in labels:
+        # A relationship names its ends by their node types; the projection holds nodes by label,
+        # which for a domain's table is two ("Shop:Orders").
+        source_label = caller.nodes[rm.source_label].label
+        target_label = caller.nodes[rm.target_label].label
+        if source_label not in labels or target_label not in labels:
             continue
         kind, orientation = types[rm.rel_type]
         orientations[kind] = orientation
         cypher = (
-            f"MATCH (a:{quoted(rm.source_label)})-[:{quoted(rm.rel_type)}]->"
-            f"(b:{quoted(rm.target_label)}) RETURN a._id AS source, b._id AS target"
+            f"MATCH (a:{quoted(source_label)})-[:{quoted(rm.rel_type)}]->"
+            f"(b:{quoted(target_label)}) RETURN a._id AS source, b._id AS target"
         )
         for row in await read(state, role, cypher, {}):
-            source = nodes.identity(rm.source_label, compound[rm.source_label], row["source"])
-            target = nodes.identity(rm.target_label, compound[rm.target_label], row["target"])
+            source = nodes.identity(source_label, compound[source_label], row["source"])
+            target = nodes.identity(target_label, compound[target_label], row["target"])
             if source in ids and target in ids:
                 _connect(graph, ids[source], ids[target], kind, orientation)
     for kind, _orientation in types.values():

@@ -421,6 +421,11 @@ class TranslatorExprContext:
         if isinstance(obj, exp.Anonymous) and obj.name.lower() == AS_NODE.lower():
             # gds.util.asNode(id).name (REQ-2448): a property of the node's JSON object.
             return self._json_node_property(obj, name, list(t._lm.nodes))
+        if isinstance(obj, exp.Column) and self._holds_json_map(obj.name):
+            # A map a command answered (REQ-2448): its key, as JSON, which the answer decodes.
+            from provisa.gql.expr_visitor import _element_or_map_key
+
+            return exp.Paren(this=_element_or_map_key(obj, name))
         if (
             isinstance(obj, exp.Column)
             and obj.table
@@ -863,6 +868,11 @@ class TranslatorExprContext:
         labels = self._t._element_list_types(expr)
         return union_type(name, labels, self._t._lm) if labels else None
 
+    def _holds_json_map(self, var: str) -> bool:
+        """Whether ``var`` is held as one JSON value whose keys are read from that JSON: not an
+        UNWIND's map, whose keys are read by their own types."""
+        return var in self._t._json_value_vars and var not in self._t._map_unwind_vars
+
     def is_json_value(self, expr: CypherExpr) -> bool:
         from provisa.gql.expr_ast import Index, Paren
 
@@ -879,6 +889,12 @@ class TranslatorExprContext:
         ):
             # A key of a map a WITH carries out of collected maps (resolve_property): its JSON.
             return True
+        if isinstance(expr, Property):
+            # A key of a map a command answered, at any depth: its JSON.
+            inner = expr.obj
+            while isinstance(inner, Property):
+                inner = inner.obj
+            return isinstance(inner, Variable) and self._holds_json_map(inner.name)
         return isinstance(expr, Variable) and expr.name in self._t._json_value_vars
 
     def holds_list_items(self, expr: CypherExpr) -> bool:

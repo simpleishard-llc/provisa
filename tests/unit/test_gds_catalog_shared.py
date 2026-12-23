@@ -20,6 +20,8 @@ Two workers are two handles on two engines of one control-plane database
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 from datetime import UTC, datetime, timedelta
 
 import networkx as nx
@@ -160,7 +162,8 @@ async def test_a_graph_projected_as_its_session_ended_is_not_held(worker):  # no
         pass  # the session's row
     async with _bound(worker) as held:
         assert not held.locked
-        await graph_session.clear(worker, "ada")
+        # Another request's clear: no session is bound where it runs.
+        await asyncio.create_task(graph_session.clear(worker, "ada"), context=contextvars.Context())
         with pytest.raises(ApiError) as caught:
             await catalog.add(worker, _projected())
     assert caught.value.code == "gds.graph_session_ended"

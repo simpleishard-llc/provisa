@@ -240,7 +240,9 @@ async def govern_action_rows(
         raise ApiError(502, "actions.response_off_contract", problem, action=action["name"])
 
     from provisa.cache.values_cte import InlineRows, with_values_ctes
+    from provisa.compiler.naming import apply_sql_name
     from provisa.compiler.stage2 import govern
+    from provisa.core.ir_types import to_ir
     from provisa.executor.declared_rows import engine_rows
     from provisa.pgwire._pipeline import resolve_settings
 
@@ -263,9 +265,24 @@ async def govern_action_rows(
         )
     ).from_(exp.table_(rel, quoted=True))
     given = engine_rows(rows, {c["name"]: c["type"] for c in cols})
-    governed = with_values_ctes(
-        govern(read, gov), {rel: InlineRows(rows=given, column_names=names)}
+    # The governed relation reads its source's columns by their SQL names, as it does a table's. A
+    # column declared JSON is typed so, its value written as JSON, and is read back as the map,
+    # list or value it is, not as its text.
+    as_json = {c["name"] for c in cols if to_ir(c["type"]) == "json"}
+    inline = InlineRows(
+        rows=[
+            {
+                apply_sql_name(n): json.dumps(value)
+                if n in as_json and value is not None
+                else value
+                for n, value in row.items()
+            }
+            for row in given
+        ],
+        column_names=[apply_sql_name(n) for n in names],
+        column_types={apply_sql_name(n): "json" for n in as_json},
     )
+    governed = with_values_ctes(govern(read, gov), {rel: inline})
     from provisa.core.request_context import session_vars_for
 
     resolved = resolve_settings(governed, session_vars_for(state.roles.get(role_id)))  # REQ-1682

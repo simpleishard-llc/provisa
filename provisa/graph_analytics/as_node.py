@@ -183,18 +183,20 @@ def _beside(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr |
 
 
 def _looked_up(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr:
-    """The node as a lookup of ``found`` by the id ``call`` is given."""
-    if not found:
-        return _json(None)
+    """The node as a lookup of ``found`` by the id ``call`` is given: none of it with nothing
+    found, yet the argument stays in the statement, whose parameters are bound by number."""
     lookup = exp.Values(
         expressions=[
             exp.Tuple(
                 expressions=[
-                    exp.Cast(this=exp.Literal.number(i), to=exp.DataType.build("BIGINT")),
+                    exp.Cast(
+                        this=exp.Null() if i is None else exp.Literal.number(i),
+                        to=exp.DataType.build("BIGINT"),
+                    ),
                     _json(node),
                 ]
             )
-            for i, node in sorted(found.items())
+            for i, node in (sorted(found.items()) or [(None, None)])
         ],
         alias=exp.TableAlias(
             this=exp.to_identifier("_nodes"),
