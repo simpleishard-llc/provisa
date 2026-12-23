@@ -76,6 +76,7 @@ import { SplitPane } from "../components/list/SplitPane";
 import { useListSelection } from "../components/list/listSelection";
 import { ListBulkBar } from "../components/list/ListBulkBar";
 import { CountStrip } from "../components/list/CountStrip";
+import { FilterLine } from "../components/list/FilterLine";
 import { statusNarrowing, useStatusFilter } from "../components/list/statusFilter";
 import { LIFECYCLE_STATUSES, STATUS_COLOUR } from "../types/lifecycle";
 import type { SharingProduct } from "./data-products/tabs/RelatedTab";
@@ -688,10 +689,33 @@ export function DataProductsPage() {
     <div className="page page-sticky-head" data-tour="data-products-content">
       <div className="page-header">
         <PageTitle icon={Package}>{t("dataProductsTab.title")}</PageTitle>
-        <FilterInput
-          value={search}
-          onChange={updateSearch}
-          placeholder={t("dataProductsTab.filterPlaceholder")}
+        {/* REQ-2277 (amended 2026-12-22): the status pills on the filter's line. */}
+        <FilterLine
+          filter={
+            <FilterInput
+              value={search}
+              onChange={updateSearch}
+              placeholder={t("dataProductsTab.filterPlaceholder")}
+            />
+          }
+          counts={
+            !(loading && dataProducts.length === 0) && (
+              <CountStrip
+                items={countedProducts}
+                status={{
+                  of: productStatusOf,
+                  values: LIFECYCLE_STATUSES.map((st) => ({
+                    value: st,
+                    label: t(`dataProductsTab.status_${st}`),
+                    color: STATUS_COLOUR[st],
+                  })),
+                  active: productStatus,
+                  onSelect: setProductStatus,
+                }}
+                testId="data-products-counts"
+              />
+            )
+          }
         />
         <PageActions>
           {/* Hidden while its form is open: the form ends with Save and Cancel. */}
@@ -774,20 +798,6 @@ export function DataProductsPage() {
             }}
             list={
               <>
-                <CountStrip
-                  items={countedProducts}
-                  status={{
-                    of: productStatusOf,
-                    values: LIFECYCLE_STATUSES.map((st) => ({
-                      value: st,
-                      label: t(`dataProductsTab.status_${st}`),
-                      color: STATUS_COLOUR[st],
-                    })),
-                    active: productStatus,
-                    onSelect: setProductStatus,
-                  }}
-                  testId="data-products-counts"
-                />
                 {/* REQ-1327: the bulk bar and the row checkboxes are for a holder of data_product_rw. */}
                 {canEdit && (
                   <ListBulkBar

@@ -40,7 +40,11 @@ import { useDomains } from "../../hooks/useAdminQueries";
 import { FieldGroup, FormField, FormLayout } from "../form/FormLayout";
 import { assignableDomainIds } from "../../lib/internalDomains";
 import { notifySuccess } from "../../lib/notifySuccess";
+import { CountStrip } from "../list/CountStrip";
+import { FilterLine } from "../list/FilterLine";
 import { ListHead, ListItems, ListPager, ListRow, ListTable } from "../list/ListTable";
+import { FilterInput } from "./FilterInput";
+import { matchesQuery } from "../../lib/searchItems";
 import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 
 const EMPTY_OVERRIDE: SourceOverride = {
@@ -491,13 +495,28 @@ function TextProposals({ proposals }: { proposals: ImportTextProposal[] }) {
       sortValue: (p) => p.proposal.columns.filter((c) => c.ticked).length,
     },
   ];
-  const sortGroup = useListSortGroup(proposals, columns, "import-text-proposals");
+  // REQ-2277 rule 12: a management list's count strip, on its filter box's line (amended
+  // 2026-12-22). A proposal has no status, so the strip counts the tables shown.
+  const [query, setQuery] = useState("");
+  const shown = proposals.filter((p) => matchesQuery([proposalKey(p)], query));
+  const sortGroup = useListSortGroup(shown, columns, "import-text-proposals");
   return (
     <Stack gap="xs" data-testid="import-text-proposals">
       <Title order={4}>{t("importTab.textProposalsHeading", { count: proposals.length })}</Title>
       <Text size="xs" c="dimmed">
         {t("importTab.textProposalsHelp")}
       </Text>
+      <FilterLine
+        filter={
+          <FilterInput
+            value={query}
+            onChange={setQuery}
+            testId="import-text-proposals-filter"
+            remember={false}
+          />
+        }
+        counts={<CountStrip items={shown} testId="import-text-proposals-counts" />}
+      />
       <ListTable testId="import-text-proposals-list">
         <ListHead sortGroup={sortGroup} columns={[{ col: "table" }, { col: "columns" }]} />
         <Table.Tbody>

@@ -8,8 +8,9 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2425: the one pin control keeps the current item in the signed-in person's pins on the
-// server, under its label; with nothing to pin it is idle, and where nobody signs in it is not shown.
+// REQ-2425: the one pin control keeps the current item in the person's pins on the server, under
+// its label; with nothing to pin it is idle. Where nobody signs in it shows and pins too: the server
+// keeps those pins under the dev identity (REQ-2425 amended 2026-12-21).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
@@ -60,8 +61,20 @@ describe("PinButton", () => {
     expect(screen.getByTestId("pin")).toBeDisabled();
   });
 
-  it("is not shown where nobody signs in", () => {
+  it("is shown and pins where nobody signs in", async () => {
+    // REQ-2425 amended 2026-12-21: with sign-in off the dev keeps pins (the server names them dev).
     auth.authEnabled = false;
+    createPin.mockResolvedValue({
+      id: 2,
+      kind: "query",
+      label: "Q",
+      language: "sql",
+      text: "select 1",
+      objectId: null,
+      createdAt: "2026-12-21T00:00:00Z",
+      available: true,
+      target: null,
+    });
     render(
       <PinButton
         label="Q"
@@ -69,6 +82,13 @@ describe("PinButton", () => {
         data-testid="pin"
       />,
     );
-    expect(screen.queryByTestId("pin")).toBeNull();
+    fireEvent.click(screen.getByTestId("pin"));
+    await waitFor(() =>
+      expect(createPin).toHaveBeenCalledWith("Q", {
+        kind: "query",
+        language: "sql",
+        text: "select 1",
+      }),
+    );
   });
 });

@@ -313,6 +313,49 @@ def test_a_date_past_pythons_calendar_is_exact_on_provisa(
 
 
 @pytest.mark.parametrize(
+    ("table", "column", "label", "written"),
+    [
+        (
+            "ty_array",
+            "c_timestamptz_arr",
+            "edges",
+            '["2020-01-02T03:04:05.123456+00:00", "infinity", "-infinity", null]',
+        ),
+        (
+            "ty_array",
+            "c_timestamptz_arr",
+            "dst",
+            '["2024-03-10T06:59:59.999999+00:00", "2024-11-03T06:00:00+00:00"]',
+        ),
+        (
+            "ty_array",
+            "c_timestamp_arr",
+            "edges",
+            '["2020-01-02T03:04:05.123456", "infinity", null]',
+        ),
+        (
+            "ty_array_each",
+            "a_timestamptz",
+            "first_and_null",
+            '["2020-01-02T03:04:05.123456+00:00", null]',
+        ),
+        ("ty_array_each", "a_timestamp", "first_and_null", '["2020-01-02T03:04:05.123456", null]'),
+    ],
+)
+def test_a_timestamp_array_element_is_written_as_its_scalar_column_on_provisa(
+    results: dict[str, tc.ProductResult], table: str, column: str, label: str, written: str
+) -> None:
+    """Each element as the scalar timestamp or timestamptz column writes it (REQ-1908, REQ-2171):
+    infinity and -infinity kept, an instant in UTC with its +00:00, no trailing zeros."""
+    got = next(
+        v
+        for v in results["provisa"].values
+        if (v.table, v.column, v.label) == (table, column, label)
+    )
+    assert (got.grade, got.detail) == (tc.CHANGED, written), got
+
+
+@pytest.mark.parametrize(
     ("table", "columns"),
     [
         ("ty_datetime", ("c_date", "c_time", "c_timestamp", "c_timestamptz")),

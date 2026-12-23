@@ -14,7 +14,10 @@
 // status, held in the URL (statusFilter.ts `useStatusFilter`) so a link shows the list as it was
 // shared, and the filter is a narrowing like any other (`statusNarrowing`), so a detail it hides says why (rule 9).
 // An optional trend line is a small SVG the strip draws itself: no chart library.
-// countStripGuard holds every management list to it.
+// A status no row has shows no chip, unless it is the one selected (REQ-2277, amended 2026-12-20:
+// a selection is never hidden from under the reader); it comes back when its count rises.
+// The strip sits on its filter box's line (FilterLine, amended 2026-12-22).
+// countStripGuard holds every management list to it, filterLineGuard every strip to its line.
 
 import { Chip, Group, Text } from "@mantine/core";
 import type { MantineColor } from "@mantine/core";
@@ -81,8 +84,8 @@ export function CountStrip<T>({ items, status, trend, testId }: CountStripProps<
   return (
     <Group
       gap="xs"
-      mb="xs"
       wrap="wrap"
+      className="count-strip"
       role="group"
       aria-label={t("countStrip.label")}
       data-testid={testId}
@@ -99,20 +102,22 @@ export function CountStrip<T>({ items, status, trend, testId }: CountStripProps<
             {t("countStrip.all")}
             <Count n={items.length} />
           </Chip>
-          {status.values.map((s) => (
-            <Chip
-              key={s.value}
-              size="xs"
-              color={s.color}
-              checked={status.active === s.value}
-              onChange={() => status.onSelect(status.active === s.value ? "" : s.value)}
-              data-status={s.value}
-              wrapperProps={{ "data-testid": `${testId}-${s.value}` }}
-            >
-              {s.label}
-              <Count n={counts.get(s.value) ?? 0} />
-            </Chip>
-          ))}
+          {status.values
+            .filter((s) => (counts.get(s.value) ?? 0) > 0 || status.active === s.value)
+            .map((s) => (
+              <Chip
+                key={s.value}
+                size="xs"
+                color={s.color}
+                checked={status.active === s.value}
+                onChange={() => status.onSelect(status.active === s.value ? "" : s.value)}
+                data-status={s.value}
+                wrapperProps={{ "data-testid": `${testId}-${s.value}` }}
+              >
+                {s.label}
+                <Count n={counts.get(s.value) ?? 0} />
+              </Chip>
+            ))}
         </>
       ) : (
         <Text size="sm" c="dimmed" data-testid={`${testId}-total`}>
