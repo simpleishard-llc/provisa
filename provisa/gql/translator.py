@@ -1788,7 +1788,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         element_lists = {
             (i.alias or i.name).lower()
             for i in (self._ast.return_clause.items if self._ast.return_clause else [])
-            if self._is_element_list(i.expression)
+            if self._is_element_list(i.expression) or self._collects_json_keys(i.expression)
         }
         for projection in select.expressions:
             name = projection.alias_or_name
@@ -1806,6 +1806,17 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_LIST
             elif _json_valued(projection, self._json_value_vars) == "value":
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_VALUE
+
+    def _collects_json_keys(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a collect() of a key held as its JSON (REQ-2448): of a map a command
+        answered, or a property of no one type of the node an id is."""
+        return (
+            isinstance(expr, FunctionCall)
+            and expr.name.lower() == "collect"
+            and len(expr.args) == 1
+            and isinstance(expr.args[0], Property)
+            and self._temporal_context().is_json_value(expr.args[0])
+        )
 
     def _is_element_list(self, expr: CypherExpr) -> bool:
         """Whether ``expr`` is a list of graph elements as their JSON values: collect(x) of a

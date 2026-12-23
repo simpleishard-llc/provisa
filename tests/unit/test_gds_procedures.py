@@ -21,7 +21,9 @@ every pet; ``dog_reader`` reads only the dogs, as a row rule would serve them.
 
 from __future__ import annotations
 
+import sys
 from contextlib import contextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 
 import duckdb
@@ -100,6 +102,8 @@ def reads():
         " (3, 'tom', 'cat', 11, NULL), (4, 'kit', 'cat', 11, NULL)"
     )
     con.execute("INSERT INTO pg.public.vets VALUES (10, 'ada'), (11, 'bo')")
+    con.execute("CREATE TABLE pg.public.stays (pet INTEGER, day INTEGER, name INTEGER)")
+    con.execute("INSERT INTO pg.public.stays VALUES (1, 1, 5), (1, 2, 6), (2, 1, 7)")
     # The rows a dog-only row rule serves dog_reader.
     con.execute("CREATE VIEW pg.public.dogs AS SELECT * FROM pg.public.pets WHERE species = 'dog'")
     return con
@@ -626,3 +630,48 @@ class TestAsNode:
         with pytest.raises(ApiError) as caught:
             await run("MATCH (p:Pet) RETURN gds.util.asNode(p.id) AS n")
         assert caught.value.code == "cypher.function_call_refused"
+
+
+class TestCompoundKeys:
+    @pytest.fixture(autouse=True)
+    def _with_stays(self, monkeypatch):
+        """The graph with a label whose key is two columns, and whose name is a number."""
+        plain = _graph
+
+        def graph(pets_table: str) -> CypherLabelMap:
+            held = plain(pets_table)
+            stay = replace(
+                _node("Stay", "stays", 3, ["pet", "day", "name"]),
+                id_column="pet",
+                pk_columns=["pet", "day"],
+                key_columns=("pet", "day"),
+                properties={c: c for c in ("pet", "day", "name")},
+            )
+            return CypherLabelMap(
+                nodes={**held.nodes, "Stay": stay}, relationships=held.relationships
+            )
+
+        monkeypatch.setattr(sys.modules[__name__], "_graph", graph)
+
+    async def test_each_row_of_a_compound_key_is_a_node_and_is_found_by_its_id(
+        self, state, cypher, session_of
+    ):
+        with session_of():
+            (made,) = await _call(state, "analyst", "CALL gds.graph.project('g', 'Stay', '*')")
+            _, rows, _ = await cypher.execute(
+                "CALL gds.pageRank.stream('g') YIELD nodeId "
+                "RETURN nodeId, gds.util.asNode(nodeId) AS n, gds.util.asNode(nodeId).name AS name",
+                {},
+                "analyst",
+                roles=["analyst"],
+            )
+        assert made["nodeCount"] == 3
+        assert len({r[0] for r in rows}) == 3
+        assert all(int(r[1]["id"]) == r[0] for r in rows)
+        assert {(r[1]["properties"]["pet"], r[1]["properties"]["day"]) for r in rows} == {
+            (1, 1),
+            (1, 2),
+            (2, 1),
+        }
+        # A name is text on one label and a number on this one: the number is answered as one.
+        assert sorted(r[2] for r in rows) == [5, 6, 7]

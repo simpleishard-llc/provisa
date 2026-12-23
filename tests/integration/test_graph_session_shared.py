@@ -163,3 +163,24 @@ def test_a_projection_is_held_for_every_worker_and_a_clear_ends_it(server):
     assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
     for _ in range(8):
         assert _rows(server, "CALL gds.graph.list()") == []
+
+
+def test_a_sessions_own_node_is_projected_and_found_by_its_id(server):
+    """REQ-2448: a node of the graph session itself has an id no model node has."""
+    status, made = _cypher(server, "CREATE (:Scratch {n: 7})")
+    assert status == 200, made
+    try:
+        _rows(
+            server,
+            "CALL gds.graph.project.cypher('notes', 'MATCH (s:Scratch) RETURN id(s) AS id', "
+            "'MATCH (s:Scratch) WHERE false RETURN id(s) AS source, id(s) AS target')",
+        )
+        (row,) = _rows(
+            server,
+            "CALL gds.wcc.stream('notes') YIELD nodeId "
+            "RETURN nodeId, gds.util.asNode(nodeId).n AS n",
+        )
+        assert row["nodeId"] < 0
+        assert row["n"] == 7
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
