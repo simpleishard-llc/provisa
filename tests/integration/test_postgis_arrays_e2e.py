@@ -250,10 +250,12 @@ _READS: dict[str, Callable[[Any, list[str]], list[tuple]]] = {
 @pytest.mark.parametrize("column", list(_ARRAYS))
 @pytest.mark.parametrize("surface", list(_READS))
 def test_each_element_is_served_as_the_scalar_is(server, surface: str, column: str) -> None:
-    read = _READS[surface]
-    (first, second), *_ = read(server, [f"{column}_a", f"{column}_b"])
-    assert first and second and first != second
-    assert [row[0] for row in read(server, [f"{column}_all"])] == [[first, second, None], [], None]
+    # A nested value reads as the same column does at the top level (REQ-1867).
+    scalars = _over_graphql if surface == "graphql nested" else _READS[surface]
+    (first, second), *_ = scalars(server, [f"{column}_a", f"{column}_b"])
+    assert isinstance(first, str) and isinstance(second, str) and first != second
+    arrays = [row[0] for row in _READS[surface](server, [f"{column}_all"])]
+    assert arrays == [[first, second, None], [], None]
 
 
 @pytest.mark.parametrize("column", list(_ARRAYS))
