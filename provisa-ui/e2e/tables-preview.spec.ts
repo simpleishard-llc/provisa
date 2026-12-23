@@ -5,6 +5,7 @@
 // found in the LICENSE file in the root directory of this source tree.
 
 import { test, expect } from "./coverage";
+import { clickHeadAction } from "./source-to-query-helpers";
 
 test("openapi-backed table preview renders real rows (get_inventory materialization)", async ({
   page,
@@ -17,8 +18,7 @@ test("openapi-backed table preview renders real rows (get_inventory materializat
   await row.click();
 
   const previewBtn = page.getByTestId("table-read-view-preview");
-  await previewBtn.waitFor({ timeout: 10000 });
-  await previewBtn.click();
+  await clickHeadAction(previewBtn, 10000);
 
   const modal = page.getByTestId("table-preview-modal");
   await modal.waitFor({ timeout: 10000 });

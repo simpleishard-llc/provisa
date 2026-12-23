@@ -23,6 +23,7 @@ import {
   E2E_NEO4J_HTTP_PORT,
 } from "./demo-source-containers";
 import {
+  clickHeadAction,
   expectDiscoveredColumns,
   openListRow,
   openRegisterForm,
@@ -503,8 +504,7 @@ function registerDqChecker(
     await row.waitFor({ timeout: 15000 });
     await openListRow(row);
     const editBtn = page.getByTestId("table-read-view-edit").first();
-    await editBtn.waitFor({ timeout: 10000 });
-    await editBtn.click();
+    await clickHeadAction(editBtn, 10000);
     // Cache TTL is on the table's "Load and timeliness" section.
     await page.getByTestId("table-section-load").click();
     await page.getByLabel(/^Cache TTL/).fill("5");
