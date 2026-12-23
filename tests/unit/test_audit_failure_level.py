@@ -918,6 +918,7 @@ def test_the_log_holds_the_start_the_outcome_and_the_gap(control_plane, state, g
 
     async def write() -> list[int]:
         await init_audit_schema(db)  # its rules: the template holds the tables only
+        assert await log_starts(db, []) == []  # what asks a store whether it takes records again
         ids = await log_starts(db, rows)
         await log_queries(db, [dataclasses.replace(_record(5), start_id=ids[1]).row(None, None)])
         await log_queries(db, [_record(6).row(None, None)])
