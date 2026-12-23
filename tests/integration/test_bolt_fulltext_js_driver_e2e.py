@@ -127,6 +127,8 @@ def _config(sqlite_path: str) -> dict:
                 "columns": [col("id", "integer"), col("title", "varchar"), col("body", "varchar")],
             }
         ],
+        # org_admin is a standard role: no role of the test's own.
+        "roles": [],
     }
 
 

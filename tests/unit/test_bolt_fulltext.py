@@ -36,7 +36,12 @@ from provisa.api.data.action_exec import run_cypher_call
 from provisa.api.errors import ApiError
 from provisa.core.builtin_commands import declared
 from provisa.cypher.command_call import parse_command_call
-from provisa.gql.label_map import CypherLabelMap, NodeMapping
+from provisa.gql.label_map import (
+    CypherLabelMap,
+    JunctionMapping,
+    NodeMapping,
+    RelationshipMapping,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio(loop_scope="session")]
 
@@ -48,6 +53,11 @@ NOTES = {
     5: ("nothing of interest here", "eve"),
 }
 MEMOS = {10: "late memo text"}
+#: The citations junction (Notes -[:CITES]-> Memos): id, note_id, memo_id, reason.
+CITATIONS = {
+    20: (1, 10, "cites the late memo"),
+    21: (3, 10, "an unrelated citation"),
+}
 
 
 def _node(name: str, table_id: int, props: dict[str, str]) -> NodeMapping:
@@ -70,13 +80,40 @@ def _node(name: str, table_id: int, props: dict[str, str]) -> NodeMapping:
     )
 
 
+def _cites() -> RelationshipMapping:
+    via = JunctionMapping(
+        catalog_name="s",
+        schema_name="public",
+        table_name="citations",
+        type_name="Sales_Citations",
+        source_columns=("note_id",),
+        target_columns=("memo_id",),
+        source_types=(("integer", "integer"),),
+        target_types=(("integer", "integer"),),
+        attributes={"id": "id", "reason": "reason"},
+        attribute_types=(("id", "integer"), ("reason", "text")),
+    )
+    return RelationshipMapping(
+        rel_type="CITES",
+        source_label="Sales_Notes",
+        target_label="Sales_Memos",
+        join_source_column="id",
+        join_target_column="id",
+        field_name="cites",
+        via=via,
+        registered=True,
+    )
+
+
 def _graph() -> CypherLabelMap:
     notes = _node("Notes", 7, {"id": "integer", "body": "text", "author": "text"})
     memos = _node("Memos", 9, {"id": "integer", "text": "text"})
+    cites = _cites()
     return CypherLabelMap(
         nodes={"Sales_Notes": notes, "Sales_Memos": memos},
-        relationships={},
+        relationships={"CITES": cites},
         nodes_by_table={"Notes": ["Sales_Notes"], "Memos": ["Sales_Memos"]},
+        aliases={"CITES": [cites]},
     )
 
 
@@ -105,7 +142,13 @@ def _target(table_id: int, table_name: str, column: str) -> SimpleNamespace:
 
 
 def _meta(table_id: int, name: str) -> SimpleNamespace:
-    return SimpleNamespace(table_id=table_id, domain_id="sales", display_name=name, field_name=name)
+    return SimpleNamespace(
+        table_id=table_id,
+        domain_id="sales",
+        display_name=name,
+        field_name=name,
+        type_name=f"Sales_{name.capitalize()}",
+    )
 
 
 def _words(text: str) -> list[str]:
@@ -127,10 +170,16 @@ def state(monkeypatch):
     monkeypatch.setattr("provisa.bolt.apoc_meta._graph", lambda _state, _role: graph)
 
     async def load_targets(_conn):
-        return [_target(7, "notes", "body"), _target(9, "memos", "text")]
+        return [
+            _target(7, "notes", "body"),
+            _target(9, "memos", "text"),
+            _target(11, "citations", "reason"),
+        ]
+
+    junction_key = ["id"]
 
     async def declared_keys(_conn, ids):
-        return {i: ["id"] for i in ids if i in (7, 9)}
+        return {i: (junction_key if i == 11 else ["id"]) for i in ids if i in (7, 9, 11)}
 
     async def no_library(_conn):
         return {}
@@ -158,7 +207,11 @@ def state(monkeypatch):
         asked = set(_words(question))
         hits = []
         for c in columns:
-            rows = NOTES if c.target.table_id == 7 else {i: (t, "") for i, t in MEMOS.items()}
+            rows = {
+                7: NOTES,
+                9: {i: (t, "") for i, t in MEMOS.items()},
+                11: {i: (reason, "") for i, (_n, _m, reason) in CITATIONS.items()},
+            }[c.target.table_id]
             for key, (text, _author) in rows.items():
                 held = sum(1 for word in asked if word in text.lower())
                 if held:
@@ -178,8 +231,28 @@ def state(monkeypatch):
     reads: list[tuple[str, dict]] = []
 
     async def run(cypher, params, role_id):
-        """The double of the governed node read."""
+        """The double of the governed read of nodes and relationships by key."""
         reads.append((cypher, params))
+        rel = re.search(r"\[r:(\w+)\]", cypher)
+        if rel is not None:
+            if "count(r)" in cypher:
+                return [{"c": len(CITATIONS)}]
+            out = []
+            for key in params["keys"]:
+                if key in CITATIONS:
+                    note, memo, reason = CITATIONS[key]
+                    out.append(
+                        {
+                            "r": {
+                                "identity": f"CITES:{key}",
+                                "type": "CITES",
+                                "properties": {"id": key, "reason": reason},
+                                "startNode": {"id": note, "properties": {"id": note}},
+                                "endNode": {"id": memo, "properties": {"id": memo}},
+                            }
+                        }
+                    )
+            return out
         label = re.search(r"MATCH \(n:(\w+)\)", cypher).group(1)
         table = NOTES if label == "Notes" else {i: (t, None) for i, t in MEMOS.items()}
         if "count(n)" in cypher:
@@ -205,12 +278,16 @@ def state(monkeypatch):
         {"analyst": ["analyst", "viewer"], "clerk": ["clerk", "viewer"], "outsider": ["outsider"]},
     )
     ctx = SimpleNamespace(
-        tables={1: _meta(7, "notes"), 2: _meta(9, "memos")},
+        tables={1: _meta(7, "notes"), 2: _meta(9, "memos"), 3: _meta(11, "citations")},
         physical_to_sql={
             (7, "body"): "body",
             (7, "id"): "id",
             (9, "text"): "text",
             (9, "id"): "id",
+            (11, "reason"): "reason",
+            (11, "id"): "id",
+            (11, "note_id"): "note_id",
+            (11, "memo_id"): "memo_id",
         },
     )
 
@@ -227,6 +304,7 @@ def state(monkeypatch):
         undefined_commands={},
         searches=searches,
         reads=reads,
+        junction_key=junction_key,
     )
 
 
@@ -390,7 +468,10 @@ class TestErrors:
     async def test_a_masked_column_is_not_searchable_to_the_masked_role(self, state):
         from provisa.bolt.fulltext import text_indexes
 
-        assert [i.name for i in await text_indexes(state, "clerk")] == ["Sales_Memos_fulltext"]
+        assert [i.name for i in await text_indexes(state, "clerk")] == [
+            "CITES_rel_fulltext",
+            "Sales_Memos_fulltext",
+        ]
         with pytest.raises(ValueError, match="There is no such fulltext schema index"):
             await _call(state, _q("late"), role="clerk")
         assert not [s for s in state.searches if s["tables"] == frozenset({"sales.notes"})]
@@ -409,22 +490,103 @@ class TestErrors:
             )
         code, message = _client_failure(refused.value)
         assert code == "Neo.ClientError.Procedure.ProcedureCallFailed"
-        assert "is an index on nodes" in message
+        assert "is an index on nodes, so it cannot be queried for relationships" in message
+
+    async def test_query_nodes_refuses_a_relationship_index(self, state):
+        with pytest.raises(ValueError, match="is an index on relationships, so it cannot be"):
+            await _call(state, "CALL db.index.fulltext.queryNodes('CITES_rel_fulltext', 'late')")
 
     async def test_query_relationships_refuses_an_unknown_index(self, state):
         with pytest.raises(ValueError, match="There is no such fulltext schema index: rels"):
             await _call(state, "CALL db.index.fulltext.queryRelationships('rels', 'late')")
+
+    async def test_a_column_the_search_did_not_search_fails_the_call(self, state, monkeypatch):
+        from provisa.vector import text_runtime
+
+        searched = text_runtime.search_as
+
+        async def too_slow(*args, **kwargs):
+            found = await searched(*args, **kwargs)
+            return {
+                "hits": [],
+                "not_searched": [
+                    {"domain": "sales", "table": "notes", "column": "body", "reason": "slow"}
+                ],
+                **{k: v for k, v in found.items() if k not in ("hits", "not_searched")},
+            }
+
+        monkeypatch.setattr(text_runtime, "search_as", too_slow)
+        with pytest.raises(ValueError, match="property body was not searched: slow"):
+            await _call(state, _q("late"))
+
+
+class TestQueryRelationships:
+    async def test_it_answers_relationship_and_score_best_first(self, state):
+        cols, rows = await _call(
+            state,
+            "CALL db.index.fulltext.queryRelationships('CITES_rel_fulltext', 'late memo') "
+            "YIELD relationship, score",
+        )
+        assert cols == ["relationship", "score"]
+        # 20 holds both words; 21's "unrelated" holds "late", as the keyword read's LIKE finds it.
+        assert [r["relationship"]["properties"]["id"] for r in rows] == [20, 21]
+        assert all(isinstance(r["score"], float) for r in rows)
+        assert rows[0]["relationship"]["type"] == "CITES"
+        cypher, params = state.reads[-1]
+        assert cypher.startswith("MATCH (a:Notes)-[r:CITES]->(b:Memos) WHERE r.`id` IN $keys")
+
+    async def test_a_relationship_is_packed_as_a_bolt_relationship(self, state):
+        from provisa.bolt.packstream import TAG_RELATIONSHIP, pack
+
+        _, rows = await _call(
+            state, "CALL db.index.fulltext.queryRelationships('CITES_rel_fulltext', 'late')"
+        )
+        assert pack(rows[0]["relationship"])[1] == TAG_RELATIONSHIP
+
+    async def test_a_junction_keyed_by_its_two_ends_is_read_by_them(self, state):
+        from provisa.bolt.fulltext import _read_statement, text_indexes
+
+        state.junction_key[:] = ["note_id", "memo_id"]
+        (index,) = [i for i in await text_indexes(state, "analyst") if i.label == "CITES"]
+        cypher, params = _read_statement(index, [["1", "10"]])
+        assert cypher == (
+            "MATCH (a:Notes)-[r:CITES]->(b:Memos) WHERE (a.`id` = $k0_0 AND b.`id` = $k0_1) "
+            "RETURN r"
+        )
+        assert params == {"k0_0": 1, "k0_1": 10}
+
+    async def test_a_junction_keyed_by_a_column_it_does_not_publish_has_no_index(self, state):
+        from provisa.bolt.fulltext import text_indexes
+
+        state.junction_key[:] = ["secret_key"]
+        assert "CITES_rel_fulltext" not in [i.name for i in await text_indexes(state, "analyst")]
+
+
+class TestClientShapes:
+    """What a client may send around the call: answered, or refused by name, never an internal
+    error."""
+
+    async def test_a_limit_or_where_after_yield_is_a_call_composed_in_a_statement(self):
+        # Read by the Cypher translator as a call composed in a statement (REQ-2168), not here.
+        assert parse_command_call(_q("late") + " RETURN node LIMIT 10", {}) is None
+        assert parse_command_call(_q("late") + " WITH node, score ORDER BY score DESC", {}) is None
+
+    async def test_a_where_after_yield_is_a_call_composed_in_a_statement(self):
+        assert parse_command_call(_q("late") + " WHERE score > 0.5 RETURN node", {}) is None
 
 
 class TestSignatures:
     async def test_show_procedures_lists_neo4j_s_signatures(self, state):
         from provisa.api.data.action_exec import list_visible_commands
         from provisa.bolt.session import _command_signature
+        from provisa.cypher.command_call import command_signature
 
-        listed = {
-            c["name"]: _command_signature(c)
-            for c in list_visible_commands(state, "analyst", "cypher")
+        commands = list_visible_commands(state, "analyst", "cypher")
+        # Cypher over HTTP lists them as Bolt does.
+        assert {c["name"]: command_signature(c) for c in commands} == {
+            c["name"]: _command_signature(c) for c in commands
         }
+        listed = {c["name"]: command_signature(c) for c in commands}
         assert listed["db.index.fulltext.queryNodes"] == (
             "db.index.fulltext.queryNodes(indexName :: STRING, queryString :: STRING, "
             "options = {} :: MAP) :: (node :: NODE, score :: FLOAT)"
@@ -459,10 +621,12 @@ class TestListing:
         ]
         shown = [dict(zip(cols, r)) for r in rows]
         assert [(s["name"], s["type"], s["entityType"]) for s in shown] == [
+            ("CITES_rel_fulltext", "FULLTEXT", "RELATIONSHIP"),
             ("Sales_Memos_fulltext", "FULLTEXT", "NODE"),
             ("Sales_Notes_fulltext", "FULLTEXT", "NODE"),
         ]
-        notes = shown[1]
+        assert shown[0]["labelsOrTypes"] == ["CITES"] and shown[0]["properties"] == ["reason"]
+        notes = shown[2]
         assert notes["labelsOrTypes"] == ["Notes"] and notes["properties"] == ["body"]
         assert notes["state"] == "ONLINE" and notes["indexProvider"] == "fulltext-1.0"
 
@@ -473,7 +637,7 @@ class TestListing:
             "SHOW FULLTEXT INDEXES YIELD name, labelsOrTypes, properties", state, "analyst"
         )
         assert cols == ["name", "labelsOrTypes", "properties"]
-        assert rows[1] == ["Sales_Notes_fulltext", ["Notes"], ["body"]]
+        assert rows[2] == ["Sales_Notes_fulltext", ["Notes"], ["body"]]
 
     async def test_another_kind_of_index_has_none(self, state):
         from provisa.bolt.fulltext import listing
@@ -485,19 +649,26 @@ class TestListing:
 
         cols, rows = await listing("CALL db.indexes()", state, "analyst")
         assert cols[:2] == ["id", "name"] and "provider" in cols
-        assert [dict(zip(cols, r))["type"] for r in rows] == ["FULLTEXT", "FULLTEXT"]
+        assert [dict(zip(cols, r))["type"] for r in rows] == ["FULLTEXT"] * 3
 
     async def test_a_masked_column_is_not_listed_to_the_masked_role(self, state):
         from provisa.bolt.fulltext import listing
 
         cols, rows = await listing("SHOW INDEXES", state, "clerk")
-        assert [dict(zip(cols, r))["name"] for r in rows] == ["Sales_Memos_fulltext"]
+        assert [dict(zip(cols, r))["name"] for r in rows] == [
+            "CITES_rel_fulltext",
+            "Sales_Memos_fulltext",
+        ]
 
     async def test_the_name_is_stable_and_derived_from_the_label(self, state):
-        from provisa.bolt.fulltext import index_name, text_indexes
+        from provisa.bolt.fulltext import index_name, relationship_index_name, text_indexes
 
         names = [i.name for i in await text_indexes(state, "analyst")]
-        assert names == [index_name("Sales_Memos"), index_name("Sales_Notes")]
+        assert names == [
+            relationship_index_name("CITES"),
+            index_name("Sales_Memos"),
+            index_name("Sales_Notes"),
+        ]
         assert names == [i.name for i in await text_indexes(state, "analyst")]
 
     async def test_anything_else_after_the_listing_is_refused_by_name(self, state):
@@ -535,3 +706,18 @@ class TestLuceneReader:
 
         parsed = lucene.parse("a && b || c !d")
         assert [o for o, _ in parsed.clauses] == ["MUST", "MUST", "SHOULD", "MUST_NOT"]
+
+
+class TestBindings:
+    async def test_the_shipped_commands_are_bound_to_neo4j_s_names(self):
+        from provisa.core.command_bindings import check_names
+
+        check_names(declared())
+
+    async def test_another_command_under_neo4j_s_name_is_still_refused(self):
+        from provisa.core.command_bindings import CommandBindingRefused, check_names
+
+        (shipped,) = [f for f in declared() if f["name"] == "db_index_fulltext_query_nodes"]
+        own = {**shipped, "name": "my_search", "system": False}
+        with pytest.raises(CommandBindingRefused, match="procedure namespace db"):
+            check_names([own])

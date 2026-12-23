@@ -2002,12 +2002,8 @@ def _list_commands(app_state, role_id: str | None) -> list[dict]:
 def _command_signature(cmd: dict) -> str:
     """A Neo4j-style procedure signature for a command (REQ-1156): the one Cypher over HTTP
     lists too (cypher/command_call.command_signature), ``:: ()`` for a VOID one (REQ-2001)."""
-    from provisa.bolt.fulltext import SIGNATURES
     from provisa.cypher.command_call import command_signature
 
-    # REQ-2167: Neo4j's own procedures are listed with Neo4j's signatures.
-    if cmd["name"] in SIGNATURES:
-        return SIGNATURES[cmd["name"]]
     return command_signature(cmd)
 
 

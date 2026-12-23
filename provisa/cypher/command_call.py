@@ -13,7 +13,8 @@ for Bolt and Cypher over HTTP alike (REQ-872, REQ-1156).
 
 The name is a command's Cypher command binding (REQ-2168), bare or dotted (``apoc.meta.data``).
 Neo4j's own procedures (``db.labels``, ``dbms.procedures``) and Provisa's ``provisa.metric`` are
-answered elsewhere, so a name under those namespaces is no command call; any other
+answered elsewhere, so a name under those namespaces is no command call, but for Neo4j's own
+procedures Provisa ships as commands (the full-text index queries, REQ-2167); any other
 ``provisa.<name>`` is a system command (REQ-1008). A call to any other name
 that is no command the role may use answers as an unknown command, whether it was never
 registered or is not the caller's to use.
@@ -45,6 +46,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from provisa.core.command_bindings import NEO4J_COMMANDS
+
 _CALL_HEAD_RE = re.compile(r"^\s*CALL\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(", re.IGNORECASE)
 # A call without parentheses: the name, then the end, YIELD or RETURN.
 _IMPLICIT_HEAD_RE = re.compile(
@@ -54,9 +57,17 @@ _IMPLICIT_HEAD_RE = re.compile(
 # Neo4j's own procedure namespaces and Provisa's metric read, answered before a command call is
 # read. Every other provisa.<name> is a system command (REQ-1008, amended 2026-12-02).
 _ANSWERED_ELSEWHERE = ("db.", "dbms.")
-# Neo4j's procedures under those namespaces that are shipped commands, read here as any command
-# call (REQ-2167, amended 2026-12-22: the full-text index queries).
-_DB_COMMANDS = ("db.index.fulltext.querynodes", "db.index.fulltext.queryrelationships")
+#: Neo4j's own procedures shipped as commands, listed with Neo4j's signatures on every surface.
+NEO4J_SIGNATURES = {
+    "db.index.fulltext.queryNodes": (
+        "db.index.fulltext.queryNodes(indexName :: STRING, queryString :: STRING, "
+        "options = {} :: MAP) :: (node :: NODE, score :: FLOAT)"
+    ),
+    "db.index.fulltext.queryRelationships": (
+        "db.index.fulltext.queryRelationships(indexName :: STRING, queryString :: STRING, "
+        "options = {} :: MAP) :: (relationship :: RELATIONSHIP, score :: FLOAT)"
+    ),
+}
 _PROVISA_METRIC = "provisa.metric"
 _ITEM_RE = re.compile(r"^\s*([A-Za-z_]\w*)\s*(?:\s+AS\s+([A-Za-z_]\w*))?\s*$", re.IGNORECASE)
 _YIELD_RE = re.compile(r"^\s*YIELD\s+(.+?)(?=\s+RETURN\b|$)", re.IGNORECASE | re.DOTALL)
@@ -247,7 +258,8 @@ def parse_command_call(query: str, params: dict) -> CommandCall | None:
     name = (head or implicit).group(1)  # type: ignore[union-attr]
     lowered = name.lower()
     if (
-        lowered.startswith(_ANSWERED_ELSEWHERE) and lowered not in _DB_COMMANDS
+        # REQ-2167: Neo4j's procedures shipped as commands are read here as any command call.
+        lowered.startswith(_ANSWERED_ELSEWHERE) and lowered not in NEO4J_COMMANDS
     ) or lowered == _PROVISA_METRIC:
         return None
     if implicit is not None:
@@ -305,10 +317,12 @@ def parse_command_call(query: str, params: dict) -> CommandCall | None:
 def command_signature(cmd: dict) -> str:
     """A listed command's Neo4j-style procedure signature, the same on Bolt and Cypher over HTTP
     (REQ-1156): ``name(arg [= default] :: TYPE) :: (MAP)``, ``(LIST OF MAP)`` for one answering a
-    table, ``()`` for a VOID one (REQ-2001). ``cmd`` is an entry of
+    table, ``()`` for a VOID one (REQ-2001); Neo4j's own procedure, Neo4j's (REQ-2167). ``cmd`` is an entry of
     ``action_exec.list_visible_commands``."""
     import json
 
+    if cmd["name"] in NEO4J_SIGNATURES:  # REQ-2167: Neo4j's own procedure, as Neo4j lists it
+        return NEO4J_SIGNATURES[cmd["name"]]
     args = ", ".join(
         f"{a['name']}"
         # REQ-2168: an argument that declares a default, written as Neo4j writes one.
