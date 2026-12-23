@@ -99,7 +99,7 @@ producen árboles idénticos byte a byte.
 
 Fusionar el modelo de un entorno en otro actualiza por identidad: cada objeto que tiene el origen se crea o actualiza en el destino. Los objetos que el origen ya no tiene solo se eliminan cuando quien llama pide eliminaciones de forma explícita. Una fusión es una sola transacción, así que si falla a medias el destino queda como estaba.
 
-Antes de aplicarlo, llame al endpoint de vista previa (`GET /{name}/merge-preview`) o pase
+Antes de aplicarlo, llame al endpoint de vista previa (`GET /admin/orgs/{org_id}/environments/{name}/merge-preview`) o pase
 `dry_run: true`. La vista previa recorre la misma ruta de código que usa el merge; es un endpoint
 `GET` para que un script de CI que se equivoque con el flag no pueda aplicar por accidente el merge
 que pretendía inspeccionar.

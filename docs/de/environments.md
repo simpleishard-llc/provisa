@@ -98,7 +98,7 @@ byte-identische Bäume.
 
 Das Mergen des Modells einer Umgebung in eine andere aktualisiert nach Identität: Jedes Objekt, das die Quelle hat, wird im Ziel angelegt oder aktualisiert. Objekte, die die Quelle nicht mehr hat, werden nur entfernt, wenn der Aufrufer ausdrücklich Entfernungen verlangt. Ein Merge ist eine Transaktion; scheitert er mittendrin, bleibt das Ziel, wie es war.
 
-Rufen Sie vor dem Anwenden den Vorschau-Endpunkt auf (`GET /{name}/merge-preview`) oder übergeben Sie
+Rufen Sie vor dem Anwenden den Vorschau-Endpunkt auf (`GET /admin/orgs/{org_id}/environments/{name}/merge-preview`) oder übergeben Sie
 `dry_run: true`. Die Vorschau läuft denselben Codepfad, den der Merge verwendet; sie ist ein `GET`-Endpunkt,
 damit ein CI-Skript, das das Flag falsch setzt, nicht versehentlich den Merge anwendet, den es prüfen wollte.
 

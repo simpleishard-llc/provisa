@@ -127,12 +127,12 @@ All routes sit under `/admin/orgs/{org_id}`. The org vault requires `org_setting
 
 | Method | Path | What it does |
 | -------- | ------ | ------------- |
-| `GET` | `/secrets` | List org vault names and references |
-| `PUT` | `/secrets/{name}` | Create or replace one org secret |
-| `DELETE` | `/secrets/{name}` | Delete one org secret |
-| `GET` | `/my-secrets` | List the caller's personal names and references |
-| `PUT` | `/my-secrets/{name}` | Create or replace one of the caller's secrets |
-| `DELETE` | `/my-secrets/{name}` | Delete one of the caller's secrets |
+| `GET` | `/admin/orgs/{org_id}/secrets` | List org vault names and references |
+| `PUT` | `/admin/orgs/{org_id}/secrets/{name}` | Create or replace one org secret |
+| `DELETE` | `/admin/orgs/{org_id}/secrets/{name}` | Delete one org secret |
+| `GET` | `/admin/orgs/{org_id}/my-secrets` | List the caller's personal names and references |
+| `PUT` | `/admin/orgs/{org_id}/my-secrets/{name}` | Create or replace one of the caller's secrets |
+| `DELETE` | `/admin/orgs/{org_id}/my-secrets/{name}` | Delete one of the caller's secrets |
 
 Every response returns metadata and never the value: the name, description, `updated_at`, `updated_by`, and the `reference` string to paste. The `PUT` body carries `value` (required) and `description` (optional). A replace is the same call as a create, because the name is the identity and there is no separate ID.
 

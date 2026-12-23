@@ -127,12 +127,12 @@ Todas as rotas ficam sob `/admin/orgs/{org_id}`. O cofre da organização exige 
 
 | Método | Caminho | O que faz |
 | -------- | ------ | ------------- |
-| `GET` | `/secrets` | Lista nomes e referências do cofre da organização |
-| `PUT` | `/secrets/{name}` | Cria ou substitui um segredo da organização |
-| `DELETE` | `/secrets/{name}` | Exclui um segredo da organização |
-| `GET` | `/my-secrets` | Lista os nomes e referências pessoais de quem chama |
-| `PUT` | `/my-secrets/{name}` | Cria ou substitui um segredo de quem chama |
-| `DELETE` | `/my-secrets/{name}` | Exclui um segredo de quem chama |
+| `GET` | `/admin/orgs/{org_id}/secrets` | Lista nomes e referências do cofre da organização |
+| `PUT` | `/admin/orgs/{org_id}/secrets/{name}` | Cria ou substitui um segredo da organização |
+| `DELETE` | `/admin/orgs/{org_id}/secrets/{name}` | Exclui um segredo da organização |
+| `GET` | `/admin/orgs/{org_id}/my-secrets` | Lista os nomes e referências pessoais de quem chama |
+| `PUT` | `/admin/orgs/{org_id}/my-secrets/{name}` | Cria ou substitui um segredo de quem chama |
+| `DELETE` | `/admin/orgs/{org_id}/my-secrets/{name}` | Exclui um segredo de quem chama |
 
 Toda resposta devolve metadados e nunca o valor: o nome, a descrição, `updated_at`, `updated_by` e a string `reference` para colar. O corpo do `PUT` leva `value` (obrigatório) e `description` (opcional). Substituir é a mesma chamada que criar, porque o nome é a identidade e não há um ID separado.
 

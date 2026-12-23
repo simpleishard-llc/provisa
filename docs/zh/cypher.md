@@ -209,7 +209,57 @@ Cypher 通过两种传输方式访问同一个受治理的流水线：
 
 ### 图分析 {: #graph-analytics }
 
-`POST /data/graph-analytics` 运行一条 Cypher 查询，从结果节点和边构建一个内存中的 NetworkX 图，执行一个命名算法，并在返回为 JSON（带 `elapsed_ms` 字段）之前，将一个 `_analytics` 字典合并进每个节点和边。`_analytics` 的键因算法而异：中心性得出 `score`；社区检测得出 `cluster`；k-核得出 `core_number`；度中心性还会添加 `in_degree` 和 `out_degree`。该端点会以 HTTP 413 拒绝超过可配置规模（默认 10,000 个节点 / 50,000 条边）的图；Girvan-Newman 算法上限为 500 个节点，除非调用方传入 `force=true`。
+图算法通过 Neo4j Graph Data Science 库的过程运行，使用其 Neo4j 名称，经 HTTP 或 Bolt 以 `CALL` 调用。先投影一个命名图，在其上运行算法，再把结果匹配回您的节点。
+
+| 过程 | 作用 |
+| --- | --- |
+| [`gds.graph.project.cypher`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project-cypher-legacy/) | 由两条 Cypher 查询投影出一个图：一条返回每个节点的 `id`，另一条返回每个关系的 `source` 和 `target` |
+| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | 投影您指定标签的所有节点，以及它们之间您指定类型的关系。标签要连同其域一起书写，例如 `'PetStore:Pets'` |
+| [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | 列出您投影的图 |
+| [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | 移除一个投影的图 |
+| [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | 根据指向每个节点的关系为该节点评分 |
+| [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | 查找弱连通分量：彼此之间没有关系的节点组 |
+
+每个算法有三种模式。`gds.pageRank.stream` 为每个节点返回一行，`gds.pageRank.stats` 返回运行摘要，`gds.pageRank.mutate` 把结果设为投影图中的属性。`gds.wcc` 也有这三种模式。不在表中的 GDS 过程会按名称被拒绝。
+
+此示例按伙伴关系为演示中的宠物排名。请逐条发送每个语句。首先投影图：
+
+```cypher
+CALL gds.graph.project.cypher(
+  'companions',
+  'MATCH (p:PetStore:Pets) RETURN p.id AS id',
+  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN a.id AS source, b.id AS target'
+)
+YIELD graphName, nodeCount, relationshipCount
+```
+
+结果为 7 个节点和 6 个关系。读取评分：
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+```
+
+`nodeId` 是您的节点查询返回的 `id`，以文本表示。对于用 `gds.graph.project` 创建的图，它由标签和键组成，例如 `PetStore:Pets|1`。用它进行匹配即可读取宠物本身：
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+MATCH (p:PetStore:Pets) WHERE toString(p.id) = nodeId
+RETURN p.name AS name, score ORDER BY score DESC LIMIT 3
+```
+
+| name | score |
+| --- | --- |
+| Rabbit 1 | 0.233 |
+| Lion 3 | 0.193 |
+| Dog 1 | 0.188 |
+
+完成后移除该图：
+
+```cypher
+CALL gds.graph.drop('companions') YIELD graphName
+```
+
+投影以您的角色读取，因此只包含您有权查看的节点和关系。它只属于您，并与您的[图会话](#graph-session)同时结束。它保存的是图的结构：关系权重、种子属性和个性化 PageRank（`sourceNodes`）会被拒绝。
 
 ---
 

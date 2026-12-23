@@ -210,7 +210,57 @@ Cypher 經由兩種傳輸方式抵達相同的受治理管線：
 
 ### 圖形分析 {: #graph-analytics }
 
-`POST /data/graph-analytics` 會執行一個 Cypher 查詢，自所得的節點及邊建立一個記憶體內的 NetworkX 圖形，執行一個具名演算法，並在以 JSON 形式回傳每個節點及邊之前，將一個 `_analytics` 字典合併入其中，並附帶一個 `elapsed_ms` 欄位。 `_analytics` 鍵值依演算法而異：中心性得出 `score`；社群偵測得出 `cluster`；k-core 得出 `core_number`；度中心性加入 `in_degree` 及 `out_degree`。 該端點對超過可設定大小上限（預設 10,000 個節點／50,000 條邊）的圖形以 HTTP 413 拒絕；Girvan-Newman 上限為 500 個節點，除非呼叫端傳入 `force=true`。
+圖形演算法透過 Neo4j Graph Data Science 程式庫的程序執行，使用其 Neo4j 名稱，經 HTTP 或 Bolt 以 `CALL` 呼叫。先投影一個具名圖形，在其上執行演算法，再把結果配對回你的節點。
+
+| 程序 | 作用 |
+| --- | --- |
+| [`gds.graph.project.cypher`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project-cypher-legacy/) | 由兩個 Cypher 查詢投影出一個圖形：一個傳回每個節點的 `id`，另一個傳回每個關係的 `source` 和 `target` |
+| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | 投影你指定標籤的所有節點，以及它們之間你指定類型的關係。標籤要連同其網域一起書寫，例如 `'PetStore:Pets'` |
+| [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | 列出你投影的圖形 |
+| [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | 移除一個投影的圖形 |
+| [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | 根據指向每個節點的關係為該節點評分 |
+| [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | 找出弱連通分量：彼此之間沒有關係的節點組 |
+
+每個演算法有三種模式。`gds.pageRank.stream` 為每個節點傳回一行，`gds.pageRank.stats` 傳回執行摘要，`gds.pageRank.mutate` 把結果設為投影圖形中的屬性。`gds.wcc` 也有這三種模式。不在表中的 GDS 程序會按名稱被拒絕。
+
+此範例按同伴關係為示範中的寵物排名。請逐一傳送每個陳述式。首先投影圖形：
+
+```cypher
+CALL gds.graph.project.cypher(
+  'companions',
+  'MATCH (p:PetStore:Pets) RETURN p.id AS id',
+  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN a.id AS source, b.id AS target'
+)
+YIELD graphName, nodeCount, relationshipCount
+```
+
+結果為 7 個節點和 6 個關係。讀取評分：
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+```
+
+`nodeId` 是你的節點查詢傳回的 `id`，以文字表示。對於用 `gds.graph.project` 建立的圖形，它由標籤和鍵組成，例如 `PetStore:Pets|1`。用它進行配對即可讀取寵物本身：
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+MATCH (p:PetStore:Pets) WHERE toString(p.id) = nodeId
+RETURN p.name AS name, score ORDER BY score DESC LIMIT 3
+```
+
+| name | score |
+| --- | --- |
+| Rabbit 1 | 0.233 |
+| Lion 3 | 0.193 |
+| Dog 1 | 0.188 |
+
+完成後移除該圖形：
+
+```cypher
+CALL gds.graph.drop('companions') YIELD graphName
+```
+
+投影以你的角色讀取，因此只包含你有權查看的節點和關係。它只屬於你，並與你的[圖形工作階段](#graph-session)同時結束。它保存的是圖形的結構：關係權重、種子屬性和個人化 PageRank（`sourceNodes`）會被拒絕。
 
 ---
 

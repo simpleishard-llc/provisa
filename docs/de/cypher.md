@@ -208,9 +208,59 @@ Cypher erreicht dieselbe geregelte Pipeline über zwei Transporte:
 - **HTTP.** `POST /data/cypher` mit einem JSON-Body (`{"query": "...", "params": {...}}`). Gibt typisierte Zeilen zurück, oder `affected_rows` bei Writes. Graph-Variablen in der `RETURN`-Klausel serialisieren als JSON: Knoten tragen `id`, `label`, `tableLabel` und `properties`; Kanten tragen `identity`, `start`, `end`, `type`, `properties`, `startNode` und `endNode`; Pfade tragen `nodes`, `edges` und `length`/`hops`. Registrierte Commands sind hier ebenfalls aufrufbar über `CALL fn(args) YIELD col1, col2`, und positionale Argumente werden der Reihe nach auf die deklarierten Argumentnamen des Commands abgebildet.
 - **Bolt.** Ein Neo4j-kompatibler Binärprotokoll-Server (PackStream-Codec, Chunked Framing), der es Neo4j Browser, Bloom und Bolt-Treibern ermöglicht, Cypher über den föderierten Graphen auszuführen. Er startet, wenn `PROVISA_BOLT_PORT` auf einen von null verschiedenen Wert gesetzt ist, und ist standardmäßig deaktiviert; setzen Sie `PROVISA_BOLT_CERT` / `PROVISA_BOLT_KEY` für TLS. Bolt-Auth bildet Principal auf Benutzer und Datenbank auf Rolle ab: `SHOW DATABASES` listet einen Eintrag pro (Sicht × Rolle)-Paar auf, benannt `provisa_<role>` (Geschäftsdomänen) oder `provisa_ops_<role>` (mit System-/Meta-/Ops-Domänen); `:use` wählt die aktive Rolle und Sicht aus. Beziehungen erhalten dauerhafte Integer-IDs über eine `rel_ids`-Tabelle, die das `node_ids`-Design widerspiegelt. Registrierte Commands sind mit `CALL command(args)` aufrufbar, und positionale Argumente werden der Reihe nach auf deklarierte Argumentnamen abgebildet; `CALL dbms.*` / `CALL db.*`-Prozeduren haben Vorrang.
 
-### Graph-Analytics
+### Graph-Analytics {: #graph-analytics }
 
-`POST /data/graph-analytics` führt eine Cypher-Abfrage aus, baut einen In-Memory-NetworkX-Graphen aus den resultierenden Knoten und Kanten, führt einen benannten Algorithmus aus und fügt jedem Knoten und jeder Kante ein `_analytics`-Dict hinzu, bevor sie als JSON mit einem `elapsed_ms`-Feld zurückgegeben werden. Die `_analytics`-Schlüssel variieren je nach Algorithmus: Zentralität liefert `score`; Community-Erkennung liefert `cluster`; K-Core liefert `core_number`; Grad-Zentralität fügt `in_degree` und `out_degree` hinzu. Der Endpunkt lehnt Graphen oberhalb einer konfigurierbaren Größe (Standard 10.000 Knoten / 50.000 Kanten) mit HTTP 413 ab; Girvan-Newman ist auf 500 Knoten begrenzt, sofern der Aufrufer nicht `force=true` übergibt.
+Graph-Algorithmen laufen über die Prozeduren der Bibliothek Neo4j Graph Data Science, aufgerufen mit `CALL` über HTTP oder Bolt unter ihren Neo4j-Namen. Projizieren Sie einen benannten Graphen, führen Sie einen Algorithmus darauf aus und ordnen Sie das Ergebnis dann Ihren Knoten zu.
+
+| Prozedur | Was sie tut |
+| --- | --- |
+| [`gds.graph.project.cypher`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project-cypher-legacy/) | Projiziert einen Graphen aus zwei Cypher-Abfragen: eine liefert die `id` jedes Knotens, die andere `source` und `target` jeder Beziehung |
+| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | Projiziert alle Knoten der genannten Labels und die Beziehungen der genannten Typen zwischen ihnen. Schreiben Sie ein Label mit seiner Domain, wie in `'PetStore:Pets'` |
+| [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Listet Ihre projizierten Graphen auf |
+| [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Entfernt einen projizierten Graphen |
+| [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Bewertet jeden Knoten nach den Beziehungen, die zu ihm führen |
+| [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Findet die schwach zusammenhängenden Komponenten: Gruppen von Knoten ohne Beziehung zwischen einer Gruppe und einer anderen |
+
+Jeder Algorithmus hat drei Modi. `gds.pageRank.stream` liefert eine Zeile pro Knoten, `gds.pageRank.stats` eine Zusammenfassung des Laufs, und `gds.pageRank.mutate` setzt das Ergebnis als Eigenschaft im projizierten Graphen. `gds.wcc` hat dieselben drei. Eine GDS-Prozedur, die nicht in der Tabelle steht, wird namentlich abgelehnt.
+
+Dieses Beispiel ordnet die Haustiere der Demo nach ihren Gefährten. Senden Sie jede Anweisung einzeln. Projizieren Sie zuerst den Graphen:
+
+```cypher
+CALL gds.graph.project.cypher(
+  'companions',
+  'MATCH (p:PetStore:Pets) RETURN p.id AS id',
+  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN a.id AS source, b.id AS target'
+)
+YIELD graphName, nodeCount, relationshipCount
+```
+
+Die Antwort nennt 7 Knoten und 6 Beziehungen. Rufen Sie die Werte ab:
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+```
+
+`nodeId` ist die `id`, die Ihre Knotenabfrage geliefert hat, als Text. Bei einem mit `gds.graph.project` erstellten Graphen besteht sie aus Label und Schlüssel, etwa `PetStore:Pets|1`. Gleichen Sie darüber ab, um die Haustiere selbst zu lesen:
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+MATCH (p:PetStore:Pets) WHERE toString(p.id) = nodeId
+RETURN p.name AS name, score ORDER BY score DESC LIMIT 3
+```
+
+| name | score |
+| --- | --- |
+| Rabbit 1 | 0.233 |
+| Lion 3 | 0.193 |
+| Dog 1 | 0.188 |
+
+Entfernen Sie den Graphen, wenn Sie fertig sind:
+
+```cypher
+CALL gds.graph.drop('companions') YIELD graphName
+```
+
+Eine Projektion wird unter Ihrer Rolle gelesen und enthält daher nur die Knoten und Beziehungen, die Sie sehen dürfen. Sie gehört nur Ihnen und besteht so lange wie Ihre [Graph-Sitzung](#graph-session). Sie enthält die Struktur des Graphen: Beziehungsgewichte, Seed-Eigenschaften und personalisierter PageRank (`sourceNodes`) werden abgelehnt.
 
 ---
 
