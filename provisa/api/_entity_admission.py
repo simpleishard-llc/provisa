@@ -187,6 +187,8 @@ class KeptReads:
         excluded for good, a suggestion accepted) with no record of the column it was a value of, so
         it may be of any column feeding the entity or that one of its builds read. An entity no
         column ever fed has no value one could be."""
+        if entity not in self._recorded:  # out of service: nothing here says what fed it
+            return False
         columns = self._columns(entity, None, BLOCKED)
         for r in self._recorded[entity]:
             if r["table_id"] is None:  # a source its rows name that no column is known for

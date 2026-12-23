@@ -858,3 +858,77 @@ async def test_an_excluded_links_raw_value_of_a_column_not_read_whole_is_hidden(
         appmod.state, "entity_steward", _request("entity_steward"), "party"
     )
     assert "raw_value" not in described["exclusions"][0]
+
+
+# --- REQ-2281 (amended 2026-12-14): the entity's aliases, and the edges found in a text -----------
+
+
+async def _alias_of_party() -> None:
+    from provisa.entities import store
+
+    async with appmod.state.model_db.acquire() as conn:
+        await store.add_negative_alias(conn, "party", "Bob", reason="noise", by=None)
+
+
+async def test_an_entitys_aliases_are_shown_where_its_sources_are_read_whole(steward):
+    await _alias_of_party()
+    page = await entities_router.get_entity(_request("entity_steward"), "party")
+    assert [a["alias"] for a in page["aliases"]] == ["Bob"] and page["hidden_aliases"] == 0
+
+
+@pytest.mark.parametrize("case", list(_HELD_BACK))
+async def test_an_entitys_aliases_are_counted_where_a_source_is_not_read_whole(steward, case):
+    await _alias_of_party()
+    steward.serve(**_HELD_BACK[case](steward.customers))
+    page = await entities_router.get_entity(_request("entity_steward"), "party")
+    assert page["aliases"] == [] and page["hidden_aliases"] == 1
+
+
+@pytest.fixture
+def edges(steward, monkeypatch):
+    """One edge found in the names of crm's customers."""
+    from provisa.api.admin import entity_text_router
+
+    async def list_edges(_conn):
+        return [
+            {
+                "id": 1,
+                "source_domain": "crm",
+                "source_table": "customers",
+                "source_column": "name",
+                "section_id": "",
+                "target_kind": "term",
+                "target_key": "1",
+                "entity": None,
+                "score": 0.5,
+                "mentions": 3,
+                "curation_state": "found",
+                "reason": None,
+            }
+        ]
+
+    monkeypatch.setattr("provisa.entities.text.found.list_edges", list_edges)
+    # The column's grants and the caller's domains are judged beside this rule.
+    monkeypatch.setattr(entity_text_router, "_input_judge", lambda _r: lambda *_at: True)
+    monkeypatch.setattr(entity_text_router, "allowed_domains_request", lambda _r: None)
+    return steward
+
+
+async def _edges() -> dict:
+    from provisa.api.admin import entity_text_router
+
+    return await entity_text_router.list_edges(_request("entity_steward"))
+
+
+async def test_an_edge_found_in_a_text_read_whole_is_shown(edges):
+    hook = edges.hooked(_Hook())
+    out = await _edges()
+    assert [e["mentions"] for e in out["edges"]] == [3] and out["hidden_count"] == 0
+    assert str(edges.customers) in hook.asked[0].tables
+
+
+@pytest.mark.parametrize("case", list(_HELD_BACK))
+async def test_an_edge_found_in_a_text_not_read_whole_is_counted(edges, case):
+    edges.serve(**_HELD_BACK[case](edges.customers))
+    out = await _edges()
+    assert out["edges"] == [] and out["hidden_count"] == 1

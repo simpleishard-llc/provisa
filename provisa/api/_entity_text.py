@@ -290,6 +290,8 @@ class EngineTextSource:
         self.added: set[str] = set()
         #: The text columns names were found in, each recorded as their source (REQ-2281).
         self.found_in: set[tuple[int, str]] = set()
+        #: Whether a name held with no text known was found in one.
+        self.told = False
         #: Whether an item's mentions were written: the MENTIONS edges follow from them.
         self.wrote = False
 
@@ -405,6 +407,7 @@ class EngineTextSource:
             self.found_in.add((target.table_id, target.column_name))
             recorded = await record_proposals(conn, proposals, normalized, target)
         self.added |= recorded.added
+        self.told |= recorded.told
         return added_mentions(proposals, normalized, recorded.rejected)
 
     async def write(self, target: ScanTarget, found: list[tuple[TextRow, list[Mention]]]) -> None:
@@ -509,6 +512,11 @@ async def _after_scan(state: Any, source: "EngineTextSource") -> None:
         from provisa.api._entity_tables import refresh_entities
 
         await refresh_entities(set(source.added), edges=bool(documents))
+    if source.told:
+        # After the hubs hold the names as their text writes them, never before.
+        from provisa.api.app import _rebuild_schemas
+
+        await _rebuild_schemas()
     await _serve_new_link_tables(state)
 
 

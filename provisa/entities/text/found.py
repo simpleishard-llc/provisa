@@ -77,11 +77,13 @@ def _now() -> datetime:
 @dataclass(frozen=True)
 class Recorded:
     """What recording a scan's proposals changed: the text entities that gained an approved name
-    (their hubs are refreshed), and the (entity, normalized name) pairs a steward rejected (never
-    linked)."""
+    (their hubs are refreshed), the (entity, normalized name) pairs a steward rejected (never
+    linked), and whether a name held with no text known now has one (``told``: the rules of its
+    entity's hub and values tables, which withheld every found name, are read again)."""
 
     added: frozenset[str]
     rejected: frozenset[tuple[str, str]]
+    told: bool = False
 
 
 async def record_proposals(
@@ -115,6 +117,7 @@ async def record_proposals(
             await record_found_sources(conn, entity, [(t.table_id, t.column_name) for t in read])
     added: set[str] = set()
     rejected: set[tuple[str, str]] = set()
+    retold = False
     for p in proposals:
         norm = normalized[(p.entity, p.surface)]
         if norm is None:
@@ -165,6 +168,7 @@ async def record_proposals(
                     text_recorded=True,
                 )
             )
+            retold = True
             if held.approved:
                 added.add(p.entity)
             continue
@@ -180,7 +184,7 @@ async def record_proposals(
                 examples=examples,
             )
         )
-    return Recorded(frozenset(added), frozenset(rejected))
+    return Recorded(frozenset(added), frozenset(rejected), retold)
 
 
 async def found_values(conn: "Connection", entity: str | None = None) -> list[dict]:

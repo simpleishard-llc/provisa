@@ -474,7 +474,7 @@ CLEARED_SOURCE_CONNECTION: dict[str, object] = {
 
 #: REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): the columns of a CARRIED table that
 #: are the environment's own record, as a NEVER_RUNTIME table's rows are: never written to a model
-#: file, never carried by a copy, and kept by a deploy as the environment holds them. The columns an
+#: file, never carried by a copy but a clone's, and kept by a deploy as the environment holds them. The columns an
 #: entity's builds read are named by this environment's table ids, which another's are not.
 RUNTIME_COLUMNS: dict[str, frozenset[str]] = {"entities": frozenset({"value_sources"})}
 

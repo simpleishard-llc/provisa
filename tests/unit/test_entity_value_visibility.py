@@ -122,7 +122,31 @@ def _by_column(con):  # noqa: F811
     return _entity(), declared, tables
 
 
-@pytest.mark.parametrize("built", [_by_list, _by_column])
+def _by_steward(con):  # noqa: F811
+    con.execute("CREATE TABLE orders (order_id INTEGER, buyer VARCHAR)")
+    con.execute("INSERT INTO orders VALUES (1, 'IBM')")
+    con.execute("CREATE TABLE companies (id INTEGER, cname VARCHAR)")
+    con.execute("INSERT INTO companies VALUES (1, 'International Business Machines')")
+    build._refresh(
+        con,
+        [
+            build._g("sales", "orders", "buyer", "name"),
+            build._g("crm", "companies", "cname", "name", key_columns=("id",)),
+        ],
+        entity=build.Entity(name="party", aliases={"ibm": _FULL}),
+    )
+    tables = [
+        _table(1, "sales", "orders", {"buyer": ["a", "b"]}),
+        _table(2, "crm", "companies", {"cname": ["a"]}),
+    ]
+    declared = [_fed(1, "sales", "orders", "buyer"), _fed(2, "crm", "companies", "cname")]
+    return _entity(), declared, tables
+
+
+_BUILT = [_by_list, _by_column, _by_steward]
+
+
+@pytest.mark.parametrize("built", _BUILT)
 def test_a_name_an_alias_stands_for_is_read_from_both_columns(con, built):  # noqa: F811
     entity, declared, tables = built(con)
     values, hub = _shown(con, entity, declared, tables, "b")
@@ -132,7 +156,7 @@ def test_a_name_an_alias_stands_for_is_read_from_both_columns(con, built):  # no
     assert {"ibm", _FULL} <= values
 
 
-@pytest.mark.parametrize("built", [_by_list, _by_column])
+@pytest.mark.parametrize("built", _BUILT)
 def test_a_link_records_the_rows_own_value(con, built):  # noqa: F811
     built(con)
     rows = con.execute(
@@ -141,8 +165,9 @@ def test_a_link_records_the_rows_own_value(con, built):  # noqa: F811
     assert rows and {v for (v,) in rows} == {"ibm"}
 
 
-def test_the_rows_of_an_alias_and_its_name_are_still_one_hub_row(con):  # noqa: F811
-    _by_column(con)
+@pytest.mark.parametrize("built", [_by_column, _by_steward])
+def test_the_rows_of_an_alias_and_its_name_are_still_one_hub_row(con, built):  # noqa: F811
+    built(con)
     assert con.execute('SELECT count(*) FROM "hub_party" WHERE NOT retired').fetchone() == (1,)
 
 
@@ -209,7 +234,7 @@ async def test_a_found_name_of_no_recorded_text_is_withheld_until_a_scan_finds_i
             texts,
         )
         # Its hub row is refreshed with it: it holds the name as this text writes it.
-        assert recorded.added == {"text_person"}
+        assert recorded.added == {"text_person"} and recorded.told
         [row] = await found.found_values(conn)
         assert (row["display_value"], row["mentions"], row["examples"]) == (
             "Ada Lovelace",
@@ -257,6 +282,53 @@ async def test_a_scan_records_its_text_before_its_names(texts):
             texts, [Proposal("text_person", "Ada Lovelace", 0.9, ADD, (0, 12)), unscored]
         )
     assert source.found_in == {(texts.table_id, "email")}
+
+
+@pytest.mark.asyncio
+async def test_the_rules_are_read_again_once_a_names_text_is_known(texts, monkeypatch):
+    from provisa.api import _entity_tables, _entity_text
+
+    did = []
+
+    async def refresh_entities(names, *, edges):
+        did.append(names)
+
+    async def rebuild():
+        did.append("rules")
+
+    async def nothing(_state):
+        return False
+
+    monkeypatch.setattr(_entity_tables, "refresh_entities", refresh_entities)
+    monkeypatch.setattr(appmod, "_rebuild_schemas", rebuild)
+    monkeypatch.setattr(_entity_text, "_serve_new_link_tables", nothing)
+    async with appmod.state.model_db.acquire() as conn:
+        await _a_name_of_no_text(conn)
+    source = _entity_text.EngineTextSource(appmod.state)
+    await source.settle(texts, [Proposal("text_person", "Ada Lovelace", 0.9, ADD, (0, 12))])
+    await _entity_text._after_scan(appmod.state, source)
+    # The hub holds the name as its text writes it before any role is shown it.
+    assert did == [{"text_person"}, "rules"]
+
+
+@pytest.mark.asyncio
+async def test_a_clone_is_given_the_record_with_the_tables_built_from_it(plane):  # noqa: F811
+    from provisa.core.env_copy import _carried_columns, copy_found_texts
+    from provisa.core.schema_org import entities
+
+    assert "value_sources" in _carried_columns(entities, False)
+    assert "value_sources" not in _carried_columns(entities, True)
+    _term, ids = plane
+    async with appmod.state.model_db.acquire() as conn:
+        await found.record_found_sources(conn, "text_person", [(ids["customers"], "email")])
+        await conn.execute("CREATE SCHEMA cloned")
+        await conn.execute("CREATE TABLE cloned.text_entity_sources (LIKE text_entity_sources)")
+        await copy_found_texts(conn, "org_default", "cloned")
+        rows = await conn.fetch(
+            "SELECT entity, table_id, column_name FROM cloned.text_entity_sources"
+        )
+        await conn.execute("DROP SCHEMA cloned CASCADE")
+    assert [tuple(r.values()) for r in rows] == [("text_person", ids["customers"], "email")]
 
 
 @pytest.mark.asyncio

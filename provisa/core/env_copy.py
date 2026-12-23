@@ -122,7 +122,9 @@ def _carried_columns(table: Table, strip_identities: bool) -> list[str]:
     if table.name in IDENTITY_ONLY and strip_identities:
         excluded = binding_columns(table.name)
         return [n for n in names if n not in excluded]
-    if table.name in RUNTIME_COLUMNS:
+    # A clone (nothing stripped) keeps its source's table ids and is given its built tables, so
+    # what those were built from goes with them.
+    if table.name in RUNTIME_COLUMNS and strip_identities:
         return [n for n in names if n not in RUNTIME_COLUMNS[table.name]]
     return names
 
@@ -318,7 +320,19 @@ async def clone_model(
         )
         await copy_profile_results(conn, src_schema, dst_schema)
         await copy_term_scans(conn, src_schema, dst_schema)
+        await copy_found_texts(conn, src_schema, dst_schema)
         return report
+
+
+async def copy_found_texts(conn: "Connection", src_schema: str, dst_schema: str) -> None:
+    """REQ-2281 (amended 2026-12-14): the texts the found names of ``src_schema``'s text entities
+    were read from, carried into ``dst_schema``: a clone is given the hubs built from them and
+    keeps the table ids that name them. Replaced whole."""
+    table = org_metadata.tables["text_entity_sources"]
+    src, dst = _scoped(table, src_schema), _scoped(table, dst_schema)
+    columns = [c.name for c in table.columns]
+    await conn.execute_core(delete(dst))
+    await conn.execute_core(insert(dst).from_select(columns, select(*(src.c[c] for c in columns))))
 
 
 async def copy_profile_results(conn: "Connection", src_schema: str, dst_schema: str) -> list[str]:

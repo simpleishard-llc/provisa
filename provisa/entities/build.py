@@ -211,6 +211,7 @@ from provisa.entities.sql_tree import (
     table_as,
     union_all,
     update,
+    matched_name,
     value_expr,
 )
 from provisa.entities.weights import (
@@ -992,6 +993,10 @@ def matched_ref(own: str, alias: str) -> str:
     return f"{own}{_MATCHED}{alias}"
 
 
+#: The alias side of a :func:`matched_ref` whose alias a steward wrote: it may have been written from
+#: a value of any column of the entity (``KeptReads.aliases``), so it is read from every one.
+STEWARDS_ALIAS = "a steward's alias"
+
 #: What joins the two references of a :func:`matched_ref`.
 _MATCHED = " matched by "
 
@@ -1064,6 +1069,7 @@ def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list
     for norm, display in sorted(found):
         if norm in entity.negative_aliases:
             continue
+        # Its row's identity is of the name it is matched as; its value is its own.
         value = entity.aliases.get(norm, norm)
         out.append(
             query(
@@ -1076,7 +1082,7 @@ def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list
                     aliased(lit("name"), "role"),
                     aliased(null_of("TEXT"), "key_space"),
                     aliased(lit(display), "raw_value"),
-                    aliased(lit(value), "norm_value"),
+                    aliased(lit(norm), "norm_value"),
                     aliased(null_of("TIMESTAMP"), "seen_at"),
                     aliased(null_of("TEXT"), "canonical"),
                     aliased(null_of("DOUBLE PRECISION"), "score"),
@@ -1264,8 +1270,32 @@ class Resolution:
         # Context Health reads it from the observation table (provisa.entities.crosswalk).
         obs = query([c("o.*")], derived(obs, "o"), where=neq(c("o.role"), lit(REFUSED_ROLE)))
         rank = _canon_rank(self.entity, c("o.source_table"))
+        # A name a steward's alias names is matched as the name it stands for, its own value beside
+        # it (``own_norm``).
+        matched = (
+            case(
+                [(_is("o.role", "name"), matched_name(self.entity, c("o.norm_value")))],
+                c("o.norm_value"),
+            )
+            if self.entity.aliases
+            else c("o.norm_value")
+        )
         out.append(
-            create_as(self._t("raw"), query([c("o.*"), _as(rank, "canon_rank")], derived(obs, "o")))
+            create_as(
+                self._t("raw"),
+                query(
+                    [
+                        *(
+                            _as(matched, "norm_value") if name == "norm_value" else col(name, "o")
+                            for name, _ in OBS_COLUMNS
+                        ),
+                        _as(c("o.norm_value"), "own_norm"),
+                        c("o.domain_id"),
+                        _as(rank, "canon_rank"),
+                    ],
+                    derived(obs, "o"),
+                ),
+            )
         )
         out.extend(self._column_aliases())
         # REQ-2373: each row's identifier values, by domain and kind: what a veto compares.
@@ -1512,7 +1542,8 @@ class Resolution:
         what is written as the row's value, as the name it matched is another column's. An alias
         mapped to two different names resolves to neither. A steward's
         alias overrides a column or listed alias of the same alias: its names are folded already
-        (:func:`provisa.entities.sql_tree.value_expr`)."""
+        (:func:`provisa.entities.sql_tree.matched_name`). A name it says one of an alias column's
+        names stands for is of no column (``alp``'s source is the stewards')."""
 
         def steward(ref: str) -> list[exp.Expr]:
             return [not_(in_list(c(ref), self.entity.aliases))] if self.entity.aliases else []
@@ -1528,11 +1559,19 @@ class Resolution:
             else col(name, "r")
             for name, _ in OBS_COLUMNS
         ]
+        source: exp.Expr = (
+            case(
+                [(neq(c("n.norm_value"), c("n.own_norm")), lit(STEWARDS_ALIAS))],
+                c("a.source_ref"),
+            )
+            if self.entity.aliases
+            else c("a.source_ref")
+        )
         from_columns = query(
             [
                 _as(c("a.norm_value"), "alias"),
                 _as(c("n.norm_value"), "canonical"),
-                _as(c("a.source_ref"), "source_ref"),
+                _as(source, "source_ref"),
                 _as(cast(num(1.0), "DOUBLE PRECISION"), "score"),
             ],
             self._t("raw", "a"),
@@ -1571,7 +1610,7 @@ class Resolution:
             group=[c("p.alias")],
         )
         observed = query(
-            [*cols, _as(c("r.norm_value"), "own_norm"), c("r.domain_id"), c("r.canon_rank")],
+            [*cols, c("r.own_norm"), c("r.domain_id"), c("r.canon_rank")],
             self._t("raw", "r"),
             joins=[join(self._t("als", "m"), _by(("m.alias", "r.norm_value")), side="LEFT")],
             where=not_(in_values(c("r.role"), [lit("alias"), lit(LISTED_ROLE)])),
@@ -2751,8 +2790,8 @@ class Resolution:
                     ]
                 ),
             ),
-            # REQ-2281 (amended 2026-12-14): a retired row's name is its shown name normalized: one
-            # retired by a build that wrote the name an alias stood for holds another column's.
+            # REQ-2281 (amended 2026-12-14): a retired row's name is its shown name normalized, as
+            # every other row's is.
             update(
                 hub.copy(),
                 [("norm_name", value_expr(e, "name", None, (), col("display_name")))],
@@ -2843,6 +2882,40 @@ class Resolution:
             distinct=True,
         )
         parts: list[exp.Query] = [identifiers, named, matched]
+        if e.aliases:
+            # One a steward's alias had a part in: matched as a name no alias column says it is.
+            told = exists(
+                query(
+                    [num(1)],
+                    self._t("alp", "p"),
+                    where=_by(("p.alias", "l.own_norm"), ("p.canonical", "l.norm_value")),
+                )
+            )
+            parts.append(
+                query(
+                    [
+                        c("l.hub_key"),
+                        _as(lit("name"), "role"),
+                        _as(null_of("TEXT"), "key_space"),
+                        _as(c("l.norm_value"), "value"),
+                        _as(
+                            concat([c("l.source_ref"), lit(_MATCHED + STEWARDS_ALIAS)]),
+                            "source_ref",
+                        ),
+                        _as(boolean(False), "reference"),
+                        _as(null_of("TEXT"), "reason"),
+                    ],
+                    self._t("link", "l"),
+                    where=and_all(
+                        [
+                            _is("l.role", "name"),
+                            neq(c("l.norm_value"), c("l.own_norm")),
+                            not_(told),
+                        ]
+                    ),
+                    distinct=True,
+                )
+            )
         if e.keyed:
             # REQ-2281 (amended 2026-12-03): a keyed hub row's authoritative key, its identity.
             parts.append(

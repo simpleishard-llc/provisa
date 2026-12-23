@@ -324,10 +324,11 @@ def entity_value_sources(
     alias column and its canonical column), its found names (of a built-in text entity: every
     text scanned now, ``texts``, and every one its scans and builds recorded; with none, no
     column, so they are withheld), a name one of its name columns matched through an alias of
-    another (``build.matched_ref``: the name column, and the alias's columns), and every column its
-    builds recorded (``value_sources``), current or since ungrounded. A reference names no domain,
-    so two tables of one name are each a column it may be; one that also names a value of a source
-    not known (a record with no table) has no column, as which of its rows that is can not be told. ``entity`` is a
+    another (``build.matched_ref``: the name column, and the alias's columns) or of a steward (every
+    column of the entity, as ``KeptReads.aliases``), and every column its builds recorded
+    (``value_sources``), current or since ungrounded. A reference names no domain, so two tables of
+    one name are each a column it may be; one that also names a value of a source not known (a
+    record with no table) has no column, as which of its rows that is can not be told. ``entity`` is a
     ``store.list_entities`` row (a built-in text entity's ``served_rows`` row holds no grounding,
     alias list or record), ``declared`` the ``groundings.entity_sources`` rows, ``tables`` the
     build's tables by id."""
@@ -376,7 +377,7 @@ def entity_value_sources(
                 add(ref, *pair)
                 aliases.setdefault(ref, set()).update(pair)
         recorded = entity["value_sources"]
-    from provisa.entities.build import matched_ref
+    from provisa.entities.build import STEWARDS_ALIAS, matched_ref
 
     for n in named:
         own = f"{n['table_name']}.{n['column_name']}"
@@ -388,6 +389,13 @@ def entity_value_sources(
             unknown.add(r["ref"])
         else:
             add(r["ref"], (int(r["table_id"]), r["column_name"]))
+    # A steward writes an alias from a value of any of them, with no record of which.
+    every = set().union(*out.values())
+    for n in named:
+        by_steward = matched_ref(f"{n['table_name']}.{n['column_name']}", STEWARDS_ALIAS)
+        add(by_steward, *every)
+        if unknown:
+            unknown.add(by_steward)
     return {
         ref: frozenset() if ref in unknown else frozenset(out.get(ref, ()))
         for ref in out.keys() | unknown

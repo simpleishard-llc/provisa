@@ -245,7 +245,12 @@ async def test_a_steward_reads_the_review_of_the_domains_it_reaches(plane, evide
         # REQ-2281 (amended 2026-12-14): the text Acm was found in, which the steward reads whole.
         return [(ids["customers"], "name")]
 
+    async def found_values(_conn, _entity=None):
+        at = {"entity": "text_organization", "approved": True, "text_recorded": True}
+        return [{**at, "display_value": "Acm"}]
+
     monkeypatch.setattr("provisa.entities.text.found.found_texts", found_texts)
+    monkeypatch.setattr("provisa.entities.text.found.found_values", found_values)
     out = await router.review(_request("entity_steward"))  # type: ignore[arg-type]
     assert [s["alias"] for s in out["suggestions"]] == ["Acm", "Acme Inc UK"]
     assert out["hidden_count"] == 1  # Acmee: seen in billing alone, which it does not reach

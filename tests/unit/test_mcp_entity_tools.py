@@ -149,7 +149,9 @@ _WEIGHTS = {
 }
 
 
-async def _resolve(governed, entity: Entity, normalized: str | dict, weights=None, **kw):
+async def _resolve(
+    governed, entity: Entity, normalized: str | dict, weights=None, reads_aliases=True, **kw
+):
     by_rules = normalized if isinstance(normalized, dict) else {entity.name_rules: normalized}
     reader, allowed = _readers(frozenset({"crm"}))
     held = _WEIGHTS if weights is None else weights
@@ -165,6 +167,7 @@ async def _resolve(governed, entity: Entity, normalized: str | dict, weights=Non
         assert role == "analyst"
         return SimpleNamespace(
             entity=lambda entity, _roles: entity == "lei",
+            aliases=lambda entity: entity == "lei" and reads_aliases,
             approved=AsyncMock(),
         )
 
@@ -241,8 +244,16 @@ async def test_resolve_entity_refuses_similarity_for_an_identifier():
 async def test_resolve_entity_maps_an_alias_to_the_name_it_stands_for():
     governed = _Governed([])
     await _resolve(governed, _lei(aliases={"alpha": "acme ltd"}), "alpha", value="Alpha")
-    [sql] = governed.statements
-    assert "v.value = 'acme ltd'" in sql
+    # REQ-2281 (amended 2026-12-14): the name it stands for is shown to a role reading every source
+    # it may be of; to another, the value resolves by its own column's.
+    stands_for, itself = governed.statements
+    assert "v.value = 'acme ltd'" in stands_for and "v.value = 'alpha'" in itself
+
+
+async def test_resolve_entity_reads_an_alias_once_where_its_name_is_found():
+    governed = _Governed([("entities.lei", [(_A1, "Acme Ltd", 1)])])
+    answer = await _resolve(governed, _lei(aliases={"alpha": "acme ltd"}), "alpha", value="Alpha")
+    assert answer["matches"][0]["matched"] == "acme ltd" and len(governed.statements) == 1
 
 
 async def test_resolve_entity_matches_nothing_for_a_negative_alias():
@@ -250,6 +261,12 @@ async def test_resolve_entity_matches_nothing_for_a_negative_alias():
     answer = await _resolve(governed, _lei(negative_aliases=frozenset({"n/a"})), "n/a", value="N/A")
     assert answer["matches"] == [] and answer["negative_alias"] is True
     assert governed.statements == []
+
+
+async def test_resolve_entity_names_no_negative_alias_to_a_role_not_shown_the_aliases():
+    negative = _lei(negative_aliases=frozenset({"n/a"}))
+    answer = await _resolve(_Governed([]), negative, "n/a", value="N/A", reads_aliases=False)
+    assert answer["matches"] == [] and "negative_alias" not in answer
 
 
 async def test_resolve_entity_below_one_scores_names_by_similarity():

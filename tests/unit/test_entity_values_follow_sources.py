@@ -27,6 +27,7 @@ import sqlglot
 
 import provisa.api.app as appmod
 
+from provisa.entities.build import STEWARDS_ALIAS, matched_ref
 from provisa.entities.governance import (
     HeldInput,
     entity_value_sources,
@@ -122,11 +123,14 @@ def test_a_role_reading_every_source_whole_is_given_the_rule_of_every_known_sour
     # or none (a NULL source_ref, written before sources were recorded), is withheld from it too.
     rules = with_held_rules([], _tables(), _inputs(), _roles("a"), {})
     values = _rule(rules, "a", _VALUES)
-    assert values == "(role = 'broader') OR (source_ref IN ('accounts.email', 'customers.name'))"
-    assert _values_read(values) == [("a@x.com",), ("acme",), ("h9",)]
-    assert _rule(rules, "a", _HUB) == (
-        "(display_source IS NULL) OR (display_source IN ('accounts.email', 'customers.name'))"
+    # The last names a customer's name an alias of a steward's was matched by: read from every
+    # source of the entity.
+    known = (
+        """('accounts.email', 'customers.name', 'customers.name matched by a steward''s alias')"""
     )
+    assert values == f"(role = 'broader') OR (source_ref IN {known})"
+    assert _values_read(values) == [("a@x.com",), ("acme",), ("h9",)]
+    assert _rule(rules, "a", _HUB) == (f"(display_source IS NULL) OR (display_source IN {known})")
 
 
 def test_a_role_reading_no_source_whole_is_shown_no_row():
@@ -226,6 +230,9 @@ def test_a_retired_rows_value_is_judged_by_the_column_it_came_from():
         "customers.name": frozenset({(_CUSTOMERS, "name")}),
         "accounts.email": frozenset({(_ACCOUNTS, "email")}),
         "legacy.name": frozenset({(30, "name")}),
+        matched_ref("customers.name", STEWARDS_ALIAS): frozenset(
+            {(_CUSTOMERS, "name"), (_ACCOUNTS, "email"), (30, "name")}
+        ),
     }
     rules = with_held_rules([], tables, _inputs(recorded, tables), _roles("a", "b"), {})
     assert _shows(rules, "a", _HUB, "legacy.name")

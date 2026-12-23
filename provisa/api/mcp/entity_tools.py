@@ -324,6 +324,7 @@ async def resolve_entity(
     Each name match names the hub row's name it matched and its explanation (REQ-2372)."""
     require_role(role, state)
     from provisa.api import _entity_tables
+    from provisa.api._entity_admission import kept_reads
     from provisa.api.admin.entities_router import _require_reader
     from provisa.entities import store
     from provisa.entities.model import EntityRefused
@@ -350,12 +351,22 @@ async def resolve_entity(
     if kind is not None:
         answer["kind"] = kind
     # A negative alias is matched as a name folds it, for a name or an identifier (entities.build).
+    # REQ-2281 (amended 2026-12-14): told only to a role shown the entity's aliases.
     if folded in built.negative_aliases:
-        return {**answer, "negative_alias": True, "matches": []}
+        async with state.model_db.acquire() as conn:
+            reads = await kept_reads(cast("Connection", conn), role)
+            told_so = reads.aliases(entity)
+            await reads.approved("ENTITY ALIASES")
+        return {**answer, **({"negative_alias": True} if told_so else {}), "matches": []}
     key_value = normalized if kind is not None else built.aliases.get(normalized, normalized)
     if fuzzy and not _entity_tables.entity_store(state, f"resolve {entity}").matches_fuzzy:
         raise FuzzyMatchUnavailable(entity)
     rows = await _governed(_resolve_sql(entity, key_value, kind, bound), role)
+    if not rows and key_value != normalized:
+        # REQ-2281 (amended 2026-12-14): the name an alias stands for is shown only to a role
+        # reading every source it may be of; the value itself to one reading its own column.
+        key_value = normalized
+        rows = await _governed(_resolve_sql(entity, key_value, kind, bound), role)
     # An exact read matched the value itself; a similarity read names the value it matched.
     matched = [(k, dn, sc, r[0] if fuzzy else key_value) for k, dn, sc, *r in rows]
     matches = [{"hub_key": k, "display_name": dn, "score": float(sc)} for k, dn, sc, _n in matched]
