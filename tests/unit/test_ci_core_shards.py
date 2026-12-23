@@ -8,18 +8,20 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The core lane's shards, planned from measured file times (REQ-1989).
+"""The planned lanes' shards, planned from measured file times (REQ-1989).
 
 Core 3/6 of release 509 never finished in five full runs: every sixth file of the lane gave it
 the three engine replays, about 147 minutes of tests in a 150-minute job. The shards are now
 planned from scripts/ci/lane_file_seconds.json, so that none holds more than its target, and a file
-no core shard can hold runs in core_long."""
+no core shard can hold runs in core_long. The isolated, bench and app lanes are planned the same
+way: isolated spent its 60 minutes with 228 of its 229 tests run (release 520, run 51362336062)."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -49,6 +51,14 @@ def _core_lanes(run_lane) -> tuple[str, ...]:
     (run_lane.CORE_LONG), and once every such file fits a core shard it rejoins core."""
     assert ("core_long" in run_lane.LANES) == bool(run_lane.CORE_LONG)
     return ("core", "core_long") if run_lane.CORE_LONG else ("core",)
+
+
+#: The planned lanes that run only marked tests.
+MARKED = ("isolated", "bench", "app")
+
+
+def _planned(run_lane) -> tuple[str, ...]:
+    return (*_core_lanes(run_lane), *MARKED)
 
 
 def _shards(run_lane, lane: str) -> list[list[str]]:
@@ -81,19 +91,62 @@ def test_every_core_test_file_is_in_exactly_one_shard(run_lane):
 
 
 def test_no_shard_holds_more_than_its_target_on_the_measured_times(run_lane):
-    seconds = run_lane.recorded_seconds("core")
-    for lane in _core_lanes(run_lane):
+    for lane in _planned(run_lane):
+        seconds = run_lane.recorded_seconds(lane)
         target = run_lane.shard_target_s(lane)
         for files in _shards(run_lane, lane):
             load = run_lane.shard_load(files, seconds)
             assert load + run_lane.SESSION_START_S <= target, (lane, load / 60, files)
 
 
+def test_a_marked_lanes_shards_hold_every_file_with_one_of_its_tests_once(run_lane):
+    """A file whose marker the static reading missed would run in no shard. A file of the lane's
+    paths that marks a test with the lane's marker and is in no shard must be one whose marker the
+    reading saw: its tests carry another the lane leaves out."""
+    for lane in MARKED:
+        [asked] = run_lane.asked_markers(run_lane.LANES[lane].marker)
+        ran = [f for s in _shards(run_lane, lane) for f in s]
+        assert len(ran) == len(set(ran)) and ran
+        marking = re.compile(rf"\bmark\.{asked}\b|\badd_marker\(\s*[\"']{asked}[\"']")
+        paths, ignore = run_lane.LANES[lane].paths, run_lane.LANES[lane].ignore
+        unread = [
+            f
+            for f in run_lane.test_files(paths)
+            if f not in ran
+            and not run_lane._under(f, ignore)
+            and marking.search((REPO / f).read_text())
+            and not any(asked in m for sets in run_lane.test_markers(f).values() for m in sets)
+        ]
+        assert not unread, (lane, unread)
+        # A scenario's tag is a marker too, and the reading does not open feature files.
+        tag = re.compile(rf"^\s*@.*\b{asked}\b", re.MULTILINE)
+        features = (REPO / "tests" / "features").rglob("*.feature")
+        assert not [f.name for f in features if tag.search(f.read_text())], lane
+
+
+def test_a_marked_lane_keeps_the_budget_and_limit_it_had_as_a_fixed_one(run_lane):
+    limits = {lane: (run_lane.budget_s(lane) // 60, run_lane.SUITE[lane][1]) for lane in MARKED}
+    assert limits == {"isolated": (60, 90), "bench": (90, 120), "app": (90, 120)}
+    assert run_lane.TEST_TIMEOUT_S == 900
+
+
+def test_the_isolated_lane_is_two_shards_on_its_recorded_time(run_lane):
+    seconds = run_lane.recorded_seconds("isolated")
+    assert run_lane.shard_load(run_lane.lane_files("isolated"), seconds) > 60 * 60
+    assert run_lane.SUITE["isolated"][0] == 2
+
+
+def test_the_markers_a_lane_asks_for_are_those_under_no_not(run_lane):
+    asked = run_lane.asked_markers
+    assert asked("isolated") == {"isolated"}
+    assert asked("not a and (b or c) and not (d or e)") == {"b", "c"}
+
+
 def test_the_core_shard_target_is_thirty_minutes_and_its_budget_fails_a_shard_that_outgrows_it(
     run_lane,
 ):
     assert run_lane.SHARD_TARGET_S["core"] == 30 * 60
-    for lane in _core_lanes(run_lane):
+    for lane in _planned(run_lane):
         target = run_lane.shard_target_s(lane)
         assert target >= run_lane.SHARD_TARGET_S[lane]
         assert run_lane.budget_s(lane) == target + run_lane.HEADROOM_S
@@ -110,15 +163,21 @@ def test_the_shard_count_is_the_fewest_that_fit_or_the_lanes_runner_share(run_la
     assert total <= run_lane.runner_share("core")
 
 
+def _only_core_is_planned(run_lane, monkeypatch) -> None:
+    """The other planned lanes take their runners before core does: with them gone, core's share is
+    all a full run's fixed jobs leave."""
+    others = ("core_long", *MARKED)
+    lanes = {k: v for k, v in run_lane.LANES.items() if k not in others}
+    monkeypatch.setattr(run_lane, "LANES", lanes)
+
+
 def test_a_lane_past_its_runner_share_is_packed_into_it_with_a_raised_target(run_lane, monkeypatch):
     """Forty 20-minute files want 40 core shards of 25 minutes; a full run leaves core fewer
     runners, so core takes exactly its share and its target rises to what each shard holds."""
     files = [f"tests/n{i:02}.py" for i in range(40)]
     monkeypatch.setattr(run_lane, "lane_files", lambda lane: files)
     monkeypatch.setattr(run_lane, "recorded_seconds", lambda lane: dict.fromkeys(files, 1200.0))
-    monkeypatch.setattr(
-        run_lane, "LANES", {k: v for k, v in run_lane.LANES.items() if k != "core_long"}
-    )
+    _only_core_is_planned(run_lane, monkeypatch)
     share = run_lane.RUNNERS - run_lane.fixed_jobs()
     assert share < 40
     assert run_lane.runner_share("core") == share
@@ -138,6 +197,7 @@ def test_a_lane_past_its_runner_share_is_packed_into_it_with_a_raised_target(run
 
 
 def test_a_full_run_that_leaves_a_planned_lane_no_runner_is_refused(run_lane, monkeypatch):
+    _only_core_is_planned(run_lane, monkeypatch)
     monkeypatch.setattr(run_lane, "RUNNERS", run_lane.fixed_jobs())
     with pytest.raises(ValueError, match="lane core: a full run's other jobs take all"):
         run_lane.runner_share("core")
@@ -202,14 +262,16 @@ def test_a_file_over_a_planned_lanes_capacity_is_refused_by_name(run_lane, monke
 
 def test_every_measured_file_exists(run_lane):
     recorded = json.loads(run_lane.DURATIONS.read_text())
-    assert set(recorded) == {"core"}
-    missing = [f for f in recorded["core"] if not (REPO / f).is_file()]
+    # Every lane "all" runs: core_long's files are recorded as core's.
+    lanes = {run_lane.measured_as(lane) for lane in run_lane.SUITE}
+    assert set(recorded) == lanes - set(run_lane.ON_DEMAND)
+    missing = [f for files in recorded.values() for f in files if not (REPO / f).is_file()]
     assert not missing
 
 
 def test_the_workflow_matrix_is_the_planners(run_lane):
     include = run_lane.matrix("all")["include"]
-    for lane in _core_lanes(run_lane):
+    for lane in _planned(run_lane):
         total = run_lane.planned_shards(lane)
         # A lane of one shard is not sharded (run_lane.matrix): its shard is empty.
         shards = [""] if total == 1 else [f"{k}/{total}" for k in range(1, total + 1)]
@@ -313,3 +375,22 @@ def test_a_planned_shard_writes_what_it_ran_beside_its_junit(run_lane, monkeypat
         "files": run_lane.targets("core", f"3/{total}"),
         "complete": True,
     }
+
+
+def test_a_lane_run_whole_writes_the_files_that_hold_its_tests(run_lane, monkeypatch, tmp_path):
+    """A fixed lane is handed its directories; its record names files, so its recorded time is
+    folded in and held against its budget (run_lane.overfull)."""
+    monkeypatch.delenv("PROVISA_LANE_TESTS", raising=False)
+    monkeypatch.setattr(run_lane.subprocess, "call", lambda cmd, **k: 0)
+    assert run_lane.main(["kafka", "--junitxml", str(tmp_path / "junit.xml")]) == 0
+    record = json.loads((tmp_path / run_lane.SHARD_FILES).read_text())
+    assert record == {"lane": "kafka", "files": run_lane.lane_files("kafka"), "complete": True}
+    assert "tests/integration/test_kafka_publish.py" in record["files"]
+
+
+def test_a_fixed_lanes_run_is_folded_into_its_own_times(tmp_path):
+    case = [("tests.integration.test_kafka_publish", "test_a", 7.0)]
+    file = "tests/integration/test_kafka_publish.py"
+    _shard_dir(tmp_path, "kafka", case, {"lane": "kafka", "files": [file], "complete": True})
+    folded = _load("lane_durations").fold({"core": {file: 0.0}}, [tmp_path])
+    assert folded == {"core": {file: 0.0}, "kafka": {file: 7.0}}

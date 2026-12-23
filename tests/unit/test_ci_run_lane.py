@@ -86,7 +86,7 @@ def test_a_shard_runs_only_its_files():
     files = run_lane.pack(run_lane.lane_files("core"), run_lane.recorded_seconds("core"), total)[1]
     assert cmd[3 : 3 + len(files)] == files
     cmd = run_lane.command("app", "2/2", [])
-    files = run_lane.shard(run_lane.test_files(("tests/integration", "tests/steps")), 2, 2)
+    files = run_lane.pack(run_lane.lane_files("app"), run_lane.recorded_seconds("app"), 2)[1]
     assert cmd[3 : 3 + len(files)] == files
     assert "--durations=50" in cmd
 
