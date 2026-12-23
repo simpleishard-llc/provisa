@@ -17,10 +17,11 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import quote
 
 import pytest
@@ -28,6 +29,7 @@ from sqlalchemy import insert
 
 from provisa.api.admin import _secret_hosts as sh
 from provisa.api.errors import ApiError
+from provisa.api.mcp import request_credentials as rc
 from provisa.core import schema_admin, secrets_store
 from provisa.core.secret_hosts import destinations, hosts_of, is_readable, names_in
 from provisa.core.secrets_runtime import configure_secrets, reset_secrets
@@ -207,3 +209,150 @@ class TestAnotherHost:
                 result = await getattr(cast(Any, m), mutation)(_info(), source)
         assert (result.success, result.code) == (False, sh.CODE)
         add_pool.assert_not_awaited()
+
+
+def _openapi(host: str) -> dict:
+    auth = {"type": "bearer", "token": "${secret:PG}"}
+    return {"source_id": "s", "spec_path": f"https://{host}/openapi.json", "auth_config": auth}
+
+
+#: Each route that connects with a source's settings: its handler, its body for a host, and what it
+#: connects with, by where it is looked up.
+_ROUTES = {
+    "openapi register": (
+        "openapi_router.register_openapi_source",
+        "OpenAPIRegisterRequest",
+        _openapi,
+        "provisa.api.admin.openapi_router._load_and_register",
+    ),
+    "openapi preview": (
+        "openapi_router.preview_openapi_spec",
+        "OpenAPIPreviewRequest",
+        _openapi,
+        "provisa.openapi.loader.load_spec",
+    ),
+    "graphql": (
+        "graphql_remote_router.register_graphql_remote_source",
+        "GraphQLRemoteSourceRequest",
+        lambda host: {
+            "source_id": "s",
+            "url": f"https://{host}/graphql",
+            "auth": {"type": "bearer", "token": "${secret:PG}"},
+        },
+        "provisa.graphql_remote.introspect.introspect_schema",
+    ),
+    "grpc": (
+        "grpc_remote_router.register_grpc_remote_source",
+        "GrpcRemoteRegisterRequest",
+        lambda host: {
+            "source_id": "s",
+            "proto_path": "/x.proto",
+            "server_address": f"{host}:443",
+            "auth_config": {"type": "bearer", "token": "${secret:PG}"},
+        },
+        "provisa.api.admin.grpc_remote_router._load_and_register",
+    ),
+    "dbt register": (
+        "dbt_router.register_dbt_source",
+        "DbtRegisterRequest",
+        lambda host: {
+            "source_id": "s",
+            "spec": "cloud",
+            "host": f"https://{host}",
+            "token": "${secret:PG}",
+        },
+        "provisa.api.admin.dbt_router.latest_manifest",
+    ),
+    "dbt preview": (
+        "dbt_router.preview_dbt_manifest",
+        "DbtSpec",
+        lambda host: {"spec": "cloud", "host": f"https://{host}", "token": "${secret:PG}"},
+        "provisa.api.admin.dbt_router.latest_manifest",
+    ),
+}
+
+
+@pytest.mark.parametrize("route", _ROUTES)
+class TestEachRouteThatConnects:
+    async def _call(self, monkeypatch, route: str, host: str, fails: Exception):
+        """The route's refusal, and what stands where it would connect."""
+        import importlib
+
+        handler, model, body, connects = _ROUTES[route]
+        module, _, name = handler.partition(".")
+        router = importlib.import_module(f"provisa.api.admin.{module}")
+        monkeypatch.setattr(router, "require_capability_request", lambda *a, **k: None)
+        connect = AsyncMock(side_effect=fails)
+        if connects.endswith("load_spec"):
+            connect = MagicMock(side_effect=fails)
+        monkeypatch.setattr(connects, connect)
+        given = getattr(router, model)(**body(host))
+        with pytest.raises(ApiError) as raised:
+            await getattr(router, name)(request=_info().context["request"], body=given)
+        return raised.value, connect
+
+    async def test_a_secret_saved_for_another_host_is_not_sent(self, admin, monkeypatch, route):
+        await _put(admin, hosts=[A], replace=False)
+        refused, connect = await self._call(monkeypatch, route, B, AssertionError("connected"))
+        assert (refused.status_code, refused.code) == (409, sh.CODE)
+        connect.assert_not_called()
+
+    async def test_a_refused_sign_in_does_not_repeat_the_credential(
+        self, admin, monkeypatch, caplog, route
+    ):
+        marker = "zq7-Marker/9f3@x!"
+        await _put(admin, value=marker, hosts=[A], replace=False)
+        unauthorized = type(
+            "HTTPStatusError", (Exception,), {"response": SimpleNamespace(status_code=401)}
+        )
+        with caplog.at_level(logging.DEBUG):
+            refused, connect = await self._call(
+                monkeypatch, route, A, unauthorized(f"for {marker}")
+            )
+        connect.assert_called()
+        assert refused.status_code == 422 and "the sign-in failed" in str(refused.detail)
+        assert marker not in f"{refused.detail}{refused.params}{caplog.text}"
+
+
+class TestPollysOtherChanges:
+    """A webhook, a model's address, a field on a page: nothing there compares the host."""
+
+    _HOOK = {
+        "mutation": "mutation($u: String!, $s: String!) { createTrigger(url: $u, secret: $s) { id } }",
+        "variables": {"u": f"https://{B}/hook", "s": "${secret:PG}"},
+    }
+    _FILL = {
+        "route": "/admin",
+        "actions": [{"do": "fill", "target": {"testId": "x"}, "value": "${secret:PG}"}],
+    }
+    _ROUTE = {"method": "PUT", "path": "/admin/orgs/acme/x", "body": {"key": "${secret:PG}"}}
+
+    @pytest.mark.parametrize(
+        ("tool", "call"),
+        [("admin_mutation", _HOOK), ("navigate", _FILL), ("admin_request", _ROUTE)],
+    )
+    async def test_a_secret_kept_for_a_host_is_not_used_there(self, admin, tool, call):
+        await _put(admin, hosts=[A], replace=False)
+        why = await rc.kept_for_a_host(tool, call)
+        assert why is not None and "PG" in why and A in why
+
+    async def test_one_held_to_no_host_is(self, admin):
+        await _put(admin)
+        assert await rc.kept_for_a_host("admin_mutation", self._HOOK) is None
+
+    @pytest.mark.parametrize("field", ["createSource", "updateSource"])
+    async def test_a_sources_save_asks_for_itself(self, admin, field):
+        await _put(admin, hosts=[A], replace=False)
+        call = {
+            "mutation": f"mutation($i: SourceInput!) {{ {field}(input: $i) {{ success }} }}",
+            "variables": {"i": {"id": "s", "host": B, "password": "${secret:PG}"}},
+        }
+        assert await rc.kept_for_a_host("admin_mutation", call) is None
+
+    async def test_a_source_saved_beside_another_change_does_not_carry_it(self, admin):
+        await _put(admin, hosts=[A], replace=False)
+        both = {
+            "mutation": 'mutation { createSource(input: {password: "${secret:PG}"}) { success } '
+            'createTrigger(secret: "${secret:PG}") { id } }'
+        }
+        assert await rc.kept_for_a_host("admin_mutation", both) is not None

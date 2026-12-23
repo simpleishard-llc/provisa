@@ -541,9 +541,14 @@ async def preview_openapi_spec(request: Request, body: OpenAPIPreviewRequest):  
     """Parse spec and return discovered queries/mutations without persisting."""
     require_capability_request(request, "source_registration")
     from provisa.api_source.openapi_endpoint import api_auth
+    from provisa.api.admin._connection_failure import carries_credential, told
+    from provisa.api.admin._secret_hosts import require_saved_for
     from provisa.openapi.loader import load_spec, parse_text
     from provisa.openapi.mapper import parse_spec
 
+    settings = {"spec_path": body.spec_path, "auth": body.auth_config}
+    if not body.spec_content:  # REQ-2457: the spec is asked for with the credential
+        await require_saved_for(request, "openapi", settings)
     try:
         if body.spec_content:
             spec = parse_text(body.spec_content)
@@ -552,9 +557,11 @@ async def preview_openapi_spec(request: Request, body: OpenAPIPreviewRequest):  
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
+        carries = carries_credential(settings)
+        why = told(exc, credential=carries)
         raise ApiError(
-            422, "openapi.spec_load_failed", f"Spec load failed: {exc}", error=str(exc)
-        ) from exc
+            422, "openapi.spec_load_failed", f"Spec load failed: {why}", error=why
+        ) from (None if carries else exc)
 
     queries, mutations = parse_spec(spec)
     info = spec.get("info", {})

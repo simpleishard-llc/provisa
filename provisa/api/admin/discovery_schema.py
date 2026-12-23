@@ -27,6 +27,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from provisa.api.admin._connection_failure import carries_credential, said
 from provisa.api.errors import ApiError
 
 from provisa.core.schema_org import sources
@@ -440,14 +441,15 @@ async def _call_discover(
             conn = HiveS3Connection.build(row.get("database"), mapping)
             columns = table_columns(conn, schema, table)
         except Exception as e:
+            why = said(e, credential=carries_credential(row)).text  # REQ-2457
             raise ApiError(
                 502,
                 "discovery.hive_s3_metadata_failed",
-                f"Failed to read hive_s3 schema for {schema}.{table}: {e}",
+                f"Failed to read hive_s3 schema for {schema}.{table}: {why}",
                 schema=schema,
                 table=table,
-                error=str(e),
-            )
+                error=why,
+            ) from None
         return adapter.discover_schema(columns)
 
     if source_type == "kafka":
@@ -487,13 +489,14 @@ async def _call_discover(
             try:
                 columns = await discover_topic_columns(registry_url, topic, value_format)
             except Exception as e:
+                why = said(e, credential=carries_credential(row)).text  # REQ-2457
                 raise ApiError(
                     502,
                     "discovery.kafka_schema_registry_failed",
-                    f"Failed to discover schema for topic {topic!r} from Schema Registry: {e}",
+                    f"Failed to discover schema for topic {topic!r} from Schema Registry: {why}",
                     topic=topic,
-                    error=str(e),
-                )
+                    error=why,
+                ) from None
             return adapter.discover_schema(columns)
 
         # REQ-150: no Schema Registry URL (hint or source-stored) — SchemaSource.SAMPLE instead
@@ -534,13 +537,14 @@ async def _call_discover(
         except TimeoutError:
             raise  # the request's own deadline: answered as the request timeout, not a 502
         except Exception as e:
+            why = said(e, credential=carries_credential(row)).text  # REQ-2457
             raise ApiError(
                 502,
                 "discovery.kafka_sample_failed",
-                f"Failed to sample topic {topic!r} for schema inference: {e}",
+                f"Failed to sample topic {topic!r} for schema inference: {why}",
                 topic=topic,
-                error=str(e),
-            )
+                error=why,
+            ) from None
         if not records:
             # A silent empty schema would read as "this topic has no fields": refuse by name.
             raise ApiError(

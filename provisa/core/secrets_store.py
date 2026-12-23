@@ -109,10 +109,13 @@ class SecretInfo:
     def personal(self) -> bool:
         return self.owner_id != ORG_OWNER
 
-    def as_dict(self) -> dict:
+    @property
+    def reference(self) -> str:
         # REQ-1560: the reference carries the SCOPE, so what a person copies off the screen reads
         # the vault they are looking at and never the other one.
-        scope = "user" if self.personal else "secret"
+        return f"${{{'user' if self.personal else 'secret'}:{self.name}}}"
+
+    def as_dict(self) -> dict:
         return {
             "name": self.name,
             "description": self.description,
@@ -120,7 +123,7 @@ class SecretInfo:
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
             "updated_by": self.updated_by,
             "scope": "user" if self.personal else "org",
-            "reference": f"${{{scope}:{self.name}}}",
+            "reference": self.reference,
             "hosts": None if self.host is None else read_kept(self.host),
         }
 

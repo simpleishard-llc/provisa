@@ -224,3 +224,25 @@ async def test_a_listing_that_fails_says_so_without_it(monkeypatch, caplog, mark
         await sq._read_safely("s", _fails())
     assert raised.value.code == "schema.source_sign_in_failed"
     assert marker not in str(raised.value) + json.dumps(raised.value.params) + caplog.text
+
+
+@pytest.mark.parametrize("marker", MARKERS)
+def test_a_preview_keeps_the_stores_words_on_the_query_alone(marker):
+    for expected, exc in _drivers(marker):
+        if expected != cf.OTHER:
+            assert not [form for form in _forms(marker) if form in cf.query_failure(exc)], exc
+    unknown_stage = _coded("OperationFailure", "Unrecognized pipeline stage name: '$mach'")
+    assert "$mach" in cf.query_failure(unknown_stage)
+
+
+def test_provisas_own_words_on_a_server_are_told_with_a_credential_held():
+    from provisa.federation import pgwire_replica as pr
+
+    for own in (
+        pr.SourceStillStartingError("s"),
+        pr.InstalledBundleInUse("s", "govdata", "other"),
+        pr.ServerRetired("s"),
+        pr.SourceBeingDeleted("s"),
+        pr.ServerLifecycleError("pgwire server on port 1 already running"),
+    ):
+        assert str(own) in cf.connection_refusal("s", own, credential=True).message

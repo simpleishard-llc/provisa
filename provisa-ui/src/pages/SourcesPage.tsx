@@ -1184,7 +1184,7 @@ export function SourcesPage() {
     setOpenapiPreviewError(null);
     setOpenapiPreview(null);
     try {
-      const resp = await fetch("/admin/openapi/preview", {
+      const resp = await fetchConfirmingHosts("/admin/openapi/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(

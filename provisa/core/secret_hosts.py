@@ -184,6 +184,7 @@ class OtherHost:
     """A secret saved for ``saved_for`` that a source would send to ``used_for``."""
 
     name: str
+    reference: str
     saved_for: tuple[str, ...]
     used_for: tuple[str, ...]
 
@@ -223,5 +224,5 @@ async def used_elsewhere(
         saved_for = read_kept(info.host)
         others = [h for h in going_to if h not in saved_for and (info.name, h) not in agreed]
         if others:
-            out.append(OtherHost(info.name, tuple(saved_for), tuple(others)))
+            out.append(OtherHost(info.name, info.reference, tuple(saved_for), tuple(others)))
     return out

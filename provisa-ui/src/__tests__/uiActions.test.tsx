@@ -14,7 +14,7 @@
 
 import { useState } from "react";
 import { describe, it, expect, vi } from "vitest";
-import { TextInput } from "@mantine/core";
+import { PasswordInput, TextInput } from "@mantine/core";
 import { Select } from "../components/Select";
 import { render, screen, waitFor } from "../test-utils/render";
 import { FormFooter } from "../components/form/FormLayout";
@@ -80,6 +80,19 @@ describe("Polly's steps on the screen", () => {
       'Filled the element with test id "source-id" with "shop-db".',
       'Chose "PostgreSQL" in the element with test id "source-type"; it now holds "PostgreSQL".',
     ]);
+  });
+
+  // REQ-2457: a credential is the user's to enter, in a field revealed on screen or not.
+  it.each([false, true])("enters no credential, the field revealed: %s", async (visible) => {
+    render(<PasswordInput label="Password" visible={visible} data-testid="pw" />);
+    const fill = (value: string) =>
+      runUiActions([{ do: "fill", target: { testId: "pw" }, value }], pace());
+    const refused = await fill("hunter2");
+    expect(refused.success).toBe(false);
+    expect(refused.steps.join()).not.toContain("hunter2");
+    expect(screen.getByTestId("pw")).toHaveValue("");
+    expect((await fill("${secret:PG}")).success).toBe(true);
+    expect(screen.getByTestId("pw")).toHaveValue("${secret:PG}");
   });
 
   it("names an element by its role and accessible name", async () => {

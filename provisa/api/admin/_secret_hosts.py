@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 from provisa.api.admin._connection_failure import carries_credential
@@ -35,6 +35,9 @@ from provisa.core.secret_hosts import (
     service_of,
     used_elsewhere,
 )
+
+if TYPE_CHECKING:
+    from provisa.core.database import Database
 
 #: What the user agreed to: a percent-encoded JSON list of [secret name, host] pairs.
 CONFIRMED_HEADER = "x-provisa-secret-hosts-confirmed"
@@ -57,7 +60,7 @@ def _confirmed(request: Any) -> set[tuple[str, str]]:
 
 def _said(uses: list[OtherHost]) -> str:
     return " ".join(
-        f"${{secret:{u.name}}} was saved for {', '.join(u.saved_for)}; this source would send it "
+        f"{u.reference} was saved for {', '.join(u.saved_for)}; this source would send it "
         f"to {', '.join(u.used_for)}."
         for u in uses
     ) + (
@@ -67,13 +70,22 @@ def _said(uses: list[OtherHost]) -> str:
 
 
 async def _uses(
-    request: Any, service: str, settings: Mapping[str, Any], stored: set[tuple[str, str]]
+    request: Any,
+    service: str,
+    settings: Mapping[str, Any],
+    stored: set[tuple[str, str]],
+    vault: "tuple[Database, str] | None" = None,
 ) -> list[OtherHost]:
+    """``vault``: the control plane and the organization whose secrets these are, for a route that
+    names its organization; the request's own when it is None."""
     if not names_in(settings):
         return []
     from provisa.core.secrets_store import request_org
 
-    admin_db, org_id = request_org()
+    admin_db, org_id = request_org() if vault is None else vault
+    uses = await used_elsewhere(admin_db, org_id, service, settings, agreed=stored)
+    if not uses:
+        return []
     return await used_elsewhere(
         admin_db, org_id, service, settings, agreed=_confirmed(request) | stored
     )
@@ -173,8 +185,14 @@ def brand_addresses(brand_id: str | None, setup: Mapping[str, str]) -> dict[str,
     return found
 
 
-async def require_saved_for(request: Any, service: str, body: Mapping[str, Any]) -> None:
-    """The same refusal for a REST route that registers a source, as a 409."""
-    uses = await _uses(request, service, body, set())
+async def require_saved_for(
+    request: Any,
+    service: str,
+    body: Mapping[str, Any],
+    vault: "tuple[Database, str] | None" = None,
+) -> None:
+    """The same refusal for a REST route that registers a source or connects with its settings, as
+    a 409."""
+    uses = await _uses(request, service, body, set(), vault)
     if uses:
         raise ApiError(409, CODE, _said(uses), None, uses=[u.as_dict() for u in uses])

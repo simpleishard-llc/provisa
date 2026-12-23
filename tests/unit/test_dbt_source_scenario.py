@@ -357,6 +357,7 @@ async def test_a_document_that_is_no_manifest_is_refused_at_registration(state, 
 
 async def test_the_token_is_held_as_entered_and_never_listed(state, db, document, monkeypatch):
     import provisa.api.admin.dbt_router as router
+    from provisa.core import secrets_store
 
     monkeypatch.setattr(router, "latest_manifest", AsyncMock(return_value=json.dumps(document)))
     monkeypatch.setattr(
@@ -375,6 +376,9 @@ async def test_the_token_is_held_as_entered_and_never_listed(state, db, document
         ),
     )
     monkeypatch.setattr(router, "resolved_credential", AsyncMock(return_value="resolved"))
+    # REQ-2457: a secret held to no host, as one saved on the secrets page is.
+    monkeypatch.setattr(secrets_store, "_request_org", lambda: (db, "acme"))
+    monkeypatch.setattr(secrets_store, "listing", AsyncMock(return_value=[]))
     entered = "${secret:dbt_cloud}"
     await register_dbt_source(
         SimpleNamespace(),  # pyright: ignore[reportArgumentType]

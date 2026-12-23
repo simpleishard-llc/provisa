@@ -321,7 +321,7 @@ async def _stage_kaggle_if_needed(input: SourceInput) -> Optional[MutationResult
             success=False,
             message=f"Kaggle dataset {owner}/{ref} could not be staged: {why}",
             code="schema.kaggle_stage_failed",
-            params={"owner": owner, "ref": ref, "error": why},
+            params={"owner": owner, "ref": ref, "error": client_text(why)},
         )
     input.path = str(staged_root)
     return None

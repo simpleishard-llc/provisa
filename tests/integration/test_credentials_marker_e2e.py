@@ -47,9 +47,9 @@ class Server:
     username: str
 
 
-_POSTGRES = Server("postgresql", "PG_PORT", "provisa", "provisa")
+#: A login of its own: the control plane's is refused before anything connects (REQ-2387).
 _FAMILIES = [
-    pytest.param(_POSTGRES, id="postgresql"),
+    pytest.param(Server("postgresql", "PG_PORT", "provisa", "req2457_absent"), id="postgresql"),
     pytest.param(
         Server("mariadb", "MARIADB_PORT", "provisa", "root"),
         id="mariadb",
@@ -116,12 +116,18 @@ async def _save(client, name: str, value: str) -> str:  # noqa: F811
     return answer.text
 
 
-async def _create(client, source_id: str, server: Server, name: str) -> tuple[dict, str]:  # noqa: F811
+async def _create(
+    client,  # noqa: F811
+    source_id: str,
+    server: Server,
+    name: str,
+    mutation: str = "createSource",
+) -> tuple[dict, str]:
     answer = await client.post(
         "/admin/graphql",
         json={
             "query": "mutation($input: SourceInput!) "
-            "{ createSource(input: $input) { success message code params } }",
+            f"{{ {mutation}(input: $input) {{ success message code params }} }}",
             "variables": {
                 "input": {
                     "id": source_id,
@@ -137,7 +143,7 @@ async def _create(client, source_id: str, server: Server, name: str) -> tuple[di
     )
     body = answer.json()
     assert "errors" not in body, body["errors"]
-    return body["data"]["createSource"], answer.text
+    return body["data"][mutation], answer.text
 
 
 def _expect_nowhere(marker: str, name: str, answers: list[str], caplog, spans) -> None:
@@ -171,6 +177,57 @@ async def test_a_wrong_password_is_told_and_never_repeated(
     assert result["success"] is False
     assert result["code"] == "schema.source_sign_in_failed", result
     _expect_nowhere(marker, name, [saved, answer], caplog, otel_spans)
+
+
+@pytest.mark.parametrize(
+    ("server", "read"),
+    [
+        pytest.param(
+            Server("redshift", "PG_PORT", "provisa", "req2457_absent"),
+            '{ availableSchemas(sourceId: "%s") }',
+            id="sqlalchemy",
+        ),
+        pytest.param(
+            Server("mongodb", "MONGO_PORT", "admin", "req2457_absent"),
+            """{ mongoPipelinePreview(sourceId: "%s", arguments: [],
+                 nativeQuery: "{\\"inputCollection\\": \\"c\\", \\"pipeline\\": []}") { error } }""",
+            id="mongodb",
+            marks=pytest.mark.requires_mongodb,
+        ),
+    ],
+)
+async def test_a_type_not_signed_in_to_when_it_is_saved_says_so_when_it_is_read(
+    client,  # noqa: F811
+    server,
+    read,
+    marker,
+    caplog,
+    otel_spans,
+):
+    """SQLAlchemy's drivers, and a type with no driver, connect at the first read."""
+    name = f"MARKER_{server.type.upper()}"
+    source_id = f"req2457_{server.type}"
+    with caplog.at_level(logging.DEBUG):
+        saved = await _save(client, name, marker)
+        result, answer = await _create(client, source_id, server, name)
+        answered = await client.post("/admin/graphql", json={"query": read % source_id})
+    try:
+        assert result["success"] is True, result
+        told = answered.json()
+        failed = told.get("errors") or told["data"]["mongoPipelinePreview"]["error"]
+        assert failed, answered.text
+        if server.type == "mongodb":
+            assert "the sign-in failed" in failed
+        _expect_nowhere(marker, name, [saved, answer, answered.text], caplog, otel_spans)
+    finally:
+        await _delete(client, source_id)
+
+
+async def _delete(client, source_id: str) -> None:  # noqa: F811
+    await client.post(
+        "/admin/graphql",
+        json={"query": f'mutation {{ deleteSource(id: "{source_id}") {{ success }} }}'},
+    )
 
 
 @pytest_asyncio.fixture(loop_scope="session")
@@ -212,7 +269,38 @@ async def test_a_sign_in_that_works_leaves_the_password_in_the_vault_alone(
         assert "errors" not in listed.json(), listed.text
         _expect_nowhere(marker, "MARKER_WORKS", [saved, answer, listed.text], caplog, otel_spans)
     finally:
-        await client.post(
-            "/admin/graphql",
-            json={"query": 'mutation { deleteSource(id: "req2457_works") { success } }'},
-        )
+        await _delete(client, "req2457_works")
+
+
+@pytest.mark.parametrize("works", [True, False], ids=["right", "wrong"])
+async def test_a_source_changed_to_a_new_credential_does_not_repeat_it(
+    client,  # noqa: F811
+    a_login,
+    marker,
+    caplog,
+    otel_spans,
+    works,
+):
+    """An update stores the source, reopens its pool, attaches it to the engine and rebuilds."""
+    source_id = "req2457_changed"
+    server = Server("postgresql", "PG_PORT", "provisa", a_login)
+    name = f"MARKER_{'RIGHT' if works else 'WRONG'}"
+    sent = marker if works else f"{marker}-wrong"
+    await _save(client, f"FIRST_{works}".upper(), marker)
+    first, _ = await _create(client, source_id, server, f"FIRST_{works}".upper())
+    assert first["success"] is True, first
+    caplog.clear()
+    otel_spans.clear()
+    try:
+        with caplog.at_level(logging.DEBUG):
+            saved = await _save(client, name, sent)
+            result, answer = await _create(client, source_id, server, name, "updateSource")
+            listed = await client.post(
+                "/admin/graphql",
+                json={"query": f'{{ availableSchemas(sourceId: "{source_id}") }}'},
+            )
+        assert result["success"] is True, result
+        assert ("errors" in listed.json()) is not works, listed.text
+        _expect_nowhere(marker, name, [saved, answer, listed.text], caplog, otel_spans)
+    finally:
+        await _delete(client, source_id)

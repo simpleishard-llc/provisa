@@ -161,8 +161,10 @@ def _summary(manifest: DbtManifest) -> dict:
 async def preview_dbt_manifest(request: Request, body: DbtSpec):
     """What the manifest offers and which warehouse reads it. Nothing is persisted."""
     require_capability_request(request, "source_registration")
+    from provisa.api.admin._secret_hosts import require_saved_for
     from provisa.api.app import state
 
+    await require_saved_for(request, "dbt", body.model_dump())  # REQ-2457
     manifest = await _read_spec(body)
     assert state.model_db is not None
     async with state.model_db.acquire() as conn:

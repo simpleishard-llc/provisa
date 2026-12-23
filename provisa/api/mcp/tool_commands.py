@@ -92,6 +92,7 @@ OUT_OF_SCOPE: dict[str, str] = {
     "admin_mutation": "UI confirmation passthrough; each change has its own tool",
     "admin_request": "UI confirmation passthrough",
     "upload_code": "hands written files to the browser as an admin request the person confirms",
+    "request_credentials": "chat UI: the form a person enters a source's credentials in",
     "source_types": "static metadata",
     "navigate": "UI route change",
     "present_choice": "UI widget",

@@ -2922,10 +2922,11 @@ def _active_org(request: Any) -> str | None:
     return None if request is None else getattr(request.state, "active_org_id", None)
 
 
-def _refused_client_calls(calls: list[dict], request: Any) -> dict[str, str]:
+async def _refused_client_calls(calls: list[dict], request: Any) -> dict[str, str]:
     """Each client call that cannot be put to the person, by call id, with why: a tag edit
     _refused_tag_edits refuses, an upload_code with no organization or no usable files, a
-    credentials form that cannot be drawn, or a change that carries a credential (REQ-2457)."""
+    credentials form that cannot be drawn, or a change that carries a credential or uses a secret
+    where its host is not checked (REQ-2457)."""
     refused = _refused_tag_edits(calls)
     for call in calls:
         if call["name"] == UPLOAD_CODE:
@@ -2934,6 +2935,8 @@ def _refused_client_calls(calls: list[dict], request: Any) -> dict[str, str]:
             why = request_credentials.refusal(call["input"], _active_org(request), request)
         else:
             why = request_credentials.credential_in_change(call["name"], call["input"])
+            if why is None:
+                why = await request_credentials.kept_for_a_host(call["name"], call["input"])
         if why is not None:
             refused[call["id"]] = why
     return refused
@@ -3416,7 +3419,7 @@ async def _run_chat_anthropic(
         refused, confirmed = await _checked_graph_navigates(
             state, role, raw_blocks, scope=scope, request=request
         )
-        refused |= _refused_client_calls(raw_blocks, request)
+        refused |= await _refused_client_calls(raw_blocks, request)
         for block in client_blocks:
             if block.id in refused:
                 yield {"type": "tool_result", "name": block.name, "is_error": True}
@@ -3766,7 +3769,7 @@ async def _run_chat_aisuite(
         refused, confirmed = await _checked_graph_navigates(
             state, role, client_calls, scope=scope, request=request
         )
-        refused |= _refused_client_calls(client_calls, request)
+        refused |= await _refused_client_calls(client_calls, request)
         for call in client_calls:
             if call["id"] in refused:
                 yield {"type": "tool_result", "name": call["name"], "is_error": True}

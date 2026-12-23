@@ -12,7 +12,7 @@ import { useEffect, useMemo } from "react";
 import { currentDataAddress } from "../lib/dataAddress";
 import { CODE_FIELD_SELECTOR, readCodeField, type CodeFieldState } from "./codeFields";
 import { pickerOf, selectedLabels } from "./pickers";
-import { accessibleName, hidden, isPicker, PICKER_OPTIONS_NAMED } from "./uiActions";
+import { accessibleName, hidden, isPicker, isSecretField, PICKER_OPTIONS_NAMED } from "./uiActions";
 
 /**
  * REQ-2115: what Polly's read_screen tool reports — the screen the user is looking at, read from
@@ -194,8 +194,9 @@ function fieldValue(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectEleme
   if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
     return el.checked;
   }
-  // A password field shows one dot per character, and so does this.
-  if (el instanceof HTMLInputElement && el.type === "password") return "•".repeat(el.value.length);
+  // A password field shows one dot per character, and so does this, though the user revealed it
+  // on screen (REQ-2457).
+  if (isSecretField(el)) return "•".repeat(el.value.length);
   return el.value;
 }
 

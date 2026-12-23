@@ -12,6 +12,7 @@
 
 import { useState } from "react";
 import { requestFailed, serverMessage } from "../../i18n/serverMessage";
+import { fetchConfirmingHosts } from "../../lib/secretHostConfirm";
 
 export type DbtSpecMode = "location" | "upload" | "cloud";
 
@@ -107,7 +108,7 @@ export function useDbtSourceForm() {
     setPreviewError(null);
     setPreview(null);
     try {
-      const resp = await fetch("/admin/dbt/preview", {
+      const resp = await fetchConfirmingHosts("/admin/dbt/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(specBody()),

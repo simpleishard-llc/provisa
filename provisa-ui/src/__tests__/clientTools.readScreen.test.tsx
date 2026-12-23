@@ -13,6 +13,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
+import { PasswordInput } from "@mantine/core";
+import { render as renderThemed } from "../test-utils/render";
 import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
 import {
   chooseDataAddress,
@@ -148,6 +150,11 @@ describe("read_screen", () => {
       { label: "Password", value: "•••••••" },
       { label: "Read only", value: true },
     ]);
+  });
+
+  it("reports a password the user revealed on screen as dots too", async () => {
+    renderThemed(<PasswordInput label="Password" visible defaultValue="hunter2" />);
+    expect((await screen()).fields).toEqual([{ label: "Password", value: "•••••••" }]);
   });
 
   it("reports no data node when the UI is not coordinator-served", async () => {

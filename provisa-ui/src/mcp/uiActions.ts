@@ -243,6 +243,16 @@ function pickerRefusal(el: HTMLElement): string {
     : "it is a picker, not a text field: choose one of the options it lists";
 }
 
+/** Whether `el` is a field a credential is entered in, its value revealed on screen or not. */
+export function isSecretField(el: HTMLElement): boolean {
+  return (
+    el instanceof HTMLInputElement &&
+    (el.type === "password" || el.closest(".mantine-PasswordInput-root") !== null)
+  );
+}
+
+const SECRET_REFERENCE = /^\$\{(?:secret|user|env):[^}]+\}$/;
+
 /** Types `value` into a field as a person's typing would arrive: React reads the input event. */
 function typeInto(el: HTMLElement, value: string): string | null {
   if (isPicker(el)) return pickerRefusal(el);
@@ -257,6 +267,10 @@ function typeInto(el: HTMLElement, value: string): string | null {
   }
   if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
     return "it is not a text field";
+  }
+  // REQ-2457: a credential is the user's to enter; Polly gives a reference to a saved one.
+  if (isSecretField(el) && !SECRET_REFERENCE.test(value)) {
+    return "it takes a credential, which the user enters; fill it only with a ${secret:NAME}";
   }
   const proto = el instanceof HTMLInputElement ? HTMLInputElement : HTMLTextAreaElement;
   Object.getOwnPropertyDescriptor(proto.prototype, "value")?.set?.call(el, value);

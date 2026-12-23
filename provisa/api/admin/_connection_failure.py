@@ -197,6 +197,30 @@ def carries_credential(value: Any, name: str = "") -> bool:
     return holds_secret(name) or _REFERENCE.search(value) is not None or _in_address(value)
 
 
+def own_refusal(exc: BaseException) -> bool:
+    """Whether ``exc`` is Provisa's own word on a connector's server (still starting, held by
+    another source), whose text is fixed and is read by the browser. The classes are named one by
+    one: a server that exited, or whose catalog failed, repeats its log or its driver's error."""
+    from provisa.federation.pgwire_replica import (
+        InstalledBundleInUse,
+        ServerLifecycleError,
+        ServerRetired,
+        SourceBeingDeleted,
+        SourceStillStartingError,
+    )
+
+    return isinstance(
+        exc,
+        (
+            InstalledBundleInUse,
+            ServerLifecycleError,
+            ServerRetired,
+            SourceBeingDeleted,
+            SourceStillStartingError,
+        ),
+    )
+
+
 @dataclass(frozen=True)
 class Said:
     """A failure as it may be told: its code, its words, and whether they are the driver's own."""
@@ -211,31 +235,19 @@ def said(exc: BaseException, *, credential: bool) -> Said:
     ``credential``."""
     if not credential:
         return Said(_CODES[OTHER], str(exc) or type(exc).__name__, True)
+    if own_refusal(exc):
+        return Said(_CODES[OTHER], str(exc), False)
     found = kind(exc)
     words = _WORDS.get(found) or f"the driver reported {error_code(exc)}"
+    answered = next((s for s in map(_status, _chain(exc)) if s is not None), None)
+    if found in _WORDS and answered is not None:
+        words += f" (HTTP {answered})"
     return Said(_CODES[found], words, False)
-
-
-def own_refusal(exc: BaseException) -> bool:
-    """Whether ``exc`` is Provisa's own word on a connector's server (still starting, held by
-    another source), whose text is fixed and is read by the browser. A server that exited, or
-    whose catalog failed, repeats its log or its driver's error, so those two are not."""
-    from provisa.federation.pgwire_replica import (
-        ServerCatalogFailed,
-        ServerExited,
-        ServerNotServing,
-    )
-
-    return isinstance(exc, ServerNotServing) and not isinstance(
-        exc, (ServerCatalogFailed, ServerExited)
-    )
 
 
 def logged(exc: BaseException) -> str:
     """``exc`` as a log line names it where whether the source carries a credential is not known:
     never the driver's words."""
-    if own_refusal(exc):
-        return str(exc)
     return f"{said(exc, credential=True).text} ({error_code(exc)})"
 
 
@@ -248,6 +260,14 @@ def told(exc: BaseException, *, credential: bool) -> str:
     else:
         log.error("a source's connection failed: %s (%s)", failure.text, error_code(exc))
     return failure.text
+
+
+def query_failure(exc: BaseException) -> str:
+    """What a preview of a query says of ``exc``: the kind of a connection that failed, whose
+    driver's text may hold the credential, else the store's own words on the query, which are what
+    its writer corrects it by."""
+    found = kind(exc)
+    return _WORDS[found] if found in _WORDS else f"{type(exc).__name__}: {exc}"
 
 
 class SourceNotRead(ApiError):

@@ -16,6 +16,7 @@ source's type cannot be reached with is refused, naming what is missing."""
 
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 from typing import Any
 
@@ -157,3 +158,25 @@ async def test_a_source_the_environment_does_not_hold_is_refused(plane):
     with pytest.raises(ApiError) as refused:
         await _bind("nowhere", host="h", port=1, database="d")
     assert "no source 'nowhere'" in str(refused.value.detail)
+
+
+async def test_a_secret_entered_for_another_host_is_not_bound_unasked(plane, monkeypatch):
+    """REQ-2457 rule 4."""
+    from provisa.core import secrets_store
+
+    kept = secrets_store.SecretInfo("PW", None, None, None, None, host="db.example.com")
+
+    async def _listing(db, org_id, *, owner_id):
+        assert (db, org_id) == (plane, ORG)
+        return [kept]
+
+    monkeypatch.setattr(secrets_store, "listing", _listing)
+    monkeypatch.setattr(sys.modules[__name__], "_REQUEST", SimpleNamespace(headers={}))
+    given = {"port": 5432, "database": "d", "username": "u", "password": "${secret:PW}"}
+    before = await _row(plane, "orders")
+    with pytest.raises(ApiError) as refused:
+        await _bind("orders", host="db.dev", **given)
+    assert (refused.value.status_code, refused.value.code) == (409, "secrets.other_host")
+    assert await _row(plane, "orders") == before
+    await _bind("orders", host="db.example.com", **given)
+    assert (await _row(plane, "orders"))["password_ref"] == "${secret:PW}"

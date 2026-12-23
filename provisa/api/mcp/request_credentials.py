@@ -31,7 +31,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from provisa.core.secret_hosts import destinations, is_readable
+from provisa.core.secret_hosts import destinations, is_readable, names_in, read_kept
 from provisa.core.secrets import holds_secret
 
 REQUEST_CREDENTIALS = "request_credentials"
@@ -289,6 +289,14 @@ SECRET_WRITE = (
 _SECRETS_ROUTE = re.compile(r"/admin/orgs/[^/]+/(?:my-)?secrets(?:/.*)?")
 
 
+#: The changes that hold a secret to the hosts it was entered for (_secret_hosts), and ask.
+_HELD_TO_HOSTS = frozenset({"createSource", "updateSource"})
+_HELD_TO_HOSTS_ROUTES = re.compile(
+    r"/admin/(?:sources/graphql-remote|(?:openapi|dbt)/(?:register|preview)|grpc-remote/register"
+    r"|orgs/[^/]+/environments/[^/]+/sources/[^/]+/binding)"
+)
+
+
 def _strings(name: str, value: Any) -> Iterator[tuple[str, str]]:
     if isinstance(value, Mapping):
         if value.get("type") == "govdata" and isinstance(value.get("username"), str):
@@ -330,8 +338,10 @@ def _literal_in(value: Any) -> bool:
     )
 
 
-def _mutation_values(document: str, variables: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
-    """The arguments of each field of ``document``, its variables put in."""
+def _mutation_values(
+    document: str, variables: Mapping[str, Any]
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Each field of ``document`` and its arguments, its variables put in."""
     from graphql import (
         FieldNode,
         GraphQLSyntaxError,
@@ -355,25 +365,75 @@ def _mutation_values(document: str, variables: Mapping[str, Any]) -> Iterator[di
                         variable.default_value
                     )
     given |= variables
-    found: list[dict[str, Any]] = []
+    found: list[tuple[str, dict[str, Any]]] = []
 
     class _Fields(Visitor):
         def enter_field(self, node: FieldNode, *_: Any) -> None:
+            arguments = node.arguments or ()
             found.append(
-                {a.name.value: value_from_ast_untyped(a.value, given) for a in node.arguments or ()}
+                (
+                    node.name.value,
+                    {a.name.value: value_from_ast_untyped(a.value, given) for a in arguments},
+                )
             )
 
     visit(parsed, _Fields())
     yield from found
 
 
+def _path(call_input: Mapping[str, Any]) -> str:
+    """The path a request goes to, as the browser reads the address and the server decodes it."""
+    path = re.sub(r"[\t\r\n]", "", str(call_input.get("path") or "")).replace("\\", "/")
+    return posixpath.normpath(unquote(re.split(r"[?#]", path, maxsplit=1)[0]))
+
+
 def _writes_a_secret(call_input: Mapping[str, Any]) -> bool:
     if str(call_input.get("method") or "GET").upper() not in ("PUT", "POST", "PATCH"):
         return False
-    # As the browser reads the address and the server then decodes it.
-    path = re.sub(r"[\t\r\n]", "", str(call_input.get("path") or "")).replace("\\", "/")
-    path = posixpath.normpath(unquote(re.split(r"[?#]", path, maxsplit=1)[0]))
-    return _SECRETS_ROUTE.fullmatch(path) is not None
+    return _SECRETS_ROUTE.fullmatch(_path(call_input)) is not None
+
+
+def _names_used(name: str, call_input: Mapping[str, Any]) -> set[str]:
+    """The organization's secrets a call of the model's refers to, other than in a change that
+    checks their hosts itself."""
+    if name == "admin_request" and _HELD_TO_HOSTS_ROUTES.fullmatch(_path(call_input)):
+        return set()
+    if name == "admin_mutation":
+        variables = call_input.get("variables")
+        variables = variables if isinstance(variables, Mapping) else {}
+        return {
+            secret
+            for field, arguments in _mutation_values(
+                str(call_input.get("mutation") or ""), variables
+            )
+            if field not in _HELD_TO_HOSTS
+            for secret in names_in(arguments)
+        }
+    return names_in(call_input)
+
+
+async def kept_for_a_host(name: str, call_input: Mapping[str, Any]) -> str | None:
+    """Why a call of the model's is not put to the user, or None: it would use a secret that was
+    entered for a host where nothing compares the host it goes to (a webhook, a model's address,
+    a field filled on a page). Rule 4 is held at a source's save, which asks the user."""
+    used = _names_used(name, call_input)
+    if not used:
+        return None
+    from provisa.core import secrets_store
+
+    admin_db, org_id = secrets_store.request_org()
+    held = await secrets_store.listing(admin_db, org_id, owner_id=secrets_store.ORG_OWNER)
+    bound = [i for i in held if i.name in used and i.host is not None]
+    if not bound:
+        return None
+    said = "; ".join(
+        f"{i.reference} was saved for {', '.join(read_kept(i.host or ''))}" for i in bound
+    )
+    return (
+        f"Not proposed: {said}. It is used only by a source, whose save asks the user about "
+        "another host. For anything else the user saves a secret on the organization's secrets "
+        "page and tells you its name."
+    )
 
 
 def credential_in_change(name: str, call_input: Mapping[str, Any]) -> str | None:
@@ -389,7 +449,7 @@ def credential_in_change(name: str, call_input: Mapping[str, Any]) -> str | None
     variables = variables if isinstance(variables, Mapping) else {}
     if _literal_in(variables) or any(
         _literal_in(arguments)
-        for arguments in _mutation_values(str(call_input.get("mutation") or ""), variables)
+        for _, arguments in _mutation_values(str(call_input.get("mutation") or ""), variables)
     ):
         return IN_CHANGE
     return None

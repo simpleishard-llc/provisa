@@ -351,6 +351,17 @@ async def set_source_binding(
         from provisa.core.env_reference_guard import refuse_entered
 
         refuse_entered(connection)
+        # REQ-2457: a secret entered for another host is not sent to this one unasked.
+        from provisa.api.admin._secret_hosts import require_saved_for
+
+        try:
+            async with _pool().acquire() as conn:
+                its_type = await env_data.source_model_type(
+                    conn, org_schema(org_id, name), source_id
+                )
+        except env_data.DataChoiceRefused as exc:
+            raise _refused(org_id, name, exc) from exc
+        await require_saved_for(request, its_type, connection, (_pool(), org_id))
     elif connection or body.password is not None:
         raise ApiError(
             422,
