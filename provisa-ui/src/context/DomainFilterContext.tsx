@@ -32,6 +32,11 @@ interface DomainFilterContextValue {
   checkedDomains: Set<string>;
   toggleDomain: (id: string) => void;
   ensureDomainChecked: (id: string) => void;
+  /**
+   * REQ-2376 (amended 2026-12-23): add to the selection those of ``ids`` the roles read and it does
+   * not hold, removing none. Answers the way back: called, it takes out exactly what was added.
+   */
+  bringDomains: (ids: readonly string[]) => () => void;
   domainsEnabled: boolean;
   /**
    * True while the domains of the active roles are being read: the checked domains are not yet the
@@ -113,6 +118,7 @@ const DomainFilterContext = createContext<DomainFilterContextValue>({
   checkedDomains: new Set(),
   toggleDomain: () => {},
   ensureDomainChecked: () => {},
+  bringDomains: () => () => {},
   domainsEnabled: true,
   domainsPending: false,
   productDomains: [],
@@ -160,7 +166,21 @@ function selectionActions(
     const known = getStoredJson<string[]>(keys.known) ?? [];
     if (!known.includes(id)) setStored(keys.known, JSON.stringify([...known, id]));
   }
-  return { toggle, ensure };
+  // Add ``ids`` to the selection, and answer what takes the same ones out again.
+  function bring(ids: readonly string[]): () => void {
+    const change = (selected: boolean) => {
+      for (const id of ids) rememberSystemChoice(keys, id, selected);
+      setChecked((prev) => {
+        const kept = [...prev].filter((d) => !ids.includes(d));
+        const next = new Set(selected ? [...kept, ...ids] : kept);
+        setStored(keys.checked, JSON.stringify([...next]));
+        return next;
+      });
+    };
+    change(true);
+    return () => change(false);
+  }
+  return { toggle, ensure, bring };
 }
 
 export function DomainFilterProvider({ children }: { children: React.ReactNode }) {
@@ -244,6 +264,8 @@ export function DomainFilterProvider({ children }: { children: React.ReactNode }
     if (id) revealed.current.ids.add(id);
     roleSelection.ensure(id);
   };
+  const bringDomains = (ids: readonly string[]) =>
+    roleSelection.bring(ids.filter((d) => domains.includes(d) && !checkedDomains.has(d)));
   const productSelection = selectionActions(
     PRODUCT_DOMAIN_KEYS,
     setProductDomainList,
@@ -278,6 +300,7 @@ export function DomainFilterProvider({ children }: { children: React.ReactNode }
         },
         toggleDomain: roleSelection.toggle,
         ensureDomainChecked,
+        bringDomains,
         get domainsEnabled() {
           return underMode(domainsEnabled);
         },

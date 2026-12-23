@@ -25,7 +25,12 @@ vi.mock("../context/AuthContext", () => ({ useAuth: () => auth }));
 // effect that depends on it, and one whose answer re-renders the page then runs without end.
 const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../context/DomainFilterContext", () => ({
-  useDomainFilter: () => ({ checkedDomains }),
+  useDomainFilter: () => ({
+    checkedDomains,
+    domains: [],
+    domainsEnabled: true,
+    domainsPending: false,
+  }),
 }));
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),

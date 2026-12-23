@@ -39,7 +39,9 @@ vi.mock("@uiw/react-codemirror", () => ({
 }));
 vi.mock("@codemirror/lang-sql", () => ({ sql: () => [], PostgreSQL: {} }));
 vi.mock("@codemirror/theme-one-dark", () => ({ oneDark: [] }));
-vi.mock("@codemirror/view", () => ({ EditorView: { lineWrapping: [] } }));
+vi.mock("@codemirror/view", () => ({
+  EditorView: { lineWrapping: [], decorations: { of: () => [] } },
+}));
 
 // Only "sales" is checked — REQ-1723's regression is whether "ops-fact"/"ops-dim"/"ops-metric"
 // (all in the "reporting" domain) leak into the panel anyway.
@@ -47,7 +49,12 @@ vi.mock("@codemirror/view", () => ({ EditorView: { lineWrapping: [] } }));
 // effect that depends on it, and one whose answer re-renders the page then runs without end.
 const checkedDomains = vi.hoisted(() => new Set<string>(["sales"]));
 vi.mock("../../context/DomainFilterContext", () => ({
-  useDomainFilter: () => ({ checkedDomains }),
+  useDomainFilter: () => ({
+    checkedDomains,
+    domains: [],
+    domainsEnabled: true,
+    domainsPending: false,
+  }),
 }));
 
 vi.mock("../../context/AuthContext", () => ({

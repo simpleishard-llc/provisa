@@ -46,6 +46,7 @@ import { useDomainFilter } from "../context/DomainFilterContext";
 import { useAllRelationships, useDomains, useTables } from "../hooks/useAdminQueries";
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
 import { parseHandedUrl } from "./jsonapi/handedUrl";
+import { useHandedUrlDomains } from "./jsonapi/useHandedUrlDomains";
 import { IncludeTree } from "./jsonapi/IncludeTree";
 import { SummaryView } from "./jsonapi/SummaryView";
 import {
@@ -102,7 +103,8 @@ export function JsonApiPage() {
   const navUrl = nav?.url ?? "";
   const navAutoRun = nav?.autoRun === true;
   const { tables, loading } = useTables();
-  const { relationships } = useAllRelationships();
+  const { relationships, loading: relationshipsLoading } = useAllRelationships();
+  useHandedUrlDomains(nav, tables, relationships, !loading && !relationshipsLoading);
   const { domains } = useDomains();
   const domainDescMap = useMemo(
     () => Object.fromEntries(domains.map((d) => [d.id, d.description])),

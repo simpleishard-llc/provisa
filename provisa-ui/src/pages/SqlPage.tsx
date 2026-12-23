@@ -12,6 +12,10 @@
 import { hasNoStatement } from "../lib/noStatement";
 import { useRegionChoice, useRegionChoices } from "../hooks/useRegionQueries";
 import { useNavPayload } from "../hooks/useNavPayload";
+import { useBringDomains, useOutsideNames, useSelectionNarrows } from "../hooks/useQueryDomains";
+import { useModelNames } from "../api/modelNames";
+import { sqlNames, type SqlRelation } from "../lib/queryNames/sql";
+import { outsideDomainsMarks } from "../components/explore/outsideDomainsMarks";
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { get as idbGet, set as idbSet, del as idbDel } from "idb-keyval";
@@ -70,12 +74,12 @@ export function SqlPage() {
   const navigate = useNavigate();
   const canCreateView = useCapability("create_view");
   const canRequestView = useCapability("query_development");
-  const { role: authRole, selectedRoles } = useAuth();
+  const { role: authRole, selectedRoles, actingRoles } = useAuth();
   const { roles: rolesData } = useRoles();
   const { domains: domainsData } = useDomains();
-  const { tables: tablesData, refetch: refetchTables } = useTables();
+  const { tables: tablesData, loading: tablesLoading, refetch: refetchTables } = useTables();
   const { refetch: refetchRelationships } = useRelationships();
-  const { metrics } = useMetrics();
+  const { metrics, loading: metricsLoading } = useMetrics();
   const { registerTable } = useRegisterTable();
   const { updateTable } = useUpdateTable();
   const [viewModal, setViewModal] = useState(false);
@@ -325,9 +329,57 @@ export function SqlPage() {
     return schema;
   }, [tables]);
 
+  // REQ-2376 (amended 2026-12-23): what a statement names, of every domain the role reads.
+  const narrows = useSelectionNarrows();
+  const { names: model, error: modelError } = useModelNames(actingRoles, narrows);
+  const relations = useMemo(
+    (): SqlRelation[] => [
+      // The system domains' own tables are no registered ones.
+      ...(model?.rootFields ?? []).map((r) => ({
+        schema: domainToSqlName(r.domainId),
+        names: [r.tableName],
+        domains: [r.domainId],
+      })),
+      ...tables.flatMap((tb) =>
+        tb.domainId
+          ? [
+              {
+                schema: domainToSqlName(tb.domainId),
+                names: [tb.sqlName, tb.alias, tb.tableName].filter((n): n is string => !!n),
+                domains: [tb.domainId],
+              },
+            ]
+          : [],
+      ),
+      ...metrics.map((m) => ({ schema: "metrics", names: [m.name], domains: listingDomains(m) })),
+    ],
+    [tables, metrics, model],
+  );
+  const relationsRead = !tablesLoading && !metricsLoading && (!narrows || model !== null);
+  const [handedSql, setHandedSql] = useState<{ sql: string; seq: number } | null>(null);
+  useBringDomains(
+    useMemo(
+      () =>
+        handedSql && {
+          seq: handedSql.seq,
+          names: relationsRead ? sqlNames(handedSql.sql, relations) : null,
+        },
+      [handedSql, relationsRead, relations],
+    ),
+  );
+  const outside = useOutsideNames(
+    useMemo(() => sqlNames(sqlText, relations), [sqlText, relations]),
+  );
+
+  const sqlLanguage = useMemo(() => sql({ dialect: PostgreSQL, schema: sqlSchema }), [sqlSchema]);
   const sqlExtensions = useMemo(
-    () => [sql({ dialect: PostgreSQL, schema: sqlSchema })],
-    [sqlSchema],
+    () => [
+      sqlLanguage,
+      outsideDomainsMarks(outside, (n) =>
+        t("queryDomains.outside", { names: n.text, domain: n.domains.join(", ") }),
+      ),
+    ],
+    [sqlLanguage, outside, t],
   );
 
   const viewSqlExtensions = useMemo(
@@ -556,6 +608,7 @@ export function SqlPage() {
     setActiveTabId(tab.id);
     loadTabIntoWorkingState(tab);
     pendingAutoRunRef.current = payload.autoRun === true ? pretty : null;
+    setHandedSql((prev) => ({ sql: pretty, seq: (prev?.seq ?? 0) + 1 }));
   });
 
   // REQ-1322: the server expansion severs the metric link permanently (no re-ingestion path), so it
@@ -1062,6 +1115,8 @@ export function SqlPage() {
                 role={role}
                 sqlText={sqlText}
                 sqlExtensions={sqlExtensions}
+                outside={outside}
+                outsideError={modelError}
                 editorViewRef={editorViewRef}
                 copied={copied}
                 handleCopy={handleCopy}

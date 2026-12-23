@@ -34,6 +34,8 @@ import type { Extension } from "@codemirror/state";
 import { nlToSql } from "../../api/admin";
 import { useViewDomains } from "../../lib/viewDomains";
 import type { SqlTab } from "./types";
+import type { NamedObject } from "../../lib/queryNames/names";
+import { OutsideDomainsNote } from "../../components/explore/OutsideDomainsNote";
 import { serverMessage } from "../../i18n/serverMessage";
 import type { MutationResult, RegisteredTable } from "../../types/admin";
 import { Tip } from "../../components/Tip";
@@ -71,6 +73,9 @@ interface SqlEditorPanelProps {
   // Editor
   sqlText: string;
   sqlExtensions: Extension[];
+  /** What the statement names outside the selected domains (REQ-2376). */
+  outside: readonly NamedObject[];
+  outsideError: string | null;
   editorViewRef: React.MutableRefObject<EditorView | null>;
   copied: boolean;
   handleCopy: () => void;
@@ -130,6 +135,8 @@ export function SqlEditorPanel({
   role,
   sqlText,
   sqlExtensions,
+  outside,
+  outsideError,
   editorViewRef,
   copied,
   handleCopy,
@@ -304,6 +311,8 @@ export function SqlEditorPanel({
           </Tip>
         )}
       </Group>
+
+      <OutsideDomainsNote names={outside} error={outsideError} />
 
       {/* Editor */}
       {/* REQ-2277: the editor takes the height the stack gives it, less its strips. */}
