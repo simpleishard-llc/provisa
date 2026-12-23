@@ -26,8 +26,11 @@ import sqlglot
 
 import provisa.api.app as app_mod
 from provisa.compiler import stage2
+from provisa.compiler.rls import PLAIN, MemberReads, as_rule
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.compiler.view_expand import VIEW_MARK
+from provisa.fakes import digest
+from provisa.security.masking import MaskingRule, MaskType
 from tests.embedded_pg import PASSWORD, ROLE
 from tests.unit.test_cte_shadows_table import _col, _meta, _routed, _table
 from tests.unit.test_governed_sql_engine_internals import _state
@@ -164,6 +167,36 @@ def test_each_name_answers_the_column_it_names(rows, sql, expected, in_a_view):
     said = f'SELECT * FROM ({sql}) AS "{VIEW_MARK}v"' if in_a_view else sql
     governed = stage2.apply_governance(sqlglot.parse_one(said, read="postgres"), _gov())
     assert sorted(rows(governed), key=repr) == sorted(expected, key=repr)
+
+
+def _faked(gov: GovernanceContext) -> None:
+    gov.masking_rules[(1, "region")] = (
+        MaskingRule(MaskType.fake, fake="categories((a, b))"),
+        "varchar",
+    )
+    stage2._bind_fakes(gov)
+
+
+def _read_by_two_members(gov: GovernanceContext) -> None:
+    gov.rls_rules = {1: as_rule("id = 1 OR id = 2")}
+    gov.member_reads = {
+        1: MemberReads(
+            flags=(as_rule("id = 1"), as_rule("id = 2")),
+            columns={name: ((PLAIN, None, kind),) * 2 for name, kind in gov.all_columns[1]},
+        )
+    }
+
+
+@pytest.mark.parametrize("rule", [_faked, _read_by_two_members])
+@pytest.mark.parametrize("engine", ["on_duckdb", "on_postgres"])
+def test_a_field_is_read_through_a_table_with_its_own_rules(engine, rule, request, monkeypatch):
+    monkeypatch.setattr(digest, "_key", b"k" * 32)
+    gov = _gov()
+    rule(gov)
+    governed = stage2.apply_governance(
+        sqlglot.parse_one("SELECT x.addr.city FROM s.emp x", read="postgres"), gov
+    )
+    assert request.getfixturevalue(engine)(governed) == [("E-city",)]
 
 
 def test_a_field_keeps_its_name_in_the_answer():
