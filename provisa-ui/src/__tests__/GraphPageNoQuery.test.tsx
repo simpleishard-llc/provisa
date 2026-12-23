@@ -28,7 +28,12 @@ vi.mock("../context/AuthContext", () => ({
 // effect that depends on it, and one whose answer re-renders the page then runs without end.
 const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../context/DomainFilterContext", () => ({
-  useDomainFilter: () => ({ checkedDomains }),
+  useDomainFilter: () => ({
+    checkedDomains,
+    domains: [],
+    domainsEnabled: true,
+    domainsPending: false,
+  }),
 }));
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),
@@ -55,7 +60,14 @@ function serve() {
     new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
   const f = vi.fn(async (url: string) =>
     String(url).endsWith("/vocabulary")
-      ? answer({ base: "https://p.example", prefixes: {}, classes: [], predicates: [], edges: [], concepts: [] })
+      ? answer({
+          base: "https://p.example",
+          prefixes: {},
+          classes: [],
+          predicates: [],
+          edges: [],
+          concepts: [],
+        })
       : answer({}),
   );
   vi.stubGlobal("fetch", f);
@@ -102,7 +114,10 @@ describe.each([
     mount();
     fireEvent.click(await screen.findByTestId("run"));
     await waitFor(() =>
-      expect(queries(f).length, JSON.stringify(f.mock.calls.map((c) => String(c[0])))).toBeGreaterThan(0),
+      expect(
+        queries(f).length,
+        JSON.stringify(f.mock.calls.map((c) => String(c[0]))),
+      ).toBeGreaterThan(0),
     );
     expect(screen.queryByTestId("graph-no-query")).toBeNull();
   });
