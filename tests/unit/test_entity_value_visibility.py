@@ -245,6 +245,27 @@ async def test_a_found_name_of_no_recorded_text_is_withheld_until_a_scan_finds_i
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("approved", "whole"), [(True, False), (False, True)])
+async def test_a_name_of_no_recorded_text_is_held_alone_while_it_is_approved(
+    texts, approved, whole
+):
+    async with appmod.state.model_db.acquire() as conn:
+        await _a_name_of_no_text(conn)
+        await found.decide_value(conn, "text_person", "ada lovelace", approve=approved, by="s")
+        await found.record_found_sources(conn, "text_person", [(texts.table_id, "email")])
+        assert await found.untold_values(conn, "text_person") == ("ada lovelace",)
+        rows = await found.builtin_held_rows(conn)
+    assert _reads_found(rows, texts) is whole
+    tables = [_table(texts.table_id, "crm", "customers", {"email": ["a"]})]
+    ids = {(HUB, "text_person"): _HUB, (VALUES, "text_person"): _VALUES}
+    inputs = held_inputs([], [], rows, [(texts.table_id, "email")], ids, tables, {})
+    where = _where(with_held_rules([], tables, inputs, _roles("a"), {}), "a", _VALUES)
+    # The entity's other found names are read; that one is not.
+    assert f"'{build.FOUND_SOURCE}'" in where
+    assert build.FOUND_UNTOLD not in where
+
+
+@pytest.mark.asyncio
 async def test_the_found_names_page_shows_only_names_of_a_recorded_text(texts, monkeypatch):
     from provisa.api import _entity_admission
     from provisa.api.admin import entity_text_router as router

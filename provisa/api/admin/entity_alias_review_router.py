@@ -27,6 +27,7 @@ from provisa.api.admin.entities_router import (
     _is_steward,
     _pool,
     _refused,
+    _refused_to,
     _require_reader,
     _require_steward,
 )
@@ -70,7 +71,7 @@ async def review(request: Request) -> dict:
                 if e["kind"] == "resolved"
             ]
         except EntityRefused as exc:
-            raise _refused(exc) from exc
+            raise await _refused_to(request, c, exc) from exc
         against: dict[str, list[str]] = {}
         for key, setting in (await load_settings(c)).types.items():
             if setting.resolve_against is not None:
@@ -90,15 +91,17 @@ async def review(request: Request) -> dict:
         return all(reads.found_name(v, scanned) for v in by_surface[surface])
 
     def admits(e: alias_review.Evidence, entity: str) -> bool:
-        """A conflicting column alias is its table's own two values; any other evidence names a hub
-        row, beside the text it was found in or the name a table holds."""
+        """A conflicting column alias is its table's own two values, or names what a steward's alias
+        stands for, shown where the entity's aliases are; any other evidence names a hub row, beside the text it was found in or the name a table holds."""
         if e.domain_id is None:  # a name found in text, seen in no domain
             return reads.hub_names(entity) and reads_found(e.alias)
         if allowed is not None and e.domain_id not in allowed:
             return False
         assert e.table_name is not None  # evidence seen in a domain names its table
         if e.kind == alias_review.COLUMN:
-            return reads.table(entity, e.domain_id, e.table_name, ALIASED)
+            return reads.table(entity, e.domain_id, e.table_name, ALIASED) and (
+                not e.stewards or reads.aliases(entity)
+            )
         return reads.table(entity, e.domain_id, e.table_name, NAMED) and reads.hub_names(entity)
 
     out: list[dict] = []
@@ -182,7 +185,7 @@ async def accept(request: Request) -> dict:
                     )
                 await _refuse_chained(c, items)
         except EntityRefused as exc:
-            raise _refused(exc) from exc
+            raise await _refused_to(request, c, exc) from exc
     _refresh({i["entity"] for i in items})
     return {"accepted": len(items)}
 

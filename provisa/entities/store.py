@@ -51,6 +51,7 @@ from provisa.entities.model import (
     KINDS,
     SURVIVORSHIP,
     Entity,
+    AliasesRefused,
     EntityRefused,
 )
 from provisa.entities.normalize import (
@@ -816,12 +817,16 @@ def _without_text_refused(name: str, rows: list[Any]) -> None:
     to fold; it is refused by name, never matched by a fold of a fold."""
     stale = sorted(r.alias for r in rows if r.alias_text is None)
     if stale:
-        raise EntityRefused(
-            f"Entity {name!r} has aliases stored before aliases kept their own text: "
-            f"{', '.join(repr(a) for a in stale)}; remove them and add them again, or reset the store",
-            "entity.alias_without_text",
-            entity=name,
-            aliases=", ".join(stale),
+        raise AliasesRefused(
+            name,
+            EntityRefused(
+                f"Entity {name!r} has aliases stored before aliases kept their own text: "
+                f"{', '.join(repr(a) for a in stale)}; remove them and add them again, or reset "
+                "the store",
+                "entity.alias_without_text",
+                entity=name,
+                aliases=", ".join(stale),
+            ),
         )
 
 
@@ -850,26 +855,33 @@ def folded_aliases(name: str, rows: list[Any]) -> tuple[dict[str, str], frozense
     carrying ``alias_text``, ``negative``, ``alias_fold`` and ``canonical_fold``.
 
     Two aliases written apart that the current rules fold together are one alias: they agree, or
-    the entity is refused naming both."""
+    the entity is refused, naming both to a role shown them (:class:`AliasesRefused`)."""
     _without_text_refused(name, rows)
     held: dict[str, tuple[str | None, str]] = {}
     for r in rows:
         if r.alias_fold is None or (not r.negative and r.canonical_fold is None):
-            raise EntityRefused(
-                f"Alias {r.alias_text!r} of entity {name!r} folds to nothing under its name rules",
-                "entity.empty_value",
-                entity=name,
-                alias=r.alias_text,
+            raise AliasesRefused(
+                name,
+                EntityRefused(
+                    f"Alias {r.alias_text!r} of entity {name!r} folds to nothing under its name "
+                    "rules",
+                    "entity.empty_value",
+                    entity=name,
+                    alias=r.alias_text,
+                ),
             )
         meaning = None if r.negative else r.canonical_fold
         if r.alias_fold in held and held[r.alias_fold][0] != meaning:
-            raise EntityRefused(
-                f"Aliases {held[r.alias_fold][1]!r} and {r.alias_text!r} of entity {name!r} fold "
-                f"together under its name rules but mean different things; remove one",
-                "entity.aliases_fold_together",
-                entity=name,
-                alias=r.alias_text,
-                other=held[r.alias_fold][1],
+            raise AliasesRefused(
+                name,
+                EntityRefused(
+                    f"Aliases {held[r.alias_fold][1]!r} and {r.alias_text!r} of entity {name!r} "
+                    "fold together under its name rules but mean different things; remove one",
+                    "entity.aliases_fold_together",
+                    entity=name,
+                    alias=r.alias_text,
+                    other=held[r.alias_fold][1],
+                ),
             )
         held[r.alias_fold] = (meaning, r.alias_text)
     return (

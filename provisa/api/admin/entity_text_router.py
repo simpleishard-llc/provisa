@@ -407,10 +407,9 @@ async def decide_found_value(request: Request) -> dict:
             "entity_text.value_not_found",
             f"No found value {body['norm_value']!r} of {body['entity']!r}",
         )
-    if body["approve"]:
-        # REQ-2282 (amended 2026-12-02): an approved name is a hub row of its text entity once the
-        # hub is refreshed, and its mentions are linked by the next scan.
-        from provisa.api._entity_tables import refresh_in_background
+    # REQ-2282 (amended 2026-12-02): an approved name is a hub row of its text entity once the hub
+    # is refreshed, and its mentions are linked by the next scan; a rejected one is retired.
+    from provisa.api._entity_tables import refresh_in_background
 
-        refresh_in_background({str(body["entity"])})
+    refresh_in_background({str(body["entity"])})
     return {"entity": body["entity"], "norm_value": body["norm_value"], "approved": body["approve"]}

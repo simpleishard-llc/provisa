@@ -44,8 +44,10 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import (
     LINK_COLUMNS,
     MAX_ROUNDS,
+    STEWARDS_ALIAS,
     BuildTargets,
     Resolution,
+    alias_side,
     broader_statements,
     observation_select,
     observation_store_statements,
@@ -689,6 +691,7 @@ async def refresh_plan(
             feeding,
             now=now,
             found=plan.found,
+            untold=plan.untold,
         )
         await _resolve(resolution, store)
     except Exception as exc:
@@ -782,6 +785,14 @@ async def refresh_edges(
                 for d in sorted(domains)
                 if await store.exists(link_table(d))
             ]
+        alias_tables = {
+            entity: [
+                _node(store, aliases_table(d))
+                for d in sorted(domains)
+                if await store.exists(aliases_table(d))
+            ]
+            for entity, domains in plan.feeding.items()
+        }
         for domain_id in sorted(building):
             mine = [d for d in plan.signalled if d.domain_id == domain_id]
             signal = await signals(domain_id, mine)
@@ -806,6 +817,8 @@ async def refresh_edges(
                 edge_table=_node(store, edge_table(domain_id)),
                 obs_table=_node(store, obs),
                 link_tables=link_tables,
+                entities=plan.entities,
+                alias_tables=alias_tables,
                 exclusions=plan.exclusions,
                 hub_exclusions=plan.hub_exclusions,
             ):
@@ -1149,7 +1162,8 @@ async def read_column_aliases(
 ) -> list[dict]:
     """REQ-2281 (amended 2026-12-03): ``entity_name``'s column aliases in the column alias tables
     of ``domains`` that stand in the store, each with the name it maps to, its column, a spelling
-    of it and whether it maps to two different names (resolving to neither). Read as the system;
+    of it, whether it maps to two different names (resolving to neither) and whether a steward's
+    alias alone gives that name (``stewards``). Read as the system;
     the caller names only the domains its reader reaches."""
     out: list[dict] = []
     for domain_id in domains:
@@ -1160,7 +1174,15 @@ async def read_column_aliases(
             _store_read(
                 store,
                 table,
-                ("alias", "canonical", "source_table", "source_column", "raw_value", "conflict"),
+                (
+                    "alias",
+                    "canonical",
+                    "source_table",
+                    "source_column",
+                    "raw_value",
+                    "conflict",
+                    "source_ref",
+                ),
                 _of_entity(entity_name),
                 ("alias", "canonical", "source_table", "source_column"),
             )
@@ -1175,7 +1197,8 @@ async def read_column_aliases(
                 "column_name": column_name,
                 "raw_value": raw,
                 "conflict": bool(conflict),
+                "stewards": alias_side(ref) == STEWARDS_ALIAS,
             }
-            for alias, canonical, table_name, column_name, raw, conflict in rows
+            for alias, canonical, table_name, column_name, raw, conflict, ref in rows
         )
     return out

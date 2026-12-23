@@ -233,9 +233,10 @@ async def found_texts(conn: "Connection") -> list[tuple[int, str]]:
 
 async def builtin_held_rows(conn: "Connection") -> list[dict]:
     """Every built-in text entity as ``governance.held_inputs`` reads it: ``builtin.served_rows``
-    with the texts recorded as its found names' sources (``value_sources``), and, while it holds a
-    name whose text was not, a source that is not known."""
-    from provisa.entities.build import FOUND_SOURCE
+    with the texts recorded as its found names' sources (``value_sources``), and, while its hub
+    holds a name whose text was not, that name's own source, of no column known: no reader is shown
+    that name, nor reads every source whole."""
+    from provisa.entities.build import FOUND_SOURCE, FOUND_UNTOLD
     from provisa.entities.text.builtin import served_rows
 
     recorded = await found_sources(conn)
@@ -244,12 +245,15 @@ async def builtin_held_rows(conn: "Connection") -> list[dict]:
         for r in (
             await conn.execute_core(
                 select(text_entity_names.c.entity)
-                .where(text_entity_names.c.text_recorded.is_(False))
+                .where(
+                    text_entity_names.c.text_recorded.is_(False)
+                    & text_entity_names.c.approved.is_(True)
+                )
                 .distinct()
             )
         ).fetchall()
     }
-    unknown = {"ref": FOUND_SOURCE, "table_id": None, "column_name": None}
+    unknown = {"ref": FOUND_UNTOLD, "table_id": None, "column_name": None}
     return [
         {
             **row,
@@ -274,6 +278,22 @@ async def approved_values(conn: "Connection", entity: str) -> list[tuple[str, st
         )
     ).fetchall()
     return [(r.norm_value, r.display_value) for r in rows]
+
+
+async def untold_values(conn: "Connection", entity: str) -> tuple[str, ...]:
+    """The normalized names of text entity ``entity`` whose text was not recorded, whatever was
+    decided of them."""
+    rows = (
+        await conn.execute_core(
+            select(text_entity_names.c.norm_value)
+            .where(
+                (text_entity_names.c.entity == entity)
+                & text_entity_names.c.text_recorded.is_(False)
+            )
+            .order_by(text_entity_names.c.norm_value)
+        )
+    ).fetchall()
+    return tuple(r.norm_value for r in rows)
 
 
 async def decide_value(

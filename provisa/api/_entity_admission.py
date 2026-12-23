@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import GovernanceContext
     from provisa.core.database import Connection
-    from provisa.entities.model import Entity
+    from provisa.entities.model import Entity, EntityRefused
 
 #: The grounding roles each kind of kept row holds values of.
 VETOED = frozenset({"name", "identifier"})
@@ -238,6 +238,36 @@ async def kept_reads(conn: "Connection", role_id: str) -> KeptReads:
         {e["name"]: e["alias_lists"] for e in listed},
         {e["name"]: e["value_sources"] for e in listed},
     )
+
+
+async def refusal_told(
+    conn: "Connection", role_id: str, refusal: "EntityRefused"
+) -> "EntityRefused":
+    """``refusal`` as ``role_id`` is told it: one that is for an entity's aliases names them only
+    to a role shown them (:meth:`KeptReads.aliases`)."""
+    from provisa.entities.model import AliasesRefused
+
+    if not isinstance(refusal, AliasesRefused):
+        return refusal
+    entity = str(refusal.params["entity"])
+    reads = await kept_reads(conn, role_id)
+    if not reads.aliases(entity):
+        return refusal
+    await reads.approved("ENTITY ALIASES")
+    return refusal.told
+
+
+async def built_as_told(conn: "Connection", role_id: str, name: str) -> "Entity":
+    """Entity ``name`` as a build reads it, as ``role_id`` is told of it (:func:`as_told`); one
+    the store refuses is refused as the role is told that (:func:`refusal_told`)."""
+    from provisa.entities import store
+    from provisa.entities.model import EntityRefused
+
+    try:
+        built = await store.entity_for_build(conn, name)
+    except EntityRefused as exc:
+        raise await refusal_told(conn, role_id, exc) from exc
+    return await as_told(conn, role_id, built)
 
 
 async def as_told(conn: "Connection", role_id: str, entity: "Entity") -> "Entity":

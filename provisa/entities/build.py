@@ -135,7 +135,7 @@ to. A row locator is never one of them, nor written to a link table.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from typing import ParamSpec, TypeVar
 
@@ -984,6 +984,10 @@ def attribute_rules(groundings: Iterable[Grounding], entity_name: str) -> dict[s
 #: scanned text, so no source table or column holds it.
 FOUND_SOURCE = "text:found"
 
+#: REQ-2281 (amended 2026-12-14): the ``source_ref`` of a found value whose text was not recorded:
+#: no one can tell which text it came from, so it is shown to nobody, and withholds itself alone.
+FOUND_UNTOLD = "text:found, of a text not known"
+
 
 def matched_ref(own: str, alias: str) -> str:
     """REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): the ``source_ref`` of a name the
@@ -999,6 +1003,11 @@ STEWARDS_ALIAS = "a steward's alias"
 
 #: What joins the two references of a :func:`matched_ref`.
 _MATCHED = " matched by "
+
+
+def alias_side(source_ref: str) -> str | None:
+    """What the alias of a :func:`matched_ref` was of; None for a reference that is not one."""
+    return source_ref.partition(_MATCHED)[2] or None
 
 
 def vocabulary_aliases(entity: Entity, column: Iterable[dict]) -> dict[str, str]:
@@ -1059,12 +1068,15 @@ def _named_by(value: exp.Expr) -> exp.Expr:
     return concat([lit("n||"), value])
 
 
-def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list[exp.Select]:
+def found_observations(
+    entity: Entity, found: Iterable[tuple[str, str]], untold: Collection[str] = ()
+) -> list[exp.Select]:
     """REQ-2282: each approved value the statistical model found (normalized by the entity's
     rules, and as displayed) as one name observation of its own row, beside the groundings' rows:
     it resolves into the hub row whose name it shares, or is a hub row of its own. An alias is
     matched as the name it stands for, and a negative alias is never observed. It has no source
-    domain, so it is written to no domain's link table."""
+    domain, so it is written to no domain's link table. One of ``untold``, the normalized names
+    whose text was not recorded, says so (:data:`FOUND_UNTOLD`)."""
     out: list[exp.Select] = []
     for norm, display in sorted(found):
         if norm in entity.negative_aliases:
@@ -1076,7 +1088,7 @@ def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list
                 [
                     aliased(lit(entity.name), "entity"),
                     aliased(hub_key_expr(entity.name + "|" + FOUND_SOURCE, lit(value)), "row_key"),
-                    aliased(lit(FOUND_SOURCE), "source_ref"),
+                    aliased(lit(FOUND_UNTOLD if norm in untold else FOUND_SOURCE), "source_ref"),
                     aliased(null_of("TEXT"), "source_table"),
                     aliased(null_of("TEXT"), "source_column"),
                     aliased(lit("name"), "role"),
@@ -1199,6 +1211,7 @@ class Resolution:
         *,
         now: str,
         found: Iterable[tuple[str, str]] = (),
+        untold: Iterable[str] = (),
     ) -> None:
         self.entity = entity
         self.groundings = groundings
@@ -1207,6 +1220,7 @@ class Resolution:
         self.domains = sorted(set(domains))
         self.now = now
         self.found = sorted(set(found))
+        self.untold = frozenset(untold)
         self._attributes = attribute_rules(groundings, entity.name)
         self._suggests = any(g.suggested for g in groundings)
         # REQ-2373: the first pass finds the components, the second resolves them with the
@@ -1243,7 +1257,7 @@ class Resolution:
             )
             for d in self.domains
         ]
-        selects.extend(found_observations(self.entity, self.found))
+        selects.extend(found_observations(self.entity, self.found, self.untold))
         if selects:
             obs: exp.Query = union_all(selects)
         else:
@@ -2361,13 +2375,23 @@ class Resolution:
         """REQ-2281 (amended 2026-12-03): each domain's column aliases of ``entity`` -- each alias
         with every name a row holding it has, its column and a spelling of it, and whether it
         maps to two different names (listed for a steward, resolving to neither) -- replacing the
-        entity's last ones: what Context Health and the text scanner's vocabulary read."""
+        entity's last ones: what Context Health and the text scanner's vocabulary read. A name none
+        of those rows has as its own is a steward's alias's, and its source says so
+        (:func:`matched_ref`)."""
+        source: exp.Expr = c("a.source_ref")
+        if self.entity.aliases:
+            of_a_row = func("max", case([(eq(c("n.norm_value"), c("n.own_norm")), num(1))], num(0)))
+            source = case(
+                [(eq(of_a_row, num(1)), c("a.source_ref"))],
+                concat([c("a.source_ref"), lit(f"{_MATCHED}{STEWARDS_ALIAS}")]),
+            )
         listed = query(
             [
                 c("a.entity"),
                 _as(c("a.norm_value"), "alias"),
                 _as(c("n.norm_value"), "canonical"),
-                *_cs("a.source_ref", "a.source_table", "a.source_column"),
+                _as(source, "source_ref"),
+                *_cs("a.source_table", "a.source_column"),
                 _as(func("min", c("a.raw_value")), "raw_value"),
                 _as(gt(c("m.canonicals"), num(1)), "conflict"),
                 c("a.domain_id"),
@@ -2797,8 +2821,29 @@ class Resolution:
                 [("norm_name", value_expr(e, "name", None, (), col("display_name")))],
                 eq(col("retired"), boolean(True)),
             ),
+            *self._untold_forgotten(hub, shown),
             insert(hub.copy(), HUB_COLUMNS, added),
             update(hub.copy(), [("excluded", flag)]),
+        ]
+
+    def _untold_forgotten(self, hub: exp.Table, shown: tuple[str, ...]) -> list[exp.Expr]:
+        """REQ-2281 (amended 2026-12-14): a retired row loses the found name whose text was not
+        recorded: no reader may be shown it, and it is no longer approved, so nothing reads it."""
+        if not self.untold:
+            return []
+        none = {"display_reason": lit("no_name")}
+        return [
+            update(
+                hub.copy(),
+                [(name, none.get(name, null_of("TEXT"))) for name in shown],
+                and_all(
+                    [
+                        eq(col("retired"), boolean(True)),
+                        in_values(col("display_source"), [lit(FOUND_SOURCE), lit(FOUND_UNTOLD)]),
+                        in_list(col("norm_name"), sorted(self.untold)),
+                    ]
+                ),
+            )
         ]
 
     def _values(self) -> list[exp.Expr]:

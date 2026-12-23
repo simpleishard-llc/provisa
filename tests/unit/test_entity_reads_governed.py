@@ -29,6 +29,8 @@ from provisa.api.admin import entities_router, entity_alias_review_router
 from provisa.api.errors import ApiError
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.entities.alias_review import COLUMN, FUZZY, MENTION, Evidence
+from provisa.entities import alias_review
+from provisa.entities.model import EntityRefused
 from provisa.entities.governance import reads_whole, value_inputs
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.served import HUB, LINKS, VALUES, hub_table
@@ -44,8 +46,11 @@ from tests.unit.test_approval_hook_holds import (  # noqa: F401
     viewed,
 )
 from tests.unit.test_entities_router import (  # noqa: F401
+    _aliases_that_fold_together,
     _create,
+    _refresh_builds_from_the_store,
     _request,
+    _stale_alias,
     _veto,
     ground_name,
     plane,
@@ -331,7 +336,10 @@ async def steward(plane, monkeypatch):  # noqa: F811
 
     async def column_aliases(name, _domains):
         at = {"entity": name, "domain_id": "crm", "table_name": "customers"}
-        return [{**at, "alias": "a", "canonical": c, "conflict": True} for c in ("b", "c")]
+        return [
+            {**at, "alias": "a", "canonical": c, "conflict": True, "stewards": False}
+            for c in ("b", "c")
+        ]
 
     async def alias_evidence(_entity, _domains, _found):
         at = ("crm", "customers", "name")
@@ -998,3 +1006,141 @@ async def test_a_value_is_folded_by_the_aliases_its_role_is_shown(steward):
 async def test_a_value_is_its_own_where_the_aliases_are_not_shown(steward, case):
     steward.serve(**_HELD_BACK[case](steward.customers))
     assert await _folding() == [False, False, False, False, ["robert"]]
+
+
+# --- REQ-2281 (amended 2026-12-23): what names an alias is answered to a role shown the aliases ---
+
+
+async def _refusal_of(read: str) -> ApiError:
+    """The refusal of party, whose aliases its rules fold together, by each read that builds it."""
+    from provisa.api import _entity_rows
+    from provisa.api.mcp import entity_tools
+
+    request = _request("entity_steward")
+    asked = (appmod.state, "entity_steward", request, "party")
+    db = appmod.state.model_db
+    reads = {
+        "a value resolved": lambda: entity_tools.resolve_entity(*asked, "x"),
+        "a search": lambda: _entity_rows.find_rows(db, "party", "x", "entity_steward"),
+        "every row": lambda: _entity_rows.find_rows(db, "party", "", "entity_steward"),
+        "a pair explained": lambda: entities_router.name_explanation(request, "party", "x", "y"),
+        "the suggestions": lambda: entity_alias_review_router.review(request),
+        "an edit": lambda: entities_router.update_entity(
+            _request("entity_steward", {"disclosure": "count"}), "party"
+        ),
+        "a refresh": lambda: entities_router.refresh_entity(request, "party"),
+    }
+    with pytest.raises((ApiError, EntityRefused)) as refused:
+        await reads[read]()
+    return refused.value  # type: ignore[return-value]
+
+
+_BUILDS = [
+    "a value resolved",
+    "a search",
+    "every row",
+    "a pair explained",
+    "the suggestions",
+    "an edit",
+    "a refresh",
+]
+
+
+@pytest.fixture
+async def folded(steward, monkeypatch):
+    """The steward of an entity two of whose aliases its name rules fold together."""
+    from provisa.api.mcp import entity_tools
+
+    await _aliases_that_fold_together(appmod.state.model_db)
+    _refresh_builds_from_the_store(monkeypatch)
+    monkeypatch.setattr(entity_tools, "require_role", lambda *_a: None)
+    return steward
+
+
+@pytest.mark.parametrize("read", _BUILDS)
+async def test_aliases_that_fold_together_are_named_to_a_role_shown_them(folded, read):
+    refused = await _refusal_of(read)
+    assert refused.code == "entity.aliases_fold_together"
+    assert refused.params == {"entity": "party", "alias": "acme inc", "other": "Acme, Inc"}
+
+
+@pytest.mark.parametrize("read", _BUILDS)
+async def test_a_refusal_names_the_entity_alone_to_a_role_not_shown_its_aliases(folded, read):
+    folded.serve(**_HELD_BACK["a mask"](folded.customers))
+    refused = await _refusal_of(read)
+    assert refused.code == "entity.aliases_fold_together"
+    assert refused.params == {"entity": "party"}
+    assert "acme" not in str(getattr(refused, "detail", refused)).lower()
+
+
+@pytest.mark.parametrize("shown", [True, False])
+async def test_the_entitys_page_names_a_stale_alias_to_a_role_shown_it(steward, shown):
+    await _stale_alias(appmod.state.model_db)
+    if not shown:
+        steward.serve(**_HELD_BACK["a mask"](steward.customers))
+    with pytest.raises(ApiError) as refused:
+        await entities_router.get_entity(_request("entity_steward"), "party")
+    assert refused.value.code == "entity.alias_without_text"
+    assert refused.value.params == {"entity": "party", **({"aliases": "bobby"} if shown else {})}
+    assert ("bobby" in str(refused.value.detail)) is shown
+
+
+async def test_a_failed_refresh_records_the_entity_and_no_alias(folded, monkeypatch):
+    from provisa.entities import views
+    from provisa.entities.runner import ScanBook
+
+    book = ScanBook()
+    monkeypatch.setattr(_entity_tables, "scan_book", lambda: book)
+    with pytest.raises(EntityRefused):
+        await views.refresh(appmod.state, {"party"}, edges=False)
+    status = book.status("party")
+    assert status.state == "failed" and "party" in str(status.error)
+    assert "acme" not in str(status.error).lower()
+
+
+@pytest.mark.parametrize(("disclosure", "counted"), [("count", 1), ("hidden", None)])
+async def test_hidden_aliases_are_counted_as_the_entitys_disclosure_says(
+    steward, monkeypatch, disclosure, counted
+):
+    from provisa.api.mcp import entity_tools
+    from provisa.entities import store
+
+    monkeypatch.setattr(entity_tools, "require_role", lambda _role, _state: None)
+    await _alias_of_party()
+    async with appmod.state.model_db.acquire() as conn:
+        await store.update_entity(conn, "party", disclosure=disclosure)
+    steward.serve(**_HELD_BACK["a mask"](steward.customers))
+    request = _request("entity_steward")
+    page = await entities_router.get_entity(request, "party")
+    described = await entity_tools.describe_entity(appmod.state, "entity_steward", request, "party")
+    assert [page["hidden_aliases"], described["hidden_aliases"]] == [counted, counted]
+
+
+@pytest.mark.parametrize("whole", [True, False])
+async def test_a_name_a_stewards_alias_alone_gives_is_shown_with_the_aliases(
+    steward, monkeypatch, whole
+):
+    """A column alias mapped to its row's own name and to one a steward's alias gives: the second
+    is an alias of the entity, which every source of it must be read whole for."""
+    at = {"entity": "party", "domain_id": "crm", "table_name": "customers", "column_name": "aka"}
+    rows = [
+        {**at, "raw_value": "BB", "alias": "bb", "canonical": c, "conflict": True, "stewards": s}
+        for c, s in (("big board", False), ("international business machines", True))
+    ]
+
+    async def column_aliases(_name, _domains):
+        return rows
+
+    async def alias_evidence(_entity, _domains, _found):
+        return alias_review.conflicting(rows)
+
+    monkeypatch.setattr(_entity_tables, "column_aliases", column_aliases)
+    monkeypatch.setattr(_entity_tables, "alias_evidence", alias_evidence)
+    if not whole:  # a column feeding the entity in no name's nor alias's role
+        steward.serve(masking_rules={(steward.texts, "email"): ("rule", "varchar")})
+    conflicts, review = await _conflicts(), await _review()
+    shown = {r["canonical"] for r in conflicts["conflicts"]}
+    offered = {o["canonical"] for s in review["suggestions"] for o in s["options"]}
+    wanted = {"big board"} | ({"international business machines"} if whole else set())
+    assert (shown, offered) == (wanted, wanted)
+    assert conflicts["hidden_count"] == (0 if whole else 1)

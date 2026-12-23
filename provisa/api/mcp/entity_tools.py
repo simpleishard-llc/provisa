@@ -324,7 +324,7 @@ async def resolve_entity(
     Each name match names the hub row's name it matched and its explanation (REQ-2372)."""
     require_role(role, state)
     from provisa.api import _entity_tables
-    from provisa.api._entity_admission import as_told
+    from provisa.api._entity_admission import built_as_told
     from provisa.api.admin.entities_router import _require_reader
     from provisa.entities import store
     from provisa.entities.model import EntityRefused
@@ -339,7 +339,7 @@ async def resolve_entity(
         c = cast("Connection", conn)
         try:
             # REQ-2281 (amended 2026-12-14): its aliases fold a value for a role shown them alone.
-            built = await as_told(c, role, await store.entity_for_build(c, entity))
+            built = await built_as_told(c, role, entity)
             folded = await store._normalized(c, list(built.name_rules), value)
             normalized = (
                 folded

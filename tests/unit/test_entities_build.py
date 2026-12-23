@@ -25,8 +25,10 @@ from sqlglot import exp
 from provisa.entities.blocking import effective_keys, parse_key, phonetic_expr, validate_keys
 from provisa.entities.build import (
     FOUND_SOURCE,
+    FOUND_UNTOLD,
     AliasList,
     MAX_ROUNDS,
+    STEWARDS_ALIAS,
     BuildTargets,
     Exclusion,
     Grounding,
@@ -127,6 +129,7 @@ def _refresh(
     entity=PARTY,
     domains=None,
     found=(),
+    untold=(),
     alias_lists=(),
 ):
     """One refresh, as the runner runs it: each domain's observations (of ``domains``, or every
@@ -143,7 +146,9 @@ def _refresh(
                 observation_select(entity, listed, d, lists),
             ),
         )
-    resolution = Resolution(entity, listed, list(exclusions), TARGETS, feeding, now=at, found=found)
+    resolution = Resolution(
+        entity, listed, list(exclusions), TARGETS, feeding, now=at, found=found, untold=untold
+    )
     statements = resolution.setup()
     while statements is not None:
         _run(con, statements)
@@ -1166,6 +1171,23 @@ def test_a_found_value_sharing_a_grounded_name_resolves_into_its_hub_row(con):
     assert (FOUND_SOURCE,) not in _all_links(con, "crm")
 
 
+def test_a_found_value_of_no_recorded_text_says_so_and_is_forgotten_once_retired(con):
+    text = Entity("text_person")
+    names = [("ada", "Ada"), ("grace", "Grace")]
+    _refresh(con, [], entity=text, found=names, untold=["ada"])
+    hub = 'SELECT display_name, display_source, norm_name, retired FROM "hub_text_person"'
+    assert sorted(con.execute(hub).fetchall()) == [
+        ("Ada", FOUND_UNTOLD, "ada", False),
+        ("Grace", FOUND_SOURCE, "grace", False),
+    ]
+    # Rejected, it leaves the approved names.
+    _refresh(con, [], entity=text, found=names[1:], untold=["ada"], at="2026-12-01 10:00:00")
+    assert sorted(con.execute(hub).fetchall(), key=str) == [
+        ("Grace", FOUND_SOURCE, "grace", False),
+        (None, None, None, True),
+    ]
+
+
 def test_a_found_value_alone_is_a_hub_row_of_its_own(con):
     _refresh(con, found=[("widget pro", "Widget Pro")])
     rows = {r[1]: r for r in _hub(con)}
@@ -2107,3 +2129,23 @@ def test_every_link_records_a_rung(con, common):
     entity = Entity(name="party", name_frequency_threshold=0.2, fuzzy_threshold=0.5)
     _refresh(con, common, entity=entity)
     _every_link_has_a_rung(con, "crm", "ap")
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_a_name_a_stewards_alias_alone_gives_an_alias_is_listed_as_the_stewards(con, own):
+    """REQ-2281 (amended 2026-12-23): a column alias's name is its row's own, or the one a
+    steward's alias says that stands for, which only its source tells; one another row holding the
+    alias has as its own is no alias's."""
+    from provisa.entities.build import alias_side
+
+    full = "International Business Machines"
+    _companies(con, rows=[("IBM", "BB"), ("Big Board", "BB"), *([(full, "BB")] if own else [])])
+    _buyers(con, full)
+    _refresh(con, _alias_groundings(), entity=Entity(name="party", aliases={"ibm": full.lower()}))
+    rows = con.execute(
+        "SELECT canonical, source_ref FROM \"aliases_crm\" WHERE entity = 'party'"
+    ).fetchall()
+    assert {name: alias_side(ref) for name, ref in rows} == {
+        "big board": None,
+        full.lower(): None if own else STEWARDS_ALIAS,
+    }

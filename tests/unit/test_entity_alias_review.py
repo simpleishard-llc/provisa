@@ -125,6 +125,7 @@ def test_a_conflicting_column_alias_offers_each_name_by_how_often_it_is_stated()
             "alias": "big blue",
             "canonical": canonical,
             "conflict": conflict,
+            "stewards": False,
         }
 
     evidence = alias_review.conflicting(
