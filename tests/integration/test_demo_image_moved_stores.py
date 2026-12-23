@@ -12,12 +12,15 @@
 (REQ-2006).
 
 The ``test`` instance: what the demo image's build does (scripts/demo_image.py), with this checkout
-in place of the image. The stores of affirmation, agentdata and storefront start here, each at a
-port docker picks; their templates are prepared on them and exported; the stores start again at other ports, as
+in place of the image. The stores of the demos start here, each at a port docker picks; their
+templates are prepared on them and exported; the stores start again at other ports, as
 a node's are never where the build's were; a tier running the exported templates imports them and
 a visitor opens each demo and reads what its tour and its example queries read. On
 cloud.provisa.dev (2026-12-12) every such read answered 403: the imported sources still named the
 build's port.
+
+A demo of each kind of source whose replicas a template carries is among them: the 520 demo image's
+export refused reviews, its first with a Neo4j replica (run 51260289266).
 
 Storefront is opened several times over: its order history reads its shipping service, a dev-mode
 code source the engine attaches through a sidecar, which no visitor of image run 49051809612 could
@@ -44,15 +47,26 @@ from provisa.core.demo_image import TEMPLATES_ENV, StagedDemos
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.local_platform,
-    # Three bundles built, three templates prepared and five sandboxes opened, one after another.
+    # Up to four bundles built, their templates prepared and six sandboxes opened, one after another.
     pytest.mark.timeout(3600),
 ]
 
 _REPO = Path(__file__).resolve().parents[2]
 _COMMIT = "1" * 40
-_DEMOS = ("affirmation", "agentdata", "storefront")
-#: What the visitors open, in turn: each opens a sandbox of its own.
-_OPENED = (*_DEMOS, "storefront", "storefront")
+#: What the visitors open, in turn: each opens a sandbox of its own. Between them their replicas are
+#: read from PostgreSQL, MongoDB, Elasticsearch, Neo4j and OpenAPI sources; and from SPARQL,
+#: Salesforce, ServiceNow, cloud operations and code sources.
+_OPENED = {
+    "stores": (
+        "affirmation",
+        "agentdata",
+        "reviews",
+        "storefront",
+        "storefront",
+        "storefront",
+    ),
+    "services": ("groupexposure", "hasuramigration", "cloudpolicy"),
+}
 
 
 def _stager():
@@ -89,14 +103,14 @@ def _image_python(work: Path) -> str:
     return python
 
 
-def _stage(root: Path, built: Path) -> StagedDemos:
+def _stage(root: Path, built: Path, demos: tuple[str, ...]) -> StagedDemos:
     """The demos as the demo image holds them: each one's bundle, built from this checkout as
     demo-bundles.yml builds it, its stores' data dumped in it, unpacked as the staging does. The
     steps of a tour that ask Polly are left out: a build answers them through a hosted model, and
     they read nothing when the demo is opened."""
     named = built / "named"
     versions = {}
-    for name in _DEMOS:
+    for name in demos:
         demo = shutil.copytree(_REPO / "demo" / "named" / name, named / name)
         tour = yaml.safe_load((demo / "tour.yaml").read_text())
         tour["steps"] = [step for step in tour["steps"] if "polly" not in step]
@@ -170,20 +184,22 @@ def _run(
     assert done.returncode == 0, f"{command}: {done.stderr[-6000:]}"
 
 
+@pytest.mark.parametrize("opened", _OPENED.values(), ids=_OPENED)
 def test_a_visitor_reads_a_live_store_demo_whose_stores_moved_since_its_template_was_built(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, opened
 ):
+    demos = tuple(dict.fromkeys(opened))
     stager = _stager()
     # Stores of this test's own, taken down with their data at its end.
     monkeypatch.setattr(stager, "PREPARE_PROJECT", f"provisa-demo-moved-{os.getpid()}")
     build, node, templates = tmp_path / "build", tmp_path / "node", tmp_path / "templates"
     bundles = build / "data" / "demo-bundles"
     python = _image_python(tmp_path / "python")
-    staged = _stage(bundles, tmp_path / "built")
+    staged = _stage(bundles, tmp_path / "built", demos)
     try:
         stager.start_stores(bundles)
         (build / "home").mkdir()
-        _run(python, "prepare", build, _DEMOS, "--out", str(templates))
+        _run(python, "prepare", build, demos, "--out", str(templates))
         before = stager.store_ports(bundles, staged)
 
         stager.move_stores(bundles, staged)
@@ -192,7 +208,7 @@ def test_a_visitor_reads_a_live_store_demo_whose_stores_moved_since_its_template
 
         shutil.copytree(bundles, node / "data" / "demo-bundles")
         # Opens a sandbox of each, and reads its stores as its visitor does.
-        _run(python, "open", node, _OPENED, templates=templates)
+        _run(python, "open", node, opened, templates=templates)
         said = (node / "open.log").read_text().splitlines()
         refused = [line for line in said if "table not queryable" in line and "'shipping'" in line]
         assert refused == [], "the engine could not attach storefront's shipping service"
