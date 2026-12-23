@@ -23,7 +23,8 @@ it (``json_response.dumps``): ISO 8601 with ``T``, no trailing zeros in its frac
 binary as a scalar binary value reads (``\\x00ff``,
 ``ir_types.bytea_hex``); a float that is not a number or is
 infinite is refused by the backend, naming ``json.non_finite_number``. A struct, a map or an array
-of them (depth 0) gets the backend's plain to-JSON: nothing inside it is typed.
+of them (depth 0) gets the backend's plain to-JSON: nothing inside it is typed. An array of JSON
+values (``jsonb[]``) is the list of those values, never of their texts, by a form of its own.
 
 A backend with no entry, or an element type its entry has no verified form for, is refused by
 name: ``NativeJsonUnsupported`` (``query.json_operation_unsupported``).
@@ -40,7 +41,7 @@ from provisa.transpiler.form_templates import fill
 from provisa.transpiler.json_member import reads_its_array, resolve_members
 
 from provisa.core.json_refusal import NON_FINITE, JsonRefused
-from provisa.core.native_types import natively_nested
+from provisa.core.native_types import json_array_depth, natively_nested
 
 MARKER = "provisa_native_json"
 #: A read of a natively nested column for an operation of PostgreSQL's arrays, or a comparison with
@@ -159,11 +160,14 @@ class _Backend:
     """One backend's to-JSON forms. ``to_json`` is the template over ``{col}`` for the whole
     value; ``each`` maps every innermost element of a depth-``n`` array through a template over
     ``{x}``; ``elements`` gives, per element type, that template (None: no pre-cast needed).
-    An element type missing from ``elements`` has no verified form on this backend."""
+    An element type missing from ``elements`` has no verified form on this backend.
+    ``json_array`` gives, for a column and its depth, the list of an array of JSON values; None
+    where this backend has no verified form of it."""
 
     to_json: str
     each: Callable[[str, int, str], str]
     elements: dict[str, _ElementForm]
+    json_array: Callable[[str, int], str] | None = None
 
 
 def _lambda_each(function: str, lambda_form: str) -> Callable[[str, int, str], str]:
@@ -191,6 +195,23 @@ def _postgres_each(col: str, depth: int, element: str) -> str:
         f"CASE WHEN {col} IS NULL THEN NULL ELSE "
         f"ARRAY(SELECT {mapped} FROM UNNEST({col}) WITH ORDINALITY AS u(x, i) ORDER BY i) END"
     )
+
+
+def _duckdb_json_array(col: str, depth: int) -> str:
+    """An array of JSON values as the JSON list of them, each value's own text: ``to_json`` writes
+    a value past a double's digits as the double. The elements of an attached PostgreSQL's array
+    are the values' texts (``VARCHAR[]``), which it writes as strings."""
+
+    def listed(operand: str, level: int) -> str:
+        x = f"x{level}"
+        value = f"CAST({x} AS VARCHAR)" if level == depth else listed(x, level + 1)
+        # REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
+        return (
+            f"'[' || array_to_string(list_transform({operand}, "
+            f"LAMBDA {x} : COALESCE({value}, 'null')), ',') || ']'"
+        )
+
+    return f"CAST({listed(col, 1)} AS JSON)"
 
 
 _AS_WRITTEN = None
@@ -280,6 +301,7 @@ _BACKENDS: dict[str, _Backend] = {
             "float": _DUCKDB_FINITE,
             "double": _DUCKDB_FINITE,
         },
+        json_array=_duckdb_json_array,
     ),
     # Pinned by the container lane: tests/integration/test_native_json_postgres_e2e.py.
     "postgres": _Backend(
@@ -303,6 +325,8 @@ _BACKENDS: dict[str, _Backend] = {
             "float": _POSTGRES_FINITE,
             "double": _POSTGRES_FINITE,
         },
+        # Pinned by tests/unit/test_json_value_arrays.py on the embedded server.
+        json_array=lambda col, _depth: f"to_jsonb({col})",
     ),
     # Pinned by the container lane: tests/integration/test_native_json_trino_e2e.py.
     "trino": _Backend(
@@ -341,6 +365,13 @@ def to_json_sql(col: str, nested: NestedColumn, dialect: str, column_name: str) 
     backend = _BACKENDS.get(dialect)
     if backend is None:
         raise NativeJsonUnsupported(dialect, column_name, nested.native_type, "no to-JSON form")
+    json_depth = json_array_depth(nested.native_type)
+    if json_depth:
+        if backend.json_array is None:
+            raise NativeJsonUnsupported(
+                dialect, column_name, nested.native_type, "no verified form for an array of JSON"
+            )
+        return backend.json_array(col, json_depth)
     if nested.array_depth == 0 or nested.element_type is None:
         return backend.to_json.format(col=col)
     base = _base(nested.element_type)

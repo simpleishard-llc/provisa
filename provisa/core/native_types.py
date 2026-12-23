@@ -61,6 +61,19 @@ class NativeType:
         return self.kind != "scalar"
 
 
+# PostgreSQL's JSON types, which DuckDB and Trino name alike.
+_JSON_TYPES = frozenset({"json", "jsonb"})
+
+
+def _array_of(spelling: str, element: str) -> NativeType:
+    """The array ``spelling`` of ``element``. An element that is JSON states no shape, so an array
+    of JSON values is a plain JSON column and no typed array (REQ-1965, AN ARRAY OF JSON VALUES IS
+    A LIST)."""
+    if element.strip() in _JSON_TYPES:
+        return NativeType("array", spelling, element=NativeType("untyped", element.strip()))
+    return NativeType("array", spelling, element=parse_native_type(element))
+
+
 def _split_arguments(body: str) -> list[str]:
     """``body`` split at its top-level commas: ``a integer, b array(row(x int, y int))`` -> two."""
     parts: list[str] = []
@@ -106,10 +119,10 @@ def parse_native_type(native_type: str) -> NativeType:
     # ``T[]`` / ``T[3]``: DuckDB lists and fixed-size arrays, PostgreSQL's format_type output.
     suffix = _SUFFIX.search(spelling)
     if suffix is not None:
-        return NativeType("array", spelling, element=parse_native_type(spelling[: suffix.start()]))
+        return _array_of(spelling, spelling[: suffix.start()])
     # ``_int4``: PostgreSQL's catalog name for the array type of ``int4``.
     if spelling.startswith("_") and len(spelling) > 1:
-        return NativeType("array", spelling, element=parse_native_type(spelling[1:]))
+        return _array_of(spelling, spelling[1:])
 
     head = _HEAD.match(spelling)
     if head is None:
@@ -127,7 +140,7 @@ def parse_native_type(native_type: str) -> NativeType:
             return NativeType("struct", spelling, fields=tuple(args))
     if name in _ARRAY_CONSTRUCTORS:
         if args is not None and len(args) == 1:
-            return NativeType("array", spelling, element=parse_native_type(args[0]))
+            return _array_of(spelling, args[0])
         if bare:  # information_schema's ARRAY marker, Snowflake's ARRAY of VARIANT
             return NativeType("array", spelling, element=NativeType("untyped", ""))
     if name in _MAP_CONSTRUCTORS:
@@ -145,6 +158,15 @@ def parse_native_type(native_type: str) -> NativeType:
             )
         return NativeType("struct", spelling, fields=fields)
     return NativeType("scalar", spelling)
+
+
+def json_array_depth(native_type: str) -> int:
+    """How many levels of array ``native_type`` holds JSON values in (``jsonb[]``: 1); 0 where it
+    is no array of JSON values."""
+    node, depth = parse_native_type(native_type), 0
+    while node.kind == "array" and node.element is not None:
+        node, depth = node.element, depth + 1
+    return depth if node.kind == "untyped" and node.spelling in _JSON_TYPES else 0
 
 
 # PostgreSQL's character types, by their spellings' names, sizes aside (format_type's

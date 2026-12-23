@@ -266,6 +266,12 @@ def test_a_plain_value_is_exact_on_every_product(
         ("ty_array_each", "a_pg_snapshot", "first_and_null"),
         ("ty_array_each", "a_pg_snapshot", "empty"),
         ("ty_array_each", "a_pg_snapshot", "null"),
+        # an array of JSON values is the list of them, once refused (REQ-1965)
+        ("ty_array_each", "a_jsonb", "first_and_null"),
+        ("ty_array_each", "a_jsonb", "empty"),
+        ("ty_array_each", "a_jsonb", "null"),
+        ("ty_array_each", "a_json", "empty"),
+        ("ty_array_each", "a_json", "null"),
     ],
 )
 def test_a_value_past_pythons_types_is_exact_on_provisa(
@@ -365,9 +371,12 @@ def test_a_timestamp_array_element_is_written_as_its_scalar_column_on_provisa(
         ("ty_datetime", ("c_date", "c_time", "c_timestamp", "c_timestamptz")),
         ("ty_domain", ("c_instant",)),
         ("ty_array", ("c_date_arr", "c_timestamp_arr", "c_timestamptz_arr")),
+        # REQ-1965: a JSON null and a NULL element are both null, so the grade is not exact
+        ("ty_array", ("c_jsonb_arr", "c_json_arr")),
+        ("ty_array_each", ("a_jsonb", "a_json")),
     ],
 )
-def test_no_date_or_time_value_is_refused_on_provisa(
+def test_no_value_of_the_column_is_refused_on_provisa(
     results: dict[str, tc.ProductResult], table: str, columns: tuple[str, ...]
 ) -> None:
     refused = [
