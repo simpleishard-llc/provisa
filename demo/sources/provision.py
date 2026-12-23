@@ -90,6 +90,10 @@ def up(
                     f"{engine}, which has no path to it."
                 )
         print(f"Provisioning source '{name}' (compose project {prefix}-{name})...", flush=True)
+        if sys.platform.startswith("linux"):
+            subprocess.run(
+                "sudo -n ss -Htanp | sed 's/^/PORT-PROBE-UP /' >> /tmp/port-probe.txt", shell=True
+            )
         _compose(prefix, name, ["up", "-d", "--wait"], env)
         if network:
             _join_network(prefix, name, network, env)

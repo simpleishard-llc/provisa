@@ -29,6 +29,9 @@ umask 077
 # 40185713445). The band is reserved before any server starts, so none is handed out.
 if [ "$(uname -s)" = Linux ]; then
   sudo sysctl -w net.ipv4.ip_local_reserved_ports=33000-39999
+  echo "PORT-PROBE sockets already holding a port in the reserved band:"
+  sudo ss -Htanp | awk '{n=split($4,a,":"); if (a[n]>=33000 && a[n]<=39999) print "PORT-PROBE " $0}'
+  echo "PORT-PROBE all sockets:"; sudo ss -Htanp | sed 's/^/PORT-PROBE-ALL /'
 fi
 
 dir="${RUNNER_TEMP:?}/lane-credentials"
