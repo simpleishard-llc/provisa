@@ -797,9 +797,6 @@ class ServedTemplate:  # REQ-2404, REQ-1910
     statements: tuple[ServedStatement, ...]
     #: What they are counted under: the request's (``otel_compat.request_transport``).
     transport: str
-    #: Whether the answer is written as one message. Python writes that one once the request is over
-    #: (``core.request_thread``), so its span ends outside the org; a streamed one's ends in it.
-    whole: bool
 
 
 def served_span() -> "tuple[str, dict[str, Any]] | None":  # REQ-2404, REQ-1910
@@ -837,10 +834,12 @@ def record_served(
 
     span = None
     if template.span is not None:
-        # Begun outside the org, as a request's is: only a streamed answer's end is the org's.
+        # Begun outside the org and ended in it, as a request's is (core.request_thread).
         span = _served_span(template.span, client, server, host, agent, began_ns)
         span.set_attribute("db.row_count", rows)
         if cached_ns is not None:
+            # The template's request may have found the answer and not yet its encoded form.
+            span.set_attribute("cache.hit", True)
             for name, took in zip(("cache", "encode"), cached_ns):
                 span.set_attribute(*stage_duration(name, took / 1e6))
     token = set_current_org(template.org_id)
@@ -853,12 +852,10 @@ def record_served(
                 status_code=200,
                 duration_ms=read_ns / 1e6,
             )
-        if span is not None and not template.whole:
+        if span is not None:
             span.end(end_time=began_ns + took_ns)
     finally:
         reset_current_org(token)
-    if span is not None and template.whole:
-        span.end(end_time=began_ns + took_ns)
 
 
 def _served_span(

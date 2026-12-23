@@ -4793,6 +4793,7 @@ async def route_governed(
                 travel=_travel,
                 result_shape=_result_shape,
                 ctx=ctx,
+                session_read=governed.settings_read,
             ),
         )
         if _hit is not None:
@@ -4811,6 +4812,7 @@ async def route_governed(
                 travel=_travel,
                 result_shape=_result_shape,
                 ctx=ctx,
+                session_read=governed.settings_read,
                 approval_asked=approval_asked,
             )
 
@@ -6560,6 +6562,8 @@ class _PreKeyed:  # REQ-1897 (amended 2026-11-23, REQUEST PRE-KEY)
     travel: Any
     result_shape: _KeptResultShape
     ctx: Any
+    # The session variables the governed statement reads (_Plan.session_read).
+    session_read: frozenset[str]
 
 
 def _pre_key_recorder(pending: Any, **entry: Any) -> Callable[[tuple], None] | None:
@@ -6613,6 +6617,7 @@ async def _pre_keyed_plan(pending: Any, state: Any, role_id: str) -> _Plan | Non
             travel=kept.travel,
             result_shape=kept.result_shape,
             ctx=kept.ctx,
+            session_read=kept.session_read,
             # REQ-203: a request is pre-keyed only while no approval hook is set
             # (``_asks_approval``), so none was asked for it.
             approval_asked=False,
@@ -6651,6 +6656,7 @@ def _cached_plan(
     travel: Any,
     result_shape: _KeptResultShape,
     ctx: Any,
+    session_read: frozenset[str],
     approval_asked: bool,
 ) -> _Plan:
     """The plan of a request answered from the response cache before routing: it names no source
@@ -6666,6 +6672,7 @@ def _cached_plan(
     return _Plan(
         route=Route.CACHE,
         approval_asked=approval_asked,
+        session_read=session_read,
         sql=governed_sql,
         result_shape=result_shape,
         ctx=ctx,
@@ -8442,6 +8449,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                     travel=_travel,
                     result_shape=_result_shape,
                     ctx=_ctx,
+                    session_read=_governed.settings_read,
                 ),
             )
         if _held or _hit is not None:
@@ -8460,6 +8468,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 travel=_travel,
                 result_shape=_result_shape,
                 ctx=_ctx,
+                session_read=_governed.settings_read,
                 approval_asked=_asked,
             )
             _cached.approval_remembered = _remembered  # REQ-203

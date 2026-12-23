@@ -1228,15 +1228,6 @@ def test_each_caller_reads_as_the_role_they_hold(secured):
     assert nobody == _ask(secured, query, **_PYTHONS)
 
 
-@pytest.mark.parametrize(
-    "gone",
-    [
-        "DELETE FROM user_role_assignments WHERE user_id = '{0}'",
-        "UPDATE public.local_users SET is_active = false WHERE id = '{0}'",
-    ],
-    ids=["grant", "account"],
-)
-@pytest.mark.parametrize("watcher_reads", [True, False], ids=["", "the watcher stalled"])
 def test_a_decimal_that_is_no_number_is_the_adapters_to_answer(server):
     """REQ-2404, REQ-2171: written as its text, by the statement's one run."""
     query = "{ trips(order_by: {id: asc}) { id fare } }"
@@ -1256,6 +1247,15 @@ def test_a_decimal_that_is_no_number_is_the_adapters_to_answer(server):
     engine.dispose()
 
 
+@pytest.mark.parametrize(
+    "gone",
+    [
+        "DELETE FROM user_role_assignments WHERE user_id = '{0}'",
+        "UPDATE public.local_users SET is_active = false WHERE id = '{0}'",
+    ],
+    ids=["grant", "account"],
+)
+@pytest.mark.parametrize("watcher_reads", [True, False], ids=["", "the watcher stalled"])
 def test_a_revocation_holds_within_five_seconds(secured, gone, watcher_reads):
     """A kept read is the caller's only while the access stamps stand (REQ-2404). With the watcher
     stalled they lapse, and Python reads them."""

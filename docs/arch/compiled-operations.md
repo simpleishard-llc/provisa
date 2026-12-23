@@ -256,7 +256,7 @@ The Python pipeline writes session values into the governed statement as literal
 
 **Errors.** `ServerError` carries libpq's message and every diagnostic field. Python raises psycopg's own exception for the SQLSTATE, so the text, class and redaction are unchanged.
 
-**The result.** `RawResult` owns the `PGresult` and clears it once. `PgRead::of` in `pgraw.rs` reads the cells of `RawResult`s; `PgBatches` takes its pointers from psycopg's results. `through_python` takes the GIL for a numeric NaN or infinity and for a date outside Python's calendar. The adapter's encoder takes it only for an answer it has begun to send; before that, the request goes to Python.
+**The result.** `RawResult` owns the `PGresult` and clears it once. `PgRead::of` in `pgraw.rs` reads the cells of `RawResult`s; `PgBatches` takes its pointers from psycopg's results. No cell needs the GIL: a numeric NaN or infinity is PostgreSQL's text of it.
 
 **Invalidation.** Changed source credentials or address replace the source's pool. Its lender is closed with it, and lent connections are discarded as they return. A model change needs nothing, because a statement's name follows its text.
 
@@ -455,7 +455,7 @@ Fields run one after another, as they do now.
 | Rate limit per org and role, 429 and `Retry-After` | Python's middleware and the adapter count in one count per worker, held in memory (`rate.rs`). Every 200 ms Python adds the worker's admitted requests to the bucket's Redis sorted set and reads back what every worker admitted in the window. A request over the limit goes to Python, which writes the 429. A request the adapter admitted and then handed to Python is taken out of the count, so Python counts it once. |
 | `X-Provisa-Cache`, `Cache-Control`, `Date`, `Server`, content type with charset | Written as Python writes them. A served answer is `MISS`, as a request with no cache opt-in is now, or `HIT` with its age. |
 | Access log line | The same line, logged in batches by the drain thread. |
-| Server span, request facts | With tracing off nothing is recorded (REQ-2403). With it on, the drain thread emits the same span with the request's own start and end, with the rows it answered, without the times of the pipeline's stages, which it does not run, and counts each statement with its own time. An answer of the response cache has the times of its two stages: finding it (`stage.cache.ms`) and writing it (`stage.encode.ms`). A request in a debug-trace window goes to Python. |
+| Server span, request facts | With tracing off nothing is recorded (REQ-2403). With it on, the drain thread emits the same span with the request's own start and end, with the rows it answered, without the times of the pipeline's stages, which it does not run, and counts each statement with its own time. An answer of the response cache has the times of its two stages: finding it (`stage.cache.ms`) and writing it (`stage.encode.ms`). The span ends in the request's org on either path, so that org's recent traces show it. A request in a debug-trace window goes to Python. |
 
 `tests/unit/test_http_graphql_adapter.py` sends each request to both paths and compares status, headers other than `Date`, body and audit records, with callers anonymous and signed in. It answers kept reads while a thread holds the GIL for four seconds, and measures the processor's time.
 
@@ -540,9 +540,11 @@ Two things follow for the fronts still to build:
 - **Its name** is the statement's text, `paged`, and each of `params`: by its kind for one the plan binds, by its value for one that decides the plan (a `LIMIT`).
 - **Its role** is the `X-Provisa-Role` header's. A body `role` is served when it equals the header's, and is Python's otherwise.
 - **Its session values.** `resolve_settings` marks each literal it writes for a `current_setting`. The front puts a parameter in its place and binds each caller's own value there: the principal's, then the role's constant, as Python resolves them, and NULL when there is neither. A read is Python's unless every such value is compared with a column, and unless the marks account for every setting the governed statement reads. No value of one caller is in a kept read.
+  Places that read one variable under the same cast, or in the same comparison of one `SELECT`, share one parameter, so a statement may group by such a comparison.
+- **An answer of the response cache.** A request that asks for the cache (`-- @provisa cache=true`) is Python's until the cache has answered Python once. The read is then kept with the Redis key of that entry and the name its encoded answer has beside it (`provisa/cache/encoded.py`). Every value is in both. On each request the adapter reads the entry's presence, its `:meta` and the encoded answer in one `MULTI`, and Python answers when one of them is gone. A statement that reads a session value its caller decides is Python's here: its answer is that caller's. So is an answer over 1 MiB, whose encoded form is not kept, and one with a warning.
 - **Its row bound** is the lower of the row limit and the threshold over which a result is delivered elsewhere (REQ-1224). An answer that reaches it is discarded and the request is Python's.
 
-**How it is written.** As one message, with its length. Nothing is sent before the last row is read, so a source's failure is answered with its status. A float is spelled as `json_response` spells it (`5.0`, and `null` for NaN), which is not GraphQL's spelling (`5`, `"NaN"`).
+**How it is written.** As one message, with its length. Nothing is sent before the last row is read, so a source's failure is answered with its status. A float is spelled as `json_response` spells it (`5.0`), which is not GraphQL's spelling (`5`). One that is no number is the text GraphQL has for it (`"NaN"`, `"Infinity"`, `"-Infinity"`, REQ-2396).
 
 **What stays Python's**, beyond what section 7 lists for every front:
 
@@ -551,9 +553,8 @@ Two things follow for the fronts still to build:
 | An `Accept` other than JSON, a `Content-Type` other than JSON, any `X-Provisa-*` header but the role's | Another answer form, or a step Python owns |
 | `results: "each"`, several statements, a write, a registered command, a temporary table | Not one read |
 | A statement on the federation engine, or on a source whose Python driver runs it | The front runs statements through pgexec alone |
-| An answer from the response cache, a redirect, a comment directive | Python decides each request |
+| A redirect, a comment directive other than the response cache's | Python decides each request |
 | Two columns of one name, an array of decimals | Python writes them in a form the front's writer does not |
-| An answer that holds a `numeric` NaN or infinity | Only Python reads one. The read is kept, so its statement runs twice for each request: once for the adapter, which drops the rows, and once for Python. GraphQL's does the same |
 | A role constant that is a secret reference, a session value used other than in a comparison with a column | The value is not known to select the same rows when bound |
 
 What a 1-row read with one parameter costs, server process only, on the Linux development server (2026-12-23) `[measured]`. `test_the_processors_time_a_kept_read_takes` prints it:

@@ -287,9 +287,9 @@ def test_one_callers_attribute_never_decides_anothers_cached_answer(secured):
 def test_the_session_a_statement_itself_names_is_its_callers(secured):
     """The statement reads the caller's own value, and the role's rows are everyone's."""
     sql = _cached("SELECT id, current_setting('provisa.user_id') AS me FROM sales.kinds LIMIT 1")
+    callers = [(name, _signed_in(secured, name, "analyst")) for name in ("reads-a", "reads-b")]
     for _ in range(5):
-        for name in ("alice", "bob"):
-            who = _signed_in(secured, name, "analyst")
+        for name, who in callers:
             answer = _ask(secured, sql, **who)
             assert answer.status == 200, answer
             assert json.loads(answer.body)["data"]["sql"][0]["me"] == name

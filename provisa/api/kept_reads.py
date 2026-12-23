@@ -172,11 +172,15 @@ OF_THE_RUN = frozenset(
 )
 
 
-def check_answer(plan: Any, *, cached: bool, probed: bool = False) -> None:
+def check_answer(
+    plan: Any, *, cached: bool, probed: bool = False, hit_planned: bool = False
+) -> None:
     """Whether the field's answer is one statement's and nothing more, or one the response cache
     keeps (``cached``), and the role's. ``probed``: the front answers a read whose rows are measured
     against the delivery threshold on its own source (``engine_landing``, REQ-1224) only while they
-    fit it, so ``auto_deliver`` alone does not make it Python's."""
+    fit it, so ``auto_deliver`` alone does not make it Python's. ``hit_planned``: the front keeps a
+    cached answer by the plan that found it before it was routed (``cache_hit``), and reads of that
+    plan which session variables decide it (``session_read``)."""
     if not cached:
         if plan.replicas_by_facts is None:
             raise Pythons("more than the replica facts decides whether its replicas answer it")
@@ -185,6 +189,8 @@ def check_answer(plan: Any, *, cached: bool, probed: bool = False) -> None:
             raise Pythons("it reads a replica the replica facts were not asked of")
     for name in MORE_THAN_A_READ:
         if not getattr(plan, name) or (cached and name in OF_THE_RUN):
+            continue
+        if name == "cache_hit" and cached and hit_planned:
             continue
         if name == "replicas_read" and not cached:
             continue  # REQ-2404: judged by the replica facts on each request (judged_replicas)
@@ -306,10 +312,10 @@ def owed(record: AuditRecord) -> AuditRecord | None:
 
 
 def template(
-    org_id: str, plans: list[Any], *, cached: bool, transport: str, whole: bool
+    org_id: str, plans: list[Any], *, cached: bool, transport: str
 ) -> ServedTemplate | None:
     """What the server span and the metrics of each request of the read are written from: this
-    request's. None when neither is. ``whole``: Python writes its answer as one message."""
+    request's. None when neither is."""
     from provisa.api import otel_setup
     from provisa.observability.request_facts import NO_ENGINE
 
@@ -329,7 +335,7 @@ def template(
         )
     if span is None and not statements:
         return None
-    return otel_setup.ServedTemplate(org_id, span, statements, transport, whole)
+    return otel_setup.ServedTemplate(org_id, span, statements, transport)
 
 
 def run_by_python(driver: Any) -> bool:

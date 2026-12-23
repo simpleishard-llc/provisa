@@ -572,37 +572,53 @@ def test_one_callers_session_is_never_anothers(secured):
     assert _ids(_ask(secured, sql, role="owner", **alice)) == [1, 3]
 
 
-@pytest.mark.parametrize(
-    ("mine", "counts"),
-    [
-        ("owner = current_setting('provisa.user_id')", [(False, 1), (True, 2)]),
-        ("CAST(id AS text) = current_setting('provisa.badge')", [(False, 2), (True, 1)]),
-        (
-            "team = CAST(current_setting('provisa.badge') AS INTEGER) "
-            "AND CAST(id AS text) <> current_setting('provisa.badge')",
-            [(False, 3)],
-        ),
-    ],
-    ids=["one variable", "a cast column", "one variable of two types"],
-)
-def test_a_statement_grouped_by_a_comparison_with_the_session_is_kept(secured, mine, counts):
+#: A condition that reads the session, and how many kinds it holds for, for the caller whose
+#: ``name`` is alice and ``badge`` 3 and for the one whose are bob and 2.
+_GROUPED: list[tuple[str, int, int]] = [
+    ("owner = current_setting('provisa.name')", 2, 1),
+    ("CAST(id AS text) = current_setting('provisa.badge')", 1, 1),
+    # One variable of two types, each place with its own.
+    (
+        "id <> CAST(current_setting('provisa.badge') AS INTEGER) "
+        "AND owner <> current_setting('provisa.badge')",
+        2,
+        2,
+    ),
+    ("owner = current_setting('provisa.badge') OR id = current_setting('provisa.badge')", 1, 1),
+]
+
+
+@pytest.fixture(scope="module")
+def grouping(secured) -> list[dict[str, str]]:
+    """The two callers of ``_GROUPED``."""
+    callers = []
+    for user, name, badge in (("grouping-a", "alice", "3"), ("grouping-b", "bob", "2")):
+        callers.append(_signed_in(secured, user, "analyst"))
+        for held, value in (("name", name), ("badge", badge)):
+            _write(
+                secured,
+                "INSERT INTO user_attributes (user_id, name, value) "
+                f"VALUES ('{user}', '{held}', '{value}')",
+            )
+    return callers
+
+
+@pytest.mark.parametrize("condition", range(len(_GROUPED)))
+def test_a_statement_grouped_by_a_comparison_with_the_session_is_kept(secured, grouping, condition):
     """One value, one parameter: PostgreSQL groups by an expression only where the select list
     holds the same one."""
-    sql = f"SELECT {mine} AS mine, count(*) AS n FROM sales.kinds GROUP BY {mine} ORDER BY 1"
-    _write(
-        secured,
-        "INSERT INTO user_attributes (user_id, name, value) VALUES ('alice', 'badge', '3') "
-        "ON CONFLICT DO NOTHING",
-    )
-    alice = _signed_in(secured, "alice", "analyst")
+    said, *held = _GROUPED[condition]
+    sql = f"SELECT {said} AS mine, count(*) AS n FROM sales.kinds GROUP BY {said} ORDER BY 1"
 
     def groups(answer: Answer) -> list[tuple[bool, int]]:
         assert answer.status == 200, answer
         return [(row["mine"], row["n"]) for row in json.loads(answer.body)["data"]["sql"]]
 
-    _until(lambda: groups(_ask(secured, sql, **alice, **_PYTHONS)) == counts)
-    _stays_kept(secured, sql, **alice)
-    assert groups(_ask(secured, sql, **alice)) == counts
+    for who, n in zip(grouping, held, strict=True):
+        counts = [(False, 3 - n), (True, n)]
+        _until(lambda: groups(_ask(secured, sql, **who, **_PYTHONS)) == counts)
+        _stays_kept(secured, sql, **who)
+        assert groups(_ask(secured, sql, **who)) == counts
 
 
 def test_a_callers_attribute_is_read_over_the_roles_own_value(secured):
