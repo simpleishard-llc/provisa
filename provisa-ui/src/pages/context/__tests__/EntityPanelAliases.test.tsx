@@ -301,6 +301,42 @@ const XREF = {
 };
 
 describe("EntityPanel names tables and columns as SQL serves them", () => {
+  it("in the references, whose keys stay the registered names", async () => {
+    const link = { hub_key: "k1", score: 1, rung: "name", rung_key_space: null };
+    api.fetchEntityReferences.mockResolvedValue({
+      references: {
+        crm: {
+          get_customers: {
+            eml: [{ ...link, raw_value: "b" }],
+            nm: [{ ...link, raw_value: "Bob" }],
+          },
+          orders: { buyer: [{ ...link, raw_value: "Bob" }] },
+        },
+      },
+      names: {
+        crm: {
+          get_customers: {
+            eml: { alias: "customers", column_alias: "email" },
+            nm: { alias: "customers", column_alias: null },
+          },
+          orders: { buyer: { alias: null, column_alias: null } },
+        },
+      },
+      hidden_count: 0,
+    });
+    const panel = await matchingTab(PARTY);
+    await userEvent.click(within(panel).getByTestId("entity-tab-references"));
+    const listed = await within(panel).findByTestId("entity-references-crm");
+    expect([...listed.querySelectorAll("code")].map((c) => c.textContent)).toEqual([
+      "customers.email",
+      "customers.nm",
+      "orders.buyer",
+    ]);
+    expect(
+      within(listed).getByTestId("entity-reference-rungs-crm.get_customers.eml"),
+    ).toBeInTheDocument();
+  });
+
   it("in an exclusion's link, by the alias where one is set", async () => {
     const link = {
       id: 1,

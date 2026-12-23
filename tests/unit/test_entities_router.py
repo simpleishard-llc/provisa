@@ -466,6 +466,16 @@ async def test_a_reader_of_one_domain_sees_its_reference_and_a_count_of_the_othe
         }
     }
     assert out["hidden_count"] == 1
+    assert out["names"] == {
+        "crm": {"customers": {"email": {"alias": None, "column_alias": None}}},
+    }
+    # Served by aliases, the references keep their registered keys beside the names SQL serves.
+    await _alias(ids["customers"], "buyers", {"email": "email_address"})
+    named = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert named["references"] == out["references"]
+    assert named["names"] == {
+        "crm": {"customers": {"email": {"alias": "buyers", "column_alias": "email_address"}}},
+    }
 
 
 async def test_a_masked_input_columns_links_are_shown_as_the_caller_reads_them(plane, monkeypatch):

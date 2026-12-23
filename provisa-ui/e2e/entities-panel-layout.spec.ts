@@ -185,6 +185,7 @@ const REFERENCES = {
   references: {
     crm: { customers: { email: [{ raw_value: "bob@x.com", hub_key: "k1", score: 1 }] } },
   },
+  names: { crm: { customers: { email: { alias: null, column_alias: null } } } },
   hidden_count: 1,
 };
 

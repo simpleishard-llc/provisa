@@ -59,7 +59,7 @@ from provisa.entities.weights import explain
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from provisa.core.database import Connection, Database
 
@@ -989,14 +989,15 @@ def _exclusion_row(e: dict, allowed: frozenset[str] | None, reads: Any) -> dict:
     }
 
 
-async def _exclusion_aliases(
-    conn: "Connection", exclusions: list[dict]
-) -> dict[int, dict[str, str | None]]:
-    """The names SQL serves each exclusion's table and column by, by the exclusion's id. An
-    exclusion names its place and keeps it after the table is gone, which then has no alias, as
-    the exclusion of a whole key has none."""
+async def _place_aliases(
+    conn: "Connection", places: "Iterable[tuple[str | None, str | None, str | None]]"
+) -> dict[tuple[str | None, str | None, str | None], dict[str, str | None]]:
+    """The names SQL serves each place's table and column by, by the place (domain, table, column).
+    A link or an exclusion keeps the place it came from after the table is gone, which then has no
+    alias, as the place of a whole key's exclusion, which names none, has none."""
     from provisa.core.schema_org import registered_tables
 
+    wanted = set(places)
     ids = {
         (r.domain_id, r.table_name): r.id
         for r in (
@@ -1005,21 +1006,14 @@ async def _exclusion_aliases(
                     registered_tables.c.id,
                     registered_tables.c.domain_id,
                     registered_tables.c.table_name,
-                ).where(registered_tables.c.table_name.in_({e["table_name"] for e in exclusions}))
+                ).where(registered_tables.c.table_name.in_({p[1] for p in wanted}))
             )
         ).fetchall()
     }
-    held = {
-        e["id"]: (ids[(e["domain_id"], e["table_name"])], e["column_name"])
-        for e in exclusions
-        if (e["domain_id"], e["table_name"]) in ids
-    }
+    held = {p: (ids[p[:2]], cast(str, p[2])) for p in wanted if p[:2] in ids}
     aliases = await groundings.served_aliases(conn, held.values())
     return {
-        e["id"]: aliases[held[e["id"]]]
-        if e["id"] in held
-        else {"alias": None, "column_alias": None}
-        for e in exclusions
+        p: aliases[held[p]] if p in held else {"alias": None, "column_alias": None} for p in wanted
     }
 
 
@@ -1048,9 +1042,18 @@ async def get_entity(request: Request, name: str) -> dict:
         alias_lists = await _alias_lists(c, entity, allowed)
         crosswalks = await _crosswalks(c, entity, allowed)
         reads = await kept_reads(c, request.state.role)
-        placed = await _exclusion_aliases(c, exclusions)
+        placed = await _place_aliases(
+            c, [(e["domain_id"], e["table_name"], e["column_name"]) for e in exclusions]
+        )
     excluded = [
-        {**row, **(placed[e["id"]] if "table_name" in row else {})}
+        {
+            **row,
+            **(
+                placed[(e["domain_id"], e["table_name"], e["column_name"])]
+                if "table_name" in row
+                else {}
+            ),
+        }
         for e, row in ((e, _exclusion_row(e, allowed, reads)) for e in exclusions)
     ]
     # REQ-2281 (amended 2026-12-14): an alias may be a value of any of the entity's sources.
@@ -1138,7 +1141,25 @@ async def entity_references(request: Request, name: str) -> dict:
         sees_column=_input_judge(request),
         disclosure=entity["disclosure"],
     )
+    async with pool.acquire() as conn:
+        names = await _place_aliases(
+            cast("Connection", conn),
+            [
+                (domain, table, column)
+                for domain, by_table in seen.grouped.items()
+                for table, by_column in by_table.items()
+                for column in by_column
+            ],
+        )
     return {
+        # The names SQL serves the tables and columns of ``references`` by, under the same keys.
+        "names": {
+            domain: {
+                table: {column: names[(domain, table, column)] for column in by_column}
+                for table, by_column in by_table.items()
+            }
+            for domain, by_table in seen.grouped.items()
+        },
         "references": {
             domain: {
                 table: {

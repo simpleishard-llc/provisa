@@ -197,6 +197,7 @@ const detail = (canEdit: boolean): EntityDetail => ({
   ],
 });
 
+const UNALIASED = { alias: null, column_alias: null };
 const STAFF: StatingRelationship = {
   id: "rel-9",
   relationship_id: "rel-9",
@@ -244,6 +245,7 @@ beforeEach(() => {
         },
       },
     },
+    names: { crm: { customers: { email: UNALIASED } } },
     hidden_count: 2,
   });
   graphApi.fetchStatingRelationships.mockResolvedValue({ relationships: [STAFF], hidden_count: 0 });
@@ -498,6 +500,7 @@ describe("EntitiesPage", () => {
           },
         },
       },
+      names: { crm: { customers: { email: UNALIASED, full_name: UNALIASED } } },
       hidden_count: 0,
     });
     render(<EntitiesPage />, {

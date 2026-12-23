@@ -309,29 +309,36 @@ function ReferencesSection({ entity }: { entity: EntityDetail }) {
           {t("entitiesPage.noReferences")}
         </Text>
       )}
-      {domains.map(([domain, byTable]) => (
-        <div key={domain} data-testid={`entity-references-${domain}`}>
-          <Badge variant="light">
-            <EntityLink kind="domain" id={domain}>
-              {domain}
-            </EntityLink>
-          </Badge>
-          <List size="sm">
-            {Object.entries(byTable).flatMap(([table, byColumn]) =>
-              Object.entries(byColumn).map(([column, links]) => (
-                <List.Item key={`${table}.${column}`}>
-                  <Code>{`${table}.${column}`}</Code>{" "}
-                  {t("entitiesPage.linkCount", { count: links.length })}{" "}
-                  <RungBadges
-                    testId={`entity-reference-rungs-${domain}.${table}.${column}`}
-                    links={links}
-                  />
-                </List.Item>
-              )),
-            )}
-          </List>
-        </div>
-      ))}
+      {refs !== null &&
+        domains.map(([domain, byTable]) => (
+          <div key={domain} data-testid={`entity-references-${domain}`}>
+            <Badge variant="light">
+              <EntityLink kind="domain" id={domain}>
+                {domain}
+              </EntityLink>
+            </Badge>
+            <List size="sm">
+              {Object.entries(byTable).flatMap(([table, byColumn]) =>
+                Object.entries(byColumn).map(([column, links]) => (
+                  <List.Item key={`${table}.${column}`}>
+                    <Code>
+                      {servedTableColumn({
+                        table_name: table,
+                        column_name: column,
+                        ...refs.names[domain][table][column],
+                      })}
+                    </Code>{" "}
+                    {t("entitiesPage.linkCount", { count: links.length })}{" "}
+                    <RungBadges
+                      testId={`entity-reference-rungs-${domain}.${table}.${column}`}
+                      links={links}
+                    />
+                  </List.Item>
+                )),
+              )}
+            </List>
+          </div>
+        ))}
       {refs !== null && refs.hidden_count > 0 && (
         <Text fz="sm" c="dimmed" data-testid="entity-hidden-references">
           {t("entitiesPage.hiddenReferences", { count: refs.hidden_count })}
