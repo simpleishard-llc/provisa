@@ -72,18 +72,32 @@ def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
             control_plane="own",
             materialize_store_url=f"duckdb:///{Path(store_dir) / 'materialize.duckdb'}",
             health="/ready",
+            app="tests.integration.diag_import_app:app",
+            env={"DIAG_OUT": f"{store_dir}/diag.jsonl"},
         )
         server.start()
         try:
             with httpx.Client(base_url=server.base_url, timeout=60.0) as client:
                 # The connection is opened before the clock starts, so every timed request rides it.
                 assert client.get("/live").status_code == 200  # noqa: PLR2004 - HTTP OK
+                marks = [time.time()]
                 first = _timed(client, "id")
+                marks.append(time.time())
                 later = [_timed(client, column) for column in _LATER_COLUMNS]
+                marks.append(time.time())
                 # The same shapes again: compiled now, and no answer is cached unless asked for.
                 warm = [_timed(client, column) for column in _LATER_COLUMNS]
         finally:
+            time.sleep(3)
             server.stop_process()
+        import json
+
+        print("DIAG times", _ms(first), [_ms(t) for t in later], [_ms(t) for t in warm])
+        for line in open(f"{store_dir}/diag.jsonl"):
+            at, thread, name, stack = json.loads(line)
+            if at >= marks[0]:
+                during = "first" if at < marks[1] else "later" if at < marks[2] else "after"
+                print("DIAG import", during, thread, name, stack)
 
     later_first_compile = statistics.median(later)
     one_time = first - later_first_compile
@@ -94,6 +108,7 @@ def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
     record_property("one_time_startup_cost_ms", _ms(one_time))
     record_property("median_first_compile_ms", _ms(later_first_compile))
     record_property("median_warm_ms", _ms(statistics.median(warm)))
+    assert False, "DIAG"
     assert one_time <= _BUDGET_S, (
         f"first request after ready {_ms(first)} ms; later first compiles "
         f"{[_ms(t) for t in later]} ms (median {_ms(later_first_compile)} ms)"
