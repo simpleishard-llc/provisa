@@ -94,7 +94,8 @@ def _plan(sql: str = "SELECT id, amount, ts FROM t", *, params=None, role="analy
         sql=sql,
         source_id="engine",
         dialect="duckdb",
-        physical_sql=sql,  # as the pipeline plans: an ENGINE plan always carries what it runs
+        # As the pipeline plans: an ENGINE plan always carries what it runs.
+        physical_sql=kw.pop("physical_sql", sql),
         exec_params=params,
         audit=audit,
         role_id=role,
