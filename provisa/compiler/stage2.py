@@ -3498,37 +3498,132 @@ def _govern_conflict(write: exp.Insert, target: exp.Table) -> None:
                 )
 
 
-def _govern_merge(
-    write: exp.Merge, target: exp.Table, tid: int, gov_ctx: GovernanceContext
+def _merge_target_named(write: exp.Merge, target: exp.Table, col: exp.Column) -> bool:
+    """Whether ``col`` is qualified by a name of the MERGE's target, in any letter case (DuckDB
+    compares names so, quoted or not). The table's own name, where the target has an alias, is
+    the source's when the source goes by it; not in a MERGE with WHEN NOT MATCHED BY SOURCE,
+    whose ON is carried reading that name as the target's (``_pipeline._carry_by_source``)."""
+    qualifier = col.table.lower()
+    if qualifier == _alias_for(target).lower():
+        return True
+    if qualifier != target.name.lower():
+        return False
+    return (
+        bool(col.args.get("db"))
+        or qualifier != write.args["using"].alias_or_name.lower()
+        or any(w.args.get("source") for w in write.args["whens"].expressions)
+    )
+
+
+def _merge_target_read(col: exp.Column, tid: int, gov_ctx: GovernanceContext) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """What the role reads for ``col``, a reference to the MERGE's target: the column itself, or
+    its mask. A name the table serves the role no column of (its whole row, a function of it) is
+    refused as a hidden column is (V003), and a faked one as in an UPDATE (V006). A name in
+    another letter case is named, in place, as the column is registered."""
+    if _registered_column(col, {col.table: tid}, gov_ctx) is None:
+        col.set("this", exp.Identifier(this=col.name.lower(), quoted=True))
+    _refuse_hidden(col, tid, gov_ctx)
+    if _registered_column(col, {col.table: tid}, gov_ctx) is None:
+        raise PermissionError(f"[V003] Column {col.name!r} is not visible to this role")
+    physical = registered_name(gov_ctx, tid, col.name)
+    entry = gov_ctx.masking_rules.get((tid, physical))
+    if entry is None:
+        return col
+    if _is_fake(entry[0]):
+        raise PermissionError(
+            f"[V006] a write may not read the faked column {col.name!r}: its value is not the row's"
+        )
+    masked = _maybe_mask_column(col, {col.table: tid}, gov_ctx)
+    masked.meta[_GOVERNED] = True
+    return masked
+
+
+def _govern_merge_when(
+    write: exp.Merge,
+    target: exp.Table,
+    when: exp.When,
 ) -> None:
-    """A MERGE's source is a read, governed as any is; its WHEN conditions and values may read
-    the source and constants, not the target row; its ON may read the target's served columns."""
+    """A WHEN writes the columns its UPDATE assigns and its INSERT lists; every other column in
+    it is read, whatever expression it stands in, and is the source's. Where no row of the target
+    matched, an unqualified name can only be the source's; elsewhere it could be the target's."""
     from provisa.compiler.write_admission import ADMITTED
 
-    alias = _alias_for(target)
-    names = {_folded(target.this), alias.lower(), alias}
-    on = write.args.get("on")
-    if on is not None:
-        if on.find(exp.Query) is not None:
-            raise PermissionError("[V006] a MERGE's ON may not read a subquery")
-        for col in on.find_all(exp.Column):
-            if not col.table:
-                raise PermissionError(f"[V006] qualify {col.name!r} in the MERGE's ON")
-            if _folded(col.args.get("table")) in names:
-                _refuse_hidden(col, tid, gov_ctx)
-    whens = write.args.get("whens")
-    for col in whens.find_all(exp.Column) if whens is not None else []:
+    then = when.args["then"]
+    written: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+    if isinstance(then, exp.Update):
+        written = [e.this for e in then.expressions if isinstance(e, exp.EQ)]
+    elif isinstance(then, exp.Insert) and isinstance(then.this, exp.Tuple):
+        written = then.this.expressions
+    source_only = not when.args.get("matched") and not when.args.get("source")
+    for col in when.find_all(exp.Column):
         if col.meta.get(ADMITTED):
             continue  # REQ-2001: the role's delete rule, which admission put there
-        if not col.table or _folded(col.args.get("table")) in names:
-            if isinstance(col.parent, exp.EQ) and col.parent.this is col:
-                continue  # the column a WHEN sets
-            if isinstance(col.parent, exp.Tuple) and isinstance(col.parent.parent, exp.Insert):
-                continue  # a column a WHEN NOT MATCHED inserts
+        if any(col is w for w in written):
+            continue
+        if _merge_target_named(write, target, col) if col.table else not source_only:
             raise PermissionError(
                 f"[V003] a MERGE's WHEN may read its source and constants, not the target's "
                 f"{col.name!r}"
             )
+
+
+def _govern_merge_returning(
+    write: exp.Merge, target: exp.Table, tid: int, gov_ctx: GovernanceContext
+) -> None:
+    """Name the target in a MERGE's RETURNING by the one name :func:`_govern_returning` reads it
+    under, and read its ``old`` and ``new`` rows as the target's: served columns, masked. One
+    that holds a query is read over the served rows instead (:func:`_read_returned`)."""
+    returning = write.args.get("returning")
+    if returning is None or returning.find(exp.Query) is not None:
+        return
+    alias = target.args.get("alias")
+    said = alias.this if isinstance(alias, exp.TableAlias) else target.this
+    versions = {"old", "new"} - {write.args["using"].alias_or_name.lower()}
+    # What an unqualified name reads of the target: a column of it, or its whole row.
+    names = {_alias_for(target).lower(), target.name.lower(), *versions}
+    names |= {c.lower() for c, _ in gov_ctx.all_columns.get(tid, [])}
+    for col in list(returning.find_all(exp.Column)):
+        if isinstance(col.this, exp.Star) and col.parent is returning:
+            continue  # its served columns (_govern_returning)
+        if not col.table:
+            if col.name.lower() in names:
+                _merge_target_read(col, tid, gov_ctx)
+            continue
+        if _merge_target_named(write, target, col):
+            _merge_target_read(col, tid, gov_ctx)
+            col.set("table", said.copy())
+        elif col.table.lower() in versions:
+            masked = _merge_target_read(col, tid, gov_ctx)
+            if masked is col:
+                continue
+            if col.parent is returning:
+                masked = exp.Alias(this=masked, alias=col.this.copy())
+            col.replace(masked)
+
+
+def _govern_merge(
+    write: exp.Merge, target: exp.Table, tid: int, gov_ctx: GovernanceContext
+) -> None:
+    """A MERGE's source is a read, governed as any is; its WHEN conditions and values may read
+    the source and constants, not the target row; its ON may read the target's served columns,
+    masked."""
+    if write.args.get("using_cond"):
+        raise PermissionError("[V006] a MERGE's join is stated in ON, not as USING (columns)")
+    on = write.args.get("on")
+    if on is not None:
+        if on.find(exp.Query) is not None:
+            raise PermissionError("[V006] a MERGE's ON may not read a subquery")
+        for col in list(on.find_all(exp.Column)):
+            if not col.table:
+                raise PermissionError(f"[V006] qualify {col.name!r} in the MERGE's ON")
+            if _merge_target_named(write, target, col):
+                read = _merge_target_read(col, tid, gov_ctx)
+                if read is not col:
+                    col.replace(read)
+    whens = write.args.get("whens")
+    for when in whens.expressions if whens is not None else []:
+        _govern_merge_when(write, target, when)
+    _govern_merge_returning(write, target, tid, gov_ctx)
 
 
 def _govern_write(
