@@ -4810,8 +4810,9 @@ async def _rebuild_schemas_impl(
         ),
     )
     _build.after = _after.record
-    build_after_answer.publish(_after)
-    if not is_connection_loop(asyncio.get_running_loop()):
+    _runs_it_here = not is_connection_loop(asyncio.get_running_loop())
+    build_after_answer.publish(_after, claimed=_runs_it_here)
+    if _runs_it_here:
         # REQ-1882 (amended 2026-09-29), ``run_lifecycle_work``'s rule: at lifespan startup, on
         # the process loop before any request is served, the pass runs here so boot is ordered
         # (listeners, ingest engines and scheduler jobs are wired before the next startup step)
