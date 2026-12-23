@@ -236,16 +236,15 @@ describe("the Data Products list's status strip", () => {
     metaRead.unreadable = false;
   });
 
-  it("counts every product and each status", async () => {
+  it("counts every product and each status it has", async () => {
     render(<DataProductsPage />, { initialEntries: ["/data-products"] });
     await waitFor(() => expect(listed()).toHaveLength(3));
     const strip = screen.getByTestId("data-products-counts");
     expect(within(strip).getByTestId("data-products-counts-total")).toHaveTextContent("All3");
     expect(within(strip).getByTestId("data-products-counts-live")).toHaveTextContent("Live2");
     expect(within(strip).getByTestId("data-products-counts-draft")).toHaveTextContent("Draft1");
-    expect(within(strip).getByTestId("data-products-counts-retired")).toHaveTextContent(
-      "Retired0",
-    );
+    // A status no product has shows no pill (REQ-2277, amended 2026-12-20).
+    expect(within(strip).queryByTestId("data-products-counts-retired")).not.toBeInTheDocument();
   });
 
   it("lists only the products of a status chip, named in the URL", async () => {

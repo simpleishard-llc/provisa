@@ -171,7 +171,7 @@ async def test_the_plan_reads_its_select_and_carries_the_statements_one_record(m
     read_plan = stand_in_plan(sources=frozenset({"pg"}), audit="read-audit", embedded=None)
     captured: dict = {}
 
-    async def route(gov, *, params=None, as_of=None):
+    async def route(gov, *, params=None, as_of=None, approval_asked):
         captured.update(sql=gov.governed_semantic, params=params, memo=gov.memo)
         return read_plan
 
@@ -179,7 +179,13 @@ async def test_the_plan_reads_its_select_and_carries_the_statements_one_record(m
     monkeypatch.setattr("provisa.compiler.write_admission.written_table_id", lambda *_a, **_k: 1)
     state = SimpleNamespace(source_dialects={"qdrant": "qdrant"})
     plan = await _pipeline._two_step_plan(
-        governed, two, params=["2026-10-11"], as_of=None, audit="the-audit", state=state
+        governed,
+        two,
+        params=["2026-10-11"],
+        as_of=None,
+        audit="the-audit",
+        state=state,
+        approval_asked=False,
     )
     assert captured["sql"].startswith('SELECT "t"."ticket_id", "t"."subject" FROM')
     assert captured["params"] == ["2026-10-11"] and captured["memo"] == {}

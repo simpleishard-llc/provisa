@@ -82,6 +82,7 @@ INTERNAL: dict[str, str] = {
     "provisa/api/metadata_export/builder.py": "exports whether a table is a view, and lineage edges",
     "provisa/api/metadata_export/workbook.py": "writes what report_router decided (withheld URIs)",
     "provisa/api/offer_derivation.py": "server-side derivation of offers",
+    "provisa/api/view_commands.py": "view commands: save a definition, answer name and status",
 }
 
 

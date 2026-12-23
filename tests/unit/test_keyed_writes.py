@@ -135,6 +135,7 @@ async def _plan(sql: str, *, two_steps: bool, reads: list):
         read=_read,  # pyright: ignore[reportArgumentType]  # a fake plan
         route_write=_write,  # pyright: ignore[reportArgumentType]  # a fake plan
         ctx=_CTX,
+        approval_asked=False,
     )
 
 
@@ -191,6 +192,7 @@ async def test_the_terminal_reads_the_keys_then_writes_by_key(monkeypatch):
         read=_read,  # pyright: ignore[reportArgumentType]  # a fake plan
         route_write=_write,  # pyright: ignore[reportArgumentType]  # a fake plan
         ctx=_CTX,
+        approval_asked=False,
     )
     assert plan is not None
 
@@ -241,6 +243,7 @@ async def test_a_compiled_write_to_a_code_table_is_planned_on_its_governed_tree(
         audit=None,
         state=_STATE,
         read=_read,  # pyright: ignore[reportArgumentType]  # a fake plan
+        approval_asked=False,
     )
     assert plan.governed_tree is governed.tree
     assert plan.sql == governed.governed_semantic and plan.source_id == "codes"

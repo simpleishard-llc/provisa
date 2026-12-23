@@ -279,6 +279,7 @@ class TestProvisaSessionEngineStreaming:
 
         # A governed ENGINE plan (validly stamped so require_governed_plan passes).
         plan = _Plan(
+            approval_asked=False,
             read_table_ids=(),
             route=Route.ENGINE,
             sql="select 1",
@@ -348,6 +349,7 @@ class TestProvisaSessionEngineStreaming:
 
         # No stamp → the single-chokepoint guard must refuse before the engine runs.
         plan = _Plan(
+            approval_asked=False,
             read_table_ids=(),
             route=Route.ENGINE,
             sql="select 1",
@@ -420,6 +422,7 @@ class TestPgwireDispatchHopCount:
         from provisa.pgwire.server import ProvisaSession
 
         plan = _Plan(
+            approval_asked=False,
             read_table_ids=(),
             route=Route.ENGINE,
             sql="select 1",
