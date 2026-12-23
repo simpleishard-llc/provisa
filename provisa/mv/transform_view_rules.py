@@ -902,15 +902,18 @@ async def stored_rule_inputs(mv: "MVDefinition", state: Any) -> frozenset[str] |
 async def views_to_rebuild(state: Any) -> list["MVDefinition"]:
     """The stored views (REQ-2131, REQ-2249) built here whose stored tables hold other kept input
     columns than the row rules of the model now name: each must be built again. One not built yet
-    is built with the rules in force by its first build."""
+    is built with the rules in force by its first build.
+
+    A view a domain owns (REQ-2282: its library tables; REQ-2281: its entity views) is never one:
+    it is read under its own rules alone, so its build keeps no input column for a reader's."""
     from provisa.compiler.stage2 import context_table_map  # noqa: PLC0415
     from provisa.federation.replica_converge import builds_here  # noqa: PLC0415
     from provisa.compiler.name_binding import NameNotBound  # noqa: PLC0415
     from provisa.mv.view_inputs import model_definition  # noqa: PLC0415
-    from provisa.mv.view_read import build_of  # noqa: PLC0415
+    from provisa.mv.view_read import _owned_reads, _stored_reads, build_of  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
-    stored_reads = getattr(state, "stored_view_reads", None) or set()
+    stored_reads = _stored_reads(state) - _owned_reads(state)
     if not stored_reads:
         return []
     table_map = context_table_map(state.view_context)

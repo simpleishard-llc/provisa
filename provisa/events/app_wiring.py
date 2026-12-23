@@ -1074,14 +1074,18 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         )
         from provisa.core import settings_registry
 
-        # REQ-2282: the text scanner's cycle, on the same cadence.
+        # REQ-2282: the text scanner's cycle, on the same cadence. REQ-2006: a demo template runs no
+        # scheduled job of its own (scheduler.jobs.register_org_triggers): a cycle refreshes
+        # the entity views its sandboxes are copied from. Each sandbox schedules its own.
         from provisa.api._entity_text import register_scan_job
+        from provisa.core.org_ids import is_template_org
 
-        register_scan_job(
-            scheduler,
-            wiring=wired_for(),
-            seconds=settings_registry.value("materialized_views.default_ttl"),
-        )
+        if not is_template_org(wired_for()[0]):
+            register_scan_job(
+                scheduler,
+                wiring=wired_for(),
+                seconds=settings_registry.value("materialized_views.default_ttl"),
+            )
         # A node recorded here already has its poll job registered (or is a push node, not this
         # mechanism's job) — wire_new_poll_jobs skips anything in this set, mirroring
         # wire_push_listeners' own state.push_listener_disconnects idempotency.
