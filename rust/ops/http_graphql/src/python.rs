@@ -1116,10 +1116,6 @@ mod here {
             self.0.take_egress().into_iter().map(|(org, bytes)| (org.to_string(), bytes)).collect()
         }
 
-        fn take_answered(&self) -> Vec<(String, String)> {
-            self.0.take_answered().into_iter().map(|(org, source)| (org.to_string(), source.to_string())).collect()
-        }
-
         #[getter]
         fn served(&self) -> u64 {
             self.0.served()
