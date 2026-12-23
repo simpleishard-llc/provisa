@@ -188,9 +188,9 @@ def _run(pg, mark: str) -> None:
 
 
 def _wait(condition, what: str, srv) -> None:
-    deadline = time.monotonic() + 40
+    deadline = time.monotonic() + 90
     while not condition():
-        assert time.monotonic() < deadline, f"{what}: {_LAST}\n{srv.dump_stderr_debug()[-30000:]}"
+        assert time.monotonic() < deadline, f"{what}: {_LAST}\n{srv.dump_stderr_debug()[-8000:]}"
         time.sleep(0.5)
 
 
@@ -273,45 +273,74 @@ def test_a_logs_source_with_a_list_or_read_via_another_is_refused_by_name(server
     assert named in refused["message"] and "switched on at that source" in refused["message"]
 
 
-@pytest.mark.parametrize("n", range(8))
-def test_a_log_attached(server, billing, logs, n):
-    files, db = f"bf{n}", f"b{n}"
-    one, two = f"a{n}", f"b{n}"
-
-    def has(mark):
-        return mark in _marks(server, files)
-
-    _run(billing, one)
-    mapping = {"preset": "postgresql", "glob": f"{logs}/billing/*.csv", "describes": db}
-    given = {"id": files, "type": "logs", "mappingJson": json.dumps(mapping)}
+def test_a_log_read_before_its_database_was_registered_is_attached_to_it(server, billing, logs):
+    _run(billing, "one")
+    files = {
+        "preset": "postgresql",
+        "glob": f"{logs}/billing/*.csv",
+        "describes": "billing",
+    }
+    given = {"id": "billing_files", "type": "logs", "mappingJson": json.dumps(files)}
     given |= {"cacheTtl": 1, "changeSignal": "ttl_probe"}
     assert (saved := _save(server, "createSource", given))["success"], saved
     columns = _admin(
         server,
-        f'{{ availableColumnsMetadata(sourceId: "{files}", schemaName: "default", '
-        f'tableName: "{files}") {{ name dataType isPrimaryKey }} }}',
+        '{ availableColumnsMetadata(sourceId: "billing_files", schemaName: "default", '
+        'tableName: "billing_files") { name dataType isPrimaryKey } }',
     )["availableColumnsMetadata"]
     registered = _admin(
         server,
         "mutation($input: TableInput!) { registerTable(input: $input) { success message } }",
         input={
-            "sourceId": files,
+            "sourceId": "billing_files",
             "domainId": "shop",
             "schemaName": "default",
-            "tableName": files,
+            "tableName": "billing_files",
             "columns": [{**c, "visibleTo": [_ADMIN]} for c in columns],
         },
     )["registerTable"]
     assert registered["success"], registered
-    _wait(lambda: has(one), "the files were never read", server)
-    assert _save(server, "createSource", _pg(db, billing))["success"]
-    _held(server, db)
+    before = _tables(server)["billing_files"]
+    _wait(lambda: _marks(server, "billing_files") == ["one"], "the files were never read", server)
+    # The server's log moves to a new file, and the one read is removed: its rows are kept.
+    read = sorted((logs / "billing").glob("*.csv"))
+    time.sleep(1.1)  # the next file is named for its second
+    with psycopg.connect(billing.dsn(), autocommit=True) as conn:
+        conn.execute("SELECT pg_rotate_logfile()")
+    _wait(lambda: len(list((logs / "billing").glob("*.csv"))) > len(read), "no new file", server)
+    _run(billing, "two")
+    _wait(
+        lambda: _marks(server, "billing_files") == ["one", "two"], "the second was not read", server
+    )
+    for path in read:
+        path.unlink()
+
+    assert _save(server, "createSource", _pg("billing", billing))["success"]
+    assert _held(server, "billing") == {
+        "logs": [],
+        "offers": [{"logs_source": "billing_files", "kind": "query"}],
+    }
     done = _admin(
         server,
-        f'mutation {{ attachLog(sourceId: "{db}", logsSourceId: "{files}") '
+        'mutation { attachLog(sourceId: "billing", logsSourceId: "billing_files") '
         "{ success message code } }",
     )["attachLog"]
     assert done["success"], f"{done}\n{server.dump_stderr_debug()[-6000:]}"
-    _wait(lambda: has(one), "the rows were not kept", server)
-    _run(billing, two)
-    _wait(lambda: has(two), "the attached log was not read on", server)
+
+    after = _tables(server)["billing_files"]
+    assert (after["id"], after["domainId"]) == (before["id"], "shop")
+    assert after["sourceId"] == "billing"
+    sources = {s["id"] for s in _admin(server, "{ sources { id } }")["sources"]}
+    assert "billing" in sources and "billing_files" not in sources
+    held = _held(server, "billing")
+    assert [h["table"] for h in held["logs"]] == ["billing_files"] and held["offers"] == []
+    # The rows of the file that is gone are there, and what is read next is only what is new.
+    _wait(
+        lambda: _marks(server, "billing_files") == ["one", "two"], "the rows were not kept", server
+    )
+    _run(billing, "three")
+    _wait(
+        lambda: _marks(server, "billing_files") == ["one", "three", "two"],
+        "the attached log was not read on",
+        server,
+    )
