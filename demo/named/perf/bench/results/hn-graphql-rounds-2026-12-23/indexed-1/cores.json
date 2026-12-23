@@ -1,0 +1,404 @@
+[
+ {
+  "product": "provisa",
+  "cpuset": "3,4,19,20",
+  "cpus": 4,
+  "mode": "configured",
+  "setting": "PROVISA_WORKERS=4: one uvicorn worker process a CPU; pool 10 each, 40 in all",
+  "unit": "process",
+  "busy": 4,
+  "idle": [],
+  "outside": {},
+  "units": [
+   {
+    "id": 56656,
+    "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-56656,iou-sqp-56993,iou-sqp-58203,iou-sqp-58807,iou-sqp-58809,iou-sqp-58818,iou-sqp-58847,iou-sqp-58849,iou-sqp-58851,iou-sqp-58854,iou-sqp-58856,iou-sqp-58858,iou-sqp-58860,iou-sqp-58916,iou-sqp-58918,iou-sqp-59176,iou-sqp-59186,iou-sqp-61436,iou-sqp-61437,iou-sqp-61440,iou-sqp-61447,iou-sqp-61448,iou-sqp-61467,iou-sqp-61491,iou-sqp-61494,iou-sqp-61500,iou-sqp-61506,iou-sqp-61510,iou-sqp-61514,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+    "cpu_s": 4.65,
+    "cpus": [
+     3,
+     4,
+     19,
+     20
+    ],
+    "busy": true
+   },
+   {
+    "id": 56654,
+    "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-56654,iou-sqp-56997,iou-sqp-57927,iou-sqp-58812,iou-sqp-58814,iou-sqp-58863,iou-sqp-58868,iou-sqp-58871,iou-sqp-58873,iou-sqp-58959,iou-sqp-58961,iou-sqp-58963,iou-sqp-58965,iou-sqp-59019,iou-sqp-59021,iou-sqp-59179,iou-sqp-59181,iou-sqp-59196,iou-sqp-61433,iou-sqp-61441,iou-sqp-61446,iou-sqp-61451,iou-sqp-61454,iou-sqp-61458,iou-sqp-61459,iou-sqp-61468,iou-sqp-61474,iou-sqp-61490,iou-sqp-61492,iou-sqp-61496,iou-sqp-61501,iou-sqp-61508,iou-sqp-61511,iou-sqp-61519,iou-sqp-61521,iou-sqp-61525,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+    "cpu_s": 4.36,
+    "cpus": [
+     3,
+     4,
+     19,
+     20
+    ],
+    "busy": true
+   },
+   {
+    "id": 56657,
+    "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-56657,iou-sqp-56994,iou-sqp-58503,iou-sqp-58821,iou-sqp-58823,iou-sqp-59016,iou-sqp-59023,iou-sqp-59026,iou-sqp-59075,iou-sqp-59077,iou-sqp-59079,iou-sqp-59081,iou-sqp-59083,iou-sqp-59132,iou-sqp-59134,iou-sqp-59194,iou-sqp-59197,iou-sqp-59592,iou-sqp-61432,iou-sqp-61460,iou-sqp-61463,iou-sqp-61476,iou-sqp-61481,iou-sqp-61488,iou-sqp-61502,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+    "cpu_s": 4.3,
+    "cpus": [
+     3,
+     4,
+     19,
+     20
+    ],
+    "busy": true
+   },
+   {
+    "id": 56655,
+    "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-56655,iou-sqp-56991,iou-sqp-57160,iou-sqp-57617,iou-sqp-57619,iou-sqp-57838,iou-sqp-57840,iou-sqp-57843,iou-sqp-57845,iou-sqp-57848,iou-sqp-57850,iou-sqp-57852,iou-sqp-57897,iou-sqp-57899,iou-sqp-57930,iou-sqp-57940,iou-sqp-61416,iou-sqp-61420,iou-sqp-61425,iou-sqp-61426,iou-sqp-61434,iou-sqp-61456,iou-sqp-61466,iou-sqp-61471,iou-sqp-61478,iou-sqp-61480,iou-sqp-61487,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+    "cpu_s": 4.17,
+    "cpus": [
+     3,
+     4,
+     19,
+     20
+    ],
+    "busy": true
+   },
+   {
+    "id": 56647,
+    "name": "python",
+    "cpu_s": 0.01,
+    "cpus": [
+     19
+    ],
+    "busy": false
+   },
+   {
+    "id": 56653,
+    "name": "python",
+    "cpu_s": 0.0,
+    "cpus": [],
+    "busy": false
+   }
+  ],
+  "window_s": 5.2214500299999145,
+  "warm_up": {
+   "requests": 7378,
+   "errors": 36469,
+   "error_samples": [
+    "answer of 265 bytes, the checked one was 264",
+    "answer of 14448 bytes, the checked one was 14450",
+    "answer of 1656 bytes, the checked one was 1658"
+   ],
+   "connections": 64,
+   "seconds": 5.0
+  }
+ },
+ {
+  "product": "hasura",
+  "cpuset": "3,4,19,20",
+  "cpus": 4,
+  "mode": "automatic",
+  "setting": "GHC RTS -N, built in (-N -I0 -T -kc8K --disable-delayed-os-memory-return); 4 capabilities, read back (+RTS -s); pool_settings.max_connections 40",
+  "unit": "cpu",
+  "busy": 4,
+  "idle": [],
+  "outside": {},
+  "units": [
+   {
+    "id": 19,
+    "name": "ghc_worker",
+    "cpu_s": 2.95,
+    "cpus": [
+     19
+    ],
+    "busy": true
+   },
+   {
+    "id": 3,
+    "name": "ghc_worker",
+    "cpu_s": 2.92,
+    "cpus": [
+     3
+    ],
+    "busy": true
+   },
+   {
+    "id": 4,
+    "name": "ghc_worker",
+    "cpu_s": 2.87,
+    "cpus": [
+     4
+    ],
+    "busy": true
+   },
+   {
+    "id": 20,
+    "name": "ghc_worker,graphql-engine",
+    "cpu_s": 2.49,
+    "cpus": [
+     20
+    ],
+    "busy": true
+   }
+  ],
+  "window_s": 5.049107355999922,
+  "warm_up": {
+   "requests": 9800,
+   "errors": 0,
+   "error_samples": [],
+   "connections": 64,
+   "seconds": 5.0
+  }
+ },
+ {
+  "product": "postgraphile",
+  "cpuset": "3,4,19,20",
+  "cpus": 4,
+  "mode": "configured",
+  "setting": "PM2 cluster mode (pm2-runtime, instances 4 in pm2.config.cjs): 4 instances, one a CPU; pool 10 each, 40 in all",
+  "unit": "process",
+  "busy": 4,
+  "idle": [],
+  "outside": {},
+  "units": [
+   {
+    "id": 60071,
+    "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+    "cpu_s": 5.07,
+    "cpus": [
+     3,
+     4,
+     19
+    ],
+    "busy": true
+   },
+   {
+    "id": 60045,
+    "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+    "cpu_s": 5.0,
+    "cpus": [
+     3,
+     4,
+     19,
+     20
+    ],
+    "busy": true
+   },
+   {
+    "id": 60052,
+    "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+    "cpu_s": 5.0,
+    "cpus": [
+     3,
+     4,
+     19,
+     20
+    ],
+    "busy": true
+   },
+   {
+    "id": 60059,
+    "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+    "cpu_s": 4.87,
+    "cpus": [
+     3,
+     4,
+     19,
+     20
+    ],
+    "busy": true
+   },
+   {
+    "id": 59917,
+    "name": "DelayedTaskSche,libuv-worker,node",
+    "cpu_s": 0.03,
+    "cpus": [
+     3,
+     19,
+     20
+    ],
+    "busy": false
+   },
+   {
+    "id": 62485,
+    "name": "runc:[2:INIT],sh",
+    "cpu_s": 0.02,
+    "cpus": [
+     3,
+     19
+    ],
+    "busy": false
+   },
+   {
+    "id": 62491,
+    "name": "wget",
+    "cpu_s": 0.0,
+    "cpus": [],
+    "busy": false
+   },
+   {
+    "id": 62529,
+    "name": "df",
+    "cpu_s": 0.0,
+    "cpus": [],
+    "busy": false
+   }
+  ],
+  "window_s": 5.047290130999954,
+  "warm_up": {
+   "requests": 11483,
+   "errors": 0,
+   "error_samples": [],
+   "connections": 64,
+   "seconds": 5.0
+  }
+ },
+ {
+  "product": "constellation",
+  "cpuset": "3,4,19,20",
+  "cpus": 4,
+  "mode": "automatic",
+  "setting": "its runtime's own threads; no setting; pool_max_conns 40",
+  "unit": "cpu",
+  "busy": 4,
+  "idle": [],
+  "outside": {},
+  "units": [
+   {
+    "id": 20,
+    "name": "constellation",
+    "cpu_s": 2.89,
+    "cpus": [
+     20
+    ],
+    "busy": true
+   },
+   {
+    "id": 4,
+    "name": "constellation",
+    "cpu_s": 2.85,
+    "cpus": [
+     4
+    ],
+    "busy": true
+   },
+   {
+    "id": 19,
+    "name": "constellation",
+    "cpu_s": 2.83,
+    "cpus": [
+     19
+    ],
+    "busy": true
+   },
+   {
+    "id": 3,
+    "name": "constellation",
+    "cpu_s": 2.81,
+    "cpus": [
+     3
+    ],
+    "busy": true
+   }
+  ],
+  "window_s": 5.0274370360000376,
+  "warm_up": {
+   "requests": 37591,
+   "errors": 0,
+   "error_samples": [],
+   "connections": 64,
+   "seconds": 5.0
+  }
+ },
+ {
+  "product": "apollo",
+  "cpuset": "3,4,19,20",
+  "cpus": 4,
+  "mode": "configured",
+  "setting": "PM2 cluster mode (pm2-runtime, instances 4 in pm2.config.cjs): 4 instances, one a CPU; pool 10 each, 40 in all",
+  "unit": "process",
+  "busy": 4,
+  "idle": [],
+  "outside": {},
+  "units": [
+   {
+    "id": 60975,
+    "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+    "cpu_s": 5.13,
+    "cpus": [
+     3,
+     4,
+     19,
+     20
+    ],
+    "busy": true
+   },
+   {
+    "id": 60961,
+    "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+    "cpu_s": 5.04,
+    "cpus": [
+     3,
+     4,
+     19,
+     20
+    ],
+    "busy": true
+   },
+   {
+    "id": 60987,
+    "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+    "cpu_s": 4.95,
+    "cpus": [
+     3,
+     4,
+     19,
+     20
+    ],
+    "busy": true
+   },
+   {
+    "id": 60968,
+    "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+    "cpu_s": 4.91,
+    "cpus": [
+     3,
+     4,
+     19,
+     20
+    ],
+    "busy": true
+   },
+   {
+    "id": 60765,
+    "name": "DelayedTaskSche,libuv-worker,node",
+    "cpu_s": 0.02,
+    "cpus": [
+     3,
+     19
+    ],
+    "busy": false
+   },
+   {
+    "id": 63290,
+    "name": "runc:[2:INIT],sh",
+    "cpu_s": 0.02,
+    "cpus": [
+     3,
+     4
+    ],
+    "busy": false
+   },
+   {
+    "id": 63296,
+    "name": "wget",
+    "cpu_s": 0.0,
+    "cpus": [],
+    "busy": false
+   }
+  ],
+  "window_s": 5.09118965000016,
+  "warm_up": {
+   "requests": 3976,
+   "errors": 0,
+   "error_samples": [],
+   "connections": 64,
+   "seconds": 5.0
+  }
+ }
+]

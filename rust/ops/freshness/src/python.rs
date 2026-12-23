@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use pyo3::prelude::*;
 
-use crate::{Ask, Entry, Facts, Key, Old, Rule, Table, Verdict};
+use crate::{Read, Entry, Facts, Key, Old, Rule, Table, Verdict};
 
 /// The verdicts, as `Table.judge` gives them.
 const FRESH: u8 = 0;
@@ -18,7 +18,7 @@ const PYTHON: u8 = 3;
 /// How a reader's tolerance of age applies to a replica (`crate::Rule`).
 #[pyclass(name = "Rule", module = "provisa._encoders.freshness", frozen, eq)]
 #[derive(PartialEq)]
-pub struct PyRule(Rule);
+pub struct PyRule(pub Rule);
 
 #[pymethods]
 impl PyRule {
@@ -47,9 +47,10 @@ impl PyRule {
 
 type Record = Arc<Entry<PyObject>>;
 
-/// The replica facts of one org environment (`crate::Table`).
+/// The replica facts of one org environment (`crate::Table`). `0` is what an adapter with no GIL
+/// asks (`Table::answers`).
 #[pyclass(name = "Table", module = "provisa._encoders.freshness", frozen)]
-pub struct PyTable(Table<PyObject>);
+pub struct PyTable(pub Table<PyObject>);
 
 fn held(py: Python<'_>, entry: &Record) -> (PyObject, f64) {
     (entry.record.clone_ref(py), entry.read_at)
@@ -124,7 +125,7 @@ impl PyTable {
         store: &str,
         now: f64,
     ) -> (u8, Option<PyObject>) {
-        let ask = Ask {
+        let ask = Read {
             rule: rule.0,
             protected,
             store,
@@ -171,6 +172,16 @@ impl PyTable {
     /// Drop every entry.
     fn clear(&self) {
         self.0.clear()
+    }
+
+    /// Nobody re-reads its records any more: a kept read that holds the table asks Python.
+    fn retire(&self) {
+        self.0.retire()
+    }
+
+    #[getter]
+    fn retired(&self) -> bool {
+        self.0.is_retired()
     }
 
     /// The keys a read asked about at or after `since`.

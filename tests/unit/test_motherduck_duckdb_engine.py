@@ -9,6 +9,7 @@ MotherDuck account."""
 
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 from typing import Any
 
@@ -106,6 +107,8 @@ def test_the_engine_signs_in_before_it_attaches():
         _pg_ext_loaded=True,
         _con=SimpleNamespace(execute=lambda sql, params=None: ran.append((sql, params))),
         _raw_attached=set(),
+        _raw_attach_lock=threading.Lock(),
+        _released=set(),
         _raw_attach_ddl={},
         _unreachable={},
         _attach_source={},

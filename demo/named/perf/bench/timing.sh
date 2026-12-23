@@ -50,6 +50,7 @@
 #                                             nested-index-wide | nested-no-index |
 #                                             nested-no-index-wide | nested-index-more |
 #                                             nested-index-cpus | raw |
+#                                             lean-rounds | no-index-rounds |
 #                                             raw-sources | cores | nested-smoke |
 #                                             engines --scale N | mixed --scale N]
 #                                   [--product-ref SHA] [--parts 'restricted audited']
@@ -91,6 +92,16 @@
 # engine comparison, 3 rounds, takes --hours 7; maintainer 2026-12-17). The engine stage's timed
 # rounds stop starting 40 minutes before the VM's end, as at 4 h (200 of 240 minutes).
 #
+# "lean-rounds" is the published GraphQL comparison in rounds (REQ-2396, amended 2026-12-15): the
+# lean timing of trips_N and zone_trips_N, uncached, and the mix with its variables drawn per
+# request, each round a competitor_timing.py step of its own on one VM; "no-index-rounds" the same
+# on the database without the child keys' indexes. --rounds '1 2 3' by default. timing_rounds.py
+# makes the tables with each figure's 95% interval and verdict (margin.py). Each is a VM of its own:
+#
+#   demo/named/perf/bench/timing.sh --ref SHA --stages lean-rounds --machine n2-standard-32 --hours 6
+#   demo/named/perf/bench/timing.sh --ref SHA --stages no-index-rounds --machine n2-standard-32 \
+#     --hours 6
+#
 # The VM is created, used and deleted by spot-bench.sh (Spot, --hours max run, termination DELETE, a
 # trap that deletes it on any exit and lists instances and disks afterwards). Results land in
 # $OUT/fetched/out/{setup,smoke-STAGE,STAGE}/, the second half of "nested" in $OUT/detail/fetched/out.
@@ -117,7 +128,7 @@ while [ $# -gt 0 ]; do case $1 in
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
 [ -n "$REF" ] || { echo "--ref SHA is required (a pushed commit)"; exit 2; }
-for stage in $STAGES; do case $stage in lean|observed|no-index|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|nested-index-wide|nested-no-index|nested-no-index-wide|nested-index-more|nested-index-cpus|raw|raw-sources|cores|nested-smoke|engines|mixed) ;; *) echo "bad stage $stage"; exit 2;; esac; done
+for stage in $STAGES; do case $stage in lean|observed|no-index|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|nested-index-wide|nested-no-index|nested-no-index-wide|nested-index-more|nested-index-cpus|raw|raw-sources|cores|nested-smoke|engines|mixed|lean-rounds|no-index-rounds) ;; *) echo "bad stage $stage"; exit 2;; esac; done
 [ -n "$STAGES" ] || { echo "--stages names no stage"; exit 2; }
 case " $STAGES " in *" nested"*)
   [ -n "$PRODUCTS" ] || { echo "a nested stage needs one or more of --product hasura, --product postgraphile, --product apollo"; exit 2; }

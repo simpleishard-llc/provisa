@@ -503,3 +503,31 @@ def test_a_summary_built_on_the_writers_thread_reads_the_requests_org():
     thread.start()
     thread.join()
     assert answered and "row_filters" in answered[0]
+
+
+def test_a_later_request_of_a_kept_read_records_the_replicas_it_was_answered_from():
+    """REQ-2404: the read's own first request made the record; each later one the compiled adapter
+    answers replaces the replicas it names with those the replica facts say, written and ordered
+    as Python writes them, and leaves the rest."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from provisa.audit.provenance import answered_from, merged_age, read_from
+
+    whole = datetime(2026, 12, 23, 4, 26, 40, tzinfo=UTC)
+    part = whole.replace(microsecond=123)
+    keys = [("b", "public", "t"), ("a", "public", "t")]
+    plan = SimpleNamespace(
+        answered_in="eu",
+        replicas_read=dict(zip(keys, (whole, part))),
+        replicas_past_freshness={keys[0]: whole},
+        views_read={},
+        held_read={},
+    )
+    us = [round(at.timestamp() * 1e6) for at in (whole, part)]
+    answered = answered_from(
+        {"as_of": "then", "replicas": [{"source": "a", "built_at": "before"}]},
+        [(list(keys[0]), us[0], True), (list(keys[1]), us[1], False)],
+    )
+    pythons = merged_age([{"as_of": "then", "replicas": read_from(plan)["replicas"]}])
+    assert answered == pythons

@@ -801,7 +801,7 @@ async def _answer_graphql(
             )
     if _request_warnings:
         if observed is not None:
-            observed.warned = True
+            observed.warnings = list(_request_warnings)
         response = _inject_warnings_into_response(response, _request_warnings)
     if (x_provisa_normalized or "").lower() == "true" and not is_mut:
         return response

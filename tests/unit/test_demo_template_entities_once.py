@@ -34,7 +34,7 @@ pytestmark = pytest.mark.unit
 def prepared(monkeypatch) -> SimpleNamespace:
     """``_prepare`` with each of its steps recorded in order; ``entities`` and
     ``documents`` hold what each fails with."""
-    held = SimpleNamespace(steps=[], entities=[], documents=None, regional=False)
+    held = SimpleNamespace(steps=[], entities=[], documents=None, regional=False, views_unbuilt=[])
 
     async def _runtime(org_id):
         return SimpleNamespace(org_id=org_id)
@@ -81,7 +81,7 @@ def prepared(monkeypatch) -> SimpleNamespace:
         "seeding_release": lambda: False,
         "_replica_progress": _all_landed,
         "build_entities": step("entities", lambda: held.entities),
-        "entity_views_unbuilt": step("entity views judged"),
+        "entity_views_unbuilt": step("entity views judged", lambda: held.views_unbuilt),
         "profile_template": step("profiles"),
         "scan_template": step("scans"),
         "_ready_hooks": [],
@@ -107,16 +107,24 @@ async def test_a_demo_with_documents_builds_its_entities_once_after_them(
     an entity's hub, are built last."""
     prepared.regional = regional
     assert await demo_templates._prepare(_demo(tmp_path, documents=True), False)
-    built = ["scans", "documents", "library", "entities", "entity views judged"]
+    built = ["scans", "documents", "library", "entities"]
     views = [] if regional else ["views"]
-    assert prepared.steps == [*built, *views, "profiles", "ready"]
+    assert prepared.steps == [*built, *views, "profiles", "entity views judged", "ready"]
 
 
 async def test_a_demo_with_no_documents_builds_its_entities_once_before_its_views(
     prepared, tmp_path
 ):
     assert await demo_templates._prepare(_demo(tmp_path, documents=False), False)
-    assert prepared.steps == ["scans", "entities", "views", "profiles", "ready"]
+    judged = "entity views judged"
+    assert prepared.steps == ["scans", "entities", "views", "profiles", judged, "ready"]
+
+
+async def test_a_template_whose_record_lacks_an_entity_view_is_not_ready(prepared, tmp_path):
+    """Whatever dropped its build since: its sandboxes would be refused at their open."""
+    prepared.views_unbuilt = ["view-entity_views.entity_hub__ship: no build recorded"]
+    assert not await demo_templates._prepare(_demo(tmp_path, documents=True), False)
+    assert prepared.steps[-1] == "entity views judged"
 
 
 @pytest.mark.parametrize("documents", [False, True])

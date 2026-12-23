@@ -1757,6 +1757,9 @@ async def test_a_view_projecting_a_tables_key_unchanged_has_it_as_its_own_key(
                 table_id = await _table_id(conn, name)
                 assert await projected_keys(conn, table_id) == {}, name
                 assert "id" not in await table_identifiers(conn, table_id), name
+            # A table that is not registered is refused, not read as one projecting no key.
+            with pytest.raises(KeyError):
+                await projected_keys(conn, 999_999)
 
 
 @pytest.mark.asyncio

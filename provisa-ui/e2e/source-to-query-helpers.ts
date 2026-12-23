@@ -119,6 +119,19 @@ export async function fillCheckerConnection(page: Page, backendUrl: string = BAC
     .fill("provisa");
 }
 
+/** Leaves a new source's setup by Finish later, wherever the panel's head has it. The head is one
+ * line that never wraps (REQ-2277, PANEL HEAD OVERFLOW): beside a source's name too long to leave
+ * the button room, it is in the head's (...) More actions menu, kept mounted while closed. At this
+ * suite's 1280 a name as long as `e2e_prometheus_<stamp>` leaves it 71 of the 92 pixels it needs. */
+async function finishSetupLater(page: Page) {
+  const finishLater = page.getByTestId("source-setup-finish-later");
+  await expect(finishLater).toBeAttached({ timeout: 60000 });
+  if (!(await finishLater.isVisible())) {
+    await page.getByTestId("sources-split-actions").getByTestId("panel-actions-more").click();
+  }
+  await finishLater.click();
+}
+
 /** `setupFlow: false` for a type whose tables Provisa itself produces (Data Profiler, Great
  * Expectations, Soda): REQ-2234 (amended 2026-11-27) gives it no setup flow, so the new source's
  * panel opens straight on its read view. */
@@ -138,7 +151,7 @@ export async function submitSourceAndExpectListed(
   // REQ-2234 / REQ-2262: the panel opens first on the source's setup, at its "Register tables"
   // step; Finish later shows the source, saved, in its read view (REQ-1974).
   if (setupFlow) {
-    await page.getByTestId("source-setup-finish-later").click({ timeout: 60000 });
+    await finishSetupLater(page);
   } else {
     await expect(page.getByTestId("source-setup-finish-later")).toHaveCount(0);
   }

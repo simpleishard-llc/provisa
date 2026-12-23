@@ -93,9 +93,8 @@ async def registered_sources(state: Any, conn: Any | None = None) -> list[Source
         return []
     if conn is not None:
         rows = await source_repo.list_in_production(conn)
-        merged = _source_rows(rows)
+        merged = await placed_sources(rows, conn)
         await _attach_file_glob_tables(merged, conn)
-        await _attach_api_places(merged, conn)
         return merged
 
     generation = registry_generation(state)
@@ -105,9 +104,8 @@ async def registered_sources(state: Any, conn: Any | None = None) -> list[Source
         return cached
     async with db.acquire() as _conn:
         rows = await source_repo.list_in_production(_conn)
-        out = _source_rows(rows)
+        out = await placed_sources(rows, _conn)
         await _attach_file_glob_tables(out, _conn)
-        await _attach_api_places(out, _conn)
         await raise_stored_versions(state, _conn)
     rs_cache.put(generation, out)
     return out
@@ -153,19 +151,41 @@ async def _attach_file_glob_tables(sources: list[Source], conn: Any) -> None:
         src.file_glob_tables = by_source.get(src.id, [])
 
 
-async def _attach_api_places(sources: list[Source], conn: Any) -> None:
+async def placed_sources(
+    rows: list[dict], conn: Any, *, schema: str | None = None
+) -> list[Source]:  # REQ-1895
+    """The control-plane rows ``rows`` as Sources that say where each is: every part of a
+    replica's place (``replica_converge._place``), the ``api_sources`` row's included. What a
+    replica is recorded built from and what that record is compared with are both computed from
+    these; a Source made from its row alone has another place. ``schema`` is the org schema
+    ``conn`` reads ``api_sources`` in, where the connection is not scoped to one."""
+    sources = _source_rows(rows)
+    await _attach_api_places(sources, conn, schema=schema)
+    return sources
+
+
+async def _attach_api_places(
+    sources: list[Source], conn: Any, *, schema: str | None = None
+) -> None:
     """REQ-1895: attach to each source with an ``api_sources`` row the digest of what its API
     calls reach and as whom -- the row's type, base URL and stored credential -- as its
-    ``api_place``. The credential is digested, never kept."""
+    ``api_place``. The credential is digested, never kept. ``schema`` as in
+    :func:`placed_sources`."""
     import hashlib
     import json
 
     from sqlalchemy import select
 
-    from provisa.core.schema_org import api_sources
+    from provisa.core import schema_org
 
     if not sources:
         return
+    if schema is None:
+        api_sources = schema_org.api_sources
+    else:
+        from provisa.core.env_data import _table
+
+        api_sources = _table("api_sources", schema)
     rows = (
         await conn.execute_core(
             select(

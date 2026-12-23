@@ -68,6 +68,11 @@ _WHERE = (
 )
 
 
+#: The engine a template's replicas are built on, the tier's own (demo_replicas: its store is the
+#: template's DuckDB file): what their columns' types are resolved for.
+_ENGINE = "duckdb"
+
+
 class AddressNotMoved(Exception):
     """A template's record could not be moved to its stores' addresses; the message names it."""
 
@@ -96,21 +101,35 @@ def _moved(
     return changes
 
 
-async def _move_sources(
+async def _held_sources(
     conn: Connection, schema: str, declared: dict[str, Source]
+) -> list[dict[str, Any]]:
+    """The rows of the declared sources. One Provisa seeds is the deployment's own, with no
+    address of the demo's, and is left out."""
+    from sqlalchemy import select
+
+    from provisa.core.env_data import _table
+
+    sources = _table("sources", schema)
+    rows = (
+        await conn.execute_core(select(sources).where(sources.c.id.in_(sorted(declared))))
+    ).fetchall()
+    return [dict(row._mapping) for row in rows]
+
+
+async def _move_sources(
+    conn: Connection, schema: str, declared: dict[str, Source], rows: list[dict[str, Any]]
 ) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
-    """Every declared source's row moved; each that changed, as it was and as it is."""
-    from sqlalchemy import select, update
+    """Every declared source's row (``rows``, :func:`_held_sources`) moved; each that changed, as
+    it was and as it is."""
+    from sqlalchemy import update
 
     from provisa.core.env_classes import BINDING_COLUMN, COPIED, OWN
     from provisa.core.env_data import _table
 
     sources = _table("sources", schema)
     moved = {}
-    for row in (await conn.execute_core(select(sources))).fetchall():
-        held = dict(row._mapping)
-        if held["id"] not in declared:
-            continue  # one Provisa seeds: the deployment's own, with no address of the demo's
+    for held in rows:
         connected = held[BINDING_COLUMN] in (OWN, COPIED)
         changes = _moved(held["type"], held, declared[held["id"]], connected=connected)
         if changes:
@@ -216,96 +235,81 @@ async def _move_stores_and_outputs(conn: Connection, schema: str, seed: Any) -> 
 
 
 async def _move_replicas(
-    conn: Connection,
     records: Connection,
+    model: Database,
     org_id: str,
     env: str,
-    moved: dict[str, tuple[dict[str, Any], dict[str, Any]]],
+    was: list[Source],
+    now: list[Source],
 ) -> None:
-    """Each built replica's recorded definition (replica_converge.definition_hash), from its
-    source's address as it was to its address as it is. Its rows are the demo's, the same at either
-    address: only where they were read from has moved. One whose record is not of the source as the
-    template held it is refused by name: no sandbox could be given it (demo_replicas). ``records`` is
-    ``conn``'s transaction, guarded as the org's state store (REQ-1922)."""
+    """The recorded definition of each built replica whose source has moved, from its source as it
+    ``was`` to as it is ``now`` (each ``registry_view.placed_sources``). Its rows are the demo's,
+    the same at either address: only where they were read from has moved. The definition is the one
+    a build records (``replica_converge.replica_definition``), over the registered table as a build
+    lands it. A replica whose record is not of the template's model is refused by name: no sandbox
+    could be given it (demo_replicas). ``records`` is the settling transaction, guarded as the
+    org's state store (REQ-1922); ``model`` the environment's model store."""
     from sqlalchemy import select, update
 
+    from provisa.api.admin.db_queries import fetch_tables
     from provisa.core.env_data import _table
     from provisa.core.environments import org_schema
-    from provisa.core.repositories.source import source_from_row
+    from provisa.federation.registry_view import _build_registered_tables
     from provisa.federation.replica_address import (
         REPLICAS_SUFFIX,
         ReplicaAddress,
         replica_table_name,
     )
-    from provisa.federation.replica_converge import definition_hash
+    from provisa.federation.replica_converge import (
+        built_at_place,
+        replica_definition,
+        same_place,
+    )
+    from provisa.federation.residency import resolve_landing_args
 
-    schema = org_schema(org_id, env)
-    state = _table("replica_state", schema)
-    tables, columns = _table("registered_tables", schema), _table("table_columns", schema)
-    registered = {
-        (t.source_id, t.schema_name, t.table_name): t
-        for t in (
-            await conn.execute_core(
-                select(
-                    tables.c.id,
-                    tables.c.source_id,
-                    tables.c.schema_name,
-                    tables.c.table_name,
-                    tables.c.landing_filter,
-                ).where(tables.c.source_id.in_(sorted(moved)))
-            )
-        ).fetchall()
-    }
+    after = {source.id: source for source in now}
+    moved = {s.id: (s, after[s.id]) for s in was if not same_place(s, after[s.id])}
+    if not moved:
+        return
+    state = _table("replica_state", org_schema(org_id, env))
     rows = (
         await records.execute_core(
             select(
                 state.c.source_id,
                 state.c.schema_name,
                 state.c.table_name,
-                state.c.built_columns,
                 state.c.definition_hash,
             ).where(state.c.source_id.in_(sorted(moved)), state.c.completed_at.is_not(None))
         )
     ).fetchall()
+    if not rows:
+        return
+    async with model.acquire() as conn:
+        registered = {
+            (t.source_id, t.schema_name, t.table_name): t
+            for t in _build_registered_tables(await fetch_tables(conn, catalog=False))
+        }
     for row in rows:
         table = registered.get((row.source_id, row.schema_name, row.table_name))
         if table is None:
             continue  # the record of a table no longer registered: no sandbox reads it
-        before, after = moved[row.source_id]
-        if all(before[c] == after[c] for c in ("host", "port", "database", "path")):
-            continue  # what moved is no part of the definition
-        was, now = source_from_row(before), source_from_row(after)
-        keyed = {
-            name
-            for (name,) in (
-                await conn.execute_core(
-                    select(columns.c.column_name).where(
-                        columns.c.table_id == table.id, columns.c.is_primary_key.is_(True)
-                    )
-                )
-            ).fetchall()
-        }
-        built = [(name, ir_type) for name, ir_type in row.built_columns]
-        landed = table.landing_filter
+        before, at = moved[row.source_id]
+        args = resolve_landing_args(before, table, platform=_ENGINE)
         address = ReplicaAddress(
             org_schema(org_id, env, REPLICAS_SUFFIX),
             replica_table_name(row.source_id, row.schema_name, row.table_name),
         )
-
-        def defined(source: Source) -> str:
-            return definition_hash(
-                source,
-                address,
-                built,
-                [name for name, _type in built if name in keyed],
-                landing_filter=landed,
+        built = replica_definition(before, address, args)
+        if built != row.definition_hash:
+            differs = (
+                "its table's columns, key or landing filter have changed"
+                if built_at_place(built) == built_at_place(row.definition_hash)
+                else "it was read from another address"
             )
-
-        if defined(was) != row.definition_hash:
             raise AddressNotMoved(
                 f"the {org_id} replica of {row.source_id}.{row.schema_name}.{row.table_name} was "
-                "not built from the template's model: its record cannot be moved to its source's "
-                "address"
+                f"not built from the template's model ({differs}): its record cannot be moved to "
+                "its source's address"
             )
         await records.execute_core(
             update(state)
@@ -314,7 +318,7 @@ async def _move_replicas(
                 state.c.schema_name == row.schema_name,
                 state.c.table_name == row.table_name,
             )
-            .values(definition_hash=defined(now))
+            .values(definition_hash=replica_definition(at, address, args))
         )
 
 
@@ -351,6 +355,7 @@ async def settle(
     from provisa.core.database import Database
     from provisa.core.env_store import list_envs
     from provisa.core.environments import org_schema
+    from provisa.federation.registry_view import placed_sources
 
     declared = {source.id: source for source in seed.written.sources}
     envs = [env["name"] for env in await list_envs(platform, org_id)]
@@ -368,13 +373,19 @@ async def settle(
         records = conn.as_handle(Database(tenant.engine, name="org-state", holds="state"))
         for env in envs:
             schema = org_schema(org_id, env)
-            moved = await _move_sources(conn, schema, declared)
+            held = await _held_sources(conn, schema, declared)
+            was = await placed_sources(held, conn, schema=schema)
+            moved = await _move_sources(conn, schema, declared, held)
             changed = bool(moved) or changed
             changed = await _move_kept_bindings(conn, schema, declared) or changed
-            changed = await _move_api_sources(conn, schema, declared) or changed
+            called = await _move_api_sources(conn, schema, declared)
+            changed = called or changed
             changed = await _move_stores_and_outputs(conn, schema, seed) or changed
-            if moved:
-                await _move_replicas(conn, records, org_id, env, moved)
+            if moved or called:
+                held = await _held_sources(conn, schema, declared)
+                now = await placed_sources(held, conn, schema=schema)
+                model = Database(tenant.engine, name="org-model", search_path=schema, holds="model")
+                await _move_replicas(records, model, org_id, env, was, now)
             if store is not None:
                 changed = await _move_store(records, schema, store) or changed
             recoded |= {

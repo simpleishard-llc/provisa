@@ -27,7 +27,7 @@ limits() {
   export PROVISA_SOURCE_PG_PASSWORD
   local name=$1; shift; local ceiling=$1; shift
   PYTHONPATH=.:demo/named/perf/bench .venv/bin/python demo/named/perf/bench/competitor_limits.py run \
-    --out ~/out/"$name" --mem-limit "$MEM_LIMIT" --months "$@" $ceiling $PRODUCTS
+    --out ~/out/"$name" --mem-limit "$MEM_LIMIT" --redis-mem-limit "$REDIS_MEM_LIMIT" --months "$@" $ceiling $PRODUCTS
 }
 
 step setup setup
