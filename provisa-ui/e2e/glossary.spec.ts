@@ -157,9 +157,11 @@ test.describe("REQ-1387 glossary curation", () => {
     await saveTerm(page);
     await expect(list.getByText(RENAMED_EMPLOYEE, { exact: true })).toBeVisible(ROUND_TRIP);
 
+    // The page reopens on the term its address names.
     await page.reload();
-    await expect(page.getByTestId("glossary-search")).toBeVisible({ timeout: 60000 });
-    await selectTerm(page, RENAMED_EMPLOYEE);
+    await expect(page.getByTestId("glossary-read-fields")).toContainText(RENAMED_EMPLOYEE, {
+      timeout: 60000,
+    });
     await expect(page.getByTestId("glossary-read-fields")).toContainText(
       EMPLOYEE_DEFINITION,
       ROUND_TRIP,
@@ -259,9 +261,11 @@ test.describe("REQ-1387 glossary curation", () => {
     await expect(expert).toContainText("Expert");
 
     // Persistence, not just optimistic state: the expert survives a reload.
+    // The page reopens on the term its address names.
     await page.reload();
-    await expect(page.getByTestId("glossary-search")).toBeVisible({ timeout: 60000 });
-    await selectTerm(page, DERIVED_SPECIES);
+    await expect(page.getByTestId("glossary-read-fields")).toContainText(DERIVED_SPECIES, {
+      timeout: 60000,
+    });
     await expect(page.getByTestId("glossary-expert-jane.doe")).toBeVisible();
   });
 

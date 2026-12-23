@@ -200,6 +200,19 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("glossary-panel-panel")).toHaveCount(0);
     await expect(list).toBeVisible();
     expect(await overflow(page)).toBeLessThanOrEqual(0);
+    // A column that gives way takes its cells with it, and every row keeps to its one line.
+    const drawn = await list.evaluate((table) => {
+      const shown = (cells: Iterable<Element>) =>
+        [...cells].filter((c) => (c as HTMLElement).offsetWidth > 0).length;
+      const rows = [...table.querySelectorAll<HTMLTableRowElement>("tbody tr")];
+      return {
+        heads: shown(table.querySelectorAll("thead th")),
+        cells: shown(rows[0].cells),
+        tallest: Math.max(...rows.map((r) => r.offsetHeight)),
+      };
+    });
+    expect(drawn.cells).toBe(drawn.heads);
+    expect(drawn.tallest).toBeLessThan(60);
     await shot(page, `list-polly-${width}`);
     await page.getByTestId("chat-panel-close").click();
     await expect(page.getByTestId("chat-panel")).toHaveCount(0);

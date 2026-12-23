@@ -13,10 +13,11 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, MultiSelect, Text, TextInput, Textarea } from "@mantine/core";
+import { Alert, Button, Text, TextInput, Textarea } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { createGlossaryTerm, ENTERPRISE_DOMAIN } from "../../api/glossary";
 import { useRequiredFields } from "../form/useRequiredFields";
+import { DataMultiSelect as MultiSelect } from "../Select";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
 import { ModalLayout } from "../modal/ModalLayout";
 

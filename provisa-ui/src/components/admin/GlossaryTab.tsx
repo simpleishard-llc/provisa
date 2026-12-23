@@ -30,7 +30,7 @@ import { TermReadView } from "./TermReadView";
 import { TermHeadActions } from "./TermHeadActions";
 import { definitionLine, groundedLabel, termTexts } from "./termListText";
 import { NewTermDialog, type NewTermSeed } from "./NewTermDialog";
-import { TermCells } from "./TermCells";
+import { TermRow } from "./TermRow";
 import { RelatedToHint, RelatedToReviewModal } from "./relTypeGuide";
 import { TermFilterControls } from "./TermFilterControls";
 import { useListPlace } from "./useListPlace";
@@ -97,7 +97,7 @@ import {
 import { CountStrip } from "../list/CountStrip";
 import { matchesQuery } from "../../lib/searchItems";
 import { STATUS_COLOUR } from "../../types/lifecycle";
-import { ListEmpty, ListHead, ListItems, ListPager, ListRow, ListTable } from "../list/ListTable";
+import { ListEmpty, ListHead, ListItems, ListPager, ListTable } from "../list/ListTable";
 import { SplitPane } from "../list/SplitPane";
 import { EmptyState } from "../list/EmptyState";
 import { undoNarrowingAction } from "../list/emptyStateAction";
@@ -851,28 +851,22 @@ export function GlossaryTab() {
                           )}
                         </ListEmpty>
                       )}
-                      {/* A row opens its term in the panel, swaps it, or closes it. It carries its
-                          term's name, by which a demo tour finds it (REQ-2010). */}
+                      {/* A row opens its term in the panel, swaps it, or closes it. */}
                       <ListItems
                         state={termList}
                         colSpan={listColumns}
                         rowKey={(term) => term.id}
                         render={(term) => (
-                          <ListRow
-                            testId={`glossary-item-${term.id}`}
-                            data-glossary-term={term.name}
+                          <TermRow
+                            term={term}
+                            label={termLabel(term, terms)}
+                            namesOnly={namesOnly}
                             selected={term.id === selectedId}
                             onClickCapture={listPlace.keep}
                             onClick={() =>
                               term.id === selectedId ? closePanel() : pickTerm(term.id)
                             }
-                          >
-                            <TermCells
-                              term={term}
-                              label={termLabel(term, terms)}
-                              namesOnly={namesOnly}
-                            />
-                          </ListRow>
+                          />
                         )}
                       />
                     </Table.Tbody>

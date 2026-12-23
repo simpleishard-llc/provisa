@@ -12,8 +12,9 @@
 // (REQ-2277, amended 2026-12-23).
 
 import { useTranslation } from "react-i18next";
-import { Checkbox, Group, MultiSelect, Select } from "@mantine/core";
+import { Checkbox, Group } from "@mantine/core";
 import type { TermGrounding, TermStatus } from "../../api/glossary";
+import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import { Tip } from "../Tip";
 import { RelatedToFilter } from "./relTypeGuide";
 import { TERM_STATUSES, type TermListFilters } from "./termListFilters";
