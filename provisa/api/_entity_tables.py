@@ -194,7 +194,6 @@ async def register_entity_tables(
     )
     from provisa.entities.reading import one_reading
     from provisa.entities.served import EDGES, LINKS, served_ids
-    from provisa.entities.text.builtin import served_rows
     from provisa.entities.text.found import builtin_held_rows
     from provisa.entities.text.scope import link_input_rows, load_targets
 
@@ -226,10 +225,10 @@ async def register_entity_tables(
     # REQ-203: what the approval hook is asked for with each of them, and with each hub and
     # values view.
     state.entity_value_inputs = value_inputs(
-        entities, declared, served_rows(), [t.table_id for t in targets], ids
+        entities, declared, builtin, [t.table_id for t in targets], ids
     )
     # REQ-2281 (amended 2026-12-14): the columns each hub and values view's rows came from, a
-    # built-in text entity's found names from every text scanned now or at one of its builds.
+    # built-in text entity's found names from every text scanned now or recorded as theirs.
     state.entity_held_inputs = held_inputs(
         entities,
         declared,

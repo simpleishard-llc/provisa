@@ -24,8 +24,8 @@ queue; a steward promotes one to curated or excludes it, and an excluded edge is
 finds it again. Each drills down to its rows in the link table.
 
 FOUND NAMES' TEXTS (``text_entity_sources``). REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S
-VALUES): a found name records no text it was found in, so every text column a built-in text
-entity's builds have read names from (those scanned at each build) is recorded and kept once the
+VALUES): a found name records no text it was found in, so every text column a scan found a name of
+a built-in text entity in, and every one scanned at a build of it, is recorded and kept once the
 column is no longer scanned; its found names are judged by every one of them.
 """
 
@@ -85,11 +85,25 @@ async def record_proposals(
     conn: "Connection",
     proposals: Iterable[Proposal],
     normalized: dict[tuple[str, str], str | None],
+    target: ScanTarget | None = None,
 ) -> Recorded:
     """Record each proposal under its normalized name: a new name is added (approved when its
     type is handled ``add``), a known one counts one more mention, keeps its best confidence and
     gains the text as an example while it has fewer than three. A name that normalizes to nothing
-    is not recorded."""
+    is not recorded.
+
+    REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): ``target``, the text column the
+    proposals were found in, is recorded first as a source of each entity's found names, so they
+    are judged by it once it is scanned no more, built or not. With no target told, it is any
+    text scanned now, so every one is recorded."""
+    from provisa.entities.text.scope import load_targets
+
+    proposals = list(proposals)
+    named = {p.entity for p in proposals if normalized[(p.entity, p.surface)] is not None}
+    if named:
+        read = await load_targets(conn) if target is None else [target]
+        for entity in sorted(named):
+            await record_found_sources(conn, entity, [(t.table_id, t.column_name) for t in read])
     added: set[str] = set()
     rejected: set[tuple[str, str]] = set()
     for p in proposals:
@@ -163,8 +177,8 @@ async def found_sources(conn: "Connection") -> dict[str, set[tuple[int, str]]]:
 async def record_found_sources(
     conn: "Connection", entity: str, texts: Iterable[tuple[int, str]]
 ) -> None:
-    """Add ``texts``, the text columns scanned now, to those built-in text entity ``entity``'s
-    found names were read from; a column recorded is never removed."""
+    """Add ``texts``, text columns a scan found its names in or a build read, to those built-in
+    text entity ``entity``'s found names were read from; a column recorded is never removed."""
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
     held = (await found_sources(conn)).get(entity, set())
@@ -178,7 +192,7 @@ async def record_found_sources(
 
 async def found_texts(conn: "Connection") -> list[tuple[int, str]]:
     """Every text column a found name of any built-in text entity may have come from: each
-    scanned now and each recorded by a build (:func:`found_sources`)."""
+    scanned now and each recorded by a scan or a build (:func:`found_sources`)."""
     from provisa.entities.text.scope import load_targets
 
     out = {(t.table_id, t.column_name) for t in await load_targets(conn)}
@@ -189,7 +203,7 @@ async def found_texts(conn: "Connection") -> list[tuple[int, str]]:
 
 async def builtin_held_rows(conn: "Connection") -> list[dict]:
     """Every built-in text entity as ``governance.held_inputs`` reads it: ``builtin.served_rows``
-    with the texts its builds recorded as its found names' sources (``value_sources``)."""
+    with the texts recorded as its found names' sources (``value_sources``)."""
     from provisa.entities.build import FOUND_SOURCE
     from provisa.entities.text.builtin import served_rows
 

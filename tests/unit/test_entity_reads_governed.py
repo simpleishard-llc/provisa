@@ -151,13 +151,29 @@ def _source(table_id: int, domain_id: str, role: str, lookup: dict | None = None
 
 async def test_every_table_feeding_an_entity_is_where_its_values_come_from():
     inputs = value_inputs(
-        [{"name": "party", "term_id": 7, "alias_lists": [{"table_id": 5}]}],
+        [
+            {
+                "name": "party",
+                "term_id": 7,
+                "alias_lists": [{"table_id": 5}],
+                # REQ-2281 (amended 2026-12-14): a source its rows name that no column is known
+                # for names no table.
+                "value_sources": [{"ref": "gone.name", "table_id": None, "column_name": None}],
+            }
+        ],
         [
             _source(1, "crm", "name"),
             _source(2, "crm", "alias"),
             _source(3, "billing", "attribute", {"table_id": 4}),
         ],
-        [{"name": "company", "term_id": 8}],
+        [
+            {
+                "name": "company",
+                "term_id": 8,
+                # A text scanned no more, that names of it were found in.
+                "value_sources": [{"ref": "text:found", "table_id": 9, "column_name": "body"}],
+            }
+        ],
         [6],
         # REQ-2281 (amended 2026-12-01): each entity view by its registration's id.
         {
@@ -176,8 +192,8 @@ async def test_every_table_feeding_an_entity_is_where_its_values_come_from():
         # A name in either domain is matched as an alias the two tables hold.
         201: frozenset({2, 5}),
         202: frozenset({2, 5}),
-        103: frozenset({6}),
-        104: frozenset({6}),
+        103: frozenset({6, 9}),
+        104: frozenset({6, 9}),
     }
 
 
@@ -452,6 +468,29 @@ async def test_a_review_names_no_hub_row_of_a_source_the_steward_does_not_read_w
     steward.serve(whole=False)
     out = await _review()
     assert [s["alias"] for s in out["suggestions"]] == ["A1"] and out["hidden_count"] == 2
+
+
+async def test_a_meta_role_is_shown_hub_names_when_every_member_reads_every_source_whole(
+    steward, monkeypatch
+):
+    # REQ-2281 (amended 2026-12-14), REQ-1620: a row is read as the members that admit it, so the
+    # hub's names are shown to a set of roles each reading every source of the hub whole.
+    from provisa.api._entity_admission import kept_reads
+
+    meta = "meta:auditor+entity_steward"
+    monkeypatch.setitem(appmod.state.meta_roles, meta, ("auditor", "entity_steward"))
+    db: Any = appmod.state.model_db
+
+    async def shown(*whole: str) -> bool:
+        held = frozenset((role, steward.hub) for role in whole)
+        monkeypatch.setattr(appmod.state, "entity_held_whole", held)
+        async with db.acquire() as conn:
+            return (await kept_reads(conn, meta)).hub_names("party")
+
+    assert await shown("auditor", "entity_steward")
+    assert not await shown("entity_steward")
+    assert not await shown("auditor")
+    assert not await shown()
 
 
 async def test_unmatched_rows_are_the_stewards_own_read(plane, monkeypatch):  # noqa: F811

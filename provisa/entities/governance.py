@@ -250,9 +250,10 @@ def value_inputs(
     derived rules are read from (:func:`link_inputs`, :func:`edge_inputs`): a hub's and its values
     table's, which are every table feeding the entity (its sources, the tables its attributes are
     looked up in and its alias lists); a link table's, which are the tables whose aliases its
-    entities' names are matched as; and a built-in text entity's, every scanned text.
-    ``entities`` are the ``store.list_entities`` rows, ``declared`` the
-    ``groundings.entity_sources`` rows, ``builtin`` the ``text.builtin.served_rows``; ``ids`` the
+    entities' names are matched as; and a built-in text entity's, every text scanned now or
+    recorded as its found names' source. ``entities`` are the ``store.list_entities`` rows,
+    ``declared`` the ``groundings.entity_sources`` rows, ``builtin`` the
+    ``found.builtin_held_rows``; ``ids`` the
     registered entity views' ids (``served.served_ids``): a view not registered has none."""
 
     def registered(*keys: tuple[str, str]) -> list[int]:
@@ -269,7 +270,7 @@ def value_inputs(
         feeding |= {c["lookup"]["table_id"] for c in sources if c["lookup"] is not None}
         # REQ-2281 (amended 2026-12-14): and every table its builds read values from, a retired
         # hub row's after its table stops feeding it.
-        feeding |= {int(r["table_id"]) for r in e.get("value_sources") or ()}
+        feeding |= {int(r["table_id"]) for r in e["value_sources"] if r["table_id"] is not None}
         for table_id in registered((HUB, e["name"]), (VALUES, e["name"])):
             out.setdefault(table_id, set()).update(feeding)
         aliases |= {c["table_id"] for c in sources if c["role"] == "alias"}
@@ -279,11 +280,13 @@ def value_inputs(
     for e in builtin:
         for table_id in registered((HUB, e["name"]), (VALUES, e["name"])):
             out.setdefault(table_id, set()).update(texts)
+            # REQ-2281 (amended 2026-12-14): a text scanned no more, its names found still.
+            out[table_id].update(int(r["table_id"]) for r in e["value_sources"])
     return {table_id: frozenset(tables) for table_id, tables in out.items()}
 
 
 #: REQ-2282: the source a found name records (``build.FOUND_SOURCE``): one of the texts scanned now
-#: or at any build of its entity (``found.found_sources``), which one not told, so it is read from
+#: or recorded by a scan or a build of its entity (``found.found_sources``), which one not told, so it is read from
 #: every one of them.
 _FOUND = "text:found"
 
@@ -298,8 +301,8 @@ def entity_value_sources(
     values table may name was read from, as (table id, column): its groundings (an attribute read
     through a lookup, the lookup's column and the column referencing it), its alias lists (the
     alias column and its canonical column), its found names (of a built-in text entity: every
-    text scanned now, ``texts``, and every one its builds recorded; with none, no column, so they
-    are withheld), and every column its builds recorded (``value_sources``), current or since
+    text scanned now, ``texts``, and every one its scans and builds recorded; with none, no
+    column, so they are withheld), and every column its builds recorded (``value_sources``), current or since
     ungrounded. A reference
     names no domain, so two tables of one name are each a column it may be. ``entity`` is a
     ``store.list_entities`` row (a built-in text entity's ``served_rows`` row holds no grounding,
@@ -322,19 +325,24 @@ def entity_value_sources(
                 (lookup["table_id"], lookup["column_name"]),
                 (c["table_id"], c["column_name"]),
             )
-    for a in entity.get("alias_lists") or ():
-        table = tables.get(int(a["table_id"]))
-        if table is not None:  # a list whose table is out of service names no column here
-            add(
-                f"{table['table_name']}.{a['alias_column']}",
-                (table["id"], a["alias_column"]),
-                (table["id"], a["canonical_column"]),
-            )
     from provisa.entities.text.builtin import is_builtin
 
     if is_builtin(entity["name"]):
         add(_FOUND, *texts)
-    for r in entity.get("value_sources") or ():
+        # REQ-2282: a built-in text entity is no stored entity: it has no alias lists, and its
+        # ``served_rows`` row, given in place of its ``found.builtin_held_rows`` one, no record.
+        recorded = entity.get("value_sources", ())
+    else:
+        for a in entity["alias_lists"]:
+            table = tables.get(int(a["table_id"]))
+            if table is not None:  # a list whose table is out of service names no column here
+                add(
+                    f"{table['table_name']}.{a['alias_column']}",
+                    (table["id"], a["alias_column"]),
+                    (table["id"], a["canonical_column"]),
+                )
+        recorded = entity["value_sources"]
+    for r in recorded:
         if r["table_id"] is None:  # a source its rows name that no column is known for
             add(r["ref"])
         else:
@@ -370,7 +378,7 @@ def held_inputs(
     behind: Mapping[int, Behind],
 ) -> list[HeldInput]:
     """Each registered hub and values table of ``entities`` and the ``builtin`` text entities
-    (``found.builtin_held_rows``: each with the texts its builds recorded) with the columns its
+    (``found.builtin_held_rows``: each with the texts recorded as its names') with the columns its
     rows' sources may be. ``texts``: every text column scanned now; ``ids``: the
     registered entity views' ids (``served.served_ids``); ``behind``: the tables behind each view
     (:func:`views_behind`)."""

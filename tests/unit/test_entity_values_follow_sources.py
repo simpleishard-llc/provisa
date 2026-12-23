@@ -341,3 +341,66 @@ async def test_a_build_records_each_column_it_reads_and_each_source_its_rows_nam
         recorded = await store.get_entity(conn, "party")
     assert recorded["value_sources"] == [*feeding, unknown]
     assert entity_value_sources(recorded, [], {}, ())["gone.name"] == frozenset()
+
+
+@pytest.mark.asyncio
+async def test_a_build_of_a_missing_entity_records_no_source_and_says_so(plane):  # noqa: F811
+    from provisa.entities.model import EntityRefused
+
+    async with appmod.state.model_db.acquire() as conn:
+        with pytest.raises(EntityRefused) as refused:
+            await store.record_value_sources(conn, "nobody", ())
+    assert refused.value.code == "entity.not_found"
+
+
+@pytest.mark.asyncio
+async def test_a_text_untagged_while_it_is_scanned_judges_the_names_found_in_it(
+    plane,  # noqa: F811
+    monkeypatch,
+):
+    # REQ-2281 (amended 2026-12-14): the scan of customers.email settles a name after the column
+    # was untagged and the schema rebuilt. The column is recorded as the name's source by the scan
+    # itself, and the schema is rebuilt before the hub is, so the hub's rule is read from it.
+    from provisa.api import _entity_tables, _entity_text
+    from provisa.entities.text import found
+    from provisa.entities.text.ner import ADD, REVIEW, Proposal
+    from provisa.entities.text.scope import ScanTarget
+
+    _term_id, ids = plane
+    text = ScanTarget(ids["customers"], "pg", "public", "customers", "crm", "email")
+    other = ScanTarget(ids["accounts"], "pg", "public", "accounts", "billing", "email")
+    tagged, did = [text, other], []
+
+    async def load_targets(_conn):
+        return tagged
+
+    async def rebuild():
+        did.append("rebuild")
+
+    async def refresh_entities(names, *, edges):
+        did.append(("refresh", names, edges))
+
+    async def serve(_state):
+        did.append("serve")
+
+    monkeypatch.setattr("provisa.entities.text.scope.load_targets", load_targets)
+    monkeypatch.setattr(appmod, "_rebuild_schemas", rebuild)
+    monkeypatch.setattr(_entity_tables, "refresh_entities", refresh_entities)
+    monkeypatch.setattr(_entity_text, "_serve_new_link_tables", serve)
+
+    source = _entity_text.EngineTextSource(appmod.state)
+    await source.settle(text, [Proposal("text_person", "Ada Lovelace", 0.9, REVIEW, (0, 12))])
+    async with appmod.state.model_db.acquire() as conn:
+        # Only the text the name was found in, not every text scanned.
+        assert await found.found_sources(conn) == {"text_person": {(ids["customers"], "email")}}
+    await _entity_text._after_scan(appmod.state, source)
+    assert did == ["serve"]  # tagged still: the schema already judges its names by it
+
+    did.clear()
+    tagged = [other]
+    source = _entity_text.EngineTextSource(appmod.state)
+    await source.settle(text, [Proposal("text_organization", "Globex", 0.9, ADD, (0, 6))])
+    async with appmod.state.model_db.acquire() as conn:
+        assert (ids["customers"], "email") in await found.found_texts(conn)
+    await _entity_text._after_scan(appmod.state, source)
+    assert did == ["rebuild", ("refresh", {"text_organization"}, False), "serve"]

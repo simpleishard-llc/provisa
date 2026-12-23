@@ -288,6 +288,8 @@ class EngineTextSource:
         self._runtime = state.federation_engine
         #: The text entities that gained an approved name: their hubs are refreshed after the scan.
         self.added: set[str] = set()
+        #: The text columns names were found in, each recorded as their source (REQ-2281).
+        self.found_in: set[tuple[int, str]] = set()
         #: Whether an item's mentions were written: the MENTIONS edges follow from them.
         self.wrote = False
 
@@ -384,7 +386,7 @@ class EngineTextSource:
         named = ", ".join(sql_literal(i, "postgres") for i in ids)
         return await self._section_rows(target, f"AND LENGTH(s.body) > 0 AND s.id IN ({named})")
 
-    async def settle(self, proposals: list[Proposal]) -> list[Mention]:
+    async def settle(self, target: ScanTarget, proposals: list[Proposal]) -> list[Mention]:
         from provisa.entities.store import normalize_value
         from provisa.entities.text.builtin import BY_ENTITY
         from provisa.entities.text.found import record_proposals
@@ -399,7 +401,8 @@ class EngineTextSource:
                 # standard name rules (builtin.BuiltinType.name_rules).
                 rules = BY_ENTITY[p.entity].name_rules
                 normalized[(p.entity, p.surface)] = await normalize_value(conn, rules, p.surface)
-            recorded = await record_proposals(conn, proposals, normalized)
+            recorded = await record_proposals(conn, proposals, normalized, target)
+        self.found_in.add((target.table_id, target.column_name))
         self.added |= recorded.added
         return added_mentions(proposals, normalized, recorded.rejected)
 
@@ -481,9 +484,22 @@ async def _after_scan(state: Any, source: "EngineTextSource") -> None:
     are refreshed, so the name is a hub row (and a pattern of the next cycle), and with them
     (REQ-2281 rule 13) the MENTIONS edges where a document's text is scanned; then the schema
     serves any hub, link or edge table that now stands and any pair of entities a mention now
-    relates."""
-    from provisa.entities.mention_edges import document_texts
+    relates.
 
+    REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): a text untagged while it was
+    scanned was recorded as its names' source after the schema was rebuilt without it, so the
+    schema is rebuilt first, and the hub and values rules judge those names by it before a hub
+    holds them."""
+    from provisa.entities.mention_edges import document_texts
+    from provisa.entities.text.scope import load_targets
+
+    if source.found_in:
+        async with state.model_db.acquire() as conn:
+            scanned = {(t.table_id, t.column_name) for t in await load_targets(conn)}
+        if source.found_in - scanned:
+            from provisa.api.app import _rebuild_schemas
+
+            await _rebuild_schemas()
     documents: list[dict] = []
     if source.wrote:
         async with state.model_db.acquire() as conn:

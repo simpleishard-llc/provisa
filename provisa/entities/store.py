@@ -313,9 +313,7 @@ async def record_value_sources(conn: "Connection", name: str, held: Iterable[str
         scanned = [(t.table_id, t.column_name) for t in await load_targets(conn)]
         await record_found_sources(conn, name, scanned)
         return
-    entity = await get_entity(conn, name)
-    if entity is None:
-        return
+    entity = await _require(conn, name)
     listed = [int(a["table_id"]) for a in entity["alias_lists"]]
     tables = {
         int(r.id): {"id": int(r.id), "table_name": r.table_name}

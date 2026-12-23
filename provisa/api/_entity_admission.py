@@ -158,8 +158,8 @@ class KeptReads:
     def texts(self, scanned: Collection[tuple[int, str]]) -> bool:
         """Whether names and examples found in text may be shown (REQ-2281, amended 2026-12-14):
         a found name records no text it was found in, so the reader reads every text column
-        (table id, column) one may have come from (``found.found_texts``: scanned now or at a
-        build) whole; with none, no source can be told and nothing is shown."""
+        (table id, column) one may have come from (``found.found_texts``: scanned now or
+        recorded by a scan or a build) whole; with none, no source can be told and nothing is shown."""
         by_table: dict[int, set[str]] = {}
         for table_id, column in scanned:
             by_table.setdefault(table_id, set()).add(column)
@@ -169,13 +169,16 @@ class KeptReads:
         """Whether the names of ``entity``'s hub may be shown, as a read of it shows them: never
         while its view is not registered (REQ-2281, amended 2026-12-01)."""
         from provisa.entities.served import HUB, served_ids
+        from provisa.security.meta_role import acting_roles
 
         hub_id = served_ids(self._served.values()).get((HUB, entity))
         if hub_id is None:
             return False
         # REQ-2281 (amended 2026-12-14): every role's read of a hub is held to its sources; the
-        # names are shown to one whose rule withholds no row of a known source.
-        if (self._role_id, hub_id) not in self._state.entity_held_whole:
+        # names are shown to one whose rule withholds no row of a known source. A meta-role reads
+        # each row as the members that admit it (REQ-1620): each of them reads every source whole.
+        whole = self._state.entity_held_whole
+        if any((r, hub_id) not in whole for r in acting_roles(self._state, self._role_id)):
             return False
         return self._whole({hub_id: set(_HUB_NAMES)}, held={hub_id})
 
