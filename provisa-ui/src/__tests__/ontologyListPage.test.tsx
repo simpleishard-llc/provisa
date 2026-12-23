@@ -14,7 +14,9 @@
 // and the address follows the term shown.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { useState } from "react";
 import { useLocation } from "react-router-dom";
+import { usePanelDirty } from "../components/list/panelLeave";
 import { render, screen, fireEvent, waitFor, within } from "../test-utils/render";
 import { expectFilterFindsEveryCell } from "../test-utils/listFilter";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
@@ -28,7 +30,12 @@ vi.mock("../components/graph3d/OntologyGraph", async (importOriginal) => ({
   OntologyView: () => <div data-testid="ontology-view" />,
 }));
 vi.mock("../components/admin/TermEditForm", () => ({
-  TermEditForm: () => <div data-testid="term-edit-form" />,
+  TermEditForm: function Form() {
+    const [typed, setTyped] = useState("");
+    // As the real form says it: what is typed is unsaved.
+    usePanelDirty(typed !== "", "the term");
+    return <input data-testid="term-edit-form" onChange={(e) => setTyped(e.target.value)} />;
+  },
 }));
 vi.mock("../components/admin/TermReadView", () => ({
   TermReadView: ({
@@ -305,6 +312,31 @@ describe("a related term followed in the panel", () => {
     fireEvent.click(screen.getByTestId("glossary-back-to-term"));
     await shows("term 0001");
     expect(screen.queryByTestId("glossary-back-to-term")).toBeNull();
+  });
+
+  it("asks before the way back drops what is typed in the term's form", async () => {
+    open("/context/ontology?term=1");
+    await shows("term 0001");
+    fireEvent.click(screen.getByTestId("related"));
+    await shows("term 0002");
+    fireEvent.click(screen.getByTestId("glossary-edit-btn"));
+    fireEvent.change(await screen.findByTestId("term-edit-form"), { target: { value: "x" } });
+    fireEvent.click(screen.getByTestId("glossary-back-to-term"));
+    expect(await screen.findByText(/Discard your changes/)).toBeInTheDocument();
+    expect(screen.getByTestId("glossary-panel-title")).toHaveTextContent("term 0002");
+    expect(screen.getByTestId("address")).toHaveTextContent("term=2");
+  });
+
+  // REQ-2277 rule 9: a term is open only while the list shows it, so one the search leaves out is
+  // named above the list, and brought in from there opens with the way back.
+  it("names a related term the search leaves out, and opens it with a way back once brought in", async () => {
+    open("/context/ontology?term=1&search=0001");
+    await shows("term 0001");
+    fireEvent.click(screen.getByTestId("related"));
+    expect(await screen.findByTestId("detail-out-of-list")).toHaveTextContent("term 0002");
+    fireEvent.click(screen.getByTestId("detail-out-of-list-show"));
+    await shows("term 0002");
+    expect(screen.getByTestId("glossary-back-to-term")).toHaveTextContent("Back to term 0001");
   });
 
   it("has no way back once a term is picked in the list", async () => {

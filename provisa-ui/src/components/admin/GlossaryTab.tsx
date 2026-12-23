@@ -99,6 +99,7 @@ import { matchesQuery } from "../../lib/searchItems";
 import { STATUS_COLOUR } from "../../types/lifecycle";
 import { ListEmpty, ListHead, ListItems, ListPager, ListTable } from "../list/ListTable";
 import { SplitPane } from "../list/SplitPane";
+import { usePanelLeave } from "../list/panelLeave";
 import { EmptyState } from "../list/EmptyState";
 import { undoNarrowingAction } from "../list/emptyStateAction";
 import { pageLink } from "../../lib/entityHref";
@@ -367,7 +368,14 @@ export function GlossaryTab() {
   // REQ-2277 (amended 2026-12-23): a related term clicked opens in the panel, with a way back to
   // the one before it. A term picked in the list starts afresh.
   const trail = useTermTrail(shown, setSelectedId);
-  const { clear: clearTrail, follow: navigateToTerm } = trail;
+  const { clear: clearTrail, follow } = trail;
+  // Both leave the open term, so its form's unsaved changes are asked about first.
+  const leave = usePanelLeave();
+  const { guard } = leave;
+  const navigateToTerm = useCallback(
+    (termId: number) => guard(() => follow(termId)),
+    [guard, follow],
+  );
   const listPlace = useListPlace(selectedId !== null, termList.page);
   const pickTerm = (id: number | null) => {
     clearTrail();
@@ -787,6 +795,7 @@ export function GlossaryTab() {
           )}
           <SplitPane
             outOfList={outOfList}
+            leave={leave}
             testId="glossary-panel"
             storageKey="provisa.ontology.detailWidth"
             title={opened?.name}
@@ -885,7 +894,7 @@ export function GlossaryTab() {
                     size="compact-sm"
                     mb="xs"
                     leftSection={<ArrowLeft size={14} />}
-                    onClick={trail.back}
+                    onClick={() => guard(trail.back)}
                     data-testid="glossary-back-to-term"
                   >
                     {t("glossaryTab.backToTerm", { name: trail.before.name })}
