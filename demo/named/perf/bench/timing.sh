@@ -15,12 +15,15 @@
 # --stages 'nested nested-detail' is both on one VM, with --parts the tables it needs ('lean
 # statements' fits the four hours; all of them do not): without the cases of an earlier run.
 # "nested-scaling" is its table of 1 to 8 CPUs alone. "nested-index" is the comparison in rounds on
-# one VM, with an index on the relationships' child keys and without (nested_index.py): three rounds
-# with it and one or two without, the many parents, every statement's plan, the pool sizes and three rounds
-# of the table by CPUs. nested_rounds.py makes its tables. "nested-index-more" is the rounds of the
+# one VM with an index on the relationships' child keys, the first with every statement's plan;
+# "nested-no-index" the same with those indexes dropped (nested_index.py). --rounds '2 3' plays
+# only those rounds. "nested-index-wide" is the many parents, their plans, the pool sizes and three
+# rounds of the table by CPUs, and "nested-no-index-wide" the many parents without the indexes.
+# Each is a VM of its own: a VM lives four hours at most. "nested-index-more" is the rounds of the
 # run of 2026-12-14 that did not fit its VM (two more of the table by CPUs, more without the index),
 # with the windows of its rounds 2 and 3, on its bench: --ref 366348cffa --product hasura.
-# "nested-index-cpus" is the third round of that table by CPUs alone. "raw" is raw_bench.py: Provisa's HTTP
+# "nested-index-cpus" is the third round of that table by CPUs alone.
+# nested_rounds.py makes their tables. "raw" is raw_bench.py: Provisa's HTTP
 # GraphQL read against the statement it sent PostgreSQL, run straight against PostgreSQL by pgbench.
 # "engines" is engine_bench.py: the 22 TPC-H queries and a moderate-analytics set over two
 # PostgreSQL sources read live, through Provisa on PostgreSQL as the engine and on Trino, at the
@@ -44,10 +47,13 @@
 #                                   [--months '2024-01'] [--product P ...]
 #                                   [--stages 'lean observed' | features | roles | pgjson | scaling | nested |
 #                                             nested-detail | nested-scaling | nested-index |
-#                                             nested-index-more | nested-index-cpus | raw |
+#                                             nested-index-wide | nested-no-index |
+#                                             nested-no-index-wide | nested-index-more |
+#                                             nested-index-cpus | raw |
 #                                             raw-sources | cores | nested-smoke |
 #                                             engines --scale N | mixed --scale N]
 #                                   [--product-ref SHA] [--parts 'restricted audited']
+#                                   [--rounds '2 3'] (nested-index, nested-no-index: some rounds)
 #                                   [--targets 'pg-engine oracle'] (raw-sources: some targets)
 #                                   [--hours 4] (the Spot VM's run limit, spot-bench.sh --hours)
 #                                   [--zones z1,z2] (the zones tried in order, spot-bench.sh --zones)
@@ -94,6 +100,7 @@ SPOT_BENCH=${SPOT_BENCH:-$HOME/.provisa-agent/lead/spot-template/spot-bench.sh}
 RAW_TARGETS=""; TIMING_ARGS=""; NESTED_ARGS=""; REF=""; MACHINE=n2-standard-16; MEM_LIMIT=16g; MONTHS="2024-01"; PRODUCTS=""; PRODUCT_REF=""; STAGES="lean observed"
 PARTS="lean restricted audited compile flags statements"
 SCALE=1
+ROUNDS='1 2 3'
 HOURS=4
 ZONES=""
 SOME=""  # --parts was given
@@ -101,6 +108,7 @@ while [ $# -gt 0 ]; do case $1 in
   --ref) REF=$2; shift 2;; --machine) MACHINE=$2; shift 2;; --mem-limit) MEM_LIMIT=$2; shift 2;;
   --product-ref) PRODUCT_REF=$2; shift 2;;
   --parts) PARTS=$2; SOME=1; shift 2;;
+  --rounds) ROUNDS=$2; shift 2;;
   --stages) STAGES=$2; shift 2;; --scale) SCALE=$2; shift 2;; --hours) HOURS=$2; shift 2;;
   --zones) ZONES=$2; shift 2;;
   --targets) RAW_TARGETS=$2; shift 2;;
@@ -109,7 +117,7 @@ while [ $# -gt 0 ]; do case $1 in
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
 [ -n "$REF" ] || { echo "--ref SHA is required (a pushed commit)"; exit 2; }
-for stage in $STAGES; do case $stage in lean|observed|no-index|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|nested-index-more|nested-index-cpus|raw|raw-sources|cores|nested-smoke|engines|mixed) ;; *) echo "bad stage $stage"; exit 2;; esac; done
+for stage in $STAGES; do case $stage in lean|observed|no-index|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|nested-index-wide|nested-no-index|nested-no-index-wide|nested-index-more|nested-index-cpus|raw|raw-sources|cores|nested-smoke|engines|mixed) ;; *) echo "bad stage $stage"; exit 2;; esac; done
 [ -n "$STAGES" ] || { echo "--stages names no stage"; exit 2; }
 case " $STAGES " in *" nested"*)
   [ -n "$PRODUCTS" ] || { echo "a nested stage needs one or more of --product hasura, --product postgraphile, --product apollo"; exit 2; }
@@ -128,6 +136,7 @@ vm() {
     [ -z "$RAW_TARGETS" ] || printf 'RAW_TARGETS=%q\n' "$RAW_TARGETS"
     printf 'TIMING_ARGS=%q\n' "$TIMING_ARGS"
     printf 'NESTED_ARGS=%q\n' "$NESTED_ARGS"
+    printf 'ROUNDS=%q\n' "$ROUNDS"
     printf 'MEM_LIMIT=%q\nMONTHS=%q\nPRODUCTS=%q\nSTAGES=%q\nPRODUCT_REF=%q\nSCALE=%q\nHOURS=%q\n' \
       "$MEM_LIMIT" "$MONTHS" "$PRODUCTS" "$stages" "$PRODUCT_REF" "$SCALE" "$HOURS"
     cat "$HERE/timing-job.sh"; } > "$out/timing-job.sh"
