@@ -109,6 +109,9 @@ class ReplicaStateView:
         self._tables: dict[_Scope, Any] = {}
         self._locks: dict[_Scoped, CrossLoopLock] = {}
         self._awaited: dict[_Scoped, str] = {}
+        #: The generation (:func:`_generation`) of each replica a read last answered from or
+        #: re-read: a read's move from one to the next ends the reads kept under the one before.
+        self._used: dict[_Scoped, tuple[Any, ...]] = {}
         #: Org environments whose re-read failed: when to try again (``time.monotonic()``), how
         #: long it waited last, and the cause last said.
         self._down: dict[_Scope, tuple[float, float, str]] = {}
@@ -183,10 +186,11 @@ class ReplicaStateView:
         background reader listed it; a record published since by a read is newer than the
         reader's, and stays (None: whatever is held).
 
-        A new generation of it (a build completed, or its probe found the source unchanged,
-        since the copy held) ends the reads kept under the one before (REQ-2404): their records
-        say when it was built, and their freshness is reckoned from then."""
-        before = self._table(org_id).publish(
+        A read's publish of a new generation (a build completed, or its probe found the source
+        unchanged) ends the reads kept under the one before (:meth:`answered_from`). The
+        background reader's does not: the facts follow it, and the first read that answers
+        from it ends them. A replica rebuilt while nothing reads it ends no kept read."""
+        self._table(org_id).publish(
             key,
             record,
             completed_at=_at(record.completed_at) if record is not None else None,
@@ -201,7 +205,21 @@ class ReplicaStateView:
             old_state=None if old is None else old[2],
             if_seq=if_seq,
         )
-        if before is not None and _generation(before[0]) != _generation(record):
+        if by_read:
+            self.answered_from(org_id, key, record)
+
+    def answered_from(
+        self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None
+    ) -> None:
+        """A read answers from, or has re-read, the generation of ``key`` that ``record``
+        describes. When it is not the one a read last did (REQ-2404), the reads kept under that
+        one end: their records say when it was built, and their freshness is reckoned from then.
+        The first generation a read meets ends nothing: nothing was kept under another."""
+        generation = _generation(record)
+        with self._guard:
+            before = self._used.get((org_id, key))
+            self._used[(org_id, key)] = generation
+        if before is not None and before != generation:
             model_epochs.moved()
 
     def grant_old_on(
@@ -278,6 +296,9 @@ class ReplicaStateView:
         for (org, _env), table in self.scopes():
             if org == org_id:
                 table.clear()
+        with self._guard:
+            for scoped in [s for s in self._used if s[0] == org_id]:
+                del self._used[scoped]
 
     def lock(self, org_id: str | None, key: ReplicaKey) -> CrossLoopLock:
         """The lock one replica's re-read and build request are made under, across the request

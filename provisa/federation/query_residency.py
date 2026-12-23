@@ -1095,9 +1095,12 @@ async def ensure_resident(
         )
 
     def _read_from(key: ReplicaKey, record: Any) -> None:
-        """The statement reads this replica: keep when its build completed (REQ-1920)."""
+        """The statement reads this replica: keep when its build completed (REQ-1920). A
+        generation the background reader published moves the epoch at its first read (REQ-2404,
+        ``ReplicaStateView.answered_from``)."""
         if record is None or not record.exists_in(_store()):
             raise ReplicaAgeUnknown(".".join(key))
+        view.answered_from(org_id, key, record)
         replicas_read[key] = record.completed_at
 
     from provisa._encoders import freshness
