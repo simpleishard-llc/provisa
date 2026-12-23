@@ -20,6 +20,7 @@ them."""
 from __future__ import annotations
 
 import ast
+import configparser
 import importlib
 import importlib.util
 import shlex
@@ -229,6 +230,21 @@ def test_the_build_declares_that_a_built_call_may_be_any_node(tmp_path: Path) ->
     assert path.read_text() == f"{_SCRIPT._FUNC}Expr:\n    ...\n"
     with pytest.raises(SystemExit, match="exp.func is not declared as this script expects"):
         _SCRIPT._func_answers_any_node(tmp_path)
+
+
+def test_the_build_reads_an_imported_stub_for_its_types_only(tmp_path: Path) -> None:
+    """mypy reports what it finds in an imported stub unless told to follow stubs as it follows
+    sources: protoc's FlightSql_pb2.pyi, imported far below the parsers, failed every build."""
+    _SCRIPT._write_setup(tmp_path, ["provisa/compiled.py"])
+    setup = ast.parse((tmp_path / "setup.py").read_text())
+    calls = [node for node in ast.walk(setup) if isinstance(node, ast.Call)]
+    [mypycify] = [c for c in calls if isinstance(c.func, ast.Name) and c.func.id == "mypycify"]
+    source, config = ast.literal_eval(mypycify.args[0])
+    assert source == "provisa/compiled.py"
+    settings = configparser.ConfigParser()
+    settings.read_string((tmp_path / config.removeprefix("--config-file=")).read_text())
+    assert settings["mypy"]["follow_imports"] == "silent"
+    assert settings["mypy"].getboolean("follow_imports_for_stubs") is True
 
 
 _CHECK = ["scripts/build_sqlglot_compiled.py", "--check-annotations"]

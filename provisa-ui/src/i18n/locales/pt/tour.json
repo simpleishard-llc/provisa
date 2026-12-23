@@ -1904,12 +1904,12 @@
         "description": "As palavras da regra estão definidas em 31 CFR 1010.100: pessoa, dia útil, instituição financeira, fracionamento. Cada definição é uma passagem própria, por isso cada termo é oferecido com o parágrafo que o define."
       },
       "banksecrecyLibrary": {
-        "title": "Mantido com o modelo",
-        "description": "O build da demo manteve cada documento digitalizado, de modo que a regulamentação permanece com o modelo como referência governada: Polly e os agentes da organização citam suas passagens ao responder."
+        "title": "A regulamentação, mantida como documento",
+        "description": "Encontrar termos manteve em Documentos cada regulamentação que leu; esta é 31 CFR 1010.311. Nesta história um documento é a fonte: os termos da lei foram encontrados nas suas passagens, Polly cita essas passagens ao responder e o documento é lido de novo quando a regulamentação muda."
       },
       "banksecrecyGrounded": {
         "title": "As palavras da lei, ancoradas",
-        "description": "Transaction in currency é o termo da regulamentação. A transação em espécie do banco é um tipo dela, por isso o termo chega à tabela cash_transactions. Pessoa chega assim aos clientes, e instituição financeira chega às agências do banco."
+        "description": "Transaction in currency é um termo que a análise encontrou na regulamentação. A transação em espécie do banco é um tipo dela, por isso o termo chega à tabela cash_transactions. Pessoa chega assim aos clientes, e instituição financeira chega às agências do banco."
       },
       "banksecrecyBusinessDay": {
         "title": "Dia útil, na sua coluna",
@@ -2145,7 +2145,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "As controladoras segundo a GLEIF",
-        "description": "<strong>CONSOLIDATED_BY</strong> liga cada entidade da GLEIF à entidade que a consolida diretamente, do LEI da filha ao LEI da controladora. Seu tipo é hierarquia: o HSBC Bank USA sobe pelo HSBC USA Inc. e por duas holdings até o HSBC Holdings plc."
+        "description": "<strong>CHILD_OF</strong> liga cada entidade da GLEIF à entidade que a consolida diretamente, do LEI da filha ao LEI da controladora. Seu tipo é hierarquia: o HSBC Bank USA sobe pelo HSBC USA Inc. e por duas holdings até o HSBC Holdings plc."
       },
       "realcustomersGlobalId": {
         "title": "O LEI, um identificador global",

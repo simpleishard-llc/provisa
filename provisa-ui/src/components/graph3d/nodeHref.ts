@@ -44,9 +44,11 @@ const HREF: Record<NodeType, (n: GraphNode) => string> = {
 };
 
 /** A table node's ERD: the Tables page's ERD view focused on that table, with its panel open. A
- * graph labels a table as the catalog names it, which is how a focus names one. */
-export const erdHref = (n: GraphNode): string =>
-  erdViewHref("tables", { objects: [n.label], table: rest(n.id) });
+ * focus names a table by its registered name, not by the alias the graph may label it with. */
+export function erdHref(n: GraphNode): string {
+  if (n.registered === undefined) throw new Error(`table node ${n.id} has no registered name`);
+  return erdViewHref("tables", { objects: [n.registered], table: rest(n.id) });
+}
 
 /** REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): the Lineage page on ``SELECT * FROM`` the view
  * ``relation`` (its name as SQL reads it), the view's column lineage (REQ-1160). */

@@ -341,7 +341,8 @@
     "query": {
       "catalog_view_refused": "{{view}} is een catalogusview van het meta-domein en kan niet in één instructie samen met een tabel van een databron worden gelezen: lees ze in twee instructies.",
       "engine_starting": "De query-engine {{engine}} wordt nog gestart en deze query heeft die nodig. Probeer het straks opnieuw.",
-      "function_unsupported": "{{function}}() heeft geen equivalent op {{dialect}}."
+      "function_unsupported": "{{function}}() heeft geen equivalent op {{dialect}}.",
+      "audit_unavailable": "De query is niet uitgevoerd: het auditrecord kon niet worden opgeslagen en deze implementatie voert geen query zonder auditrecord uit. Probeer het straks opnieuw."
     },
     "replication": {
       "answer_not_json": "Het antwoord dat voor de replica van {{table}} is gelezen, is geen geldige JSON: [{{content_type}}] {{cause}} (in de {{kib}} KiB vóór byte {{before_byte}} van het antwoord).",
@@ -514,8 +515,6 @@
       "parameter_set_by_source": "Een parameter van '{{table}}' houdt wat de bron erover zegt: hoe hij de bron bereikt en of de bron hem vereist, kan niet worden gewijzigd. Een steward maakt een parameter verplicht met de schakelaar Verplicht.",
       "logs_invalid": "Logs-bron {{source}}: {{error}}",
       "logs_path_refused": "Logs-bron {{source}}: {{reason}}",
-      "logs_saved_with_notes": "Bron '{{source}}' opgeslagen: {{notes}}",
-      "table_log_invalid": "Tabel '{{table}}': {{reason}}",
       "file_path_leaves_org": "Bron {{source}}: {{path}} gaat buiten de map van de organisatie.",
       "relationship_alias_taken": "De alias '{{alias}}' is al de alias van relatie '{{relationship}}' vanuit '{{table}}'",
       "relationship_ambiguous_table": "De tabelnaam '{{table}}' ({{end}}) wijst een tabel aan in meer dan één bron ({{sources}})",
@@ -608,7 +607,14 @@
       "tags_at_registration": "Kolom {{column}}: tags worden gezet wanneer een tabel wordt geregistreerd. Zet of verwijder bij een geregistreerde tabel de tag zelf.",
       "source_setting_null": "{{setting}} kan niet null zijn: laat het weg om de waarde van de bron te behouden",
       "name_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Gebruik een andere naam.",
-      "source_column_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Geef de kolom een alias om een bronkolom met die naam te registreren."
+      "source_column_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Geef de kolom een alias om een bronkolom met die naam te registreren.",
+      "logs_saved_with_notes": "Bron '{{source}}' opgeslagen: {{notes}}",
+      "table_log_invalid": "Tabel '{{table}}': {{reason}}",
+      "log_invalid": "Het logboek van bron {{source}}: {{error}}",
+      "log_path_refused": "Het logboek van bron {{source}}: {{reason}}",
+      "log_not_attached": "Het logboek is niet aan bron {{source}} gekoppeld: {{reason}}",
+      "log_attached": "Het logboek van {{logs_source}} hoort nu bij bron {{source}}",
+      "table_is_a_sources_log": "Tabel '{{name}}' is het logboek van bron {{source}}: schakel het logboek bij die bron uit"
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",

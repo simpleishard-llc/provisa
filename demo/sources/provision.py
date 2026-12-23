@@ -30,6 +30,7 @@ start) reaches a source at ``<name>:<container port>`` instead of a host-publish
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -53,6 +54,44 @@ def _compose(prefix: str, name: str, args: list[str], env: dict[str, str]) -> No
         check=True,
         env=env,
     )
+
+
+def _published_ports(prefix: str, name: str, env: dict[str, str]) -> set[int]:
+    d = _source_dir(name)
+    config = subprocess.run(
+        ["docker", "compose", "-p", f"{prefix}-{name}", "-f", str(d / "compose.yml")]
+        + ["config", "--format", "json"],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    ).stdout
+    return {
+        int(port["published"])
+        for service in json.loads(config)["services"].values()
+        for port in service.get("ports", [])
+        if port.get("published")
+    }
+
+
+def _port_holders(ss: str, ports: set[int]) -> list[str]:
+    """The rows of ``ss -Htanp`` whose LOCAL address is on one of ``ports``."""
+    return [row for row in ss.splitlines() if int(row.split()[3].rpartition(":")[2]) in ports]
+
+
+def _print_port_holders(prefix: str, name: str, env: dict[str, str]) -> None:
+    """Say which sockets are on the ports a source that did not start publishes. Docker's own
+    error, "failed to bind host port ... address already in use", names the port and not its holder
+    (run 51246647148). Linux only: ``ss`` is its tool, and its CI runners are where this is read."""
+    ports = _published_ports(prefix, name, env)
+    # ss names another user's process only to root, and a CI runner has sudo without a password.
+    as_root = ["sudo", "-n"] if env.get("CI") == "true" else []
+    ss = subprocess.run([*as_root, "ss", "-Htanp"], capture_output=True, text=True)
+    if ss.returncode != 0:
+        print(f"ss failed ({ss.returncode}): {ss.stderr.strip()}", file=sys.stderr, flush=True)
+        return
+    print(f"sockets on the host ports '{name}' publishes {sorted(ports)}:", file=sys.stderr)
+    print("\n".join(_port_holders(ss.stdout, ports)) or "(none)", file=sys.stderr, flush=True)
 
 
 def _join_network(prefix: str, name: str, network: str, env: dict[str, str]) -> None:
@@ -90,7 +129,12 @@ def up(
                     f"{engine}, which has no path to it."
                 )
         print(f"Provisioning source '{name}' (compose project {prefix}-{name})...", flush=True)
-        _compose(prefix, name, ["up", "-d", "--wait"], env)
+        try:
+            _compose(prefix, name, ["up", "-d", "--wait"], env)
+        except subprocess.CalledProcessError:
+            if sys.platform.startswith("linux"):
+                _print_port_holders(prefix, name, env)
+            raise
         if network:
             _join_network(prefix, name, network, env)
         prime = d / "prime.py"

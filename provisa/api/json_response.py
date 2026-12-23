@@ -17,7 +17,7 @@ what ``orjson.dumps(content, default=..., option=OPT_NON_STR_KEYS | OPT_SERIALIZ
 compact separators, UTF-8 text, orjson's float spelling (``1e-7``, ``0.00001``, ``1e+16``),
 orjson's UUID, enum, dataclass and numpy forms, non-string keys
 written as strings, and orjson's nesting limit. A float that is no number is not orjson's ``null``:
-it is the string PostgreSQL writes of it, ``"NaN"``, ``"Infinity"`` or ``"-Infinity"`` (REQ-2396),
+it is the string PostgreSQL writes of it, ``"NaN"``, ``"Infinity"`` or ``"-Infinity"`` (REQ-1908, REQ-2171),
 as GraphQL writes it.
 
 A data route returns this response directly, built from its rows. FastAPI otherwise runs
@@ -38,7 +38,7 @@ it (REQ-1908, amended 2026-12-12): no trailing zeros in a fraction, a timestampt
 date or one past year 9999 ``0044-03-15 BC`` or ``10000-01-01``, a timetz with its offset.
 """
 
-# Requirements: REQ-1867, REQ-1908
+# Requirements: REQ-1867, REQ-1908, REQ-2171
 
 from __future__ import annotations
 
@@ -76,14 +76,14 @@ class Fragment:
         self.text = text
 
 
-#: REQ-2396: PostgreSQL's text of each float that is no number, by Python's of it.
+#: REQ-1908, REQ-2171: PostgreSQL's text of each float that is no number, by Python's of it.
 _NOT_NUMBERS = {"nan": "NaN", "inf": "Infinity", "-inf": "-Infinity"}
 
 
 def _float(value: float) -> str:
     """A float as orjson spells it: Python's shortest round-trip digits, except a 1e-05 exponent
     written positionally and an exponent with no leading zero. One that is no number is the string
-    of its text (REQ-2396)."""
+    of its text (REQ-1908, REQ-2171)."""
     text = float.__repr__(value)
     if "e" not in text:
         return f'"{_NOT_NUMBERS[text]}"' if "n" in text else text

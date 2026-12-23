@@ -126,8 +126,8 @@ def _readable(allowed: frozenset[str] | None, domain_id: str) -> bool:
 
 
 def _type_row(t: "EdgeType") -> dict:
-    """REQ-2281 rule 3: a type is a confirmed term edge's alias or type between two entities;
-    PART_OF's is hierarchical. Inverse names are retired."""
+    """REQ-2281 rule 3: a type is a table relationship's name between two entities.
+    Inverse names are retired."""
     return {
         "name": t.name,
         "from_entity": t.from_entity,
@@ -141,16 +141,30 @@ def _relationship_types(types: "list[EdgeType]", entity: str) -> list[dict]:
     return [_type_row(t) for t in types if entity in (t.from_entity, t.to_entity)]
 
 
+async def _types_read(conn: "Connection", request: Any) -> "list[EdgeType]":
+    """The relationship types whose edges the caller may read (``_entity_edges.readable``)."""
+    from provisa.api._entity_edges import readable
+    from provisa.api.admin.read_rights import reader_for_request
+    from provisa.entities import mention_edges
+
+    stated = readable(reader_for_request(request), await mention_edges.stating(conn))
+    read = {(r["edge_type"], r["from_entity"], r["to_entity"]) for r in stated}
+    return [
+        t
+        for t in await mention_edges.in_force(conn)
+        if (t.name, t.from_entity, t.to_entity) in read
+    ]
+
+
 async def list_entities(state: Any, role: str, request: Any) -> dict:
     """The entities the caller may read, each with its term, definition, normalization rules, the
     groundings feeding it that it may name (others counted) and its relationship types."""
     require_role(role, state)
     from provisa.api.admin import entities_router
-    from provisa.entities import mention_edges
 
     listed = await entities_router.list_entities(request)
     async with state.model_db.acquire() as conn:
-        types = await mention_edges.in_force(cast("Connection", conn))
+        types = await _types_read(cast("Connection", conn), request)
     keep = (
         "name",
         "term_id",
@@ -177,11 +191,10 @@ async def describe_entity(state: Any, role: str, request: Any, entity: str) -> d
     roles and relationship types, as the Entities page shows them to the caller."""
     require_role(role, state)
     from provisa.api.admin import entities_router
-    from provisa.entities import mention_edges
 
     found = await entities_router.get_entity(request, entity)
     async with state.model_db.acquire() as conn:
-        types = await mention_edges.in_force(cast("Connection", conn))
+        types = await _types_read(cast("Connection", conn), request)
     out = {k: v for k, v in found.items() if k not in ("scan", "can_edit", "created_at")}
     out["relationship_types"] = _relationship_types(types, entity)
     return out
@@ -324,6 +337,7 @@ async def resolve_entity(
     Each name match names the hub row's name it matched and its explanation (REQ-2372)."""
     require_role(role, state)
     from provisa.api import _entity_tables
+    from provisa.api._entity_admission import built_as_told
     from provisa.api.admin.entities_router import _require_reader
     from provisa.entities import store
     from provisa.entities.model import EntityRefused
@@ -337,7 +351,8 @@ async def resolve_entity(
     async with state.model_db.acquire() as conn:
         c = cast("Connection", conn)
         try:
-            built = await store.entity_for_build(c, entity)
+            # REQ-2281 (amended 2026-12-14): its aliases fold a value for a role shown them alone.
+            built = await built_as_told(c, role, entity)
             folded = await store._normalized(c, list(built.name_rules), value)
             normalized = (
                 folded
@@ -356,6 +371,11 @@ async def resolve_entity(
     if fuzzy and not _entity_tables.entity_store(state, f"resolve {entity}").matches_fuzzy:
         raise FuzzyMatchUnavailable(entity)
     rows = await _governed(_resolve_sql(entity, key_value, kind, bound), role)
+    if not rows and key_value != normalized:
+        # REQ-2281 (amended 2026-12-14): the name an alias stands for is shown only to a role
+        # reading every source it may be of; the value itself to one reading its own column.
+        key_value = normalized
+        rows = await _governed(_resolve_sql(entity, key_value, kind, bound), role)
     # An exact read matched the value itself; a similarity read names the value it matched.
     matched = [(k, dn, sc, r[0] if fuzzy else key_value) for k, dn, sc, *r in rows]
     matches = [{"hub_key": k, "display_name": dn, "score": float(sc)} for k, dn, sc, _n in matched]

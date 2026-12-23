@@ -24,6 +24,7 @@ import { useErdSavedLayouts } from "../components/erd/useErdSavedLayouts";
 import { useErdView } from "../components/erd/useErdView";
 import { useRememberedChoice } from "../hooks/useRememberedChoice";
 import { resolveErdFocus } from "../components/erd/erd-focus";
+import { erdViewHref } from "../lib/entityHref";
 import type { ListedTable } from "../types/admin";
 import { VOYAGER_THEME_CSS, VOYAGER_VARS_ID, voyagerThemeVars } from "./schemaExplorerTheme";
 
@@ -227,7 +228,12 @@ setTimeout(function() {
               )
             }
             withdrawn={withdrawn.control}
-            onTableClick={(_id, name) => navigate(`/tables?source=${encodeURIComponent(name)}`)}
+            // The item's panel, over the target page's ERD: its list's search and filters could
+            // leave the item out, and a focus carried along could hide it.
+            onTableClick={(id) => navigate(erdViewHref("tables", { table: id }))}
+            onRelationshipClick={(id) =>
+              navigate(erdViewHref("relationships", { relationship: id }))
+            }
           />
         )}
       </div>

@@ -341,7 +341,8 @@
     "query": {
       "catalog_view_refused": "{{view}} 是 meta 網域的目錄檢視,不能與數據來源的表在同一條陳述式中讀取:請用兩條陳述式分別讀取。",
       "engine_starting": "查詢引擎 {{engine}} 仍在啟動,而此查詢需要它。請稍後再試。",
-      "function_unsupported": "{{function}}() 在 {{dialect}} 上沒有對應形式。"
+      "function_unsupported": "{{function}}() 在 {{dialect}} 上沒有對應形式。",
+      "audit_unavailable": "查詢未執行：無法儲存其審計記錄，而此部署不會在沒有審計記錄的情況下執行查詢。請稍後再試。"
     },
     "replication": {
       "answer_not_json": "為 {{table}} 的複本讀取的回應不是有效的 JSON：[{{content_type}}] {{cause}}（位於回應第 {{before_byte}} 位元組之前的 {{kib}} KiB 內）。",
@@ -514,8 +515,6 @@
       "parameter_set_by_source": "'{{table}}' 的參數保留其來源對它的描述：傳給來源的方式以及來源是否要求它都不能更改。資料管理員透過參數的必填開關將其設為必填。",
       "logs_invalid": "Logs 來源 {{source}}：{{error}}",
       "logs_path_refused": "Logs 來源 {{source}}：{{reason}}",
-      "logs_saved_with_notes": "資料來源「{{source}}」已儲存：{{notes}}",
-      "table_log_invalid": "資料表「{{table}}」：{{reason}}",
       "file_path_leaves_org": "資料來源 {{source}}：{{path}} 超出了機構的資料夾。",
       "relationship_alias_taken": "別名 '{{alias}}' 已是來自 '{{table}}' 的關係 '{{relationship}}' 的別名",
       "relationship_ambiguous_table": "表名 '{{table}}'（{{end}}）指向多於一個資料來源中的表（{{sources}}）",
@@ -608,7 +607,14 @@
       "tags_at_registration": "欄位 {{column}}：標籤在註冊資料表時加上。對於已註冊的資料表，請直接加上或移除該標籤。",
       "source_setting_null": "{{setting}} 不能為 null：省略它即可保留數據來源的現有值",
       "name_reserved_prefix": "名稱 '{{table}}' 為保留名稱：以 _provisa_ 開頭的名稱歸 Provisa 專用。請使用其他名稱。",
-      "source_column_reserved_prefix": "名稱 '{{table}}' 為保留名稱：以 _provisa_ 開頭的名稱歸 Provisa 專用。要註冊該名稱的來源欄，請為該欄設定別名。"
+      "source_column_reserved_prefix": "名稱 '{{table}}' 為保留名稱：以 _provisa_ 開頭的名稱歸 Provisa 專用。要註冊該名稱的來源欄，請為該欄設定別名。",
+      "logs_saved_with_notes": "資料來源「{{source}}」已儲存：{{notes}}",
+      "table_log_invalid": "資料表「{{table}}」：{{reason}}",
+      "log_invalid": "資料來源 {{source}} 的日誌：{{error}}",
+      "log_path_refused": "資料來源 {{source}} 的日誌：{{reason}}",
+      "log_not_attached": "日誌未附加到資料來源 {{source}}：{{reason}}",
+      "log_attached": "{{logs_source}} 的日誌現在歸資料來源 {{source}} 所有",
+      "table_is_a_sources_log": "資料表 '{{name}}' 是資料來源 {{source}} 的日誌：請在該資料來源中關閉日誌"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",

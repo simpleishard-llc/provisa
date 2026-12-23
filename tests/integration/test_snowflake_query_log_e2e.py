@@ -2,9 +2,9 @@
 # Canary: a0aeca85-9544-4ac5-aa42-134353d75e47
 #
 # This source code is licensed under the Business Source License 1.1
-"""REQ-2451: the Snowflake preset against a live account: QUERY_HISTORY has the columns the
-preset's version reads, and a log read over the registered source's connection, and over a login
-of its own, gives rows of statements.
+"""REQ-2451: the log a registered Snowflake source holds, against a live account: QUERY_HISTORY has
+the columns the preset's version reads, and the log, read over the source's connection and over a
+login of its own, gives rows of statements.
 
 It reads the history the account already has and creates nothing. Gated like the other Snowflake
 tests on SNOWFLAKE_ACCOUNT / SNOWFLAKE_USER / SNOWFLAKE_PASSWORD (REQ-988)."""
@@ -29,10 +29,8 @@ pytestmark.append(pytest.mark.skipif(not _HAVE_CREDS, reason=f"not set: {unset(*
 
 from provisa.executor.pool import SourcePool  # noqa: E402
 from provisa.logs.presets import SNOWFLAKE  # noqa: E402
-from provisa.logs.settings import parse  # noqa: E402
-from provisa.logs.via import ViaLog  # noqa: E402
-
-_LOG = {"preset": "snowflake", "via": "warehouse", "describes": "warehouse"}
+from provisa.logs.kept import KeptLog  # noqa: E402
+from provisa.logs.settings import LogsSettings, held  # noqa: E402
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -59,6 +57,11 @@ def _source() -> SimpleNamespace:
     )
 
 
+def _log(**given) -> LogsSettings:
+    """The query log of the source, switched on."""
+    return held("warehouse", "snowflake", "query", {"on": True, **given})
+
+
 async def test_the_history_is_read_over_the_source_connection():
     source = _source()
     pool = SourcePool()
@@ -74,7 +77,7 @@ async def test_the_history_is_read_over_the_source_connection():
         made_at=0,
     )
     try:
-        log = ViaLog(SimpleNamespace(source_pools=pool), "history", source, parse(_LOG))
+        log = KeptLog(SimpleNamespace(source_pools=pool), source, _log())
         token = await log.token()
         assert token is not None, "the account's history has no statement in it"
         latest, count = token.split("|")
@@ -111,7 +114,7 @@ async def test_the_history_is_read_with_the_log_s_own_login():
         "warehouse": os.environ.get("SNOWFLAKE_WAREHOUSE", "COMPUTE_WH"),
     }
     # No pool is given: the read has a connection of its own.
-    log = ViaLog(SimpleNamespace(), "history", _source(), parse({**_LOG, "credential": own}))
+    log = KeptLog(SimpleNamespace(), _source(), _log(credential=own))
     rows = await log.sample(5)
     assert 0 < len(rows) <= 5
     assert set(rows[0]) == set(SNOWFLAKE.columns)

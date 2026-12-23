@@ -129,6 +129,8 @@ def _state(
         },
         tracked_functions={"rank_suppliers": RANK_SUPPLIERS},
         relationships=[],
+        entity_held_inputs=[],
+        entity_held_whole=frozenset(),
     )
     if stored is None:
         from provisa.mv.transform_view_rules import kept_inputs, roles_rules, rule_input
@@ -373,6 +375,28 @@ def test_a_build_folding_its_inputs_together_keeps_none_and_a_row_rule_reader_is
         _answered(STATEMENT, state, _reader(row_rule=True))
 
 
+def _held(definition: str) -> str:
+    """The view of ``definition`` over a table whose rows are held to their sources, as an entity's
+    hub is (REQ-2281, amended 2026-12-14), read by a role shown one of them."""
+    from provisa.compiler.rls import read_rule
+
+    rule = read_rule("(region IS NULL) OR (region IN ('crm.name'))")
+    gov = _reader()
+    gov.rls_rules = {1: rule}
+    return _answered(STATEMENT, _state(MVStatus.FRESH, {1: rule}, definition=definition), gov)
+
+
+def test_a_view_over_rows_held_to_their_sources_shows_a_reader_those_it_is_shown():
+    assert '"clean_suppliers"."__rule_input_suppliers__region" IN (\'crm.name\')' in _held(
+        DEFINITION
+    )
+
+
+def test_a_grouped_view_over_rows_held_to_their_sources_is_refused():
+    with pytest.raises(PermissionError, match="fx.suppliers"):
+        _held("SELECT clean_address(raw_address) FROM fx.suppliers GROUP BY raw_address")
+
+
 def test_a_row_rule_on_a_table_read_inside_a_derived_table_is_refused():
     nested = "SELECT s.id, clean_address(s.raw_address) FROM (SELECT * FROM fx.suppliers) AS s"
     state = _state(MVStatus.FRESH, {1: _east()}, definition=nested)
@@ -565,6 +589,35 @@ def test_a_rule_change_builds_each_stored_view_whose_kept_inputs_it_changed(monk
         built=state.mv_registry.get("view-fx.clean_suppliers").definition,
     )
     assert asyncio.run(transform_view_rules.rebuild_for_rules(state)) == []
+
+
+def test_a_hubs_values_view_is_not_built_again_for_the_names_its_hub_withholds(monkeypatch):
+    """REQ-2281, REQ-2282: an entity's values view reads its hub, and a hub's rows are served
+    without the names of a source the reader does not read. No reader's rule on the hub is carried
+    to the values view, which is read under its own, and its build writes its declared columns
+    alone. Judged as a stored view that keeps rule columns, it was built again after every model
+    build: a demo template's was refreshing as an open read its record, and the visitor was
+    answered 500 (opioids: entity_values__county, Docker Image run 51394797013)."""
+    from provisa.entities.governance import NAMED_BY, HeldInput
+    from provisa.mv import transform_view_rules
+
+    state = _state(MVStatus.FRESH, definition="SELECT id FROM fx.suppliers", stored=[])
+    state.model_db = state.tenant_db = None
+    state.view_context = _model()
+    state.entity_held_inputs = [HeldInput(1, NAMED_BY, "display_source IS NULL", ())]
+    started: list[str] = []
+
+    def spawn(coro, *, name):
+        coro.close()
+        started.append(name)
+
+    monkeypatch.setattr("provisa.core.connection_loop.spawn_background", spawn)
+    # A stored view no domain owns, over the same hub, keeps the names' source: built again.
+    assert asyncio.run(transform_view_rules.rebuild_for_rules(state)) == ["view-fx.clean_suppliers"]
+    started.clear()
+    state.owned_view_reads = {"fx.clean_suppliers"}
+    assert asyncio.run(transform_view_rules.rebuild_for_rules(state)) == []
+    assert started == []
 
 
 # --- REQ-2131 (amended b0823d303a): a bridge is filtered through its relationship to each input ---

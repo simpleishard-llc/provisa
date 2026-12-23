@@ -278,8 +278,9 @@ def test_a_deployment_without_a_control_plane_records_no_stage():
 
 
 def test_the_audit_report_views_can_be_filtered_and_grouped_by_stage():
-    """Each audit-based report exposes the recorded stage as its LAST column (so an existing view
-    is replaced in place), and the daily rollups group by it."""
+    """Each audit-based report exposes the recorded stage after the columns it had (so an existing
+    view is replaced in place), only what REQ-2410 appended later behind it, and the daily rollups
+    group by it."""
     import sqlite3
 
     from provisa.api._meta_views import _OPS_LOG_TABLE_VIEWS, _OPS_REPORT_VIEWS
@@ -293,6 +294,10 @@ def test_the_audit_report_views_can_be_filtered_and_grouped_by_stage():
             logged_at TEXT, route TEXT, row_count INT, route_reason TEXT, sources TEXT,
             data_age TEXT, region TEXT, model_stamp INT, model_commit TEXT, enforced TEXT,
             as_of TEXT, as_recorded TEXT, trace_id TEXT, stage TEXT);
+        CREATE TABLE query_audit_start (
+            id INTEGER PRIMARY KEY, user_id TEXT, role_id TEXT, query_hash TEXT,
+            table_ids TEXT, table_names TEXT, source TEXT, region TEXT, model_stamp INT,
+            trace_id TEXT, started_at TEXT);
         CREATE TABLE user_directory (user_id TEXT, display_name TEXT);
         INSERT INTO query_audit_log (id, user_id, role_id, source, status_code, duration_ms,
                                      logged_at, stage)
@@ -309,11 +314,14 @@ def test_the_audit_report_views_can_be_filtered_and_grouped_by_stage():
     ):
         conn.execute(ddl.replace("CREATE OR REPLACE VIEW", "CREATE VIEW"))
 
-    def last_column(view: str) -> str:
-        return conn.execute(f"SELECT * FROM {view} LIMIT 0").description[-1][0]
+    def last_columns(view: str) -> list[str]:
+        said = conn.execute(f"SELECT * FROM {view} LIMIT 0").description
+        return [column[0] for column in said][-2:]
 
-    for view in ("query_audit_log_ops", "policy_denials", "surface_mix", "query_health"):
-        assert last_column(view) == "stage", view
+    assert last_columns("query_audit_log_ops") == ["stage", "outcome"]
+    assert last_columns("query_health") == ["stage", "unknown_count"]
+    for view in ("policy_denials", "surface_mix"):
+        assert last_columns(view)[-1] == "stage", view
 
     denied = conn.execute("SELECT stage FROM policy_denials ORDER BY id").fetchall()
     assert denied == [("development",), ("production",)]

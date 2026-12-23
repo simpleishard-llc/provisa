@@ -78,7 +78,6 @@ export function TermPiiToggle({
       opened={asking || (refusal !== null && on)}
       onChange={(opened) => !opened && close()}
       position="bottom-end"
-      withinPortal
       shadow="md"
       width={360}
       trapFocus

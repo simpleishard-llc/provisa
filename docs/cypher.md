@@ -210,7 +210,57 @@ Cypher reaches the same governed pipeline over two transports:
 
 ### Graph Analytics
 
-`POST /data/graph-analytics` runs a Cypher query, builds an in-memory NetworkX graph from the resulting nodes and edges, executes a named algorithm, and merges a `_analytics` dict into each node and edge before returning them as JSON with an `elapsed_ms` field. The `_analytics` keys vary by algorithm: centrality yields `score`; community detection yields `cluster`; k-core yields `core_number`; degree centrality adds `in_degree` and `out_degree`. The endpoint rejects graphs above a configurable size (default 10,000 nodes / 50,000 edges) with HTTP 413; Girvan-Newman is capped at 500 nodes unless the caller passes `force=true`.
+Graph algorithms run through the procedures of the Neo4j Graph Data Science library, called with `CALL` over HTTP or Bolt under their Neo4j names. Project a named graph, run an algorithm over it, then match the answer back to your nodes.
+
+| Procedure | What it does |
+| --- | --- |
+| [`gds.graph.project.cypher`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project-cypher-legacy/) | Projects a graph from two Cypher queries: one returns each node's `id`, the other each relationship's `source` and `target` |
+| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | Projects every node of the labels you name and the relationships of the types you name between them. Write a label with its domain, as in `'PetStore:Pets'` |
+| [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Lists your projected graphs |
+| [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Removes a projected graph |
+| [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Scores each node by the relationships that lead to it |
+| [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Finds the weakly connected components: groups of nodes with no relationship between one group and another |
+
+Each algorithm has three modes. `gds.pageRank.stream` returns one row per node, `gds.pageRank.stats` returns a summary of the run, and `gds.pageRank.mutate` sets the result as a property in the projected graph. `gds.wcc` has the same three. A GDS procedure that is not in the table is refused by name.
+
+This example ranks the demo's pets by their companions. Send each statement on its own. First, project the graph:
+
+```cypher
+CALL gds.graph.project.cypher(
+  'companions',
+  'MATCH (p:PetStore:Pets) RETURN p.id AS id',
+  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN a.id AS source, b.id AS target'
+)
+YIELD graphName, nodeCount, relationshipCount
+```
+
+It answers 7 nodes and 6 relationships. Stream the scores:
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+```
+
+`nodeId` is the `id` your node query returned, as text. For a graph made with `gds.graph.project` it is the label and the key, such as `PetStore:Pets|1`. Match on it to read the pets themselves:
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+MATCH (p:PetStore:Pets) WHERE toString(p.id) = nodeId
+RETURN p.name AS name, score ORDER BY score DESC LIMIT 3
+```
+
+| name | score |
+| --- | --- |
+| Rabbit 1 | 0.233 |
+| Lion 3 | 0.193 |
+| Dog 1 | 0.188 |
+
+Drop the graph when you are done:
+
+```cypher
+CALL gds.graph.drop('companions') YIELD graphName
+```
+
+A projection is read under your role, so it holds only the nodes and relationships you may see. It belongs to you alone and lasts as long as your [graph session](#graph-session). It holds the graph's structure: relationship weights, seed properties and personalised PageRank (`sourceNodes`) are refused.
 
 ---
 

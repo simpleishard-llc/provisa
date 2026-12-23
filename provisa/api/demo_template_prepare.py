@@ -47,6 +47,7 @@ import argparse
 import asyncio
 import contextlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -63,6 +64,8 @@ from provisa.core.fake_redis_server import FakeRedisServer
 
 #: How much of the tier's log a failed run shows.
 _LOG_TAIL = 200
+#: Where each record of the tier's log begins; the lines of a traceback begin with no level.
+_RECORD = re.compile(r"^(?=(?:DEBUG|INFO|WARNING|ERROR|CRITICAL):\s)", re.MULTILINE)
 #: How long a run waits with no template changing state: the slowest single template of release run
 #: 51239177390, provisioning, took 10 minutes to build.
 _STALL_S = 900.0
@@ -145,6 +148,18 @@ def _ports(count: int) -> list[int]:
 
 def _tail(log: Path) -> str:
     return "\n".join(log.read_text(errors="replace").splitlines()[-_LOG_TAIL:])
+
+
+def _errors_logged(log: Path, at: int) -> str:
+    """The errors the tier has logged in ``log`` since byte ``at``, each record whole, its traceback
+    with it. A request answered 500 says only the type of what was raised; the tail a failed run
+    ends with holds what the tier logged last, long after a demo refused among the first."""
+    with log.open("rb") as held:
+        held.seek(at)
+        said = held.read().decode(errors="replace")
+    records = _RECORD.split(said)
+    errors = [record for record in records if record.startswith(("ERROR:", "CRITICAL:"))]
+    return "".join(errors) or "the tier logged no error meanwhile\n"
 
 
 def _states(base: str, demos: list[str]) -> dict[str, str]:
@@ -390,6 +405,7 @@ def _open_and_read(
                         read=lambda name, visitor: read_stores(
                             client, directories[name], visitor, timeout
                         ),
+                        log=log,
                     )
                 except httpx.TransportError as lost:
                     raise PrepareError(_lost(lost, tier, log)) from lost
@@ -513,6 +529,7 @@ def open_each(
     timeout: float,
     *,
     read: Callable[[str, dict[str, str]], str | None] = lambda _name, _visitor: None,
+    log: Path | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[str]:
@@ -521,27 +538,44 @@ def open_each(
     so the run never holds more than ``sandbox.max_concurrent`` places: each open first waits for
     a place free (:func:`_wait_for_place`). The failures, each ``<demo>: <why>``; an open refused
     for want of a place is one. ``read`` reads the open sandbox of a demo with its visitor's
-    headers: why it could not, a failure too, or None."""
+    headers: why it could not, a failure too, or None. ``log``: the tier's log, of which the errors
+    logged while a demo that failed was opened and read are printed as it fails."""
     failed = []
     for name in demos:
         why = _wait_for_place(client, name, timeout, clock, sleep)
         if why is not None:
             failed.append(f"{name}: {why}")
             continue
-        answer = client.post(f"/public/demos/{name}", timeout=300)
-        opened = answer.json() if answer.status_code == 200 else {}
-        if not opened.get("token"):
-            failed.append(f"{name}: {answer.status_code} {answer.text[:500]}")
-            continue
-        print(f"demo {name}: opened", flush=True)
-        visitor = {"Authorization": f"Bearer {opened['token']}", "X-Org-Provisa": opened["org_id"]}
-        why = read(name, visitor)
-        if why is not None:
-            failed.append(f"{name}: {why}")
-        closed = client.post("/sandboxes/closing", headers=visitor, timeout=60)
-        if closed.status_code != 204:
-            failed.append(f"{name}: close answered {closed.status_code} {closed.text[:500]}")
+        at = 0 if log is None else log.stat().st_size
+        refused = _open_read_close(client, name, read)
+        if refused and log is not None:
+            print(
+                f"demo {name}: failed: {'; '.join(refused)}; the errors the tier logged "
+                f"meanwhile:\n{_errors_logged(log, at)}",
+                flush=True,
+            )
+        failed.extend(f"{name}: {why}" for why in refused)
     return failed
+
+
+def _open_read_close(
+    client: httpx.Client, name: str, read: Callable[[str, dict[str, str]], str | None]
+) -> list[str]:
+    """One demo of :func:`open_each`, opened, read and closed: each thing refused, and why."""
+    answer = client.post(f"/public/demos/{name}", timeout=300)
+    opened = answer.json() if answer.status_code == 200 else {}
+    if not opened.get("token"):
+        return [f"{answer.status_code} {answer.text[:500]}"]
+    print(f"demo {name}: opened", flush=True)
+    visitor = {"Authorization": f"Bearer {opened['token']}", "X-Org-Provisa": opened["org_id"]}
+    refused = []
+    why = read(name, visitor)
+    if why is not None:
+        refused.append(why)
+    closed = client.post("/sandboxes/closing", headers=visitor, timeout=60)
+    if closed.status_code != 204:
+        refused.append(f"close answered {closed.status_code} {closed.text[:500]}")
+    return refused
 
 
 def _stop_control_plane(work: Path) -> None:

@@ -19,7 +19,11 @@ import { cleanup, render, screen, within } from "../../../test-utils/render";
 import { FormLayout, FormRead } from "../../../components/form/FormLayout";
 import { SourceFormFields } from "../SourceFormFields";
 import { SOURCE_TYPES } from "../constants";
-import { sourceFormProps as props, sourceOf as source } from "../../../test-utils/sourceForm";
+import {
+  sourceFormAnswer,
+  sourceFormProps as props,
+  sourceOf as source,
+} from "../../../test-utils/sourceForm";
 
 const strip = (text: string) => text.replace(/\s*\*\s*$/, "").trim();
 
@@ -49,7 +53,7 @@ function readLabels(root: HTMLElement): string[] {
 beforeEach(() => {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response("[]", { status: 200 })),
+    vi.fn(async (url: string) => sourceFormAnswer(url)),
   );
 });
 afterEach(() => vi.unstubAllGlobals());

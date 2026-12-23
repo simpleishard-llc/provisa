@@ -39,11 +39,13 @@
   flex-shrink: 0;
 }
 /* An action moved into the (...) menu, with its name beside it when the head named it by its tip
- * alone; the name is the action's label, so it is clicked as the action is. */
+ * alone; the name is clicked as the action is, from the action's edge on. */
 .panel-head-menu-action {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  cursor: pointer;
   font-size: var(--mantine-font-size-sm);
+}
+.panel-head-menu-action__name {
+  padding-inline-start: 0.5rem;
+  cursor: pointer;
 }

@@ -13,6 +13,7 @@
 // unchanged, an added one by its addresses.
 
 import type {
+  CrosswalkShown,
   EntityCrosswalk,
   EntityCrosswalkInput,
   EntityCrosswalkNew,
@@ -49,7 +50,7 @@ export function crosswalkInput(draft: CrosswalkDraft): EntityCrosswalkInput {
   return stored;
 }
 
-/** An adapter's addresses, as its label shows them. */
+/** An adapter's tables and columns, as its label shows them. */
 export interface CrosswalkPlace {
   table: string;
   golden: string;
@@ -58,13 +59,7 @@ export interface CrosswalkPlace {
   mappings: { system: string; sourceTable: string | null; table: string }[];
 }
 
-function placeOf(named: {
-  table: string;
-  golden_column: string;
-  system_column: string;
-  key_column: string;
-  mappings: { system: string; source_table: string | null; table: string }[];
-}): CrosswalkPlace {
+export function crosswalkPlaceOf(named: CrosswalkShown): CrosswalkPlace {
   return {
     table: named.table,
     golden: named.golden_column,
@@ -78,9 +73,7 @@ function placeOf(named: {
   };
 }
 
-/** An adapter's addresses; null for one in a domain the reader cannot read. */
-export function crosswalkPlace(d: CrosswalkDraft): CrosswalkPlace | null {
-  if (isAddedCrosswalk(d)) return placeOf(d);
-  if (d.hidden) return null;
-  return placeOf(d);
+/** A held adapter's tables and columns; null for one in a domain the reader cannot read. */
+export function crosswalkPlace(d: EntityCrosswalk): CrosswalkPlace | null {
+  return d.hidden ? null : crosswalkPlaceOf(d.shown);
 }

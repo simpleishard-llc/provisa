@@ -341,7 +341,8 @@
     "query": {
       "catalog_view_refused": "{{view}} היא תצוגת קטלוג של תחום meta ולא ניתן לקרוא אותה בהוראה אחת יחד עם טבלה של מקור נתונים: קראו אותן בשתי הוראות.",
       "engine_starting": "מנוע השאילתות {{engine}} עדיין עולה, והשאילתה הזו זקוקה לו. נסה שוב בקרוב.",
-      "function_unsupported": "ל-{{function}}() אין מקבילה ב-{{dialect}}."
+      "function_unsupported": "ל-{{function}}() אין מקבילה ב-{{dialect}}.",
+      "audit_unavailable": "השאילתה לא הופעלה: לא ניתן היה לשמור את רשומת הביקורת שלה, ופריסה זו אינה מפעילה שאילתה בלעדיה. נסה שוב בקרוב."
     },
     "replication": {
       "answer_not_json": "התשובה שנקראה עבור הרפליקה של {{table}} אינה JSON תקין: [{{content_type}}] {{cause}} (ב-{{kib}} KiB שלפני בית {{before_byte}} בתשובה).",
@@ -514,8 +515,6 @@
       "parameter_set_by_source": "פרמטר של '{{table}}' שומר על מה שהמקור שלו אומר עליו: לא ניתן לשנות איך הוא מגיע למקור ואם המקור דורש אותו. אחראי נתונים הופך פרמטר לנדרש באמצעות מתג הנדרש שלו.",
       "logs_invalid": "מקור Logs {{source}}: {{error}}",
       "logs_path_refused": "מקור Logs {{source}}: {{reason}}",
-      "logs_saved_with_notes": "המקור '{{source}}' נשמר: {{notes}}",
-      "table_log_invalid": "הטבלה '{{table}}': {{reason}}",
       "file_path_leaves_org": "מקור {{source}}: {{path}} יוצא מתיקיית הארגון.",
       "relationship_alias_taken": "הכינוי '{{alias}}' כבר משמש ככינוי של הקשר '{{relationship}}' מ-'{{table}}'",
       "relationship_ambiguous_table": "שם הטבלה '{{table}}' ({{end}}) מציין טבלה ביותר ממקור אחד ({{sources}})",
@@ -608,7 +607,14 @@
       "tags_at_registration": "עמודה {{column}}: תגים מוצמדים בעת רישום טבלה. בטבלה רשומה, הצמידו או הסירו את התג עצמו.",
       "source_setting_null": "{{setting}} לא יכול להיות null: השמיטו אותו כדי לשמור על הערך של המקור",
       "name_reserved_prefix": "השם '{{table}}' שמור: שמות המתחילים ב-_provisa_ שייכים ל-Provisa. השתמשו בשם אחר.",
-      "source_column_reserved_prefix": "השם '{{table}}' שמור: שמות המתחילים ב-_provisa_ שייכים ל-Provisa. כדי לרשום עמודת מקור בשם זה, תנו לעמודה כינוי."
+      "source_column_reserved_prefix": "השם '{{table}}' שמור: שמות המתחילים ב-_provisa_ שייכים ל-Provisa. כדי לרשום עמודת מקור בשם זה, תנו לעמודה כינוי.",
+      "logs_saved_with_notes": "המקור '{{source}}' נשמר: {{notes}}",
+      "table_log_invalid": "הטבלה '{{table}}': {{reason}}",
+      "log_invalid": "היומן של המקור {{source}}: {{error}}",
+      "log_path_refused": "היומן של המקור {{source}}: {{reason}}",
+      "log_not_attached": "היומן לא צורף למקור {{source}}: {{reason}}",
+      "log_attached": "היומן של {{logs_source}} שייך כעת למקור {{source}}",
+      "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",

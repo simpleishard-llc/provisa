@@ -1196,6 +1196,10 @@ entities = Table(
     # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the entity's
     # cross-reference adapters (provisa.entities.crosswalk_store).
     Column("crosswalks", JSON, nullable=False, server_default="[]"),
+    # REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every column the entity's builds
+    # have read values from, kept after it stops feeding the entity, so a value of a retired hub
+    # row is still judged by the column it came from: [{ref, table_id, column_name}].
+    Column("value_sources", JSON, nullable=False, server_default="[]"),
     CheckConstraint("kind IN ('resolved', 'keyed')", name="entities_kind_check"),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(
@@ -1342,8 +1346,20 @@ text_entity_names = Table(
     Column("decided_by", Text),
     Column("decided_at", DateTime(timezone=True)),
     Column("first_found", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("text_recorded", Boolean, nullable=False, server_default=false()),
     Column("tenant_id", Uuid),
     CheckConstraint("NOT (approved AND rejected)", name="text_entity_names_one_decision"),
+)
+
+# REQ-2281 (amended 2026-12-14): every text column a built-in text entity's found names were read
+# from (schema.sql).
+text_entity_sources = Table(
+    "text_entity_sources",
+    metadata,
+    Column("entity", Text, primary_key=True),
+    Column("table_id", Integer, primary_key=True),
+    Column("column_name", Text, primary_key=True),
+    Column("tenant_id", Uuid),
 )
 
 # REQ-2282: a found ontology edge from a scanned text column or section (schema.sql).
@@ -2787,6 +2803,42 @@ query_audit_log = Table(
     # the statement ran, so reports filter and group by it. NULL only for a deployment without a
     # control plane, which keeps no environment registry to read a stage from.
     Column("stage", Text),
+)
+
+# REQ-2410, at Guaranteed: the record that a statement started, committed before it runs. Append-only
+# like query_audit_log, and its other half: the statement's outcome is a whole query_audit_log row
+# under the same id (both draw from query_audit_log's sequence), so neither is ever updated. A start
+# with no such row is a statement whose outcome is unknown.
+query_audit_start = Table(
+    "query_audit_start",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=False),
+    Column("tenant_id", Text),
+    Column("user_id", Text, nullable=False),
+    Column("role_id", Text, nullable=False),
+    Column("query_hash", Text, nullable=False),
+    Column("query_text_enc", LargeBinary),
+    Column("table_ids", JSON, nullable=False),
+    Column("table_names", JSON, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("region", Text, nullable=False),
+    Column("model_stamp", BigInteger),
+    Column("trace_id", Text),
+    Column("started_at", DateTime(timezone=True), nullable=False),
+)
+
+# REQ-2410, at Best effort: a period query_audit_log holds no record of some statements for, because
+# the store could not take them, and how many. Written once the store is back; append-only.
+query_audit_gap = Table(
+    "query_audit_gap",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=True),
+    Column("tenant_id", Text),
+    Column("region", Text, nullable=False),
+    Column("started_at", DateTime(timezone=True), nullable=False),
+    Column("ended_at", DateTime(timezone=True), nullable=False),
+    Column("missing", BigInteger(), nullable=False),
+    Column("recorded_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
 # Service-level breaches (REQ-506). A row is opened when a measure goes past its limit and closed

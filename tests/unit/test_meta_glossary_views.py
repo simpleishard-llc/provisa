@@ -51,7 +51,7 @@ CREATE TABLE glossary_term_experts (
     id TEXT PRIMARY KEY, term_id TEXT, user_id TEXT, kind TEXT, tenant_id TEXT);
 CREATE TABLE registered_tables (
     id INTEGER PRIMARY KEY, source_id TEXT, schema_name TEXT, table_name TEXT,
-    domain_id TEXT, tenant_id TEXT, class_term_id TEXT,
+    alias TEXT, domain_id TEXT, tenant_id TEXT, class_term_id TEXT,
     retired BOOLEAN NOT NULL DEFAULT 0, withdrawn BOOLEAN NOT NULL DEFAULT 0);
 CREATE TABLE sources (id TEXT PRIMARY KEY, withdrawn BOOLEAN NOT NULL DEFAULT 0);
 CREATE TABLE table_columns (
@@ -114,7 +114,7 @@ def db() -> sqlite3.Connection:
         )
 
     conn.execute(
-        "INSERT INTO registered_tables VALUES (7, 'crm', 'public', 'users', 'sales', 'org1', NULL, 0, 0)"
+        "INSERT INTO registered_tables VALUES (7, 'crm', 'public', 'users', 'people', 'sales', 'org1', NULL, 0, 0)"
     )
     conn.executemany(
         "INSERT INTO table_columns (id, table_id, column_name, alias, masks, domain_id,"
@@ -211,7 +211,7 @@ class TestGlossaryMetaViews:
         9 not yet -- a gap until a same-entity relationship reaches 9 too."""
         db.execute("UPDATE registered_tables SET class_term_id = 't-party' WHERE id = 7")
         db.executemany(
-            "INSERT INTO registered_tables VALUES (?, 'crm', 'public', ?, 'sales', 'org1', ?, 0, 0)",
+            "INSERT INTO registered_tables VALUES (?, 'crm', 'public', ?, NULL, 'sales', 'org1', ?, 0, 0)",
             [(8, "accounts", "t-party"), (9, "contacts", "t-party"), (6, "people", "t-user")],
         )
         db.execute("INSERT INTO relationships VALUES ('r78', 7, 8, 1, 'org1', 0)")
@@ -231,7 +231,7 @@ class TestGlossaryMetaViews:
         the same entity, so 7 and 8 joined close t-party's gap."""
         db.execute("UPDATE registered_tables SET class_term_id = 't-party' WHERE id = 7")
         db.executemany(
-            "INSERT INTO registered_tables VALUES (?, 'crm', 'public', ?, 'sales', 'org1', ?, 0, 0)",
+            "INSERT INTO registered_tables VALUES (?, 'crm', 'public', ?, NULL, 'sales', 'org1', ?, 0, 0)",
             [(8, "accounts", "t-party"), (9, "find_parties", "t-party")],
         )
         db.execute(
@@ -282,6 +282,33 @@ class TestGlossaryMetaViews:
         ).fetchone()
         assert row["column_key"] == "7:usr_nm"
         assert (row["alias"], row["masks"]) == ("user name", "[]")
+
+    def test_a_ref_carries_the_names_sql_serves_its_table_and_column_by(
+        self, db: sqlite3.Connection
+    ) -> None:
+        """REQ-2174: read with the ref, whether or not its table's and its column's own rows are
+        the reader's; None where no alias is set, and where a ref outlived its column."""
+        db.execute(
+            "INSERT INTO registered_tables VALUES"
+            " (8, 'crm', 'public', 'orders', NULL, 'sales', 'org1', NULL, 0, 0)"
+        )
+        db.execute(
+            "INSERT INTO table_columns (id, table_id, column_name, domain_id, tenant_id)"
+            " VALUES (3, 8, 'status', 'sales', 'org1')"
+        )
+        db.executemany(
+            "INSERT INTO glossary_term_refs VALUES (?, 't-user', ?, ?, 'org1')",
+            [("r2", 8, "status"), ("r3", 7, "gone")],
+        )
+        rows = db.execute(
+            "SELECT column_key, table_name, table_alias, column_name, column_alias"
+            " FROM _term_refs_ontology ORDER BY column_key"
+        ).fetchall()
+        assert [tuple(r) for r in rows] == [
+            ("7:gone", "users", "people", "gone", None),
+            ("7:usr_nm", "users", "people", "usr_nm", "user name"),
+            ("8:status", "orders", None, "status", None),
+        ]
 
     def test_the_edge_view_names_both_endpoints_beside_their_ids(
         self, db: sqlite3.Connection

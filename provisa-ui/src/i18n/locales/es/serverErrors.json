@@ -341,7 +341,8 @@
     "query": {
       "catalog_view_refused": "{{view}} es una vista de catálogo del dominio meta y no se puede leer en una instrucción junto con una tabla de un origen de datos: léalas en dos instrucciones.",
       "engine_starting": "El motor de consultas {{engine}} aún se está iniciando y esta consulta lo necesita. Inténtelo de nuevo en breve.",
-      "function_unsupported": "{{function}}() no tiene equivalente en {{dialect}}."
+      "function_unsupported": "{{function}}() no tiene equivalente en {{dialect}}.",
+      "audit_unavailable": "La consulta no se ejecutó: no se pudo guardar su entrada de auditoría y este despliegue no ejecuta ninguna consulta sin ella. Inténtelo de nuevo en breve."
     },
     "replication": {
       "answer_not_json": "La respuesta leída para la réplica de {{table}} no es JSON válido: [{{content_type}}] {{cause}} (en los {{kib}} KiB anteriores al byte {{before_byte}} de la respuesta).",
@@ -514,8 +515,6 @@
       "parameter_set_by_source": "Un parámetro de '{{table}}' conserva lo que su origen dice de él: no se puede cambiar cómo llega al origen ni si el origen lo exige. Un administrador de datos hace obligatorio un parámetro con su interruptor de obligatorio.",
       "logs_invalid": "Origen Logs {{source}}: {{error}}",
       "logs_path_refused": "Origen Logs {{source}}: {{reason}}",
-      "logs_saved_with_notes": "Origen '{{source}}' guardado: {{notes}}",
-      "table_log_invalid": "Tabla '{{table}}': {{reason}}",
       "file_path_leaves_org": "Origen {{source}}: {{path}} sale de la carpeta de la organización.",
       "relationship_alias_taken": "El alias '{{alias}}' ya es el alias de la relación '{{relationship}}' desde '{{table}}'",
       "relationship_ambiguous_table": "El nombre de tabla '{{table}}' ({{end}}) designa una tabla en más de un origen ({{sources}})",
@@ -608,7 +607,14 @@
       "tags_at_registration": "Columna {{column}}: las etiquetas se ponen al registrar una tabla. En una tabla registrada, ponga o quite la etiqueta directamente.",
       "source_setting_null": "{{setting}} no puede ser null: omítalo para conservar el valor del origen",
       "name_reserved_prefix": "El nombre '{{table}}' está reservado: los nombres que empiezan por _provisa_ son propios de Provisa. Use otro nombre.",
-      "source_column_reserved_prefix": "El nombre '{{table}}' está reservado: los nombres que empiezan por _provisa_ son propios de Provisa. Para registrar una columna de origen con ese nombre, asigne un alias a la columna."
+      "source_column_reserved_prefix": "El nombre '{{table}}' está reservado: los nombres que empiezan por _provisa_ son propios de Provisa. Para registrar una columna de origen con ese nombre, asigne un alias a la columna.",
+      "logs_saved_with_notes": "Origen '{{source}}' guardado: {{notes}}",
+      "table_log_invalid": "Tabla '{{table}}': {{reason}}",
+      "log_invalid": "El registro de la fuente {{source}}: {{error}}",
+      "log_path_refused": "El registro de la fuente {{source}}: {{reason}}",
+      "log_not_attached": "El registro no se adjuntó a la fuente {{source}}: {{reason}}",
+      "log_attached": "El registro de {{logs_source}} pertenece ahora a la fuente {{source}}",
+      "table_is_a_sources_log": "La tabla '{{name}}' es el registro de la fuente {{source}}: desactive el registro en esa fuente"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

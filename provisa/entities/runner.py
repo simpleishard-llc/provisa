@@ -44,8 +44,10 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import (
     LINK_COLUMNS,
     MAX_ROUNDS,
+    STEWARDS_ALIAS,
     BuildTargets,
     Resolution,
+    alias_side,
     broader_statements,
     observation_select,
     observation_store_statements,
@@ -86,6 +88,7 @@ from provisa.entities.plans import (
 from provisa.entities.references import UNMATCHED_READ, Link, link_of, reference_links
 from provisa.entities.weights import NameWeight
 from provisa.federation.execution_auth import run_as_system, stream_as_system
+from provisa.federation.placed_rows import PlacedRows
 from provisa.entities.served import (
     ALIASES_TABLE,
     BLOCKS_TABLE,
@@ -222,7 +225,10 @@ class EntityStore(Protocol):
     def schema(self, schema_name: str) -> exp.Table: ...
     async def prepare(self) -> None: ...
     async def run(self, statement: exp.Expr) -> None: ...
-    async def publish(self, statements: Sequence[exp.Expr]) -> None: ...
+    async def publish(
+        self, statements: Sequence[exp.Expr], placed: Sequence[PlacedRows] = ()
+    ) -> None: ...
+    async def lays_out_links(self, table: Table) -> bool: ...
     async def read(self, statement: exp.Expr) -> list[tuple]: ...
     @property
     def takes_arrow(self) -> bool: ...
@@ -315,12 +321,22 @@ class EngineStore(_Addressed):
         physical = await asyncio.to_thread(self._runtime.engine_physical, statement)
         await run_as_system(self._runtime, physical, self._reason)
 
-    async def publish(self, statements: Sequence[exp.Expr]) -> None:
-        """Run ``statements``, which replace rows a reader is served, each as :meth:`run` does:
-        the engine writes its store a statement at a time, as a materialized view's refresh on it
-        does (``mv.refresh``)."""
+    async def publish(
+        self, statements: Sequence[exp.Expr], placed: Sequence[PlacedRows] = ()
+    ) -> None:
+        """Run ``statements``, each as :meth:`run` does, then put ``placed`` in place in one step,
+        as the engine's store takes one (``EngineBackend.place_rows``): a statement that fails
+        leaves the rows ``placed`` would have replaced."""
         for statement in statements:
             await self.run(statement)
+        if placed:
+            await self._runtime.place_rows(placed, reason=self._reason)
+
+    async def lays_out_links(self, table: Table) -> bool:
+        """Whether link table ``table``, which stands, is laid out as :meth:`publish` puts rows in
+        place in it (``EngineBackend.lays_out_placed_rows``)."""
+        address = self._located(table)
+        return await self._runtime.lays_out_placed_rows(schema=address.schema, table=address.table)
 
     @property
     def takes_arrow(self) -> bool:
@@ -427,14 +443,20 @@ class BrokerStore(_Addressed):
         the event loop."""
         await asyncio.to_thread(lambda: self._broker.execute(self._duckdb(statement)))
 
-    async def publish(self, statements: Sequence[exp.Expr]) -> None:
-        """Run ``statements``, which replace rows a reader is served, under one lock hold of the
-        broker, as a materialized view's refresh writes its rows there (``write_mv``): a reader
-        is served the rows before them or those after, never the entity with its rows deleted and
-        the new ones not yet written."""
-        await asyncio.to_thread(
-            lambda: self._broker.execute_all([self._duckdb(s) for s in statements])
-        )
+    async def publish(
+        self, statements: Sequence[exp.Expr], placed: Sequence[PlacedRows] = ()
+    ) -> None:
+        """Run ``statements``, which replace rows a reader is served, and put ``placed`` in place,
+        in one transaction under one lock hold of the broker: a reader is served the rows before
+        them or those after, never the entity with its rows deleted and the new ones not yet
+        written, and one that fails leaves the rows before."""
+        every = [*statements, *(s for rows in placed for s in rows.statements())]
+        await asyncio.to_thread(lambda: self._broker.execute_all([self._duckdb(s) for s in every]))
+
+    async def lays_out_links(self, table: Table) -> bool:
+        """An embedded DuckDB-file store replaces rows in any table."""
+        del table
+        return True
 
     #: DuckDB reads an Arrow batch itself (REQ-990).
     takes_arrow = True
@@ -601,16 +623,21 @@ async def missing_link_columns(store: EntityStore, table: Table) -> list[str] | 
 
 
 async def _replace_outdated_links(store: EntityStore, domains: Iterable[str]) -> None:
-    """REQ-2281: each of ``domains``' link tables standing without the columns a build writes now
-    is dropped, so the build writes it anew with them: a derived table, replaced (V1: no
-    migrations)."""
+    """REQ-2281: each of ``domains``' link tables standing without the columns a build writes now,
+    or not laid out as the store replaces an entity's links in one step, is dropped, so the build
+    writes it anew: a derived table, replaced (V1: no migrations)."""
     for domain_id in sorted(domains):
         table = link_table(domain_id)
-        if await missing_link_columns(store, table):
+        missing = await missing_link_columns(store, table)
+        if missing is not None and (missing or not await store.lays_out_links(table)):
             await store.run(drop(_node(store, table)))
 
 
-async def _resolve(resolution: Resolution, store: EntityStore) -> None:
+async def _resolve(
+    resolution: Resolution, store: EntityStore, gone: Sequence[PlacedRows] = ()
+) -> None:
+    """``resolution`` run on ``store``: its links written aside, then put in place in one step
+    with ``gone`` (the links of domains that ground the entity no more, removed)."""
     statements: list[exp.Expr] | None = resolution.setup()
     while statements is not None:
         await _run(store, statements)
@@ -623,7 +650,9 @@ async def _resolve(resolution: Resolution, store: EntityStore) -> None:
         else:
             raise resolution.not_converged()
         statements = resolution.next_stage()
-    await store.publish(resolution.finish())
+    await _run(store, resolution.aside())
+    await store.publish(resolution.served(), [*resolution.placed(), *gone])
+    await _run(store, resolution.cleared())
 
 
 async def refresh_observations(
@@ -681,14 +710,20 @@ async def refresh_plan(
             for d in sorted(feeding)
             if await refresh_observations(plan, store, d, book=book, signals=signals)
         ]
+        gone_links: list[PlacedRows] = []
         for domain_id in stale:
-            # The domain grounds the entity no more: its observations and links of it go.
+            # The domain grounds the entity no more: its observations go, and its links with the
+            # step that puts the entity's new ones in place.
+            links = link_table(domain_id)
+            if await store.exists(links):
+                gone_links.append(
+                    PlacedRows(_node(store, links), LINK_COLUMNS, "entity", name, None)
+                )
             obs = obs_table(domain_id)
             if await store.exists(obs):
                 for statement in observation_store_statements(entity, _node(store, obs), None):
                     await store.run(statement)
             for gone in (
-                link_table(domain_id),
                 veto_table(domain_id),
                 weights_table(domain_id),
                 blocks_table(domain_id),
@@ -697,7 +732,9 @@ async def refresh_plan(
                 if await store.exists(gone):
                     await store.run(delete(_node(store, gone), eq(col("entity"), lit(name))))
             book.tokens.pop((name, domain_id), None)
-        book.fed[name] = set(feeding)
+        # Every domain whose links may stand until this refresh ends: one that fails leaves the
+        # stale domains' for the next to remove.
+        book.fed[name] = set(feeding) | set(stale)
         resolution = Resolution(
             entity,
             plan.groundings,
@@ -706,8 +743,10 @@ async def refresh_plan(
             feeding,
             now=now,
             found=plan.found,
+            untold=plan.untold,
         )
-        await _resolve(resolution, store)
+        await _resolve(resolution, store, gone_links)
+        book.fed[name] = set(feeding)
     except Exception as exc:
         book.statuses[name] = ScanStatus("failed", now, (), str(exc), book.status(name).built_at)
         raise
@@ -799,6 +838,14 @@ async def refresh_edges(
                 for d in sorted(domains)
                 if await store.exists(link_table(d))
             ]
+        alias_tables = {
+            entity: [
+                _node(store, aliases_table(d))
+                for d in sorted(domains)
+                if await store.exists(aliases_table(d))
+            ]
+            for entity, domains in plan.feeding.items()
+        }
         for domain_id in sorted(building):
             mine = [d for d in plan.signalled if d.domain_id == domain_id]
             signal = await signals(domain_id, mine)
@@ -823,6 +870,8 @@ async def refresh_edges(
                 edge_table=_node(store, edge_table(domain_id)),
                 obs_table=_node(store, obs),
                 link_tables=link_tables,
+                entities=plan.entities,
+                alias_tables=alias_tables,
                 exclusions=plan.exclusions,
                 hub_exclusions=plan.hub_exclusions,
             )
@@ -907,6 +956,22 @@ def _store_read(
     statement = select([col(c) for c in columns], _node(store, table), where=where)
     listed = [col(c) for c in order]
     return ordered(statement, listed) if listed else statement
+
+
+async def held_sources(store: EntityStore, entity_name: str) -> set[str]:
+    """REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every source a row of
+    ``entity_name``'s hub or values table names (``display_source``, ``source_ref``), retired
+    rows' included: what a reader's view of them is judged by."""
+    out: set[str] = set()
+    for table, column in (
+        (hub_table(entity_name), "display_source"),
+        (values_table(entity_name), "source_ref"),
+    ):
+        if not await store.exists(table):
+            continue
+        rows = await store.read(select([col(column)], _node(store, table), distinct=True))
+        out |= {str(ref) for (ref,) in rows if ref is not None}
+    return out
 
 
 async def read_links(store: EntityStore, entity_name: str, domains: list[str]) -> list[Link]:
@@ -1149,7 +1214,8 @@ async def read_column_aliases(
 ) -> list[dict]:
     """REQ-2281 (amended 2026-12-03): ``entity_name``'s column aliases in the column alias tables
     of ``domains`` that stand in the store, each with the name it maps to, its column, a spelling
-    of it and whether it maps to two different names (resolving to neither). Read as the system;
+    of it, whether it maps to two different names (resolving to neither) and whether a steward's
+    alias alone gives that name (``stewards``). Read as the system;
     the caller names only the domains its reader reaches."""
     out: list[dict] = []
     for domain_id in domains:
@@ -1160,7 +1226,15 @@ async def read_column_aliases(
             _store_read(
                 store,
                 table,
-                ("alias", "canonical", "source_table", "source_column", "raw_value", "conflict"),
+                (
+                    "alias",
+                    "canonical",
+                    "source_table",
+                    "source_column",
+                    "raw_value",
+                    "conflict",
+                    "source_ref",
+                ),
                 _of_entity(entity_name),
                 ("alias", "canonical", "source_table", "source_column"),
             )
@@ -1175,7 +1249,8 @@ async def read_column_aliases(
                 "column_name": column_name,
                 "raw_value": raw,
                 "conflict": bool(conflict),
+                "stewards": alias_side(ref) == STEWARDS_ALIAS,
             }
-            for alias, canonical, table_name, column_name, raw, conflict in rows
+            for alias, canonical, table_name, column_name, raw, conflict, ref in rows
         )
     return out

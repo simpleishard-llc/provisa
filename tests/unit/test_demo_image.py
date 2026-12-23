@@ -431,8 +431,10 @@ def test_the_demo_image_carries_the_prepared_templates_in_a_second_stage_verifie
 def test_ci_stages_and_builds_the_demo_image_from_the_app_image_it_built():
     workflow = yaml.safe_load((_REPO / ".github" / "workflows" / "docker-image.yml").read_text())
     steps = workflow["jobs"]["image"]["steps"]
-    assert steps[0]["uses"] == "actions/checkout@v4"
-    assert steps[0]["with"]["fetch-depth"] == 0, "staging places each bundle's commit in history"
+    # Before the checkout, only the refusal of a dispatch that publishes and names demos.
+    assert steps[0]["if"] == "inputs.publish && inputs.demos != ''"
+    assert steps[1]["uses"] == "actions/checkout@v4"
+    assert steps[1]["with"]["fetch-depth"] == 0, "staging places each bundle's commit in history"
     runs = [str(step.get("run", "")) for step in steps]
     app = next(i for i, run in enumerate(runs) if "-t provisa/provisa:ci ." in run)
     stage = next(i for i, run in enumerate(runs) if "scripts/demo_image.py stage" in run)
@@ -674,6 +676,36 @@ def test_the_regions_demos_are_opened_on_the_regions_tier_whatever_the_other_tie
     with pytest.raises(stager.StageError, match=r"open: 1, open-regions: 1"):
         stager.open_every_demo(prepared, "provisa/provisa-demo:ci", tmp_path / "b", 60)
     assert set(ran) == {"open", "open-regions"}
+
+
+def test_named_demos_alone_are_opened_and_one_not_held_is_refused(tmp_path, monkeypatch):
+    prepared = tmp_path / "prepare"
+    offered = stager.offered_demos()
+    demo_image.StagedDemos(_COMMIT, {name: "1-aaaa" for name in offered}).write(
+        _made(prepared / "data" / "demo-bundles")
+    )
+    monkeypatch.setattr(stager, "_config_vars", lambda *a: [])
+    monkeypatch.setattr(stager, "move_stores", lambda *a: None)
+    ran: dict[str, list[str]] = {}
+
+    def _open(image, work, passed, command, demos, timeout, *extra):
+        ran[command] = demos
+        return 0
+
+    monkeypatch.setattr(stager, "_in_image", _open)
+
+    def _main(work: str, demos: str) -> int:
+        ran.clear()
+        given = ["--prepared-work", str(prepared), "--image", "i", "--work", str(tmp_path / work)]
+        return stager.main(["open", *given, "--demos", demos])
+
+    assert _main("a", "opioids,pharma,opioids") == 0
+    assert ran == {"open": ["opioids", "pharma", "opioids"]}
+    assert _main("b", "retail,opioids") == 0
+    assert ran == {"open": ["opioids"], "open-regions": ["retail"]}
+    assert _main("c", "") == 0  # a push names none: every demo
+    assert sorted(name for demos in ran.values() for name in demos) == sorted(offered)
+    assert _main("d", "nosuch") == 2 and ran == {}
 
 
 def _made(directory: Path) -> Path:

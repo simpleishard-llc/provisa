@@ -19,8 +19,8 @@
 
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Anchor, Button, Chip, Group, SegmentedControl, Stack, Text } from "@mantine/core";
-import { Link, useNavigate } from "react-router-dom";
+import { Chip, Group, SegmentedControl, Stack, Text } from "@mantine/core";
+import { useNavigate } from "react-router-dom";
 import { SummaryMultiSelect } from "./SummaryMultiSelect";
 import { GRAPH_NODE_CAPS } from "../provisa-graph/cap";
 import { OverCapHint } from "../provisa-graph/OverCapHint";
@@ -41,14 +41,12 @@ import {
   type GraphKey,
 } from "../../pages/tables/profile3d/graphSettings";
 import { matchesSearch, searchItems, type SearchGroups } from "../../lib/searchItems";
-import { ClampedDetail } from "../../pages/data-products/ClampedDetail";
 import type { CameraCommand } from "../../pages/tables/profile3d/Stage3D";
 import { ExpandButton } from "../../pages/tables/profile3d/Expandable3D";
 import {
   NO_FILTERS,
   availableLayers,
   edgeClass,
-  edgesOf,
   filterChoices,
   foldUnbound,
   chosenLayout,
@@ -69,21 +67,24 @@ import {
   type TermStatus,
 } from "./graphModel";
 import type { GraphHover } from "./graphScene";
+import { GraphDetail } from "./GraphDetail";
 import { GraphStage, type StageState } from "./GraphStage";
 import { LaneStage } from "./LaneStage";
-import { entitiesOnly, laneDiagram } from "./laneDiagram";
+import {
+  entitiesOnly,
+  laneDiagram,
+  relatedEntities,
+  withNodes,
+  type EntityLink,
+} from "./laneDiagram";
 import { DimensionToggle } from "./DimensionToggle";
 import { LayoutToggle } from "./LayoutToggle";
-import { kindKey, shownKinds } from "./nodeLook";
 import { OpenAsQuery, type CypherOf } from "./OpenAsQuery";
 import type { QueryLanguage, ViewCypher } from "./useOntology";
 import { focusOptions, type FocusOption } from "./useFocusCatalog";
 import { termNode } from "./ontologyData";
 import { nodeHref } from "./nodeHref";
-import { TableActions } from "./TableActions";
 import { LayersMenu, TermsMenu } from "./OntologyMenus";
-import { NodeFacts } from "./nodeFacts";
-import { BreakableName } from "../list/BreakableName";
 import { SidePanel } from "../collapsible/SidePanel";
 import { TourRunningContext } from "../../tour/tourRunning";
 import "../../pages/tables/profile3d/profile3d.css";
@@ -126,7 +127,7 @@ export function GraphExplorer({
   exportName,
   query,
   within = null,
-  entityMap = false,
+  entityMap = null,
   onPick,
   testId = "graph3d",
 }: {
@@ -197,9 +198,10 @@ export function GraphExplorer({
    * holds only what is in them; its own domain filter chooses among them, narrowing further and
    * never past them. */
   within?: ReadonlySet<string> | null;
-  /** REQ-2281 (amended 2026-12-03): the Entities map, the lane diagram flipped (laneDiagram's
-   * ``entities``), 2D only: the entities alone, or what a focus's hops reach. */
-  entityMap?: boolean;
+  /** REQ-2281 (amended 2026-12-03; 2026-12-23): the Entities map, the lane diagram flipped
+   * (laneDiagram's ``entities``) with these edges between its entities, 2D only: the entities
+   * alone, or what a focus's hops reach, over these edges too. */
+  entityMap?: readonly EntityLink[] | null;
   /** Told each node picked, beside its detail (the Entities map's entity, searched for a row). */
   onPick?: (node: GraphNode) => void;
   testId?: string;
@@ -266,7 +268,7 @@ export function GraphExplorer({
   const touring = useContext(TourRunningContext);
   const [tourFlat, setTourFlat] = useState(true);
   // The entity map is a lane diagram, drawn in 2D only.
-  const flat = entityMap || (touring ? tourFlat : options.flat);
+  const flat = entityMap !== null || (touring ? tourFlat : options.flat);
   // A layer the graph always draws is on whatever was remembered (an old "ontology off" too).
   // REQ-2174 (2D SHOWS ONLY 2D CONTROLS): in 2D the lane diagram is the only layout and the
   // Layers control is not shown, so the preset's own layers are drawn.
@@ -568,12 +570,37 @@ export function GraphExplorer({
   // and no layout is run, and the canvas says so (the stage below).
   const cap = GRAPH_NODE_CAPS[flat ? "ontology2d" : "ontology3d"];
   const foldedOver = folded.nodes.length > cap;
-  const noFocus = filters.focus.length === 0;
+  const queryAll = query?.all;
   const lanes = useMemo(() => {
     if (!flat || foldedOver) return null;
-    if (!entityMap) return laneDiagram(shown, data, expanded);
-    return laneDiagram(noFocus ? entitiesOnly(shown) : shown, data, expanded, true);
-  }, [flat, foldedOver, shown, data, expanded, entityMap, noFocus]);
+    if (entityMap === null) return laneDiagram(shown, data, expanded);
+    if (filters.focus.length === 0)
+      return laneDiagram(entitiesOnly(shown), data, expanded, entityMap);
+    // The focus's read follows its term links: the entities it is related to come from the whole
+    // graph, those the filters keep (a graph with no query is itself the whole).
+    const kept = visibleGraph(
+      queryAll ?? data,
+      on,
+      { ...filters, ...narrowed, focus: [] },
+      expanded,
+      reachScope,
+    );
+    const related = relatedEntities(kept, filters.focus, entityMap, depth);
+    return laneDiagram(withNodes(shown, related), withNodes(data, related), expanded, entityMap);
+  }, [
+    flat,
+    foldedOver,
+    shown,
+    data,
+    queryAll,
+    on,
+    filters,
+    narrowed,
+    reachScope,
+    expanded,
+    entityMap,
+    depth,
+  ]);
   const drawn = lanes?.graph ?? folded;
   const over = foldedOver || drawn.nodes.length > cap;
   const at = useMemo(
@@ -586,7 +613,6 @@ export function GraphExplorer({
   // What can be focused: every term and product the role may read (query.catalog), with the terms
   // and products read -- the focus being the query's own, so what is read narrows to its
   // neighbourhood -- and those the controls choose from (query.all).
-  const queryAll = query?.all;
   const catalog = query?.catalog;
   const focusable = useMemo(
     () =>
@@ -782,7 +808,7 @@ export function GraphExplorer({
           aria-label={t("graph3d.preset")}
           data-testid={`${testId}-preset`}
         />
-        {!entityMap && <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />}
+        {entityMap === null && <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />}
         {depthControl}
         {params.control}
         {views.control}
@@ -1006,150 +1032,6 @@ export function GraphExplorer({
           />
         </SidePanel>
       </div>
-    </div>
-  );
-}
-
-function GraphDetail({
-  graph,
-  data,
-  selected,
-  setHover,
-  expanded,
-  folds,
-  flat,
-  toggleExpanded,
-  onFocus,
-  testId,
-}: {
-  graph: GraphData;
-  data: GraphData;
-  selected: string | null;
-  setHover: (h: GraphHover | null) => void;
-  expanded: ReadonlySet<string>;
-  /** Whether a table's columns fold into it (and so can be shown on asking). */
-  folds: boolean;
-  /** Drawn in 2D: the shown list takes the 2D canvas's colours, else the 3D scene's. */
-  flat: boolean;
-  toggleExpanded: (id: string) => void;
-  onFocus: (id: string) => void;
-  testId: string;
-}) {
-  const { t } = useTranslation();
-  const node = graph.nodes.find((n) => n.id === selected);
-  const name = (id: string) => graph.nodes.find((n) => n.id === id)?.label ?? id;
-  const links = node ? edgesOf(graph, node.id) : [];
-  // A table expands to its other columns, offered only when it has columns beyond those drawn:
-  // those its graph read (folded into it, or one node of those tied to no term; REQ-2174, amended
-  // 2026-11-07), or those its read counted (a term's graph reads only the columns its terms
-  // reach). Expanded, it collapses them.
-  const hasColumns = node?.type === "table" && (expanded.has(node.id) || hasMore(node));
-  function hasMore(table: GraphNode): boolean {
-    const of = (g: GraphData) => g.nodes.filter((n) => n.parent === table.id && !n.folded);
-    if (graph.nodes.some((n) => n.folded && n.parent === table.id)) return true;
-    const drawnColumns = of(graph).filter((n) => n.type === "column").length;
-    const read = folds ? of(data).filter((n) => n.type === "column").length : 0;
-    return Math.max(read, table.columns ?? 0) > drawnColumns;
-  }
-  // Each kind drawn, named and coloured as the canvas of this view draws it, with how many.
-  const counts = useMemo(() => shownKinds(graph.nodes, flat), [graph, flat]);
-  return (
-    <div className="p3d-detail">
-      {node && (
-        <section data-testid={`${testId}-detail`} aria-live="polite">
-          <div className="p3d-col-head">
-            {/* The thing itself, on its own page; Back returns to the graph. */}
-            <h4>
-              <Anchor component={Link} to={nodeHref(node)} data-testid={`${testId}-title-link`}>
-                {node.label}
-              </Anchor>
-            </h4>
-            <span className="p3d-kind">{t(kindKey(node))}</span>
-          </div>
-          {node.definition && (
-            <ClampedDetail testId={`${testId}-definition`}>
-              <Text size="xs" c="dimmed">
-                {node.definition}
-              </Text>
-            </ClampedDetail>
-          )}
-          {/* REQ-2174: what the node is, each name a link to its page. */}
-          <NodeFacts node={node} data={data} testId={`${testId}-facts`} />
-          {node.unlinkedTables && (
-            <Text size="xs" c="orange" data-testid={`${testId}-unlinked-tables`}>
-              {t("graph3d.unlinkedTables", { tables: node.unlinkedTables.join(", ") })}
-            </Text>
-          )}
-          <div className="p3d-list">
-            {links.map((e) => {
-              const other = e.a === node.id ? e.b : e.a;
-              // An edge drawn joins two nodes drawn: each connection is a link to the thing it
-              // joins, on that thing's page.
-              const otherNode = graph.nodes.find((n) => n.id === other) as GraphNode;
-              return (
-                <Link
-                  key={e.id}
-                  to={nodeHref(otherNode)}
-                  className="p3d-row p3d-row-compact"
-                  onMouseEnter={() => setHover({ kind: "edge", id: e.id })}
-                  onMouseLeave={() => setHover(null)}
-                  data-testid={`${testId}-link-${e.id}`}
-                >
-                  <span className="p3d-row-name is-wrap">
-                    {e.a === node.id ? "→" : "←"}
-                    {"\u00a0"}
-                    <BreakableName name={name(other)} />
-                    <small>{e.label ?? t(`graph3d.edge_${e.kind}`)}</small>
-                  </span>
-                  {(e.paths ?? 1) > 1 && (
-                    <span className="p3d-num">{t("graph3d.paths", { count: e.paths })}</span>
-                  )}
-                </Link>
-              );
-            })}
-          </div>
-          <Group gap="xs">
-            <Button
-              size="xs"
-              variant="default"
-              onClick={() => onFocus(node.id)}
-              data-testid={`${testId}-zoom`}
-            >
-              {t("graph3d.zoomTo")}
-            </Button>
-            {node.type === "table" && <TableActions node={node} testId={testId} />}
-            {hasColumns && (
-              <Button
-                size="xs"
-                variant="default"
-                onClick={() => toggleExpanded(node.id)}
-                data-testid={`${testId}-columns`}
-              >
-                {expanded.has(node.id) ? t("graph3d.foldColumns") : t("graph3d.showColumns")}
-              </Button>
-            )}
-          </Group>
-        </section>
-      )}
-      <section>
-        <h5 className="p3d-section-title">{t("graph3d.shown")}</h5>
-        <div className="p3d-list">
-          {counts.map(({ key, colour, count }) => (
-            <div
-              key={key}
-              className="p3d-row p3d-row-compact"
-              data-testid={`${testId}-shown-${key}`}
-            >
-              <span className="p3d-row-name is-wrap">
-                <i className="p3d-dot" style={{ background: colour }} />
-                <BreakableName name={t(key)} />
-              </span>
-              <span className="p3d-num">{count}</span>
-            </div>
-          ))}
-        </div>
-      </section>
-      <p className="p3d-note">{t(folds ? "graph3d.note" : "graph3d.noteUnfolded")}</p>
     </div>
   );
 }

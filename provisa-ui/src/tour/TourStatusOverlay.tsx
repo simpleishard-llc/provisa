@@ -56,6 +56,12 @@ export function TourStatusOverlay({
       <div className="tour-status-card">
         {!stuck && <div className="tour-status-spinner" aria-hidden />}
         <p className="tour-status-message">{message}</p>
+        {/* REQ-2052: the selector a stuck step's wait timed out on: which element never came. */}
+        {status.kind === "stuck" && status.waitedOn !== undefined && (
+          <p className="tour-status-waited-on" data-testid="tour-status-waited-on">
+            <code>{status.waitedOn}</code>
+          </p>
+        )}
         {stuck ? (
           <div className="tour-status-actions">
             <button type="button" className="tour-status-btn primary" onClick={onRetry}>

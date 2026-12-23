@@ -32,6 +32,7 @@ from pathlib import Path
 from fastapi import FastAPI, Response
 from starlette.requests import HTTPConnection
 
+from provisa.audit.writer import audit_records_kept, keep_audit_records
 from provisa.api.engine_error_names import client_text
 from provisa.federation.colocation import colocation_key
 from provisa.federation.registry_view import read_registry
@@ -1430,6 +1431,22 @@ class AppState:
     @entity_value_inputs.setter
     def entity_value_inputs(self, value: dict[int, frozenset[int]]) -> None:
         self._active_runtime().entity_value_inputs = value
+
+    @property
+    def entity_held_inputs(self) -> list[Any]:  # REQ-2281
+        return self._active_runtime().entity_held_inputs
+
+    @entity_held_inputs.setter
+    def entity_held_inputs(self, value: list[Any]) -> None:
+        self._active_runtime().entity_held_inputs = value
+
+    @property
+    def entity_held_whole(self) -> frozenset[tuple[str, int]]:  # REQ-2281
+        return self._active_runtime().entity_held_whole
+
+    @entity_held_whole.setter
+    def entity_held_whole(self, value: frozenset[tuple[str, int]]) -> None:
+        self._active_runtime().entity_held_whole = value
 
     @property
     def masked_columns(self) -> list[tuple[int, str, list[dict], str]]:
@@ -3703,6 +3720,8 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.ruled_columns = model.ruled_columns  # REQ-2278
     _rt.entity_link_inputs = model.entity_link_inputs  # REQ-2281
     _rt.entity_value_inputs = model.entity_value_inputs  # REQ-203
+    _rt.entity_held_inputs = model.entity_held_inputs  # REQ-2281
+    _rt.entity_held_whole = model.entity_held_whole  # REQ-2281
     if _rt.data_mode == TEST_FAKE:
         async with state.model_db.acquire() as conn:
             await _load_masking_rules(
@@ -3711,8 +3730,11 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
                 list(model.roles.values()),
                 model.role_chains,
             )
+        from provisa.entities.governance import carrying_held_masks
         from provisa.fakes.measured import measure_model as _measure_model
 
+        # REQ-2281: an entity's names withheld from a role are withheld from it here.
+        _rt.masking_rules = carrying_held_masks(_rt.masking_rules, model.masking_rules)
         await _measure_model(state)
     _rt.tracked_functions = model.tracked_functions
     _rt.tracked_webhooks = model.tracked_webhooks
@@ -3999,6 +4021,11 @@ async def _rebuild_schemas_impl(
         from provisa.reference_library.domain_tables import sync as _sync_library_tables
 
         await _sync_library_tables(cast("Connection", _names_conn))
+        # REQ-2451: the log a registered source holds is one more of its tables, registered here,
+        # so one switched on by a save, a configuration or another worker is served as it stands.
+        from provisa.logs.held import sync as _sync_held_logs
+
+        await _sync_held_logs(cast("Connection", _names_conn))
         # REQ-2281 (amended 2026-12-01): each entity's hub and values view, and each domain's link
         # and edge view, registered as the model now declares them. Before the stamp read for the
         # same reason: a registration advances it, and a build loaded at the stamp before its own
@@ -4499,6 +4526,21 @@ async def _rebuild_schemas_impl(
         from provisa.entities.governance import with_link_rules
 
         rls_rules = with_link_rules(rls_rules, tables, state.entity_link_inputs, roles)
+        # REQ-2281 (amended 2026-12-14): each hub and values table's rows held to their sources.
+        from provisa.entities.governance import held_whole, with_held_masks, with_held_rules
+
+        state.entity_held_whole = held_whole(
+            rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
+        )
+        # REQ-2281 (amended 2026-12-23): a hub's to their names alone, for a role not reading every
+        # source of it whole. Both are read from the rules and masks of the sources.
+        held_masks = with_held_masks(
+            rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
+        )
+        rls_rules = with_held_rules(
+            rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
+        )
+        state.masking_rules = held_masks
         # REQ-2282 GOVERNANCE: a schema mention in a link table only for a role that sees the
         # table or column it names.
         from provisa.entities.served import LINKS, served_ids
@@ -4774,13 +4816,15 @@ async def _rebuild_schemas_impl(
         ),
     )
     _build.after = _after.record
-    build_after_answer.publish(_after)
-    if not is_connection_loop(asyncio.get_running_loop()):
+    _runs_it_here = not is_connection_loop(asyncio.get_running_loop())
+    build_after_answer.publish(_after, claimed=_runs_it_here)
+    if _runs_it_here:
         # REQ-1882 (amended 2026-09-29), ``run_lifecycle_work``'s rule: at lifespan startup, on
         # the process loop before any request is served, the pass runs here so boot is ordered
         # (listeners, ingest engines and scheduler jobs are wired before the next startup step)
         # and a step that fails is the boot build's failure (J743). The warm-up is never waited
-        # for: the entry hands it to a background worker with every other build's pass.
+        # for here: the entry hands it to a background worker with every other build's pass, and
+        # readiness waits for that (REQ-2403, app_startup._warmup_readiness).
         await build_after_answer.run(_after, before=rebuild_trace.WARM_UP)
 
 
@@ -4970,7 +5014,7 @@ def _after_answer_steps(
             # that serves them all in one process; a sandbox's tour roles are built by its tour's
             # warm-up (demo_warmup).
             return
-        await warm_role_surfaces(runtime, warm_inputs, build=build)
+        await warm_role_surfaces(runtime, warm_inputs, build=build, serving=lambda: state.is_warm)
 
     return {
         rebuild_trace.DERIVED_WRITES: functools.partial(_as_the_system, derived_writes),
@@ -5201,6 +5245,7 @@ async def boot_sandbox_tier(log: logging.Logger, platform_url: str) -> None:  # 
             await _deployment_boot(log)
 
 
+@audit_records_kept  # REQ-2410: whatever becomes of the shutdown below
 @asynccontextmanager
 async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, reportUnusedVariable]
     """App lifespan: load config and build schemas at startup."""
@@ -5395,7 +5440,9 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     from provisa.api import http_graphql
 
     await http_graphql.start(state)
-    with expire_on_stop_signals():
+    # REQ-2410: what the audit log lacks is kept from the signal on. The steps after the yield are
+    # reached only once every connection is done.
+    with expire_on_stop_signals(keep_audit_records):
         yield
 
     # REQ-1900: stop accepting on this worker's own HTTP socket and let its in-flight requests
@@ -6324,7 +6371,7 @@ def create_app() -> FastAPI:
             await ensure_serving_runtime(env_org, selected_env)
             from provisa.api.sandbox_tier import is_sandbox_tier_org, is_template_org
 
-            from provisa.api.demo_warmup import WARMING
+            from provisa.core.request_thread import WARMING
 
             if is_sandbox_tier_org(env_org) and not is_template_org(env_org) and not WARMING.get():
                 # REQ-2006, REQ-1600: a request to a demo sandbox restarts its idle expiry -- the

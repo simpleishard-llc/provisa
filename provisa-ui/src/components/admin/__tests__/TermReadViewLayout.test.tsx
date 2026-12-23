@@ -269,6 +269,7 @@ describe("a term's grounded columns", () => {
       {
         table_id: 12,
         column_name: "customer_id",
+        column_alias: null,
         source_id: "sales-pg",
         schema_name: "public",
         table_name: "orders",

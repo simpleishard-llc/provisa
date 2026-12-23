@@ -99,7 +99,7 @@ modèle produisent des arbres identiques octet pour octet.
 
 Fusionner le modèle d'un environnement dans un autre met à jour par identité : chaque objet que possède la source est créé ou mis à jour dans la cible. Les objets que la source n'a plus ne sont supprimés que si l'appelant demande explicitement des suppressions. Une fusion est une seule transaction ; si elle échoue en cours de route, la cible reste telle qu'elle était.
 
-Avant d'appliquer, appelez l'endpoint d'aperçu (`GET /{name}/merge-preview`) ou passez
+Avant d'appliquer, appelez l'endpoint d'aperçu (`GET /admin/orgs/{org_id}/environments/{name}/merge-preview`) ou passez
 `dry_run: true`. L'aperçu emprunte exactement le même chemin de code que la fusion ; c'est un
 endpoint `GET`, de sorte qu'un script de CI qui se trompe d'option ne puisse pas appliquer par
 accident la fusion qu'il voulait inspecter.
@@ -214,6 +214,11 @@ Dans un environnement que vous avez créé, vous détenez les capacités du rôl
 
 L'octroi est dérivé d'`environments.created_by` au moment de l'autorisation, jamais écrit dans une
 table d'octrois. Supprimer l'environnement le retire du même geste.
+
+Les fichiers du modèle contiennent, sous forme de texte, les alias d'intendant de chaque entité. En tant que
+propriétaire, vous pouvez les y lire, même si vous n'avez pas le droit de lire la colonne source d'où vient un
+alias. Ailleurs, rien ne change : la page d'une entité et vos requêtes n'affichent ses alias que si vous lisez
+toutes les sources de l'entité.
 
 L'appartenance aux domaines limite toujours ce que le propriétaire peut modifier. Créer une branche
 change ce qu'un membre peut faire ; cela ne change jamais à quels domaines il peut le faire

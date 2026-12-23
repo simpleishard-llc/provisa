@@ -51,9 +51,9 @@ Config YAML → PG Metadata → Federation Catalogs
 | `POST /data/graphql` | GraphQL | 读取与变更；通过 `extensions.persistedQuery` 接受 APQ 哈希 |
 | `POST /data/sql` | SQL | 只读；无能力门控——由对象可见性 + 行级安全 + 脱敏治理 |
 | `POST /data/query` | Cypher | 只读；标准角色 |
-| `GET /data/nl` | 自然语言 | 根据数据源类型翻译为 SQL/GraphQL/Cypher |
+| `POST /query/nl` | 自然语言 | 根据数据源类型翻译为 SQL/GraphQL/Cypher |
 | `GET /data/subscribe/{table}` | GraphQL | SSE 订阅流 |
-| `GET /neo4j/...` | Cypher（Neo4j 兼容） | Neo4j HTTP API 兼容垫片 |
+| `POST /db/{database}/query/v2` | Cypher（Neo4j 兼容） | Neo4j HTTP API 兼容垫片 |
 | `POST /admin/graphql` | GraphQL | 管理 API（需要超级用户/管理员角色） |
 
 所有路径默认返回 JSON。通过内容协商支持 `Accept: text/csv`、`application/vnd.apache.parquet`、`application/vnd.apache.arrow.stream` 以及 `application/octet-stream`（原始二进制）。超过配置阈值大小的结果会自动重定向到带签名的 S3 URL。

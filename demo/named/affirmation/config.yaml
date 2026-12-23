@@ -345,7 +345,8 @@ views:
   description: Every allocation matched across the four systems -- a row a break, naming it and what differs, or one matched row
   sql: >-
     SELECT l.trade_ref, l.fund_account, l.security, l.isin, l.side, l.quantity, l.market, l.currency,
-      l.broker_code, l.trade_date, ROUND(l.quantity * l.exec_price, 2) AS gross_amount,
+      l.broker_code, l.trade_date,
+      CAST(ROUND(CAST(l.quantity * l.exec_price AS NUMERIC(38, 10)), 2) AS DOUBLE) AS gross_amount,
       m.status, m.break_type, m.detail
     FROM "postrade"."view_trade_legs" AS l
     JOIN "postrade"."trade_match" AS m ON m.trade_ref = l.trade_ref
@@ -377,7 +378,8 @@ views:
       r.cutoff_minutes - CAST(EXTRACT(EPOCH FROM ((SELECT k.as_at FROM "postrade"."desk_clock" AS k)
         - CAST(s.trade_date AS TIMESTAMP))) AS INTEGER) / 60 AS minutes_to_cutoff,
       r.cutoff_rule, s.currency, s.gross_amount,
-      CAST(ROUND(s.gross_amount * r.penalty_bp_per_day / 10000, 2) AS DOUBLE) AS penalty_per_day,
+      CAST(ROUND(CAST(s.gross_amount * r.penalty_bp_per_day / 10000 AS NUMERIC(38, 10)), 2) AS DOUBLE)
+        AS penalty_per_day,
       r.penalty_basis
     FROM "postrade"."view_trade_status" AS s
     JOIN "postrade"."settlement_rules" AS r ON r.market = s.market

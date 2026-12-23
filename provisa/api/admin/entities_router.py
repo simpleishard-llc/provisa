@@ -29,6 +29,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from fastapi import APIRouter, Query, Request
+from sqlalchemy import select
 
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.view_domains import in_view, selection
@@ -41,7 +42,9 @@ from provisa.api.admin.capabilities import (
 from provisa.api.engine_error_names import client_value
 from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
+from provisa.compiler.naming import model_column_name
 from provisa.compiler.sql_types import is_integer_type
+from provisa.core.repositories.glossary import table_label
 from provisa.entities import groundings, store
 from provisa.entities.crosswalk_store import check_crosswalks
 from provisa.entities.model import (
@@ -56,7 +59,7 @@ from provisa.entities.weights import explain
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from provisa.core.database import Connection, Database
 
@@ -88,6 +91,15 @@ def _refused(exc: Exception) -> ApiError:
         return error
     assert isinstance(exc, UnknownRule)
     return ApiError(400, exc.code, str(exc), rule=exc.rule)
+
+
+async def _refused_to(request: Request, conn: "Connection", exc: Exception) -> ApiError:
+    """:func:`_refused`, naming an entity's aliases only to a caller shown them."""
+    from provisa.api._entity_admission import refusal_told
+
+    if isinstance(exc, EntityRefused):
+        exc = await refusal_told(conn, request.state.role, exc)
+    return _refused(exc)
 
 
 async def _servable(conn: "Connection") -> None:
@@ -264,7 +276,9 @@ def _attribute_survivorship(value: Any) -> dict[str, str] | None:
     return value
 
 
-def _attributes(columns: list[dict], allowed: frozenset[str] | None) -> dict[str, Any]:
+async def _attributes(
+    conn: "Connection", columns: list[dict], allowed: frozenset[str] | None
+) -> dict[str, Any]:
     """REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the entity's attributes, derived
     from its term, each with its survivorship rule and the columns holding it the caller may name,
     and how many columns of each it may not."""
@@ -295,6 +309,12 @@ def _attributes(columns: list[dict], allowed: frozenset[str] | None) -> dict[str
             )
         else:
             held["hidden_columns"] += 1
+    named = [c for held in by_name.values() for c in held["columns"]]
+    aliases = await groundings.served_aliases(
+        conn, [(c["table_id"], c["column_name"]) for c in named]
+    )
+    for c in named:
+        c.update(aliases[(c["table_id"], c["column_name"])])
     return {"attributes": [by_name[k] for k in sorted(by_name)]}
 
 
@@ -306,6 +326,16 @@ async def _alias_lists(
     its table's domain; one it cannot read is kept in its place, unnamed (``hidden``), so an edit
     sends it back unchanged."""
     places = await store.alias_list_places(conn, entity["alias_lists"])
+    aliases = await groundings.served_aliases(
+        conn,
+        [
+            (int(a["table_id"]), column)
+            for a in entity["alias_lists"]
+            if int(a["table_id"]) in places
+            for column in (a["canonical_column"], a["alias_column"], a["score_column"])
+            if column is not None
+        ],
+    )
     out: list[dict] = []
     for a in entity["alias_lists"]:
         place = places.get(int(a["table_id"]))
@@ -320,6 +350,13 @@ async def _alias_lists(
         def address(column: str | None, table: str = table) -> str | None:
             return None if column is None else f"{table}.{column}"
 
+        def shown_as(column: str | None, place: Any = place) -> str | None:
+            if column is None:
+                return None
+            named = aliases[(place.id, column)]
+            label = table_label(place.domain_id, place.table_name, named["alias"])
+            return f"{label}.{model_column_name(column, named['column_alias'])}"
+
         out.append(
             {
                 **held,
@@ -329,6 +366,13 @@ async def _alias_lists(
                 "canonical": address(a["canonical_column"]),
                 "alias": address(a["alias_column"]),
                 "score": address(a["score_column"]),
+                # As a person reads them: each by the name SQL serves it by. An address, which an
+                # edit sends back, names the registered table and column.
+                "shown": {
+                    "canonical": shown_as(a["canonical_column"]),
+                    "alias": shown_as(a["alias_column"]),
+                    "score": shown_as(a["score_column"]),
+                },
             }
         )
     return out
@@ -359,8 +403,42 @@ async def _crosswalks(
         shown = all(
             t is not None and (allowed is None or t.split(".", 1)[0] in allowed) for t in tables
         )
-        out.append({**named, "hidden": False} if shown else {**stored, "hidden": True})
+        if not shown:
+            out.append({**stored, "hidden": True})
+            continue
+        out.append({**named, "hidden": False, "shown": await _crosswalk_shown(conn, named)})
     return out
+
+
+async def _crosswalk_shown(conn: "Connection", named: dict) -> dict[str, Any]:
+    """An adapter's tables and columns as a person reads them, each by the name SQL serves it by.
+    Its addresses, which an edit sends back, name the registered ones."""
+    own = int(named["table_id"])
+    columns = ("golden_column", "system_column", "key_column")
+    aliases = await groundings.served_aliases(conn, [(own, named[c]) for c in columns])
+    tables = await groundings.table_aliases(
+        conn, [own, *(int(m["table_id"]) for m in named["mappings"])]
+    )
+
+    def shown_as(address: str, table_id: int) -> str:
+        domain_id, table_name = address.split(".", 1)
+        return table_label(domain_id, table_name, tables[table_id])
+
+    return {
+        "table": shown_as(named["table"], own),
+        **{
+            c: model_column_name(named[c], aliases[(own, named[c])]["column_alias"])
+            for c in columns
+        },
+        "mappings": [
+            {
+                "system": m["system"],
+                "source_table": m["source_table"],
+                "table": shown_as(m["table"], int(m["table_id"])),
+            }
+            for m in named["mappings"]
+        ],
+    }
 
 
 def _public(entity: dict) -> dict:
@@ -551,10 +629,13 @@ async def alias_conflicts(request: Request) -> dict:
 
     def admits(row: dict) -> bool:
         # Whether an alias maps to two names is judged over every domain and alias list feeding
-        # the entity: shown only to a reader of every one of them.
-        return reads.table(
-            row["entity"], row["domain_id"], row["table_name"], ALIASED
-        ) and reads.entity(row["entity"], ALIASED)
+        # the entity: shown only to a reader of every one of them; and a name a steward's alias
+        # alone gives, where the entity's aliases are.
+        return (
+            reads.table(row["entity"], row["domain_id"], row["table_name"], ALIASED)
+            and reads.entity(row["entity"], ALIASED)
+            and (not row["stewards"] or reads.aliases(row["entity"]))
+        )
 
     out = _reached(rows, allowed, None, "conflicts", admits)
     await reads.approved("ENTITY CONFLICTS")
@@ -673,15 +754,27 @@ async def _term_listing(
     # The entity a foreign key references: the term's, named after it (store.create_entity).
     referenced = entity or await groundings.term_name(conn, term_id)
     shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+    aliases = await groundings.served_aliases(
+        conn, [(r["table_id"], r["column_name"]) for r in (*shown, *fks.values())]
+    )
 
     def reference(r: dict) -> dict | None:
         fk = fks.get((r["table_id"], r["column_name"]))
-        return None if fk is None else {"entity": referenced, **fk}
+        if fk is None:
+            return None
+        return {"entity": referenced, **fk, **aliases[(fk["table_id"], fk["column_name"])]}
 
     return {
         "term_id": term_id,
         "entity": entity,
-        "groundings": [_grounding_row(r, entity, reference(r)) for r in shown],
+        "groundings": [
+            {
+                **_grounding_row(r, entity, reference(r)),
+                # The names SQL serves its table and column by, which the pages show.
+                **aliases[(r["table_id"], r["column_name"])],
+            }
+            for r in shown
+        ],
         "kinds": await groundings.known_kinds(conn),
         "hidden_groundings": len(rows) - len(shown),
     }
@@ -766,7 +859,7 @@ async def confirm_grounding(request: Request, table_id: int, column_name: str) -
                 fed = await _confirm(c, table_id, column_name, payload, by)
                 await _servable(c)
         except EntityRefused as exc:
-            raise _refused(exc) from exc
+            raise await _refused_to(request, c, exc) from exc
         except ModelNotServable as exc:
             raise _unservable(exc) from exc
     await _entity_tables.after_grounding_change(set(fed))
@@ -873,8 +966,61 @@ async def carry_out_request(info: Any, payload: dict) -> Any:
     )
 
 
+def _exclusion_row(e: dict, allowed: frozenset[str] | None, reads: Any) -> dict:
+    """An exclusion as the entity's page shows it: a link's place only to a caller reaching its
+    domain, and its raw value only where the caller reads the column it came from whole
+    (REQ-2281, amended 2026-12-14); otherwise it is counted as hidden."""
+    named = (
+        e["domain_id"] is None
+        or (allowed is None or e["domain_id"] in allowed)
+        and (
+            e["raw_value"] is None
+            or reads.named(e["domain_id"], e["table_name"], [e["column_name"]])
+        )
+    )
+    return {
+        **{k: e[k] for k in ("id", "hub_key", "reason", "excluded_by", "reversed")},
+        "reversal_reason": e["reversal_reason"],
+        **(
+            {k: e[k] for k in ("domain_id", "table_name", "column_name", "raw_value")}
+            if named
+            else {"domain_id": None, "hidden": True}
+        ),
+    }
+
+
+async def _place_aliases(
+    conn: "Connection", places: "Iterable[tuple[str | None, str | None, str | None]]"
+) -> dict[tuple[str | None, str | None, str | None], dict[str, str | None]]:
+    """The names SQL serves each place's table and column by, by the place (domain, table, column).
+    A link or an exclusion keeps the place it came from after the table is gone, which then has no
+    alias, as the place of a whole key's exclusion, which names none, has none."""
+    from provisa.core.schema_org import registered_tables
+
+    wanted = set(places)
+    ids = {
+        (r.domain_id, r.table_name): r.id
+        for r in (
+            await conn.execute_core(
+                select(
+                    registered_tables.c.id,
+                    registered_tables.c.domain_id,
+                    registered_tables.c.table_name,
+                ).where(registered_tables.c.table_name.in_({p[1] for p in wanted}))
+            )
+        ).fetchall()
+    }
+    held = {p: (ids[p[:2]], cast(str, p[2])) for p in wanted if p[:2] in ids}
+    aliases = await groundings.served_aliases(conn, held.values())
+    return {
+        p: aliases[held[p]] if p in held else {"alias": None, "column_alias": None} for p in wanted
+    }
+
+
 @router.get("/{name}")
 async def get_entity(request: Request, name: str) -> dict:
+    from provisa.api._entity_admission import kept_reads
+
     _require_reader(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
@@ -888,16 +1034,35 @@ async def get_entity(request: Request, name: str) -> dict:
         except EntityRefused as exc:
             # REQ-2281 (amended 2026-12-04): an alias stored before aliases kept their own text
             # is refused by name, answered with its code and the aliases to remove.
-            raise _refused(exc) from exc
+            raise await _refused_to(request, c, exc) from exc
         exclusions = await store.exclusions(c, name)
         columns = await groundings.entity_sources(c, name)
+        attributes = await _attributes(c, columns, allowed)
         listing = await _term_listing(c, entity["term_id"], allowed)
         alias_lists = await _alias_lists(c, entity, allowed)
         crosswalks = await _crosswalks(c, entity, allowed)
+        reads = await kept_reads(c, request.state.role)
+        placed = await _place_aliases(
+            c, [(e["domain_id"], e["table_name"], e["column_name"]) for e in exclusions]
+        )
+    excluded = [
+        {
+            **row,
+            **(
+                placed[(e["domain_id"], e["table_name"], e["column_name"])]
+                if "table_name" in row
+                else {}
+            ),
+        }
+        for e, row in ((e, _exclusion_row(e, allowed, reads)) for e in exclusions)
+    ]
+    # REQ-2281 (amended 2026-12-14): an alias may be a value of any of the entity's sources.
+    named = aliases if reads.aliases(name) else []
+    await reads.approved("ENTITY EXCLUSIONS")
     return {
         **_public(entity),
         **_feeding(columns, allowed),
-        **_attributes(columns, allowed),
+        **attributes,
         "groundings": listing["groundings"],
         "hidden_groundings": listing["hidden_groundings"],
         "kinds": listing["kinds"],
@@ -909,23 +1074,13 @@ async def get_entity(request: Request, name: str) -> dict:
                 "negative": a["negative"],
                 "reason": a["reason"],
             }
-            for a in aliases
+            for a in named
         ],
+        # REQ-2281: how many are withheld, unless the entity's disclosure hides even that.
+        "hidden_aliases": (len(aliases) - len(named) if entity["disclosure"] == "count" else None),
         "alias_lists": alias_lists,
         "crosswalks": crosswalks,
-        "exclusions": [
-            {
-                **{k: e[k] for k in ("id", "hub_key", "reason", "excluded_by", "reversed")},
-                "reversal_reason": e["reversal_reason"],
-                # A link's place is named only to a caller reaching its domain.
-                **(
-                    {k: e[k] for k in ("domain_id", "table_name", "column_name", "raw_value")}
-                    if e["domain_id"] is None or allowed is None or e["domain_id"] in allowed
-                    else {"domain_id": None, "hidden": True}
-                ),
-            }
-            for e in exclusions
-        ],
+        "exclusions": excluded,
     }
 
 
@@ -986,7 +1141,25 @@ async def entity_references(request: Request, name: str) -> dict:
         sees_column=_input_judge(request),
         disclosure=entity["disclosure"],
     )
+    async with pool.acquire() as conn:
+        names = await _place_aliases(
+            cast("Connection", conn),
+            [
+                (domain, table, column)
+                for domain, by_table in seen.grouped.items()
+                for table, by_column in by_table.items()
+                for column in by_column
+            ],
+        )
     return {
+        # The names SQL serves the tables and columns of ``references`` by, under the same keys.
+        "names": {
+            domain: {
+                table: {column: names[(domain, table, column)] for column in by_column}
+                for table, by_column in by_table.items()
+            }
+            for domain, by_table in seen.grouped.items()
+        },
         "references": {
             domain: {
                 table: {
@@ -1115,7 +1288,7 @@ async def create_entity(request: Request) -> dict:
                 await _refuse_kinds_without_rules(c, name)
                 await _servable(c)
         except (EntityRefused, UnknownRule) as exc:
-            raise _refused(exc) from exc
+            raise await _refused_to(request, c, exc) from exc
         except ModelNotServable as exc:
             raise _unservable(exc) from exc
     await _entity_tables.after_grounding_change({name})
@@ -1177,7 +1350,7 @@ async def update_entity(request: Request, name: str) -> dict:
                 await _refuse_kinds_without_rules(c, name)
                 await _servable(c)
         except (EntityRefused, UnknownRule) as exc:
-            raise _refused(exc) from exc
+            raise await _refused_to(request, c, exc) from exc
         except ModelNotServable as exc:
             raise _unservable(exc) from exc
     return {"name": name}
@@ -1217,7 +1390,7 @@ async def name_explanation(request: Request, name: str, a: str, b: str) -> dict:
     the caller reaches whose names it reads as they are. A name no such domain holds is refused by
     name."""
     from provisa.api import _entity_tables
-    from provisa.api._entity_admission import WEIGHED, kept_reads
+    from provisa.api._entity_admission import WEIGHED, built_as_told, kept_reads
 
     _require_reader(request)
     allowed = allowed_domains_request(request)
@@ -1225,7 +1398,8 @@ async def name_explanation(request: Request, name: str, a: str, b: str) -> dict:
     async with pool.acquire() as conn:
         c = cast("Connection", conn)
         try:
-            built = await store.entity_for_build(c, name)
+            # REQ-2281 (amended 2026-12-14): as the name it stands for to a role shown the aliases.
+            built = await built_as_told(c, request.state.role, name)
             pair = [
                 built.aliases.get(n, n)
                 for n in [await store._normalized(c, list(built.name_rules), v) for v in (a, b)]
@@ -1391,7 +1565,8 @@ async def refresh_entity(request: Request, name: str) -> dict:
     except EntityRefused as exc:
         # The refresh builds each entity from the store, which refuses aliases it cannot fold
         # (entity.alias_without_text, entity.aliases_fold_together): answered by code and name.
-        raise _refused(exc) from exc
+        async with pool.acquire() as conn:
+            raise await _refused_to(request, cast("Connection", conn), exc) from exc
     except EntityRefreshFailed as exc:
         # REQ-2281: the failure is the entity's scan status (failed, with its error), answered
         # by name with it.

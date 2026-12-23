@@ -1903,12 +1903,12 @@
         "description": "Die Begriffe der Vorschrift sind in 31 CFR 1010.100 definiert: Person, Geschäftstag, Finanzinstitut, Structuring. Jede Definition ist eine eigene Passage, daher kommt jeder Begriff mit dem Absatz, der ihn definiert."
       },
       "banksecrecyLibrary": {
-        "title": "Beim Modell behalten",
-        "description": "Beim Build der Demo wurde jedes gescannte Dokument behalten, sodass die Vorschrift als gesteuerte Referenz beim Modell bleibt: Polly und die Agenten der Organisation zitieren ihre Passagen, wenn sie antworten."
+        "title": "Die Vorschrift, als Dokument behalten",
+        "description": "Begriffe finden hat jede gelesene Vorschrift unter Dokumente behalten; dies ist 31 CFR 1010.311. In dieser Geschichte ist ein Dokument die Quelle: In seinen Passagen wurden die Begriffe des Gesetzes gefunden, Polly zitiert diese Passagen, wenn es antwortet, und das Dokument wird erneut gelesen, wenn sich die Vorschrift ändert."
       },
       "banksecrecyGrounded": {
         "title": "Die Begriffe des Gesetzes, verankert",
-        "description": "Transaction in currency ist der Begriff der Vorschrift. Die Bargeldtransaktion der Bank ist eine Art davon, also erreicht der Begriff die Tabelle cash_transactions. Person erreicht so die Kunden, und ein Finanzinstitut erreicht die Filialen der Bank."
+        "description": "Transaction in currency ist ein Begriff, den der Scan in der Vorschrift gefunden hat. Die Bargeldtransaktion der Bank ist eine Art davon, also erreicht der Begriff die Tabelle cash_transactions. Person erreicht so die Kunden, und ein Finanzinstitut erreicht die Filialen der Bank."
       },
       "banksecrecyBusinessDay": {
         "title": "Geschäftstag, auf seiner Spalte",
@@ -2144,7 +2144,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "Die Muttergesellschaften laut GLEIF",
-        "description": "<strong>CONSOLIDATED_BY</strong> verbindet jede GLEIF-Einheit mit der Einheit, die sie direkt konsolidiert, vom LEI des Kindes zum LEI der Mutter. Die Art ist Hierarchie: HSBC Bank USA führt über HSBC USA Inc. und zwei Holdinggesellschaften zu HSBC Holdings plc."
+        "description": "<strong>CHILD_OF</strong> verbindet jede GLEIF-Einheit mit der Einheit, die sie direkt konsolidiert, vom LEI des Kindes zum LEI der Mutter. Die Art ist Hierarchie: HSBC Bank USA führt über HSBC USA Inc. und zwei Holdinggesellschaften zu HSBC Holdings plc."
       },
       "realcustomersGlobalId": {
         "title": "Der LEI, ein globaler Identifikator",

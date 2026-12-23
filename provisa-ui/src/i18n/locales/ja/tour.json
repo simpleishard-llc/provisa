@@ -1903,12 +1903,12 @@
         "description": "規則の言葉は 31 CFR 1010.100 で定義されています：人、営業日、金融機関、ストラクチャリング。定義はそれぞれ独立したパッセージなので、各用語はそれを定義する段落とともに提示されます。"
       },
       "banksecrecyLibrary": {
-        "title": "モデルと共に保持",
-        "description": "デモのビルドはスキャンした各ドキュメントを保持するため、規制は管理された参照としてモデルと共に残ります。Polly と組織のエージェントは、回答するときにその一節を引用します。"
+        "title": "文書として保持された規則",
+        "description": "用語の検出は、読んだ各規則を「ドキュメント」に保持しました。これが 31 CFR 1010.311 です。このストーリーでは文書が出典です。法律の用語はその一節から見つかり、Polly は回答するときにその一節を引用し、規則が変わると文書は読み直されます。"
       },
       "banksecrecyGrounded": {
         "title": "法律の言葉をデータに結び付ける",
-        "description": "Transaction in currency は規則の用語です。銀行の現金取引はその一種なので、この用語は cash_transactions テーブルに到達します。同様に「人」は顧客に、「金融機関」は銀行の支店に到達します。"
+        "description": "Transaction in currency は、スキャンが規則の中で見つけた用語です。銀行の現金取引はその一種なので、この用語は cash_transactions テーブルに到達します。同様に「人」は顧客に、「金融機関」は銀行の支店に到達します。"
       },
       "banksecrecyBusinessDay": {
         "title": "営業日、その列に",
@@ -2144,7 +2144,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "GLEIF の親会社",
-        "description": "<strong>CONSOLIDATED_BY</strong> は各 GLEIF 法人を、それを直接連結する法人に、子の LEI から親の LEI へと結びます。種類は階層です。HSBC Bank USA は HSBC USA Inc. と二つの持株会社を経て HSBC Holdings plc に至ります。"
+        "description": "<strong>CHILD_OF</strong> は各 GLEIF 法人を、それを直接連結する法人に、子の LEI から親の LEI へと結びます。種類は階層です。HSBC Bank USA は HSBC USA Inc. と二つの持株会社を経て HSBC Holdings plc に至ります。"
       },
       "realcustomersGlobalId": {
         "title": "LEI、グローバル識別子",

@@ -36,6 +36,7 @@ The pipeline's raw-SQL and compiled stages both call these two, nothing else."""
 
 from __future__ import annotations
 
+import functools
 import hashlib
 from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, Any
@@ -456,7 +457,7 @@ def _views_read_here(
 ) -> dict[str, str]:
     """``views_read`` stopping at a view in ``home_copies`` (another region keeps it): what its
     SQL reads is read there."""
-    from provisa.compiler.view_expand import parsed_view, read_views  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view, read_views, readable_view  # noqa: PLC0415
 
     read: dict[str, str] = {}
     # The statement is read as it is, never changed here (REQ-913).
@@ -465,6 +466,7 @@ def _views_read_here(
         here = pending.pop()
         for view in sorted(read_views(here, view_sql_map, names=names) - read.keys()):
             read[view] = view_sql_map[view]
+            readable_view(read[view])  # one whose names cannot be bound is refused here
             if view not in home_copies:
                 pending.append(parsed_view(view_sql_map[view]))
     return {view: read[view] for view in view_sql_map if view in read and view not in home_copies}
@@ -703,6 +705,7 @@ def _definitions(view_sql_map: dict[str, str], state: Any) -> dict[str, str]:
 
 def _built_definitions(view_sql_map: dict[str, str], state: Any) -> _Definitions:
     """:func:`_definitions` where some view is read from its store: its build's SQL for each."""
+    from provisa.compiler.view_expand import lowered_view  # noqa: PLC0415
     from provisa.mv.view_inputs import InputUnresolved, model_definition  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
@@ -720,7 +723,13 @@ def _built_definitions(view_sql_map: dict[str, str], state: Any) -> _Definitions
             definitions[view] = sql  # REQ-2282: Provisa's own, over its system tables
             continue
         try:
-            definitions[view] = model_definition(view, sql, state.view_context, commands)
+            definitions[view] = lowered_view(
+                view,
+                sql,
+                functools.partial(
+                    model_definition, view, ctx=state.view_context, commands=commands
+                ),
+            )
         except InputUnresolved as unresolved:
             refused[view] = unresolved
     return _Definitions(definitions, refused)
@@ -757,14 +766,18 @@ def defined_through(
 
 
 def _lowered_definition(mv: "MVDefinition", state: Any) -> str:
+    """``mv``'s own SQL lowered; as written, for one whose names cannot be bound."""
     from provisa.compiler import temp_tables  # noqa: PLC0415
     from provisa.compiler.sql_rewrite import lowered_to_catalog_physical  # noqa: PLC0415
-    from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
+    from provisa.compiler.view_expand import lowered_view, parsed_view  # noqa: PLC0415
+
+    def lower(sql: str) -> str:
+        with temp_tables.outside_sessions():
+            tree = lowered_to_catalog_physical(parsed_view(sql), state.view_context)
+            return tree.sql(dialect="postgres")
 
     assert mv.semantic_sql is not None  # a view's build carries its definition
-    tree = parsed_view(mv.semantic_sql.rstrip().rstrip(";"))
-    with temp_tables.outside_sessions():
-        return lowered_to_catalog_physical(tree, state.view_context).sql(dialect="postgres")
+    return lowered_view(mv.name, mv.semantic_sql.rstrip().rstrip(";"), lower)
 
 
 def _own_definitions(
@@ -825,20 +838,15 @@ def stored_view_sources(state: Any) -> frozenset[str]:
     """The sources read by the views whose stored rows answer a read (REQ-1914), with those of
     every view of the model, as one may read another: none when no view is read so."""
     from provisa.compiler.naming import lowered_catalog  # noqa: PLC0415
-    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical  # noqa: PLC0415
-    from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
 
     stored = (*_bitemporal_reads(state), *_stored_reads(state))
     if not stored:
         return frozenset()
-    bodies: "list[str | exp.Expr]" = [
-        sql for v, sql in state.view_sql_map.items() if v not in stored
-    ]
+    bodies = [sql for v, sql in state.view_sql_map.items() if v not in stored]
     for view in stored:
         mv = build_of(view, state)
         if mv is not None and mv.semantic_sql is not None:
-            tree = parsed_view(mv.semantic_sql.rstrip().rstrip(";"))
-            bodies.append(lowered_to_catalog_physical(tree, state.view_context))
+            bodies.append(_lowered_definition(mv, state))
     read = {table.catalog for body in bodies for table in _input_tables(body)}
     return frozenset(
         sid for sid in state.runtime_sources if lowered_catalog(state.source_catalogs, sid) in read

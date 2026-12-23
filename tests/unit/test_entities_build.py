@@ -25,8 +25,10 @@ from sqlglot import exp
 from provisa.entities.blocking import effective_keys, parse_key, phonetic_expr, validate_keys
 from provisa.entities.build import (
     FOUND_SOURCE,
+    FOUND_UNTOLD,
     AliasList,
     MAX_ROUNDS,
+    STEWARDS_ALIAS,
     BuildTargets,
     Exclusion,
     Grounding,
@@ -42,6 +44,7 @@ from provisa.entities.build import (
 from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.sql_tree import lit, query
 from provisa.entities.weights import DECLARED_M, NameWeight, explain
+from tests.helpers import finishing
 
 TARGETS = BuildTargets(
     obs_ref=lambda domain: exp.table_(f"obs_{domain}", quoted=True),
@@ -127,6 +130,7 @@ def _refresh(
     entity=PARTY,
     domains=None,
     found=(),
+    untold=(),
     alias_lists=(),
 ):
     """One refresh, as the runner runs it: each domain's observations (of ``domains``, or every
@@ -143,7 +147,9 @@ def _refresh(
                 observation_select(entity, listed, d, lists),
             ),
         )
-    resolution = Resolution(entity, listed, list(exclusions), TARGETS, feeding, now=at, found=found)
+    resolution = Resolution(
+        entity, listed, list(exclusions), TARGETS, feeding, now=at, found=found, untold=untold
+    )
     statements = resolution.setup()
     while statements is not None:
         _run(con, statements)
@@ -156,7 +162,7 @@ def _refresh(
         else:
             raise resolution.not_converged()
         statements = resolution.next_stage()
-    _run(con, resolution.finish())
+    _run(con, finishing(resolution))
 
 
 def _hub(con, entity="party"):
@@ -186,6 +192,16 @@ def _weight(con, domain, norm_value, entity="party") -> NameWeight:
 def _score(m: float, u: float) -> float:
     """REQ-2372: a pair's score, m / (m + u)."""
     return m / (m + u)
+
+
+def _name_sources(con, entity="party"):
+    """Each name of ``entity``'s values table with the column it was read from (REQ-2281,
+    amended 2026-12-14: a name is held once per column it was read from)."""
+    return sorted(
+        con.execute(
+            f"SELECT value, source_ref FROM \"values_{entity}\" WHERE role = 'name'"
+        ).fetchall()
+    )
 
 
 def _values(con, role, entity="party"):
@@ -256,7 +272,8 @@ def test_equal_normalized_names_resolve_to_one_hub_row_at_a_lower_score(con):
     score = pytest.approx(_score(DECLARED_M, 1.0))
     assert _links(con, "crm") == [("customers", "name", "Alphabet Inc.", key, score, "name")]
     assert _links(con, "ap") == [("vendors", "vname", "ALPHABET", key, score, "name")]
-    assert _values(con, "name") == [(key, None, "alphabet", False, None)]
+    assert _values(con, "name") == [(key, None, "alphabet", False, None)] * 2
+    assert _name_sources(con) == [("alphabet", "customers.name"), ("alphabet", "vendors.vname")]
 
 
 def test_names_in_other_scripts_resolve_by_their_own_letters(con):
@@ -274,7 +291,11 @@ def test_an_accented_name_resolves_with_its_plain_spelling(con):
     con.execute("INSERT INTO vendors VALUES ('SOCIETE GENERALE')")
     _refresh(con, [_g("crm", "customers", "name", "name"), _g("ap", "vendors", "vname", "name")])
     [(key, *_)] = _hub(con)
-    assert _values(con, "name") == [(key, None, "societe generale", False, None)]
+    assert _values(con, "name") == [(key, None, "societe generale", False, None)] * 2
+    assert _name_sources(con) == [
+        ("societe generale", "customers.name"),
+        ("societe generale", "vendors.vname"),
+    ]
 
 
 def test_a_name_reaching_an_identified_row_scores_below_the_identifier(con):
@@ -314,8 +335,10 @@ def test_rows_are_located_by_their_tables_key_and_a_key_is_never_a_value(con):
         ("customers", "name", "Acme Corp", key)
     ] * 2
     assert {r[1] for r in links} == {"name"}
+    # REQ-2281 (amended 2026-12-14): a name records the column it was read from, as every
+    # other value does, so a reader is shown it only where it reads that column whole.
     stored = con.execute('SELECT DISTINCT role, source_ref FROM "values_party"').fetchall()
-    assert stored == [("name", None)]
+    assert stored == [("name", "customers.name")]
 
 
 def test_an_identity_relationship_merges_the_rows_it_joins(con):
@@ -1143,9 +1166,27 @@ def test_a_found_value_sharing_a_grounded_name_resolves_into_its_hub_row(con):
     _refresh(con, [_g("crm", "customers", "name", "name")], found=[("alphabet", "ALPHABET")])
     [(key, display, *_)] = _hub(con)
     assert display == "Alphabet Inc."
-    assert _values(con, "name") == [(key, None, "alphabet", False, None)]
+    assert _values(con, "name") == [(key, None, "alphabet", False, None)] * 2
+    assert _name_sources(con) == [("alphabet", "customers.name"), ("alphabet", FOUND_SOURCE)]
     # It has no source domain, so no domain's link table holds it.
     assert (FOUND_SOURCE,) not in _all_links(con, "crm")
+
+
+def test_a_found_value_of_no_recorded_text_says_so_and_is_forgotten_once_retired(con):
+    text = Entity("text_person")
+    names = [("ada", "Ada"), ("grace", "Grace")]
+    _refresh(con, [], entity=text, found=names, untold=["ada"])
+    hub = 'SELECT display_name, display_source, norm_name, retired FROM "hub_text_person"'
+    assert sorted(con.execute(hub).fetchall()) == [
+        ("Ada", FOUND_UNTOLD, "ada", False),
+        ("Grace", FOUND_SOURCE, "grace", False),
+    ]
+    # Rejected, it leaves the approved names.
+    _refresh(con, [], entity=text, found=names[1:], untold=["ada"], at="2026-12-01 10:00:00")
+    assert sorted(con.execute(hub).fetchall(), key=str) == [
+        ("Grace", FOUND_SOURCE, "grace", False),
+        (None, None, None, True),
+    ]
 
 
 def test_a_found_value_alone_is_a_hub_row_of_its_own(con):
@@ -1530,7 +1571,7 @@ def test_the_weight_statements_reach_trino_and_postgres():
     entity = Entity(name="party", name_frequency_threshold=0.2, fuzzy_threshold=0.8)
     names = [_g("crm", "customers", "name", "name"), CRM_EMAIL]
     resolution = Resolution(entity, names, [], TARGETS, ["crm"], now="2026-12-02 10:00:00")
-    plan = [*resolution.setup(), *resolution.finish()]
+    plan = [*resolution.setup(), *finishing(resolution)]
     for dialect in ("trino", "postgres"):
         sql = transpiled(plan, dialect)
         assert any("LN(" in s.upper() and "frequency <= 0.2" in s for s in sql)
@@ -1718,7 +1759,7 @@ def test_the_blocking_statements_reach_trino_and_postgres():
     )
     names = [_g("crm", "customers", "name", "name"), CRM_EMAIL]
     resolution = Resolution(entity, names, [], TARGETS, ["crm"], now="2026-12-02 10:00:00")
-    plan = [*resolution.setup(), *resolution.finish()]
+    plan = [*resolution.setup(), *finishing(resolution)]
     for dialect in ("trino", "postgres"):
         sql = transpiled(plan, dialect)
         assert any("HAVING COUNT(*) <= 50" in s for s in sql)
@@ -2089,3 +2130,23 @@ def test_every_link_records_a_rung(con, common):
     entity = Entity(name="party", name_frequency_threshold=0.2, fuzzy_threshold=0.5)
     _refresh(con, common, entity=entity)
     _every_link_has_a_rung(con, "crm", "ap")
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_a_name_a_stewards_alias_alone_gives_an_alias_is_listed_as_the_stewards(con, own):
+    """REQ-2281 (amended 2026-12-23): a column alias's name is its row's own, or the one a
+    steward's alias says that stands for, which only its source tells; one another row holding the
+    alias has as its own is no alias's."""
+    from provisa.entities.build import alias_side
+
+    full = "International Business Machines"
+    _companies(con, rows=[("IBM", "BB"), ("Big Board", "BB"), *([(full, "BB")] if own else [])])
+    _buyers(con, full)
+    _refresh(con, _alias_groundings(), entity=Entity(name="party", aliases={"ibm": full.lower()}))
+    rows = con.execute(
+        "SELECT canonical, source_ref FROM \"aliases_crm\" WHERE entity = 'party'"
+    ).fetchall()
+    assert {name: alias_side(ref) for name, ref in rows} == {
+        "big board": None,
+        full.lower(): None if own else STEWARDS_ALIAS,
+    }

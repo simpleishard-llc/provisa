@@ -824,7 +824,17 @@ def adopt_views(template_org: str, demo_directory: Path) -> bool:
 
 
 async def export_seed(template_org: str, demo_directory: Path) -> None:
-    """Write the template's landed replicas out as the demo's seed (the bundle build)."""
+    """Write the template's landed replicas out as the demo's seed (the bundle build), once its
+    runtime's after-answer pass has run and holding its rebuild lock (build_after_answer.quiesced):
+    the pass's entity view builds drop and make their stage tables in the store copied from."""
+    from provisa.api import build_after_answer
+    from provisa.core.environments import PROD
+
+    async with build_after_answer.quiesced(template_org, PROD):
+        await _export_seed(template_org, demo_directory)
+
+
+async def _export_seed(template_org: str, demo_directory: Path) -> None:
     from provisa.api import demo_region_seed
     from provisa.federation import replica_state
     from provisa.federation.materialize_broker import copy_schema

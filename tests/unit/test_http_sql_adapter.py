@@ -276,7 +276,7 @@ def test_a_kept_read_is_answered_and_recorded_as_python_does(server, records, na
 
 
 def test_a_float_or_decimal_that_is_no_number_is_its_text_and_never_null(server):
-    """REQ-2396, REQ-2171: as GraphQL writes it, by either path, in an array too."""
+    """REQ-1908, REQ-2171: as GraphQL writes it, by either path, in an array too."""
     sql = "SELECT ratio, parts, fare FROM sales.kinds ORDER BY id"
     for answer in (_ask(server, sql, **_PYTHONS), _kept(server, sql)):
         first, second, third = json.loads(answer.body)["data"]["sql"]

@@ -10,17 +10,16 @@
 
 """REQ-2281 (amended 2026-11-30): entities form a graph, its nodes hub rows and its edges typed.
 
-TYPES. REQ-2281 rule 3 (amended 2026-12-03): an edge's type is a confirmed PART_OF or RELATED_TO
-term edge between the two entities' terms (:mod:`provisa.entities.edge_derivation`), served under
-the term edge's alias, else its type's name: a Cypher relationship type read from the from entity
-to the to entity. PART_OF is hierarchical (transitive and acyclic). The closed list of entity
-relationship types, with its inverse names, is retired (REQ-2281 rule 11 and the 2026-12-03
-amendment ENTITY EDGES ARE TERM EDGES WITH AN OPTIONAL ALIAS).
+TYPES. REQ-2281 (amended 2026-12-23, TABLE RELATIONSHIPS ARE THE ENTITY EDGES): an edge's type is
+the related or hierarchical table relationship between the two entities
+(:mod:`provisa.entities.edge_derivation`), under the name the relationship is served under: a
+Cypher relationship type read from the from entity to the to entity. A hierarchical relationship's,
+or one a PART_OF term edge covers, is hierarchical (transitive and acyclic). The closed list of
+entity relationship types, with its inverse names, is retired (REQ-2281 rule 11).
 
-DECLARATIONS (amended 2026-12-03). A registered relationship (a foreign key such as customers.sub
-to customers.id) states edges under the confirmed term edge its kind and its ends' terms meet
-(:mod:`provisa.entities.edge_derivation`), from the row's end to the referenced end, or the other
-way round where the term edge reads from the referenced end (``Typing.inverted``).
+DECLARATIONS. A registered relationship (a foreign key such as customers.sub to customers.id)
+states edges from its source end to its target end: from the row's end to the referenced end, or the
+other way round where the relationship is declared from the referenced end (``Typing.inverted``).
 
 EDGES. Each source domain keeps the edges it states in its own entity edge table: a from hub key,
 a type, a to hub key, a score, an origin (declared, found or curated), its source domain and row,
@@ -39,7 +38,7 @@ MENTIONS (rule 13). A document is an entity like any other, grounded on the tabl
 mention the text scanner found in a document's text is an edge of the reserved type
 :data:`MENTIONS` from the document's hub row to the hub row it names, with origin ``found`` and the
 mention's score, span and spelling (:class:`MentionSource`, :func:`mention_statements`). It comes
-from no term edge and proposes none.
+from no table relationship.
 """
 
 # Requirements: REQ-2281
@@ -66,10 +65,14 @@ from provisa.entities.sql_tree import (
     func,
     in_list,
     insert,
+    join,
     lit,
+    matched_name,
     names,
+    neq,
     null_of,
     or_all,
+    query,
     quoted_col,
     row_key_expr,
     select,
@@ -105,7 +108,7 @@ EDGE_COLUMNS: tuple[tuple[str, str], ...] = (
 DECLARED_COLUMNS = tuple(c for c in EDGE_COLUMNS if c[0] not in ("span", "spelling"))
 
 #: REQ-2281 rule 13: the reserved type of the edge from a document entity's hub row to the hub row
-#: its text mentions: the one entity edge type that comes from no term edge.
+#: its text mentions: the one entity edge type no table relationship states.
 MENTIONS = "MENTIONS"
 
 #: What joins a source row's values in ``source_row``: a character no identifier value holds.
@@ -115,9 +118,9 @@ ROW_SEPARATOR = "␟"
 @dataclass(frozen=True)
 class EdgeType:
     """A relationship type entity edges are built and served under, between one pair of entities:
-    a confirmed term edge's alias, else its type (:mod:`provisa.entities.edge_derivation`). One
-    name may type edges between several pairs (RELATED_TO between any two entities); a type is
-    its name and its two entities. ``hierarchical``: a PART_OF term edge's (REQ-2281 rule 3)."""
+    the name of the table relationship stating them (:mod:`provisa.entities.edge_derivation`). One
+    name may type edges between several pairs; a type is its name and its two entities.
+    ``hierarchical``: a hierarchical relationship's, or one a PART_OF term edge covers."""
 
     name: str
     from_entity: str
@@ -533,9 +536,60 @@ def _links(entity: str, link_tables: Iterable[exp.Table]) -> exp.Query:
     )
 
 
-def _located(end: EdgeEnd, links: str, value: str) -> exp.Expr:
-    """The links ``links`` of the row a foreign key's value ``value`` (an observation's) refers to:
-    by the row's key, or through the referenced column's role in its kind."""
+def _matched_links(entity: Entity, links: exp.Query, alias_tables: list[exp.Table]) -> exp.Query:
+    """``links`` with, beside each name's link, one of the name an alias matches it as, where that
+    is another: the steward's of ``entity``, then the one its column aliases and alias lists give
+    (``alias_tables``: each domain's column alias table), as the build matched it
+    (``build.Resolution._column_aliases``). REQ-2281 (amended 2026-12-23): a link records its row's
+    own value alone, so a foreign key holding the name an alias stands for finds its row here, and
+    the edge it states holds neither."""
+    if not entity.aliases and not alias_tables:
+        return links
+    named = select(
+        [
+            *(col(c) for c in _LINK_COLUMNS),
+            aliased(matched_name(entity, col("norm_value")), "stood_for"),
+        ],
+        derived(links.copy(), "k"),
+        where=eq(col("role"), lit("name")),
+    )
+    matched: exp.Expr = col("stood_for", "n")
+    joins: list[exp.Join] = []
+    if alias_tables:
+        listed = union_all(
+            [
+                select(
+                    [col("alias"), col("canonical")],
+                    table.copy(),
+                    # One that maps to two names resolves to neither.
+                    where=and_all(
+                        [eq(col("entity"), lit(entity.name)), eq(col("conflict"), exp.false())]
+                    ),
+                )
+                for table in sorted(set(alias_tables), key=_table_order)
+            ]
+        )
+        # One row an alias, however many columns and domains list it: none multiplies an edge.
+        one = query(
+            [col("alias"), aliased(func("min", col("canonical")), "canonical")],
+            derived(listed, "a"),
+            group=[col("alias")],
+        )
+        joins = [join(derived(one, "p"), eq(col("alias", "p"), col("stood_for", "n")), side="LEFT")]
+        matched = func("coalesce", col("canonical", "p"), matched)
+    others = query(
+        [aliased(matched, c) if c == "norm_value" else col(c, "n") for c in _LINK_COLUMNS],
+        derived(named, "n"),
+        joins=joins,
+        where=neq(matched.copy(), col("norm_value", "n")),
+    )
+    return union_all([links, others])
+
+
+def _located(end: EdgeEnd, entity: Entity, links: str, value: str) -> exp.Expr:
+    """The links ``links`` of the row of ``entity`` a foreign key's value ``value`` (an
+    observation's) refers to: by the row's key, or through the referenced column's role in its
+    kind, a name as the one a steward's alias says it stands for."""
     if end.role == KEY_END:
         return eq(col("row_key", links), col(value, "e"))
     space = (
@@ -547,7 +601,10 @@ def _located(end: EdgeEnd, links: str, value: str) -> exp.Expr:
         [
             eq(col("role", links), lit(end.role)),
             space,
-            eq(col("norm_value", links), col(value, "e")),
+            eq(
+                col("norm_value", links),
+                matched_name(entity, col(value, "e")) if end.role == "name" else col(value, "e"),
+            ),
         ]
     )
 
@@ -557,6 +614,8 @@ def _typing_edges(
     typing: Typing,
     obs_table: exp.Table,
     link_tables: Mapping[str, list[exp.Table]],
+    entities: Mapping[str, Entity],
+    alias_tables: Mapping[str, list[exp.Table]],
 ) -> exp.Select:
     """The edges ``source`` states under ``typing``: each source row's hub row (through its
     entity's links of the row) to the hub row of the value its foreign key holds (the row it
@@ -565,12 +624,20 @@ def _typing_edges(
     junction's first end is located as its other is, and each of its rows is one edge between two
     hub rows however many links resolve them (REQ-2281 rule 4), scored by the best."""
     junction = source.junction
-    end_on = _located(source.end, "t", "end_value")
+    end_on = _located(source.end, entities[source.end_entity], "t", "end_value")
     near_on = (
         eq(col("row_key", "f"), col("row_key", "e"))
         if junction is None
-        else _located(junction.end, "f", "row_key")
+        else _located(junction.end, entities[source.row_entity], "f", "row_key")
     )
+
+    def links(name: str, end: EdgeEnd | None) -> exp.Query:
+        """The links of entity ``name`` its ``end`` is found among (None: by its row's key)."""
+        own = _links(name, link_tables[name])
+        if end is None or end.role != "name":
+            return own
+        return _matched_links(entities[name], own, alias_tables.get(name, []))
+
     row_hub, end_hub = col("hub_key", "f"), col("hub_key", "t")
     from_key, to_key = (end_hub, row_hub) if typing.inverted else (row_hub, end_hub)
     where: exp.Expr = eq(col("source_ref", "e"), lit(source.source_ref))
@@ -597,10 +664,10 @@ def _typing_edges(
         observations,
         joins=[
             (
-                derived(_links(source.row_entity, link_tables[source.row_entity]), "f"),
+                derived(links(source.row_entity, None if junction is None else junction.end), "f"),
                 near_on,
             ),
-            (derived(_links(source.end_entity, link_tables[source.end_entity]), "t"), end_on),
+            (derived(links(source.end_entity, source.end), "t"), end_on),
         ],
         where=where,
         distinct=junction is None,
@@ -627,12 +694,15 @@ def edge_statements(
     edge_table: exp.Table,
     obs_table: exp.Table,
     link_tables: Mapping[str, list[exp.Table]],
+    entities: Mapping[str, Entity],
+    alias_tables: Mapping[str, list[exp.Table]],
     exclusions: Iterable[EdgeExclusion] = (),
     hub_exclusions: Iterable[Exclusion] = (),
 ) -> list[exp.Expr]:
     """Replace the declared edges of domain ``domain_id``'s edge table ``edge_table`` with those
     its declarations state, read from its edge observations ``obs_table`` and the link tables
-    ``link_tables`` (by entity) of the store. Edges of another origin stay; an excluded edge, and
+    ``link_tables`` (by entity) of the store, a name matched through the aliases of ``entities`` and
+    of the column alias tables ``alias_tables`` (by entity). Edges of another origin stay; an excluded edge, and
     every edge of an excluded hub row, is never written."""
     out: list[exp.Expr] = [
         create_table(edge_table.copy(), EDGE_COLUMNS),
@@ -640,7 +710,7 @@ def edge_statements(
     ]
     mine = [s for s in sources if s.domain_id == domain_id]
     parts = [
-        _typing_edges(s, typing, obs_table, link_tables)
+        _typing_edges(s, typing, obs_table, link_tables, entities, alias_tables)
         for s in mine
         for typing in s.typings
         if link_tables.get(s.row_entity) and link_tables.get(s.end_entity)

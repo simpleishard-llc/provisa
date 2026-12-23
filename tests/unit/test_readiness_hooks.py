@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import gc
 import logging
+import sys
 import threading
 from types import SimpleNamespace
 
@@ -180,6 +181,9 @@ async def test_the_warmup_read_takes_a_client_requests_path_to_a_source(monkeypa
     monkeypatch.setattr(endpoint, "router", router)
     monkeypatch.setattr(registry_view, "registered_sources", _registered)
     monkeypatch.setattr(strategy, "engine_attaches_source", lambda _engine, s: s.id == "files")
+    # What a person's query writes its span attributes with: this read has no person.
+    monkeypatch.delitem(sys.modules, "provisa.observability.span_attrs", raising=False)
+    monkeypatch.delattr("provisa.observability.span_attrs", raising=False)
 
     await app_startup._warm_data_query(logging.getLogger("test"))
     assert served == [
@@ -190,6 +194,7 @@ async def test_the_warmup_read_takes_a_client_requests_path_to_a_source(monkeypa
             ORG_ADMIN_ROLE,
         )
     ]
+    assert "provisa.observability.span_attrs" in sys.modules
 
 
 @pytest.mark.asyncio

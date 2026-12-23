@@ -138,7 +138,9 @@
         "not_a_subnet": "請輸入 CIDR 格式的網絡，例如 172.30.250.0/24（{{value}}）。",
         "not_an_address": "請輸入 IP 位址（{{value}}）。",
         "outside_subnet": "協調器的位址必須位於引擎網絡內（{{subnet}}）。",
-        "not_reserved_for_coordinator": "協調器的位址必須位於引擎網絡的下半部分，且在其網關之後（{{subnet}}）。"
+        "not_reserved_for_coordinator": "協調器的位址必須位於引擎網絡的下半部分，且在其網關之後（{{subnet}}）。",
+        "high_security_audit": "高安全模式按「保證」審計級別運作。",
+        "audit_log_off": "在「保證」審計級別下，必須開啟查詢審計記錄。"
       },
       "group": {
         "general": "一般及 HTTP",

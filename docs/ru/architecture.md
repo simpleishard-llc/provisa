@@ -51,9 +51,9 @@ Config YAML → PG Metadata → Federation Catalogs
 | `POST /data/graphql` | GraphQL | Чтение и мутации; хеш APQ принимается через `extensions.persistedQuery` |
 | `POST /data/sql` | SQL | Только чтение; без gate по возможностям (capability) — governance через видимость объектов + RLS + маскирование |
 | `POST /data/query` | Cypher | Только чтение; стандартная роль |
-| `GET /data/nl` | Естественный язык | Переводится в SQL/GraphQL/Cypher в зависимости от типа источника |
+| `POST /query/nl` | Естественный язык | Переводится в SQL/GraphQL/Cypher в зависимости от типа источника |
 | `GET /data/subscribe/{table}` | GraphQL | Поток подписки SSE |
-| `GET /neo4j/...` | Cypher (совместимость с Neo4j) | Прослойка совместимости с HTTP API Neo4j |
+| `POST /db/{database}/query/v2` | Cypher (совместимость с Neo4j) | Прослойка совместимости с HTTP API Neo4j |
 | `POST /admin/graphql` | GraphQL | Admin API (требуется роль superuser/admin) |
 
 Все пути по умолчанию возвращают JSON. `Accept: text/csv`, `application/vnd.apache.parquet`, `application/vnd.apache.arrow.stream` и `application/octet-stream` (сырые бинарные данные) поддерживаются через согласование содержимого (content negotiation). Результаты, превышающие настроенный порог размера, автоматически перенаправляются на подписанный URL S3.

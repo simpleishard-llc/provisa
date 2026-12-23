@@ -19,6 +19,7 @@ import { Modal, type ModalProps } from "@mantine/core";
 import { PanelActionsContext, PanelNoticeContext } from "../list/panelActions";
 import { ModalEscapeContext, ModalFooterContext } from "./modalFooter";
 import { isFormContent } from "./formDialog";
+import { dialogOpened } from "./openedDialogs";
 import { inPolly, POLLY_ATTR, POLLY_DIALOG_Z, POLLY_PANEL_SHARD } from "./pollyLayer";
 
 export interface ModalLayoutProps extends ModalProps {
@@ -80,6 +81,11 @@ export function ModalLayout({
   const root = useRef<HTMLDivElement | null>(null);
   const own = typeof classNames === "object" && classNames !== null ? classNames : {};
   const { opened, onClose } = rest;
+
+  // What is drawn over a page's own content, not a dialog itself, closes as a dialog opens.
+  useEffect(() => {
+    if (opened) dialogOpened();
+  }, [opened]);
 
   // Escape is handled here, not by Mantine, so a key pressed in Polly (her panel or a dialog she
   // opened) does not close a dialog beneath her. Mantine's check is kept: not while composing, and

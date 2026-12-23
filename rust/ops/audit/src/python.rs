@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
-use crate::{Bounded, Haste, Limits, Queue, Record, Refused};
+use crate::{Bounded, Dropped, Haste, Limits, Queue, Record, Refused};
 
 pyo3::create_exception!(
     provisa._encoders.audit,
@@ -186,6 +186,23 @@ impl PyQueue {
                 Record::Parts(constant, event) => joined(py, &constant, &event),
             })
             .collect()
+    }
+
+    /// The writer's: what an adapter's requests dropped at a full queue since the last call, each as
+    /// (the plan's record, the user, whether served, how many, the first's time, the last's).
+    #[allow(clippy::type_complexity)]
+    fn take_dropped(&self, py: Python<'_>) -> Vec<(Py<PyAny>, String, bool, u64, SystemTime, SystemTime)> {
+        let of = |d: Dropped<Py<PyAny>>| {
+            (
+                d.constant.clone_ref(py),
+                d.user_id.to_string(),
+                d.served,
+                d.count,
+                d.first,
+                d.last,
+            )
+        };
+        self.0.take_dropped().into_iter().map(of).collect()
     }
 
     /// The writer's: `n` drained records are dealt with.

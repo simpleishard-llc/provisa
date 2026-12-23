@@ -317,7 +317,7 @@ function InMenu({ children }: { children: ReactNode }) {
 function AskingToggle({ onSave }: { onSave: () => void }) {
   const [asking, setAsking] = useState(false);
   return (
-    <Popover opened={asking} onChange={setAsking} withinPortal transitionProps={{ duration: 0 }}>
+    <Popover opened={asking} onChange={setAsking} transitionProps={{ duration: 0 }}>
       <Popover.Target>
         <span>
           <PanelToggle
@@ -415,6 +415,55 @@ describe("an action chosen in a detail panel's (...) menu", () => {
     // The popover's own buttons are the popover's: one that finds a problem says so in it.
     fireEvent.click(save);
     expect(onSave).toHaveBeenCalledTimes(1);
+    expect(isOpen()).toBe(true);
+  });
+
+  it("leaves a click on the ground of the form an action opens to the form", () => {
+    room.width = 20;
+    const onToggle = vi.fn();
+    render(
+      <InMenu>
+        <span>
+          <PanelToggle
+            label="Personal data"
+            on={false}
+            tip="Mark it"
+            icon={<span />}
+            onToggle={onToggle}
+            testId="act-ask"
+          />
+          <div data-testid="ask-form">Why?</div>
+        </span>
+      </InMenu>,
+    );
+    const menu = openMenu();
+    fireEvent.click(screen.getByTestId("ask-form"));
+    expect(onToggle).not.toHaveBeenCalled();
+    expect(isOpen()).toBe(true);
+    // The action's name still runs it, once.
+    fireEvent.click(within(menu).getByText("Personal data"));
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not run a disabled action from its name", () => {
+    room.width = 20;
+    const onToggle = vi.fn();
+    render(
+      <InMenu>
+        <PanelToggle
+          label="Exclude"
+          on={false}
+          tip="Not now"
+          icon={<span />}
+          onToggle={onToggle}
+          disabled
+          testId="act-toggle"
+        />
+      </InMenu>,
+    );
+    const menu = openMenu();
+    fireEvent.click(within(menu).getByText("Exclude"));
+    expect(onToggle).not.toHaveBeenCalled();
     expect(isOpen()).toBe(true);
   });
 });

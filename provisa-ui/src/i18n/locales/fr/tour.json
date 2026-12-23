@@ -1904,12 +1904,12 @@
         "description": "Les mots de la règle sont définis dans 31 CFR 1010.100 : personne, jour ouvrable, établissement financier, fractionnement. Chaque définition est un passage distinct, chaque terme est donc proposé avec le paragraphe qui le définit."
       },
       "banksecrecyLibrary": {
-        "title": "Conservé avec le modèle",
-        "description": "Le build de la démo a conservé chaque document analysé, de sorte que la réglementation reste avec le modèle comme référence gouvernée : Polly et les agents de l'organisation en citent les passages quand ils répondent."
+        "title": "La réglementation, conservée comme document",
+        "description": "Trouver des termes a conservé dans Documents chaque réglementation lue ; voici 31 CFR 1010.311. Dans cette histoire, un document est la source : les termes de la loi ont été trouvés dans ses passages, Polly cite ces passages quand il répond, et le document est relu quand la réglementation change."
       },
       "banksecrecyGrounded": {
         "title": "Les mots de la loi, ancrés",
-        "description": "Transaction in currency est le terme de la réglementation. La transaction en espèces de la banque en est une sorte, donc le terme atteint la table cash_transactions. Personne atteint ainsi les clients, et un établissement financier atteint les agences de la banque."
+        "description": "Transaction in currency est un terme que l'analyse a trouvé dans la réglementation. La transaction en espèces de la banque en est une sorte, donc le terme atteint la table cash_transactions. Personne atteint ainsi les clients, et un établissement financier atteint les agences de la banque."
       },
       "banksecrecyBusinessDay": {
         "title": "Le jour ouvrable, sur sa colonne",
@@ -2145,7 +2145,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "Les sociétés mères selon GLEIF",
-        "description": "<strong>CONSOLIDATED_BY</strong> relie chaque entité GLEIF à l'entité qui la consolide directement, du LEI de la filiale au LEI de la mère. Son type est la hiérarchie : HSBC Bank USA remonte par HSBC USA Inc. et deux sociétés holding jusqu'à HSBC Holdings plc."
+        "description": "<strong>CHILD_OF</strong> relie chaque entité GLEIF à l'entité qui la consolide directement, du LEI de la filiale au LEI de la mère. Son type est la hiérarchie : HSBC Bank USA remonte par HSBC USA Inc. et deux sociétés holding jusqu'à HSBC Holdings plc."
       },
       "realcustomersGlobalId": {
         "title": "Le LEI, un identifiant global",

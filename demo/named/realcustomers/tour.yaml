@@ -61,7 +61,7 @@ steps:
   relationship: ROLLS_UP_TO
 # GLEIF's parents: each entity to the entity that directly consolidates it, a hierarchy by LEI.
 - key: realcustomersGleifHierarchy
-  relationship: CONSOLIDATED_BY
+  relationship: CHILD_OF
 # A ticket to the record it was raised against: two different things, related.
 - key: realcustomersRelated
   relationship: RAISED_BY

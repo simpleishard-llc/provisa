@@ -24,9 +24,8 @@ When the hub and edges are built:
 * the hub row's display name is the canonical source's, with that reason, and its reference
   identifier the GLEIF LEI; no key column is a value of the hub;
 * the registered relationship ``customers.sub`` -> ``customers.id``, hierarchical (REQ-2371),
-  states edges under the PART_OF term edge from party to itself (a hierarchy within one concept)
-  that a steward confirms with the alias ``SUBSIDIARY_OF`` (REQ-2281 rules 2 and 3, amended
-  2026-12-03), and resolves its end through the customer row its key locates;
+  states ``SUBSIDIARY_OF`` edges from party to itself with no term edge (REQ-2281, amended
+  2026-12-23), and resolves its end through the customer row its key locates;
 * Google ``SUBSIDIARY_OF`` Alphabet is walked starting from the GLEIF side: from Google's LEI,
   through its link to its hub row, along the CRM domain's edge to Alphabet's hub row, and through
   its link to Alphabet's LEI, at the product of the scores;
@@ -214,8 +213,8 @@ def _sql(boot, statement: str) -> list[dict]:
 @pytest.fixture(scope="module")
 def party(server):
     """Entity party, made from its term with its three groundings' roles confirmed and GLEIF's
-    legal name canonical; the customers' sub relationship, hierarchical, under the confirmed
-    PART_OF term edge party -> party aliased SUBSIDIARY_OF; hubs and edges built."""
+    legal name canonical; the customers' sub relationship, hierarchical,
+    SUBSIDIARY_OF; hubs and edges built."""
     term = _steward(
         server,
         "POST",
@@ -246,14 +245,6 @@ def party(server):
             f"/admin/glossary/terms/{cls['id']}/edges",
             {"to_term_id": term["id"], "rel_type": "KIND_OF"},
         )
-    # REQ-2281 rules 2 and 3: the steward confirms the PART_OF term edge within party, the child
-    # (the subsidiary) to the parent, with its alias.
-    _steward(
-        server,
-        "POST",
-        f"/admin/glossary/terms/{term['id']}/edges",
-        {"to_term_id": term["id"], "rel_type": "PART_OF", "alias": "SUBSIDIARY_OF"},
-    )
     listed = _steward(server, "GET", f"/admin/entities/terms/{term['id']}/groundings")
     # The Classes' refs: each table's key and name, and the customers' sub, a foreign key.
     assert listed["entity"] is None, listed
@@ -320,15 +311,21 @@ def test_the_display_name_and_reference_identifier_are_the_canonical_sources(par
         assert (row["display_source"], row["display_reason"]) == ("gleif.legal_name", "canonical")
     values = _sql(
         party,
-        "SELECT hub_key, role, key_space, value, reference FROM entities.party__values "
-        "ORDER BY hub_key, role, key_space, value",
+        "SELECT hub_key, role, key_space, value, source_ref, reference "
+        "FROM entities.party__values ORDER BY hub_key, role, key_space, value, source_ref",
     )
     alphabet = hub["ALPHABET INC"]["hub_key"]
+    # REQ-2281 (amended 2026-12-14): a value is seen by who reads the column it came from, so a
+    # name two columns hold is a value of each.
     assert [
-        (v["role"], v["key_space"], v["value"], v["reference"])
+        (v["role"], v["key_space"], v["value"], v["source_ref"], v["reference"])
         for v in values
         if v["hub_key"] == alphabet
-    ] == [("identifier", "lei", _ALPHABET_LEI, True), ("name", None, "alphabet", False)]
+    ] == [
+        ("identifier", "lei", _ALPHABET_LEI, "gleif.lei", True),
+        ("name", None, "alphabet", "customers.name", False),
+        ("name", None, "alphabet", "gleif.legal_name", False),
+    ]
     # A key column is never a value of the hub.
     assert {v["role"] for v in values} == {"identifier", "name"}
 
@@ -580,15 +577,25 @@ def test_rest_and_jsonapi_read_each_sources_rows_from_the_hub(party):
     assert len(document["included"]) == 4, document["included"]
 
 
+def _reached_names(rows: list[dict], field: str) -> list[str]:
+    """The names of the rows ``field`` reaches from each hub row, all together."""
+    return sorted(r["name"] for row in rows for r in row[field])
+
+
 def test_a_reader_of_the_crm_alone_reaches_the_customers_and_not_gleif(party):
     # REQ-2426: a source the reader cannot read is left out, and the query from the hub runs.
     hub, reached = _hub_fields(party, "carla")
     assert set(reached) == {"customers"}, reached
     customers = reached["customers"]
-    rows = _graphql(party, "carla", f"{{ {hub} {{ display_name {customers} {{ name }} }} }}")[hub]
-    assert {r["display_name"]: [c["name"] for c in r[customers]] for r in rows} == {
-        "ALPHABET INC": ["Alphabet Inc."],
-        "GOOGLE LLC": ["Google LLC"],
+    # REQ-2281 (amended 2026-12-23): each party's name is GLEIF's, so its hub row is served
+    # without it, with the customers it reaches.
+    query = f"{{ {hub} {{ display_name {customers} {{ name }} }} }}"
+    seen, whole = _graphql(party, "carla", query)[hub], _graphql(party, "steward", query)[hub]
+    assert [r["display_name"] for r in seen] == [None, None]
+    assert _reached_names(seen, customers) == _reached_names(whole, customers) != []
+    assert {r["display_name"] for r in whole} == {
+        "ALPHABET INC",
+        "GOOGLE LLC",
     }
     edges = _sparql_edges(party, "carla")
     assert "HAS_CUSTOMER" in edges

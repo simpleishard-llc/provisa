@@ -33,7 +33,7 @@ import json
 import time
 import zlib
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.compiler.ontology_classes import action_table_id
 from provisa.compiler.rls import action_relation_names, rule_text
@@ -41,6 +41,9 @@ from provisa.core.models import queried_name
 
 from provisa.api.errors import ApiError
 from provisa.api.governed_model import model_in_force
+
+if TYPE_CHECKING:
+    from provisa.audit.pipeline import PendingAudit
 
 _JSON_TO_IR = {
     "integer": "integer",
@@ -277,45 +280,69 @@ async def govern_action_rows(
     from provisa.federation.execution_auth import run_as_system
 
     engine = state.federation_engine
-    started = time.monotonic()
-    result = await run_as_system(
-        engine, engine.physical_tree(sql, generated=True), f"command response: {action['name']}"
-    )
+    from provisa.audit.provenance import enforced_summary
+
+    pending = _begin_audit(sql, role_id, state, enforced_summary(gov, None))
+    try:
+        result = await run_as_system(
+            engine, engine.physical_tree(sql, generated=True), f"command response: {action['name']}"
+        )
+    except Exception:
+        # REQ-2410: a start the log holds gets its outcome. With none, the call's own record is
+        # the request's.
+        if pending is not None and pending.start is not None:
+            from provisa.audit.pipeline import write_audit
+
+            await write_audit(pending, 500, state, route="engine")
+        raise
     # The engine hands back its own scalar types (Decimal for a numeric literal, date objects);
     # convert them the way every data surface converts a query result.
     from provisa.executor.serialize import result_records
 
     out = result_records(result)
-    from provisa.audit.provenance import enforced_summary
-
-    await _audit(sql, role_id, state, started, len(out), enforced_summary(gov, None))
+    await _audit(pending, state, len(out))
     return out, enforcement
 
 
-async def _audit(
-    sql: str, role_id: str, state: Any, started: float, rows: int, enforced: dict[str, Any]
-) -> None:
-    """The governed statement lands in the query audit log like a table read. No registered table
-    is involved, so the usage list is empty; the statement text carries the relation name. It ran
-    on the federation engine. This row is also the record of the request that invoked the action
-    (``note_statement_audited``): the request writes no second one."""
-    from provisa.audit.context import current_audit_identity, note_statement_audited
-    from provisa.audit.pipeline import PendingAudit, write_audit
+def _begin_audit(
+    sql: str, role_id: str, state: Any, enforced: dict[str, Any]
+) -> "PendingAudit | None":
+    """The governed statement's record, opened as it is about to run (REQ-2410: at Guaranteed, the
+    record that it started is committed). It lands in the query audit log like a table read. No
+    registered table is involved, so the usage list is empty; the statement text carries the
+    relation name. It ran on the federation engine."""
+    from provisa.audit.context import current_audit_identity
+    from provisa.audit.pipeline import PendingAudit
+    from provisa.audit.start import begin_started
 
     identity = current_audit_identity()
     if identity is None:
-        return
-    pending = PendingAudit(
-        user_id=identity.user_id,
-        surface=identity.surface,
-        role_id=role_id,
-        query_text=sql,
-        language="sql",
-        table_ids=[],
-        started=started,
-        model_stamp=state.model_stamp,
-        # What the action's governance enforced on its rows (provisa/audit/provenance.py).
-        enforced=enforced,
+        return None
+    return begin_started(
+        PendingAudit(
+            user_id=identity.user_id,
+            surface=identity.surface,
+            role_id=role_id,
+            query_text=sql,
+            language="sql",
+            table_ids=[],
+            started=time.monotonic(),
+            model_stamp=state.model_stamp,
+            # What the action's governance enforced on its rows (provisa/audit/provenance.py).
+            enforced=enforced,
+        ),
+        state,
     )
+
+
+async def _audit(pending: "PendingAudit | None", state: Any, rows: int) -> None:
+    """Record the governed statement's outcome. This row is also the record of the request that
+    invoked the action (``note_statement_audited``): the request writes no second one, except at
+    Guaranteed, the outcome of its own start."""
+    from provisa.audit.context import note_statement_audited
+    from provisa.audit.pipeline import write_audit
+
+    if pending is None:
+        return
     await write_audit(pending, 200, state, route="engine", row_count=rows)
     note_statement_audited()

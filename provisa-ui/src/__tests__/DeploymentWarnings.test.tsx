@@ -14,7 +14,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "../test-utils/render";
 import i18n from "../i18n";
-import { SinglePlatformAdminWarning } from "../components/admin/SinglePlatformAdminWarning";
+import { DeploymentWarnings } from "../components/admin/DeploymentWarnings";
 import type { DeploymentWarning } from "../api/admin";
 
 const t = i18n.getFixedT("en");
@@ -35,10 +35,10 @@ beforeEach(() => {
   fetchDeploymentWarnings.mockReset();
 });
 
-describe("SinglePlatformAdminWarning", () => {
+describe("DeploymentWarnings", () => {
   it("warns while exactly one platform administrator exists, naming the fix", async () => {
     fetchDeploymentWarnings.mockResolvedValue([SINGLE]);
-    render(<SinglePlatformAdminWarning />);
+    render(<DeploymentWarnings />);
     const warning = await screen.findByTestId("single-platform-admin-warning");
     expect(warning).toHaveTextContent(t("systemHealth.singleAdminTitle"));
     expect(warning).toHaveTextContent(
@@ -48,7 +48,7 @@ describe("SinglePlatformAdminWarning", () => {
 
   it("shows nothing when the deployment carries no warning", async () => {
     fetchDeploymentWarnings.mockResolvedValue([]);
-    render(<SinglePlatformAdminWarning />);
+    render(<DeploymentWarnings />);
     await waitFor(() => expect(fetchDeploymentWarnings).toHaveBeenCalled());
     expect(screen.queryByTestId("single-platform-admin-warning")).toBeNull();
   });
@@ -56,8 +56,27 @@ describe("SinglePlatformAdminWarning", () => {
   it("is not shown to, nor read for, an administrator who cannot act on it", () => {
     auth.capabilities = ["user_management"];
     fetchDeploymentWarnings.mockResolvedValue([SINGLE]);
-    render(<SinglePlatformAdminWarning />);
+    render(<DeploymentWarnings />);
     expect(fetchDeploymentWarnings).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("single-platform-admin-warning")).toBeNull();
+  });
+
+  it("says that queries run unrecorded, or are refused, while the audit store is down", async () => {
+    fetchDeploymentWarnings.mockResolvedValue([
+      { code: "audit_store_down", message: "" },
+      { code: "audit_records_missing", message: "" },
+      { code: "audit_kept_records", message: "" },
+    ]);
+    render(<DeploymentWarnings />);
+    expect(await screen.findByTestId("audit-store-down-warning")).toHaveTextContent(
+      t("systemHealth.auditStoreDownBody"),
+    );
+    expect(screen.getByTestId("audit-records-missing-warning")).toHaveTextContent(
+      t("systemHealth.auditMissingBody"),
+    );
+    expect(screen.getByTestId("audit-kept-records-warning")).toHaveTextContent(
+      t("systemHealth.auditKeptBody"),
+    );
     expect(screen.queryByTestId("single-platform-admin-warning")).toBeNull();
   });
 });

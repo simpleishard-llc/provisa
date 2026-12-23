@@ -40,7 +40,7 @@ read. So:
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
@@ -163,6 +163,9 @@ def roles_rules(state: Any) -> Callable[[int], list[exp.Expr]]:  # pyright: igno
         found += [ctx.domain_rules[domain] for ctx in contexts if domain in ctx.domain_rules]
         if table["source_id"] == SIGNALS_SOURCE:
             found.append(ORG_SCOPED_SIGNALS_RULE)
+        # REQ-2281 (amended 2026-12-23): a hub's rows are read without the names of a source the
+        # reader does not read, which their own source tells.
+        found += [i.keeps() for i in state.entity_held_inputs if i.names and i.table_id == table_id]
         return found
 
     return of
@@ -467,6 +470,67 @@ def stored_beside(
     return next((name for name in found if said.count(name) == 1), None)
 
 
+@dataclass(frozen=True)
+class _Named:
+    """How stored rows made from rows of an entity's hub are read without the names of a source the
+    reader does not read (REQ-2281, amended 2026-12-23). ``sources``: the stored columns holding
+    each hub row's source; ``chosen``: whether the definition chooses its rows by a name, so the
+    rows of a withheld one are withheld, as its absence, or presence, would tell the name."""
+
+    sources: tuple[str, ...]
+    chosen: bool
+
+
+def _named_rows(
+    definition: str,
+    table_id: int,
+    gov: "GovernanceContext",
+    views: Mapping[str, str],
+    commands: Mapping[str, dict],
+    history: bool,
+) -> _Named | None:
+    """:class:`_Named` of the hub ``table_id``; None where the stored rows cannot tell whose name
+    each value of theirs is: they fold its rows together, or are computed from another's."""
+    from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    from provisa.compiler.stage2 import registered_name  # noqa: PLC0415
+    from provisa.entities.governance import NAME_FIELDS, NAMED_BY  # noqa: PLC0415
+
+    aliases = [a for a, tid in rule_inputs(definition, gov.table_map) if tid == table_id]
+    select = parsed_view(definition)
+    if not aliases or not isinstance(select, exp.Select):
+        return None
+    relations = _relations(select)
+    for table in select.find_all(exp.Table):
+        own = any(table is r for r in relations) and table_id_of(table, gov.table_map) == table_id
+        read = exp.select("*").from_(table.copy()).sql(dialect="postgres")
+        if not own and table_id in tables_read(read, gov.table_map, views, commands):
+            return None
+    chosen = bool(select.args.get("limit") or select.args.get("offset")) or any(
+        j.args.get("using") or (j.args.get("method") or "").upper() == "NATURAL"
+        for j in select.args.get("joins") or []
+    )
+    projected = {id(c) for item in select.expressions for c in item.find_all(exp.Column)}
+    for column in select.find_all(exp.Column):
+        whole_row = not column.table and column.name in aliases
+        if not whole_row and (
+            (column.table and column.table not in aliases)
+            or registered_name(gov, table_id, column.name) not in NAME_FIELDS
+        ):
+            continue
+        if column.find_ancestor(exp.Window) is not None:
+            return None
+        if (
+            whole_row
+            or id(column) not in projected
+            or column.find_ancestor(exp.Select) is not select
+        ):
+            chosen = True
+    if not history:
+        return _Named(tuple(rule_input(a, NAMED_BY) for a in aliases), chosen)
+    beside = stored_beside(definition, table_id, NAMED_BY, gov, views, commands)
+    return None if beside is None else _Named((beside,), chosen)
+
+
 # --- the read -------------------------------------------------------------------------------------
 
 
@@ -625,11 +689,18 @@ def reader_rows(
     ``history``: the stored rows are a bitemporal view's kept history (REQ-2131, amended
     2026-12-13), written with no input column beside the view's own. A row rule on an input is
     read over the view's output that holds its column (:func:`stored_beside`), and refused by
-    name where no output does; ``stored`` is not read."""
+    name where no output does; ``stored`` is not read.
+
+    REQ-2281 (amended 2026-12-23): a hub or values table the reader reads every source of whole
+    (``governance.read_whole_by``) narrows nothing the stored rows fold together. To any other,
+    each value computed from a hub row's name is masked by that row's source, kept beside it
+    (:func:`_named_rows`), and a view folding its rows together is refused naming the hub."""
     from provisa.compiler.naming import apply_sql_name  # noqa: PLC0415
     from provisa.compiler.stage2 import registered_name, view_table_ids  # noqa: PLC0415
+    from provisa.entities.governance import held_names, read_whole_by  # noqa: PLC0415
     from provisa.security.masking import MaskType, mask_expression  # noqa: PLC0415
 
+    whole = read_whole_by(state, gov.role_id)
     held = reference.alias_or_name
     # A history keeps no input column beside the view's own (``history``).
     kept = [] if history else kept_inputs(definition, gov.table_map, roles_rules(state))
@@ -646,6 +717,9 @@ def reader_rows(
                 c: stored_beside(definition, table_id, c, gov, views, commands) for c in columns
             }
             lacking = [c for c, output in beside.items() if output is None]
+            if lacking and table_id in whole:
+                filtered.add(table_id)
+                continue
             if lacking:
                 raise RowRuleUnheld(
                     f"[V003] View {view!r} keeps no history of input {', '.join(lacking)} that "
@@ -676,7 +750,37 @@ def reader_rows(
                 _related_filter(rule, name, table_id, input_column, view_column, held, gov)
             )
             filtered.add(table_id)
-    for table_id in sorted(tables_read(definition, gov.table_map, views, commands) - filtered):
+    inputs = tables_read(definition, gov.table_map, views, commands)
+    named: dict[int, _Named] = {}
+    for table_id in sorted(inputs - whole):
+        if not held_names(gov, table_id):
+            continue
+        rows = _named_rows(definition, table_id, gov, views, commands, history)
+        rule = next(
+            (r for (tid, _), (r, _) in gov.masking_rules.items()
+             if tid == table_id and r.only_from is not None),
+            None,
+        )  # fmt: skip
+        if rows is None or (rows.chosen and rule is None):
+            raise PermissionError(
+                f"[V003] This role does not read every source of table "
+                f"{_table_name(table_id, gov)!r}, whose rows view {view!r} folds together: its "
+                "stored rows cannot tell the names this role is shown"
+            )
+        if not history and (stored is None or any(s not in stored for s in rows.sources)):
+            raise ViewAwaitsRuleRebuild(view)
+        named[table_id] = rows
+        if rows.chosen and rule is not None:
+            filters += [
+                exp.In(
+                    this=exp.column(source, table=held, quoted=True),
+                    expressions=[exp.Literal.string(ref) for ref in rule.only_from or ()],
+                )
+                if rule.only_from
+                else exp.false()
+                for source in rows.sources
+            ]
+    for table_id in sorted(inputs - filtered - whole):
         if table_id in gov.rls_rules:
             raise PermissionError(
                 f"[V003] This role's row rule on table {_table_name(table_id, gov)!r} cannot "
@@ -733,6 +837,10 @@ def reader_rows(
                     f"[V003] Column {name!r} of view {view!r} is computed from a column this "
                     "role reads faked, which its stored rows cannot fake"
                 )
+            if rule.only_from is not None:
+                for source in named[table_id].sources if table_id in named else ():
+                    value = mask_expression(replace(rule, source_column=source), value, dtype)
+                continue
             if rule.mask_type == MaskType.by_source:
                 # REQ-2281: the mask is chosen by the row's source, a column beside the masked one.
                 assert rule.source_column is not None
@@ -762,8 +870,14 @@ def reader_rows(
 def filters_rows(definition: str, gov: "GovernanceContext") -> bool:
     """Whether the reader has a row rule on an input whose values the stored rows of
     ``definition`` keep: the read filters over kept columns, so it reads what the stored table
-    holds (:func:`stored_rule_inputs`)."""
-    return any(table_id in gov.rls_rules for _, table_id in rule_inputs(definition, gov.table_map))
+    holds (:func:`stored_rule_inputs`). So does a reader served an input's rows without some of
+    their names (REQ-2281)."""
+    from provisa.entities.governance import held_names  # noqa: PLC0415
+
+    return any(
+        table_id in gov.rls_rules or held_names(gov, table_id)
+        for _, table_id in rule_inputs(definition, gov.table_map)
+    )
 
 
 async def stored_rule_inputs(mv: "MVDefinition", state: Any) -> frozenset[str] | None:
@@ -788,14 +902,18 @@ async def stored_rule_inputs(mv: "MVDefinition", state: Any) -> frozenset[str] |
 async def views_to_rebuild(state: Any) -> list["MVDefinition"]:
     """The stored views (REQ-2131, REQ-2249) built here whose stored tables hold other kept input
     columns than the row rules of the model now name: each must be built again. One not built yet
-    is built with the rules in force by its first build."""
+    is built with the rules in force by its first build.
+
+    A view a domain owns (REQ-2282: its library tables; REQ-2281: its entity views) is never one:
+    it is read under its own rules alone, so its build keeps no input column for a reader's."""
     from provisa.compiler.stage2 import context_table_map  # noqa: PLC0415
     from provisa.federation.replica_converge import builds_here  # noqa: PLC0415
+    from provisa.compiler.name_binding import NameNotBound  # noqa: PLC0415
     from provisa.mv.view_inputs import model_definition  # noqa: PLC0415
-    from provisa.mv.view_read import build_of  # noqa: PLC0415
+    from provisa.mv.view_read import _owned_reads, _stored_reads, build_of  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
-    stored_reads = getattr(state, "stored_view_reads", None) or set()
+    stored_reads = _stored_reads(state) - _owned_reads(state)
     if not stored_reads:
         return []
     table_map = context_table_map(state.view_context)
@@ -807,9 +925,12 @@ async def views_to_rebuild(state: Any) -> list["MVDefinition"]:
             raise RuntimeError(f"stored view {view!r} has no definition registered")
         if not mv.enabled or not builds_here(mv.region):
             continue
-        definition = model_definition(
-            view, mv.semantic_sql, state.view_context, view_commands(state)
-        )
+        try:
+            definition = model_definition(
+                view, mv.semantic_sql, state.view_context, view_commands(state)
+            )
+        except NameNotBound:
+            continue  # reported when the model was built: no reader is served it, nor is it built
         kept = kept_inputs(definition, table_map, rules_of)
         needed = frozenset(rule_input(alias, column) for alias, _, column in kept)
         held = await stored_rule_inputs(mv, state)

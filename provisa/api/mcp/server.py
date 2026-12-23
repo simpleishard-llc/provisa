@@ -648,7 +648,7 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def list_commands(role: str | None = None) -> list[dict]:
-        """List registered commands your role may invoke: name, domain, kind, arguments."""
+        """List commands your role may invoke, Cypher CALL procedures too, with arguments."""
         # REQ-1156.
         return catalog_commands.commands_from_rows(
             await tool_commands.call(state, _role(role), "list_commands", {})

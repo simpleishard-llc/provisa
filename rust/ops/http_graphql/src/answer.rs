@@ -302,7 +302,7 @@ impl Adapter {
         let recording = Instant::now();
         for (recorder, pending) in owed {
             if let Some(recorder) = recorder {
-                match record(recorder, pending, limits.until).await {
+                match record(recorder, pending) {
                     Ok(()) => {}
                     Err(Short::Python) if sending.begun => whole = false,
                     Err(short) => return Err(short),

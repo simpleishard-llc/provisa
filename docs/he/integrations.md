@@ -10,7 +10,7 @@
 | Spark, DuckDB, pipelines בעלי תפוקה גבוהה | Arrow Flight (ADBC) | הזרמה טורית בלתי מוגבלת ישירות לזיכרון Arrow |
 | שירות-לשירות (חוזים בעלי טיפוסים) | Protobuf gRPC | proto מיוצר פר-תפקיד; שורות בזרימה; בטיחות טיפוסים |
 | אפליקציות ווב, סקריפטים | HTTP (`/data/graphql`, `/data/sql`) | ללא מנהל התקן; HTTP סטנדרטי; בחירה מלאה של שפת שאילתה |
-| לקוחות REST (תקן JSON:API) | `GET /data/jsonapi/{table}` | מעטפת JSON:API v1.0; שדות דלילים (sparse fieldsets), pagination, סינון דרך פרמטרי שאילתה; ללא מנהל התקן |
+| לקוחות REST (תקן JSON:API) | `GET /data/jsonapi/{domain_id}/{table_name}` | מעטפת JSON:API v1.0; שדות דלילים (sparse fieldsets), pagination, סינון דרך פרמטרי שאילתה; ללא מנהל התקן |
 
 ---
 

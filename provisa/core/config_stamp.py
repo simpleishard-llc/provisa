@@ -134,6 +134,9 @@ TENANT_TABLES: dict[str, str] = {
     # rule on a link table hides the ones it cannot see); a rescan's new counts do not rebuild.
     "entity_text_edges": MODEL,
     "entity_edge_exclusions": MODEL,
+    # REQ-2281 (amended 2026-12-14): the build reads each text found names came from into the
+    # rules of the text entities' hub and values tables, so every worker reloads.
+    "text_entity_sources": MODEL,
     "user_role_assignments": ACCESS,
     "user_idp_roles": ACCESS,
 }

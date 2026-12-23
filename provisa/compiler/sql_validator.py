@@ -61,6 +61,8 @@ from provisa.transpiler.node_names import pg_call_name
 from provisa.compiler.governed_relation import reserved_names_written
 from provisa.compiler.params import IMPLIED_VALUE
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
+from provisa.compiler.name_binding import NameNotBound, bind_written_columns
+from provisa.compiler.relation_columns import RECORD_FUNCTION_COLUMNS, model_columns
 from provisa.compiler.sql_rewrite import context_derived
 from provisa.compiler.sql_types import key_list
 from provisa.core.domain_policy import reserved_name_message
@@ -329,6 +331,11 @@ def _validate_sql(
     # REQ-913: the tree, read as a parse of its text reads it; the copy is judged.
     written = built_as_read(sql.copy())
     flatten_leftmost_join_groups(written)  # as stage 2 does: a leftmost group is the flat join
+    # As stage 2 does, next: each column is judged at the table its schema names (REQ-2204).
+    try:
+        bind_written_columns(written, model_columns(gov_ctx))
+    except NameNotBound as refused:
+        return [ValidationViolation("V006", str(refused).removeprefix("[V006] "))]
     _qualified_calls_as_calls(written)
     _view_command_columns(written, view_commands or {})
     readings = [written]
@@ -1478,16 +1485,6 @@ def _held_by_registered(name: str, am: dict[str, int], gov_ctx: GovernanceContex
     return False if held else None
 
 
-#: Table functions that return a record, with the columns PostgreSQL names them by. Any other
-#: function in FROM is read as returning one value, its column named by the FROM item's alias.
-_RECORD_FUNCTION_COLUMNS: dict[str, tuple[str, ...]] = {
-    "json_each": ("key", "value"),
-    "jsonb_each": ("key", "value"),
-    "json_each_text": ("key", "value"),
-    "jsonb_each_text": ("key", "value"),
-}
-
-
 def _provided_names(  # REQ-039
     select: exp.Select,
 ) -> set[str]:
@@ -1546,7 +1543,7 @@ def _source_columns(item: exp.Expr) -> set[str]:
             return set(listed)
         fn_name = pg_call_name(fn) if isinstance(fn, exp.Func) else fn.name.lower()
         ordinality = {"ordinality"} if item.args.get("ordinality") else set()
-        record = _RECORD_FUNCTION_COLUMNS.get(fn_name)
+        record = RECORD_FUNCTION_COLUMNS.get(fn_name)
         if record is not None:
             return set(listed) | set(record[len(listed) :]) | ordinality
         return (set(listed) or {alias_name or fn_name}) | ordinality
@@ -1812,13 +1809,14 @@ def _no_relation_violation(col: exp.Column) -> ValidationViolation:
 def _filters_plaintext(gov_ctx: GovernanceContext, tid: int, col_name: str) -> bool:
     """Whether a predicate on the column would read the real value under its mask. A faked
     column's predicates read its fake -- the faked projection of its table -- never the real value
-    (REQ-1494), so it may be filtered on."""
+    (REQ-1494), so it may be filtered on. So may an entity's name withheld by its source
+    (REQ-2281, amended 2026-12-23): the governed relation gives the name or NULL."""
     entry = gov_ctx.masking_rules.get((tid, registered_name(gov_ctx, tid, col_name)))
     if entry is None:
         return False
-    from provisa.security.masking import MaskType
+    from provisa.security.masking import MaskType, withholds
 
-    return entry[0].mask_type != MaskType.fake
+    return entry[0].mask_type != MaskType.fake and not withholds(entry[0])
 
 
 def _check_xml_mappings(tree: exp.Expr) -> list[ValidationViolation]:  # REQ-2167

@@ -25,6 +25,20 @@ import { withBody } from "./response-body";
 
 const PRODUCT = "pet_health";
 
+interface GraphQLAnswer {
+  data: unknown;
+  errors?: unknown;
+  extensions: Record<string, unknown>;
+}
+
+/** A /data/graphql answer without `extensions.timings`: how long each run took (REQ-2441), which
+ * differs between two runs of one query. Everything else in the answer is kept. */
+function lessTimings(answer: GraphQLAnswer) {
+  const { timings, ...extensions } = answer.extensions;
+  expect(timings, "every answer carries its timings").toBeDefined();
+  return { ...answer, extensions };
+}
+
 /** Every /data and /admin answer refused (status >= 400), whole: what a failure names. */
 function recordRefusals(page: Page): string[] {
   const refused: string[] = [];
@@ -116,7 +130,7 @@ test.describe("a data product's panel and graph, read from the meta domain", () 
     // The GraphQL the panel ran, replayed as the same role, answers the same.
     const sent = await panelRead;
     const shown: string = JSON.parse(sent.postData() ?? "{}").query;
-    const answered = (await panelAnswer).json<unknown>();
+    const answered = (await panelAnswer).json<GraphQLAnswer>();
     const replay = await page.request.post("/data/graphql", {
       headers: {
         "Content-Type": "application/json",
@@ -125,7 +139,7 @@ test.describe("a data product's panel and graph, read from the meta domain", () 
       data: { query: shown, variables: {} },
     });
     expect(replay.ok()).toBe(true);
-    expect(await replay.json()).toEqual(answered);
+    expect(lessTimings((await replay.json()) as GraphQLAnswer)).toEqual(lessTimings(answered));
   });
 
   test("the panel's graph loads in view, and expands to the product's own graph", async ({

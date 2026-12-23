@@ -67,7 +67,9 @@ def _run(sql: str) -> list[tuple]:
     )
     db.execute(
         "INSERT INTO entities.party__values VALUES ('a', 'name', NULL, 'google parent'), "
-        "('a', 'name', NULL, 'alphabet'), ('a', 'identifier', 'lei', 'L1'), "
+        # REQ-2281 (amended 2026-12-14): a name is held once per column it was read from.
+        "('a', 'name', NULL, 'alphabet'), ('a', 'name', NULL, 'alphabet'), "
+        "('a', 'identifier', 'lei', 'L1'), "
         "('a', 'attribute', 'credit limit', '500'), ('c', 'identifier', 'lei', 'L2')"
     )
     return db.execute(sqlglot.transpile(sql, read="postgres", write="duckdb")[0]).fetchall()

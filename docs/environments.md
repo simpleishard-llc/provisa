@@ -98,7 +98,7 @@ byte-identical trees.
 
 Merging one environment's model into another updates by identity: every object the source has is created or updated in the target. Objects the source no longer has are removed only when the caller explicitly asks for removals. A merge is one transaction, so if it fails partway the target is left as it was.
 
-Before applying, call the preview endpoint (`GET /{name}/merge-preview`) or pass `dry_run: true`.
+Before applying, call the preview endpoint (`GET /admin/orgs/{org_id}/environments/{name}/merge-preview`) or pass `dry_run: true`.
 The preview runs the same code path the merge uses; it is a `GET` endpoint so a CI script that
 gets the flag wrong cannot accidentally apply the merge it meant to inspect.
 
@@ -210,6 +210,10 @@ Inside an environment you created, you hold the Developer role's capabilities wh
 
 The grant is derived from `environments.created_by` at authorization time, never written into a
 grant table. Deleting the environment removes it in the same act.
+
+The model files hold each entity's steward aliases as text. You can read them there as the owner,
+even where you may not read the source column an alias came from. Elsewhere nothing changes: an
+entity's page and your queries show its aliases only if you read every source of the entity.
 
 Domain membership still limits what the owner may change. Branching changes what a member may do;
 it never changes which domains they may do it to.

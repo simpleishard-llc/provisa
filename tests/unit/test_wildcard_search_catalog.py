@@ -98,9 +98,9 @@ class TestCatalogListings:
         from provisa.api.data import action_exec
 
         commands = [
-            {"command": "sales_fn", "domain": "sales"},
-            {"command": "crm_fn", "domain": "crm"},
-            {"command": "provisa.search_text", "domain": "meta"},
+            {"name": "sales_fn", "command": "sales_fn", "domain": "sales"},
+            {"name": "crm_fn", "command": "crm_fn", "domain": "crm"},
+            {"name": "s", "command": "provisa.search_text", "domain": "meta"},
         ]
         monkeypatch.setattr(action_exec, "list_visible_commands", lambda st, role, lang: commands)
         with wildcards_within(SALES):

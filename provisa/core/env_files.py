@@ -55,7 +55,12 @@ from urllib.parse import quote, unquote
 
 import yaml
 
-from provisa.core.env_classes import BINDING_COLUMN, BINDING_COLUMNS, model_type
+from provisa.core.env_classes import (
+    BINDING_COLUMN,
+    BINDING_COLUMNS,
+    RUNTIME_COLUMNS,
+    model_type,
+)
 from provisa.core.url_redaction import shown_address  # REQ-1575
 
 #: Written by storage, not by the model: a surrogate key, the tenancy a row lives under, or a stamp
@@ -138,6 +143,8 @@ def _excluded_columns(table: str) -> frozenset[str]:
     excluded = STORAGE_COLUMNS | DERIVED_COLUMNS | DERIVED_COLUMNS_BY_TABLE.get(table, frozenset())
     if table in BINDING_COLUMNS:
         excluded = excluded | BINDING_COLUMNS[table] | {BINDING_COLUMN}
+    if table in RUNTIME_COLUMNS:
+        excluded = excluded | RUNTIME_COLUMNS[table]
     return excluded
 
 

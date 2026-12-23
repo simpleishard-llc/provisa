@@ -355,6 +355,8 @@ def _member_reads(
     }
     links = _link_tables(state)
     linked = _link_treatments(state, members, links)
+    # REQ-2281 (amended 2026-12-23): the hubs, whose rows' names are read by their source.
+    hubs = {i.table_id for i in state.entity_held_inputs if i.names}
     out: dict[int, Any] = {}
     for t in tables:
         readers = [m for m in members if t["id"] in parts[m["id"]][1]]
@@ -367,7 +369,7 @@ def _member_reads(
             flags.append(
                 exp.true() if expr is None else _inlined(expr, m.get("session_vars") or {})
             )
-        columns: dict[str, tuple[tuple[int, Any, str], ...]] = {}
+        columns: dict[str, list[tuple[int, Any, str]]] = {}
         for c in t.get("columns") or []:
             name = c["column_name"]
             treatments = []
@@ -396,8 +398,22 @@ def _member_reads(
                 i = entry_for(masks, chain)
                 # REQ-2059: no entry held is the complete mask, ranked after every entry.
                 treatments.append((1 + (len(masks) if i is None else i), rule, dtype))
-            columns[name] = tuple(treatments)
-        out[t["id"]] = MemberReads(flags=tuple(flags), columns=columns)
+            columns[name] = treatments
+        if t["id"] in hubs:
+            from provisa.entities.governance import member_names
+
+            columns = member_names(
+                t["id"],
+                [m["id"] for m in readers],
+                flags,
+                columns,
+                state.masking_rules,
+                state.entity_held_whole,
+                state.entity_held_inputs,
+            )
+        out[t["id"]] = MemberReads(
+            flags=tuple(flags), columns={c: tuple(given) for c, given in columns.items()}
+        )
     return out
 
 
@@ -546,6 +562,17 @@ def _build(
         _rls(state, member_roles, inputs["tables"], qualifiers), inputs["tables"]
     )
     _fold_write_grants(state, meta_id, member_roles, inputs["tables"])  # REQ-2074
+    # REQ-2281 (amended 2026-12-23): and its entities' names, as every row of theirs is read.
+    for tid in {i.table_id for i in state.entity_held_inputs if i.names} & rls.member_reads.keys():
+        reads = rls.member_reads[tid]
+        named = {c: reads.resolved(c) for c in reads.columns}
+        withheld = {
+            c: (read[1], read[2])
+            for c, read in named.items()
+            if read is not None and read[1] is not None and read[1].only_from is not None
+        }
+        if withheld:
+            masks[(tid, meta_id)] = {**masks.get((tid, meta_id), {}), **withheld}
     role = _role(member_roles, meta_id)
     role["acting_chain"] = chains[meta_id][1:]  # REQ-2188: its members and their ancestors
     state.masking_rules = {**state.masking_rules, **masks}

@@ -127,12 +127,12 @@ secrets:
 
 | 方法 | 路径 | 作用 |
 | -------- | ------ | ------------- |
-| `GET` | `/secrets` | 列出组织保管库的名称和引用 |
-| `PUT` | `/secrets/{name}` | 创建或替换一个组织密钥 |
-| `DELETE` | `/secrets/{name}` | 删除一个组织密钥 |
-| `GET` | `/my-secrets` | 列出调用者个人的名称和引用 |
-| `PUT` | `/my-secrets/{name}` | 创建或替换调用者的一个密钥 |
-| `DELETE` | `/my-secrets/{name}` | 删除调用者的一个密钥 |
+| `GET` | `/admin/orgs/{org_id}/secrets` | 列出组织保管库的名称和引用 |
+| `PUT` | `/admin/orgs/{org_id}/secrets/{name}` | 创建或替换一个组织密钥 |
+| `DELETE` | `/admin/orgs/{org_id}/secrets/{name}` | 删除一个组织密钥 |
+| `GET` | `/admin/orgs/{org_id}/my-secrets` | 列出调用者个人的名称和引用 |
+| `PUT` | `/admin/orgs/{org_id}/my-secrets/{name}` | 创建或替换调用者的一个密钥 |
+| `DELETE` | `/admin/orgs/{org_id}/my-secrets/{name}` | 删除调用者的一个密钥 |
 
 每个响应都返回元数据，从不返回值：名称、描述、`updated_at`、`updated_by`，以及可粘贴的 `reference` 字符串。`PUT` 请求体携带 `value`（必填）和 `description`（可选）。替换和创建是同一个调用，因为名称就是标识，没有单独的 ID。
 

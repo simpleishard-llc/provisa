@@ -13,9 +13,9 @@ edges, what one relationship yields, edge exclusions and the edge refresh.
 
 * Reading is reaching the Entities domain; excluding an edge and refreshing is the right that
   registers a hub there (``table_registration`` in the Entities domain), as creating an entity is.
-* Edges follow from the relationship kind (amended 2026-12-01, :mod:`provisa.entities.edge_derivation`):
-  nothing is declared on a relationship. A relationship in a domain the caller cannot reach is
-  counted, never shown.
+* A related or hierarchical relationship whose two ends resolve to entities is an entity edge (amended
+  2026-12-23, :mod:`provisa.entities.edge_derivation`): nothing is declared on a relationship. One
+  stated by a table the caller may not read is counted, never shown.
 * REQ-2281 rule 11 (amended 2026-12-03): the relationship types list, the review of proposed
   unifications and its thresholds are retired, with their routes.
 * The instance graph (amended 2026-12-03) opens on one hub row, found here by name, alias or
@@ -38,7 +38,7 @@ from provisa.api.admin.capabilities import (
 )
 from provisa.api.engine_error_names import client_value
 from provisa.api.errors import ApiError
-from provisa.entities import edge_derivation, graph_store
+from provisa.entities import edge_derivation, graph_store, groundings
 from provisa.entities.graph import EdgeCycle
 from provisa.entities.model import ENTITIES_DOMAIN_ID, EntityRefused
 from provisa.security.rights import Capability
@@ -91,26 +91,45 @@ def _scan() -> dict:
     }
 
 
-def _reached(request: Request, rows: list[dict]) -> tuple[list[dict], int]:
-    """The rows (each naming its ``domain_id``) in domains the caller reaches, and how many
-    others there are."""
-    allowed = allowed_domains_request(request)
-    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
-    return shown, len(rows) - len(shown)
-
-
 @router.get("/stating")
 async def list_stating(request: Request) -> dict:
-    """The relationships whose edges follow from their kind, in domains the caller reaches, each
-    with its edge type and how it follows (rule, auto or accepted), and how many others there
-    are."""
+    """The relationships that are entity edges, each with its edge type, stated by tables the caller
+    may read, and how many others there are."""
+    from provisa.api._entity_edges import readable
+    from provisa.api.admin.read_rights import reader_for_request
+
     require_active_org_id(request)
     require_domain_request(request, ENTITIES_DOMAIN_ID)
     pool = await _pool()
     async with pool.acquire() as conn:
-        rows = await edge_derivation.stating_relationships(cast("Connection", conn))
-    shown, hidden = _reached(request, rows)
-    return {"relationships": shown, "hidden_count": hidden}
+        c = cast("Connection", conn)
+        rows = await edge_derivation.stating_relationships(c)
+        shown = readable(reader_for_request(request), rows)
+        # The names SQL serves each end's table and column by, which the page shows.
+        aliases = await groundings.served_aliases(
+            c,
+            [
+                place
+                for r in shown
+                for place in (
+                    (r["table_id"], r["source_column"]),
+                    (r["target_table_id"], r["target_column"]),
+                )
+            ],
+        )
+    return {
+        "relationships": [
+            {
+                **r,
+                **aliases[(r["table_id"], r["source_column"])],
+                "target_alias": target["alias"],
+                "target_column_alias": target["column_alias"],
+            }
+            for r in shown
+            for target in (aliases[(r["target_table_id"], r["target_column"])],)
+        ],
+        "hidden_count": len(rows) - len(shown),
+    }
 
 
 @router.get("/rows")
@@ -158,8 +177,7 @@ async def describe_edges(request: Request) -> dict:
 @router.get("/relationships/{relationship_id}")
 async def relationship_edges(request: Request, relationship_id: str) -> dict:
     """What one relationship yields, for its form: its kind, and as a hierarchical or related one
-    whose ends resolve to entities the term edge type its kind gives and the edges it states under
-    confirmed term edges (REQ-2281 rules 2 and 3)."""
+    whose ends resolve to entities the edges it states (REQ-2281 rules 2 and 3)."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import registered_tables, relationships

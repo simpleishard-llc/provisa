@@ -23,7 +23,8 @@ it (``json_response.dumps``): ISO 8601 with ``T``, no trailing zeros in its frac
 binary as a scalar binary value reads (``\\x00ff``,
 ``ir_types.bytea_hex``); a float that is not a number or is
 infinite is refused by the backend, naming ``json.non_finite_number``. A struct, a map or an array
-of them (depth 0) gets the backend's plain to-JSON: nothing inside it is typed.
+of them (depth 0) gets the backend's plain to-JSON: nothing inside it is typed. An array of JSON
+values (``jsonb[]``) is the list of those values, never of their texts, by a form of its own.
 
 A backend with no entry, or an element type its entry has no verified form for, is refused by
 name: ``NativeJsonUnsupported`` (``query.json_operation_unsupported``).
@@ -40,7 +41,7 @@ from provisa.transpiler.form_templates import fill
 from provisa.transpiler.json_member import reads_its_array, resolve_members
 
 from provisa.core.json_refusal import NON_FINITE, JsonRefused
-from provisa.core.native_types import natively_nested
+from provisa.core.native_types import json_array_depth, natively_nested
 
 MARKER = "provisa_native_json"
 #: A read of a natively nested column for an operation of PostgreSQL's arrays, or a comparison with
@@ -159,11 +160,14 @@ class _Backend:
     """One backend's to-JSON forms. ``to_json`` is the template over ``{col}`` for the whole
     value; ``each`` maps every innermost element of a depth-``n`` array through a template over
     ``{x}``; ``elements`` gives, per element type, that template (None: no pre-cast needed).
-    An element type missing from ``elements`` has no verified form on this backend."""
+    An element type missing from ``elements`` has no verified form on this backend.
+    ``json_array`` gives, for a column and its depth, the list of an array of JSON values; None
+    where this backend has no verified form of it."""
 
     to_json: str
     each: Callable[[str, int, str], str]
     elements: dict[str, _ElementForm]
+    json_array: Callable[[str, int], str] | None = None
 
 
 def _lambda_each(function: str, lambda_form: str) -> Callable[[str, int, str], str]:
@@ -191,6 +195,32 @@ def _postgres_each(col: str, depth: int, element: str) -> str:
         f"CASE WHEN {col} IS NULL THEN NULL ELSE "
         f"ARRAY(SELECT {mapped} FROM UNNEST({col}) WITH ORDINALITY AS u(x, i) ORDER BY i) END"
     )
+
+
+def _postgres_json_array(col: str, depth: int) -> str:
+    """An array of JSON values as the JSON list of them, a list of lists where it has dimensions."""
+    del depth
+    # REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
+    return f"to_jsonb({col})"
+
+
+def _duckdb_json_array(col: str, depth: int) -> str:
+    """An array of JSON values as the JSON list of them, each value's own text: ``to_json`` writes
+    a value past a double's digits as the double. The elements of an attached PostgreSQL's array
+    are the values' texts (``VARCHAR[]``), which it writes as strings."""
+
+    def listed(operand: str, level: int) -> str:
+        x = f"x{level}"
+        # REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
+        value = f"CAST({x} AS VARCHAR)" if level == depth else listed(x, level + 1)
+        # REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
+        return (
+            f"'[' || array_to_string(list_transform({operand}, "
+            f"LAMBDA {x} : COALESCE({value}, 'null')), ',') || ']'"
+        )
+
+    # REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
+    return f"CAST({listed(col, 1)} AS JSON)"
 
 
 _AS_WRITTEN = None
@@ -280,6 +310,7 @@ _BACKENDS: dict[str, _Backend] = {
             "float": _DUCKDB_FINITE,
             "double": _DUCKDB_FINITE,
         },
+        json_array=_duckdb_json_array,
     ),
     # Pinned by the container lane: tests/integration/test_native_json_postgres_e2e.py.
     "postgres": _Backend(
@@ -303,6 +334,8 @@ _BACKENDS: dict[str, _Backend] = {
             "float": _POSTGRES_FINITE,
             "double": _POSTGRES_FINITE,
         },
+        # Pinned by tests/unit/test_json_value_arrays.py on the embedded server.
+        json_array=_postgres_json_array,
     ),
     # Pinned by the container lane: tests/integration/test_native_json_trino_e2e.py.
     "trino": _Backend(
@@ -341,6 +374,13 @@ def to_json_sql(col: str, nested: NestedColumn, dialect: str, column_name: str) 
     backend = _BACKENDS.get(dialect)
     if backend is None:
         raise NativeJsonUnsupported(dialect, column_name, nested.native_type, "no to-JSON form")
+    json_depth = json_array_depth(nested.native_type)
+    if json_depth:
+        if backend.json_array is None:
+            raise NativeJsonUnsupported(
+                dialect, column_name, nested.native_type, "no verified form for an array of JSON"
+            )
+        return backend.json_array(col, json_depth)
     if nested.array_depth == 0 or nested.element_type is None:
         return backend.to_json.format(col=col)
     base = _base(nested.element_type)
@@ -374,19 +414,39 @@ def _read_natively(nested: NestedColumn, dialect: str) -> bool:
     return typed is not None and read_natively(typed, dialect)
 
 
+#: The subtypes held as their text whose array psycopg has no reader of (it ships no number for the
+#: type, and PostGIS's have none of their own), so the array comes back as PostgreSQL's one text of
+#: it, ``{"10:20:10,14,15",NULL}``. Its source casts it to the text[] the model holds it as, each
+#: element the text its type writes. No other array is cast: an inet's cast to text writes the /32
+#: its own text leaves out, and a char(n)'s drops its padding.
+_ARRAY_CAST_TO_TEXT = frozenset({"pg_snapshot", "geometry", "geography"})
+
+
+def _array_read(column: exp.Expr, nested: NestedColumn, dialect: str) -> exp.Expr:
+    """``column``, a typed array read as the engine's own array value: a list of its elements."""
+    from provisa.core.ir_types import element_subtype
+
+    if dialect not in ("postgres", "postgresql"):
+        return column
+    if element_subtype(nested.native_type, nested.platform or None) not in _ARRAY_CAST_TO_TEXT:
+        return column
+    return exp.Cast(this=column, to=exp.DataType.build("TEXT[]", dialect="postgres"))
+
+
 def resolve_native_json(tree: exp.Expr, dialect: str, product: str | None = None) -> exp.Expr:
     """``tree`` (to be written in ``dialect``) with every marker replaced by that backend's to-JSON
     expression, in place -- except a result column that is a typed array the backend holds
-    natively (``ir_arrays.read_natively``), which is read as the bare column. ``product``: the one
-    the statement is written for, where several share the dialect."""
+    natively (``ir_arrays.read_natively``), which is read as that array (``_array_read``).
+    ``product``: the one the statement is written for, where several share the dialect."""
     for node in list(tree.find_all(exp.Anonymous)):
         marked = marked_column(node)
         if marked is None:
             continue
         column, nested = marked
-        if (_projected(node) and _read_natively(nested, dialect)) or reads_its_array(
-            node, dialect, product
-        ):
+        if _projected(node) and _read_natively(nested, dialect):
+            node.replace(_array_read(column, nested, dialect))
+            continue
+        if reads_its_array(node, dialect, product):
             node.replace(column)
             continue
         # The backend's form, its column a hole the column's node takes.
@@ -410,6 +470,22 @@ def strip_native_json(tree: exp.Expr, served_as_json: Callable[[exp.Expr], bool]
             node.replace(column)
         else:
             node.set("this", HELD_AS_JSON)
+
+
+def _spatial_array_landing(col: str, nested: NestedColumn, dialect: str) -> str | None:
+    """How a PostgreSQL source hands over ``col``, an array of a PostGIS type, for landing: each
+    element in the form a scalar column of its type lands in (WKT), where the server's own JSON of a
+    geometry is a GeoJSON object. None for any other column."""
+    from provisa.core.ir_types import element_subtype, landing_form
+
+    if dialect != "postgres" or nested.array_depth == 0:
+        return None
+    subtype = element_subtype(nested.native_type, nested.platform or None)
+    if subtype not in ("geometry", "geography"):
+        return None
+    backend = _BACKENDS[dialect]
+    element = landing_form(subtype, dialect).format(col="{x}")
+    return backend.to_json.format(col=backend.each(col, nested.array_depth, element))
 
 
 def source_projection(columns: list, dialect: str) -> list[exp.Expr]:
@@ -442,7 +518,9 @@ def source_projection(columns: list, dialect: str) -> list[exp.Expr]:
             continue
         nested = NestedColumn(native, getattr(c, "array_depth", 0) or 0, c.element_type)
         # The backend's to-JSON form, its column a hole the column's node takes.
-        written = to_json_sql("__col", nested, dialect, c.name)
+        written = _spatial_array_landing("__col", nested, dialect)
+        if written is None:
+            written = to_json_sql("__col", nested, dialect, c.name)
         parts.append(_named(fill(written, col=column, dialect=dialect), c.name))
     return parts
 

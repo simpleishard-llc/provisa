@@ -19,6 +19,8 @@ build's :class:`Pass`, run after the answer:
 * a build that publishes supersedes the pass of every build before it: one that has not begun
   never runs, one that is running stops before its next phase, and the newest build's pass runs
   every phase. Two quick builds give one pass, for the newer build's stamps;
+* a pass has one runner. A build that runs its own pass (below) takes it as it publishes it
+  (``claimed``), so a worker still draining the runtime leaves it alone until it is let go;
 * a phase that raises ends the pass: it is recorded on the pass with the phase and logged with
   its traceback. The write it followed was already answered and stands. Nothing is put in its
   place: the next build's pass runs every phase again;
@@ -41,7 +43,8 @@ import concurrent.futures
 import logging
 import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
 from provisa.api import rebuild_trace
@@ -87,11 +90,13 @@ _latest: dict[str, Pass] = {}  # the newest build's pass, per runtime, until it 
 _draining: dict[str, concurrent.futures.Future[None]] = {}  # the worker running a runtime's passes
 
 
-def publish(new: Pass) -> None:
+def publish(new: Pass, *, claimed: bool = False) -> None:
     """``new``'s build has published its model: it is the runtime's pass, and the pass of every
     build before it is superseded. One that is not running ends here; one that is running finds
-    out before its next phase (:func:`run`)."""
+    out before its next phase (:func:`run`). ``claimed``: the caller runs it itself, next, so no
+    worker takes it in between."""
     with _guard:
+        new._running = claimed
         old = _latest.get(new.key)
         _latest[new.key] = new
         if old is not None and not old.ended and not old._running:
@@ -175,12 +180,13 @@ def start(key: str) -> None:
 
 
 async def _drain(key: str) -> None:
-    """Run the runtime's newest pass, and then any published meanwhile, until none is left."""
+    """Run the runtime's newest pass, and then any published meanwhile, until none is left or the
+    build that published it is running it itself; that build starts a worker for what it leaves."""
     try:
         while True:
             with _guard:
                 held = _latest.get(key)
-                if held is None or held.ended:
+                if held is None or held.ended or held._running:
                     del _draining[key]
                     return
             try:
@@ -212,3 +218,46 @@ def draining(key: str) -> concurrent.futures.Future[None] | None:
     """The worker running the runtime's passes now, done once none is left; None when idle."""
     with _guard:
         return _draining.get(key)
+
+
+@asynccontextmanager
+async def quiesced(org_id: str, env: str) -> AsyncIterator[None]:  # REQ-2006, REQ-2068
+    """Held while work must meet no write of one environment's runtime of an org: its rebuild
+    lock, taken once the pass of the last build published has run. No rebuild starts while it is
+    held, so no pass is published after it; one the config watcher began before finishes first.
+
+    * An org being destroyed drops its schemas under it: dropped under a running rebuild, the
+      rebuild's notify-trigger install (CREATE OR REPLACE FUNCTION in the org's schema) and DROP
+      SCHEMA ... CASCADE deadlocked on the catalog.
+    * A demo template's seed is written under it (demo_replicas.export_seed): the pass's entity
+      view builds drop and make their stage tables in the replica store the seed is copied from,
+      so a table listed for the copy was gone when it was read (ui-core-provisioning, e2e-core
+      runs 50559335304 and 50668446453)."""
+    import asyncio
+
+    from provisa.api.app import _rebuild_lock
+    from provisa.api.org_runtime import runtime_key
+    from provisa.core.request_context import (
+        reset_current_env,
+        reset_current_org,
+        set_current_env,
+        set_current_org,
+    )
+
+    # The lock is the runtime's, keyed by the org and environment bound (``_rebuild_lock``).
+    org_token = set_current_org(org_id)
+    env_token = set_current_env(env)
+    try:
+        lock = _rebuild_lock()
+    finally:
+        reset_current_env(env_token)
+        reset_current_org(org_token)
+    async with lock:
+        # The pass of the last build published, started here if its build has not started it yet,
+        # and awaited either way.
+        key = runtime_key(org_id, env)
+        start(key)
+        running = draining(key)
+        if running is not None:
+            await asyncio.wrap_future(running)
+        yield

@@ -232,7 +232,7 @@ def test_a_float_is_spelled_as_orjson_spelled_it(value, written):
     [("nan", "NaN"), ("inf", "Infinity"), ("-inf", "-Infinity")],
 )
 def test_a_float_that_is_no_number_is_postgresqls_text_of_it(text, written):
-    """REQ-2396, REQ-2171: never null, at any depth, whichever kind of float holds it."""
+    """REQ-1908, REQ-2171: never null, at any depth, whichever kind of float holds it."""
     import numpy as np
 
     from provisa.api.json_response import dumps

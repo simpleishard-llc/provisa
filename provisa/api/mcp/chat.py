@@ -55,6 +55,7 @@ from provisa.api.mcp import (
     model_tool_specs,
     polly_files,
     polly_pages,
+    polly_tool_ids,
     polly_usage,
     tag_edit,
     tool_commands,
@@ -120,6 +121,18 @@ _TOOLS: list[Any] = [
             "properties": {"schema": {"type": "string"}, "table": {"type": "string"}},
             "required": ["schema", "table"],
         },
+    },
+    {
+        "name": "list_commands",
+        "description": (
+            "Every command, procedure and function this server serves the user now, read from the "
+            "server itself: the graph algorithms and graph catalog (CALL gds...), APOC, Neo4j's "
+            "full-text procedures, the provisa.* commands and the organization's own. Each has "
+            "its arguments (name, type, default), kind (a mutation changes something), mcp and "
+            "cypher (the names it is called by) and function (true: written in a Cypher "
+            "expression, not after CALL). Call it before saying what exists or does not."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
     },
     {
         "name": "graphql_field_names",
@@ -399,9 +412,10 @@ _TOOLS: list[Any] = [
         # sees; the chat calls one by name instead of listing them all.
         "name": "call_command",
         "description": (
-            "Call a command the user's role is served, by the name of its MCP tool, with its "
-            "arguments by name (an empty object when it takes none), as the user; returns its "
-            "rows."
+            "Call a command the user's role is served, by the name of its MCP tool (mcp in "
+            "list_commands) or, when it has none, the name its Cypher CALL takes (cypher there, "
+            "e.g. gds.pageRank.stream), with its arguments by name (an empty object when it takes "
+            "none), as the user and in the user's own graph session; returns its rows."
         ),
         "input_schema": {
             "type": "object",
@@ -1594,6 +1608,18 @@ _GUIDANCE = (
     "docs and paste them to you, never say you cannot read the docs, and never guess a syntax, "
     "a tag or a type the docs state: read it. Only when the docs do not cover it, say so and "
     "say which sections you read. "
+    "COMMANDS AND PROCEDURES: which commands, procedures, functions or graph algorithms this "
+    "server has, and with what arguments, is answered from list_commands, never from the docs "
+    "and never from memory: call it whenever the user asks for one, names one, or asks for "
+    "something one may do (a graph algorithm, PageRank, components, APOC). Never say that a "
+    "command, a procedure, an algorithm or any other thing does not exist without having asked "
+    "the server for it in this turn, and never offer a script in place of a command the server "
+    "has. Asked to run one, or handed a CALL, run it with call_command and show its rows. A "
+    "graph algorithm runs over a named projection, which stays in the user's graph session: "
+    "make it with gds.graph.project first (each label as cypher_field_names gives it, e.g. "
+    '"Shop:Orders", and the relationship types it lists), or with gds.graph.project.cypher '
+    "from a node query and a relationship query, then call the algorithm with that graphName. A "
+    "command of kind mutation runs at once: call it only when the user asked for that change. "
     "Never invent table, column, or schema names — discover them with the tools. If a "
     "tool returns an error or empty result, say so plainly. Keep answers concise and lead with the "
     "answer. Never narrate your steps ('Let me look at...', 'I'll check...') before or between "
@@ -2388,6 +2414,10 @@ async def _dispatch_tool(
         # deployment with no sign-in).
         person = await asyncio.to_thread(person_of, state, role, request)
         return {**described, "can_do": can_do.said(person.rights, dict(person.reach))}
+    if name == "list_commands":  # REQ-1156
+        return catalog_commands.commands_from_rows(
+            await tool_commands.call(state, role, "list_commands", {})
+        )
     if name == "graphql_field_names":
         return catalog_commands.graphql_from_rows(
             await tool_commands.call(
@@ -2471,7 +2501,13 @@ async def _dispatch_tool(
             result["sql_note"] = _unquoted_note(quote_error)
         return result
     if name == "call_command":  # REQ-2246
-        ran = await command_tools.call_served(state, role, args["name"], args["arguments"])
+        called, given = args["name"], args["arguments"]
+        if called in command_tools.cypher_only(state, role):
+            # As its Cypher CALL runs: in the user's graph session, which holds its projections.
+            async with _users_graph_session(state, request):
+                ran = await command_tools.call_cypher_only(state, role, called, given)
+        else:
+            ran = await command_tools.call_served(state, role, called, given)
         # Capped at run_sql's row ceiling (mcp.max_rows) with run_sql's summary.
         return mcp_tools.capped_rows(ran["rows"], mcp_tools._max_rows())
     if name == "render_graph":
@@ -3210,6 +3246,7 @@ async def _run_chat_anthropic(
     )
     model = await _resolve_model(state)
     assert model is not None  # _llm_configured() guarantees this for vendor == "anthropic"
+    convo = polly_tool_ids.accepted_ids(convo, "anthropic", model)
     refused = await _budget_refusal(budget, model)
     if refused is not None:
         yield refused
@@ -3583,6 +3620,7 @@ async def _run_chat_aisuite(
     assert model is not None  # _llm_configured() guarantees this
     model_id, provider_configs = await _resolve_aisuite_routing(state, vendor, model)
     provider_key, model_name = model_id.split(":", 1)
+    convo = polly_tool_ids.accepted_ids(convo, provider_key, model_name)
     refused = await _budget_refusal(budget, model_name)
     if refused is not None:
         yield refused
@@ -3860,6 +3898,15 @@ class _TurnLog:
         )
 
 
+def _said_nothing(message: dict) -> bool:
+    """Whether a turn of the browser's history is an assistant reply with nothing in it: blank
+    text, or no content blocks."""
+    content = message["content"]
+    if message["role"] != "assistant":
+        return False
+    return not (content.strip() if isinstance(content, str) else content)
+
+
 async def run_chat(
     state: Any,
     role: str,
@@ -3918,7 +3965,9 @@ async def run_chat(
         return
 
     vendor = await _resolve_vendor(state)
-    convo: list[Any] = list(messages)
+    # A reply that was stopped or failed before it said anything comes back as a blank assistant
+    # turn. It holds nothing to tell the model, and Anthropic refuses a message with empty content.
+    convo: list[Any] = [m for m in messages if not _said_nothing(m)]
     # REQ-2246: what the person may do, read as the turn begins. Off the event loop: the first turn
     # with a set of rights reads the admin API's own checks for it.
     person = await asyncio.to_thread(person_of, state, role, request)

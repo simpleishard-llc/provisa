@@ -432,6 +432,10 @@ async def test_near_names_are_reviewed_as_aliases_and_a_decision_ends_the_sugges
         review = await _send(srv, "GET", "/admin/entity-alias-review")
         return {s["alias"]: s for s in review["suggestions"] if s["entity"] == "manual"}
 
+    # Tagging the manuals' text redefined their domain's link view and so the hub that reads it
+    # (``mv.view_read.defined_through``), and the hub is built again detached from the schema build
+    # (``views.first_builds``). Whether that build runs now or is done, the links stand whole: it
+    # puts them in place in one step, scored candidates included.
     found = await suggested()
     assert set(found) == {"Charging handbook", "Charging handbooks"}
     one = found["Charging handbooks"]

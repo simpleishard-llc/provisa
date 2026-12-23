@@ -8,17 +8,18 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281 rules 2 and 3 (amended 2026-12-03): entity edges are exactly the confirmed PART_OF and
-RELATED_TO term edges between two entities' terms, stated by the table relationships their kinds
-and groundings meet.
+"""REQ-2281 (amended 2026-12-23, TABLE RELATIONSHIPS ARE THE ENTITY EDGES): entity edges are the
+related and hierarchical table relationships whose two ends resolve to entities.
 
 WHICH RELATIONSHIPS. A hierarchical or related relationship (REQ-2371, confirmed or suggested) from
 a column to a column whose source table holds a name or identifier grounding of an entity, or is a
 keyed entity's authoritative source (each of its rows resolves to a hub row; amendment cddda6318b),
-and whose referenced column is a name or identifier grounding of
-an entity, or the key of a table holding one (the value it holds resolves to a hub row: amended
-2026-12-02, a row is located by its table's key and there is no surrogate role). An identity
-relationship feeds resolution and a lookup feeds attributes; neither yields an edge.
+and whose referenced column is a name or identifier grounding of an entity, or the key of a table
+whose rows resolve to one (amended 2026-12-02, a row is located by its table's key and there is no
+surrogate role). Declared from the one side to the many (a pet to its orders' ``pet_id``), the many
+side's rows hold the reference, so they state the edges (:func:`_from_the_key`). No term edge is
+needed. An identity relationship feeds resolution and a lookup feeds attributes; neither yields an
+edge, and no edge is inferred through a third table no relationship declares.
 
 JUNCTIONS (rule 4, amended 2026-12-03: JUNCTION ENDS COME FROM THE RELATIONSHIP, EDGE SHAPE PER
 SOURCE, A STAR SCHEMA AS ENTITIES). A junction-backed relationship (``via_table``, REQ-1586) states
@@ -29,23 +30,24 @@ to, each resolved as a foreign key's referenced column is. The junction's table 
 its domain keeps and governs it, and its other columns, other keys included, are the edge's
 attributes, read with the edge (:mod:`provisa.api._entity_edges`) and never stored.
 
-WHICH TYPE. The relationship's kind gives the term edge type (hierarchical PART_OF, related
-RELATED_TO, :data:`provisa.core.term_edge_proposals.KIND_TERM_EDGE`). The relationship states edges
-under each confirmed term edge of that type that covers it: one whose from term is the term (or a
-broader term, by KIND_OF) of one end's grounding and whose to term is the other end's. PART_OF
-reads from the child to the parent, the parent being the one side by cardinality; RELATED_TO reads
-either way; a junction-backed hierarchy's parent is its via target column's end. Its edges are served under the term edge's alias, else its type
-(:class:`TermEdge.served`). Meaning comes from the type alone: PART_OF is hierarchical, so its
-edges are acyclic (``graph.find_cycle``).
+WHICH TYPE. An edge is served under the relationship's own name, the Cypher type the relationship
+is served under between its tables (``relationship_names.effective_cypher_type``), and reads from
+the relationship's source end to its target end. Two relationships between one pair of entities are
+two types by name.
+
+WHAT A TERM EDGE ADDS. A confirmed PART_OF or RELATED_TO term edge between the two ends' terms
+(each the entity's term or a narrower one, by KIND_OF, covering the end's grounding) is optional and
+adds meaning only: PART_OF makes the edge hierarchical, as the relationship's own hierarchical kind
+does. Hierarchical edges are acyclic (``graph.find_cycle``). A term edge no table relationship
+stands behind draws no edge between records.
 
 ROLLUP. A row of a table grounding a narrower term resolves to a hub row of each entity whose term
-is it or broader (``groundings.entity_sources``), so a narrower term's edge also joins the broader
-entity's hub rows those rows resolve to, merged with any edge stated there directly. A term edge
-whose ends are no entity's term nor narrower than one yields no edge.
+is it or broader (``groundings.entity_sources``), so a relationship also joins the broader entity's
+hub rows.
 
-MENTIONS (rule 13) is the one entity edge type that comes from no term edge
-(:mod:`provisa.entities.mention_edges`). Everything here is derived when read, so confirming a term edge,
-changing a relationship's kind or a grounding re-derives its edges.
+MENTIONS (rule 13) is the one entity edge type no table relationship states
+(:mod:`provisa.entities.mention_edges`). Everything here is derived when read, so changing a
+relationship, its kind or a grounding re-derives its edges.
 """
 
 # Requirements: REQ-2281, REQ-2371
@@ -58,20 +60,17 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from provisa.core.models import EDGE_KINDS, Cardinality, RelationKind, hierarchy_parent_end
+from provisa.core.models import EDGE_KINDS, Cardinality, RelationKind
+from provisa.core.relationship_names import effective_cypher_type
 from provisa.core.schema_org import registered_tables, relationships
-from provisa.core.term_edge_proposals import KIND_TERM_EDGE
 from provisa.entities.graph import KEY_END, EdgeEnd, EdgeType
-from provisa.entities.model import KEY_ROLE, MATCHED_ROLES
+from provisa.entities.model import ATTRIBUTE_ROLE, KEY_ROLE, MATCHED_ROLES
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
 
-#: REQ-2281 rule 3: the term edge type whose entity edges are hierarchical.
+#: REQ-2281 rule 3: the term edge type that makes an edge hierarchical.
 HIERARCHICAL_TYPE = "PART_OF"
-#: A relationship's state on its form: its edges follow under a confirmed term edge, or its ends
-#: resolve to entities but no confirmed term edge of its kind's type covers it yet.
-CONFIRMED, UNCONFIRMED = "confirmed", "unconfirmed"
 
 
 @dataclass(frozen=True)
@@ -83,11 +82,6 @@ class TermEdge:
     rel_type: str
     alias: str | None = None
 
-    @property
-    def served(self) -> str:
-        """The name its entity edges are served under: its alias, else its type (rule 3)."""
-        return self.alias if self.alias is not None else self.rel_type
-
 
 def referenced_end(
     sources: Iterable[Mapping[str, Any]],
@@ -98,9 +92,10 @@ def referenced_end(
 ) -> EdgeEnd | None:
     """The end a foreign key referencing ``column`` of table ``table_id`` resolves through, as a
     source of ``entity`` (``groundings.entity_sources`` rows): the column's own name or identifier
-    grounding, matched as one; else, where the table holds a grounding of ``entity`` and
+    grounding, matched as one; else, where the table's rows are linked to ``entity`` and
     ``column`` is its single-column key, the row the key locates (:data:`KEY_END`, REQ-2281
-    amended 2026-12-02). None when the column resolves to no hub row of ``entity``."""
+    amended 2026-12-02). A table that only gives ``entity`` attributes links none of its rows
+    (amended 2026-12-07). None when the column resolves to no hub row of ``entity``."""
     mine = [s for s in sources if s["entity"] == entity and s["table_id"] == table_id]
     for s in mine:
         if s["column_name"] == column and s["role"] in MATCHED_ROLES:
@@ -111,8 +106,9 @@ def referenced_end(
                 key_space=s["key_space"],
                 column_rules=tuple(rules.get((s["table_name"], column), [])),
             )
-    if mine and tuple(mine[0]["key_columns"]) == (column,):
-        return EdgeEnd(table_name=mine[0]["table_name"], column_name=column, role=KEY_END)
+    linked = [s for s in mine if s["role"] != ATTRIBUTE_ROLE]
+    if linked and tuple(linked[0]["key_columns"]) == (column,):
+        return EdgeEnd(table_name=linked[0]["table_name"], column_name=column, role=KEY_END)
     return None
 
 
@@ -135,15 +131,16 @@ def row_key_columns(sources: Iterable[Mapping[str, Any]], entity: str, table_id:
 
 @dataclass(frozen=True)
 class Derived:
-    """A relationship stating edges under one confirmed term edge between two entities: its row's
-    entity and its referenced end's, the term edge, and whether the term edge reads from the
-    referenced end to the row's (``inverted``)."""
+    """A relationship stating edges between two entities: the relationship as its rows state it
+    (:func:`_from_the_key`), its row's entity and its referenced end's, whether it is declared from
+    the referenced end to the row's (``inverted``), and the confirmed term edges between the two
+    ends' terms, which add meaning only."""
 
     relationship: Mapping[str, Any]
     row_entity: str
     end_entity: str
-    term_edge: TermEdge
     inverted: bool = False
+    term_edges: tuple[TermEdge, ...] = ()
 
     @property
     def relationship_id(self) -> str:
@@ -151,21 +148,39 @@ class Derived:
 
     @property
     def id(self) -> str:
-        """The declaration's id: one relationship states edges per term edge and entity pair."""
-        return f"{self.relationship_id}:{self.term_edge.served}:{self.row_entity}:{self.end_entity}"
+        """The declaration's id: one relationship states edges per entity pair."""
+        return f"{self.relationship_id}:{self.name}:{self.row_entity}:{self.end_entity}"
+
+    @property
+    def name(self) -> str:
+        """The name the relationship is served under."""
+        rel = self.relationship
+        name = effective_cypher_type(
+            alias=rel["alias"],
+            source_column=rel["target_column"] if self.inverted else rel["source_column"],
+            cardinality=rel["cardinality"],
+            via_label_source=rel["via_label_source"],
+            via_type_value=rel["via_type_value"],
+            via_table_name=rel["via_table_name"],
+        )
+        assert name is not None  # the registry refuses a junction whose nominated label is empty
+        return name
 
     @property
     def edge_type(self) -> EdgeType:
-        """The type its edges are built and served under, from the term edge's from end."""
+        """The type its edges are built and served under, from the relationship's source end."""
         ends = (
             (self.end_entity, self.row_entity)
             if self.inverted
             else (self.row_entity, self.end_entity)
         )
         return EdgeType(
-            self.term_edge.served,
+            self.name,
             *ends,
-            hierarchical=self.term_edge.rel_type == HIERARCHICAL_TYPE,
+            hierarchical=(
+                RelationKind(self.relationship["relation_kind"]) is RelationKind.hierarchical
+                or any(e.rel_type == HIERARCHICAL_TYPE for e in self.term_edges)
+            ),
         )
 
 
@@ -180,18 +195,24 @@ def _ends(
     """The entities each end resolves to, each with the terms its groundings there ground: the
     row's (a name or identifier grounding in its source table, or its authoritative key:
     :data:`ROW_ROLES`; a junction row's source end, the value its via source column refers to) and
-    the referenced value's (the referenced column's own grounding, or the key of a table grounding
-    the entity)."""
+    the referenced value's (the entities the referenced column itself grounds, else, as its
+    table's key, those its rows are linked to)."""
     listed = list(sources)
 
     def referenced(table_id: int, column: str) -> dict[str, set[int]]:
         out: dict[str, set[int]] = {}
+        own: set[str] = set()
         for s in listed:
-            if s["table_id"] == table_id and (
-                referenced_end(listed, s["entity"], table_id, column, {}) is not None
-            ):
-                out.setdefault(s["entity"], set()).add(s["term_id"])
-        return out
+            if s["table_id"] != table_id:
+                continue
+            end = referenced_end(listed, s["entity"], table_id, column, {})
+            if end is None:
+                continue
+            out.setdefault(s["entity"], set()).add(s["term_id"])
+            if end.role != KEY_END:
+                own.add(s["entity"])
+        # A column that grounds an entity refers to that one, not to another its table grounds.
+        return {e: terms for e, terms in out.items() if not own or e in own}
 
     ends = referenced(rel["target_table_id"], rel["target_column"])
     if is_junction(rel):
@@ -203,17 +224,38 @@ def _ends(
     return rows, ends
 
 
-def _directions(rel: Mapping[str, Any]) -> tuple[bool, bool] | None:
-    """Which ways a term edge may read over ``rel``: (row end to referenced end, the other way).
-    PART_OF reads from the child to the parent, the one side by cardinality (REQ-2371); RELATED_TO
-    reads either way. None for a one-to-one hierarchical relationship (refused, REQ-2371)."""
-    if RelationKind(rel["relation_kind"]) is RelationKind.related:
-        return True, True
-    junction = is_junction(rel)
-    if not junction and Cardinality(rel["cardinality"]) is Cardinality.one_to_one:
+def _from_the_key(rel: Mapping[str, Any]) -> dict[str, Any]:
+    """Direct relationship ``rel`` declared from the one side to the many, read from its many side:
+    the rows holding the reference are its target table's, and refer to its source column."""
+    return {
+        **rel,
+        "table_id": rel["target_table_id"],
+        "table_name": rel["target_table_name"],
+        "source_id": rel["target_source_id"],
+        "schema_name": rel["target_schema_name"],
+        "domain_id": rel["target_domain_id"],
+        "source_column": rel["target_column"],
+        "target_table_id": rel["table_id"],
+        "target_table_name": rel["table_name"],
+        "target_column": rel["source_column"],
+    }
+
+
+def _resolved(
+    rel: Mapping[str, Any], sources: Iterable[Mapping[str, Any]]
+) -> tuple[Mapping[str, Any], bool, dict[str, set[int]], dict[str, set[int]]] | None:
+    """``rel`` as its rows state its edges, whether that is against its declared direction, and the
+    entities its row's and its referenced end resolve to (:func:`_ends`). None where an end
+    resolves to none."""
+    listed = list(sources)
+    rows, ends = _ends(rel, listed)
+    if rows and ends:
+        return rel, False, rows, ends
+    if is_junction(rel) or Cardinality(rel["cardinality"]) is not Cardinality.one_to_many:
         return None
-    parent = hierarchy_parent_end(rel["cardinality"], junction=junction)
-    return parent == "target", parent == "source"
+    turned = _from_the_key(rel)
+    rows, ends = _ends(turned, listed)
+    return (turned, True, rows, ends) if rows and ends else None
 
 
 def derive(
@@ -223,10 +265,11 @@ def derive(
     closures: Mapping[int, frozenset[int]],
     entity_terms: Mapping[str, int],
 ) -> list[Derived]:
-    """Each (relationship, entity pair, confirmed term edge) of ``rels`` (:func:`association_relationships`
-    rows) that states edges (see the module docstring). ``closures``: each term's KIND_OF closure
-    (the term and every term narrower than it; an entity's term also covers the terms of the
-    properties it owns, ``groundings.entity_span``); ``entity_terms``: each entity's term."""
+    """Each (relationship, entity pair) of ``rels`` (:func:`association_relationships` rows) that
+    states edges (see the module docstring), with the confirmed ``term_edges`` between the pair's
+    terms. ``closures``: each term's KIND_OF closure (the term and every term narrower than it; an
+    entity's term also covers the terms of the properties it owns, ``groundings.entity_span``);
+    ``entity_terms``: each entity's term."""
     held = list(sources)
     edges = list(term_edges)
 
@@ -237,41 +280,35 @@ def derive(
         # The term edge's end is the entity's term or narrower, and covers the grounded term.
         return edge_end in closure(entity_terms[entity]) and bool(grounded & closure(edge_end))
 
-    out: dict[tuple[str, str, str, str, bool], Derived] = {}
+    out: list[Derived] = []
     for rel in rels:
-        kind = RelationKind(rel["relation_kind"])
-        if kind not in EDGE_KINDS:
+        if RelationKind(rel["relation_kind"]) not in EDGE_KINDS:
             continue
-        ways = _directions(rel)
-        if ways is None:
+        found = _resolved(rel, held)
+        if found is None:
             continue
-        rel_type = KIND_TERM_EDGE[kind]
-        rows, ends = _ends(rel, held)
-        for a, ta in sorted(rows.items()):
-            for b, tb in sorted(ends.items()):
-                for e in edges:
-                    if e.rel_type != rel_type:
-                        continue
-                    forward = (
-                        ways[0] and meets(e.from_term_id, a, ta) and meets(e.to_term_id, b, tb)
-                    )
-                    backward = (
-                        ways[1] and meets(e.from_term_id, b, tb) and meets(e.to_term_id, a, ta)
-                    )
-                    if not (forward or backward):
-                        continue
-                    d = Derived(rel, a, b, e, inverted=not forward)
-                    out.setdefault((d.relationship_id, a, b, e.served, d.inverted), d)
-    return [out[k] for k in sorted(out)]
+        stated, inverted, rows, ends = found
+        for a, ta in rows.items():
+            for b, tb in ends.items():
+                between = tuple(
+                    e
+                    for e in edges
+                    if (meets(e.from_term_id, a, ta) and meets(e.to_term_id, b, tb))
+                    or (meets(e.from_term_id, b, tb) and meets(e.to_term_id, a, ta))
+                )
+                out.append(Derived(stated, a, b, inverted, between))
+    return sorted(out, key=lambda d: (d.relationship_id, d.row_entity, d.end_entity))
 
 
 def types_in_force(derived: Iterable[Derived]) -> list[EdgeType]:
     """The types edges are built and served under: each derived relationship's, by its name and
-    its two entities."""
-    out = {
-        (d.edge_type.name, d.edge_type.from_entity, d.edge_type.to_entity): d.edge_type
-        for d in derived
-    }
+    its two entities, hierarchical where any relationship of that name between them is."""
+    out: dict[tuple[str, str, str], EdgeType] = {}
+    for d in derived:
+        t = d.edge_type
+        key = (t.name, t.from_entity, t.to_entity)
+        if key not in out or t.hierarchical:
+            out[key] = t
     return [out[k] for k in sorted(out)]
 
 
@@ -329,7 +366,6 @@ def stating_rows(derived: Iterable[Derived]) -> list[dict]:
             {
                 "id": d.id,
                 "relationship_id": d.relationship_id,
-                "relationship_alias": rel["alias"],
                 **stated_by(rel, t.name),
                 "target_table_id": rel["target_table_id"],
                 "target_table_name": rel["target_table_name"],
@@ -339,10 +375,9 @@ def stating_rows(derived: Iterable[Derived]) -> list[dict]:
                 "to_entity": t.to_entity,
                 "hierarchical": t.hierarchical,
                 "inverted": d.inverted,
-                "term_edge_type": d.term_edge.rel_type,
                 "valid_from_column": None,
                 "valid_to_column": None,
-                "origin": "term_edge",
+                "origin": "relationship",
                 "row_entity": d.row_entity,
                 "end_entity": d.end_entity,
             }
@@ -355,8 +390,8 @@ def stating_rows(derived: Iterable[Derived]) -> list[dict]:
 
 async def association_relationships(conn: "Connection") -> list[dict]:
     """Every association relationship in service from one column to one column, directly or through
-    a junction table, with its source table's registered name, source, schema and domain, its
-    referenced table's name and its junction table's registration and key (``via_key_columns``:
+    a junction table, with its source and target tables' registered name, source, schema and
+    domain and its junction table's registration and key (``via_key_columns``:
     declared or inferred, else the pair of its two referring columns)."""
     from provisa.entities.groundings import parameterized_tables, table_keys
 
@@ -379,6 +414,10 @@ async def association_relationships(conn: "Connection") -> list[dict]:
             source.c.schema_name,
             source.c.domain_id,
             target.c.table_name.label("target_table_name"),
+            target.c.source_id.label("target_source_id"),
+            target.c.schema_name.label("target_schema_name"),
+            target.c.domain_id.label("target_domain_id"),
+            relationships.c.via_label_source,
             relationships.c.via_table_id,
             relationships.c.via_source_column,
             relationships.c.via_target_column,
@@ -460,7 +499,7 @@ async def _inputs(
 
 
 async def derived_relationships(conn: "Connection") -> list[Derived]:
-    """Every relationship stating edges under a confirmed term edge (:func:`derive`)."""
+    """Every relationship stating edges (:func:`derive`)."""
     return derive(*await _inputs(conn))
 
 
@@ -474,41 +513,16 @@ async def in_force(conn: "Connection") -> list[EdgeType]:
     return types_in_force(await derived_relationships(conn))
 
 
-def relationship_state(
-    rel: Mapping[str, Any],
-    sources: Iterable[Mapping[str, Any]],
-    derived: Iterable[Derived],
-) -> dict | None:
-    """What one hierarchical or related relationship yields, for its form: the entities its ends
-    resolve to, the term edge type its kind gives, and the edges it states under confirmed term
-    edges (``confirmed``) or none yet (``unconfirmed``: a steward confirms the term edge). None
-    when its ends resolve to no entities."""
-    rows, ends = _ends(rel, sources)
-    if not rows or not ends:
+async def relationship_edges(conn: "Connection", relationship_id: str) -> list[dict] | None:
+    """The edges hierarchical or related relationship ``relationship_id`` states, for its form.
+    None when it states none (an end resolves to no entity, or its kind yields no edge)."""
+    mine = [
+        d.edge_type
+        for d in await derived_relationships(conn)
+        if d.relationship_id == relationship_id
+    ]
+    if not mine:
         return None
-    mine = [d for d in derived if d.relationship_id == str(rel["id"])]
-    return {
-        "relationship_id": str(rel["id"]),
-        "row_entity": sorted(rows)[0],
-        "end_entity": sorted(ends)[0],
-        "term_edge_type": KIND_TERM_EDGE[RelationKind(rel["relation_kind"])],
-        "state": CONFIRMED if mine else UNCONFIRMED,
-        "edges": [
-            {
-                "edge_type": d.edge_type.name,
-                "from_entity": d.edge_type.from_entity,
-                "to_entity": d.edge_type.to_entity,
-            }
-            for d in mine
-        ],
-    }
-
-
-async def relationship_edges(conn: "Connection", relationship_id: str) -> dict | None:
-    """:func:`relationship_state` of relationship ``relationship_id`` as the model holds it."""
-    rels, sources, edges, closures, entity_terms = await _inputs(conn)
-    for rel in rels:
-        if str(rel["id"]) == relationship_id:
-            derived = derive([rel], sources, edges, closures, entity_terms)
-            return relationship_state(rel, sources, derived)
-    return None
+    return [
+        {"edge_type": t.name, "from_entity": t.from_entity, "to_entity": t.to_entity} for t in mine
+    ]
