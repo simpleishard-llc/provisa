@@ -627,3 +627,324 @@ functions:
       exclude: true
     sparql:
       exclude: true
+# REQ-2448: the Graph Data Science procedures, under their Neo4j names, signatures and result
+# columns (provisa/graph_analytics). Each reads as the caller in its graph session and acts on the
+# caller's own projections alone, so it is caller_scoped.
+- name: gds_graph_project
+  description: 'Projects a named graph into the caller''s graph session as gds.graph.project does: the
+    nodes of the labels named (a label, a list, a map or ''*'') and the relationships of the types named
+    between them, each read as the caller.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_graph_project
+  returns: ''
+  binding:
+    callable: gds.graph.project
+  arguments:
+  - name: graphName
+    type: text
+  - name: nodeProjection
+    type: json
+  - name: relationshipProjection
+    type: json
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.graph.project
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_graph_project_cypher
+  description: Projects a named graph into the caller's graph session from a node query (id, labels) and
+    a relationship query (source, target, type), each read as the caller.
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_graph_project_cypher
+  returns: ''
+  binding:
+    callable: gds.graph.project.cypher
+  arguments:
+  - name: graphName
+    type: text
+  - name: nodeQuery
+    type: text
+  - name: relationshipQuery
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.graph.project.cypher
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_graph_list
+  description: The caller's projected graphs, or the one named.
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_graph_list
+  returns: ''
+  binding:
+    callable: gds.graph.list
+  arguments:
+  - name: graphName
+    type: text
+    default: null
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.graph.list
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_graph_drop
+  description: Drops the caller's projected graphs named (a name or a list); one not held is refused unless
+    failIfMissing is false.
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_graph_drop
+  returns: ''
+  binding:
+    callable: gds.graph.drop
+  arguments:
+  - name: graphName
+    type: json
+  - name: failIfMissing
+    type: boolean
+    default: true
+  - name: dbName
+    type: text
+    default: ''
+  - name: username
+    type: text
+    default: ''
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.graph.drop
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_page_rank_stream
+  description: 'PageRank over a projected graph: one row per node, its score.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_page_rank_stream
+  returns: ''
+  binding:
+    callable: gds.pageRank.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.pageRank.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_page_rank_stats
+  description: 'PageRank over a projected graph: the run and the distribution of its scores.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_page_rank_stats
+  returns: ''
+  binding:
+    callable: gds.pageRank.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.pageRank.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_page_rank_mutate
+  description: PageRank over a projected graph, each node's score set as mutateProperty in the projection.
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_page_rank_mutate
+  returns: ''
+  binding:
+    callable: gds.pageRank.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.pageRank.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_wcc_stream
+  description: 'Weakly connected components of a projected graph: one row per node, its component.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_wcc_stream
+  returns: ''
+  binding:
+    callable: gds.wcc.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.wcc.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_wcc_stats
+  description: 'Weakly connected components of a projected graph: how many, and the distribution of their
+    sizes.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_wcc_stats
+  returns: ''
+  binding:
+    callable: gds.wcc.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.wcc.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_wcc_mutate
+  description: Weakly connected components of a projected graph, each node's component set as mutateProperty
+    in the projection.
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_wcc_mutate
+  returns: ''
+  binding:
+    callable: gds.wcc.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.wcc.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
