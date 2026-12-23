@@ -197,6 +197,13 @@ def _postgres_each(col: str, depth: int, element: str) -> str:
     )
 
 
+def _postgres_json_array(col: str, depth: int) -> str:
+    """An array of JSON values as the JSON list of them, a list of lists where it has dimensions."""
+    del depth
+    # REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
+    return f"to_jsonb({col})"
+
+
 def _duckdb_json_array(col: str, depth: int) -> str:
     """An array of JSON values as the JSON list of them, each value's own text: ``to_json`` writes
     a value past a double's digits as the double. The elements of an attached PostgreSQL's array
@@ -204,6 +211,7 @@ def _duckdb_json_array(col: str, depth: int) -> str:
 
     def listed(operand: str, level: int) -> str:
         x = f"x{level}"
+        # REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
         value = f"CAST({x} AS VARCHAR)" if level == depth else listed(x, level + 1)
         # REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
         return (
@@ -211,6 +219,7 @@ def _duckdb_json_array(col: str, depth: int) -> str:
             f"LAMBDA {x} : COALESCE({value}, 'null')), ',') || ']'"
         )
 
+    # REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
     return f"CAST({listed(col, 1)} AS JSON)"
 
 
@@ -326,7 +335,7 @@ _BACKENDS: dict[str, _Backend] = {
             "double": _POSTGRES_FINITE,
         },
         # Pinned by tests/unit/test_json_value_arrays.py on the embedded server.
-        json_array=lambda col, _depth: f"to_jsonb({col})",
+        json_array=_postgres_json_array,
     ),
     # Pinned by the container lane: tests/integration/test_native_json_trino_e2e.py.
     "trino": _Backend(
