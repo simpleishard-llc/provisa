@@ -612,7 +612,12 @@
       "source_sign_in_failed": "Bron '{{source}}': het aanmelden is mislukt. De server accepteerde de gebruikersnaam of de inloggegevens niet.",
       "source_host_unreachable": "Bron '{{source}}': de server is op dat adres niet bereikbaar.",
       "source_database_missing": "Bron '{{source}}': de server heeft die database niet.",
-      "source_tls_failed": "Bron '{{source}}': er kon geen beveiligde verbinding (TLS) met de server worden gemaakt."
+      "source_tls_failed": "Bron '{{source}}': er kon geen beveiligde verbinding (TLS) met de server worden gemaakt.",
+      "log_invalid": "Het logboek van bron {{source}}: {{error}}",
+      "log_path_refused": "Het logboek van bron {{source}}: {{reason}}",
+      "log_not_attached": "Het logboek is niet aan bron {{source}} gekoppeld: {{reason}}",
+      "log_attached": "Het logboek van {{logs_source}} hoort nu bij bron {{source}}",
+      "table_is_a_sources_log": "Tabel '{{name}}' is het logboek van bron {{source}}: schakel het logboek bij die bron uit"
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",

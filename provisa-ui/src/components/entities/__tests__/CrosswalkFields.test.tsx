@@ -58,6 +58,19 @@ vi.mock("../../../hooks/useAdminQueries", () => ({
         withdrawn: false,
         columns: [column("region", true), column("num", true), column("label")],
       },
+      // Served by its alias, as its two columns that have one are.
+      {
+        id: 9,
+        domainId: "mdm",
+        tableName: "c_org_xref",
+        alias: "org_links",
+        withdrawn: false,
+        columns: [
+          { ...column("rowid_object", true), alias: "golden_id" },
+          { ...column("rowid_system"), alias: "system" },
+          column("pkey"),
+        ],
+      },
       {
         id: 7,
         domainId: "crm",
@@ -99,6 +112,13 @@ const HELD: CrosswalkDraft = {
       table: "crm.customers",
     },
   ],
+  shown: {
+    table: "mdm.c_party_xref",
+    golden_column: "rowid_object",
+    system_column: "rowid_system",
+    key_column: "pkey_src_object",
+    mappings: [{ system: "CRM", source_table: null, table: "crm.customers" }],
+  },
 };
 const HIDDEN: CrosswalkDraft = {
   table_id: 9,
@@ -166,7 +186,55 @@ describe("CrosswalkFields", () => {
       "crm.customers",
       "erp.suppliers",
       "mdm.c_party_xref",
+      "mdm.org_links",
     ]);
+  });
+
+  it("shows tables and columns by the names SQL serves them by, and sends their addresses", async () => {
+    const user = userEvent.setup();
+    const added = {
+      added: true as const,
+      table: "mdm.c_org_xref",
+      golden_column: "rowid_object",
+      system_column: "rowid_system",
+      source_table_column: null,
+      key_column: "pkey",
+      mappings: [
+        {
+          system: "MDM",
+          source_table: null,
+          table: "mdm.c_org_xref",
+          separator: null,
+          columns: ["rowid_object"],
+        },
+      ],
+    };
+    const onChange = renderFields([added]);
+    expect(screen.getByTestId("entity-edit-crosswalk-0").textContent).toContain(
+      "mdm.org_links golden id golden_id, system system, key pkey: MDM to mdm.org_links",
+    );
+    await pick(user, "entity-edit-crosswalk-table", "mdm.org_links");
+    expect(await options(user, "entity-edit-crosswalk-golden")).toEqual([
+      "golden_id",
+      "system",
+      "pkey",
+    ]);
+    await pick(user, "entity-edit-crosswalk-golden", "golden_id");
+    await pick(user, "entity-edit-crosswalk-system", "system");
+    await pick(user, "entity-edit-crosswalk-key", "pkey");
+    await user.type(screen.getByTestId("entity-edit-crosswalk-mapping-system"), "MDM");
+    await pick(user, "entity-edit-crosswalk-mapping-table", "mdm.org_links");
+    await choose(
+      user,
+      screen.getByRole("combobox", { name: "Key columns, in order" }),
+      "golden_id",
+    );
+    await user.click(screen.getByTestId("entity-edit-crosswalk-mapping-add"));
+    expect(screen.getByTestId("entity-edit-crosswalk-mapping-0").textContent).toContain(
+      "MDM to mdm.org_links (golden_id)",
+    );
+    await user.click(screen.getByTestId("entity-edit-crosswalk-add"));
+    expect(onChange).toHaveBeenCalledWith([added, added]);
   });
 
   it("adds an adapter with a decoded composite key, and sends it by its addresses", async () => {

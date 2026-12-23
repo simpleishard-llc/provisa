@@ -612,7 +612,12 @@
       "source_sign_in_failed": "Quelle '{{source}}': Die Anmeldung ist fehlgeschlagen. Der Server hat den Benutzernamen oder die Zugangsdaten nicht akzeptiert.",
       "source_host_unreachable": "Quelle '{{source}}': Der Server ist unter dieser Adresse nicht erreichbar.",
       "source_database_missing": "Quelle '{{source}}': Der Server hat keine solche Datenbank.",
-      "source_tls_failed": "Quelle '{{source}}': Es konnte keine sichere Verbindung (TLS) zum Server hergestellt werden."
+      "source_tls_failed": "Quelle '{{source}}': Es konnte keine sichere Verbindung (TLS) zum Server hergestellt werden.",
+      "log_invalid": "Das Log der Quelle {{source}}: {{error}}",
+      "log_path_refused": "Das Log der Quelle {{source}}: {{reason}}",
+      "log_not_attached": "Das Log wurde nicht an die Quelle {{source}} angehängt: {{reason}}",
+      "log_attached": "Das Log von {{logs_source}} gehört jetzt zur Quelle {{source}}",
+      "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",

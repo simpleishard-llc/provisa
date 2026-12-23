@@ -907,10 +907,7 @@ def test_a_targeted_warehouse_ui_run_runs_only_the_named_specs_in_the_warehouse_
     assert dispatch["default"] == "" and dispatch["required"] is False
     lanes_call = caller["jobs"]["lanes"]
     assert lanes_call["with"]["ui_specs"] == "${{ inputs.ui_specs || '' }}"
-    # A ui_specs run has no tests named, so it queues in the suite-wide group (same as a full run).
-    assert lanes_call["concurrency"]["group"].startswith(
-        "${{ (inputs.tests || '') == '' && 'integration-suite' ||"
-    )
+    # The turn it takes, the full runs': test_ci_suite_queue.py evaluates the lanes job's group.
     lanes = yaml.safe_load((workflows / "integration-suite-lanes.yml").read_text())
     declared = lanes[True]["workflow_call"]["inputs"]["ui_specs"]
     assert declared == {"type": "string", "required": False, "default": ""}
@@ -5945,3 +5942,48 @@ def test_the_rust_tests_run_when_rust_files_changed_since_the_last_green_run(
         text=True,
     )
     assert (done.returncode, done.stdout) == (0, f"run={run}\n"), done.stderr
+
+
+# ── A fixed lane's recorded time leaves room in its budget (REQ-1989) ─────────
+
+
+@pytest.fixture
+def lane_runner():
+    spec = importlib.util.spec_from_file_location(
+        "run_lane", REPO / "scripts" / "ci" / "run_lane.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["run_lane"] = module  # dataclasses resolve their module through sys.modules
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_no_fixed_lanes_recorded_time_passes_80_percent_of_its_budget(lane_runner):
+    """The isolated lane spent its 60 minutes with 228 of its 229 tests run and went red with
+    nothing failing (release 520, run 51362336062)."""
+    assert lane_runner.FIXED_SHARE == 0.8
+    assert not lane_runner.overfull(), "\n".join(lane_runner.overfull())
+
+
+def test_a_fixed_lane_over_80_percent_of_its_budget_is_named(lane_runner, monkeypatch, tmp_path):
+    """kafka's budget is 60 minutes: 80 percent is 48, five of them the session's start."""
+    recorded = json.loads(lane_runner.DURATIONS.read_text())
+    files = lane_runner.lane_files("kafka")
+    durations = tmp_path / "seconds.json"
+    monkeypatch.setattr(lane_runner, "DURATIONS", durations)
+    at_the_line = 43 * 60 / len(files)
+    durations.write_text(json.dumps({**recorded, "kafka": dict.fromkeys(files, at_the_line - 1)}))
+    assert not [line for line in lane_runner.overfull() if line.startswith("kafka:")]
+    durations.write_text(json.dumps({**recorded, "kafka": dict.fromkeys(files, at_the_line + 1)}))
+    [line] = [line for line in lane_runner.overfull() if line.startswith("kafka:")]
+    assert "over 80% of its 60-minute budget" in line
+
+
+def test_a_fixed_lane_with_no_recorded_time_is_named(lane_runner, monkeypatch, tmp_path):
+    recorded = json.loads(lane_runner.DURATIONS.read_text())
+    del recorded["neo4j"]
+    durations = tmp_path / "seconds.json"
+    durations.write_text(json.dumps(recorded))
+    monkeypatch.setattr(lane_runner, "DURATIONS", durations)
+    assert "neo4j: no recorded time in seconds.json" in lane_runner.overfull()

@@ -70,7 +70,7 @@ from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
 from provisa.security.rights import ALL_DOMAINS
-from provisa.api.admin._logs_source import logs_notes, logs_sources_refusal
+from provisa.api.admin._logs_source import logs_notes
 from provisa.api.admin._retired_objects import restore as restore_retired
 from provisa.api.admin._retired_objects import retired_name_result
 from provisa.core.repositories.key_size import KeyColumnUnsized
@@ -3911,7 +3911,6 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 _logs_refusal = (
                     await download_source_file(input)
                     or logs_refusal(input)
-                    or await logs_sources_refusal(input)  # REQ-2451
                     or file_source_path(input)
                     or jdbc_source_refusal(input)  # REQ-2191
                     or spark_source_refusal(input)  # REQ-2272
@@ -4370,7 +4369,6 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             _logs_refusal = (
                 (await download_source_file(input) if _fetch else None)
                 or logs_refusal(input)
-                or await logs_sources_refusal(input)  # REQ-2451
                 or file_source_path(input)
                 or jdbc_source_refusal(input)  # REQ-2191
                 or spark_source_refusal(input)  # REQ-2272
@@ -4651,6 +4649,45 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         from provisa.api.admin.read_rights import reader_for
 
         return await _delete_source(id, reader_for(info))
+
+    @strawberry.mutation
+    async def attach_log(
+        self, info: StrawberryInfo, source_id: str, logs_source_id: str
+    ) -> MutationResult:  # REQ-2451
+        """The log ``logs_source_id`` reads becomes the log of the source it describes: its table
+        with its rows and its read position. The Logs source, which then reads nothing, is
+        deleted."""
+        require_capability(info, "source_registration")
+        from provisa.api.admin.read_rights import reader_for
+        from provisa.api.app import state
+        from provisa.api.org_runtime import count_source_moves
+        from provisa.core.secrets_store import bound_to_request_org
+        from provisa.logs.attach import AttachRefused, attach
+
+        async def _attached() -> MutationResult:
+            try:
+                async with bound_to_request_org():
+                    await attach(state, source_id, logs_source_id)
+            except AttachRefused as refused:
+                reason = client_text(str(refused))
+                return MutationResult(
+                    success=False,
+                    message=reason,
+                    code="schema.log_not_attached",
+                    params={"source": source_id, "reason": reason},
+                )
+            await count_source_moves(state, await _get_pool())  # REQ-1914: its settings changed
+            deleted = await _delete_source(logs_source_id, reader_for(info))  # it rebuilds
+            if not deleted.success:
+                return deleted
+            return MutationResult(
+                success=True,
+                message=f"The log of {logs_source_id!r} is now held by source {source_id!r}",
+                code="schema.log_attached",
+                params={"source": source_id, "logs_source": logs_source_id},
+            )
+
+        return await saved_to_its_end(_attached())
 
     @strawberry.mutation
     async def create_domain(
@@ -6282,6 +6319,18 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             _held = held_by_set(_stored, "table", (_stored or {}).get("table_name", str(id)))
             if _held is not None:  # REQ-2249
                 return _held
+            from provisa.core.table_log import held_kind
+
+            if _stored is not None and held_kind(_stored) is not None:  # REQ-2451
+                return MutationResult(
+                    success=False,
+                    message=(
+                        f"Table {_stored['table_name']!r} is the log source "
+                        f"{_stored['source_id']!r} holds: switch the log off at that source"
+                    ),
+                    code="schema.table_is_a_sources_log",
+                    params={"name": _stored["table_name"], "source": _stored["source_id"]},
+                )
             from provisa.api.admin._function_table import derived_delete_refusal
 
             _derived = (

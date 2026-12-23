@@ -612,7 +612,12 @@
       "source_sign_in_failed": "Source '{{source}}': the sign-in failed. The server did not accept the user name or the credential.",
       "source_host_unreachable": "Source '{{source}}': the server could not be reached at that address.",
       "source_database_missing": "Source '{{source}}': the server has no such database.",
-      "source_tls_failed": "Source '{{source}}': no secure (TLS) connection could be made to the server."
+      "source_tls_failed": "Source '{{source}}': no secure (TLS) connection could be made to the server.",
+      "log_invalid": "The log of source {{source}}: {{error}}",
+      "log_path_refused": "The log of source {{source}}: {{reason}}",
+      "log_not_attached": "The log was not attached to source {{source}}: {{reason}}",
+      "log_attached": "The log of {{logs_source}} is now held by source {{source}}",
+      "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",

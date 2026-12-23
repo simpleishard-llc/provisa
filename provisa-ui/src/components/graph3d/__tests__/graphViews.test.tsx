@@ -120,8 +120,8 @@ beforeEach(() => {
 
 describe("REQ-2174: graphs and views", () => {
   it("marks a __derived__ table as a view, named as SQL reads it, and a pass-through column", () => {
-    expect(data.nodes.find((n) => n.id === "t:20")?.view).toBe("sales.t20");
-    expect(data.nodes.find((n) => n.id === "t:21")?.view).toBe("sales.t21");
+    expect(data.nodes.find((n) => n.id === "t:20")?.view).toBe('"sales"."t20"');
+    expect(data.nodes.find((n) => n.id === "t:21")?.view).toBe('"sales"."t21"');
     expect(data.nodes.find((n) => n.id === "t:10")?.view).toBeUndefined();
     expect(data.nodes.find((n) => n.id === "c:20:email")?.passesThrough).toBe(true);
     expect(data.nodes.find((n) => n.id === "c:21:margin")?.passesThrough).toBeUndefined();
@@ -178,7 +178,7 @@ describe("REQ-2174: graphs and views", () => {
     act(() => made.callbacks.at(-1)?.onSelect({ kind: "node", id: "t:20" }));
     const link = await screen.findByTestId("x-lineage");
     expect(link.getAttribute("href")).toBe(
-      `/lineage?sql=${encodeURIComponent("SELECT * FROM sales.t20")}`,
+      `/lineage?sql=${encodeURIComponent('SELECT * FROM "sales"."t20"')}`,
     );
     // A base table is no view: it has no Lineage action.
     act(() => made.callbacks.at(-1)?.onSelect({ kind: "node", id: "t:10" }));

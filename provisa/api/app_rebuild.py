@@ -87,12 +87,19 @@ def _stored_target(state: Any, row: dict) -> tuple[str, str, str]:
 
 def lower_mv_to_physical(mv, ctx) -> None:
     """Lower ``mv``'s SQL to a physical plan in place, keeping the plan's tree on the view
-    (``MVDefinition.lower``, REQ-913): its readers read that tree, never its text again."""
+    (``MVDefinition.lower``, REQ-913): its readers read that tree, never its text again.
+
+    One whose names cannot be bound (REQ-2204) keeps its SQL as written and is reported by name:
+    its build is governed from that SQL and refused, and no other view's is."""
     from provisa.compiler import temp_tables
+    from provisa.compiler.name_binding import NameNotBound
     from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
 
-    with temp_tables.outside_sessions():
-        mv.lower(lowered_to_catalog_physical(mv.tree.copy(), ctx))
+    try:
+        with temp_tables.outside_sessions():
+            mv.lower(lowered_to_catalog_physical(mv.tree.copy(), ctx))
+    except NameNotBound as unbound:
+        log.error("materialized view %r cannot be built as it is defined: %s", mv.name, unbound)
 
 
 async def _reconcile_live_engine(conn: "Connection") -> None:  # REQ-565, REQ-813
@@ -578,7 +585,12 @@ async def _serve_glob_tables(state, source, specs: list[dict]) -> None:
 def lower_view_sql(state: Any) -> None:
     """Lower every view's SQL of the model being built against the model-wide context the build
     made for exactly this (api/app_loaders.py) -- never a role's -- before the model is in force:
-    a request reads a view under the masks of the build that gave it its SQL."""
+    a request reads a view under the masks of the build that gave it its SQL.
+
+    A view whose names cannot be bound (REQ-2204) is reported by name and held as refused
+    (``view_expand.RefusedView``): a statement that reads it is refused, and every other is read."""
+    from provisa.compiler.view_expand import RefusedView, lowered_view
+
     if not state.contexts:
         return
     ctx = _view_context(state)
@@ -589,9 +601,14 @@ def lower_view_sql(state: Any) -> None:
     # REQ-2131: a view applying a column transform reads its stored table, already physical.
     physical = {*state.bitemporal_view_reads, *state.stored_view_reads}
     state.view_sql_map = {
-        name: sql if name in physical else compile_view_sql_to_physical(sql, ctx)
+        name: sql
+        if name in physical
+        else lowered_view(name, sql, lambda said: compile_view_sql_to_physical(said, ctx))
         for name, sql in state.view_sql_map.items()
     }
+    for sql in state.view_sql_map.values():
+        if isinstance(sql, RefusedView):
+            log.error("%s", sql.why)
     _restate_definitions(state)
 
 

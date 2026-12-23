@@ -44,7 +44,7 @@ def _warm_up_step(org_id: str) -> Any:
 def warmed(monkeypatch) -> list[object]:
     calls: list[object] = []
 
-    async def _record(runtime: object, inputs: object, *, build: object) -> None:
+    async def _record(runtime: object, inputs: object, *, build: object, serving: object) -> None:
         calls.append(runtime)
 
     monkeypatch.setattr(app_loaders, "warm_role_surfaces", _record)

@@ -53,13 +53,14 @@
   inset-inline-end: 40px;
 }
 
-/* Maximized: the same element, fixed over the app at 95% of the window, so the Python worker and
+/* Maximized: the same element, fixed over the app at 95% of the window (less the
+   room Polly's open panel takes, REQ-2277), so the Python worker and
    the notebook's iframe are never moved or remounted. */
 .ds-panel.ds-max {
   position: fixed;
   top: 2.5vh;
-  left: 2.5vw;
-  width: 95vw;
+  inset-inline-start: calc((100vw - var(--polly-room)) * 0.025);
+  width: calc((100vw - var(--polly-room)) * 0.95);
   height: 95vh;
   z-index: 300;
   background: var(--bg);
@@ -71,7 +72,8 @@
 
 .ds-backdrop {
   position: fixed;
-  inset: 0;
+  inset-block: 0;
+  inset-inline: 0 var(--polly-room);
   z-index: 299;
   background: rgb(0 0 0 / 45%);
 }

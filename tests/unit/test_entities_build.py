@@ -44,6 +44,7 @@ from provisa.entities.build import (
 from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.sql_tree import lit, query
 from provisa.entities.weights import DECLARED_M, NameWeight, explain
+from tests.helpers import finishing
 
 TARGETS = BuildTargets(
     obs_ref=lambda domain: exp.table_(f"obs_{domain}", quoted=True),
@@ -161,7 +162,7 @@ def _refresh(
         else:
             raise resolution.not_converged()
         statements = resolution.next_stage()
-    _run(con, resolution.finish())
+    _run(con, finishing(resolution))
 
 
 def _hub(con, entity="party"):
@@ -1570,7 +1571,7 @@ def test_the_weight_statements_reach_trino_and_postgres():
     entity = Entity(name="party", name_frequency_threshold=0.2, fuzzy_threshold=0.8)
     names = [_g("crm", "customers", "name", "name"), CRM_EMAIL]
     resolution = Resolution(entity, names, [], TARGETS, ["crm"], now="2026-12-02 10:00:00")
-    plan = [*resolution.setup(), *resolution.finish()]
+    plan = [*resolution.setup(), *finishing(resolution)]
     for dialect in ("trino", "postgres"):
         sql = transpiled(plan, dialect)
         assert any("LN(" in s.upper() and "frequency <= 0.2" in s for s in sql)
@@ -1758,7 +1759,7 @@ def test_the_blocking_statements_reach_trino_and_postgres():
     )
     names = [_g("crm", "customers", "name", "name"), CRM_EMAIL]
     resolution = Resolution(entity, names, [], TARGETS, ["crm"], now="2026-12-02 10:00:00")
-    plan = [*resolution.setup(), *resolution.finish()]
+    plan = [*resolution.setup(), *finishing(resolution)]
     for dialect in ("trino", "postgres"):
         sql = transpiled(plan, dialect)
         assert any("HAVING COUNT(*) <= 50" in s for s in sql)

@@ -40,7 +40,7 @@ from provisa.federation.engine import build_engine
 from provisa.federation.replica_address import ReplicaAddress
 from provisa.federation.runtime import EngineRuntime
 from provisa.mv.models import TableIdentity
-from tests.helpers import store_ref
+from tests.helpers import place_in_duckdb, store_ref
 
 pytestmark = pytest.mark.unit
 
@@ -96,6 +96,9 @@ class _DuckRuntime(EngineRuntime):
 
     def replica_address(self, *, source_id: str, schema_name: str, table_name: str) -> Any:
         return ReplicaAddress("store", f"{source_id}__{schema_name}__{table_name}")
+
+    async def place_rows(self, placed: Any, *, reason: str) -> None:
+        place_in_duckdb(self.con, placed)
 
     async def landed_table_exists(self, *, schema: str, table: str) -> bool:
         return bool(

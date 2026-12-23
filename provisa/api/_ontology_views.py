@@ -243,9 +243,14 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                CAST(r.table_id AS TEXT) || ':' || r.column_name AS column_key,
                rt.source_id, rt.schema_name, rt.table_name, rt.domain_id,
                r.tenant_id,
-               (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = r.term_id) AS term_domains
+               (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = r.term_id) AS term_domains,
+               -- The names SQL serves the table and the column by, NULL where none is set: read as
+               -- table_name and column_name are, by whoever reads the ref. Last, so
+               -- CREATE OR REPLACE VIEW only appends columns.
+               rt.alias AS table_alias, tc.alias AS column_alias
         FROM glossary_term_refs r
         JOIN registered_tables rt ON rt.id = r.table_id
+        LEFT JOIN table_columns tc ON tc.table_id = r.table_id AND tc.column_name = r.column_name
     """,
     # REQ-2281 rule 2 (confirmed edges only) and rule 3 (alias appended last).
     "_term_edges": """

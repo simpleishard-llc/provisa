@@ -612,7 +612,12 @@
       "source_sign_in_failed": "Fonte '{{source}}': falha no login. O servidor não aceitou o nome de usuário ou a credencial.",
       "source_host_unreachable": "Fonte '{{source}}': não foi possível alcançar o servidor nesse endereço.",
       "source_database_missing": "Fonte '{{source}}': o servidor não tem esse banco de dados.",
-      "source_tls_failed": "Fonte '{{source}}': não foi possível estabelecer uma conexão segura (TLS) com o servidor."
+      "source_tls_failed": "Fonte '{{source}}': não foi possível estabelecer uma conexão segura (TLS) com o servidor.",
+      "log_invalid": "O log da fonte {{source}}: {{error}}",
+      "log_path_refused": "O log da fonte {{source}}: {{reason}}",
+      "log_not_attached": "O log não foi anexado à fonte {{source}}: {{reason}}",
+      "log_attached": "O log de {{logs_source}} agora pertence à fonte {{source}}",
+      "table_is_a_sources_log": "A tabela '{{name}}' é o log da fonte {{source}}: desative o log nessa fonte"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",

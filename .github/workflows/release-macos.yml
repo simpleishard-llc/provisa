@@ -110,10 +110,20 @@ jobs:
         with:
           sync: "false"
 
+      # The UI the prebuilt leg built, as the Linux and Windows installers take it.
+      - name: Download prebuilt provisa-ui dist
+        uses: actions/download-artifact@v4
+        with:
+          name: provisa-ui-dist
+          path: provisa-ui/dist/
+          run-id: ${{ inputs.prebuilt_run || github.run_id }}
+          github-token: ${{ inputs.prebuilt_run != '' && github.token || '' }}
+
       # The runtime carries no DuckDB extension (REQ-294): first launch stages them from the
       # release's Pages index, as every installer does.
       - name: Build and sign the app
         env:
+          PROVISA_SKIP_UI_BUILD: "1"
           VERSION: ${{ inputs.version }}
           APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
         run: |
@@ -163,9 +173,19 @@ jobs:
       - name: Pyodide downloads
         uses: ./.github/actions/pyodide-downloads
 
+      # The UI the prebuilt leg built, as the Linux and Windows installers take it.
+      - name: Download prebuilt provisa-ui dist
+        uses: actions/download-artifact@v4
+        with:
+          name: provisa-ui-dist
+          path: provisa-ui/dist/
+          run-id: ${{ inputs.prebuilt_run || github.run_id }}
+          github-token: ${{ inputs.prebuilt_run != '' && github.token || '' }}
+
       - name: Build and sign the Container app
         env:
           PROVISA_EDITION: container
+          PROVISA_SKIP_UI_BUILD: "1"
           VERSION: ${{ inputs.version }}
           APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
         run: |

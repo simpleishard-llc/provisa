@@ -214,6 +214,7 @@ from provisa.entities.sql_tree import (
     matched_name,
     value_expr,
 )
+from provisa.federation.placed_rows import PlacedRows, rows_replaced_by
 from provisa.entities.weights import (
     m_expr,
     pair_score_expr,
@@ -502,16 +503,26 @@ _RUNG_COLUMNS: tuple[tuple[str, str], ...] = (
     ("key_space", "TEXT"),
 )
 
+#: The columns of a resolution's stage table of new links (``placed``): a link table's, and the
+#: domain whose link table each row is for.
+_PLACED_COLUMNS: tuple[tuple[str, str], ...] = (*LINK_COLUMNS, ("domain_id", "TEXT"))
+
 #: The most label-propagation rounds a resolution runs: a component whose labels still move after
 #: this many is refused by the entity's name, never left half-resolved.
 MAX_ROUNDS = 200
+
+
+def create_links(table: exp.Table) -> exp.Create:
+    """Link table ``table`` created where it does not stand. A refresh replaces an entity's rows
+    of it in one step (:meth:`Resolution.placed`), which a store may lay it out for."""
+    return rows_replaced_by(create_table(table.copy(), LINK_COLUMNS), "entity")
 
 
 def link_table_statements(table: exp.Table) -> list[exp.Expr]:
     """Link table ``table`` created where it does not stand, and given every column it gained
     since (:data:`LINK_ADDED_COLUMNS`) where it does."""
     return [
-        create_table(table.copy(), LINK_COLUMNS),
+        create_links(table),
         *(add_column(table.copy(), n, k) for n, k in LINK_ADDED_COLUMNS),
     ]
 
@@ -1197,6 +1208,7 @@ class Resolution:
         "hub",
         "blk",
         "cand",
+        "placed",
     )
     #: The stage table of suggested identity values, written only where a grounding has one.
     SUGGESTED_STAGE = "sug"
@@ -2114,35 +2126,70 @@ class Resolution:
         table: Callable[[str], exp.Table],
         columns: tuple[tuple[str, str], ...],
         listed: exp.Query,
-        *,
-        replace: bool,
-        distinct: bool = False,
-        where: Iterable[exp.Expr] = (),
     ) -> list[exp.Expr]:
-        """Each domain's rows of ``listed`` (``x``, or ``c`` where ``where`` filters it) written to
-        its ``table``: created where absent and the entity's last rows removed first
-        (``replace``)."""
+        """Each domain's rows of ``listed`` written to its ``table``: created where absent and the
+        entity's last rows removed first."""
         out: list[exp.Expr] = []
-        alias = "c" if where else "x"
-        held = list(where)
         for d in self.domains:
-            if replace:
-                out.append(create_table(table(d).copy(), columns))
-                out.append(delete(table(d).copy(), _is("entity", self.entity.name)))
-            rows = query(
-                names(columns),
-                derived(listed.copy(), alias),
-                where=and_all([*(w.copy() for w in held), _is("domain_id", d)]),
-                distinct=distinct,
-            )
+            out.append(create_table(table(d).copy(), columns))
+            out.append(delete(table(d).copy(), _is("entity", self.entity.name)))
+            rows = query(names(columns), derived(listed.copy(), "x"), where=_is("domain_id", d))
             out.append(insert(table(d).copy(), columns, rows))
         return out
 
+    def _aside(
+        self, listed: exp.Query, *, distinct: bool = False, where: Iterable[exp.Expr] = ()
+    ) -> exp.Expr:
+        """The links ``listed`` (``c``, which ``where`` filters) added to the stage table of the
+        entity's new links (``placed``), which no reader is served."""
+        held = list(where)
+        rows = query(
+            names(_PLACED_COLUMNS),
+            derived(listed, "c"),
+            where=and_all(held) if held else None,
+            distinct=distinct,
+        )
+        return insert(self._t("placed"), _PLACED_COLUMNS, rows)
+
+    def placed(self) -> list[PlacedRows]:
+        """The entity's links in each domain's link table, to be replaced by those written aside
+        (:meth:`aside`) in one step: a reader is never served an entity with its links gone, or
+        its scored candidates not yet written."""
+        return [
+            PlacedRows(
+                self.targets.link_table(d).copy(),
+                LINK_COLUMNS,
+                "entity",
+                self.entity.name,
+                query(names(LINK_COLUMNS), self._t("placed"), where=_is("domain_id", d)),
+            )
+            for d in self.domains
+        ]
+
+    def cleared(self) -> list[exp.Expr]:
+        """The stage tables dropped, once the links are in place."""
+        return [drop(t) for t in self.stages()]
+
     @_all_named
-    def finish(self) -> list[exp.Expr]:
-        """Every statement after the labels settle: links, hub, values, the vetoed pairs, the
-        name weights, the candidates of names too common to merge and of suggested identity
-        relationships, then (for a closed entity) the unmatched rows and (with a threshold) the fuzzy candidates."""
+    def served(self) -> list[exp.Expr]:
+        """The statements replacing what a reader is served beside the links: the hub, its values,
+        the vetoed pairs, the name weights, the blocks past the limit and the column aliases."""
+        return [
+            *self._hub(),
+            *self._values(),
+            *self._vetoes(),
+            *self._weights(),
+            *self._blocking(),
+            *self._alias_listing(),
+        ]
+
+    @_all_named
+    def aside(self) -> list[exp.Expr]:
+        """The statements after the labels settle that write no row a reader is served: the links,
+        the hub rows and the blocks staged, then the entity's new links written aside -- each
+        row's own, the candidates of names too common to merge and of suggested identity
+        relationships, then (for a closed entity) the unmatched rows and (with a threshold) the
+        fuzzy candidates."""
         e = self.entity
         # The second pass's last rung settles here (:meth:`next_stage`).
         out: list[exp.Expr] = [
@@ -2201,37 +2248,31 @@ class Resolution:
             linked = query([exp.Star()], derived(linked, "k"), where=withheld[0])
         out.append(create_as(self._t("link"), linked))
         for d in self.domains:
-            table = self.targets.link_table(d)
-            out.extend(link_table_statements(table))
-            out.append(delete(table.copy(), _is("entity", e.name)))
-            # REQ-2281 (amended 2026-12-07): a link records only what resolved its row. An
-            # attribute observation stays in the staged links, which survivorship and the values
-            # table read, and is never written to a domain's link table.
-            # REQ-2281 (amended 2026-12-14): it records the row's own value, never the name an
-            # alias of another column matched it as.
-            rows = query(
-                [
-                    _as(c("own_norm"), name) if name == "norm_value" else col(name)
-                    for name, _ in LINK_COLUMNS
-                ],
-                self._t("link"),
-                where=and_all([_is("domain_id", d), neq(c("role"), lit("attribute"))]),
-            )
-            out.append(insert(table.copy(), LINK_COLUMNS, rows))
-        out.extend(self._hub())
-        out.extend(self._values())
-        out.extend(self._vetoes())
-        out.extend(self._weights())
-        out.extend(self._common())
+            out.extend(link_table_statements(self.targets.link_table(d)))
+        out.append(self._staged_hub())
+        out.extend(self._staged_blocks())
+        out.append(create_table(self._t("placed"), _PLACED_COLUMNS))
+        # REQ-2281 (amended 2026-12-07): a link records only what resolved its row. An attribute
+        # observation stays in the staged links, which survivorship and the values table read, and
+        # is never written to a domain's link table.
+        # REQ-2281 (amended 2026-12-14): it records the row's own value, never the name an alias
+        # of another column matched it as.
+        own = query(
+            [
+                _as(c("own_norm"), name) if name == "norm_value" else col(name)
+                for name, _ in _PLACED_COLUMNS
+            ],
+            self._t("link"),
+            where=neq(c("role"), lit("attribute")),
+        )
+        out.append(insert(self._t("placed"), _PLACED_COLUMNS, own))
+        out.append(self._common())
         if self._suggests:
-            out.extend(self._suggested())
-        out.extend(self._blocking())
-        out.extend(self._alias_listing())
+            out.append(self._suggested())
         if e.mints_from_canonical:
-            out.extend(self._unmatched())
+            out.append(self._unmatched())
         if e.fuzzy_threshold is not None:
-            out.extend(self._fuzzy())
-        out.extend(drop(t) for t in self.stages())
+            out.append(self._fuzzy())
         return out
 
     def _vetoed_pairs(self) -> exp.Query:
@@ -2369,7 +2410,7 @@ class Resolution:
             where=lt(c("ao.norm_value"), c("bo.norm_value")),
             distinct=True,
         )
-        return self._into_domains(self.targets.veto_ref, VETO_COLUMNS, listed, replace=True)
+        return self._into_domains(self.targets.veto_ref, VETO_COLUMNS, listed)
 
     def _alias_listing(self) -> list[exp.Expr]:
         """REQ-2281 (amended 2026-12-03): each domain's column aliases of ``entity`` -- each alias
@@ -2451,7 +2492,7 @@ class Resolution:
             ),
         )
         return self._into_domains(
-            self.targets.aliases_ref, ALIAS_COLUMNS, union_all([listed, from_lists]), replace=True
+            self.targets.aliases_ref, ALIAS_COLUMNS, union_all([listed, from_lists])
         )
 
     def _candidate_link(self, hub: str, score: exp.Expr, match: str) -> list[exp.Expr]:
@@ -2481,7 +2522,7 @@ class Resolution:
             *_cs("l.seen_at", "l.domain_id"),
         ]
 
-    def _common(self) -> list[exp.Expr]:
+    def _common(self) -> exp.Expr:
         """REQ-2372: each name too common to merge (its frequency above the entity's
         threshold), linked as a scored candidate (``candidate``) to every other hub row holding a
         row of the same name, scored by its exact band. A candidate never merges; an excluded
@@ -2511,11 +2552,9 @@ class Resolution:
             where=and_all([_is("l.role", "name"), not_(c("l.resolved"))]),
         )
         where = [self._unconflicted("link", "hub_key"), *_not_withheld(self.exclusions)]
-        return self._into_domains(
-            self.targets.link_table, LINK_COLUMNS, scored, replace=False, distinct=True, where=where
-        )
+        return self._aside(scored, distinct=True, where=where)
 
-    def _suggested(self) -> list[exp.Expr]:
+    def _suggested(self) -> exp.Expr:
         """REQ-2281 (amended 2026-12-01): each row a suggested identity relationship joins to a
         row of another hub row, linked to that hub row as a scored candidate (``candidate``), by
         the relationship's column: scored by the suggestion's confidence times the best
@@ -2592,27 +2631,30 @@ class Resolution:
             group=[*(g.copy() for g in carried), c("s.score")],
         )
         where = [self._unconflicted("link", "hub_key"), *_not_withheld(self.exclusions)]
-        return self._into_domains(
-            self.targets.link_table, LINK_COLUMNS, scored, replace=False, where=where
-        )
+        return self._aside(scored, where=where)
 
     def _in_service(self) -> exp.Select:
         """The entity's hub rows in service that have a name, each by the name it is matched as
-        (the staged hub's ``match_name``: its own, or the one an alias of it stands for)."""
+        (the staged hub's ``match_name``: its own, or the one an alias of it stands for): every
+        staged row but one a steward excluded whole. Read of the stage, since the candidates are
+        written aside before the hub is."""
+        whole = self._excluded_whole()
         return query(
-            [c("t.hub_key"), _as(c("s.match_name"), "norm_name")],
-            table_as(self.targets.hub_table(self.entity.name).copy(), "t"),
-            joins=[join(self._t("hub", "s"), _by(("s.hub_key", "t.hub_key")))],
+            [c("hub_key"), _as(c("match_name"), "norm_name")],
+            self._t("hub"),
             where=and_all(
                 [
-                    eq(c("t.retired"), boolean(False)),
-                    eq(c("t.excluded"), boolean(False)),
-                    is_not_null(c("s.match_name")),
+                    is_not_null(c("match_name")),
+                    *([not_(in_list(c("hub_key"), whole))] if whole else []),
                 ]
             ),
         )
 
-    def _unmatched(self) -> list[exp.Expr]:
+    def _excluded_whole(self) -> list[str]:
+        """The keys of the hub rows a steward excluded whole."""
+        return [x.hub_key for x in self.exclusions if x.whole_entity]
+
+    def _unmatched(self) -> exp.Expr:
         """REQ-2281 (amended 2026-12-01): a closed entity's rows that link to no canonical hub
         row, each listed with its best candidate (by name similarity) among the hub rows sharing
         a block with it (REQ-2374) and that score."""
@@ -2683,9 +2725,9 @@ class Resolution:
             derived(rows(), "u"),
             joins=[join(derived(best, "b"), _by(("b.row_key", "u.row_key")), side="LEFT")],
         )
-        return self._into_domains(self.targets.link_table, LINK_COLUMNS, listed, replace=False)
+        return self._aside(listed)
 
-    def _fuzzy(self) -> list[exp.Expr]:
+    def _fuzzy(self) -> exp.Expr:
         """REQ-2281 MATCHING: each name linked to a hub row, also linked as a scored candidate to
         every other in-service hub row sharing a block with its row (REQ-2374) whose name is
         similar enough (``fuzzy_threshold``), scored
@@ -2717,14 +2759,12 @@ class Resolution:
             self._unconflicted("link", "hub_key"),
             *_not_withheld(self.exclusions),
         ]
-        return self._into_domains(
-            self.targets.link_table, LINK_COLUMNS, scored, replace=False, distinct=True, where=where
-        )
+        return self._aside(scored, distinct=True, where=where)
 
-    def _hub(self) -> list[exp.Expr]:
+    def _staged_hub(self) -> exp.Expr:
+        """The stage table of the hub rows the staged links resolve to, each with its shown name
+        and the name it is matched as."""
         e = self.entity
-        hub = self.targets.hub_table(e.name)
-        ts = cast(lit(self.now), "TIMESTAMP")
         # REQ-2281 (amended 2026-12-01): "a hub row's display name is the value from the
         # highest-ranked canonical source linked to it ... where no canonical source links to a
         # hub row, its display name comes from the entity's survivorship rule, and the hub row
@@ -2763,6 +2803,14 @@ class Resolution:
                 )
             ],
         )
+        return create_as(self._t("hub"), current)
+
+    def _hub(self) -> list[exp.Expr]:
+        """The hub's rows brought to the staged ones: those that stay updated, those gone retired,
+        the new ones added."""
+        e = self.entity
+        hub = self.targets.hub_table(e.name)
+        ts = cast(lit(self.now), "TIMESTAMP")
 
         def staged() -> exp.Select:
             return query([c("hub_key")], self._t("hub"))
@@ -2798,11 +2846,10 @@ class Resolution:
                 exists(query([num(1)], table_as(hub, "h"), where=_by(("h.hub_key", "s.hub_key"))))
             ),
         )
-        whole = [x.hub_key for x in self.exclusions if x.whole_entity]
+        whole = self._excluded_whole()
         flag: exp.Expr = in_list(col("hub_key"), whole) if whole else boolean(False)
         return [
             create_table(hub.copy(), HUB_COLUMNS),
-            create_as(self._t("hub"), current),
             update(hub.copy(), sets, in_query(col("hub_key"), staged())),
             update(
                 hub.copy(),
@@ -3044,12 +3091,19 @@ class Resolution:
             out.append(insert(table.copy(), WEIGHT_COLUMNS, rows))
         return out
 
-    def _blocking(self) -> list[exp.Expr]:
-        """REQ-2374: each row's blocks (``blk``: row, domain, key, value), the candidate hub rows
-        of each row (``cand``: the hub rows holding a row of a block of its, by an equi-join on
-        the block, within blocks no larger than the entity's limit), and each domain's blocks past
-        the limit, replacing the entity's last ones. Only fuzzy matching and a closed entity's
-        unmatched rows read the candidates, so an entity with neither only clears its blocks."""
+    @property
+    def _compared(self) -> bool:
+        """Whether the entity compares rows by block: only fuzzy matching and a closed entity's
+        unmatched rows read the candidates."""
+        return self.entity.fuzzy_threshold is not None or self.entity.mints_from_canonical
+
+    def _staged_blocks(self) -> list[exp.Expr]:
+        """REQ-2374: the stage tables of each row's blocks (``blk``: row, domain, key, value) and
+        of the candidate hub rows of each row (``cand``: the hub rows holding a row of a block of
+        its, by an equi-join on the block, within blocks no larger than the entity's limit); none
+        for an entity that compares no rows."""
+        if not self._compared:
+            return []
         e = self.entity
         limit = int(e.block_size_limit)
         roles = {g.role for g in self.groundings} | ({"name"} if self.found else set())
@@ -3079,33 +3133,12 @@ class Resolution:
                 )
             ]
         block = _cs("block_key", "block_value")
-
-        def same_block(alias: str, other: str) -> exp.Expr:
-            return _by(
-                (f"{alias}.block_key", f"{other}.block_key"),
-                (f"{alias}.block_value", f"{other}.block_value"),
-            )
-
         within = query(
             block,
             self._t("blk"),
             group=[b.copy() for b in block],
             having=lte(count(), num(limit)),
         )
-        past = query(
-            [*(b.copy() for b in block), _as(count(), "size")],
-            self._t("blk"),
-            group=[b.copy() for b in block],
-            having=gt(count(), num(limit)),
-        )
-        compared = e.fuzzy_threshold is not None or e.mints_from_canonical
-        out: list[exp.Expr] = []
-        for d in self.domains:
-            table = self.targets.blocks_table(d)
-            out.append(create_table(table.copy(), BLOCK_COLUMNS))
-            out.append(delete(table.copy(), _is("entity", e.name)))
-        if not compared:
-            return out
         blocks = query(
             _cs("row_key", "domain_id", "block_key", "block_value"),
             derived(union_all(selects), "b"),
@@ -3117,19 +3150,39 @@ class Resolution:
             _cs("a.row_key", "l.hub_key"),
             self._t("blk", "a"),
             joins=[
-                join(derived(within, "k"), same_block("k", "a")),
-                join(self._t("blk", "b"), same_block("b", "a")),
+                join(derived(within, "k"), _same_block("k", "a")),
+                join(self._t("blk", "b"), _same_block("b", "a")),
                 join(derived(hubs, "l"), _by(("l.row_key", "b.row_key"))),
             ],
             distinct=True,
         )
-        out += [create_as(self._t("blk"), blocks), create_as(self._t("cand"), candidates)]
+        return [create_as(self._t("blk"), blocks), create_as(self._t("cand"), candidates)]
+
+    def _blocking(self) -> list[exp.Expr]:
+        """REQ-2374: each domain's blocks past the entity's limit, replacing the entity's last
+        ones; an entity that compares no rows only clears them."""
+        e = self.entity
+        limit = int(e.block_size_limit)
+        out: list[exp.Expr] = []
+        for d in self.domains:
+            table = self.targets.blocks_table(d)
+            out.append(create_table(table.copy(), BLOCK_COLUMNS))
+            out.append(delete(table.copy(), _is("entity", e.name)))
+        if not self._compared:
+            return out
+        block = _cs("block_key", "block_value")
+        past = query(
+            [*(b.copy() for b in block), _as(count(), "size")],
+            self._t("blk"),
+            group=[b.copy() for b in block],
+            having=gt(count(), num(limit)),
+        )
         for d in self.domains:
             held = exists(
                 query(
                     [num(1)],
                     self._t("blk", "x"),
-                    where=and_all([same_block("x", "s"), _is("x.domain_id", d)]),
+                    where=and_all([_same_block("x", "s"), _is("x.domain_id", d)]),
                 )
             )
             rows = query(
@@ -3139,6 +3192,13 @@ class Resolution:
             )
             out.append(insert(self.targets.blocks_table(d).copy(), BLOCK_COLUMNS, rows))
         return out
+
+
+def _same_block(alias: str, other: str) -> exp.Expr:
+    return _by(
+        (f"{alias}.block_key", f"{other}.block_key"),
+        (f"{alias}.block_value", f"{other}.block_value"),
+    )
 
 
 @_all_named

@@ -551,6 +551,9 @@ main {
 /* The page gutter: a page's padding, and the margin a dialog as wide as the window keeps. */
 :root {
   --page-gutter: 1.5rem;
+  /* REQ-2277: the room Polly's open panel takes at the window's end; none while she is closed
+     (components/modal/pollyLayer.ts sets it). */
+  --polly-room: 0px;
   /* REQ-2277: the query editors' type -- SQL, Cypher, SPARQL and GraphiQL's editors alike. */
   --editor-font-mono: "SF Mono", "Fira Code", ui-monospace, monospace;
   --editor-font-size: 0.8rem;
@@ -1542,15 +1545,6 @@ main {
 }
 
 /* Modal */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.6);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
 .modal {
   background: var(--surface);
   padding: 1.5rem;
@@ -3484,6 +3478,15 @@ main {
 /* REQ-2277 rule 10: the one dialog layout (components/modal/ModalLayout.tsx). The dialog is at most
  * the window's height; its title stays at the top, its content scrolls, and its buttons sit in a
  * fixed bar at its bottom, outside the scrolling content. */
+/* REQ-2277 (amended 2026-12-21, DIALOGS BESIDE POLLY): every dialog lays out in the window less the
+   room Polly's open panel takes, whichever Mantine component draws it. The box starts at the
+   window's start in either reading direction; a dialog wider than it narrows to it. */
+.mantine-Modal-inner,
+.mantine-Drawer-inner,
+.mantine-Spotlight-inner {
+  inset-inline-start: 0;
+  width: calc(100% - var(--polly-room));
+}
 .modal-layout__content {
   display: flex;
   flex-direction: column;

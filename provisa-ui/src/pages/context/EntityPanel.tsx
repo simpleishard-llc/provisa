@@ -64,6 +64,15 @@ import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { PanelBody, PanelSection } from "../../components/list/PanelBody";
 import { DefinedSections } from "../../components/DefinedSections";
 import { PanelActions } from "../../components/list/SplitPane";
+import {
+  servedColumn,
+  servedColumnName,
+  servedTableColumn,
+  servedTableName,
+  type ColumnRowNames,
+  type TableRowNames,
+} from "../../lib/servedNames";
+import { crosswalkPlace } from "../../components/entities/crosswalks";
 import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
 
 const SCAN_COLOR: Record<EntityScan["state"], string> = {
@@ -223,7 +232,11 @@ function ReferencedBySection({ referencing }: { referencing: TermGrounding[] }) 
                 {placeOf(g)}
               </EntityLink>{" "}
               <Text span fz="xs" c="dimmed">
-                {t("entitiesPage.referencedVia", { ...g.references })}
+                {t("entitiesPage.referencedVia", {
+                  ...g.references,
+                  table_name: servedTableName(g.references),
+                  column_name: servedColumnName(g.references),
+                })}
               </Text>
             </List.Item>
           ),
@@ -296,29 +309,36 @@ function ReferencesSection({ entity }: { entity: EntityDetail }) {
           {t("entitiesPage.noReferences")}
         </Text>
       )}
-      {domains.map(([domain, byTable]) => (
-        <div key={domain} data-testid={`entity-references-${domain}`}>
-          <Badge variant="light">
-            <EntityLink kind="domain" id={domain}>
-              {domain}
-            </EntityLink>
-          </Badge>
-          <List size="sm">
-            {Object.entries(byTable).flatMap(([table, byColumn]) =>
-              Object.entries(byColumn).map(([column, links]) => (
-                <List.Item key={`${table}.${column}`}>
-                  <Code>{`${table}.${column}`}</Code>{" "}
-                  {t("entitiesPage.linkCount", { count: links.length })}{" "}
-                  <RungBadges
-                    testId={`entity-reference-rungs-${domain}.${table}.${column}`}
-                    links={links}
-                  />
-                </List.Item>
-              )),
-            )}
-          </List>
-        </div>
-      ))}
+      {refs !== null &&
+        domains.map(([domain, byTable]) => (
+          <div key={domain} data-testid={`entity-references-${domain}`}>
+            <Badge variant="light">
+              <EntityLink kind="domain" id={domain}>
+                {domain}
+              </EntityLink>
+            </Badge>
+            <List size="sm">
+              {Object.entries(byTable).flatMap(([table, byColumn]) =>
+                Object.entries(byColumn).map(([column, links]) => (
+                  <List.Item key={`${table}.${column}`}>
+                    <Code>
+                      {servedTableColumn({
+                        table_name: table,
+                        column_name: column,
+                        ...refs.names[domain][table][column],
+                      })}
+                    </Code>{" "}
+                    {t("entitiesPage.linkCount", { count: links.length })}{" "}
+                    <RungBadges
+                      testId={`entity-reference-rungs-${domain}.${table}.${column}`}
+                      links={links}
+                    />
+                  </List.Item>
+                )),
+              )}
+            </List>
+          </div>
+        ))}
       {refs !== null && refs.hidden_count > 0 && (
         <Text fz="sm" c="dimmed" data-testid="entity-hidden-references">
           {t("entitiesPage.hiddenReferences", { count: refs.hidden_count })}
@@ -360,7 +380,12 @@ function EdgesSection({ name }: { name: string }) {
                 id={d.relationship_id}
                 testId={`entity-edge-relationship-${d.id}`}
               >
-                {`${d.domain_id}.${d.table_name}.${d.source_column} → ${d.target_table_name}.${d.target_column}`}
+                {`${servedColumn({ ...d, column_name: d.source_column })} → ${servedTableColumn({
+                  table_name: d.target_table_name,
+                  alias: d.target_alias,
+                  column_name: d.target_column,
+                  column_alias: d.target_column_alias,
+                })}`}
               </EntityLink>{" "}
               <Code>{d.edge_type}</Code>
             </List.Item>
@@ -565,7 +590,7 @@ export function EntityPanel({
                         {t(`entitiesPage.survivorship.${a.survivorship}`)}
                       </Badge>{" "}
                       <Text span fz="xs" c="dimmed">
-                        {a.columns.map((c) => `${c.table_name}.${c.column_name}`).join(", ")}
+                        {a.columns.map(servedTableColumn).join(", ")}
                         {a.hidden_columns > 0 &&
                           ` · ${t("entitiesPage.hiddenSources", { count: a.hidden_columns })}`}
                       </Text>
@@ -657,7 +682,7 @@ export function EntityPanel({
                           {t("entitiesPage.aliasListHidden")}
                         </Text>
                       ) : (
-                        <AliasListLabel place={a} cutoff={a.cutoff} />
+                        <AliasListLabel place={a.shown} cutoff={a.cutoff} />
                       )}
                     </List.Item>
                   ))}
@@ -676,7 +701,7 @@ export function EntityPanel({
                 <List size="sm" data-testid="entity-crosswalks">
                   {entity.crosswalks.map((d, i) => (
                     <List.Item key={i} data-testid={`entity-crosswalk-${i}`}>
-                      <CrosswalkLabel draft={d} />
+                      <CrosswalkLabel place={crosswalkPlace(d)} />
                     </List.Item>
                   ))}
                 </List>
@@ -731,7 +756,10 @@ export function EntityPanel({
                             : x.domain_id === null
                               ? t("entitiesPage.exclusionWhole", { key: x.hub_key })
                               : t("entitiesPage.exclusionLink", {
-                                  place: `${x.table_name ?? ""}.${x.column_name ?? ""}`,
+                                  place: servedTableColumn(
+                                    // A link neither hidden nor a whole key names its place.
+                                    x as TableRowNames & ColumnRowNames,
+                                  ),
                                   value: x.raw_value ?? "",
                                 })}
                         </Text>

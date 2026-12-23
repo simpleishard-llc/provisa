@@ -612,7 +612,12 @@
       "source_sign_in_failed": "數據來源「{{source}}」：登入失敗。伺服器不接受使用者名稱或憑證。",
       "source_host_unreachable": "數據來源「{{source}}」：無法連線至該地址的伺服器。",
       "source_database_missing": "數據來源「{{source}}」：伺服器上沒有該資料庫。",
-      "source_tls_failed": "數據來源「{{source}}」：無法與伺服器建立安全 (TLS) 連線。"
+      "source_tls_failed": "數據來源「{{source}}」：無法與伺服器建立安全 (TLS) 連線。",
+      "log_invalid": "資料來源 {{source}} 的日誌：{{error}}",
+      "log_path_refused": "資料來源 {{source}} 的日誌：{{reason}}",
+      "log_not_attached": "日誌未附加到資料來源 {{source}}：{{reason}}",
+      "log_attached": "{{logs_source}} 的日誌現在歸資料來源 {{source}} 所有",
+      "table_is_a_sources_log": "資料表 '{{name}}' 是資料來源 {{source}} 的日誌：請在該資料來源中關閉日誌"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",

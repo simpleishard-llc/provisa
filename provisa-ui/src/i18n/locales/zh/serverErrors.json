@@ -612,7 +612,12 @@
       "source_sign_in_failed": "数据源 '{{source}}'：登录失败。服务器未接受用户名或凭据。",
       "source_host_unreachable": "数据源 '{{source}}'：无法访问该地址的服务器。",
       "source_database_missing": "数据源 '{{source}}'：服务器上没有该数据库。",
-      "source_tls_failed": "数据源 '{{source}}'：无法与服务器建立安全 (TLS) 连接。"
+      "source_tls_failed": "数据源 '{{source}}'：无法与服务器建立安全 (TLS) 连接。",
+      "log_invalid": "数据源 {{source}} 的日志：{{error}}",
+      "log_path_refused": "数据源 {{source}} 的日志：{{reason}}",
+      "log_not_attached": "日志未附加到数据源 {{source}}：{{reason}}",
+      "log_attached": "{{logs_source}} 的日志现在归数据源 {{source}} 所有",
+      "table_is_a_sources_log": "表 '{{name}}' 是数据源 {{source}} 的日志：请在该数据源中关闭日志"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",

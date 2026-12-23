@@ -214,6 +214,11 @@ Dentro un ambiente che avete creato, avete le capacità del ruolo Developer qual
 La concessione è derivata da `environments.created_by` al momento dell'autorizzazione, mai scritta
 in una tabella di concessioni. Eliminare l'ambiente la rimuove nello stesso atto.
 
+I file del modello contengono come testo gli alias dello steward di ogni entità. Come proprietario potete
+leggerli lì, anche quando non potete leggere la colonna di origine da cui proviene un alias. Altrove non cambia
+nulla: la pagina di un'entità e le vostre query mostrano i suoi alias solo se leggete tutte le origini
+dell'entità.
+
 L'appartenenza ai domini continua a limitare ciò che il proprietario può modificare. Creare un
 branch cambia ciò che un membro può fare; non cambia mai su quali domini può farlo.
 

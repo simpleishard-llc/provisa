@@ -23,6 +23,7 @@ from pathlib import Path
 
 from provisa.core.config_location import config_path_str
 from provisa.compiler.introspect import ColumnMetadata
+from provisa.core.table_log import held_kind
 from provisa.observability.ops_schema import OPS_TABLES as _OPS_TABLES
 from provisa.compiler.type_map import OPS_PG_TO_PHYSICAL as _OPS_PG_TO_PHYSICAL
 
@@ -50,6 +51,8 @@ def _filter_tables_by_schema_cfg(
             for t in tables
             if not source_allowed_domains.get(t["source_id"])
             or t.get("domain_id", "") in source_allowed_domains[t["source_id"]]
+            # REQ-2451: the log the source holds is Provisa's to place, in the ops domain.
+            or held_kind(t) is not None
         ]
 
     return tables

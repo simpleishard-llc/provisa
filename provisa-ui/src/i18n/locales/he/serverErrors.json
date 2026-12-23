@@ -612,7 +612,12 @@
       "source_sign_in_failed": "המקור '{{source}}': הכניסה נכשלה. השרת לא קיבל את שם המשתמש או את פרטי הגישה.",
       "source_host_unreachable": "המקור '{{source}}': לא ניתן להגיע לשרת בכתובת זו.",
       "source_database_missing": "המקור '{{source}}': אין בשרת מסד נתונים כזה.",
-      "source_tls_failed": "המקור '{{source}}': לא ניתן ליצור חיבור מאובטח (TLS) לשרת."
+      "source_tls_failed": "המקור '{{source}}': לא ניתן ליצור חיבור מאובטח (TLS) לשרת.",
+      "log_invalid": "היומן של המקור {{source}}: {{error}}",
+      "log_path_refused": "היומן של המקור {{source}}: {{reason}}",
+      "log_not_attached": "היומן לא צורף למקור {{source}}: {{reason}}",
+      "log_attached": "היומן של {{logs_source}} שייך כעת למקור {{source}}",
+      "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",

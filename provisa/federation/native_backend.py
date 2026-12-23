@@ -816,12 +816,14 @@ class NativeEngineBackend(EngineBackend):
         # collection or index of its name exists to attach, and an attach of it only failed and
         # left the walk incomplete, retried on every statement.
         from provisa.api.data.materialization import is_native_read
+        from provisa.core.table_log import held_kind
 
         _types = getattr(state, "source_types", None) or {}
         native = {
             (t["source_id"], t["schema_name"], t["table_name"])
             for t in (getattr(state, "tables", None) or [])
             if is_native_read(t, _types, state)
+            or held_kind(t) is not None  # REQ-2451: no relation of its source
         }
 
         def _attach_tbl(src: Any, schema_name: str, table_name: str) -> None:

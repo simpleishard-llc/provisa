@@ -132,6 +132,9 @@ export interface GraphNode {
   folded?: string[];
   /** REQ-2174 (amended 2026-12-05): a table with parameters (REQ-1986), left out unless asked. */
   parameterized?: boolean;
+  /** A table's registered name under its domain (naming.ts catalogTableName), which the ERD's focus
+   * finds it by; its label is the name SQL serves it by. */
+  registered?: string;
   /** REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): a table that is a view (a __derived__ table):
    * its name as SQL reads it, which its Lineage action opens (REQ-1160). */
   view?: string;

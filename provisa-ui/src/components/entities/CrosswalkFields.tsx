@@ -24,19 +24,34 @@ import { X } from "lucide-react";
 import { useTables } from "../../hooks/useAdminQueries";
 import { isInternalDomain } from "../../lib/internalDomains";
 import { isParameterized } from "../nativeParams";
-import { catalogTableName } from "../../naming";
+import { catalogTableName, modelColumnName, modelTableLabel } from "../../naming";
 import { MultiSelect } from "../MultiSelect";
 import { Select } from "../Select";
 import { FieldGroup, FormField, LabelWithHelp } from "../form/FormLayout";
-import { crosswalkPlace, type CrosswalkDraft } from "./crosswalks";
+import {
+  crosswalkPlace,
+  crosswalkPlaceOf,
+  isAddedCrosswalk,
+  type CrosswalkDraft,
+  type CrosswalkPlace,
+} from "./crosswalks";
 import type { EntityCrosswalkMappingInput } from "../../api/entities";
 
-interface TableOption {
+/** A table or column as picked: its address or name, which the server finds it by, shown by the
+ * name SQL serves it by. */
+interface Named {
   value: string;
   label: string;
-  columns: string[];
-  keys: string[];
 }
+
+interface TableOption extends Named {
+  columns: Named[];
+  keys: Named[];
+}
+
+/** What the option of ``value`` is shown as; ``value`` itself for a table offered no longer. */
+const labelOf = (options: Named[], value: string) =>
+  options.find((o) => o.value === value)?.label ?? value;
 
 /** The section's title, its explanation behind the (?) beside it. */
 export function CrosswalksTitle() {
@@ -51,9 +66,8 @@ export function CrosswalksTitle() {
 }
 
 /** One adapter: its table and columns, and each source system with the table it maps to. */
-export function CrosswalkLabel({ draft }: { draft: CrosswalkDraft }) {
+export function CrosswalkLabel({ place }: { place: CrosswalkPlace | null }) {
   const { t } = useTranslation();
-  const place = crosswalkPlace(draft);
   if (place === null) {
     return (
       <Text fz="sm" c="dimmed">
@@ -96,10 +110,16 @@ export function CrosswalkFields({
     const out: TableOption[] = [];
     for (const tb of tables) {
       if (tb.withdrawn || isInternalDomain(tb.domainId) || isParameterized(tb)) continue;
-      const name = catalogTableName(tb);
-      const columns = (tb.columns ?? []).map((c) => c.columnName);
-      const keys = (tb.columns ?? []).filter((c) => c.isPrimaryKey).map((c) => c.columnName);
-      out.push({ value: name, label: name, columns, keys });
+      const named = (c: { columnName: string; alias?: string | null }) => ({
+        value: c.columnName,
+        label: modelColumnName(c),
+      });
+      out.push({
+        value: catalogTableName(tb),
+        label: modelTableLabel(tb),
+        columns: (tb.columns ?? []).map(named),
+        keys: (tb.columns ?? []).filter((c) => c.isPrimaryKey).map(named),
+      });
     }
     return out.sort((a, b) => a.label.localeCompare(b.label));
   }, [tables]);
@@ -109,10 +129,19 @@ export function CrosswalkFields({
   const [sourceTable, setSourceTable] = useState<string | null>(null);
   const [key, setKey] = useState<string | null>(null);
   const [mappings, setMappings] = useState<EntityCrosswalkMappingInput[]>([]);
-  const columns = (options.find((o) => o.value === table)?.columns ?? []).map((c) => ({
-    value: c,
-    label: c,
-  }));
+  const columnsOf = (value: string | null) => options.find((o) => o.value === value)?.columns ?? [];
+  const columns = columnsOf(table);
+  const placeOf = (d: CrosswalkDraft) => {
+    if (!isAddedCrosswalk(d)) return crosswalkPlace(d);
+    const of = columnsOf(d.table);
+    return crosswalkPlaceOf({
+      table: labelOf(options, d.table),
+      golden_column: labelOf(of, d.golden_column),
+      system_column: labelOf(of, d.system_column),
+      key_column: labelOf(of, d.key_column),
+      mappings: d.mappings.map((m) => ({ ...m, table: labelOf(options, m.table) })),
+    });
+  };
   const pick = (next: string | null) => {
     setTable(next);
     setGolden(null);
@@ -153,7 +182,7 @@ export function CrosswalkFields({
           {crosswalks.map((d, i) => (
             <List.Item key={i} data-testid={`entity-edit-crosswalk-${i}`}>
               <Group gap="xs" wrap="nowrap">
-                <CrosswalkLabel draft={d} />
+                <CrosswalkLabel place={placeOf(d)} />
                 <ActionIcon
                   variant="subtle"
                   size="sm"
@@ -234,9 +263,10 @@ export function CrosswalkFields({
                 <Text fz="sm" component="span">
                   {t("entitiesPage.crosswalkMapping", {
                     system: m.source_table === null ? m.system : `${m.system}/${m.source_table}`,
-                    table: m.table,
+                    table: labelOf(options, m.table),
                   })}
-                  {m.columns !== null && ` (${m.columns.join(m.separator ?? "")})`}
+                  {m.columns !== null &&
+                    ` (${m.columns.map((c) => labelOf(columnsOf(m.table), c)).join(m.separator ?? "")})`}
                 </Text>
                 <ActionIcon
                   variant="subtle"
@@ -356,7 +386,7 @@ function MappingAdder({
             label={t("entitiesPage.crosswalkMappingColumnsLabel")}
             ariaLabel={t("entitiesPage.crosswalkMappingColumnsLabel")}
             placeholder={t("entitiesPage.crosswalkMappingColumnsDefault")}
-            options={keys.map((k) => ({ id: k, label: k }))}
+            options={keys.map((k) => ({ id: k.value, label: k.label }))}
             value={columns}
             onChange={setColumns}
             disabled={disabled || table === null}

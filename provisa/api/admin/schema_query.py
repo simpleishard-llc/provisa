@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from provisa.compiler.view_definition import DefinitionJudge
     from provisa.core.database import Connection
 
+from provisa.core.table_log import HELD_SCHEMA
 from provisa.core.repositories import domain as domain_repo
 from provisa.core.repositories import rls as rls_repo
 from provisa.core.repositories.table import table_version
@@ -3245,22 +3246,45 @@ async def _qdrant_columns(source_id: str, collection: str) -> list[AvailableColu
     ]
 
 
-async def _logs_columns(source_id: str, table_name: str) -> list[AvailableColumnType]:
-    """REQ-1996, REQ-2451: the columns of one log's table: the row's own (its file, offset, raw text and parse
-    error), its format's -- from the files' first lines for a format whose records name their
-    own fields -- and its landing stamp. The file and offset are its key. A log a
-    registered source keeps has its preset's columns and key."""
+async def _logs_columns(source_id: str, held_table: str | None = None) -> list[AvailableColumnType]:
+    """REQ-1996: the columns of a Logs source's table: the row's own (its file, offset, raw text and
+    parse error), its format's -- from the files' first lines for a format whose records name
+    their own fields -- and its landing stamp. The file and offset are its key. ``held_table``: the
+    table of the log a registered source holds (REQ-2451), whose columns are its log's too, and
+    the ones it was registered with while the log is switched off."""
     import asyncio as _asyncio
 
     from provisa.api.app import state
-    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.registry_view import registered_sources, registered_tables
+    from provisa.logs.held import reading
     from provisa.logs.loader import key_columns, source_settings
     from provisa.logs.preview import columns
 
     source = next((s for s in await registered_sources(state) if s.id == source_id), None)
     if source is None:
-        raise LookupError(f"no Logs source {source_id!r} is registered")
-    settings = source_settings(source, table_name)
+        raise LookupError(f"no source {source_id!r} is registered")
+    table = None
+    if held_table is not None:
+        table = next(
+            (
+                t
+                for t in await registered_tables(state)
+                if (t.source_id, t.schema_name, t.table_name)
+                == (source_id, HELD_SCHEMA, held_table)
+            ),
+            None,
+        )
+        if table is None:
+            raise LookupError(f"source {source_id!r} holds no log {held_table!r}")
+        source = reading(source, table)
+    settings = source_settings(source)
+    if table is not None and not settings.on:
+        return [
+            AvailableColumnType(
+                name=c.name, data_type=c.data_type, comment=None, is_primary_key=c.is_primary_key
+            )
+            for c in table.columns
+        ]
     found = await _asyncio.to_thread(columns, settings)
     key = key_columns(settings)
     return [
@@ -3649,7 +3673,9 @@ async def _introspect_available_columns(
             for name, ir_type in landing_columns(table_name)
         ]
     if source_type == "logs":
-        return await _logs_columns(source_id, table_name)
+        return await _logs_columns(source_id)
+    if schema_name == HELD_SCHEMA:
+        return await _logs_columns(source_id, table_name)  # REQ-2451
     if source_type == "jira":
         return await _jira_columns(source_id, schema_name, table_name)
     if source_type == "quickbooks":

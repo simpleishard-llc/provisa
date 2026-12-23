@@ -612,7 +612,12 @@
       "source_sign_in_failed": "स्रोत '{{source}}': साइन-इन विफल हुआ। सर्वर ने उपयोगकर्ता नाम या क्रेडेंशियल स्वीकार नहीं किया।",
       "source_host_unreachable": "स्रोत '{{source}}': उस पते पर सर्वर तक पहुँचा नहीं जा सका।",
       "source_database_missing": "स्रोत '{{source}}': सर्वर पर ऐसा कोई डेटाबेस नहीं है।",
-      "source_tls_failed": "स्रोत '{{source}}': सर्वर से सुरक्षित (TLS) कनेक्शन नहीं बन सका।"
+      "source_tls_failed": "स्रोत '{{source}}': सर्वर से सुरक्षित (TLS) कनेक्शन नहीं बन सका।",
+      "log_invalid": "स्रोत {{source}} का लॉग: {{error}}",
+      "log_path_refused": "स्रोत {{source}} का लॉग: {{reason}}",
+      "log_not_attached": "लॉग स्रोत {{source}} से नहीं जोड़ा गया: {{reason}}",
+      "log_attached": "{{logs_source}} का लॉग अब स्रोत {{source}} के पास है",
+      "table_is_a_sources_log": "तालिका '{{name}}' स्रोत {{source}} का लॉग है: लॉग को उसी स्रोत पर बंद करें"
     },
     "secrets": {
       "env_reference_object_locked": "यह ऑब्जेक्ट ऑपरेटर का है: यह सर्वर के अपने एनवायरनमेंट को पढ़ता है और इसे यहाँ बदला नहीं जा सकता। इसके बजाय अपना ऑब्जेक्ट जोड़ें।",

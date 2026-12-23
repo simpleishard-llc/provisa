@@ -527,35 +527,42 @@ async def download_source_file(input: SourceInput) -> Optional[MutationResult]: 
     return None
 
 
-def logs_refusal(input: SourceInput) -> Optional[MutationResult]:  # REQ-1996
-    """Why a Logs source's settings cannot be a source, or None: for another source type, and
-    for settings that can. Each log's glob must resolve inside the directories log files may be read
-    from, and no server of many organizations reads a log file of its own: refused by name."""
+def logs_refusal(input: SourceInput) -> Optional[MutationResult]:  # REQ-1996, REQ-2451
+    """Why the log a source is set up with cannot be read as it says, or None: a Logs source's,
+    and the log any other source holds. A glob must resolve inside the directories log files may
+    be read from, and no server of many organizations reads a log file of its own: refused by
+    name."""
     import json as _json
 
     from provisa.logs import SOURCE_TYPE
     from provisa.logs.roots import LogPathRefused, checked_glob
-    from provisa.logs.settings import InvalidLogsSource, logs_of
+    from provisa.logs.settings import InvalidLogsSource, held_logs, parse
 
-    if input.type != SOURCE_TYPE:
-        return None
+    mapping = _json.loads(input.mapping_json or "{}")
+    own = input.type == SOURCE_TYPE
+    of, codes = (
+        ("Logs source", ("schema.logs_invalid", "schema.logs_path_refused"))
+        if own
+        else ("The log of source", ("schema.log_invalid", "schema.log_path_refused"))
+    )
     try:
-        for log in logs_of(input.id, _json.loads(input.mapping_json or "{}")).values():
-            if log.glob is not None:
+        logs = [parse(mapping)] if own else held_logs(input.id, input.type, mapping).values()
+        for log in logs:
+            if log.on and log.of_files:
                 checked_glob(log.files())
     except InvalidLogsSource as exc:
         return MutationResult(
             success=False,
-            message=f"Logs source {input.id!r}: {exc}",
-            code="schema.logs_invalid",
+            message=f"{of} {input.id!r}: {client_text(str(exc))}",
+            code=codes[0],
             params={"source": input.id, "error": client_text(str(exc))},
         )
     except LogPathRefused as exc:
         return MutationResult(
             success=False,
-            message=f"Logs source {input.id!r}: {exc}",
-            code="schema.logs_path_refused",
-            params={"source": input.id, "reason": str(exc)},
+            message=f"{of} {input.id!r}: {client_text(str(exc))}",
+            code=codes[1],
+            params={"source": input.id, "reason": client_text(str(exc))},
         )
     return None
 

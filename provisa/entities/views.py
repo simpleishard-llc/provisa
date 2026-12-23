@@ -519,10 +519,14 @@ def entity_store(state: Any, reason: str) -> "EntityStore":
 
 async def _ensure(store: "EntityStore", view: ServedTable) -> None:
     """The view's stored table, created empty when it does not stand yet."""
+    from provisa.entities.build import create_links
     from provisa.entities.sql_tree import create_table
 
     await store.prepare()
-    await store.run(create_table(store.node(view), view.columns))
+    table = store.node(view)
+    await store.run(
+        create_links(table) if view.kind == LINKS else create_table(table, view.columns)
+    )
 
 
 def _now() -> str:

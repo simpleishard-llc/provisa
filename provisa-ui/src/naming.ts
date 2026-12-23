@@ -169,8 +169,37 @@ export interface SqlNamedTable {
  * has one, else its table name (the server's naming.model_table_name). An entity view's stored
  * name is its registration's alone and never appears in a request.
  */
-export function modelTableName(table: SqlNamedTable): string {
+export function modelTableName(table: Pick<SqlNamedTable, "tableName" | "alias">): string {
   return table.alias || table.tableName;
+}
+
+/** A registered column, as the names SQL serves it by are built from: its alias, else its name. */
+export interface SqlNamedColumn {
+  columnName: string;
+  alias?: string | null;
+}
+
+/** The name SQL serves a registered column by: its alias where one is set, else its name. */
+export function modelColumnName(column: SqlNamedColumn): string {
+  return column.alias || column.columnName;
+}
+
+/**
+ * A registered table as a reader is shown it by the name SQL serves: its domain, then its alias
+ * where one is set, else its table name. For display alone: what finds a table goes by its id or
+ * its registered name (catalogTableName, relationName).
+ */
+export function modelTableLabel(table: SqlNamedTable): string {
+  return catalogTableName({ domainId: table.domainId, tableName: modelTableName(table) });
+}
+
+/** A column as a reader is shown it beside its table: ``table.column``, each by the name SQL
+ * serves it by. */
+export function modelColumnLabel(
+  table: Pick<SqlNamedTable, "tableName" | "alias">,
+  column: SqlNamedColumn,
+): string {
+  return `${modelTableName(table)}.${modelColumnName(column)}`;
 }
 
 /**

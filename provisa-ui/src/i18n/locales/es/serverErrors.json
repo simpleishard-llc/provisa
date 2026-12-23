@@ -612,7 +612,12 @@
       "source_sign_in_failed": "Origen '{{source}}': error de inicio de sesión. El servidor no aceptó el nombre de usuario o la credencial.",
       "source_host_unreachable": "Origen '{{source}}': no se pudo acceder al servidor en esa dirección.",
       "source_database_missing": "Origen '{{source}}': el servidor no tiene esa base de datos.",
-      "source_tls_failed": "Origen '{{source}}': no se pudo establecer una conexión segura (TLS) con el servidor."
+      "source_tls_failed": "Origen '{{source}}': no se pudo establecer una conexión segura (TLS) con el servidor.",
+      "log_invalid": "El registro de la fuente {{source}}: {{error}}",
+      "log_path_refused": "El registro de la fuente {{source}}: {{reason}}",
+      "log_not_attached": "El registro no se adjuntó a la fuente {{source}}: {{reason}}",
+      "log_attached": "El registro de {{logs_source}} pertenece ahora a la fuente {{source}}",
+      "table_is_a_sources_log": "La tabla '{{name}}' es el registro de la fuente {{source}}: desactive el registro en esa fuente"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

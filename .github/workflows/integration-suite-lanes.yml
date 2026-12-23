@@ -5,11 +5,12 @@ name: Integration suite lanes
 # minikube of its own. tests/unit runs in unit-tests.yml and is not repeated here.
 #
 # Lanes are scripts/test-all's (scripts/ci/run_lane.py holds them): each groups the tests whose
-# session-provisioned services fit one Docker host together. The two largest lanes are cut into
-# file shards so each job fits a runner: core's from each file's measured time
+# session-provisioned services fit one Docker host together. The largest lanes (core, isolated,
+# bench, app) are cut into file shards so each job fits a runner, from each file's measured time
 # (scripts/ci/lane_file_seconds.json; run_lane.py plans them, lane_durations.py folds a run's junit
-# back in), so no shard holds more than 30 minutes of tests, and core_long runs the core files
-# that alone hold more. One test session per runner, so the harness's stack slot
+# back in), so no shard holds more than its lane's target, and core_long runs the core files
+# that alone hold more than a core shard. A unit test names a lane of one job whose measured time
+# is over 80 percent of its budget (run_lane.py overfull). One test session per runner, so the harness's stack slot
 # (acquire_stack_slot) always admits it; the first step of every job prints the slot count.
 #
 # The salesforce lane uses a live Salesforce org with a daily API allowance: it runs only when a

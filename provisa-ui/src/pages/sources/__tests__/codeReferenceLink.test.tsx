@@ -17,7 +17,7 @@ vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ activeOrgId: 
 import { Route, Routes } from "react-router-dom";
 import { render, screen, waitFor } from "../../../test-utils/render";
 import { FormLayout } from "../../../components/form/FormLayout";
-import { sourceFormProps, sourceOf } from "../../../test-utils/sourceForm";
+import { sourceFormAnswer, sourceFormProps, sourceOf } from "../../../test-utils/sourceForm";
 import { DocsPage } from "../../DocsPage";
 import { CodeReferenceLink } from "../CodeReferenceLink";
 import { SourceFormFields } from "../SourceFormFields";
@@ -33,7 +33,7 @@ const LANGUAGES = [
 beforeEach(() => {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response("[]", { status: 200 })),
+    vi.fn(async (url: string) => sourceFormAnswer(url)),
   );
 });
 afterEach(() => vi.unstubAllGlobals());

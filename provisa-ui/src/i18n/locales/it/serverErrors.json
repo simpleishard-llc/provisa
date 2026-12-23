@@ -612,7 +612,12 @@
       "source_sign_in_failed": "Origine '{{source}}': accesso non riuscito. Il server non ha accettato il nome utente o la credenziale.",
       "source_host_unreachable": "Origine '{{source}}': il server non è raggiungibile a quell'indirizzo.",
       "source_database_missing": "Origine '{{source}}': il server non ha un database con quel nome.",
-      "source_tls_failed": "Origine '{{source}}': impossibile stabilire una connessione sicura (TLS) con il server."
+      "source_tls_failed": "Origine '{{source}}': impossibile stabilire una connessione sicura (TLS) con il server.",
+      "log_invalid": "Il log dell'origine {{source}}: {{error}}",
+      "log_path_refused": "Il log dell'origine {{source}}: {{reason}}",
+      "log_not_attached": "Il log non è stato collegato all'origine {{source}}: {{reason}}",
+      "log_attached": "Il log di {{logs_source}} appartiene ora all'origine {{source}}",
+      "table_is_a_sources_log": "La tabella '{{name}}' è il log dell'origine {{source}}: disattiva il log in quell'origine"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",

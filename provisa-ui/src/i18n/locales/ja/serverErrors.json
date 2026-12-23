@@ -612,7 +612,12 @@
       "source_sign_in_failed": "ソース「{{source}}」：サインインに失敗しました。サーバーがユーザー名または認証情報を受け付けませんでした。",
       "source_host_unreachable": "ソース「{{source}}」：そのアドレスのサーバーに接続できませんでした。",
       "source_database_missing": "ソース「{{source}}」：サーバーにそのデータベースはありません。",
-      "source_tls_failed": "ソース「{{source}}」：サーバーとの安全な（TLS）接続を確立できませんでした。"
+      "source_tls_failed": "ソース「{{source}}」：サーバーとの安全な（TLS）接続を確立できませんでした。",
+      "log_invalid": "ソース {{source}} のログ: {{error}}",
+      "log_path_refused": "ソース {{source}} のログ: {{reason}}",
+      "log_not_attached": "ログはソース {{source}} に関連付けられませんでした: {{reason}}",
+      "log_attached": "{{logs_source}} のログはソース {{source}} のものになりました",
+      "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",

@@ -42,6 +42,7 @@ from provisa.entities.text.ner import (
     parse_settings,
 )
 from provisa.entities.text.scope import ScanTarget
+from tests.helpers import finishing
 
 _TEXT = "Ada Lovelace met Acme Corp. in London about the Widget Pro, in French, on Jan 5."
 _SPANS = [
@@ -106,7 +107,7 @@ def _build_hub(con, entity: str, found: list[tuple[str, str]]) -> list[tuple]:
             if int(moved) == 0:
                 break
         statements = resolution.next_stage()
-    for sql in transpiled(resolution.finish(), "duckdb"):
+    for sql in transpiled(finishing(resolution), "duckdb"):
         con.execute(sql)
     return con.execute(
         f'SELECT hub_key, display_name, norm_name FROM "hub_{entity}" ORDER BY norm_name'
