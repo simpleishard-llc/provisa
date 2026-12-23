@@ -292,6 +292,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
     {
       table_id: 10,
       column_name: "revenue",
+      column_alias: null,
       source_id: "erp",
       schema_name: "public",
       table_name: "orders",
@@ -1006,7 +1007,7 @@ describe("GlossaryTab", () => {
     fireEvent.click(retire);
 
     // It holds a column: it says what moves, and asks for a reason and a successor.
-    expect(await screen.findByTestId("glossary-retire-moves")).toHaveTextContent("orders.revenue");
+    expect(await screen.findByTestId("glossary-retire-moves")).toHaveTextContent("Orders.revenue");
     const submit = screen.getByTestId("glossary-retire-submit");
     expect(submit).toBeDisabled();
     fireEvent.change(screen.getByTestId("glossary-retire-reason"), {

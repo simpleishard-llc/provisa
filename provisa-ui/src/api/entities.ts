@@ -99,6 +99,9 @@ export interface TermGrounding {
   table_id: number;
   table_name: string;
   column_name: string;
+  /** The names SQL serves its table and its column by; null where none is set. */
+  alias: string | null;
+  column_alias: string | null;
   data_type: string | null;
   /** The column holds integers: no name, and an identifier only of a numeric kind. */
   integer: boolean;
@@ -136,8 +139,12 @@ export interface TermGrounding {
 export interface GroundingReference {
   entity: string;
   relationship: string;
+  table_id: number;
   table_name: string;
   column_name: string;
+  /** The names SQL serves that table and column by; null where none is set. */
+  alias: string | null;
+  column_alias: string | null;
 }
 
 /** REQ-2281 (amended 2026-12-02, REQ-2147): an identifier kind an identifier grounding is chosen
@@ -348,6 +355,9 @@ export interface EntityAttribute {
     table_id: number;
     table_name: string;
     column_name: string;
+    /** The names SQL serves its table and the column by; null where none is set. */
+    alias: string | null;
+    column_alias: string | null;
     term_id: number;
   }[];
   /** Columns holding it in domains the caller cannot read. */

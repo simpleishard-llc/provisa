@@ -26,6 +26,8 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   table_id: 5,
   table_name: "assignments",
   column_name: "start_date",
+  alias: null,
+  column_alias: null,
   data_type: "varchar",
   integer: false,
   text: true,
@@ -42,7 +44,9 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   ...over,
 });
 
-const TEXT_KINDS: IdentifierKind[] = [{ id: "email_address", label: "Email address", numeric: false }];
+const TEXT_KINDS: IdentifierKind[] = [
+  { id: "email_address", label: "Email address", numeric: false },
+];
 
 describe("GroundingRolesFields value-kind column layout (1280)", () => {
   beforeEach(() => {

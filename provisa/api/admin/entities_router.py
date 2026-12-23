@@ -273,7 +273,9 @@ def _attribute_survivorship(value: Any) -> dict[str, str] | None:
     return value
 
 
-def _attributes(columns: list[dict], allowed: frozenset[str] | None) -> dict[str, Any]:
+async def _attributes(
+    conn: "Connection", columns: list[dict], allowed: frozenset[str] | None
+) -> dict[str, Any]:
     """REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the entity's attributes, derived
     from its term, each with its survivorship rule and the columns holding it the caller may name,
     and how many columns of each it may not."""
@@ -304,6 +306,12 @@ def _attributes(columns: list[dict], allowed: frozenset[str] | None) -> dict[str
             )
         else:
             held["hidden_columns"] += 1
+    named = [c for held in by_name.values() for c in held["columns"]]
+    aliases = await groundings.served_aliases(
+        conn, [(c["table_id"], c["column_name"]) for c in named]
+    )
+    for c in named:
+        c.update(aliases[(c["table_id"], c["column_name"])])
     return {"attributes": [by_name[k] for k in sorted(by_name)]}
 
 
@@ -685,15 +693,27 @@ async def _term_listing(
     # The entity a foreign key references: the term's, named after it (store.create_entity).
     referenced = entity or await groundings.term_name(conn, term_id)
     shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+    aliases = await groundings.served_aliases(
+        conn, [(r["table_id"], r["column_name"]) for r in (*shown, *fks.values())]
+    )
 
     def reference(r: dict) -> dict | None:
         fk = fks.get((r["table_id"], r["column_name"]))
-        return None if fk is None else {"entity": referenced, **fk}
+        if fk is None:
+            return None
+        return {"entity": referenced, **fk, **aliases[(fk["table_id"], fk["column_name"])]}
 
     return {
         "term_id": term_id,
         "entity": entity,
-        "groundings": [_grounding_row(r, entity, reference(r)) for r in shown],
+        "groundings": [
+            {
+                **_grounding_row(r, entity, reference(r)),
+                # The names SQL serves its table and column by, which the pages show.
+                **aliases[(r["table_id"], r["column_name"])],
+            }
+            for r in shown
+        ],
         "kinds": await groundings.known_kinds(conn),
         "hidden_groundings": len(rows) - len(shown),
     }
@@ -928,6 +948,7 @@ async def get_entity(request: Request, name: str) -> dict:
             raise await _refused_to(request, c, exc) from exc
         exclusions = await store.exclusions(c, name)
         columns = await groundings.entity_sources(c, name)
+        attributes = await _attributes(c, columns, allowed)
         listing = await _term_listing(c, entity["term_id"], allowed)
         alias_lists = await _alias_lists(c, entity, allowed)
         crosswalks = await _crosswalks(c, entity, allowed)
@@ -939,7 +960,7 @@ async def get_entity(request: Request, name: str) -> dict:
     return {
         **_public(entity),
         **_feeding(columns, allowed),
-        **_attributes(columns, allowed),
+        **attributes,
         "groundings": listing["groundings"],
         "hidden_groundings": listing["hidden_groundings"],
         "kinds": listing["kinds"],

@@ -64,6 +64,7 @@ import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { PanelBody, PanelSection } from "../../components/list/PanelBody";
 import { DefinedSections } from "../../components/DefinedSections";
 import { PanelActions } from "../../components/list/SplitPane";
+import { servedColumnName, servedTableColumn, servedTableName } from "../../lib/servedNames";
 import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
 
 const SCAN_COLOR: Record<EntityScan["state"], string> = {
@@ -223,7 +224,11 @@ function ReferencedBySection({ referencing }: { referencing: TermGrounding[] }) 
                 {placeOf(g)}
               </EntityLink>{" "}
               <Text span fz="xs" c="dimmed">
-                {t("entitiesPage.referencedVia", { ...g.references })}
+                {t("entitiesPage.referencedVia", {
+                  ...g.references,
+                  table_name: servedTableName(g.references),
+                  column_name: servedColumnName(g.references),
+                })}
               </Text>
             </List.Item>
           ),
@@ -565,7 +570,7 @@ export function EntityPanel({
                         {t(`entitiesPage.survivorship.${a.survivorship}`)}
                       </Badge>{" "}
                       <Text span fz="xs" c="dimmed">
-                        {a.columns.map((c) => `${c.table_name}.${c.column_name}`).join(", ")}
+                        {a.columns.map(servedTableColumn).join(", ")}
                         {a.hidden_columns > 0 &&
                           ` · ${t("entitiesPage.hiddenSources", { count: a.hidden_columns })}`}
                       </Text>

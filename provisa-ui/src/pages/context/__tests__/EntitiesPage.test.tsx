@@ -17,9 +17,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor, within } from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
-import type { EntityDetail, EntitySummary, TermGrounding } from "../../../api/entities";
+import type { EntityDetail, EntitySummary } from "../../../api/entities";
 import type { StatingRelationship } from "../../../api/entityGraph";
 import { expectFilterFindsEveryCell } from "../../../test-utils/listFilter";
+import { grounding } from "../../../test-utils/termGrounding";
 
 const auth = vi.hoisted(() => ({ capabilities: ["glossary_read"], role: { id: "analyst" } }));
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
@@ -78,7 +79,10 @@ vi.mock("../../../api/entityText", async (importOriginal) => ({
 
 // REQ-2281 (amended 2026-12-03): the map tab draws the ontology graph flipped (EntityMap), stood in
 // for here by what it is opened on.
-vi.mock("../../../components/graph3d/OntologyGraph", () => import("../../../test-utils/entityMapStub"));
+vi.mock(
+  "../../../components/graph3d/OntologyGraph",
+  () => import("../../../test-utils/entityMapStub"),
+);
 
 // The instance graph's own reads are EntityMapTab.test's: no hub is served here.
 vi.mock("../../../api/entityInstances", () => import("../../../test-utils/entityMapStub"));
@@ -128,29 +132,6 @@ const PARTY: EntitySummary = {
   scan: SCAN,
 };
 
-const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
-  term_id: 7,
-  term_name: "party",
-  domain_id: "crm",
-  table_id: 1,
-  table_name: "customers",
-  column_name: "email",
-  data_type: "varchar",
-  integer: false,
-  text: true,
-  value_kind: false,
-  key: false,
-  role: "identifier",
-  key_space: "email_address",
-  separator: null,
-  text_array: false,
-  suggested: { role: "identifier", key_space: "email_address" },
-  source: true,
-  not_a_source: null,
-  references: null,
-  ...over,
-});
-
 const EMAIL = grounding({});
 const NAME = grounding({
   column_name: "full_name",
@@ -188,6 +169,8 @@ const detail = (canEdit: boolean): EntityDetail => ({
           table_id: 1,
           table_name: "customers",
           column_name: "nick",
+          alias: null,
+          column_alias: null,
           term_id: 7,
         },
       ],
@@ -391,6 +374,9 @@ describe("EntitiesPage", () => {
         relationship: "placed_by",
         table_name: "customers",
         column_name: "id",
+        alias: null,
+        column_alias: null,
+        table_id: 1,
       },
     });
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });

@@ -45,6 +45,7 @@ from provisa.core.schema_org import (
     registered_tables,
     relationships,
     sources,
+    table_columns,
 )
 from provisa.mv import time_travel
 from provisa.mv.bitemporal import request_as_of
@@ -196,6 +197,14 @@ async def _model(conn) -> None:
         (6, "orphan", True, False),
         (7, "payer", True, False),
     )
+    # orders is served as purchases and its amount as total_paid; pay and its total have no alias.
+    await conn.execute(f"UPDATE {SCHEMA}.registered_tables SET alias = 'purchases' WHERE id = 1")
+    for table, column, alias in ((1, "amount", "total_paid"), (3, "total", None)):
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=table, column_name=column, data_type="numeric", alias=alias
+            )
+        )
     for tid, name, approved, retired in terms:
         await conn.execute_core(
             insert(glossary_terms).values(
@@ -281,6 +290,16 @@ async def test_a_commits_restatement_is_what_the_views_state_of_the_live_model(c
         assert _by_name(table, restated[table], restated["_terms"], restated_tables) == _by_name(
             table, live[table], live["_terms"], live_tables
         ), table
+    # Each ref carries the names SQL serves its table and its column by, None where none is set.
+    aliases = {
+        (r["table_name"], r["column_name"]): (r["table_alias"], r["column_alias"])
+        for r in restated["_term_refs"]
+    }
+    assert aliases == {
+        ("orders", "amount"): ("purchases", "total_paid"),
+        ("pay", "total"): (None, None),
+        ("orders", "legacy"): ("purchases", None),
+    }
     by_name = {t["name"]: t for t in restated["_terms"]}
     # The model exercises what each column states.
     assert {t["grounding"] for t in restated["_terms"]} == {

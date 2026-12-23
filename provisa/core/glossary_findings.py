@@ -117,7 +117,7 @@ async def unlinked_tables(conn: "Connection") -> dict[int, list[Finding]]:
         tables = sorted(
             (
                 {
-                    "name": glossary_repo.table_label(t["domain_id"], t["table_name"]),
+                    "name": glossary_repo.table_label(t["domain_id"], t["table_name"], t["alias"]),
                     "table_id": t["table_id"],
                 }
                 for t in grounded

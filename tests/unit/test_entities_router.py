@@ -19,7 +19,7 @@ import types
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
 import provisa.api.app as appmod
 from provisa.api.admin import entities_router
@@ -596,6 +596,77 @@ async def test_a_terms_groundings_are_listed_with_their_roles_and_suggestions(pl
     assert out["entity"] == "party"
 
 
+async def test_a_grounding_its_reference_and_an_attribute_carry_the_names_sql_serves(plane):
+    """Each names its table and column by the registered name, which finds them, and by the alias
+    SQL serves them by, None where none is set."""
+    from provisa.core.schema_org import relationships
+
+    term_id, ids = plane
+    db = appmod.state.model_db
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=ids["customers"],
+                domain_id="crm",
+                column_name="ref_eml",
+                alias="referrer",
+                data_type="varchar",
+            )
+        )
+        await conn.execute_core(
+            insert(glossary_term_refs).values(
+                term_id=term_id, table_id=ids["customers"], column_name="ref_eml"
+            )
+        )
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == ids["customers"])
+            .values(alias="buyers", class_term_id=term_id)
+        )
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=ids["customers"],
+                domain_id="crm",
+                column_name="nick",
+                alias="nickname",
+                data_type="varchar",
+            )
+        )
+        await conn.execute_core(
+            insert(relationships).values(
+                id="customer-referrer",
+                source_table_id=ids["customers"],
+                source_column="ref_eml",
+                target_table_id=ids["customers"],
+                target_column="email",
+                cardinality="many-to-one",
+                relation_kind="related",
+                relation_kind_confirmed=True,
+            )
+        )
+    out = await entities_router.term_groundings(_request("entity_steward"), term_id)  # type: ignore[arg-type]
+    rows = {g["column_name"]: g for g in out["groundings"]}
+    named = {c: (g["table_name"], g["alias"], g["column_alias"]) for c, g in rows.items()}
+    assert named == {
+        "email": ("customers", "buyers", None),
+        "ref_eml": ("customers", "buyers", "referrer"),
+    }
+    referenced = rows["ref_eml"]["references"]
+    assert (referenced["table_name"], referenced["alias"], referenced["column_alias"]) == (
+        "customers",
+        "buyers",
+        None,
+    )
+    await _create(term_id)
+    detail = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    [nick] = [c for a in detail["attributes"] for c in a["columns"] if c["column_name"] == "nick"]
+    assert (nick["table_name"], nick["alias"], nick["column_alias"]) == (
+        "customers",
+        "buyers",
+        "nickname",
+    )
+
+
 async def test_a_foreign_key_is_listed_as_a_reference_and_kinds_are_offered(plane):
     """REQ-2281 (amended 2026-12-02): a foreign-key column is shown as referencing its entity
     through its relationship, takes no role and is no source; the identifier kinds offered are the
@@ -641,8 +712,11 @@ async def test_a_foreign_key_is_listed_as_a_reference_and_kinds_are_offered(plan
     assert referrer["references"] == {
         "entity": "party",
         "relationship": "customer-referrer",
+        "table_id": ids["accounts"],
         "table_name": "accounts",
         "column_name": "email",
+        "alias": None,
+        "column_alias": None,
     }
     assert rows["email"]["references"] is None
     kinds = {k["id"]: k for k in out["kinds"]}

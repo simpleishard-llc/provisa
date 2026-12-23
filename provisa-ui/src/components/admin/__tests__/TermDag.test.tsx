@@ -65,6 +65,7 @@ const term: GlossaryTermDetail = {
     {
       table_id: 7,
       column_name: "customer_id",
+      column_alias: null,
       source_id: "pg",
       schema_name: "public",
       table_name: "orders",

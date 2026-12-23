@@ -32,6 +32,8 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   table_id: 1,
   table_name: "companies",
   column_name: "aka",
+  alias: null,
+  column_alias: null,
   data_type: "varchar",
   integer: false,
   text: true,
@@ -202,6 +204,9 @@ describe("groundingChoice by column type (REQ-2281, amended 2026-12-10)", () => 
         relationship: "pets-in-playgroups",
         table_name: "pets",
         column_name: "id",
+        alias: null,
+        column_alias: null,
+        table_id: 1,
       },
     });
     const listed = (kinds: (typeof kind)[]) =>

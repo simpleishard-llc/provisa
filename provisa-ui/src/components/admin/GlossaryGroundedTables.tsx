@@ -24,9 +24,9 @@ import {
   type GlossaryTermTable,
 } from "../../api/glossary";
 import { useTables } from "../../hooks/useAdminQueries";
+import { servedTable } from "../../lib/servedNames";
+import { modelTableLabel } from "../../naming";
 import { EntityLink } from "../EntityLink";
-
-const label = (t: { domain_id: string; table_name: string }) => `${t.domain_id}.${t.table_name}`;
 
 export function GlossaryGroundedTables({
   termId,
@@ -60,11 +60,9 @@ export function GlossaryGroundedTables({
   const grounded = read?.termId === termId ? read.tables : null;
   const options = useMemo(() => {
     const byId = new Map<string, string>();
-    for (const tb of tables)
-      if (!tb.withdrawn)
-        byId.set(String(tb.id), label({ domain_id: tb.domainId, table_name: tb.tableName }));
+    for (const tb of tables) if (!tb.withdrawn) byId.set(String(tb.id), modelTableLabel(tb));
     // A grounded table the table list does not hold (outside the domains it is read for) is named.
-    for (const g of grounded ?? []) byId.set(String(g.table_id), label(g));
+    for (const g of grounded ?? []) byId.set(String(g.table_id), servedTable(g));
     return [...byId.entries()]
       .map(([value, text]) => ({ value, label: text }))
       .sort((a, b) => a.label.localeCompare(b.label));
@@ -126,7 +124,7 @@ export function GlossaryGroundedTables({
             <Fragment key={g.table_id}>
               {i > 0 && ", "}
               <EntityLink kind="table" id={g.table_id}>
-                {label(g)}
+                {servedTable(g)}
               </EntityLink>
             </Fragment>
           ))}
