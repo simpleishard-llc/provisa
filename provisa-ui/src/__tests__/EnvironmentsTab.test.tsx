@@ -358,7 +358,7 @@ describe("EnvironmentsTab", () => {
     fireEvent.click(await screen.findByTestId("env-delete-run"));
 
     expect(await screen.findByText("Cannot delete dev yet")).toBeInTheDocument();
-    expect(screen.getByTestId("dependents-membership")).toHaveTextContent("Members pinned to it");
+    expect(screen.getByTestId("dependents-membership")).toHaveTextContent("Members bound to it");
     expect(screen.getByTestId("dependents-membership")).toHaveTextContent("viv");
     expect(screen.getByTestId("dependents-environment")).toHaveTextContent("feature-x");
   });

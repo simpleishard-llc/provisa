@@ -242,7 +242,7 @@ export async function registerExasol(page: Page, fingerprint: () => string): Pro
   // .selectOption() doesn't apply (same click-then-pick pattern registerSnowflake's identical
   // "Authentication" field already uses).
   await page.getByRole("textbox", { name: "Authentication" }).click();
-  await page.getByRole("option", { name: "TLS Fingerprint Pin", exact: true }).click();
+  await page.getByRole("option", { name: "TLS Fingerprint", exact: true }).click();
   await page.getByLabel(/TLS Fingerprint/).fill(fingerprint());
   await submitSwapSource(page, sourceId);
 
