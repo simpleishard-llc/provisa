@@ -553,10 +553,10 @@ def test_a_gap_open_at_a_stop_is_in_the_log_after_the_restart(restarted, away):
         begun = time.monotonic()
         restarted.boot.stop()
         assert time.monotonic() - begun < 19  # ended by itself, not killed
-        assert restarted.missing() == 0
         kept = list((Path(restarted.boot.data_dir) / "audit-gaps").glob("*.json"))
         assert kept, restarted.boot.log_text()[-4000:]
     logged = restarted.logged()
+    assert restarted.missing() == 0
     restarted.start()
     _sql(restarted.boot, _ROLE, "SELECT id FROM sales.orders")  # its org is served
     _until(lambda: restarted.missing() > 0, "the gap was never entered")
