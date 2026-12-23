@@ -62504,12 +62504,12 @@
   description: 'A source registered through the Sources form keeps its password, and keeps it where a
     credential belongs. The control-plane `sources` row carries a `password_ref` column holding a SECRET
     REFERENCE and never a credential: a literal typed into the form is written to the organization''s
-    own vault (REQ-1557/REQ-1558, `secrets_store`, encrypted at rest, values unreadable by name) under
+    own vault (superseded 2026-12-23 by REQ-2464) (REQ-1557/REQ-1558, `secrets_store`, encrypted at rest, values unreadable by name) under
     `source_<id>_password`, and the row keeps the `${secret:NAME}` that names it. A value the operator
     already wrote in the reference grammar — `${env:PG_PASSWORD}`, `${secret:SHARED_KEY}` — is stored
     verbatim instead, because putting a reference into the vault would store the reference text as if
-    it were the credential. Retyping the password is a rotation of the one vault entry, not a second secret.
-    Deleting the source removes the entry it minted and only that one: a reference the operator wrote
+    it were the credential. Retyping the password is a rotation of the one vault entry, not a second secret. (superseded 2026-12-23 by REQ-2464)
+    Deleting the source removes the entry it minted and only that one (superseded 2026-12-23 by REQ-2464): a reference the operator wrote
     names a secret they own for their own reasons. Every reader that builds a `Source` from a control-plane
     row maps `password_ref` onto `Source.password` through one mapper (`repositories.source.source_from_row`),
     so a form-created source authenticates exactly like a config-declared one. Resolution stays where
@@ -62518,7 +62518,7 @@
     with `bound_to_request_org`. The query terminal binds only when a source the plan reads actually addresses
     its endpoint through a `${secret:...}`, decided from state already in memory, so a statement with
     no secret to resolve buys no round trip. The reference is what the admin API may expose; the credential
-    is not, and nothing reads it back by name.'
+    is not, and nothing reads it back by name. (Amended 2026-12-23, maintainer, REQ-2464:) THE PERSON DECIDES WHERE A TYPED CREDENTIAL IS KEPT. Provisa moves no value into the vault by itself and makes up no name for one. A credential field holds what was entered, the value or a reference; on saving a typed value the person is offered the vault, with a name they can change, and may keep it as typed. A vault entry is the person''s own: it is not removed with the source.'
   code:
   - provisa/core/schema_org.py
   - provisa/core/schema.sql
@@ -102505,3 +102505,44 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2457
   - REQ-2462
   notes: 'Written by the maintainer 2026-12-23 as the proposal Provisa Discovery: one language for what already exists.'
+- id: REQ-2464
+  status: proposed
+  target: "2027-Q1"
+  group: 4. Source Connectors
+  category: Source Registration
+  feature: encryption-and-secrets-secrets
+  priority: SHOULD
+  type: behavioral
+  value: 'A password typed into a form does not stay in plain text unless the person chooses that.'
+  description: 'Maintainer 2026-12-23 (relates to REQ-1695, REQ-2457, REQ-1557). A CREDENTIAL TYPED AS PLAIN TEXT IS OFFERED THE VAULT, AND THE PERSON DECIDES. (1) ON SAVING, Provisa asks when a credential field holds a typed value and not a reference, and when a credential sits inside another field, such as a password in a connection string or address, or a token in a header. A plain address, host or user name is not asked about. (2) THE CHOICE is Save in the vault, selected first, with a suggested name the person can change, or Keep as typed. Saving in the vault puts the value in the organization''s vault and the reference in the field; replacing a secret of the same name is a separate confirmation. A person without the right to create secrets is not offered it. (3) A BUTTON ON THE FIELD: in a source''s form, every field that holds a typed value and no reference shows, on hover and on keyboard focus, a button that moves the value to a secret. This covers every such field, addresses included, so what the question leaves out can still be moved by hand. A field that already holds a reference does not show it. (4) WHERE THE QUESTION IS ASKED: sources, webhooks, mail, AI model keys and config uploads. An upload shows one list for the whole file, not a question for each value. (5) NO ONE TO ASK: a script''s or an API caller''s value is saved as typed, and the answer names the field, never the value. (6) VALUES ALREADY SAVED: a source''s page says when a credential of it is not in the vault, with a button that moves it; the value is never shown. (7) The value goes to the vault the way the secrets page sends it, and is in no message, log or trace, nor in anything given to a model.'
+  scenario: 'Given a person types a password into a source''s form and saves
+
+    Then they are asked whether to save it in the vault, with a name they can change
+
+    When they accept
+
+    Then the source holds the reference and the vault holds the value
+
+    When they keep it as typed
+
+    Then the source is saved with the value as entered and no secret is created
+
+    Given a host typed into a source''s form
+
+    Then saving asks nothing about it, and its field''s hover button can move it to a secret
+
+    Given a field that already holds a reference
+
+    Then no button is shown and nothing is asked
+
+    Given a config file with three typed credentials
+
+    Then the upload shows one list of the three
+
+    Given a script that saves a source with a typed password
+
+    Then it is saved and the answer names the field and not the value'
+  related_reqs:
+  - REQ-1557
+  - REQ-1695
+  - REQ-2457
