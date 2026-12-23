@@ -471,6 +471,16 @@ class TranslatorExprContext:
                 from provisa.gql.translator_union import held_by_any, union_type
 
                 ends = t._all_rels_ends.get(var, [])
+                if name == NODE_KEY_PROPERTY and var in t._keyed_ends:
+                    # The end's ``_id``, of its key's type where every table names it by one.
+                    value = _anon(
+                        "JSON_EXTRACT_SCALAR",
+                        exp.column(var, table=carried_in),
+                        exp.Literal.string(f"$.properties.{name}"),
+                    )
+                    key, *others = t._keyed_ends[var]
+                    held = None if others or key is None else union_type(key, ends, t._lm)
+                    return value if held is None else exp.Cast(this=value, to=held)
                 if ends and not held_by_any(name, ends, t._lm):
                     # No label the node may have holds the property: null, of no type -- read
                     # from its JSON it is text, which an aggregate of numbers refuses.

@@ -22,9 +22,14 @@ from typing import TYPE_CHECKING, Any
 import sqlglot.expressions as exp
 
 from provisa.compiler.sql_types import fill_alias, key_list
-from provisa.gql.label_map import GRAPH_ID, LABELS_COLUMN, PART_KEY, is_session_node
+from provisa.gql.label_map import GRAPH_ID, LABELS_COLUMN, NODE_ID, PART_KEY, is_session_node
 from provisa.gql.path_walk import graph_identity
-from provisa.gql.select_builder import node_identity, node_key_text
+from provisa.gql.select_builder import (
+    NODE_KEY_PROPERTY,
+    node_identity,
+    node_key,
+    node_key_text,
+)
 from provisa.gql.translator_helpers import (
     _const_literal,
     _make_junction_joins,
@@ -238,6 +243,7 @@ class _UnionMixin:  # mixin for _Translator
 
         _lm: CypherLabelMap
         _all_rels_ends: dict[str, list[str]]
+        _keyed_ends: dict[str, set[str | None]]
         _all_rels_mappings: list[RelationshipMapping]
         _union_columns: dict[str, list[str]]
         _union_arms: dict[str, list[NodeMapping]]
@@ -334,6 +340,10 @@ class _UnionMixin:  # mixin for _Translator
         self._all_rels_ends.setdefault(src_col, [])
         self._all_rels_ends.setdefault(tgt_col, [])
         required = self._required_var_props(rel_var) if rel_var else []
+        # A hop of one type is a join of its ends' tables, whose nodes have an ``_id``; read as
+        # values for a session's label (label_map.read_as), they have it still.
+        in_parts = {*self._lm.read_as, *self._lm.parts}
+        keyed = rel_type is not None and not in_parts.isdisjoint({src_type, tgt_type})
         for rm, reverse, src_nm, tgt_nm in self._rels_read(
             src_type,
             tgt_type,
@@ -371,6 +381,11 @@ class _UnionMixin:  # mixin for _Translator
                         ),
                     ]
                 )
+            if keyed and (s_wanted is None or NODE_KEY_PROPERTY in s_wanted):
+                src_props_exprs += [
+                    exp.Literal.string(NODE_KEY_PROPERTY),
+                    self._end_own_id(sa, src_nm),
+                ]
             src_json = exp.Anonymous(
                 this="JSON_OBJECT",
                 expressions=[
@@ -398,6 +413,11 @@ class _UnionMixin:  # mixin for _Translator
                         ),
                     ]
                 )
+            if keyed and (t_wanted is None or NODE_KEY_PROPERTY in t_wanted):
+                tgt_props_exprs += [
+                    exp.Literal.string(NODE_KEY_PROPERTY),
+                    self._end_own_id(ta, tgt_nm),
+                ]
             tgt_json = exp.Anonymous(
                 this="JSON_OBJECT",
                 expressions=[
@@ -553,6 +573,9 @@ class _UnionMixin:  # mixin for _Translator
             self._all_rels_ends[src_col].append(near_nm.type_name)
             self._all_rels_ends[tgt_col].append(far_nm.type_name)
             self._all_rels_mappings.append(rm)
+            if keyed:
+                self._keyed_ends.setdefault(src_col, set()).add(self._key_of(near_nm))
+                self._keyed_ends.setdefault(tgt_col, set()).add(self._key_of(far_nm))
 
         session = self._session_arm(
             src_col,
@@ -731,6 +754,21 @@ class _UnionMixin:  # mixin for _Translator
             tgt_keys=tgt_keys,
         )
         return hop.this
+
+    def _end_own_id(self, alias: str, nm: "NodeMapping") -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The ``_id`` of a hop's end ``alias``: its table's, or for a node read by a label the
+        session gave it, the one a read of that label alone has."""
+        held = self._lm.parts.get(nm.table_name)
+        if held is None:
+            return node_key(alias, nm)
+        return _key_column(alias, NODE_ID if held[0].label is None else GRAPH_ID)
+
+    def _key_of(self, nm: "NodeMapping") -> str | None:
+        """The property a hop's end has as its ``_id`` (_end_own_id): its table's one key column;
+        None where it is an identity."""
+        if is_session_node(nm) or len(nm.key_columns) > 1:
+            return None
+        return next((p for p, c in nm.properties.items() if c == nm.id_column), None)
 
     def _build_domain_union(
         self,

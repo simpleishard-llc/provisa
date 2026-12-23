@@ -213,6 +213,15 @@ def _bolt_values(boot, statement: str) -> list[dict]:
             return [dict(record) for record in session.run(statement)]
 
 
+def _properties(node) -> dict:
+    """A node's properties: a dict over HTTP, the driver's Node over Bolt."""
+    return node["properties"] if isinstance(node, dict) else dict(node.items())
+
+
+def _labels(node) -> set[str]:
+    return set(node["labels"]) if isinstance(node, dict) else set(node.labels)
+
+
 _STAR = [("MATCH (z:Star)-[x]->(g)", "ann"), ("MATCH (z:Star)-[x]-(g)", "ann")]
 _STAR += [("MATCH (g)<-[x]-(z:Star)", "ann"), ("MATCH (z:Star)-[x:IS_BOSS]->(g)", "ann")]
 _STAR += [("MATCH (z:Star) OPTIONAL MATCH (z)-[x]->(g)", "ann")]
@@ -228,6 +237,14 @@ def test_a_node_hops_from_a_label_the_session_adds_as_from_its_own(server, value
         for walk, name in _STAR:
             read = f"{walk} RETURN z.name AS z, g.name AS g"
             assert values(server, read) == [{"z": "bo", "g": name}], walk
+        ann = {"id": 1, "name": "ann"}
+        bo = {"id": 2, "name": "bo"}
+        for walk in ("(z:Star)-[x]-(g)", "(z:Star)-[x:IS_BOSS]->(g)"):
+            (row,) = values(server, f"MATCH {walk} RETURN z, g")
+            for node, held in ((row["z"], bo), (row["g"], ann)):
+                found = _properties(node)
+                assert {k: found.get(k) for k in held} == held, walk
+            assert "Star" in _labels(row["z"]), walk
         # From the relationship's other end.
         values(server, "MATCH (p:Star) REMOVE p:Star")
         values(server, "MATCH (p:People {id: 1}) SET p:Star")

@@ -85,6 +85,8 @@ _WALKS = [
     "MATCH (Z)-[x:OWNS]->(g:Pet) RETURN z.name AS z, g.name AS g",
     "MATCH (g:Pet)<-[x:OWNS]-(Z) RETURN z.name AS z, g.name AS g",
     "MATCH (Z)-[x:OWNS]->(g:Pet {name: 'Rex'}) RETURN z.name AS z, g.name AS g",
+    "MATCH (Z)-[x:OWNS]->(g) RETURN g._id AS g",
+    "MATCH (Z)-[x:OWNS]->(g:Pet) RETURN g",
     "MATCH (Z)-[x:REPORTS_TO]->(g) RETURN z.name AS z, g.name AS g",
     "MATCH (Z)<-[x:REPORTS_TO]-(g) RETURN z.name AS z, g.name AS g",
     "MATCH (Z)-[x:REPORTS_TO]-(g:Person) RETURN z.name AS z, g.name AS g",
@@ -218,8 +220,8 @@ _BY_ROW = "RETURN DISTINCT z, id(z) AS i, z._id AS k, labels(z) AS l"
     ("walk", "shown"),
     [
         ("(z:Star)-[x]->(g)", _BY_VALUE),
-        ("(z:Star)-[x:OWNS]->(g)", _BY_VALUE),
-        ("(z:Star)-[x:OWNS]->(g:Pet)", _BY_VALUE),
+        ("(z:Star)-[x:OWNS]->(g)", _BY_VALUE + ", z._id AS k"),
+        ("(z:Star)-[x:OWNS]->(g:Pet)", _BY_VALUE + ", z._id AS k"),
         ("(g)<-[x]-(z:Star)", _BY_VALUE),
         ("(z:Star) MATCH (z)-[x]->(g:Pet)", _BY_ROW),
         ("(z:Star) MATCH (z)-[x:OWNS]->(g)", _BY_ROW),
@@ -236,6 +238,12 @@ def test_a_node_is_one_node_however_a_hop_reads_it(s, walk, shown, related):
     s.run("MATCH (p:Person {id: 1}) SET p:Star")
     (alone,) = s.run(f"MATCH (z:Star) {shown}")
     assert s.run(f"MATCH {walk} {shown}") == [alone]
+
+
+def test_an_end_a_with_renames_keeps_its_id(s):
+    s.run("MATCH (p:Person {id: 1}) SET p:Star")
+    read = "MATCH (z:Star)-[x:OWNS]->(g) WITH z AS y, g AS h RETURN y._id AS z, h._id AS g"
+    assert s.run(read) == [{"z": "Person|1", "g": 1}]
 
 
 def test_an_open_hop_answers_what_it_did_before(s):

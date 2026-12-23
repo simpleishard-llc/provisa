@@ -1097,6 +1097,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # The labels each end of a read of every relationship may be, and its relationships
         # (translator_union._build_all_rels_union).
         self._all_rels_ends: dict[str, list[str]] = {}
+        # An end whose value holds its ``_id`` -> the property that is, by arm; None where it is
+        # an identity (translator_union._key_of).
+        self._keyed_ends: dict[str, set[str | None]] = {}
         self._all_rels_mappings: list = []
         # column names in the all-rels subquery for src node, rel, tgt node JSON objects
         self._all_rels_src_col: str | None = None
@@ -2770,6 +2773,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             else:
                 self._all_rels_node_vars.add(key)
                 self._all_rels_ends[key] = list(self._all_rels_ends.get(bare, []))
+                if bare in self._keyed_ends:
+                    self._keyed_ends[key] = self._keyed_ends[bare]
             self._all_rels_var_alias[key] = cte_name
         # A relationship between labelled nodes is, after the WITH, the value it carries, or out
         # of scope: a later pattern naming it binds it anew.
