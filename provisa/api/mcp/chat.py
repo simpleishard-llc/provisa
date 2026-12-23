@@ -39,6 +39,8 @@ needs no new server-side session state."""
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import json
 import logging
 import re
@@ -56,6 +58,7 @@ from provisa.api.mcp import (
     polly_usage,
     tag_edit,
     tool_commands,
+    tool_groups,
 )
 from provisa.api import catalog_commands, search_commands
 from provisa.api.json_response import dumps_plain
@@ -64,6 +67,8 @@ from provisa.vector.text_runtime import from_rows as text_from_rows
 from provisa.api.mcp import code_upload, polly_plan
 from provisa.api.mcp.code_upload import UPLOAD_CODE
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
+from provisa.api.mcp.polly_person import Person, person_of, profile
+from provisa.api.mcp.prompt_guide import CUT, Guide, about, whole
 from provisa.api.mcp.sql_quoting import quote_identifiers
 from provisa.nl.scope import Scope
 from provisa.core.org_secrets import (
@@ -78,10 +83,21 @@ from provisa.core.org_secrets import (
 )
 from provisa.core.secrets_providers import many_organisations
 from provisa.api.engine_error_names import client_text, client_value
+from provisa.security import can_do
 
 # Tool schemas mirror the MCP tools, minus `role` — the role is pinned by the endpoint from the
 # caller's identity and injected at execution, so the model can never select or escalate it.
 _TOOLS: list[Any] = [
+    {
+        "name": "describe_role",  # REQ-2082
+        "description": (
+            "The role the person acts as and what it is for, what they can do now -- in each "
+            "domain and across the organization -- and nothing about data they are not served. "
+            "Read as it stands when asked, so a right granted or removed since the conversation "
+            "began shows."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
     {
         "name": "list_schemas",
         "description": "List catalog schemas with description and table count.",
@@ -1193,9 +1209,8 @@ _CLIENT_TOOLS: list[Any] = [
             "Make a change through the admin GraphQL API the UI uses, as the user: the mutation "
             "is shown to the user in the chat with `summary`, and only when they confirm there is "
             "it sent, by their own browser session, so it meets every capability check the UI "
-            "meets and is refused where the UI would refuse it. Any admin mutation the schema "
-            "has (read it with admin_schema first): createSource, registerTable, "
-            "createRelationship and every other. The result is the mutation's own answer, or "
+            "meets and is refused where the UI would refuse it. Read the mutation with "
+            "admin_schema first. The result is the mutation's own answer, or "
             "'Cancelled by the user.'"
         ),
         "input_schema": {
@@ -1457,8 +1472,13 @@ _REGISTER_AND_RELATE = (
     "served under, and arguments; 'cypher' -- a neo4j table, queryTemplate required. Example "
     "(a database table, a files glob and a paged OpenAPI operation in one action): "
     + _example(_REGISTER_TABLES_EXAMPLE)
-    + "\n\nRELATIONSHIPS: createRelationship(input: RelationshipInput!) (updateRelationship to "
-    "change one); read RelationshipInput with admin_schema first. Its fields: id (a new name, "
+    + "\n\n"
+    + CUT
+    + "RELATIONSHIPS: createRelationship(input: RelationshipInput!)"
+    + CUT
+    + " (updateRelationship to change one)"
+    + CUT
+    + "; read RelationshipInput with admin_schema first. Its fields: id (a new name, "
     "unique); sourceTableId and targetTableId (registered table names); sourceColumn and "
     "targetColumn (the join columns; a composite key is a comma-separated ordered list on each "
     "side); cardinality, one of many-to-one, one-to-many, one-to-one (a many-to-many is a "
@@ -1484,19 +1504,25 @@ _REGISTER_AND_RELATE = (
     "viaLabelSource names the Cypher type from the discriminator value ('column'), the junction "
     "table's name ('table') or alias ('fixed'). A COMPUTED relationship reads a function in "
     "place of a target table: targetFunctionName (the function) and functionArg (its argument "
-    "given sourceColumn's value), targetTableId and targetColumn left out. A CODE RESOLVER (code "
+    "given sourceColumn's value), targetTableId and targetColumn left out. "
+    + about("createCodeResolver")
+    + "A CODE RESOLVER (code "
     "decides which rows match) is createCodeResolver(input: CodeResolverInput!): id, resolver "
     "(the registered command that decides), sourceTable, sourceColumn, sourceMatch (the "
     "resolver's column carrying the source key), targetTable, targetColumn, targetMatch, "
     "refreshInterval, and incremental with rebuildEvery; it saves the bridge view and the "
-    "junction relationship together. Examples: "
+    "junction relationship together. "
+    + CUT
+    + "Examples: "
     + _example(_RELATE_FOREIGN_KEY_EXAMPLE)
     + " ; junction: "
     + _example(_RELATE_JUNCTION_EXAMPLE)
     + " ; computed: "
     + _example(_RELATE_COMPUTED_EXAMPLE)
+    + CUT
     + " ; code resolver: "
     + _example(_RELATE_CODE_RESOLVER_EXAMPLE)
+    + CUT
     + ". Use the user's real table and column names, read with admin_query or "
     "describe_table, never the example's."
 )
@@ -1517,12 +1543,14 @@ _REPLY_EMOJI_TABLE = (
 )
 
 
-_SYSTEM = (
+# The guidance, in sections (prompt_guide): a section about a tool or an admin action the person is
+# not given is left out of the prompt they get (REQ-2246). ``_SYSTEM`` is the whole of it.
+_GUIDANCE = (
     'You are Polly, Provisa\'s assistant — the name is a nod to "poly" (many): many sources, many '
     "engines, one governed catalog. You answer questions about a governed data catalog, run SQL on "
     "the user's behalf, and can navigate the app or trigger admin actions, using ONLY the provided "
     "tools. Every tool call runs under the user's role and its domain access + row/column "
-    "governance — you cannot see or change the role. "
+    "governance — you cannot change the role. "
     # REQ-1795 (amended 2026-12-17, AVATARS AND EMOJI).
     "Use emoji where they help the reader, sparingly (a ✅ on a step that worked, a ⚠️ on a "
     "caution), and never in place of words: every point is still said in words. "
@@ -1539,8 +1567,11 @@ _SYSTEM = (
     + _REPLY_EMOJI_TABLE
     + " A question about the organisation's own "
     "systems, traffic, logs, performance, costs or people is a catalog question until a search "
-    "says otherwise: call search_catalog with the question's own words (and list_glossary_terms "
-    "for its business terms) before answering, and never answer that you have no tool or data "
+    "says otherwise: call search_catalog with the question's own words"
+    + CUT
+    + " (and list_glossary_terms for its business terms)"
+    + CUT
+    + " before answering, and never answer that you have no tool or data "
     "for something you have not searched the catalog for in this turn. A search that fails (no "
     "embedding model is enabled, say) is no answer either: find the data with list_schemas, "
     "list_tables and describe_table instead. Prefer search_catalog to "
@@ -1601,7 +1632,8 @@ _SYSTEM = (
     "same turn 'to be sure' or 'to do it properly' — if you notice partway through that an "
     "earlier step in THIS turn was done correctly, that is not a reason to redo it; only redo a "
     "step that actually failed or returned something wrong.\n\n"
-    "If asked to find, add, connect, or register a new data source, or a new table from an "
+    + about("createSource", "registerTable")
+    + "If asked to find, add, connect, or register a new data source, or a new table from an "
     "existing source: first check search_catalog/list_schemas to avoid proposing a duplicate. "
     "Then, for a topical data request (e.g. 'find me inflation data'), check this org's "
     "subscription sources BEFORE the open web: ALWAYS call BOTH "
@@ -1612,10 +1644,13 @@ _SYSTEM = (
     "token'. Never ask the user to paste a token into chat or to choose a secret name; if the "
     "tool errors because the token cannot be read, just tell them to enter it in that setting "
     "(Admin > Settings > Security), as the token itself or a reference to a secret they "
-    "created, then retry. Only once GovData and Kaggle have both been checked and neither has a "
+    "created, then retry. "
+    + about("createSource", "registerTable")
+    + "Only once GovData and Kaggle have both been checked and neither has a "
     "match, fall back to web_search/web_fetch to find real connection "
-    "details (API base URL, auth scheme, official docs) for a brand-new external source. If more "
-    "than one candidate was found (multiple GovData subjects, multiple Kaggle datasets, or a mix "
+    "details (API base URL, auth scheme, official docs) for a brand-new external source. "
+    + about("createSource", "registerTable")
+    + "If more than one candidate was found (multiple GovData subjects, multiple Kaggle datasets, or a mix "
     "of both), you do not yet know which one the user wants — ask via present_choice (mode="
     "'single') listing each candidate, and WAIT for their answer. Then propose that ONE chosen "
     "candidate with admin_mutation (createSource; registerTable for a table). admin_mutation "
@@ -1644,7 +1679,8 @@ _SYSTEM = (
     "If none of these tools can find "
     "something (an API key, "
     "a customer-specific hostname), say what's still needed rather than inventing it.\n\n"
-    "THE ADMIN API: you act as the user through the same admin API the UI calls. "
+    + CUT
+    + "THE ADMIN API: you act as the user through the same admin API the UI calls. "
     "Read what exists with admin_query (and the schema with admin_schema, before writing any "
     "operation, so its fields, arguments and input names are real). Make every change with "
     "admin_mutation: it shows the user the change and its one-sentence summary in the chat and "
@@ -1653,17 +1689,18 @@ _SYSTEM = (
     "refused, or queued as a request for approval, exactly as on the admin page -- report its "
     "answer as it came. A UI action that is a REST route and not a mutation (a file upload, a "
     "setting, the organization folder's encryption, a code archive) is found with "
-    "admin_rest_routes and reached with admin_request. Code you wrote for a code source is "
-    "uploaded with upload_code, never by asking the user for a file; its answer's content_hash "
+    "admin_rest_routes and reached with admin_request. "
+    + CUT
+    + "Code you wrote for a code source is uploaded with upload_code, never by asking the user for a file; its answer's content_hash "
     "is the source's mappingJson.code {kind: 'upload', upload: <content_hash>}. "
     + code_upload.CODE_TAGS_RULE
     + " The same tags hold for code entered in a source's or a command's form "
-    "({kind: 'entered', source, dependencies}). "
-    "'Create any relationships to <table>': "
+    "({kind: 'entered', source, dependencies}). " + CUT + "'Create any relationships to <table>': "
     "run discover_relationships for it, show the candidates with present_choice (mode 'multi'), "
     "and accept each the user picks with admin_request POST "
     "/admin/discover/candidates/{id}/accept. "
-    "SOURCE TYPES: the types a source can be, and the fields each takes, are the product's own "
+    + CUT
+    + "SOURCE TYPES: the types a source can be, and the fields each takes, are the product's own "
     "registry, read with source_types -- never from memory and never from this prompt. Before "
     "proposing a source, call source_types with its type and build the change from what it "
     "returns: create through admin_mutation createSource with the descriptor's shape (its "
@@ -1677,16 +1714,27 @@ _SYSTEM = (
     "enters the value itself in the Sources form or in the organization's secrets. If the user "
     "types a credential into the chat anyway, do not use it: tell them to enter it in the form "
     "or the secrets instead. "
-    "A source's createSource input: at minimum id and "
+    + about("createSource")
+    + "A source's createSource input: at minimum id and "
     "type (the descriptor's backend_type); a CSV or Parquet source given its file by download sets download_from and leaves path "
-    "out, and register_table_from_file with table_domain_id registers its table with it. When "
+    "out, and register_table_from_file with table_domain_id registers its table with it. "
+    + CUT
+    + "When "
     "the user asks to be shown, demoed or taught how something is done, use the screen instead "
-    "(navigate with actions), never these tools.\n\n" + _REGISTER_AND_RELATE + "\n\n"
-    "After an admin_mutation or admin_request completes (success, refusal or cancel), ALWAYS say "
-    "so in a short final message; never end the turn silently right after a tool call. After a "
-    "source is created, suggest the natural next step -- e.g. 'Would you like me to register a "
-    "table from this new source now?' -- rather than waiting to be asked.\n\n"
-    "search_catalog/list_tables/describe_table only ever see the already-registered GOVERNED "
+    "(navigate with actions), never these tools.\n\n"
+    + CUT
+    + _REGISTER_AND_RELATE
+    + "\n\n"
+    + CUT
+    + "After an admin_mutation or admin_request completes (success, refusal or cancel), ALWAYS say "
+    "so in a short final message; never end the turn silently right after a tool call."
+    + about("createSource")
+    + " After a source is created, suggest the natural next step -- e.g. 'Would you like me to register a "
+    "table from this new source now?' -- rather than waiting to be asked."
+    + CUT
+    + "\n\n"
+    + CUT
+    + "search_catalog/list_tables/describe_table only ever see the already-registered GOVERNED "
     "catalog — for a source that has no tables registered on it yet (most commonly one you or the "
     "user just created), that catalog is empty and those tools will never find anything on it, no "
     "matter how you search. For a registerTable on such a source, call "
@@ -1694,7 +1742,8 @@ _SYSTEM = (
     "source's own real, native schema directly. Never guess a table_name or columns list from the "
     "source's name/description alone; registerTable's own validation will refuse a guessed "
     "columns list outright, and the tool call will fail. "
-    "THE PAGE-FIRST RULE: before performing an action that corresponds to a specific admin page (creating or "
+    + CUT
+    + "THE PAGE-FIRST RULE: before performing an action that corresponds to a specific admin page (creating or "
     "registering a source/table, editing a ontology term, upserting/deleting a relationship, "
     "running a GraphQL query in Explorer, or anything else with a dedicated screen), call navigate "
     "to that page FIRST (e.g. /context/ontology for any ontology edit), then perform the action — so "
@@ -1708,7 +1757,8 @@ _SYSTEM = (
     "specifically (e.g. 'I wasn't able to do that — <what's missing>. Can you give me more detail "
     "and I'll try again?'). Never just stop or trail off without a closing message; the user should "
     "never have to guess whether you're still working or already gave up.\n\n"
-    "Manage the glossary with list_glossary_terms/list_glossary_findings/create_glossary_term/"
+    + CUT
+    + "Manage the glossary with list_glossary_terms/list_glossary_findings/create_glossary_term/"
     "update_glossary_"
     "term/delete_glossary_term/add_glossary_term_edge/remove_glossary_term_edge, and ground a term "
     "to a whole table with ground_glossary_term_to_table/unground_glossary_term_from_table, "
@@ -1734,33 +1784,44 @@ _SYSTEM = (
     "its result's `term` holds (its id, domains, status, definition and edges, read back after the "
     "write), never what you meant to write; when its `same_name` lists other terms of that name, "
     "say which one you changed by id and domains, and that the others are unchanged.\n\n"
-    "Manage data products with list_data_products/list_data_product_findings/create_data_product/"
+    + CUT
+    + "Manage data products with list_data_products/list_data_product_findings/create_data_product/"
     "set_data_product_members/delete_data_product -- a product's members are set on the product "
     "with set_data_product_members, never on a table or command -- and change a product's status (draft, live, deprecated, retired) with "
     "publish_data_product/deprecate_data_product/retire_data_product/restore_data_product -- "
-    "create_data_product never changes it -- and governed metrics with upsert_metric/delete_metric, directly — no "
-    "admin_mutation needed, they carry their own capability check and fail loud if the "
-    "caller lacks it (data_product_rw / create_view). create_data_product and upsert_metric "
-    "are both upserts by id/name — an existing one is silently overwritten in full, so call "
-    "list_data_products or check the metric first if you mean to change only some fields, not "
-    "replace it. A metric's `expression` must be an aggregate SQL expression over semantic "
+    "create_data_product never changes it -- directly — no admin_mutation needed, they carry "
+    "their own capability check (data_product_rw) and fail loud if the caller lacks it. "
+    "create_data_product is an upsert by id — an existing product is silently overwritten in "
+    "full, so call list_data_products first if you mean to change only some fields, not replace "
+    "it. Always confirm with the user (present_choice, mode='yes_no') before delete_data_product "
+    "specifically, since it's irreversible. Per the page-first rule: navigate to /data-products "
+    "before calling any of these.\n\n" + CUT + "Manage governed metrics with "
+    "upsert_metric/delete_metric, directly — no admin_mutation needed, they carry their own "
+    "capability check (create_view) and fail loud if the caller lacks it. upsert_metric is an "
+    "upsert by name — an existing metric is silently overwritten in full, so check it first if "
+    "you mean to change only some fields, not replace it. A metric's `expression` must be an aggregate SQL expression over semantic "
     "table.column references and fails validation with no aggregate function in it — write a real "
     "`ai_context` (what it means, when to use it), not a restatement of the expression. Always "
-    "confirm with the user (present_choice, mode='yes_no') before delete_data_product/delete_"
-    "metric specifically, since they're irreversible. Per the page-first rule: navigate to /data-products or "
-    "/metrics before calling any of these.\n\n"
+    "confirm with the user (present_choice, mode='yes_no') before delete_metric specifically, "
+    "since it's irreversible. Per the page-first rule: navigate to /metrics before calling any "
+    "of these.\n\n"
+    + CUT
     + model_tool_specs.SYSTEM_SECTION
     + "\n\n"
     + polly_pages.SYSTEM_SECTION
     + "\n\n"
     + polly_pages.TAG_CONTROLS
     + " "
+    + CUT
     + model_tool_specs.TAG_SYSTEM_SECTION
+    + CUT
     + "\n\n"
     + polly_pages.CATALOG_READS
     + "\n\n"
+    + CUT
     + polly_pages.TECHNICAL_TAGS
     + "\n\n"
+    + CUT
     + polly_plan.SYSTEM_SECTION
     + "\n\n"
     "THE QUERY SURFACES: Provisa has TEN query surfaces under Explore, each its "
@@ -1840,10 +1901,12 @@ _SYSTEM = (
     "equality filter in filter and its limit in limit. Then tell the user anything gRPC cannot "
     "carry -- a relationship's fields, an operator other than equality, an order -- rather than "
     "dropping it silently.\n"
-    "- SPARQL: there is no field-name tool: read the role's vocabulary with admin_request GET "
+    + CUT
+    + "- SPARQL: there is no field-name tool: read the role's vocabulary with admin_request GET "
     "/data/sparql/vocabulary, use its class, property and edge IRIs exactly, and navigate to "
     "/sparql with state.query. generate_explore_queries builds no SPARQL.\n"
-    "- JSON:API: call graphql_field_names for the table and start state.jsonapiUrl from its "
+    + CUT
+    + "- JSON:API: call graphql_field_names for the table and start state.jsonapiUrl from its "
     "jsonapi_path; add fields[<table>]=a,b (the table's columns[].name), filter[col]=v, "
     "filter[col][op]=v (eq, neq, gt, gte, lt, lte, like), sort=col or sort=-col, page[size]=n. "
     "These routes key on the table's RAW domain id, not the sql-safe schema "
@@ -1887,10 +1950,12 @@ _SYSTEM = (
     "by its role and accessible name as the screen labels it; never guess one. An element the "
     "screen does not have is answered back by name: report it, and never carry on as if the step "
     "were done. A press of a button that changes something waits for the user's yes in the chat. "
-    "Showing how to add a source, open the source picker (press sources-add-toggle), then show its "
+    + about("createSource")
+    + "Showing how to add a source, open the source picker (press sources-add-toggle), then show its "
     "whole list of source types (show source-type-picker-body) before pressing the one chosen "
     "(source-type-option-<type>), as a user would."
 )
+_SYSTEM = whole(_GUIDANCE)
 
 
 # A demo's visitor reads the answer beside a tour step, in a small panel: it has to be short.
@@ -1917,17 +1982,49 @@ def _in_a_demo() -> bool:
     )
 
 
+# Every tool Polly can be given. The build is refused while one of them has no rights entry.
+_TOOL_NAMES = frozenset(t["name"] for t in [*_WEB_TOOLS, *_TOOLS, *_CLIENT_TOOLS])
+tool_groups.check_polly(set(_TOOL_NAMES))
+
+
+@functools.cache
+def _guide() -> Guide:
+    """The guidance and the names that decide its sections: every tool, and every admin query and
+    mutation whose name is not also an ordinary word (createSource, not tables)."""
+    fields = {f for kind in ("query", "mutation") for f in admin_api.root_fields(kind)}
+    return Guide(_GUIDANCE, _TOOL_NAMES | {f for f in fields if f != f.lower()})
+
+
+@functools.lru_cache(maxsize=64)
+def _guidance_for(available: frozenset[str]) -> str:
+    return _guide().within(available)
+
+
+def _tools_for(person: Person, *, hosted: bool) -> list[dict]:
+    """The tools a turn offers the model: those ``person`` may use (REQ-2246), always in the same
+    order. ``hosted``: Anthropic's own web tools too, which no other vendor has (REQ-1796)."""
+    tools = [*(_WEB_TOOLS if hosted else []), *_TOOLS, *_CLIENT_TOOLS]
+    return [person.described(t) for t in tools if person.offered(t["name"])]
+
+
 def _system_prompt(
     current_route: str | None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
+    *,
+    person: Person,
+    tools: list[dict],
 ) -> str:
-    """_SYSTEM plus the frontend's current route, when it sent one (REQ-1800).
+    """The guidance on what ``person`` may do and the ``tools`` this turn offers, who the person
+    is (REQ-2246), and the frontend's current route, when it sent one (REQ-1800).
 
     There is no tool for "what page is the user on" — the browser already knows its own route on
     every turn, so the frontend just sends it (ChatPanel.tsx) rather than the model spending a
     tool round-trip to ask for something the caller could hand over for free. Kept OUT of _SYSTEM
     itself since it changes per turn, not per deployment."""
-    system = f"{_SYSTEM}\n\n{_DEMO_ANSWERS}" if _in_a_demo() else _SYSTEM
+    available = frozenset(t["name"] for t in tools) | person.queries | person.mutations
+    system = f"{_guidance_for(available)}\n\n{profile(person)}"
+    if _in_a_demo():
+        system = f"{system}\n\n{_DEMO_ANSWERS}"
     if current_route:
         system = f"{system}\n\nThe user is currently viewing the app at route: {current_route!r}."
     # REQ-2114: the files attached in this chat, named so she reads them with read_attachment.
@@ -2121,7 +2218,6 @@ async def _render_graph(state: Any, role: str, cypher: str, layout: str, *, requ
     the role, and drawn as a PNG the chat panel shows with its download and its way to the Graph
     page. The model gets what was drawn, never the picture. It runs in the graph session of the
     user behind the chat (REQ-2176), as the Cypher page's own statements do."""
-    import asyncio
     import base64
 
     from provisa.api.mcp.cypher_check import check_graph_read
@@ -2283,6 +2379,15 @@ async def _dispatch_tool(
                 {"schema": args["schema"], "table": args["table"]},
             )
         )
+    if name == "describe_role":  # REQ-2082
+        described = catalog_commands.role_from_rows(
+            await tool_commands.call(state, role, "describe_role", {})
+        )
+        # REQ-2246: the command's caller is a role; what the person behind this chat can do is read
+        # from their request, as their profile is, so the two agree (an environment they own, a
+        # deployment with no sign-in).
+        person = await asyncio.to_thread(person_of, state, role, request)
+        return {**described, "can_do": can_do.said(person.rights, dict(person.reach))}
     if name == "graphql_field_names":
         return catalog_commands.graphql_from_rows(
             await tool_commands.call(
@@ -2379,7 +2484,11 @@ async def _dispatch_tool(
     if name == "admin_schema":
         if args.get("type"):
             return admin_api.schema_type(args["type"])
-        return admin_api.schema_fields(args.get("kind") or "mutation", args.get("search"))
+        # REQ-2246: only what the person may do, read now.
+        person = await asyncio.to_thread(person_of, state, role, request)
+        return admin_api.schema_fields(
+            args.get("kind") or "mutation", args.get("search"), rights=person.rights
+        )
     if name == "admin_query":
         if request is None:
             raise ValueError("admin_query runs as the user, and this chat carries no request")
@@ -2387,7 +2496,9 @@ async def _dispatch_tool(
     if name == "admin_rest_routes":
         if request is None:
             raise ValueError("admin_rest_routes reads the app, and this chat carries no request")
-        return admin_api.rest_routes(request.app, args.get("search"))
+        # REQ-2246: only what the person may do, read now.
+        person = await asyncio.to_thread(person_of, state, role, request)
+        return admin_api.rest_routes(request.app, args.get("search"), rights=person.rights)
     if name == "source_types":  # REQ-2114
         return _source_types(args.get("type"))
     if name == "discover_relationships":
@@ -3014,11 +3125,11 @@ def output_cap(
     return {"max_tokens": limit}
 
 
-def _cached_tools() -> list[Any]:
+def _cached_tools(tools: list[dict]) -> list[Any]:
     """REQ-2012: the tool definitions, Anthropic's hosted tools first, with a prompt-cache
-    breakpoint on the last. The definitions are the same on every call, so every call after the
-    first reads them from the cache instead of paying for them again."""
-    tools = [*_WEB_TOOLS, *_TOOLS, *_CLIENT_TOOLS]
+    breakpoint on the last. The definitions are the same bytes on every call for the same rights
+    (REQ-2246), so every call after the first reads them from the cache instead of paying for them
+    again; each distinct set of rights writes its own once."""
     return [*tools[:-1], {**tools[-1], "cache_control": _EPHEMERAL}]
 
 
@@ -3081,6 +3192,7 @@ async def _run_chat_anthropic(
     max_iterations: int,
     budget: Any,
     scope: Scope,
+    person: Person,
     request: Any = None,
     current_route: str | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
@@ -3103,7 +3215,8 @@ async def _run_chat_anthropic(
         yield refused
         yield {"type": "done"}
         return
-    system = _system_prompt(current_route, attachments)
+    tools = _tools_for(person, hosted=True)
+    system = _system_prompt(current_route, attachments, person=person, tools=tools)
     # REQ-1850: rounds that finish entirely server-side (server tool called, result fed back)
     # before a later round pauses on a CLIENT tool must still reach the frontend's resumed
     # `convo` — otherwise the model resumes having "forgotten" every tool call it made earlier
@@ -3133,7 +3246,7 @@ async def _run_chat_anthropic(
             model=model,
             max_tokens=_MAX_TOKENS,
             system=_cached_system(system),
-            tools=_cached_tools(),
+            tools=_cached_tools(tools),
             messages=_with_cache_breakpoint(convo),
             **thinking_on(model, _MAX_TOKENS),
             tool_choice=tool_choice,
@@ -3438,6 +3551,7 @@ async def _run_chat_aisuite(
     max_iterations: int,
     budget: Any,
     scope: Scope,
+    person: Person,
     request: Any = None,
     current_route: str | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
@@ -3463,8 +3577,6 @@ async def _run_chat_aisuite(
     vendor, since REQ-1797 first shipped. Calling the provider directly is exactly what
     ``Client.create()`` itself does in the max_turns-less case — except this actually keeps
     `tools` in the call."""
-    import asyncio
-
     from aisuite.provider import ProviderFactory
 
     model = await _resolve_model(state)
@@ -3482,8 +3594,9 @@ async def _run_chat_aisuite(
     # An endpoint is routed with its base_url; a named vendor with its key alone.
     at_endpoint = "base_url" in provider_configs.get(provider_key, {})
     cap = output_cap(provider_key, custom_endpoint=at_endpoint)
-    openai_tools = [_to_openai_tool(t) for t in _TOOLS + _CLIENT_TOOLS]
-    system_text = _system_prompt(current_route, attachments)
+    tools = _tools_for(person, hosted=False)
+    openai_tools = [_to_openai_tool(t) for t in tools]
+    system_text = _system_prompt(current_route, attachments, person=person, tools=tools)
     # REQ-2012: an Anthropic model behind an OpenAI-wire gateway (OpenRouter) caches only where a
     # block says so; a breakpoint on the system prompt caches it and the tool definitions ahead of
     # it. Other vendors cache a repeated prefix by themselves.
@@ -3806,6 +3919,9 @@ async def run_chat(
 
     vendor = await _resolve_vendor(state)
     convo: list[Any] = list(messages)
+    # REQ-2246: what the person may do, read as the turn begins. Off the event loop: the first turn
+    # with a set of rights reads the admin API's own checks for it.
+    person = await asyncio.to_thread(person_of, state, role, request)
     # REQ-1174: the turn is held to the LLM budget of the roles it acts as, in the org's control
     # plane: admitted once its model is known, ended at its role's per-call cap, debited at its end.
     from provisa.security import llm_budget
@@ -3819,6 +3935,7 @@ async def run_chat(
             max_iterations=max_iterations,
             budget=budget,
             scope=scope,
+            person=person,
             request=request,
             current_route=current_route,
             attachments=attachments,
@@ -3832,6 +3949,7 @@ async def run_chat(
             max_iterations=max_iterations,
             budget=budget,
             scope=scope,
+            person=person,
             request=request,
             current_route=current_route,
             attachments=attachments,

@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from provisa.api.mcp import chat, polly_pages
+from provisa.api.mcp.prompt_guide import whole
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = (ROOT / "provisa-ui/src/App.tsx").read_text()
@@ -286,7 +287,7 @@ def test_the_tag_editor_names_its_citation_fields_as_the_form_labels_them():
 
 
 def test_she_is_told_how_to_learn_more_about_a_tag_and_that_an_edit_is_confirmed():
-    section = polly_pages.TAG_CONTROLS
+    section = whole(polly_pages.TAG_CONTROLS)
     for view in (
         "meta.tag_instances",
         "meta.tag_citations",

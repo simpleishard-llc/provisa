@@ -42,6 +42,7 @@ from provisa.core.org_secrets import (
     NO_KEY,
     AiKeyRequired,
 )
+from tests.polly_people import everyone_may
 
 _PACKAGE = Path(org_secrets.__file__).resolve().parents[1]
 _RESOLVER = Path(org_secrets.__file__).resolve()
@@ -416,7 +417,7 @@ class _Constructed(Exception):
 async def _run_anthropic_chat(chat_mod) -> None:
     turns = chat_mod._run_chat_anthropic(
         SimpleNamespace(), "analyst", [{"role": "user", "content": "hi"}],
-        max_iterations=1, budget=None, scope=None,
+        max_iterations=1, budget=None, scope=None, person=everyone_may(),
     )  # fmt: skip
     async for _ in turns:
         pass

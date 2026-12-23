@@ -29,6 +29,7 @@ import pytest
 from provisa.api import graph_session
 from provisa.api.mcp import chat as chat_mod
 from provisa.api.mcp import cypher_check
+from tests.polly_people import APP
 from tests.unit.test_mcp_chat import (  # the chat's fakes, and the key its vendor is configured with
     _block,
     _install_fake_anthropic,
@@ -43,9 +44,10 @@ _GOOD = "MATCH (o:Shop:Orders)-[r:PLACED_BY]->(c:Shop:Customers) RETURN o, r, c 
 _CREATE = "CREATE (n:TEST {name: 'made by Polly'}) RETURN n"
 # The user behind the chat.
 _REQUEST = SimpleNamespace(
+    app=APP,
     state=SimpleNamespace(
         identity=SimpleNamespace(user_id="ada", roles=["analyst"], derived_roles={})
-    )
+    ),
 )
 
 
