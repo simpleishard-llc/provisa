@@ -128,11 +128,14 @@ export function OverflowRow({
     return () => observer.disconnect();
   });
 
-  // A click on a button in the menu runs it and closes the menu; one that opens a menu of its own
-  // keeps the outer one open for it.
+  // A click on a button in the menu runs it and closes the menu. One that opens a menu or a popover
+  // of its own (the button, or the wrapper it is anchored by, says so) keeps the outer one open for
+  // it, and a popover's own buttons are the popover's. Read as the click comes down, before the
+  // button has it: a panel's actions stop their click (it would open the list row they may stand
+  // under), so it never comes back up.
   const closeOnCommand = (e: MouseEvent<HTMLDivElement>) => {
     const hit = (e.target as HTMLElement).closest("button, [role='menuitem'], a");
-    if (hit !== null && !hit.hasAttribute("aria-haspopup")) setOpened(false);
+    if (hit !== null && hit.closest("[aria-haspopup], [role='dialog']") === null) setOpened(false);
   };
 
   const hidden = items.slice(shown);
@@ -163,7 +166,7 @@ export function OverflowRow({
               <Ellipsis size={18} aria-hidden />
             </ActionIcon>
           </Menu.Target>
-          <Menu.Dropdown data-testid={menuTestId} onClick={closeOnCommand}>
+          <Menu.Dropdown data-testid={menuTestId} onClickCapture={closeOnCommand}>
             <MantineThemeProvider theme={IN_MENU}>
               <Stack gap="sm" p={4} align="flex-start">
                 {hidden.map((item) => (
