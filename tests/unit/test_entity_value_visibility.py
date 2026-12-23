@@ -32,7 +32,7 @@ from provisa.entities.text.ner import ADD, Proposal
 from provisa.entities.text.scope import ScanTarget
 from tests.unit import test_entities_build as build
 from tests.unit.test_entities_build import con  # noqa: F401
-from tests.unit.test_entities_router import _create, plane  # noqa: F401
+from tests.unit.test_entities_router import _create, ground_name, plane  # noqa: F401
 
 _HUB = 901
 _VALUES = 902
@@ -451,3 +451,50 @@ def test_aliases_are_shown_where_every_column_they_may_be_of_is_read(recorded, f
         SimpleNamespace(tables=[]), "a", None, fed, {"party": []}, {"party": recorded}
     )
     assert reads.aliases("party") is shown
+
+
+@pytest.mark.asyncio
+async def test_the_columns_an_entity_reads_are_recorded_with_its_views(plane):  # noqa: F811
+    """No build of a view then moves the model a worker holds, which leaves it refusing to replace
+    the rows of a view the model redefined."""
+    from provisa.core import config_stamp
+    from provisa.entities import store, views
+
+    term_id, ids = plane
+    await _create(term_id)
+    await ground_name(ids["customers"])
+    async with appmod.state.model_db.acquire() as conn:
+        await views.sync(conn)
+        [party] = [e for e in await store.list_entities(conn) if e["name"] == "party"]
+    recorded = {(r["table_id"], r["column_name"]) for r in party["value_sources"]}
+    # Its groundings: the name, and the e-mail address each table identifies it by.
+    assert recorded == {
+        (ids["customers"], "name"),
+        (ids["customers"], "email"),
+        (ids["accounts"], "email"),
+    }
+    stamps = await config_stamp.read(appmod.state.model_db)
+    await views._record_sources(appmod.state, "party", ())
+    assert await config_stamp.read(appmod.state.model_db) == stamps
+
+
+@pytest.mark.asyncio
+async def test_a_build_records_its_sources_as_a_change_of_the_model(plane, monkeypatch):  # noqa: F811
+    from contextlib import asynccontextmanager
+
+    from provisa.core import model_change
+    from provisa.entities import views
+
+    term_id, ids = plane
+    await _create(term_id)
+    await ground_name(ids["customers"])
+    scopes = []
+
+    @asynccontextmanager
+    async def scope(label):
+        scopes.append(label)
+        yield
+
+    monkeypatch.setattr(model_change, "scope", scope)
+    await views._record_sources(appmod.state, "party", ())
+    assert scopes == ["sources of entity party"]

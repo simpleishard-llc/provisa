@@ -1236,7 +1236,7 @@ async def name_explanation(request: Request, name: str, a: str, b: str) -> dict:
     the caller reaches whose names it reads as they are. A name no such domain holds is refused by
     name."""
     from provisa.api import _entity_tables
-    from provisa.api._entity_admission import WEIGHED, kept_reads
+    from provisa.api._entity_admission import WEIGHED, as_told, kept_reads
 
     _require_reader(request)
     allowed = allowed_domains_request(request)
@@ -1244,7 +1244,8 @@ async def name_explanation(request: Request, name: str, a: str, b: str) -> dict:
     async with pool.acquire() as conn:
         c = cast("Connection", conn)
         try:
-            built = await store.entity_for_build(c, name)
+            # REQ-2281 (amended 2026-12-14): as the name it stands for to a role shown the aliases.
+            built = await as_told(c, request.state.role, await store.entity_for_build(c, name))
             pair = [
                 built.aliases.get(n, n)
                 for n in [await store._normalized(c, list(built.name_rules), v) for v in (a, b)]

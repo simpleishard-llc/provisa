@@ -932,3 +932,69 @@ async def test_an_edge_found_in_a_text_not_read_whole_is_counted(edges, case):
     edges.serve(**_HELD_BACK[case](edges.customers))
     out = await _edges()
     assert out["edges"] == [] and out["hidden_count"] == 1
+
+
+# --- REQ-2281 (amended 2026-12-14): a value asked about is folded by the aliases its role is shown
+
+
+async def _folding() -> list:
+    """What each answer to a value asked about folds the alias of a name, and a negative one, to:
+    a search of the hub's rows, a value resolved and a pair of names explained."""
+    from provisa.api import _entity_rows, _entity_tables
+    from provisa.api.mcp import entity_tools
+    from provisa.entities import store
+
+    async with appmod.state.model_db.acquire() as conn:
+        await store.add_alias(conn, "party", "Robert", canonical="Bob", by=None)
+        await store.add_negative_alias(conn, "party", "Nobody", reason="noise", by=None)
+    read: list[str] = []
+
+    async def governed(sql, _role):
+        read.append(sql)
+        return []
+
+    weighed: list[list[str]] = []
+
+    async def name_weights(_name, _domains, names):
+        weighed.append(names)
+        return {}
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(_entity_rows, "_governed", governed)
+        await _entity_rows.find_rows(appmod.state.model_db, "party", "ober", "entity_steward")
+        searched = read.copy()
+        await _entity_rows.find_rows(appmod.state.model_db, "party", "nobody", "entity_steward")
+        negative = len(read) == len(searched)
+        read.clear()
+        patched.setattr(entity_tools, "_governed", governed)
+        patched.setattr(entity_tools, "require_role", lambda _role, _state: None)
+        patched.setattr(_entity_tables, "name_weights", name_weights)
+        patched.setattr(
+            _entity_tables, "entity_store", lambda *_a: SimpleNamespace(matches_fuzzy=True)
+        )
+        asked = (appmod.state, "entity_steward", _request("entity_steward"), "party")
+        await entity_tools.resolve_entity(*asked, "Robert", min_score=0.5)
+        said = await entity_tools.resolve_entity(*asked, "Nobody")
+        with pytest.raises(ApiError):
+            await entities_router.name_explanation(
+                _request("entity_steward"), "party", "x", "Robert"
+            )
+    return [
+        any("'bob'" in sql for sql in searched),
+        negative,
+        any("'bob'" in sql for sql in read),
+        said.get("negative_alias", False),
+        weighed[-1],
+    ]
+
+
+async def test_a_value_is_folded_by_the_aliases_its_role_is_shown(steward):
+    hook = steward.hooked(_Hook())
+    assert await _folding() == [True, True, True, True, ["bob"]]
+    assert all(str(steward.customers) in asked.tables for asked in hook.asked)
+
+
+@pytest.mark.parametrize("case", list(_HELD_BACK))
+async def test_a_value_is_its_own_where_the_aliases_are_not_shown(steward, case):
+    steward.serve(**_HELD_BACK[case](steward.customers))
+    assert await _folding() == [False, False, False, False, ["robert"]]

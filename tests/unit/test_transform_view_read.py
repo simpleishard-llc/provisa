@@ -373,6 +373,28 @@ def test_a_build_folding_its_inputs_together_keeps_none_and_a_row_rule_reader_is
         _answered(STATEMENT, state, _reader(row_rule=True))
 
 
+def _held(definition: str) -> str:
+    """The view of ``definition`` over a table whose rows are held to their sources, as an entity's
+    hub is (REQ-2281, amended 2026-12-14), read by a role shown one of them."""
+    from provisa.compiler.rls import read_rule
+
+    rule = read_rule("(region IS NULL) OR (region IN ('crm.name'))")
+    gov = _reader()
+    gov.rls_rules = {1: rule}
+    return _answered(STATEMENT, _state(MVStatus.FRESH, {1: rule}, definition=definition), gov)
+
+
+def test_a_view_over_rows_held_to_their_sources_shows_a_reader_those_it_is_shown():
+    assert '"clean_suppliers"."__rule_input_suppliers__region" IN (\'crm.name\')' in _held(
+        DEFINITION
+    )
+
+
+def test_a_grouped_view_over_rows_held_to_their_sources_is_refused():
+    with pytest.raises(PermissionError, match="fx.suppliers"):
+        _held("SELECT clean_address(raw_address) FROM fx.suppliers GROUP BY raw_address")
+
+
 def test_a_row_rule_on_a_table_read_inside_a_derived_table_is_refused():
     nested = "SELECT s.id, clean_address(s.raw_address) FROM (SELECT * FROM fx.suppliers) AS s"
     state = _state(MVStatus.FRESH, {1: _east()}, definition=nested)

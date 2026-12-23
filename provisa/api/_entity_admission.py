@@ -30,11 +30,13 @@ They are shown as a read of the reader's own would show them, or not at all:
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import GovernanceContext
     from provisa.core.database import Connection
+    from provisa.entities.model import Entity
 
 #: The grounding roles each kind of kept row holds values of.
 VETOED = frozenset({"name", "identifier"})
@@ -236,3 +238,17 @@ async def kept_reads(conn: "Connection", role_id: str) -> KeptReads:
         {e["name"]: e["alias_lists"] for e in listed},
         {e["name"]: e["value_sources"] for e in listed},
     )
+
+
+async def as_told(conn: "Connection", role_id: str, entity: "Entity") -> "Entity":
+    """``entity`` as ``role_id`` is told of it (REQ-2281, amended 2026-12-14): with no alias, a
+    steward's or a negative one, where its aliases may not be shown (:meth:`KeptReads.aliases`).
+    What a value finds, matches or scores by an alias tells the alias, so each answer to a value
+    asked about folds it by the entity read through here."""
+    if not entity.aliases and not entity.negative_aliases:
+        return entity
+    reads = await kept_reads(conn, role_id)
+    if not reads.aliases(entity.name):
+        return replace(entity, aliases={}, negative_aliases=frozenset())
+    await reads.approved("ENTITY ALIASES")
+    return entity

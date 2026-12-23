@@ -324,7 +324,7 @@ async def resolve_entity(
     Each name match names the hub row's name it matched and its explanation (REQ-2372)."""
     require_role(role, state)
     from provisa.api import _entity_tables
-    from provisa.api._entity_admission import kept_reads
+    from provisa.api._entity_admission import as_told
     from provisa.api.admin.entities_router import _require_reader
     from provisa.entities import store
     from provisa.entities.model import EntityRefused
@@ -338,7 +338,8 @@ async def resolve_entity(
     async with state.model_db.acquire() as conn:
         c = cast("Connection", conn)
         try:
-            built = await store.entity_for_build(c, entity)
+            # REQ-2281 (amended 2026-12-14): its aliases fold a value for a role shown them alone.
+            built = await as_told(c, role, await store.entity_for_build(c, entity))
             folded = await store._normalized(c, list(built.name_rules), value)
             normalized = (
                 folded
@@ -351,13 +352,8 @@ async def resolve_entity(
     if kind is not None:
         answer["kind"] = kind
     # A negative alias is matched as a name folds it, for a name or an identifier (entities.build).
-    # REQ-2281 (amended 2026-12-14): told only to a role shown the entity's aliases.
     if folded in built.negative_aliases:
-        async with state.model_db.acquire() as conn:
-            reads = await kept_reads(cast("Connection", conn), role)
-            told_so = reads.aliases(entity)
-            await reads.approved("ENTITY ALIASES")
-        return {**answer, **({"negative_alias": True} if told_so else {}), "matches": []}
+        return {**answer, "negative_alias": True, "matches": []}
     key_value = normalized if kind is not None else built.aliases.get(normalized, normalized)
     if fuzzy and not _entity_tables.entity_store(state, f"resolve {entity}").matches_fuzzy:
         raise FuzzyMatchUnavailable(entity)
