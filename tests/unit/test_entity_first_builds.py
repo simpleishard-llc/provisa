@@ -117,6 +117,32 @@ async def test_a_run_started_while_another_builds_builds_nothing_again(entity_vi
     assert sorted(one + two) == sorted(entity_views.built)
 
 
+async def test_a_waiting_run_cancelled_leaves_the_run_it_waits_for(entity_views, monkeypatch):
+    """A shutdown that cancels a run waiting for another's builds ends that wait alone: the run
+    under way finishes and answers what it built, and the next waiter is answered too."""
+    state = entity_views.state
+    release = asyncio.Event()
+    build = views._build
+
+    async def held(*args):
+        await release.wait()
+        await build(*args)
+
+    monkeypatch.setattr(views, "_build", held)
+    running = asyncio.create_task(views.first_builds(state))
+    await asyncio.sleep(0)
+    cancelled = asyncio.create_task(views.first_builds(state))
+    waiting = asyncio.create_task(views.first_builds(state))
+    await asyncio.sleep(0)
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    release.set()
+    assert sorted(await running) == sorted(entity_views.built)
+    assert len(entity_views.built) == 2
+    assert await waiting == []
+
+
 async def test_a_view_whose_table_stands_without_a_recorded_build_is_built(entity_views):
     """The text scanner writes a link table's mentions into its stored table before the view's
     first build reaches it: the table stands, but no build of the view is recorded, and a read of
