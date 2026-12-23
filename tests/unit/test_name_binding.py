@@ -417,6 +417,25 @@ def test_a_function_of_one_column_keeps_its_columns_name():
     assert 'customer.id = "customer_2".customer)' in bound
 
 
+@pytest.mark.parametrize("name", ["_nf_k", "_nf_other"])
+def test_a_tables_parameter_is_named_beneath_another_relation_of_its_alias(name):
+    """A view's own alias may be the alias of a relation of the statement it is expanded into (the
+    sonnets demo's themes). A parameter is no column of the rows (REQ-2099), and the table it is
+    named of has it all the same; a name that is neither is refused."""
+    ctx = _ctx()
+    gov = _gov(ctx)
+    badge = next(t.table_id for t in ctx.tables.values() if t.table_name == "badge")
+    gov.parameter_columns[badge] = [("_nf_k", "integer")]
+    sql = (
+        "SELECT s.name FROM sales.customer AS s JOIN "
+        f"(SELECT s.id FROM hr.badge AS s WHERE s.{name} = 20) AS e ON e.id = s.id"
+    )
+    role = {"id": "writer", "capabilities": [], "domain_access": ["*"]}
+    judged = validate_sql(sql, ctx, gov, role, [], bypass_relationship_guard=True)
+    refused = [v.code for v in judged]
+    assert ("V006" in refused) is (name != "_nf_k")
+
+
 def test_a_table_read_as_of_a_time_is_a_table_of_its_name():
     bound = _bound(
         "SELECT sales.customer.id FROM sales.customer WHERE EXISTS "
