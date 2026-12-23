@@ -63,5 +63,7 @@ fn encoders(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_encoder(m, "mysqlexec", ops_mysqlexec::python::module(py, &operation("mysqlexec")?)?)?;
     // REQ-2445: the module's one shared pool and one background thread for recorded work.
     add_encoder(m, "runtime", ops_runtime::python::module(py, &operation("runtime")?)?)?;
+    // REQ-2442: the span recorder, whose spans the background thread gathers.
+    add_encoder(m, "trace", ops_trace::python::module(py, &operation("trace")?)?)?;
     Ok(())
 }
