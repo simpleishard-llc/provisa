@@ -10,7 +10,8 @@
 
 """REQ-844, REQ-372 (amended 2026-12-15), against a live Snowflake account: a view materialized on
 Snowflake, refreshed twice, is read as recorded at its first refresh, and a source table, changed,
-as it was before the change; a time before either's history is refused by name. The run's own
+as it was before the change; a time before either's history is refused by name, a view's own before
+its last definition's first rows included. A refresh is one version however it lands. The run's own
 database holds all of it, and is dropped after and read back gone."""
 
 # Requirements: REQ-372, REQ-844
@@ -19,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import quote
 
@@ -35,6 +36,7 @@ from provisa.mv.registry import MVRegistry
 from provisa.transpiler.router import Route, RouteDecision
 from tests.helpers import build_through_a_stand_in_pipeline, hold_registered_tables
 from tests.integration.live_teardown import run_every, run_name
+from tests.region_launch import EU_US, region_launch  # noqa: F401
 
 _ENV = ("SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER", "SNOWFLAKE_PASSWORD")
 pytestmark = [
@@ -114,25 +116,30 @@ def _change(conn) -> None:
     _run(conn, f"INSERT INTO {_BASE} VALUES (3, 30)")
 
 
-async def test_a_view_refreshed_twice_is_read_at_its_first_refresh(account, monkeypatch):
-    from provisa.federation import snowflake_store
+@pytest.fixture
+def orders(account, monkeypatch, control_plane, region_launch):  # noqa: F811
+    """The view ``sales.orders`` stored on Snowflake: its SELECT (``select[0]``), its refresh, and
+    its rows as recorded at a time."""
     from provisa.federation.engine import build_snowflake_engine
     from provisa.federation.execution_auth import run_as_system
     from provisa.federation.runtime import EngineRuntime
-    from provisa.mv.refresh import refresh_mv
+    from provisa.mv import refresh as refresh_module
     from provisa.mv.warehouse_travel import read_view_versions, require_view_history
 
+    region_launch(EU_US, requested="eu")
     monkeypatch.setenv(
         "PROVISA_ENGINE_URL",
         f"snowflake://{quote(os.environ['SNOWFLAKE_USER'], safe='')}:"
         f"{quote(os.environ['SNOWFLAKE_PASSWORD'], safe='')}@{os.environ['SNOWFLAKE_ACCOUNT']}"
         f"/{_DB}?warehouse={_warehouse()}",
     )
-    build_through_a_stand_in_pipeline(
-        monkeypatch, lambda _mv: f'SELECT "id", "amount" FROM {_BASE}'
-    )
+    select = [f'SELECT "id", "amount" FROM {_BASE}']
+    build_through_a_stand_in_pipeline(monkeypatch, lambda _mv: select[0])
     hold_registered_tables(monkeypatch, "base")
+    monkeypatch.setattr(refresh_module, "started_definition", lambda mv: mv.definition)
+    db = control_plane.org()
     state = SimpleNamespace(
+        tenant_db=db,
         view_sql_map={"sales.orders": "SELECT id, amount FROM base"},
         mv_registry=MVRegistry(),
         source_catalogs={},
@@ -148,6 +155,7 @@ async def test_a_view_refreshed_twice_is_read_at_its_first_refresh(account, monk
         target_schema="mv",
         target_table="orders",
         sql="SELECT id, amount FROM base",
+        semantic_sql="SELECT id, amount FROM base",
         view_schema="sales",
         view_table="orders",
     )
@@ -162,40 +170,132 @@ async def test_a_view_refreshed_twice_is_read_at_its_first_refresh(account, monk
         result = await run_as_system(engine, engine.physical_tree(tree, generated=False), "t")
         return sorted((int(i), int(a)) for i, a in result.rows)
 
-    try:
-        await refresh_mv(engine, mv, state.mv_registry)
-        assert mv.status == MVStatus.FRESH, mv.last_error
-        first = await _between(account)
-        _change(account)
-        await refresh_mv(engine, mv, state.mv_registry)
-        assert mv.status == MVStatus.FRESH, mv.last_error
+    async def refresh(*, fails: bool = False) -> None:
+        await refresh_module.refresh_mv(engine, mv, state.mv_registry, ledger=db)
+        assert mv.status == (MVStatus.STALE if fails else MVStatus.FRESH), mv.last_error
 
-        stored = f'SELECT "id", "amount" FROM "{_DB}"."mv"."orders" ORDER BY 1'
-        assert _run(account, stored) == [(1, 11), (2, 20), (3, 30)]
-        types = f'SELECT DISTINCT SYSTEM$TYPEOF("amount") FROM "{_DB}"."mv"."orders"'
-        assert "NUMBER" in _run(account, types)[0][0]
-        assert await read(first) == [(1, 10), (2, 20)]
-        assert await read(await _between(account)) == [(1, 11), (2, 20), (3, 30)]
-        with pytest.raises(ValueError, match="orders keeps its history for"):
-            await read(_LONG_AGO)
+    def redefine(sql: str, build: str) -> None:
+        mv.sql = mv.semantic_sql = sql
+        mv.settled = None  # as a save registers it
+        select[0] = build
 
-        # As the event loop lands it, rows past one statement's binds: one version still.
-        before = await _between(account)
-        monkeypatch.setattr(snowflake_store, "_BIND_CAP", 4)
-        many = [{"id": i, "amount": i} for i in range(5)]
-        await engine.persist_mv_table(
-            schema="mv",
-            table="orders",
-            columns=[("id", "integer"), ("amount", "integer")],
-            rows=many,
-            persist="replace",
+    yield SimpleNamespace(refresh=refresh, redefine=redefine, read=read, engine=engine)
+    engine.close()
+
+
+_STORED = f'"{_DB}"."mv"."orders"'
+_COLUMNS = [("id", "integer"), ("amount", "integer")]
+
+
+def _tables(conn) -> list[str]:
+    return [t[1] for t in _run(conn, f'SHOW TABLES IN SCHEMA "{_DB}"."mv"')]
+
+
+async def test_a_view_refreshed_twice_is_read_at_its_first_refresh(account, orders, monkeypatch):
+    from provisa.federation import snowflake_store
+
+    read = orders.read
+    await orders.refresh()
+    first = await _between(account)
+    _change(account)
+    await orders.refresh()
+
+    stored = f'SELECT "id", "amount" FROM {_STORED} ORDER BY 1'
+    assert _run(account, stored) == [(1, 11), (2, 20), (3, 30)]
+    types = f'SELECT DISTINCT SYSTEM$TYPEOF("amount") FROM {_STORED}'
+    assert "NUMBER" in _run(account, types)[0][0]
+    assert await read(first) == [(1, 10), (2, 20)]
+    assert await read(await _between(account)) == [(1, 11), (2, 20), (3, 30)]
+    with pytest.raises(ValueError, match="orders keeps its history for"):
+        await read(_LONG_AGO)
+
+    # As the event loop lands it, rows past one statement's binds: one version still.
+    before = await _between(account)
+    monkeypatch.setattr(snowflake_store, "_BIND_CAP", 4)
+    many = [{"id": i, "amount": i} for i in range(5)]
+    await orders.engine.persist_mv_table(
+        schema="mv", table="orders", columns=_COLUMNS, rows=many, persist="replace"
+    )
+    assert await read(await _between(account)) == [(i, i) for i in range(5)]
+    assert await read(before) == [(1, 11), (2, 20), (3, 30)]
+    assert _tables(account) == ["orders"]
+
+
+async def test_a_redefined_views_history_begins_with_its_own_first_rows(account, orders):
+    """A first build that fails, of a view never built and of a redefinition, leaves no version: a
+    time before the first rows of the definition of now is refused, never answered empty or with
+    another definition's rows."""
+    from provisa.mv.view_rebuild import ViewBeingRebuilt
+
+    _run(account, f"DELETE FROM {_BASE}")
+    _run(account, f"INSERT INTO {_BASE} VALUES (3, 30)")
+    before: list[str] = []
+    for over in (2, 4):
+        # The row of id 1 divides by zero: the statement is sound, and its rows fail to fill.
+        orders.redefine(
+            f"SELECT id, {over} / (id - 1) AS amount FROM base",
+            f'SELECT "id", {over} / ("id" - 1) AS "amount" FROM {_BASE}',
         )
-        assert await read(await _between(account)) == [(i, i) for i in range(5)]
-        assert await read(before) == [(1, 11), (2, 20), (3, 30)]
-        tables = _run(account, f'SHOW TABLES IN SCHEMA "{_DB}"."mv"')
-        assert [t[1] for t in tables] == ["orders"]
-    finally:
-        engine.close()
+        _run(account, f"INSERT INTO {_BASE} VALUES (1, 10)")
+        await orders.refresh(fails=True)
+        before.append(await _between(account))
+        assert _tables(account) == (["orders"] if over == 4 else [])
+        for at in before:
+            with pytest.raises(ViewBeingRebuilt, match="orders"):
+                await orders.read(at)
+        _run(account, f'DELETE FROM {_BASE} WHERE "id" = 1')
+        await orders.refresh()
+        for at in before:
+            with pytest.raises(ValueError, match="orders.*redefined"):
+                await orders.read(at)
+        built = await _between(account)
+        assert await orders.read(built) == [(3, over // 2)]
+        before.append(built)
+    assert _tables(account) == ["orders"]
+
+
+async def test_an_upsert_and_a_batch_of_changes_are_one_version_each(account, orders):
+    engine = orders.engine
+    table: dict = {"schema": "mv", "table": "orders", "columns": _COLUMNS}
+    await engine.reconcile_mv_table(**table, pk_columns=["id"])
+    rows = [{"id": i, "amount": 0} for i in range(5)]
+    await engine.persist_mv_table(**table, rows=rows, persist="upsert", pk_columns=["id"])
+
+    async def versions(change) -> list[tuple[int, int]]:
+        """The rows and the total of the table at each tenth of a second across ``change``."""
+        start = datetime.fromisoformat(await _between(account))
+        await change
+        end = datetime.fromisoformat(await _between(account))
+        reads = []
+        while start < end:
+            at = f"'{start.isoformat(timespec='milliseconds')}+00:00'::TIMESTAMP_TZ"
+            reads.append(
+                f"SELECT '{start.isoformat()}' AS t, COUNT(*) AS n, SUM(\"amount\") AS s "
+                f"FROM {_STORED} AT (TIMESTAMP => {at})"
+            )
+            start += timedelta(milliseconds=100)
+        seen = _run(account, " UNION ALL ".join(reads) + " ORDER BY t")
+        return list(dict.fromkeys((int(n), int(total)) for _, n, total in seen))
+
+    rows = [{"id": i % 5, "amount": 100 + i // 5} for i in range(10)]  # each key twice
+    upsert = engine.persist_mv_table(**table, rows=rows, persist="upsert", pk_columns=["id"])
+    assert await versions(upsert) == [(5, 0), (5, 505)]
+
+    events = [
+        SimpleNamespace(operation="delete", row={"id": 0}),
+        SimpleNamespace(operation="update", row={"id": 1, "amount": 200}),
+        SimpleNamespace(operation="update", row={"id": 2, "amount": 101}),  # as it is
+        SimpleNamespace(operation="insert", row={"id": 7, "amount": 300}),
+        SimpleNamespace(operation="insert", row={"id": 8, "amount": 1}),
+    ]
+    applied: list[dict] = []
+
+    async def apply() -> None:
+        applied.append(await engine.apply_cdc_events(**table, pk_columns=["id"], events=events))
+
+    assert await versions(apply()) == [(5, 505), (6, 101 * 3 + 200 + 300 + 1)]
+    assert applied == [{"upsert": 3, "delete": 1, "unchanged": [2]}]
+    assert _tables(account) == ["orders"]
 
 
 async def test_a_source_table_is_read_as_it_was_before_a_change(account):

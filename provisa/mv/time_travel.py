@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from itertools import count
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -118,6 +119,7 @@ def lift(
     *,
     commands: frozenset[str] = frozenset(),
     reads_history: bool = False,
+    read_beside: "Callable[[], set[str]]" = set,
 ) -> Travel:  # REQ-1163, REQ-913, REQ-2401
     """The statement ``tree`` with each relation's time-travel arguments lifted off it, in place,
     and the :class:`Travel` they say. ``kind_of(table)`` (a sqlglot ``Table`` naming the relation)
@@ -125,19 +127,25 @@ def lift(
     from the model's commits, REQ-2401), ``"plain"`` (any other relation) or None (not a relation
     the model has). A call naming one of ``commands`` is the command's and is left alone.
     ``reads_history``: the surface reads an ontology table's history (:func:`read_history`); on
-    any other, as_of on one is refused. A refusal is a ``ValueError`` naming the relation."""
+    any other, as_of on one is refused. A refusal is a ``ValueError`` naming the relation.
+
+    A time is looked up by the alias its reference is read by, wherever that reference stands. So
+    one whose alias a reference that says no time also goes by -- elsewhere in the statement, or
+    among those ``read_beside()`` names, which governance and the views add to it -- is given an
+    alias of its own (:func:`_apart`), and each reads its own time."""
     from sqlglot import exp  # noqa: PLC0415
 
     from provisa.mv.bitemporal import parse_as_of, parse_as_recorded, request_as_of  # noqa: PLC0415
 
     by_alias: dict[str, str] = {}
+    timed: dict[str, list[exp.Table]] = {}
+    untimed: set[str] = set()
     for node in list(tree.find_all(exp.Table)):
         found = _travel_call(node)
-        if found is None:
+        if found is None or found[0].name in commands:
+            untimed.add(node.alias_or_name.lower())
             continue
         name, named = found
-        if name.name in commands:
-            continue
         reference = exp.Table(
             this=name.copy(),
             db=node.args.get("db"),
@@ -190,9 +198,58 @@ def lift(
             reference.set("alias", exp.TableAlias(this=exp.to_identifier(reference.name)))
         by_alias[alias] = at  # type: ignore[assignment]
         node.replace(reference)
+        timed.setdefault(alias, []).append(reference)
     if not by_alias:
         return plain(default)
+    untimed |= {name.lower() for name in read_beside()}
+    shared = by_alias.keys() & untimed
+    if shared:
+        used = untimed | by_alias.keys()
+        used |= {a.name.lower() for a in tree.find_all(exp.TableAlias)}
+        used |= {c.table.lower() for c in tree.find_all(exp.Column)}
+        for alias in sorted(shared):
+            new = next(n for i in count(1) if (n := f"{alias}_at_{i}") not in used)
+            used.add(new)
+            for reference in timed[alias]:
+                _apart(reference, alias, new)
+            by_alias[new] = by_alias.pop(alias)
     return Travel(default=default, by_alias=by_alias)
+
+
+def _apart(reference: "exp.Table", alias: str, new: str) -> None:
+    """``reference``, read as ``alias`` (lower case), read as ``new`` instead: in place, with each
+    column its scope qualifies by it, those of the queries nested there included, but where a
+    nested one reads a relation of its own by that alias."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    from provisa.compiler.sql_validator import _SCOPES  # noqa: PLC0415
+
+    scope = reference.find_ancestor(*_SCOPES)
+    assert scope is not None  # a relation is read by some query
+    pending: list[exp.Expr] = [scope]
+    renamed: list[exp.Expr] = [reference.args["alias"].this]
+    while pending:
+        here = pending.pop()
+        nested = [
+            n
+            for n in here.walk(prune=lambda n, top=here: n is not top and isinstance(n, _SCOPES))
+            if n is not here
+        ]
+        if here is not scope and any(
+            isinstance(n, (exp.Table, exp.Subquery, exp.UDTF)) and n.alias_or_name.lower() == alias
+            for n in nested
+        ):
+            continue
+        for node in nested:
+            if isinstance(node, _SCOPES):
+                pending.append(node)
+            elif isinstance(node, exp.Column):
+                # The first part names the relation: ``t.col``, or a field's, ``t.col.field``.
+                first = node.parts[0]
+                if len(node.parts) > 1 and first.name.lower() == alias:
+                    renamed.append(first)
+    for identifier in renamed:
+        identifier.set("this", new)
 
 
 def _history_arguments(
@@ -297,7 +354,27 @@ def lift_statement(
         default,
         commands=commands,
         reads_history=reads_history,
+        read_beside=lambda: _read_beside(tree, state, gov_of()),
     )
+
+
+def _read_beside(tree: "exp.Expr", state: Any, gov: Any) -> set[str]:
+    """The names the relations are read by in what is added to the statement ``tree``: the body of
+    each view it reads, directly or through another, and the row rules of ``gov``."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
+    from provisa.mv.view_read import _definitions, view_names, views_read  # noqa: PLC0415
+
+    added: list[exp.Expr] = list(gov.rls_rules.values())
+    for reads in gov.member_reads.values():
+        added += reads.flags
+    views = getattr(state, "view_sql_map", None) or {}
+    if views:
+        definitions = _definitions(views, state)
+        read = views_read(tree, definitions, view_names(definitions, gov.table_map))
+        added += [parsed_view(body) for body in read.values()]
+    return {t.alias_or_name for part in added for t in part.find_all(exp.Table)}
 
 
 def read_snapshots(tree: "exp.Expr", ctx: Any, travel: Any) -> "exp.Expr":  # REQ-372, REQ-913
@@ -399,8 +476,7 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
     from provisa.core.request_context import current_env, require_current_org  # noqa: PLC0415
     from provisa.core.term_history import ontology_at  # noqa: PLC0415
 
-    # An as-of instant is a wall-clock reading with its offset dropped (bitemporal._instant), read
-    # on the commits' clock, UTC.
+    # An as-of instant is held in UTC with no zone (bitemporal._instant), the commits' clock.
     instant = point.start.replace(tzinfo=UTC)
     try:
         restated = await asyncio.to_thread(

@@ -13,6 +13,8 @@ view, and the keys the landed model carries -- driven through a scripted DBAPI c
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from typing import Any
 
@@ -361,20 +363,87 @@ def test_model_tag_statements_set_reason_valued_tags_on_replica_and_view_and_wit
     assert not any("VISIBILITY_RESTRICTED" in s for s in body)
 
 
-def test_merge_upserts_by_key_with_one_prepared_statement():
+_REPLICA = '"_landing"."mat"."pet-store-sqlite__pet_store__pets"'
+
+
+def _on_replica(cur: _Cursor) -> list[str]:
+    """The statements that change the replica: each is one version of it (REQ-844)."""
+    writes = ("INSERT INTO", "INSERT OVERWRITE INTO", "MERGE INTO", "DELETE FROM", "UPDATE")
+    return [s for s in cur.sql if s.startswith(tuple(f"{w} {_REPLICA} " for w in writes))]
+
+
+def test_merge_upserts_every_row_by_key_in_one_statement():
     cur = _Cursor()
-    rows = [{"id": 1, "name": "Rex", "meta": None}]
+    rows = [
+        {"id": 1, "name": "Rex", "meta": None},
+        {"id": 2, "name": "Tom", "meta": None},
+        {"id": 1, "name": "Max", "meta": {"k": 1}},
+    ]
     store.merge_snowflake_native(cur, parts=_PETS, columns=_COLS, rows=rows, pk_columns=["id"])
-    sql, params = cur.many[0]
-    assert sql.startswith(
-        'MERGE INTO "_landing"."mat"."pet-store-sqlite__pet_store__pets" AS t USING'
-    )
+    [sql] = _on_replica(cur)
+    assert sql.startswith(f"MERGE INTO {_REPLICA} AS t USING")
     assert (
         'ON t."id" = s."id"' in sql and 'UPDATE SET t."name" = s."name", t."meta" = s."meta"' in sql
     )
-    assert params == [[1, "Rex", None]]
+    # The last row of a key is the one kept: a MERGE takes one per key.
+    assert [p for p in cur.params if p] == [[2, "Tom", None, 1, "Max", '{"k": 1}']]
+    assert cur.many == [] and cur.sql[-1].startswith("DROP TABLE")
     with pytest.raises(ValueError):
         store.merge_snowflake_native(cur, parts=_PETS, columns=_COLS, rows=rows, pk_columns=[])
+
+
+def test_rows_with_a_null_in_their_key_are_each_kept():
+    rows = [{"id": None, "name": "a"}, {"id": None, "name": "b"}, {"id": 1}, {"id": 1}]
+    assert store._last_by_key(rows, ["id"]) == [0, 1, 3]
+
+
+def test_change_events_are_applied_in_one_statement():
+    cur = _Cursor({"SELECT s.": ([(0,), (3,)], ["p"])})
+    events = [
+        SimpleNamespace(operation="insert", row={"id": 1, "name": "Rex"}),
+        SimpleNamespace(operation="update", row={"id": 2, "name": "Tom"}),
+        SimpleNamespace(operation="delete", row={"id": 2}),
+        SimpleNamespace(operation="update", row={"id": 3, "name": "Kit"}),
+        SimpleNamespace(operation="update", row={"id": 4, "name": "Ada"}),
+    ]
+    applied = store.apply_cdc_native(
+        cur, parts=_PETS, columns=_COLS, pk_columns=["id"], events=events
+    )
+    [sql] = _on_replica(cur)
+    assert "THEN DELETE" in sql and "THEN UPDATE SET" in sql and "THEN INSERT" in sql
+    assert applied == {"upsert": 2, "delete": 1, "unchanged": [0, 3]}
+    [params] = [p for p in cur.params if p]
+    assert params[3::5] == [False, True, False, False]  # id 2 as its last event leaves it
+
+
+def test_an_append_past_the_bind_cap_is_one_version(monkeypatch):
+    monkeypatch.setattr(store, "_BIND_CAP", 6)
+    cur = _Cursor()
+    rows = [{"id": i, "name": f"n{i}", "meta": None} for i in range(5)]
+    store.land_snowflake_native(cur, parts=_PETS, columns=_COLS, rows=rows, shape="append")
+    [sql] = _on_replica(cur)
+    assert sql.startswith(f"INSERT INTO {_REPLICA} ")
+
+
+def test_a_landing_that_fails_is_raised_whatever_becomes_of_its_temporary_table(
+    monkeypatch, caplog
+):
+    monkeypatch.setattr(store, "_BIND_CAP", 6)
+
+    class _Failing(_Cursor):
+        def execute(self, sql, params=None):
+            super().execute(sql, params)
+            if sql.startswith("INSERT"):
+                raise RuntimeError("bind type rejected")
+            if sql.startswith("DROP"):
+                raise RuntimeError("connection is closed")
+
+    rows = [{"id": i, "name": f"n{i}", "meta": None} for i in range(5)]
+    with pytest.raises(RuntimeError, match="bind type rejected"):
+        store.land_snowflake_native(
+            _Failing(), parts=_PETS, columns=_COLS, rows=rows, shape="replace"
+        )
+    assert "was not dropped" in caplog.text
 
 
 def test_reconcile_metadata_skips_an_object_that_does_not_exist_yet():

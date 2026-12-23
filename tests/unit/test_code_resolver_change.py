@@ -536,3 +536,82 @@ async def test_the_cursor_is_kept_on_the_views_build_state(ledger):
     mv = _mv()
     await change_refresh._store(ledger, mv, 12, rebuilt_at=None)
     assert (await _cursor(ledger))[0] == "12"
+
+
+async def test_a_failed_first_run_of_a_redefinition_keeps_no_earlier_history(
+    calls, ledger, region_launch, monkeypatch
+):
+    """REQ-844: on a store that keeps versions, a view kept by @change whose redefinition's first
+    run fails still begins its history anew with the next."""
+    import provisa.api.app as appmod
+    from provisa.executor import function_dispatch
+    from provisa.mv import readable_inputs, refresh, view_inputs
+    from provisa.mv.models import MVStatus
+    from provisa.mv.registry import MVRegistry
+    from tests.region_launch import EU_US
+
+    region_launch(EU_US, requested="eu")
+    state = appmod.state
+    monkeypatch.setattr(state, "tenant_db", ledger, raising=False)
+    monkeypatch.setattr(state, "tracked_functions", _state().tracked_functions, raising=False)
+    monkeypatch.setattr(state, "mv_registry", MVRegistry(), raising=False)
+    monkeypatch.setattr(refresh, "started_definition", lambda mv: mv.definition)
+
+    async def nothing(*_args, **_kwargs) -> None:
+        return None
+
+    async def one(*_args, **_kwargs) -> int:
+        return 1
+
+    monkeypatch.setattr(readable_inputs, "require_readable_inputs", nothing)
+    monkeypatch.setattr(view_inputs, "read_tables", lambda *_args: [])
+    monkeypatch.setattr(refresh, "_landed_count", one)
+    did: list[str] = []
+
+    class _Snowflake:
+        engine = SimpleNamespace(native_store="snowflake")
+        dialect = "snowflake"
+
+        def bound(self, tree, _values=()):
+            return SimpleNamespace(text=tree.sql(dialect="snowflake"))
+
+        async def execute_engine(self, statement, **_kwargs):
+            did.append(statement.text)
+
+        async def reconcile_mv_table(self, **_kwargs):
+            return "created"
+
+        async def persist_mv_table(self, *, table, **_kwargs):
+            did.append(f"land {table}")
+            return table
+
+        async def apply_cdc_events(self, *, events, **_kwargs):
+            return {"upsert": len(events), "delete": 0, "unchanged": []}
+
+    mv = _mv()
+    state.mv_registry.register(mv)
+
+    async def build() -> list[str]:
+        did.clear()
+        await refresh.refresh_mv(_Snowflake(), mv, state.mv_registry, ledger=ledger)
+        return list(did)
+
+    def begun(statements: list[str]) -> bool:
+        return any(s.startswith("CREATE OR REPLACE TABLE") for s in statements)
+
+    calls.answers.append([_row(1, 10, 5)])
+    assert begun(await build()) and mv.status == MVStatus.FRESH, mv.last_error
+    calls.answers.append([_row(1, 10, 5)])
+    assert not begun(await build()) and mv.status == MVStatus.FRESH, mv.last_error
+    mv.sql = mv.semantic_sql = VIEW_SQL.replace("match_stores(", "match_stores( ")
+    mv.settled = None
+
+    async def down(*_args, **_kwargs):
+        raise RuntimeError("the worker did not answer")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(function_dispatch, "dispatch_function", down)
+        await build()
+    assert mv.status == MVStatus.STALE
+    calls.answers.append([_row(1, 10, 6)])
+    assert begun(await build()) and mv.status == MVStatus.FRESH, mv.last_error

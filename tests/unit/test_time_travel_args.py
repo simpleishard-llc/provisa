@@ -66,6 +66,52 @@ def test_a_reference_without_arguments_reads_at_the_requests_default():
     assert travel.at("u") == "TIMESTAMP '2026-01-01 00:00:00.000000'"
 
 
+@pytest.mark.parametrize("default", [None, "TIMESTAMP '2026-01-01 00:00:00.000000'"])
+def test_an_untimed_reference_under_a_timed_ones_alias_reads_its_own_time(default):
+    sql, travel = lift(
+        "SELECT t.id, (SELECT max(x.id) FROM banking.accounts x WHERE x.id = t.id) AS m, "
+        "(SELECT t.id FROM banking.accounts t) AS own "
+        "FROM banking.transactions(as_of => '2026-09-30') t WHERE T.id > 1 "
+        "UNION ALL SELECT t.id, 1, 2 FROM banking.transactions t",
+        _kind,
+        default,
+    )
+    assert sql == (
+        "SELECT t_at_1.id, (SELECT MAX(x.id) FROM banking.accounts AS x WHERE x.id = t_at_1.id) "
+        "AS m, (SELECT t.id FROM banking.accounts AS t) AS own "
+        "FROM banking.transactions AS t_at_1 WHERE t_at_1.id > 1 "
+        "UNION ALL SELECT t.id, 1, 2 FROM banking.transactions AS t"
+    )
+    assert travel.at("t_at_1") == "TIMESTAMP '2026-09-30 00:00:00.000000'"
+    assert travel.at("t") == default
+
+
+def test_an_unaliased_table_reads_then_beside_now():
+    sql, travel = lift(
+        "SELECT id FROM banking.transactions(as_of => '2026-09-30') UNION ALL "
+        "SELECT id FROM banking.transactions",
+        _kind,
+    )
+    assert "banking.transactions AS transactions_at_1" in sql
+    assert travel.at("transactions") is None
+
+
+@pytest.mark.parametrize(
+    ("said", "instant"),
+    [
+        ("2026-10-01T14:00:00+02:00", "2026-10-01 12:00:00"),
+        ("2026-10-01T22:30:00-05:00", "2026-10-02 03:30:00"),
+        ("2026-10-01T12:00:00Z", "2026-10-01 12:00:00"),
+        ("2026-10-01T12:00:00", "2026-10-01 12:00:00"),
+    ],
+)
+@pytest.mark.parametrize("arg", ["as_of", "as_recorded"])
+def test_a_time_with_an_offset_is_converted_to_utc(arg, said, instant):
+    _, travel = lift(f"SELECT * FROM banking.transactions({arg} => '{said}') t", _kind)
+    at = f"TIMESTAMP '{instant}.000000'"
+    assert travel.at("t") == (at if arg == "as_of" else f"@{at}")
+
+
 def test_a_statement_without_arguments_is_unchanged():
     sql = "SELECT * FROM banking.transactions"
     assert lift(sql, _kind) == (sql, Travel())

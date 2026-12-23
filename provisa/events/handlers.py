@@ -273,6 +273,47 @@ def make_source_build(
     return land
 
 
+def _landing_of(
+    engine: Any,
+    *,
+    schema: str,
+    table: str,
+    columns: list[tuple[str, str]],
+    pk_columns: list[str] | None,
+) -> Callable[[list[dict], str, bool], Awaitable[str]]:
+    """``land(rows, persist, whole)``: a view's rows applied to its stored table under ``persist``,
+    or, ``whole``, in place of those it holds of another definition -- which, on a store that keeps
+    versions, begins the view's history anew (REQ-844). Where they landed."""
+    from provisa.mv.warehouse_travel import begin_history, versioned_store
+
+    async def persist_into(name: str, rows: list[dict], persist: str) -> str:
+        return await engine.persist_mv_table(
+            schema=schema,
+            table=name,
+            columns=columns,
+            rows=rows,
+            persist=persist,
+            pk_columns=pk_columns,
+        )
+
+    async def land(rows: list[dict], persist: str, whole: bool) -> str:
+        if not whole:
+            return await persist_into(table, rows, persist)
+        if versioned_store(engine) is None:
+            return await persist_into(table, rows, "replace")
+        await begin_history(
+            engine,
+            schema=schema,
+            table=table,
+            columns=columns,
+            pk_columns=pk_columns,
+            fill=lambda beside: persist_into(beside, rows, "replace"),
+        )
+        return f"{schema}.{table}"
+
+    return land
+
+
 def make_mv_generate(
     engine: Any,
     *,
@@ -292,9 +333,10 @@ def make_mv_generate(
     output matches ``prior_hash`` (REQ-981 gate). ``persist`` is validated in ``persist_land``; an
     invalid outcome, or ``upsert`` without a PK, raises (never a silent replace)."""
     from provisa.events.outcomes import validate_persist
-    from provisa.mv.warehouse_travel import begin_history
 
     validate_persist(persist)
+
+    land = _landing_of(engine, schema=schema, table=table, columns=columns, pk_columns=pk_columns)
 
     async def generate(
         pending: list[dict],
@@ -316,18 +358,7 @@ def make_mv_generate(
         # Rows held of another definition (``whole``) are never compared, kept or added to.
         if not forced and not whole and digest == prior_hash:
             return None  # recomputed output identical → no land, no downstream ripple
-        if whole:  # REQ-844: rows of another definition are no part of the view's history
-            await begin_history(
-                engine, schema=schema, table=table, columns=columns, pk_columns=pk_columns
-            )
-        loc = await engine.persist_mv_table(
-            schema=schema,
-            table=table,
-            columns=columns,
-            rows=rows,
-            persist="replace" if whole else persist,
-            pk_columns=pk_columns,
-        )
+        loc = await land(rows, persist, whole)
         return "replace", {"rows": len(rows), "landed": loc}, digest
 
     return generate
@@ -407,7 +438,6 @@ def make_mv_incremental(
     explicit, commented fallback on the INPUT shape, distinct from the infeasible-declaration error."""
     from provisa.events.lineage import is_incrementalizable
     from provisa.events.outcomes import validate_persist
-    from provisa.mv.warehouse_travel import begin_history
 
     validate_persist(persist)
     if not pk_columns:
@@ -421,6 +451,8 @@ def make_mv_incremental(
             f"form (join/aggregate/filter/computed projection need delta-rule derivation, deferred) "
             f"— an infeasible incremental declaration is an explicit error, not a full recompute"
         )
+
+    land = _landing_of(engine, schema=schema, table=table, columns=columns, pk_columns=pk_columns)
 
     async def generate(
         pending: list[dict],
@@ -442,14 +474,7 @@ def make_mv_incremental(
             if not delta_rows:
                 return None
         if delta_rows and not forced:
-            loc = await engine.persist_mv_table(
-                schema=schema,
-                table=table,
-                columns=columns,
-                rows=delta_rows,
-                persist=persist,
-                pk_columns=pk_columns,
-            )
+            loc = await land(delta_rows, persist, False)
             # emit the applied delta; delta rows are new-by-definition → no content hash (REQ-965).
             return "delta", {"rows": len(delta_rows), "delta": delta_rows, "landed": loc}, None
         # DOCUMENTED full recompute (REQ-969): no upstream delta to apply → run the whole SELECT and
@@ -458,18 +483,7 @@ def make_mv_incremental(
         digest = content_hash(rows, pk_columns)
         if not forced and not whole and digest == prior_hash:
             return None
-        if whole:  # REQ-844: rows of another definition are no part of the view's history
-            await begin_history(
-                engine, schema=schema, table=table, columns=columns, pk_columns=pk_columns
-            )
-        loc = await engine.persist_mv_table(
-            schema=schema,
-            table=table,
-            columns=columns,
-            rows=rows,
-            persist="replace" if whole else persist,
-            pk_columns=pk_columns,
-        )
+        loc = await land(rows, persist, whole)
         return "delta", {"rows": len(rows), "delta": rows, "landed": loc}, digest
 
     return generate

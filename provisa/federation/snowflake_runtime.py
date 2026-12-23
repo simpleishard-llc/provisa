@@ -358,6 +358,33 @@ class SnowflakeFederationRuntime:  # REQ-825, REQ-840, REQ-988
 
         return await self._land_guard.run(_run)
 
+    async def apply_cdc_events(
+        self,
+        *,
+        schema: str,
+        table: str,
+        columns: list[tuple[str, str]],
+        pk_columns: list[str],
+        events: list,
+    ) -> dict[str, Any]:
+        """Apply a batch of change events (REQ-1733) to a landed table in one statement, so a view
+        kept by its changes keeps one version of each batch (REQ-844)."""
+
+        from provisa.federation.snowflake_store import apply_cdc_native
+
+        parts = (self.ensure_materialize_attached(), schema, table)
+
+        def _run() -> dict[str, Any]:
+            cur = open_cursor(self._conn)
+            try:
+                return apply_cdc_native(
+                    cur, parts=parts, columns=columns, pk_columns=pk_columns, events=events
+                )
+            finally:
+                close_cursor(cur)
+
+        return await self._land_guard.run(_run)
+
     # -- MV store (REQ-970, REQ-965) -------------------------------------------
 
     async def reconcile_mv_table(

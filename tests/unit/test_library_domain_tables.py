@@ -658,7 +658,9 @@ async def test_the_event_loop_makes_no_library_table_its_first_build_would_take_
             made.append(table)
 
     columns = {view_node(mv): [("id", "integer")] for mv in owned}
-    await _reconcile_mv_store_schemas(_Engine(), owned, columns, logging.getLogger(__name__))
+    await _reconcile_mv_store_schemas(
+        _Engine(), owned, columns, logging.getLogger(__name__), build_state=None
+    )
     assert made == []
 
 

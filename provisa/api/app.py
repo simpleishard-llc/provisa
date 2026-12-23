@@ -4925,7 +4925,9 @@ def _after_answer_steps(
         # A view read from its stored rows alone, now defined otherwise than they were built, is
         # refused by name until it is built again: that build starts here (mv/view_rebuild.py).
         from provisa.mv.view_rebuild import rebuild_redefined
+        from provisa.mv.warehouse_travel import end_redefined_histories
 
+        await end_redefined_histories(state)  # REQ-844: before a build records its own
         await rebuild_redefined(state)
         # REQ-2131: a change to a row rule that changes which input columns a stored view's rows
         # keep builds the view again; until it publishes, a reader whose rule reads a column it

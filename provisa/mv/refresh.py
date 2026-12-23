@@ -54,7 +54,7 @@ from provisa.mv.store_sql import (
 from provisa.mv.bitemporal_inherit import InheritedBuild, inherited_build
 from provisa.mv.models import Definition, MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
-from provisa.mv.warehouse_travel import begins_anew, versioned_store
+from provisa.mv.warehouse_travel import begin_history, begins_anew, end_history, keeps_versions
 from provisa.observability.ops_schema import MV_REFRESH_LINEAGE_SPAN
 from provisa.otel_compat import detached_trace_context
 from provisa.otel_compat import get_tracer as _get_tracer
@@ -768,6 +768,27 @@ async def _create_keyed(engine, mv: MVDefinition, select: exp.Expr, reason: str)
     return True
 
 
+async def _begin_history(engine, mv: MVDefinition, select: exp.Expr, reason: str) -> None:
+    """Make the view's store table with ``select``'s rows, in place of any it held (REQ-844)."""
+    columns = await output_columns(engine, select, reason=reason)
+    if not columns:
+        raise RuntimeError(f"the engine gives no column types for the view {mv.id!r}")
+    assert mv.target_table is not None  # set by __post_init__
+
+    async def fill(beside: str) -> None:
+        table = exp.table_(beside, db=mv.target_schema, quoted=True)
+        await run_as_system(engine, insert_select(table, select), reason)
+
+    await begin_history(
+        engine,
+        schema=mv.target_schema,
+        table=mv.target_table,
+        columns=columns,
+        pk_columns=view_key(mv) or None,
+        fill=fill,
+    )
+
+
 async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
     engine,
     mv: MVDefinition,
@@ -792,8 +813,10 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
     no window on.
 
     First refresh: CREATE TABLE AS SELECT.
-    Subsequent: DELETE FROM target; INSERT INTO target SELECT -- or, where the store keeps
-    versions (REQ-844), one INSERT OVERWRITE, so a refresh is one version.
+    Subsequent: DELETE FROM target; INSERT INTO target SELECT.
+    Where the store keeps versions (REQ-844) a refresh is one: the first of a definition makes the
+    table with its rows in one statement (``warehouse_travel.begin_history``), each later one is an
+    INSERT OVERWRITE.
     Skips materialization if source row count exceeds max_rows.
 
     Each statement is authorized as the system's own work, pinned to its text (REQ-2302), not a
@@ -956,6 +979,16 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
     registry.mark_refreshing(mv.id)
 
+    # REQ-844: read once the claim is taken, which records rows of another definition as such.
+    versioned = keeps_versions(engine, mv)
+    record: str | None = None
+    if versioned and ledger is not None:
+        from provisa.mv.coordination import stored_version  # noqa: PLC0415
+
+        record = await stored_version(ledger, mv.id)
+    anew = begins_anew(engine, mv, started, record)
+    redefined = redefined or anew
+
     # Whether this refresh has begun to write the stored rows and not yet recorded them as built:
     # failed then, they are no definition's, the one recorded before included.
     written = False
@@ -969,6 +1002,27 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
             note_written(ledger, mv.id, writer, started.version)
         return True
+
+    def replaced() -> None:
+        nonlocal written
+        written = writes()
+
+    async def before_writing() -> None:
+        """Where the store keeps versions, each statement that changes the table is a whole build:
+        one that fails leaves the rows it found, whose record stands until they are replaced."""
+        nonlocal written
+        if not versioned:
+            written = writes()
+        elif anew and not coordinated and ledger is not None:
+            await end_history(ledger, mv, started, held=record)  # as a claim records it
+
+    async def record_uncoordinated(rows: int) -> None:
+        """A build no claim was taken for is recorded all the same where the store keeps versions:
+        the next one is told by it whose history the table holds."""
+        if versioned and not coordinated and ledger is not None:
+            from provisa.mv.coordination import record_build  # noqa: PLC0415
+
+            await record_build(ledger, mv.id, row_count=rows, definition_version=started.version)
 
     try:
         # REQ-881: probe-freshness gate — skip the expensive rebuild when every source reports
@@ -1057,8 +1111,10 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
         kept = await kept_by_change(state, mv)
         if kept is not None:
-            written = writes()
-            await refresh_by_change(state, engine, mv, kept, full=full or redefined)
+            await before_writing()
+            await refresh_by_change(
+                state, engine, mv, kept, full=full or redefined, replaced=replaced
+            )
             row_count = await _landed_count(engine, mv, reason)
             if coordinated:
                 assert ledger is not None and writer is not None
@@ -1075,6 +1131,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                 ):
                     log.warning("MV %s: lease lost during refresh — result discarded", mv.id)
                     return
+            await record_uncoordinated(row_count)
             if registry.mark_refreshed(mv.id, row_count, started):
                 mv.last_input_token = target_token  # REQ-881
             return
@@ -1156,14 +1213,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             return
 
         refuse_moved_inputs()
-        if begins_anew(engine, mv, started):
-            # REQ-844: before the build is recorded as begun, so one that fails here is still of
-            # the definition the table's versions are.
-            await run_as_system(
-                engine, _create_schema_tree(engine, mv.target_catalog, mv.target_schema), reason
-            )
-            await run_as_system(engine, drop_table(mv.stored_table(), if_exists=True), reason)
-        written = writes()
+        await before_writing()
         broker = _mv_store_broker(engine)
         if broker is not None:
             # REQ-1901: the store is an embedded DuckDB file the engine connection never ATTACHes —
@@ -1199,7 +1249,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
             # Check if target table exists, and its existing shape.
             probed = await _target_columns(engine, mv, reason)
-            table_exists = probed is not None
+            table_exists = probed is not None and not anew
             existing_cols = probed if probed is not None else []
 
             # REQ-877: snapshot the prior landed rows BEFORE any mutation, so the post-refresh diff sees
@@ -1241,26 +1291,26 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                             len(existing_cols),
                             len(new_cols),
                         )
-                        await run_as_system(
-                            engine,
-                            drop_table(mv.stored_table()),
-                            reason,
-                        )
+                        if not versioned:
+                            await run_as_system(
+                                engine,
+                                drop_table(mv.stored_table()),
+                                reason,
+                            )
                         table_exists = False
 
-                if not table_exists and hasattr(engine, "reconcile_mv_table"):
+                if not versioned and not table_exists and hasattr(engine, "reconcile_mv_table"):
                     # REQ-970: the store table is created as the event loop's reconcile keeps it
                     # -- its columns and its key (declared, or its GROUP BY's) -- and then filled.
                     # A CREATE TABLE AS built it with no key, which that reconcile took for drift:
                     # it dropped and re-created the table empty while the view read as fresh.
                     table_exists = await _create_keyed(engine, mv, select, reason)
-                if table_exists and versioned_store(engine) is not None:
-                    # REQ-844: a warehouse that keeps versions keeps one per refresh.
-                    await run_as_system(
-                        engine,
-                        overwrite_select(mv.stored_table(), select),
-                        reason,
-                    )
+                if versioned and table_exists:
+                    # REQ-844: a store that keeps versions keeps one per refresh.
+                    await run_as_system(engine, overwrite_select(mv.stored_table(), select), reason)
+                elif versioned:
+                    await _begin_history(engine, mv, select, reason)
+                    replaced()
                 elif table_exists:
                     await run_as_system(
                         engine,
@@ -1316,6 +1366,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             if not committed:
                 log.warning("MV %s: lease lost during refresh — result discarded (fencing)", mv.id)
                 return
+        await record_uncoordinated(row_count)
         if registry.mark_refreshed(mv.id, row_count, started):
             mv.last_input_token = target_token  # REQ-881
         written = False

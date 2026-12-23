@@ -39,6 +39,9 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -330,6 +333,59 @@ def _bind_value(value: Any) -> Any:
     return str(value)
 
 
+def _values_of(columns: list[tuple[str, str]], rows: list[dict]) -> tuple[exp.Select, list[Any]]:
+    """``rows`` as ``SELECT ... FROM VALUES`` in ``columns``' order, and its binds. The connector's
+    ``executemany`` rewrites only an ``INSERT ... VALUES``, while a VALUES clause cannot hold
+    PARSE_JSON (confirmed live), so a JSON column is parsed in the projection."""
+    names = [name for name, _ in columns]
+    projection: list[exp.Expr] = [
+        exp.ParseJSON(this=exp.column(f"column{i}"))
+        if to_ir(ir_type) == "json"
+        else exp.column(f"column{i}")
+        for i, (_, ir_type) in enumerate(columns, start=1)
+    ]
+    marks = [exp.Tuple(expressions=[exp.Placeholder() for _ in names]) for _ in rows]
+    values = exp.select(*projection).from_(exp.Values(expressions=marks))
+    return values, [_bind_value(r.get(n)) for r in rows for n in names]
+
+
+@contextmanager
+def _gathered(
+    cur: Any,
+    parts: Parts,
+    columns: list[tuple[str, str]],
+    rows: list[dict],
+    beside: tuple[tuple[str, str], ...] = (),
+) -> Iterator[exp.Table]:
+    """A temporary table shaped as ``parts``, with the columns ``beside`` it, holding ``rows``,
+    however many statements their binds take: the one statement that then changes ``parts`` from it
+    is one version (REQ-844)."""
+    stage = table_node(*parts[:2], f"{parts[2]}__stage_{uuid.uuid4().hex}")
+    like = exp.LikeProperty(this=table_node(*parts))
+    kind = exp.Properties(expressions=[exp.TemporaryProperty(), like])
+    cur.execute(_sf(exp.Create(this=stage.copy(), kind="TABLE", properties=kind)))
+    try:
+        for name, ir_type in beside:
+            kind_of = exp.DataType.build(ddl_type(ir_type), dialect="snowflake")
+            added = exp.ColumnDef(this=exp.to_identifier(name, quoted=True), kind=kind_of)
+            cur.execute(_sf(exp.Alter(this=stage.copy(), kind="TABLE", actions=[added])))
+        columns = [*columns, *beside]
+        names = [name for name, _ in columns]
+        per_chunk = max(1, _BIND_CAP // len(names))
+        for start in range(0, len(rows), per_chunk):
+            values, binds = _values_of(columns, rows[start : start + per_chunk])
+            into = schema_node(stage.copy(), names)
+            cur.execute(_sf(exp.Insert(this=into, expression=values)), binds)
+        yield stage
+    except BaseException:
+        try:
+            cur.execute(_sf(drop_table(stage)))
+        except Exception:  # noqa: BLE001 - the landing's own error is the one raised, below
+            log.warning("temporary table %s was not dropped", _sf(stage), exc_info=True)
+        raise
+    cur.execute(_sf(drop_table(stage)))
+
+
 def land_snowflake_native(
     cur: Any,
     *,
@@ -339,10 +395,10 @@ def land_snowflake_native(
     shape: str,
     pk_columns: list[str] | None = None,
 ) -> str:
-    """Land ``rows`` into the replica at ``parts``: REPLACE is one statement (a full refresh of the
-    CONTENTS, never of the table -- its DDL, keys and grants are the reconcile's), so the table
-    keeps one version of it (REQ-844); APPEND only inserts. CDC is not a landing shape this store
-    implements: refusing loudly here beats a replica that silently drifts from its source."""
+    """Land ``rows`` into the replica at ``parts``, in one statement, so the table keeps one version
+    of a landing (REQ-844): REPLACE is a full refresh of the CONTENTS, never of the table -- its
+    DDL, keys and grants are the reconcile's; APPEND only inserts. CDC is not a landing shape this
+    store implements: refusing loudly here beats a replica that silently drifts from its source."""
     if shape == "cdc":
         raise NotImplementedError(
             "Snowflake native landing has no CDC shape; use replace or append"
@@ -350,56 +406,23 @@ def land_snowflake_native(
     if shape not in ("replace", "append"):
         raise ValueError(f"unknown landing shape {shape!r}")
     fq = qualified(parts)
-    if shape == "replace" and not rows:
+    replace = shape == "replace"
+    if replace and not rows:
         cur.execute(_sf(exp.Delete(this=table_node(*parts))))
     if rows:
         names = [name for name, _ in columns]
-        json_cols = {name for name, ir_type in columns if to_ir(ir_type) == "json"}
-        # One multi-row statement per chunk, built here: the connector's ``executemany`` rewrites
-        # only an ``INSERT ... VALUES`` and refuses this ``INSERT ... SELECT`` ("Failed to rewrite
-        # multi-row insert", confirmed live), while a VALUES clause cannot hold PARSE_JSON -- so the
-        # rows go through ``SELECT ... FROM VALUES``, which takes both. Chunked under the bind cap.
         # A REPLACE is one atomic ``INSERT OVERWRITE`` rather than a DELETE followed by an INSERT:
         # two writers replacing the same replica at once (the event loop's boot land and a first
         # query's residency land) interleaved DELETE, INSERT, DELETE, INSERT and left every row
-        # twice, confirmed live. Rows past the bind cap are gathered in a temporary table first
-        # and replace the content from it, so a read at any time finds a whole refresh (REQ-844).
-        projection: list[exp.Expr] = [
-            exp.ParseJSON(this=exp.column(f"column{i}"))
-            if name in json_cols
-            else exp.column(f"column{i}")
-            for i, name in enumerate(names, start=1)
-        ]
-        per_chunk = max(1, _BIND_CAP // len(names))
-        staged = shape == "replace" and len(rows) > per_chunk
-        target = table_node(*parts)
-        if staged:
-            target = table_node(*parts[:2], f"{parts[2]}__stage_{uuid.uuid4().hex}")
-            like = exp.LikeProperty(this=table_node(*parts))
-            kind = exp.Properties(expressions=[exp.TemporaryProperty(), like])
-            cur.execute(_sf(exp.Create(this=target.copy(), kind="TABLE", properties=kind)))
-        try:
-            for start in range(0, len(rows), per_chunk):
-                chunk = rows[start : start + per_chunk]
-                params = [_bind_value(r.get(n)) for r in chunk for n in names]
-                values = exp.Values(
-                    expressions=[
-                        exp.Tuple(expressions=[exp.Placeholder() for _ in names]) for _ in chunk
-                    ]
-                )
-                insert = exp.Insert(
-                    this=schema_node(target.copy(), names),
-                    expression=exp.select(*(p.copy() for p in projection)).from_(values),
-                    overwrite=shape == "replace" and not staged,
-                )
-                cur.execute(_sf(insert), params)
-            if staged:
-                gathered = exp.select(*column_nodes(names)).from_(target.copy())
-                whole = schema_node(table_node(*parts), names)
-                cur.execute(_sf(exp.Insert(this=whole, expression=gathered, overwrite=True)))
-        finally:
-            if staged:
-                cur.execute(_sf(drop_table(target)))
+        # twice, confirmed live. Rows past the bind cap are gathered in a temporary table first.
+        whole = schema_node(table_node(*parts), names)
+        if len(rows) * len(names) <= _BIND_CAP:
+            values, binds = _values_of(columns, rows)
+            cur.execute(_sf(exp.Insert(this=whole, expression=values, overwrite=replace)), binds)
+        else:
+            with _gathered(cur, parts, columns, rows) as stage:
+                held = exp.select(*column_nodes(names)).from_(stage.copy())
+                cur.execute(_sf(exp.Insert(this=whole, expression=held, overwrite=replace)))
     del pk_columns  # identity is the reconcile's; a batch land needs none
     return fq
 
@@ -724,6 +747,60 @@ def _aliased(name: str, alias: str) -> exp.Column:
     return exp.Column(this=exp.to_identifier(name, quoted=True), table=exp.to_identifier(alias))
 
 
+def _key_of(row: dict, pk_columns: list[str]) -> tuple[Any, ...]:
+    return tuple(_bind_value(row.get(k)) for k in pk_columns)
+
+
+def _last_by_key(rows: list[dict], pk_columns: list[str]) -> list[int]:
+    """The positions of ``rows`` a merge by ``pk_columns`` keeps: of those of one key, the last --
+    one MERGE matches a target row once. A key with a NULL equals no other."""
+    last: dict[Any, int] = {}
+    for position, row in enumerate(rows):
+        key = _key_of(row, pk_columns)
+        last[position if None in key else key] = position
+    return sorted(last.values())
+
+
+def _on_key(pk_columns: list[str]) -> exp.Expr:
+    return exp.and_(*(_aliased(k, "t").eq(_aliased(k, "s")) for k in pk_columns))
+
+
+#: Beside a gathered change event: whether it removes its key, and its position among the events.
+_REMOVED, _POSITION = "__provisa_removed", "__provisa_position"
+
+
+def _merge(
+    parts: Parts,
+    columns: list[tuple[str, str]],
+    pk_columns: list[str],
+    stage: exp.Table,
+    *,
+    removes: bool = False,
+) -> exp.Merge:
+    """The MERGE into ``parts`` of the rows gathered in ``stage``; ``removes``: each row says
+    whether it removes its key (:data:`_REMOVED`)."""
+    names = [name for name, _ in columns]
+    whens: list[exp.When] = []
+    if removes:
+        gone = _aliased(_REMOVED, "s")
+        whens.append(exp.When(matched=True, condition=gone, then=exp.var("DELETE")))
+    update = [_aliased(n, "t").eq(_aliased(n, "s")) for n in names if n not in pk_columns]
+    if update:
+        whens.append(exp.When(matched=True, then=exp.Update(expressions=update)))
+    insert = exp.Insert(
+        this=exp.Tuple(expressions=column_nodes(names)),
+        expression=exp.Tuple(expressions=[_aliased(n, "s") for n in names]),
+    )
+    present = exp.Not(this=_aliased(_REMOVED, "s")) if removes else None
+    whens.append(exp.When(matched=False, condition=present, then=insert))
+    return exp.Merge(
+        this=table_node(*parts).as_("t"),
+        using=stage.copy().as_("s"),
+        on=_on_key(pk_columns),
+        whens=exp.Whens(expressions=whens),
+    )
+
+
 def merge_snowflake_native(
     cur: Any,
     *,
@@ -732,45 +809,64 @@ def merge_snowflake_native(
     rows: list[dict],
     pk_columns: list[str],
 ) -> str:
-    """UPSERT ``rows`` by ``pk_columns`` (an MV's ``persist: upsert``, REQ-965) with a MERGE from a
-    bound source row -- one prepared statement per batch, never a per-row round trip."""
+    """UPSERT ``rows`` by ``pk_columns`` (an MV's ``persist: upsert``, REQ-965): one MERGE of them
+    all, so the table keeps one version of it (REQ-844)."""
     if not pk_columns:
         raise ValueError(f"upsert into {qualified(parts)} requires primary key columns")
-    if not rows:
-        return qualified(parts)
-    names = [name for name, _ in columns]
-    json_cols = {name for name, ir_type in columns if to_ir(ir_type) == "json"}
-    bound = exp.select(
-        *(
-            exp.ParseJSON(this=exp.Placeholder()) if n in json_cols else exp.Placeholder()
-            for n in names
-        )
-    )
-    source = exp.Subquery(
-        this=bound,
-        alias=exp.TableAlias(
-            this=exp.to_identifier("s"),
-            columns=[exp.to_identifier(n, quoted=True) for n in names],
-        ),
-    )
-    on = exp.and_(*(_aliased(k, "t").eq(_aliased(k, "s")) for k in pk_columns))
-    whens: list[exp.When] = []
-    update = [_aliased(n, "t").eq(_aliased(n, "s")) for n in names if n not in pk_columns]
-    if update:
-        whens.append(exp.When(matched=True, then=exp.Update(expressions=update)))
-    insert = exp.Insert(
-        this=exp.Tuple(expressions=column_nodes(names)),
-        expression=exp.Tuple(expressions=[_aliased(n, "s") for n in names]),
-    )
-    whens.append(exp.When(matched=False, then=insert))
-    merge = exp.Merge(
-        this=table_node(*parts).as_("t"),
-        using=source,
-        on=on,
-        whens=exp.Whens(expressions=whens),
-    )
-    cur.executemany(_sf(merge), [[_bind_value(r.get(n)) for n in names] for r in rows])
+    if rows:
+        kept = [rows[i] for i in _last_by_key(rows, pk_columns)]
+        with _gathered(cur, parts, columns, kept) as stage:
+            cur.execute(_sf(_merge(parts, columns, pk_columns, stage)))
     return qualified(parts)
+
+
+def apply_cdc_native(
+    cur: Any,
+    *,
+    parts: Parts,
+    columns: list[tuple[str, str]],
+    pk_columns: list[str],
+    events: list,
+) -> dict[str, Any]:
+    """Apply change ``events`` (REQ-1733) to the table at ``parts`` in one MERGE, each key as its
+    last event leaves it, so the table keeps one version of the batch (REQ-844). Returns
+    ``materialize_exec.apply_cdc``'s counts: an upsert, its key's only event, of the row the table
+    already held changed nothing, and is listed by its position under ``unchanged``."""
+    if not pk_columns:
+        raise ValueError(f"CDC land into {qualified(parts)} requires primary key columns")
+    ensure_namespace(cur, parts[0], parts[1])
+    cur.execute(create_ddl(parts, columns, tuple(pk_columns)))
+    rows = [
+        {**e.row, _REMOVED: e.operation.lower() == "delete", _POSITION: position}
+        for position, e in enumerate(events)
+    ]
+    kept = [rows[i] for i in _last_by_key(rows, pk_columns)]
+    beside = ((_REMOVED, "boolean"), (_POSITION, "integer"))
+    with _gathered(cur, parts, columns, kept, beside) as stage:
+        same = exp.and_(
+            exp.Not(this=_aliased(_REMOVED, "s")),
+            *(
+                exp.NullSafeEQ(this=_aliased(name, "t"), expression=_aliased(name, "s"))
+                for name, _ in columns
+            ),
+        )
+        held = (
+            exp.select(_aliased(_POSITION, "s"))
+            .from_(stage.copy().as_("s"))
+            .join(table_node(*parts).as_("t"), on=_on_key(pk_columns))
+            .where(same)
+        )
+        cur.execute(_sf(held))
+        as_held = {int(position) for (position,) in cur.fetchall()}
+        cur.execute(_sf(_merge(parts, columns, pk_columns, stage, removes=True)))
+    times = Counter(_key_of(row, pk_columns) for row in rows)
+    unchanged = sorted(i for i in as_held if times[_key_of(rows[i], pk_columns)] == 1)
+    deletes = sum(row[_REMOVED] for row in rows)
+    return {
+        "upsert": len(rows) - deletes - len(unchanged),
+        "delete": deletes,
+        "unchanged": unchanged,
+    }
 
 
 def reconcile_metadata_native(

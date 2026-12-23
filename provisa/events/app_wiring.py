@@ -81,17 +81,25 @@ async def _load_calendar_registry(db: Any) -> Any:
 
 
 async def _reconcile_mv_store_schemas(
-    engine: Any, mvs: list[Any], mv_cols: dict[str, list[tuple[str, str]]], log: Any
+    engine: Any,
+    mvs: list[Any],
+    mv_cols: dict[str, list[tuple[str, str]]],
+    log: Any,
+    *,
+    build_state: Any,
 ) -> None:
     """REQ-970: reconcile each derived node's store table to its SELECT-derived output schema through
     the engine's write face (``reconcile_mv_table`` — duckdb-native for an embedded store, per REQ-989;
     ``store_writer`` otherwise) — created when absent, KEPT when the shape matches, RECREATED (drop +
     reland next fire) when the SELECT drifts the output columns. Best-effort per MV at this boot
     boundary: a store/table not yet reachable is skipped (the per-fire persist_land re-creates if
-    absent regardless)."""
+    absent regardless). ``build_state``: this region's record of the views' builds, where a table
+    made here, empty, ends the history of a view whose store keeps versions (REQ-844)."""
     from sqlalchemy.exc import SQLAlchemyError
 
+    from provisa.mv.coordination import stored_version
     from provisa.mv.store_shape import view_key
+    from provisa.mv.warehouse_travel import end_history, keeps_versions
     from provisa.reference_library.domain_tables import REFRESH_SIGNAL
 
     for mv in mvs:
@@ -113,7 +121,7 @@ async def _reconcile_mv_store_schemas(
             # drop sys cols (sys_recorded_at, sys_op) on every wiring pass.
             continue
         try:
-            await engine.reconcile_mv_table(
+            outcome = await engine.reconcile_mv_table(
                 schema=mv.target_schema,
                 table=mv.target_table,
                 columns=cols,
@@ -121,6 +129,10 @@ async def _reconcile_mv_store_schemas(
             )
         except SQLAlchemyError:
             log.warning("event loop: MV %s store-schema reconcile skipped (store not ready)", key)
+            continue
+        if outcome != "kept" and keeps_versions(engine, mv):
+            held = await stored_version(build_state, mv.id)
+            await end_history(build_state, mv, mv.definition, held=held)
 
 
 def _build_subscribers_of(
@@ -584,12 +596,21 @@ class RegistryMarking:
 
         async def begin() -> bool:
             from provisa.api.app import state
+            from provisa.mv.coordination import stored_version
             from provisa.mv.view_rebuild import holds_another
-            from provisa.mv.warehouse_travel import begins_anew
+            from provisa.mv.warehouse_travel import begins_anew, end_history, keeps_versions
 
             self._started[mv.id] = now = started_definition(mv)
             another = await holds_another(state, self._build_state, mv, now)
-            return another or begins_anew(self._engine, mv, now)
+            if not keeps_versions(self._engine, mv):
+                return another
+            record = await stored_version(self._build_state, mv.id)
+            if begins_anew(self._engine, mv, now, record):
+                # Recorded before it is built: one that ends unrecorded is taken for no other's.
+                await end_history(self._build_state, mv, now, held=record)
+                return True
+            # Another worker's finished build of this definition is one, whatever ended here.
+            return another if record is None else record != now.version
 
         return begin
 
@@ -906,7 +927,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         # REQ-970: reconcile each derived node's store table to its SELECT-derived schema (existing
         # reconcile_table machinery). REQ-965: build the demand-driven per-shape emit router. Both in
         # module helpers to keep this boot function within the complexity ceiling.
-        await _reconcile_mv_store_schemas(engine, mvs, _mv_cols, log)
+        await _reconcile_mv_store_schemas(engine, mvs, _mv_cols, log, build_state=state.tenant_db)
         subscribers_of = _build_subscribers_of(mvs, dependents_of)
 
         def mv_columns(mv: Any) -> list[tuple[str, str]] | None:

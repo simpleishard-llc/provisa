@@ -82,6 +82,15 @@ def overwrite_select(table: exp.Table, query: exp.Expr) -> exp.Insert:
     return exp.Insert(this=table.copy(), expression=query.copy(), overwrite=True)
 
 
+def replace_with(table: exp.Table, other: exp.Table) -> exp.Create:
+    """``CREATE OR REPLACE TABLE table CLONE other``: ``table`` made anew as ``other`` is, its rows,
+    columns and keys, in one statement; its earlier versions go with the table replaced
+    (REQ-844)."""
+    return exp.Create(
+        this=table.copy(), kind="TABLE", replace=True, clone=exp.Clone(this=other.copy())
+    )
+
+
 def beneath_head(physical: exp.Expr, wrap: Callable[[exp.Expr], exp.Expr]) -> exp.Expr:
     """``wrap`` of a copy of the physical statement ``physical`` (``EngineRuntime.physical_tree``):
     where its root is a routines head (a Trino statement written after the routine definitions it

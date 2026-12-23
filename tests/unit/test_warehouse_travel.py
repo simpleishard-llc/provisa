@@ -19,7 +19,8 @@ view's table held then, and one without it from its rows now."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -33,6 +34,7 @@ from provisa.mv.registry import MVRegistry
 from provisa.transpiler.router import Route, RouteDecision
 from tests.helpers import build_through_a_stand_in_pipeline
 from tests.region_launch import EU_US
+from tests.unit.test_bitemporal_refresh_e2e import DuckEngine
 from tests.unit.test_history_view_rights import _CUSTOMER_SQL, model  # noqa: F401
 from tests.unit.test_time_travel import _read, _snapshot_ctx
 
@@ -185,9 +187,10 @@ _THEN_ROWS = [(7, "Ada v1"), (8, "Bo v1")]
 
 
 @pytest.fixture
-def stored(model, monkeypatch):  # noqa: F811
+def stored(model, monkeypatch, control_plane):  # noqa: F811
     """``sales.customer`` materialized on a Snowflake engine: refreshed since 15 Jan 2024."""
     state, engine = model.state, model.engine
+    monkeypatch.setattr(state, "tenant_db", control_plane.org(), raising=False)
     con = engine.con
     for table, suffix in (("customer_rows", ""), ("customer_rows_then", " v1")):
         con.execute(f"CREATE TABLE pg.mv.{table} (id INT, customer_name VARCHAR)")
@@ -282,6 +285,29 @@ async def test_one_statement_reads_a_view_then_and_now(stored, role, rows):
     assert await stored.sql(role, sql) == rows
 
 
+async def test_an_untimed_read_beside_a_timed_one_of_the_same_name_is_of_now(stored):
+    sql = f"{_READ_THEN} UNION ALL {_READ_NOW}"
+    assert await stored.sql("analyst", sql) == sorted(_NOW_ROWS + _THEN_ROWS)
+
+
+async def test_a_view_over_a_view_naming_it_as_a_timed_read_is_named_reads_now(stored):
+    """The alias in a view's own body is not the statement's."""
+    from tests.sql_text import lower_to_catalog_physical
+
+    state = stored.state
+    state.mv_registry.unregister("view-sales.top")
+    state.bitemporal_view_reads.pop("sales.top")
+    state.view_sql_map["sales.top"] = lower_to_catalog_physical(
+        "SELECT c.id, c.customer_name FROM sales.customer AS c", state.view_context
+    )
+    sql = (
+        "SELECT c.id, c.customer_name FROM "
+        f"sales.customer(as_recorded => '{_THEN}') AS c "
+        "UNION ALL SELECT t.id, t.customer_name FROM sales.top AS t"
+    )
+    assert await stored.sql("analyst", sql) == sorted(_NOW_ROWS + _THEN_ROWS)
+
+
 async def test_each_read_of_a_view_is_at_its_own_time(stored):
     """One statement read at a time, at another, then at none: none answers for another."""
     later = _READ_THEN.replace(_THEN, "2024-01-16T00:00:00")
@@ -360,16 +386,14 @@ async def test_the_compiled_entry_reads_the_view_at_the_time(stored):
 
 @pytest.mark.parametrize("known", ["in this process", "by the region's record", "by nothing"])
 @pytest.mark.parametrize("how", ["reference", "request", "compiled"])
-async def test_rows_of_another_definition_are_read_at_no_time(
-    stored, control_plane, region_launch, how, known
-):
+async def test_rows_of_another_definition_are_read_at_no_time(stored, region_launch, how, known):
     """The reader's masks are applied through the view as it is defined now: rows its rebuild has
     not replaced yet are refused, never shown under them."""
     from provisa.mv.coordination import record_build
     from provisa.mv.view_rebuild import ViewBeingRebuilt
 
     region_launch(EU_US, requested="eu")
-    stored.state.tenant_db = db = control_plane.org()
+    db = stored.state.tenant_db
     [mv] = [m for m in stored.state.mv_registry.all() if m.view == "sales.customer"]
     mv.settled = None
     if known == "in this process":
@@ -385,13 +409,34 @@ async def test_rows_of_another_definition_are_read_at_no_time(
 
 
 @each_way
+async def test_rows_another_worker_built_otherwise_are_read_at_no_time(stored, region_launch, how):
+    """The record says what the rows are of, whatever this process built last."""
+    from provisa.mv.coordination import record_build
+    from provisa.mv.view_rebuild import ViewBeingRebuilt
+
+    region_launch(EU_US, requested="eu")
+    [mv] = [m for m in stored.state.mv_registry.all() if m.view == "sales.customer"]
+    assert mv.holds_its_own
+    await record_build(stored.state.tenant_db, mv.id, definition_version="another")
+    with pytest.raises(ViewBeingRebuilt, match="customer"):
+        await _then(stored, "masked", how)
+
+
+@each_way
+async def test_a_time_before_the_view_was_redefined_is_refused_saying_so(stored, how):
+    stored.engine.history = [(30, _ms(2024, 1, 16), _ms(2024, 1, 20))]
+    with pytest.raises(ValueError, match="customer.*redefined"):
+        await _then(stored, "analyst", how)
+
+
+@each_way
 async def test_a_view_saved_or_restarted_unchanged_is_still_read_at_the_time(
-    stored, control_plane, region_launch, how
+    stored, region_launch, how
 ):
     from provisa.mv.coordination import record_build
 
     region_launch(EU_US, requested="eu")
-    stored.state.tenant_db = db = control_plane.org()
+    db = stored.state.tenant_db
     [mv] = [m for m in stored.state.mv_registry.all() if m.view == "sales.customer"]
     mv.settled = None
     await record_build(db, mv.id, definition_version=mv.definition.version)
@@ -406,8 +451,6 @@ _PEOPLE_THEN = f"SELECT id, name FROM sales.people(as_recorded => '{_THEN}')"
 @pytest.fixture
 def sourced(model, monkeypatch):  # noqa: F811
     """``sales.people`` a table of a Snowflake source, its statements routed as ``decide`` says."""
-    from dataclasses import replace
-
     from provisa.pgwire import _pipeline
 
     state = model.state
@@ -460,6 +503,19 @@ async def test_the_source_is_sent_the_read_in_its_own_form(sourced, entry):
 
 
 @each_entry
+async def test_a_source_is_read_then_beside_now(sourced, entry):
+    now = "SELECT id, name FROM sales.people"
+    plan = await _plan(sourced, entry, f"{_PEOPLE_THEN} UNION ALL {now}")
+    assert plan.sql.count('"public"."people"') == 2 and plan.sql.count("AT (TIMESTAMP") == 1
+
+
+@each_entry
+async def test_a_time_with_an_offset_reaches_the_source_in_utc(sourced, entry):
+    sql = _PEOPLE_THEN.replace(_THEN, "2024-01-15T14:00:00+02:00")
+    assert _AT in (await _plan(sourced, entry, sql)).sql
+
+
+@each_entry
 async def test_a_requests_time_reaches_the_source(sourced, entry):
     plan = await _plan(sourced, entry, "SELECT id, name FROM sales.people", as_of=_default())
     assert f'"public"."people" {_AT}' in plan.sql
@@ -506,59 +562,148 @@ async def test_a_source_read_before_its_retention_is_refused(sourced, entry):
 # -- the refresh -----------------------------------------------------------------------------
 
 
+_START = datetime(2024, 1, 15, tzinfo=timezone.utc)
+_COLUMNS = [("id", "integer"), ("region", "text"), ("amount", "integer")]
+
+
+class _Warehouse(DuckEngine):
+    """A stand-in Snowflake over DuckDB: each statement that changes a table takes a minute and
+    leaves one version of it, and one that makes it anew begins its history."""
+
+    engine = SimpleNamespace(catalog_qualified=True, native_store="snowflake", dialect="duckdb")
+
+    def __init__(self, con: Any) -> None:
+        super().__init__(con)
+        self.now, self.fails = _START, False
+        self.written: list[str] = []
+        self.created: dict[str, datetime] = {}
+        self.versions: dict[str, list[tuple[datetime, list[tuple]]]] = {}
+
+    def _keep(self, table: str, *, made: bool = False) -> None:
+        self.now += timedelta(minutes=1)
+        name = table.replace('"', "").split(".")[-1]
+        if made:
+            self.created[name], self.versions[name] = self.now, []
+        rows = self.con.execute(f"SELECT * FROM {table}").fetchall()
+        self.versions[name].append((self.now, rows))
+
+    async def execute_engine(self, statement, *args, **kwargs):
+        sql = self.ran(statement)
+        changes = sql.startswith(("INSERT", "DELETE", "DROP", "CREATE TABLE", "CREATE OR"))
+        if changes:
+            self.written.append(sql)
+        if sql.startswith("INSERT") and self.fails:
+            raise RuntimeError("the warehouse is suspended")
+        if sql.startswith("INSERT OVERWRITE"):
+            # DuckDB has no such statement: its two halves stand in for the one.
+            target, select = sql.split(" ", 3)[3].split(" ", 1)
+            self.con.execute(f"DELETE FROM {target}")
+            self.con.execute(f"INSERT INTO {target} {select}")
+            self._keep(target)
+            return QueryResult(rows=[], column_names=[])
+        if sql.startswith("CREATE OR REPLACE TABLE"):
+            target, other = sql.removeprefix("CREATE OR REPLACE TABLE ").split(" CLONE ")
+            self.con.execute(f"CREATE OR REPLACE TABLE {target} AS SELECT * FROM {other}")
+            self._keep(target, made=True)
+            return QueryResult(rows=[], column_names=[])
+        result = await super().execute_engine(statement, *args, **kwargs)
+        if "_mv_probe" in sql:  # the engine gives a read of no rows its columns' types
+            types = [r[1] for r in self.con.execute("DESCRIBE " + sql).fetchall()]
+            return replace(result, column_types=types)
+        if sql.startswith("INSERT"):
+            self._keep(sql.split(" ")[2])
+        return result
+
+    async def reconcile_mv_table(self, *, schema, table, columns, pk_columns=None) -> str:
+        del pk_columns
+        held = "SELECT 1 FROM information_schema.tables WHERE table_schema = ? AND table_name = ?"
+        if self.con.execute(held, [schema, table]).fetchall():
+            return "kept"
+        self.con.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+        typed = ", ".join(f'"{name}" {kind}' for name, kind in columns)
+        self.con.execute(f'CREATE TABLE "{schema}"."{table}" ({typed})')
+        self._keep(f'"{schema}"."{table}"', made=True)
+        return "created"
+
+    async def persist_mv_table(self, *, schema, table, columns, rows, persist, pk_columns=None):
+        del pk_columns
+        assert persist == "replace"
+        if self.fails:
+            raise RuntimeError("the warehouse is suspended")
+        target = f'"{schema}"."{table}"'
+        self.con.execute(f"DELETE FROM {target}")
+        for row in rows:
+            marks = ", ".join("?" for _ in columns)
+            values = [row[name] for name, _ in columns]
+            self.con.execute(f"INSERT INTO {target} VALUES ({marks})", values)
+        self._keep(target)
+        return f"{schema}.{table}"
+
+    def held(self, table: str) -> list[list[tuple]]:
+        """What the table answers at each time it answers at all, in order."""
+        return [rows for _, rows in self.versions[table]]
+
+
 @pytest.fixture
 def refreshed(monkeypatch):
-    """A view's refresh on a stand-in Snowflake over DuckDB, and the statements it writes."""
+    """A view's refresh on a stand-in Snowflake, and the statements it writes."""
     import duckdb
 
+    from provisa.mv import refresh as refresh_module
     from provisa.mv.refresh import refresh_mv
     from tests.helpers import hold_registered_tables
-    from tests.unit.test_bitemporal_refresh_e2e import DuckEngine
 
     build_through_a_stand_in_pipeline(monkeypatch)
     hold_registered_tables(monkeypatch, "base")
-    written: list[str] = []
-
-    class _Snowflake(DuckEngine):
-        engine = SimpleNamespace(catalog_qualified=True, native_store="snowflake")
-
-        async def execute_engine(self, statement, *args, **kwargs):
-            sql = self.ran(statement)
-            if sql.startswith(("INSERT", "DELETE", "DROP", "CREATE TABLE")):
-                written.append(sql)
-            if sql.startswith("INSERT OVERWRITE"):
-                # DuckDB has no such statement: its two halves stand in for the one.
-                target, select = sql.split(" ", 3)[3].split(" ", 1)
-                self.con.execute(f"DELETE FROM {target}")
-                self.con.execute(f"INSERT INTO {target} {select}")
-                return QueryResult(rows=[], column_names=[])
-            return await super().execute_engine(statement, *args, **kwargs)
-
+    monkeypatch.setattr(refresh_module, "started_definition", lambda mv: mv.definition)
     con = duckdb.connect()
     con.execute("CREATE TABLE base AS SELECT 1 AS id, 'west' AS region, 10 AS amount")
-    engine, registry = _Snowflake(con), MVRegistry()
+    engine, registry = _Warehouse(con), MVRegistry()
     mv = MVDefinition(
         id="orders",
         source_tables=[],
         target_catalog="memory",
         target_schema="mvs",
+        target_table="orders",
         sql="SELECT id, region, amount FROM base",
+        semantic_sql="SELECT id, region, amount FROM base",
     )
     registry.register(mv)
 
-    async def refresh(ledger: Any = None) -> list[str]:
-        written.clear()
+    async def refresh(ledger: Any = None, *, fails: bool = False) -> list[str]:
+        engine.written.clear()
+        engine.fails = fails
         await refresh_mv(engine, mv, registry, ledger=ledger)
-        assert mv.status == MVStatus.FRESH, mv.last_error
-        return list(written)
+        assert mv.status == (MVStatus.STALE if fails else MVStatus.FRESH), mv.last_error
+        engine.fails = False
+        return list(engine.written)
 
-    return SimpleNamespace(refresh=refresh, mv=mv)
+    return SimpleNamespace(refresh=refresh, mv=mv, engine=engine, registry=registry)
+
+
+_ROWS = [(1, "west", 10)]
+_OTHER = "SELECT id, region, amount + 1 AS amount FROM base"
+_OTHER_ROWS = [(1, "west", 11)]
+
+
+def _redefine(refreshed, sql: str) -> None:
+    """The view saved with another definition: registered anew, what its rows are of unknown."""
+    refreshed.mv.sql = refreshed.mv.semantic_sql = sql
+    refreshed.mv.settled = None
 
 
 async def test_a_refresh_on_snowflake_replaces_the_content_in_one_statement(refreshed):
     await refreshed.refresh()
     [statement] = await refreshed.refresh()
     assert statement.startswith("INSERT OVERWRITE ")
+
+
+async def test_no_time_answers_a_view_before_its_first_rows(refreshed):
+    """The table is made with its rows: no version of it is without them."""
+    await refreshed.refresh()
+    assert refreshed.engine.held("orders") == [_ROWS]
+    tables = refreshed.engine.con.execute("SELECT table_name FROM information_schema.tables")
+    assert sorted(t for (t,) in tables.fetchall()) == ["base", "orders"]
 
 
 async def test_a_refresh_after_an_unchanged_save_or_restart_keeps_the_history(
@@ -575,15 +720,108 @@ async def test_a_refresh_after_an_unchanged_save_or_restart_keeps_the_history(
     assert statement.startswith("INSERT OVERWRITE ")
 
 
-async def test_a_redefined_views_table_is_made_anew(refreshed):
-    """Rows of another definition are not read under the rules of this one: its history begins
-    with its own first build."""
+async def test_a_redefined_views_history_begins_with_its_own_first_rows(refreshed):
+    """Rows of another definition are not read under the rules of this one."""
     await refreshed.refresh()
-    refreshed.mv.built = refreshed.mv.definition._replace(sql="SELECT ssn AS region FROM base")
-    first, *rest = await refreshed.refresh()
-    assert first.startswith("DROP TABLE IF EXISTS") and rest
+    _redefine(refreshed, _OTHER)
+    await refreshed.refresh()
+    assert refreshed.engine.held("orders") == [_OTHER_ROWS]
     [statement] = await refreshed.refresh()
     assert statement.startswith("INSERT OVERWRITE ")
+
+
+async def test_a_redefinitions_failed_first_build_leaves_no_version(refreshed):
+    await refreshed.refresh()
+    _redefine(refreshed, _OTHER)
+    await refreshed.refresh(fails=True)
+    assert refreshed.engine.held("orders") == [_ROWS]
+    await refreshed.refresh()
+    assert refreshed.engine.held("orders") == [_OTHER_ROWS]
+
+
+async def test_a_failed_refresh_of_an_unchanged_view_keeps_its_history(
+    refreshed, control_plane, region_launch
+):
+    region_launch(EU_US, requested="eu")
+    db = control_plane.org()
+    await refreshed.refresh(ledger=db)
+    await refreshed.refresh(ledger=db, fails=True)
+    await refreshed.refresh(ledger=db)
+    assert refreshed.engine.held("orders") == [_ROWS, _ROWS]
+
+
+async def test_another_workers_build_of_another_definition_is_no_part_of_the_history(
+    refreshed, control_plane, region_launch
+):
+    """This process built the view and never loaded its redefinition, which another worker built
+    before the view was set back: the region's record says whose the rows are."""
+    from provisa.mv.coordination import record_build
+
+    region_launch(EU_US, requested="eu")
+    db = control_plane.org()
+    await refreshed.refresh(ledger=db)
+    assert refreshed.mv.holds_its_own
+    refreshed.engine.con.execute("UPDATE mvs.orders SET region = '123-45-6789'")
+    refreshed.engine._keep("mvs.orders", made=True)
+    await record_build(db, refreshed.mv.id, definition_version="another")
+    await refreshed.refresh(ledger=db)
+    assert refreshed.engine.held("orders") == [_ROWS]
+
+
+async def test_a_view_set_back_before_a_build_starts_a_new_history(
+    refreshed, control_plane, region_launch, monkeypatch
+):
+    from provisa.mv import coordination, warehouse_travel
+    from provisa.mv.coordination import stored_version
+
+    region_launch(EU_US, requested="eu")
+    db, mv = control_plane.org(), refreshed.mv
+    await refreshed.refresh(ledger=db)
+    earlier = mv.sql
+
+    async def current(_model) -> bool:
+        return loaded[0]
+
+    monkeypatch.setattr(coordination, "model_current", current)
+    monkeypatch.setattr(warehouse_travel, "versioned_views", lambda _state: {"orders": mv})
+    state = SimpleNamespace(tenant_db=db, model_db=None)
+    _redefine(refreshed, _OTHER)
+    loaded = [False]  # a worker behind the model stored ends no history
+    await warehouse_travel.end_redefined_histories(state)
+    assert coordination.finished_build_of_another(
+        await stored_version(db, mv.id), mv.definition.version
+    )
+    loaded = [True]
+    await warehouse_travel.end_redefined_histories(state)
+    _redefine(refreshed, earlier)
+    await warehouse_travel.end_redefined_histories(state)
+    await refreshed.refresh(ledger=db)
+    assert refreshed.engine.held("orders") == [_ROWS]  # one version: the build since
+
+
+async def test_a_claim_keeps_what_the_record_says_of_an_unfinished_build(
+    refreshed, control_plane, region_launch
+):
+    """An unfinished build had begun the history of its definition: a claim of the same one that
+    then fails early does not say the rows are another's."""
+    from provisa.mv.coordination import (
+        claim_refresh,
+        ensure_build_row,
+        release_refresh,
+        stored_version,
+        unfinished_build,
+    )
+
+    region_launch(EU_US, requested="eu")
+    db = control_plane.org()
+    await ensure_build_row(db, refreshed.mv)
+    assert await claim_refresh(db, "orders", "w", None, definition_version="a")
+    await release_refresh(db, "orders", "w", "failed", written="a")
+    assert await claim_refresh(db, "orders", "w", None, definition_version="a")
+    assert await stored_version(db, "orders") == unfinished_build("a")
+    await release_refresh(db, "orders", "w", "failed early")
+    assert await claim_refresh(db, "orders", "w", None, definition_version="b")
+    assert await stored_version(db, "orders") == "building:b"
 
 
 @pytest.mark.parametrize(("sql", "anew"), [(None, False), ("SELECT ssn AS id FROM p", True)])
@@ -614,40 +852,83 @@ async def test_the_event_loop_is_told_which_definition_the_rows_are_of(
     if sql is not None:
         mv.sql = mv.semantic_sql = sql
     engine = SimpleNamespace(engine=SimpleNamespace(native_store="snowflake"))
-    assert await RegistryMarking(registry, db, db, engine=engine).started(mv)() is anew
+    marking = RegistryMarking(registry, db, db, engine=engine)
+    assert await marking.started(mv)() is anew
+    if anew:
+        # Set back before a build of it is recorded: the rows may be of either.
+        mv.sql = mv.semantic_sql = "SELECT id FROM p"
+        assert await marking.started(mv)()
 
 
-@pytest.mark.parametrize("whole", [False, True])
-async def test_the_event_loop_begins_a_redefined_views_history_anew(whole):
-    from provisa.events.handlers import make_mv_generate
+async def test_a_table_the_wiring_makes_empty_is_of_no_definition(control_plane, region_launch):
+    """Its record named the build whose rows are gone: until the next one it is read at no time."""
+    import logging
 
-    did: list[str] = []
+    from provisa.events.app_wiring import _reconcile_mv_store_schemas, view_node
+    from provisa.mv.coordination import record_build, stored_version
 
-    class _Loop:
+    region_launch(EU_US, requested="eu")
+    db = control_plane.org()
+    mv = MVDefinition(
+        id="view-views.t",
+        source_tables=[],
+        target_catalog="c",
+        target_schema="s",
+        view_schema="views",
+        view_table="t",
+        sql="SELECT id FROM p",
+    )
+    outcomes = ["kept", "recreated"]
+
+    class _Store:
         engine = SimpleNamespace(native_store="snowflake")
 
-        def bound(self, tree, _values):
-            return SimpleNamespace(text=tree.sql(dialect="snowflake"))
-
-        async def execute_engine(self, statement, **_kwargs):
-            did.append(statement.text)
-
         async def reconcile_mv_table(self, **_kwargs):
-            did.append("reconcile")
+            return outcomes.pop(0)
 
-        async def persist_mv_table(self, *, persist, **_kwargs):
-            did.append(persist)
-            return "mvs.orders"
+    await record_build(db, mv.id, definition_version=mv.definition.version)
+    own = []
+    for _ in range(2):
+        columns = {view_node(mv): [("id", "integer")]}
+        log = logging.getLogger(__name__)
+        await _reconcile_mv_store_schemas(_Store(), [mv], columns, log, build_state=db)
+        own.append(await stored_version(db, mv.id) == mv.definition.version)
+    assert own == [True, False]
 
-    async def rows():
-        return [{"id": 1}]
 
-    generate = make_mv_generate(
-        _Loop(), schema="mvs", table="orders", columns=[("id", "integer")], run_query=rows
+async def _loop_builds(refreshed, rows: list[dict]) -> Any:
+    from provisa.events.handlers import make_mv_generate
+
+    async def run_query() -> list[dict]:
+        return rows
+
+    return make_mv_generate(
+        refreshed.engine, schema="mvs", table="orders", columns=_COLUMNS, run_query=run_query
     )
-    await generate([], whole=whole)
-    anew = ['DROP TABLE IF EXISTS "mvs"."orders"', "reconcile"] if whole else []
-    assert did == [*anew, "replace"]
+
+
+async def test_the_event_loop_begins_a_redefined_views_history_with_its_rows(refreshed):
+    rows = [{"id": 1, "region": "west", "amount": 10}]
+    generate = await _loop_builds(refreshed, rows)
+    await generate([], whole=True)
+    rows[0]["amount"] = 20
+    await generate([], whole=False)
+    assert refreshed.engine.held("orders") == [_ROWS, [(1, "west", 20)]]
+    rows[0]["amount"] = 11
+    await generate([], whole=True)
+    assert refreshed.engine.held("orders") == [_OTHER_ROWS]
+
+
+async def test_a_landing_that_fails_in_the_event_loop_leaves_the_rows_held(refreshed):
+    """The view set back is then unchanged: its rows are there."""
+    generate = await _loop_builds(refreshed, [{"id": 1, "region": "west", "amount": 10}])
+    _, _, digest = await generate([], whole=True)
+    refreshed.engine.fails = True
+    with pytest.raises(RuntimeError, match="suspended"):
+        await generate([], prior_hash=digest, forced=True, whole=True)
+    refreshed.engine.fails = False
+    assert await generate([], prior_hash=digest, whole=False) is None
+    assert refreshed.engine.con.execute("SELECT * FROM mvs.orders").fetchall() == _ROWS
 
 
 def test_the_overwrite_is_snowflakes():
@@ -658,3 +939,15 @@ def test_the_overwrite_is_snowflakes():
         exp.table_("orders", db="mvs", quoted=True), exp.select("id").from_("base")
     )
     assert written(insert, "snowflake").startswith('INSERT OVERWRITE INTO "mvs"."orders" SELECT')
+
+
+def test_a_history_begins_in_one_statement_of_snowflakes():
+    from provisa.mv.store_sql import replace_with
+    from provisa.transpiler.transpile import written
+
+    made = replace_with(
+        exp.table_("orders", db="mvs", quoted=True), exp.table_("beside", db="mvs", quoted=True)
+    )
+    assert (
+        written(made, "snowflake") == 'CREATE OR REPLACE TABLE "mvs"."orders" CLONE "mvs"."beside"'
+    )

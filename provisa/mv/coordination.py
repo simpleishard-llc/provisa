@@ -167,6 +167,26 @@ def unfinished_build(definition_version: str) -> str:
     return f"{_UNFINISHED}{definition_version}"
 
 
+async def record_replacing(
+    store: "Database", mv_id: str, definition_version: str, *, held: str | None
+) -> str:
+    """Record that the rows of ``mv_id``, recorded as of ``held``, are to be replaced by a build of
+    ``definition_version``, as a claim of it records (:func:`claim_refresh`): they are of no
+    definition until it is recorded. A build recorded since keeps its own. What the rows are named
+    then."""
+    replacing = f"{_BUILDING}{definition_version}"
+    async with store.acquire() as conn:
+        await conn.execute_core(
+            update(_mvt)
+            .where(
+                _mvt.c.mv_id == mv_id,
+                _mvt.c.materialized_definition_version.is_not_distinct_from(held),
+            )
+            .values(materialized_definition_version=replacing)
+        )
+    return replacing
+
+
 async def claim_refresh(
     store: Database,
     mv_id: str,
@@ -233,11 +253,12 @@ async def claim_refresh(
             writer=writer,
             lease_until=lease_until,
             # From here the stored rows are no definition's: a build that fails part-way leaves
-            # neither the rows it found nor its own, so the record names neither.
+            # neither the rows it found nor its own, so the record names neither. Rows an earlier
+            # build of the same definition left unfinished stay named so: no other's are there.
             materialized_definition_version=case(
                 (
-                    _mvt.c.materialized_definition_version == definition_version,
-                    _mvt.c.materialized_definition_version,
+                    held.in_([definition_version, unfinished_build(definition_version)]),
+                    held,
                 ),
                 else_=literal(f"{_BUILDING}{definition_version}"),
             ),

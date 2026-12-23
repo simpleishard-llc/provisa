@@ -19,7 +19,8 @@ travel so, by the ``as_recorded`` argument every relation that keeps versions ta
   is refused by name, never answered as current (:func:`settle_sources`,
   :func:`refuse_engine_read`);
 * a view stored on the warehouse the engine is (:func:`versioned_views`), whose every refresh
-  replaces its content in one statement, so one refresh is one version.
+  changes its content in one statement, so one refresh is one version. A view's history begins
+  with the first build of its definition (:func:`begin_history`).
 
 A time before the relation's history begins -- its retention, or its creation -- is refused naming
 the relation and its retention. ``when`` on a table node is this module's mark: a reference so
@@ -30,8 +31,10 @@ marked reads its table at a time.
 
 from __future__ import annotations
 
+import logging
+import uuid
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -39,7 +42,10 @@ if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
     from provisa.compiler.stage2 import GovernanceContext
+    from provisa.core.database import Database
     from provisa.mv.models import Definition, MVDefinition
+
+log = logging.getLogger(__name__)
 
 
 def _snowflake_at(node: "exp.Table", at: datetime) -> None:
@@ -105,19 +111,30 @@ def versioned_views(state: Any) -> "dict[str, MVDefinition]":
     }
 
 
-def begins_anew(engine: Any, mv: "MVDefinition", now: "Definition") -> bool:
-    """Whether the stored table of ``mv``, whose rows a build of ``now`` is to replace, is to be made
-    anew first: on a warehouse that keeps versions, unless its rows are known to be of ``now``. A
-    reader's rules are applied to the rows of any time through the view's definition as it is now,
-    so rows of another definition are no part of the view's history. ``unfinished``: a build of
-    ``now`` that failed had begun the history before it wrote."""
+def keeps_versions(engine: Any, mv: "MVDefinition") -> bool:
+    """Whether ``engine``'s store keeps versions of ``mv``'s stored table that a read travels by.
+    A bitemporal view travels by its own log, and an entity view's build is several statements."""
+    return versioned_store(engine) is not None and mv.bitemporal is None and mv.entity_view is None
+
+
+def begins_anew(engine: Any, mv: "MVDefinition", now: "Definition", record: str | None) -> bool:
+    """Whether a build of ``now`` begins the history of ``mv``'s stored table anew: on a store that
+    keeps versions, unless the rows held are known to be of ``now``. A reader's rules are applied to
+    the rows of any time through the view's definition as it is now, so rows of another definition
+    are no part of the view's history. ``record``: the definition version this region's record
+    gives the rows (``coordination.stored_version``), which every worker's build is on; where there
+    is none, what this process knows of them."""
     from provisa.mv.coordination import unfinished_build  # noqa: PLC0415
 
-    if versioned_store(engine) is None or mv.bitemporal is not None or mv.entity_view is not None:
+    if not keeps_versions(engine, mv):
         return False
+    # Unfinished: a build of ``now`` that failed after it had begun the history (REQ-844).
+    own = (now.version, unfinished_build(now.version))
+    if record is not None:
+        return record not in own
     if mv.built is not None:
         return mv.built != now
-    return mv.recorded not in (now.version, unfinished_build(now.version))
+    return mv.recorded not in own
 
 
 async def begin_history(
@@ -127,21 +144,72 @@ async def begin_history(
     table: str,
     columns: list[tuple[str, str]],
     pk_columns: list[str] | None,
+    fill: "Callable[[str], Awaitable[Any]]",
 ) -> None:
-    """A view's stored table made anew, empty, where the store keeps versions
-    (:func:`begins_anew`): what it held before is out of reach of a read at any time."""
-    if versioned_store(engine) is None:
-        return
+    """A view's stored table made anew with its first rows in one statement, on a store that keeps
+    versions: ``fill(name)`` writes them into a table beside it, of ``columns`` and ``pk_columns``,
+    which then takes its place. What the table held before is out of reach of a read at any time,
+    no read finds it without its rows, and a build that fails leaves it as it was."""
     from sqlglot import exp  # noqa: PLC0415
 
     from provisa.federation.execution_auth import run_as_system  # noqa: PLC0415
-    from provisa.mv.store_sql import drop_table  # noqa: PLC0415
+    from provisa.mv.store_sql import drop_table, replace_with  # noqa: PLC0415
 
-    stored = exp.table_(table, db=schema, quoted=True)
-    await run_as_system(engine, drop_table(stored, if_exists=True), f"mv_history:{schema}.{table}")
-    await engine.reconcile_mv_table(
-        schema=schema, table=table, columns=columns, pk_columns=pk_columns
+    reason = f"mv_history:{schema}.{table}"
+    beside = f"{table}__anew_{uuid.uuid4().hex}"
+    made = exp.table_(beside, db=schema, quoted=True)
+    drop = drop_table(made, if_exists=True)
+    try:
+        await engine.reconcile_mv_table(
+            schema=schema, table=beside, columns=columns, pk_columns=pk_columns
+        )
+        await fill(beside)
+        stored = exp.table_(table, db=schema, quoted=True)
+        await run_as_system(engine, replace_with(stored, made), reason)
+    except BaseException:
+        try:
+            await run_as_system(engine, drop, reason)
+        except Exception:  # allow-ble: the build's own error is the one raised, below
+            log.warning("table %s.%s was not dropped", schema, beside, exc_info=True)
+        raise
+    await run_as_system(engine, drop, reason)
+
+
+async def end_history(
+    ledger: "Database", mv: "MVDefinition", now: "Definition", *, held: str | None
+) -> None:
+    """Record that ``mv``'s stored rows, recorded as of ``held``, are not of ``now``, on this
+    region's record (``ledger``) and in this process: the next build begins the view's history anew
+    (:func:`begins_anew`), one of an earlier definition set back included, and until then it is
+    read at no time (:func:`require_view_history`)."""
+    from provisa.mv.coordination import record_replacing  # noqa: PLC0415
+
+    mv.recorded = await record_replacing(ledger, mv.id, now.version, held=held)
+    mv.built = mv.settled = None
+
+
+async def end_redefined_histories(state: Any) -> None:
+    """REQ-844: changing a view's definition drops its earlier stored history. As a model is
+    loaded, each versioned view whose rows this region's record gives another definition's has its
+    history ended (:func:`end_history`). A process behind the model stored changes no record."""
+    from provisa.mv.coordination import (  # noqa: PLC0415
+        finished_build_of_another,
+        model_current,
+        recorded_builds,
     )
+
+    views = {mv.id: mv for mv in versioned_views(state).values()}
+    if not views:
+        return
+    ended = {
+        mv_id: held
+        for mv_id, held in (await recorded_builds(state.tenant_db, list(views))).items()
+        if finished_build_of_another(held, views[mv_id].definition.version)
+    }
+    if ended and await model_current(state.model_db):
+        for mv_id, held in ended.items():
+            mv = views[mv_id]
+            await end_history(state.tenant_db, mv, mv.definition, held=held)
 
 
 def _recorded(key: str | None) -> datetime | None:
@@ -232,6 +300,7 @@ async def require_view_history(tree: "exp.Expr", state: Any) -> None:
     the table holds another's until its rebuild makes it anew (:func:`begins_anew`)."""
     from provisa.compiler.view_expand import view_table  # noqa: PLC0415
     from provisa.federation.execution_auth import run_as_system  # noqa: PLC0415
+    from provisa.mv.coordination import stored_version  # noqa: PLC0415
     from provisa.mv.view_rebuild import ViewBeingRebuilt, settle  # noqa: PLC0415
 
     marked = _marked(tree)
@@ -244,10 +313,17 @@ async def require_view_history(tree: "exp.Expr", state: Any) -> None:
         if mv is None:
             continue
         assert mv.view is not None  # versioned_views keys each by its view
-        if not mv.holds_its_own and await settle(state, [mv]):
+        # The record first: another worker may have built the view otherwise since this one did.
+        held = await stored_version(state.tenant_db, mv.id)
+        if held is None:
+            other = not mv.holds_its_own and bool(await settle(state, [mv]))
+        else:
+            other = held != mv.definition.version
+        if other:
             raise ViewBeingRebuilt(view_table(mv.view))
         listing = await run_as_system(engine, _history(node), f"mv_history:{mv.id}")
-        _refuse_before(view_table(mv.view), node, listing.rows)
+        begun = "it was first built, or last redefined, then"
+        _refuse_before(view_table(mv.view), node, listing.rows, begun=begun)
 
 
 # -- source tables (REQ-372) ---------------------------------------------------------------------
@@ -377,9 +453,11 @@ def _instant(milliseconds: Any) -> datetime:
     return datetime.fromtimestamp(int(milliseconds) / 1000, timezone.utc)
 
 
-def _refuse_before(relation: str, node: "exp.Table", rows: list) -> None:
+def _refuse_before(
+    relation: str, node: "exp.Table", rows: list, *, begun: str = "it was created then"
+) -> None:
     """Refuse the read ``node`` makes of ``relation`` when its time is before the history ``rows``
-    (:func:`_history`) says the warehouse keeps of it."""
+    (:func:`_history`) says the warehouse keeps of it. ``begun``: what its table's creation was."""
     at = datetime.fromisoformat(node.args["when"].expression.this.name)
     asked = f"as_recorded {at.strftime('%Y-%m-%dT%H:%M:%S')}"
     if not rows:
@@ -389,7 +467,7 @@ def _refuse_before(relation: str, node: "exp.Table", rows: list) -> None:
         return  # a warehouse view keeps none of its own: the tables it reads decide, there
     days = int(retention)
     begins = _instant(created)
-    since = "it was created then"
+    since = begun
     kept = _instant(now) - timedelta(days=days)
     if kept > begins:
         begins, since = kept, "older versions are past it"

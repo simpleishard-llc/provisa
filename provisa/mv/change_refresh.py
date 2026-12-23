@@ -40,7 +40,7 @@ incrementally needs ``rebuild_every``.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -334,12 +334,19 @@ class Applied:
 
 
 async def refresh_by_change(
-    state: Any, engine: Any, mv: "MVDefinition", kept: Kept, *, full: bool = False
+    state: Any,
+    engine: Any,
+    mv: "MVDefinition",
+    kept: Kept,
+    *,
+    full: bool = False,
+    replaced: Callable[[], None] | None = None,
 ) -> Applied:
     """Refresh ``mv`` through its ``@change`` function: whole when the replicas' rule says so
     (no cursor, rows of another definition, an operator's ``full`` refresh,
     ``rebuild_every`` elapsed), else by the stored
-    cursor. ``engine`` is the EngineRuntime it lands through."""
+    cursor. ``engine`` is the EngineRuntime it lands through. ``replaced`` is told once the rows of
+    another definition are gone, where a build of this one begins the view's history (REQ-844)."""
     from provisa.federation import replica_state as rs
     from provisa.federation.delta import delta_build_reason
 
@@ -353,13 +360,14 @@ async def refresh_by_change(
         and rebuilt_at is not None
         and (now - rebuilt_at).total_seconds() >= mv.rebuild_every
     )
+    from provisa.mv.coordination import stored_version
     from provisa.mv.view_rebuild import holds_another
     from provisa.mv.warehouse_travel import begin_history, begins_anew
 
     # A save or a restart leaves what the rows are of to the region's record: a cursor kept for
     # rows of another definition is never added to.
     redefined = await holds_another(state, ledger, mv, mv.definition)
-    anew = begins_anew(engine, mv, mv.definition)  # REQ-844
+    anew = begins_anew(engine, mv, mv.definition, await stored_version(ledger, mv.id))  # REQ-844
     redefined = redefined or anew
     whole = delta_build_reason(
         has_delta=True,
@@ -377,23 +385,32 @@ async def refresh_by_change(
     landed: str | None = None
     if whole is not None:
         kept_rows = [_landed(kept, e.row) for e in events if e.operation == "upsert"]
+        assert mv.target_table is not None  # set by __post_init__
+
+        async def land(table: str) -> str:
+            return await engine.persist_mv_table(
+                schema=mv.target_schema,
+                table=table,
+                columns=columns,
+                rows=kept_rows,
+                persist="replace",
+                pk_columns=key,
+            )
+
         if anew:
-            assert mv.target_table is not None  # set by __post_init__
             await begin_history(
                 engine,
                 schema=mv.target_schema,
                 table=mv.target_table,
                 columns=columns,
                 pk_columns=key,
+                fill=land,
             )
-        landed = await engine.persist_mv_table(
-            schema=mv.target_schema,
-            table=mv.target_table,
-            columns=columns,
-            rows=kept_rows,
-            persist="replace",
-            pk_columns=key,
-        )
+            landed = f"{mv.target_schema}.{mv.target_table}"
+            if replaced is not None:
+                replaced()
+        else:
+            landed = await land(mv.target_table)
     elif events:
         applied = [
             SimpleNamespace(

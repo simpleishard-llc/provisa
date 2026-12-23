@@ -49,7 +49,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 import sqlglot.expressions as exp
 
@@ -453,9 +453,15 @@ def timestamp_node(instant: datetime) -> exp.Expr:
 
 
 def _instant(value: str) -> datetime:
-    """An ISO 8601 time as the instant an as-of names: its wall-clock reading, any offset dropped
-    as its canonical form drops it. Raises on anything malformed."""
-    return datetime.fromisoformat(value.strip()).replace(tzinfo=None)
+    """An ISO 8601 time as the instant an as-of names, in UTC, as its canonical form holds it: a
+    time with an offset is converted, one without is read as UTC. Raises on anything malformed."""
+    instant = datetime.fromisoformat(value.strip())
+    if instant.tzinfo is not None:
+        try:
+            instant = instant.astimezone(timezone.utc)
+        except OverflowError as exc:
+            raise ValueError(f"{value.strip()} is no time in UTC") from exc
+    return instant.replace(tzinfo=None)
 
 
 @dataclass(frozen=True)
