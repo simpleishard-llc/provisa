@@ -327,7 +327,7 @@ async def test_a_direct_read_under_the_tier_ceiling_is_whole(audits, monkeypatch
 
 
 @pytest.fixture
-def traced(monkeypatch):
+def traced(monkeypatch, sdk_request_spans):
     """The pipeline's tracer on a provider that samples as setup_otel's does, and its exporter."""
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor

@@ -251,7 +251,9 @@ def test_a_bound_statement_is_run_as_written(monkeypatch):
 
 
 @pytest.mark.parametrize("detail", ["normal", "debug"])
-def test_a_native_engine_stream_is_one_execute_stage_with_its_statement(monkeypatch, detail):
+def test_a_native_engine_stream_is_one_execute_stage_with_its_statement(
+    monkeypatch, sdk_request_spans, detail
+):
     """REQ-1910: the native engine's stream opening (GraphQL's engine read, pgwire's) is ONE
     execute stage of the request, carrying db.system and, in debug detail, its statement."""
     from opentelemetry.sdk.trace import TracerProvider
