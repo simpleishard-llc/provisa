@@ -93,6 +93,7 @@
     "heldLink": "Sources",
     "ownLog": "Lire le journal des requêtes de cette source",
     "ownLogHelp": "Ce qui a été exécuté sur cette source, quand et par qui, dans une table à part. Une fois désactivé, les lignes déjà lues restent.",
+    "ownLogTable": "Table du journal",
     "neverRead": "{{table}} : pas encore lue",
     "lastRead": "{{table}} : {{rows}} lignes, dernière lecture {{at}}",
     "offer": "La source {{source}} lit le journal de cette base de données. Rattachez le journal à cette source pour conserver sa table, ses lignes et sa position de lecture.",

@@ -184,10 +184,10 @@ describe("HeldLogFields", () => {
         <Form type="postgresql" start={{ logs_on: "true", logs_glob: "/pg/*.csv" }} />
       </FormRead>,
     );
-    const hint = await screen.findByText(
-      /orders_pg_query_log: 1,234 rows, last read.*no privilege/,
-    );
-    expect(hint.closest(".form-field")?.parentElement).toBe(screen.getByTestId("read"));
+    const row = (await screen.findByText("Log table")).closest(".form-field");
+    expect(row).toHaveTextContent("orders_pg_query_log: 1,234 rows, last read");
+    expect(row).toHaveTextContent("no privilege");
+    expect(row?.parentElement).toBe(screen.getByTestId("read"));
   });
 });
 

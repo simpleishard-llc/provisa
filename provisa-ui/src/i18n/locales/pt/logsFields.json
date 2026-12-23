@@ -93,6 +93,7 @@
     "heldLink": "Fontes",
     "ownLog": "Ler o log de instruções desta fonte",
     "ownLogHelp": "O que foi executado nesta fonte, quando e por quem, em uma tabela própria. Ao desativar, as linhas já lidas permanecem.",
+    "ownLogTable": "Tabela do log",
     "neverRead": "{{table}}: ainda não lida",
     "lastRead": "{{table}}: {{rows}} linhas, última leitura {{at}}",
     "offer": "A fonte {{source}} lê o log deste banco de dados. Anexe o log a esta fonte para manter sua tabela, suas linhas e sua posição de leitura.",

@@ -138,7 +138,7 @@ for (const width of [1280, 1900]) {
     await shot("held-offer");
 
     await page.goto("/sources?expanded=warehouse&section=settings");
-    await expect(page.getByText(/warehouse_query_log: not read yet.*no privilege/)).toBeVisible({
+    await expect(page.getByText(/warehouse_query_log: not read yet/)).toBeVisible({
       timeout: 90_000,
     });
     await shot("held-read-snowflake");

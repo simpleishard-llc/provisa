@@ -7,9 +7,9 @@
 // stands, and what it is read with: the files its server writes it to, or, for one the source
 // keeps, a login of the log's own where it has one.
 
-import { Alert, Checkbox, Switch, TextInput } from "@mantine/core";
+import { Alert, Checkbox, Switch, Text, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { FieldGroup, FormChecks, FormField } from "../../components/form/FormLayout";
+import { FieldGroup, FormChecks, FormField, ReadRow } from "../../components/form/FormLayout";
 import { useFormRead } from "../../components/form/formRead";
 import { LogFields } from "./LogFields";
 import { useHeldLogs } from "./useHeldLogs";
@@ -55,17 +55,10 @@ export function HeldLogFields({ type, sourceId, log, setLog }: Props) {
           at: new Date(status.read_at).toLocaleString(i18n.language),
           rows: (status.rows ?? 0).toLocaleString(i18n.language),
         }));
-  // Read, a form shows its fields and their hints alone: why the last read failed is said there.
-  const said = [stands, read && failed].filter(Boolean).join(". ");
   return (
     <>
       <FormChecks>
-        <FormField
-          size="long"
-          docs="sources/#logs"
-          help={t("logsFields.ownLogHelp")}
-          hint={said || undefined}
-        >
+        <FormField size="long" docs="sources/#logs" help={t("logsFields.ownLogHelp")}>
           <Switch
             label={t("logsFields.ownLog")}
             checked={on}
@@ -74,7 +67,20 @@ export function HeldLogFields({ type, sourceId, log, setLog }: Props) {
           />
         </FormField>
       </FormChecks>
-      {failed && (
+      {read && (stands || failed) && (
+        <ReadRow
+          label={t("logsFields.ownLogTable")}
+          value={stands}
+          hint={failed ?? undefined}
+          size="long"
+        />
+      )}
+      {!read && stands && (
+        <Text size="sm" c="dimmed" style={FULL} data-testid="held-log-status">
+          {stands}
+        </Text>
+      )}
+      {!read && failed && (
         <Alert color="red" style={FULL} data-testid="held-log-error">
           {failed}
         </Alert>

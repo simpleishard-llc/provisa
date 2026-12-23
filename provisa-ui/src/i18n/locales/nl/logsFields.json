@@ -93,6 +93,7 @@
     "heldLink": "Bronnen",
     "ownLog": "Het instructielogboek van deze bron lezen",
     "ownLogHelp": "Wat er op deze bron is uitgevoerd, wanneer en door wie, als eigen tabel. Na uitschakelen blijven de al gelezen rijen staan.",
+    "ownLogTable": "Logboektabel",
     "neverRead": "{{table}}: nog niet gelezen",
     "lastRead": "{{table}}: {{rows}} rijen, laatst gelezen {{at}}",
     "offer": "De bron {{source}} leest het logboek van deze database. Koppel het logboek aan deze bron om de tabel, de rijen en de leespositie te behouden.",

@@ -93,6 +93,7 @@
     "heldLink": "Quellen",
     "ownLog": "Anweisungslog dieser Quelle lesen",
     "ownLogHelp": "Was auf dieser Quelle ausgeführt wurde, wann und von wem, als eigene Tabelle. Nach dem Ausschalten bleiben die bisher gelesenen Zeilen erhalten.",
+    "ownLogTable": "Log-Tabelle",
     "neverRead": "{{table}}: noch nicht gelesen",
     "lastRead": "{{table}}: {{rows}} Zeilen, zuletzt gelesen {{at}}",
     "offer": "Die Quelle {{source}} liest das Log dieser Datenbank. Hängen Sie das Log an diese Quelle an, um Tabelle, Zeilen und Leseposition zu behalten.",
