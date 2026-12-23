@@ -20,7 +20,10 @@ the headers, to the first body byte and to the last byte), and only after the re
 parsed incrementally (ijson) to count the rows and read any GraphQL error. Client timeouts are an
 hour. While each request runs, every component's memory and CPU are sampled from its cgroup (the
 product, PostgreSQL), the harness's own process and the host; PostgreSQL's temporary-file bytes are
-read from pg_stat_database before and after. A failure is named by its mode and by the resource that
+read from pg_stat_database before and after. Provisa's cache is an external Redis server in a
+container of its own (maintainer 2026-12-22), with its own memory limit and a whole physical core of
+its own (``redis_split``): its memory and CPU are sampled apart from Provisa's, and the bytes and
+commands it was sent are read from its INFO before and after each request. A failure is named by its mode and by the resource that
 bound (``bound_by``).
 
 Usage, on a Linux host with cgroup v2 (the Spot VM; limits.sh)::
@@ -42,7 +45,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
 import ijson
@@ -51,6 +54,10 @@ import psycopg2
 
 import competitor_check as cc
 import competitor_volume as cv
+import process_sample
+
+if TYPE_CHECKING:
+    from competitor_stack import CpuPlan  # it imports this module
 
 MIB = 1 << 20
 GIB = 1 << 30
@@ -286,7 +293,8 @@ def fetch_to_file(
             with client.stream("POST", url, json=dict(body), headers=dict(headers)) as resp:
                 headers_s = time.perf_counter() - start
                 status = resp.status_code
-                for chunk in resp.iter_bytes(MIB):
+                # no chunk size: httpx would hold the first bytes back until a chunk filled
+                for chunk in resp.iter_bytes():
                     if first_s is None:
                         first_s = time.perf_counter() - start
                     out.write(chunk)
@@ -397,6 +405,8 @@ def bound_by(
     lowered = text.lower()
     if usage.get("postgresql", {}).get("oom_kills", 0) > 0:
         return "postgresql memory (container OOM kill)"
+    if usage.get("redis", {}).get("oom_kills", 0) > 0:
+        return "redis memory (container OOM kill)"
     if mode == "OOM kill":
         return f"{product} container memory limit"
     host_peak = usage.get("host", {}).get("peak_rss_bytes", 0)
@@ -474,9 +484,11 @@ def run_probe(
     transport: httpx.BaseTransport | None = None,
     interval: float = SAMPLE_S,
     to_table: bool = False,
+    redis_traffic: Callable[[], RedisTraffic] | None = None,
 ) -> ProbeRun:
     """Ask ``product`` for ``start`` rows, then each size of ``probe_steps``, until it fails. With
-    ``to_table`` the sizes go on doubling past 2 GiB to the whole table (``available_rows``)."""
+    ``to_table`` the sizes go on doubling past 2 GiB to the whole table (``available_rows``). With
+    ``redis_traffic`` each step records what the product's Redis was sent during it."""
     run = ProbeRun(product, "failed", None, [])
     with httpx.Client(timeout=CLIENT_TIMEOUT, transport=transport) as client:
         prefix = discover_prefix(client, url, product)
@@ -492,9 +504,12 @@ def run_probe(
                 run.outcome = "ceiling"
                 return run
             step_started = time.time()
+            sent_before = redis_traffic() if redis_traffic else None
             step = _step(
                 client, product, url, size, prefix, work_dir, components(), temp_bytes, interval
             )
+            if redis_traffic is not None and sent_before is not None:
+                step["redis"] = asdict(redis_traffic().since(sent_before))
             run.steps.append(step)
             if step["failure"] is None:
                 run.largest_served, run.largest_served_bytes = size, step["bytes"]
@@ -733,6 +748,48 @@ def _pg_scalar(dsn: str, sql: str) -> Any:
         conn.close()
 
 
+@dataclass(frozen=True)
+class RedisTraffic:
+    """What a Redis server has been sent since it started: bytes and commands."""
+
+    input_bytes: int
+    commands: int
+
+    def since(self, before: RedisTraffic) -> RedisTraffic:
+        return RedisTraffic(self.input_bytes - before.input_bytes, self.commands - before.commands)
+
+
+def parse_redis_traffic(info: str) -> RedisTraffic:
+    fields = dict(line.split(":", 1) for line in info.splitlines() if ":" in line)
+    return RedisTraffic(
+        int(fields["total_net_input_bytes"]), int(fields["total_commands_processed"])
+    )
+
+
+def redis_split(cores: Sequence[tuple[int, ...]]) -> CpuPlan:
+    """The last physical core for Redis alone; every other part of the stack shares the rest, as
+    the whole host was shared before Redis had a container."""
+    import competitor_stack as cs
+
+    if len(cores) < 2:
+        raise ValueError(f"the split needs 2 physical cores, the host has {len(cores)}")
+    rest = tuple(sorted(c for core in cores[:-1] for c in core))
+    return cs.CpuPlan(rest, rest, rest, rest, tuple(cores[-1]))
+
+
+def with_redis(
+    services: Mapping[str, Any], port: int, plan: CpuPlan, mem_limit: str
+) -> dict[str, Any]:
+    """``services`` pinned to ``plan``, with Provisa's external Redis beside them: its memory
+    limit is its own, with no swap."""
+    import competitor_stack as cs
+
+    out = cs.pinned_services(services, plan)
+    redis = cs.redis_service(port, plan, mem_limit)
+    out["services"][cs.REDIS] = redis | {"memswap_limit": mem_limit}
+    return out
+
+
 def temp_bytes_reader(dsn: str) -> Callable[[], int]:
     def read() -> int:
         return int(
@@ -792,6 +849,7 @@ def facts(dsn: str, containers: Mapping[str, str], provisa_cgroup: Path, mem_lim
 def run_all(args: argparse.Namespace) -> int:
     import yaml
 
+    import competitor_stack as cs
     import local_proof as lp
     import tlc
     from provisa.core.port_lease import lease_ports
@@ -800,18 +858,21 @@ def run_all(args: argparse.Namespace) -> int:
     out.mkdir(parents=True, exist_ok=True)
     work = out / "work"
     work.mkdir(exist_ok=True)
-    names = ["postgresql", *[p for p in cc.PRODUCTS if p != "provisa"]]
+    plan = redis_split(cs.physical_cores(cs.read_siblings()))
+    os.sched_setaffinity(0, plan.harness)
+    names = ["postgresql", cs.REDIS, *[p for p in cc.PRODUCTS if p != "provisa"]]
     ports = dict(zip(names, lease_ports(len(names)), strict=True))
     project = "provisa-benchlimits"
     compose_path = out / "docker-compose.limits.yml"
-    compose_path.write_text(
-        yaml.safe_dump(compose_services(ports, args.mem_limit), sort_keys=False)
+    services = with_redis(
+        compose_services(ports, args.mem_limit), ports[cs.REDIS], plan, args.redis_mem_limit
     )
+    compose_path.write_text(yaml.safe_dump(services, sort_keys=False))
     compose = ["docker", "compose", "-p", project, "-f", str(compose_path)]
     mem_bytes = parse_bytes(args.mem_limit)
     server = None
     try:
-        lp.run([*compose, "up", "-d", "--wait", "postgresql"])
+        lp.run([*compose, "up", "-d", "--wait", "postgresql", cs.REDIS])
         dsn = f"postgresql://provisa:provisa@127.0.0.1:{ports['postgresql']}/provisa_bench"
         t0 = time.perf_counter()
         loaded = tlc.load(dsn, Path(args.cache_dir).expanduser(), months=args.months)
@@ -838,18 +899,31 @@ def run_all(args: argparse.Namespace) -> int:
                 # time is measured, not cut off (REQ-1905, REQ-1913 settings)
                 "PROVISA_REQUEST_TIMEOUT": "3600",
                 "PROVISA_ENGINE_QUERY_TIMEOUT": "3600",
+                **cs.redis_env(ports[cs.REDIS]),
             },
         )
-        provisa_cg = make_cgroup("provisa-benchlimits", mem_bytes)
+        provisa_cg = make_cgroup("provisa-benchlimits", mem_bytes, cs.cpuset_text(plan.product))
         server.launch_prefix = join_cgroup(provisa_cg)
         server.start(timeout=900)
         urls["provisa"] = server.base_url
         containers = {p: f"{project}-{p}-1" for p in competitors}
         run_facts = facts(dsn, containers, provisa_cg, args.mem_limit)
+        redis_cg = container_cgroup(f"{project}-{cs.REDIS}-1")
+        run_facts["redis"] = {
+            "image": cs.REDIS_IMAGE,
+            "cpuset": cs.cpuset_text(plan.services),
+            "memory_limit_bytes": int((redis_cg / "memory.max").read_text()),
+        }
+        placed = {n: f"{project}-{n}-1" for n in ("postgresql", cs.REDIS)} | containers
+        run_facts["placement"] = cs.check_placement(plan, placed, {"provisa": provisa_cg})
         (out / "facts.json").write_text(json.dumps(run_facts, indent=2))
         available = cv.trip_rows(dsn)
         pg_cg = container_cgroup(f"{project}-postgresql-1")
         harness = Process("harness", os.getpid())
+
+        def redis_traffic() -> RedisTraffic:
+            return parse_redis_traffic(process_sample.redis_info_text("127.0.0.1", ports[cs.REDIS]))
+
         results = []
         for product in args.product or cc.PRODUCTS:
             product_cg = (
@@ -857,7 +931,8 @@ def run_all(args: argparse.Namespace) -> int:
             )
 
             def comps(cg: Path = product_cg, name: str = product) -> list[Component]:
-                return [Cgroup(name, cg), Cgroup("postgresql", pg_cg), harness, Host()]
+                redis = [Cgroup(cs.REDIS, redis_cg)] if name == "provisa" else []
+                return [Cgroup(name, cg), Cgroup("postgresql", pg_cg), *redis, harness, Host()]
 
             state = cv.docker_state(containers[product]) if product in containers else None
             logs = docker_logs(containers[product]) if product in containers else None
@@ -873,6 +948,7 @@ def run_all(args: argparse.Namespace) -> int:
                 container_state=state,
                 product_log=logs,
                 to_table=product in (args.to_table or ()),
+                redis_traffic=redis_traffic if product == "provisa" else None,
             )
             results.append(asdict(got))
             (out / f"probe-{product}.json").write_text(json.dumps(asdict(got), indent=2))
@@ -1007,12 +1083,46 @@ def memory_rows(probe: Mapping[str, Any], product: str) -> list[str]:
     return lines
 
 
+def redis_rows(probe: Mapping[str, Any], product: str) -> list[str]:
+    """What ``product``'s external Redis used at each step, apart from the product; no lines when
+    the run had none beside it."""
+    (run,) = [r for r in probe["results"] if r["product"] == product]
+    steps = [s for s in run["steps"] if "redis" in s]
+    if not steps:
+        return []
+    lines = [
+        "| Rows | Answer bytes | Redis peak memory (anon) | Redis CPU | Bytes sent to Redis "
+        "| Commands |",
+        "|---|---|---|---|---|---|",
+    ]
+    for s in steps:
+        used = s["usage"]["components"]["redis"]
+        lines.append(
+            f"| {s['size']:,} | {s['bytes']:,} "
+            f"| {_mib(used['peak_rss_bytes'])} ({_mib(used['peak_anon_bytes'])}) "
+            f"| {used['cpu_s']:.2f} s | {s['redis']['input_bytes']:,} "
+            f"| {s['redis']['commands']:,} |"
+        )
+    return lines
+
+
+def added_anon_per_byte(probe: Mapping[str, Any], product: str) -> float:
+    """Anonymous memory added for each added answer byte, from the first step to the largest
+    served: the product's fixed memory is left out."""
+    (run,) = [r for r in probe["results"] if r["product"] == product]
+    first = run["steps"][0]
+    (last,) = [s for s in run["steps"] if s["size"] == run["largest_served"]]
+    before, after = (s["usage"]["components"][product]["peak_anon_bytes"] for s in (first, last))
+    return (after - before) / (last["bytes"] - first["bytes"])
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="bring up the stack, load the TLC months, probe each product")
     run.add_argument("--out", required=True)
     run.add_argument("--mem-limit", required=True, help="each product's memory limit, e.g. 16g")
+    run.add_argument("--redis-mem-limit", required=True, help="Provisa's external Redis's own")
     run.add_argument("--months", nargs="+", required=True, metavar="YYYY-MM")
     run.add_argument("--cache-dir", default="~/.cache/provisa-bench-tlc")
     run.add_argument("--ceiling", type=int, help="stop each product at this many rows")
@@ -1033,11 +1143,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "tables":
         probe = json.loads(Path(args.probe_json).read_text())
-        memory = [
-            line
-            for r in probe["results"]
-            for line in ["", f"{r['product']}:", *memory_rows(probe, r["product"])]
-        ]
+        memory = []
+        for r in probe["results"]:
+            product = r["product"]
+            memory += ["", f"{product}:", *memory_rows(probe, product), ""]
+            # added memory needs two served sizes
+            if r["largest_served"] is not None and r["largest_served"] > r["steps"][0]["size"]:
+                added = added_anon_per_byte(probe, product)
+                memory.append(f"{added:.3f} bytes of anon memory for each added answer byte")
+            memory += redis_rows(probe, product)
         print("\n".join([*summary_rows(probe), "", *step_rows(probe), *memory]))
         return 0
     return run_all(args)

@@ -49,6 +49,7 @@ from provisa.federation import replica_state
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
+    from provisa.core.source_indexes import TableIndexes
 
 log = logging.getLogger(__name__)
 
@@ -100,8 +101,10 @@ class IndexBuildAbandoned(Exception):
 class Indexer(Protocol):
     """A store's way of building one replica's indexes, after it has landed."""
 
-    async def build(self, spec: IndexSpec) -> None:
-        """Build ``spec`` on the standing replica, unless it is there already. Raises
+    async def build(self, spec: IndexSpec) -> TableIndexes | None:
+        """Build ``spec`` on the standing replica, unless it is there already, and answer the
+        indexes the replica then has with its columns' types (REQ-2404); None from a store that is
+        not PostgreSQL, where no nested read is stated by them. Raises
         :class:`DuplicateKey` when a key cannot be built over the rows, anything else on any
         other failure."""
         ...
@@ -230,7 +233,7 @@ async def build_due(
                 )
                 return
         try:
-            await indexer.build(spec)
+            told = await indexer.build(spec)
         except IndexBuildAbandoned:
             log.info(
                 "replica of %s landed again while index %s was built; it is left to the new "
@@ -264,9 +267,11 @@ async def build_due(
                 )
             continue
 
-        def _built(state: dict, name: str = spec.name) -> None:
+        def _built(state: dict, name: str = spec.name, told: TableIndexes | None = told) -> None:
             if name not in state["built"]:
                 state["built"].append(name)
+            if told is not None:
+                state["told"] = told.as_record()
 
         async with db.acquire() as conn:
             await replica_state.settle_index_state(conn, item.key, item.landed_at, _built)

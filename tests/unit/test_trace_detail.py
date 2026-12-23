@@ -540,3 +540,30 @@ def test_a_request_scope_ends_with_its_request_span(traced):
         otel_compat.bind_request_span(server, "http")
         assert otel_compat.in_request_scope()
     assert not otel_compat.in_request_scope()
+
+
+# -- pgwire: the read's execute stage is its terminal's, counted once ------------------------------
+
+
+def test_pgwire_opens_no_execute_stage_around_its_terminals():
+    """REQ-1910: every terminal pgwire reaches (the engine's stream, a source's cursor, the raw
+    forward, the pipeline terminal) opens the read's execute stage, carrying db.system and the
+    statement. A stage pgwire opened around them would count the read twice (stage.execute.count 2,
+    its duration added again) and, in debug detail, be a second execute span without either."""
+    import ast
+    import inspect
+
+    from provisa.pgwire.server import ProvisaSession
+
+    tree = ast.parse(inspect.getsource(ProvisaSession))
+    named_execute = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", None) == "_stage"
+        and any(
+            k.arg == "name" and isinstance(k.value, ast.Constant) and k.value.value == "execute"
+            for k in node.keywords
+        )
+    ]
+    assert named_execute == []

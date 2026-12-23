@@ -45,6 +45,8 @@ from provisa.federation.sql_nodes import schema as schema_node
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from provisa.core.source_indexes import TableIndexes
+
 log = logging.getLogger(__name__)
 
 
@@ -948,10 +950,28 @@ class PostgresIndexer:
         self._schema = schema
         self._table = table
 
-    async def build(self, spec: Any) -> None:
+    async def build(self, spec: Any) -> "TableIndexes":
         import asyncio
 
         await asyncio.to_thread(self._build, spec)
+        return await asyncio.to_thread(self._told, spec)
+
+    def _told(self, spec: Any) -> "TableIndexes":
+        """What the store's catalog tells of the replica's indexes and its columns' types
+        (REQ-2404), as a source's is told of its own tables."""
+        import psycopg
+        from psycopg.rows import dict_row
+
+        from provisa.core.source_indexes import CATALOG_OF_ONE, indexes_told
+        from provisa.federation.replica_indexes import IndexBuildAbandoned
+
+        with psycopg.connect(self._dsn, autocommit=True) as con:
+            cur = con.cursor(row_factory=dict_row)
+            rows = cur.execute(CATALOG_OF_ONE, (self._schema, self._table)).fetchall()
+        told = indexes_told(rows).get((self._schema, self._table))
+        if told is None:  # dropped since the index was built: a later landing's to index
+            raise IndexBuildAbandoned(spec.name)
+        return told
 
     def _build(self, spec: Any) -> None:
         import psycopg

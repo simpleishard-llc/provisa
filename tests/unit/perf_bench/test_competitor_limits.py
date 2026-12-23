@@ -18,6 +18,8 @@ from __future__ import annotations
 import json
 import math
 import sys
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from dataclasses import asdict
 from typing import Any
@@ -154,6 +156,24 @@ def test_the_body_is_written_to_a_file_and_timed(tmp_path: Path) -> None:
     assert got.status == 200 and got.error is None
     assert got.bytes == len(body) == dest.stat().st_size
     assert 0 <= got.headers_s <= got.first_byte_s <= got.total_s
+
+
+class TricklingBody(httpx.SyncByteStream):
+    """A few bytes, a pause, then the rest: a body that streams as it is read."""
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield b'{"data"'
+        time.sleep(0.4)
+        yield b":{}}"
+
+
+def test_the_first_byte_is_timed_when_it_arrives_not_when_a_chunk_fills(tmp_path: Path) -> None:
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, stream=TricklingBody()))
+    with httpx.Client(transport=transport) as client:
+        got = cl.fetch_to_file(client, "http://x.test/", {}, {}, tmp_path / "a.json")
+    assert got.first_byte_s is not None and got.first_byte_s < 0.2
+    assert got.total_s >= 0.4 and got.bytes == 11
+    assert (tmp_path / "a.json").read_bytes() == b'{"data":{}}'
 
 
 def test_a_dropped_connection_is_recorded_not_raised(tmp_path: Path) -> None:
@@ -503,6 +523,42 @@ def test_the_report_has_a_row_a_product_and_a_row_a_step(tmp_path: Path) -> None
     assert len(steps) == 2 + 3 * len(SHAPES)  # 10 and 20 served, 40 failed
 
 
+def test_redis_is_reported_apart_from_the_product(tmp_path: Path) -> None:
+    class Redis(Quiet):
+        name = "redis"
+
+    traffic = iter([cl.RedisTraffic(100, 5), cl.RedisTraffic(164, 7)])
+    got = cl.run_probe(
+        "provisa",
+        "http://provisa.test/graphql",
+        available_rows=10,
+        work_dir=tmp_path,
+        components=lambda: [Quiet(), Redis()],
+        temp_bytes=lambda: 0,
+        host_total_bytes=1 << 40,
+        start=10,
+        transport=mock_product("provisa", fails_at=40),
+        interval=0.01,
+        to_table=True,
+        redis_traffic=lambda: next(traffic),
+    )
+    assert got.steps[0]["redis"] == {"input_bytes": 64, "commands": 2}
+    probe = {"facts": {"memory_limit_bytes": {}}, "results": [asdict(got)]}
+    rows = cl.redis_rows(probe, "provisa")
+    assert len(rows) == 3 and "| 10 |" in rows[2] and "| 64 | 2 |" in rows[2]
+
+
+def test_a_probe_with_no_redis_beside_it_has_no_redis_table() -> None:
+    old = BENCH / "results" / "competitor-limits" / "2026-12-18" / "run1" / "probe.json"
+    assert cl.redis_rows(json.loads(old.read_text()), "provisa") == []
+
+
+def test_added_memory_is_measured_from_the_first_step_to_the_largest_served() -> None:
+    # the 2026-12-18 report's figure: 1.16 bytes of anonymous memory for each added answer byte
+    old = BENCH / "results" / "competitor-limits" / "2026-12-18" / "run1" / "probe.json"
+    assert round(cl.added_anon_per_byte(json.loads(old.read_text()), "provisa"), 2) == 1.16
+
+
 def test_a_bare_500_is_named_from_the_products_own_log(tmp_path: Path) -> None:
     def bare(request: httpx.Request) -> httpx.Response:
         n = json.loads(request.content).get("variables", {}).get("n")
@@ -552,6 +608,36 @@ def test_every_competitor_gets_the_same_memory_limit_and_no_swap() -> None:
     assert "mem_limit" not in pg
     assert "statement_timeout=0" in pg["command"] and "temp_file_limit=-1" in pg["command"]
     assert all(s["labels"] == {"com.provisa.benchlimits": "1"} for s in services.values())
+
+
+def test_redis_has_a_whole_core_of_its_own_and_everything_else_the_rest() -> None:
+    plan = cl.redis_split([(0, 4), (1, 5), (2, 6), (3, 7)])
+    assert plan.services == (3, 7)
+    rest = (0, 1, 2, 4, 5, 6)
+    assert plan.system == plan.postgresql == plan.product == plan.harness == rest
+    with pytest.raises(ValueError, match="2 physical cores"):
+        cl.redis_split([(0, 1)])
+
+
+def test_the_stack_pins_redis_apart_with_its_own_memory_limit() -> None:
+    ports = {"postgresql": 1, "redis": 99, **{p: i + 2 for i, p in enumerate(cc.PRODUCTS)}}
+    plan = cl.redis_split([(0, 4), (1, 5), (2, 6), (3, 7)])
+    services = cl.with_redis(cl.compose_services(ports, "16g"), 99, plan, "8g")["services"]
+    redis = services.pop("redis")
+    assert (redis["cpuset"], redis["mem_limit"], redis["memswap_limit"]) == ("3,7", "8g", "8g")
+    assert redis["ports"] == ["127.0.0.1:99:6379"]
+    assert {s["cpuset"] for s in services.values()} == {"0,1,2,4,5,6"}
+
+
+def test_redis_traffic_is_read_from_info() -> None:
+    info = "# Stats\r\ntotal_commands_processed:7\r\ntotal_net_input_bytes:164\r\n"
+    assert cl.parse_redis_traffic(info) == cl.RedisTraffic(164, 7)
+
+
+def test_an_oom_killed_redis_is_named_as_what_bound() -> None:
+    use = {"redis": {"oom_kills": 1}}
+    bound = cl.bound_by("HTTP 500", "HTTP 500", use, "provisa", GiB)
+    assert bound == "redis memory (container OOM kill)"
 
 
 def test_each_node_server_is_given_its_pool_for_one_request_at_a_time() -> None:
