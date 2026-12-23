@@ -19,6 +19,8 @@ import enum
 
 import strawberry
 
+from provisa.api.admin._table_reads import TableReads
+
 if TYPE_CHECKING:
     # ``strawberry.scalars.JSON`` is ``NewType("JSON", object)``, so no dict literal is assignable
     # to it and every ``params={...}`` / ``variables={...}`` site in the mutation resolvers reads as
@@ -552,20 +554,6 @@ def _sql_address_of(table_id: int) -> tuple[str, str] | None:  # REQ-2361
         return None
 
 
-def _dq_dataset_of(table_id: int) -> str | None:
-    """Table ``table_id`` as a data-quality contract dataset, by its compiled TableMeta; None when
-    no role's compiled context exposes it."""
-    from provisa.api.app import state
-    from provisa.dq.contract import meta_dataset
-
-    # The model-wide context: every table, with no role's surface built to read it.
-    ctx = state.view_context
-    for meta in ctx.tables.values() if ctx is not None else []:
-        if meta.table_id == table_id:
-            return meta_dataset(meta)
-    return None
-
-
 @strawberry.type
 class QualityCheckerType:  # REQ-1443
     """A data-quality checker table whose contract scans a table, and its last scan."""
@@ -686,6 +674,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     modeling_history: str | None = None  # REQ-1320: "scd2" | "snapshot" | None
     # REQ-1634: the products the table is a member of; read through the product_ids resolver.
     stored_product_ids: strawberry.Private[list[str] | None] = None
+    # What the fields resolved below read beside the row, shared by the tables of one listing.
+    reads: strawberry.Private[TableReads] = strawberry.field(default_factory=TableReads)
     enable_aggregates: bool = False
     enable_group_by: bool = False
     approval_hook: bool = False  # REQ-204: the approval hook is asked for it
@@ -730,9 +720,6 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
         "snapshot" (an Iceberg or Delta table: as_recorded alone), "history" (an ontology table,
         REQ-2401: as_of alone), or null (it keeps no versions).
         The SQL explorer's time pickers write the arguments on exactly these relations."""
-        from provisa.api.app import state
-        from provisa.mv.time_travel import relation_kinds
-
         row = {
             "id": self.id,
             "source_id": self.source_id,
@@ -741,7 +728,7 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
             "table_name": self.table_name,
             "view_sql": self.view_sql,
         }
-        return relation_kinds(state, [row]).get(self.id)
+        return self.reads.travel_kind(row)
 
     @strawberry.field
     def graphql_field_name(self) -> str | None:  # REQ-1634: GraphQL Queries panel
@@ -749,11 +736,7 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
         Data Product GraphQL Queries panel can build a runnable example query without duplicating
         provisa.compiler.naming.generate_name's domain-wide uniqueness algorithm client-side.
         None when no role's compiled schema currently exposes this table (e.g. mid-startup)."""
-        from provisa.api.admin._graphql_field_name import resolve_graphql_field_name
-
-        return resolve_graphql_field_name(
-            domain_id=self.domain_id, schema_name=self.schema_name, table_name=self.table_name
-        )
+        return self.reads.field_names.get((self.domain_id, self.schema_name, self.table_name))
 
     @strawberry.field
     def sql_schema(self) -> str | None:  # REQ-2361
@@ -782,7 +765,7 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
         (provisa.dq.contract.meta_dataset over the compiled TableMeta, REQ-641), so the dataset
         picker never rebuilds them client-side. None when no role's compiled context exposes this
         table (e.g. mid-startup)."""
-        return _dq_dataset_of(self.id)
+        return self.reads.datasets.get(self.id)
 
     @strawberry.field
     async def quality_checkers(self, info: strawberry.Info) -> list[QualityCheckerType]:  # REQ-1443
@@ -790,18 +773,11 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
         them, each with its last scan's outcome. A contract scans a table by its dataset
         (dq_dataset), read from the contract by the checker's own parser; a table no role's
         compiled context exposes has no dataset, so no contract can name it."""
-        from provisa.api.admin.catalog_scope import catalog_scope
-        from provisa.api.app import state
-        from provisa.dq.related import checkers_of
-
-        dataset = _dq_dataset_of(self.id)
+        dataset = self.reads.datasets.get(self.id)
         if dataset is None:
             return []
-        if state.model_db is None:
-            raise RuntimeError("tenant database not connected")
-        scope = catalog_scope(info)
-        async with state.model_db.acquire() as conn:
-            found = await checkers_of(conn, dataset)
+        scope = self.reads.scope(info)
+        found = await self.reads.checkers.load(dataset)
         return [
             QualityCheckerType(
                 table_id=c["table_id"],
