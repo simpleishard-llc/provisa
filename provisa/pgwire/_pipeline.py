@@ -6023,6 +6023,13 @@ async def _execute_plan_bound(plan: _Plan, state: Any) -> QueryResult:
     then what the statement does to a temporary table of its session with the rows (REQ-615)."""
     try:
         result = await _execute_plan_with_secrets(plan, state)
+    except BaseException:
+        # REQ-2410: the log holds that this statement started, so it gets its outcome wherever it
+        # failed: waking its engine and landing what it reads come before the terminal's own
+        # record. One the terminal has recorded is not written again.
+        if plan.audit is not None and plan.audit.start is not None:
+            await finalize_audit(plan, 500, state)
+        raise
     finally:
         if plan.scratch:
             from provisa.api.data.materialization import drop_scratch

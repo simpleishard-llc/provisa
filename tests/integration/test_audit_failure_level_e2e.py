@@ -51,6 +51,12 @@ _ROLE = "org_admin"
 _SEED = [(1, "east"), (2, "west"), (3, "east"), (4, "west")]
 _IDS = {1, 2, 3, 4}
 _REFUSED = "the statement was not run: its audit record"
+_SEVERAL = (
+    "DELETE FROM sales.orders WHERE id = 61; "
+    "INSERT INTO sales.orders (id, region) VALUES (60, 'north'); "
+    "INSERT INTO sales.orders (id, region) VALUES (61, 'north'); "
+    "DELETE FROM sales.orders WHERE id = 60"
+)
 _TABLES = ("query_audit_start", "query_audit_log", "query_audit_gap")
 #: The readers of tests that need a view this deployment does not declare are left to them.
 _READS = {name: read for name, read in _READERS.items() if name != "sql_http_view"}
@@ -277,6 +283,35 @@ def test_reads_are_answered_while_the_store_is_down_and_the_log_counts_what_it_l
     assert "audit_records_missing" not in best_effort.warnings()
 
 
+def test_what_the_compiled_adapter_answers_is_dropped_and_counted_too(best_effort):
+    """A read the adapter keeps is answered without Python, and its records drop in Rust."""
+
+    def ask() -> None:
+        status, body = _http(
+            best_effort.boot, _ROLE, "POST", "/data/graphql", {"query": "{ s__orders { id } }"}
+        )
+        assert status == 200, body
+
+    def served() -> int:
+        return json.loads(_http(best_effort.boot, _ROLE, "GET", "/test/state")[1])["served"]
+
+    def kept() -> bool:
+        before = served()
+        ask()
+        return served() == before + 1
+
+    _until(kept, "the adapter never answered the read")
+    before = sum(best_effort.settled())
+    gaps = best_effort.missing()
+    begun = served()
+    with best_effort.down():
+        for _ in range(30):
+            ask()
+        assert served() - begun == 30
+    assert sum(best_effort.settled()) == before + 30
+    assert best_effort.missing() > gaps
+
+
 @pytest.mark.parametrize("writer", _WRITERS)
 def test_writes_are_made_while_the_store_hangs(best_effort, writer):
     before = best_effort.missing()
@@ -290,6 +325,17 @@ def test_writes_are_made_while_the_store_hangs(best_effort, writer):
     best_effort.settled()
     assert best_effort.missing() > before
     assert "ALERT" in best_effort.boot.log_text()
+
+
+def test_every_statement_of_a_request_runs_while_the_store_is_down(best_effort):
+    before = sum(best_effort.settled())
+    with best_effort.down():
+        for _ in range(10):
+            with _pgwire(best_effort.boot, _ROLE) as conn:
+                conn.execute(_SEVERAL)
+        assert (60, "north") not in best_effort.source()
+        assert (61, "north") in best_effort.source()
+    assert sum(best_effort.settled()) == before + 40
 
 
 def test_a_gap_entry_says_when_and_reads_through_the_ops_domain(best_effort):
@@ -348,12 +394,30 @@ def test_no_write_reaches_the_source_without_its_record(guaranteed, writer):
 def test_each_statement_of_a_request_has_a_record_of_its_own(guaranteed):
     started = guaranteed.started()
     with _pgwire(guaranteed.boot, _ROLE) as conn:
-        conn.execute(
-            "INSERT INTO sales.orders (id, region) VALUES (60, 'north'); "
-            "SELECT id FROM sales.orders; "
-            "DELETE FROM sales.orders WHERE id = 60"
-        )
-    assert guaranteed.started() == started + 3
+        conn.execute(_SEVERAL)
+    assert guaranteed.started() == started + 4
+
+
+def test_no_statement_of_a_request_runs_while_the_store_is_down(guaranteed):
+    before = guaranteed.source()
+    with guaranteed.down():
+        with _pgwire(guaranteed.boot, _ROLE) as conn:
+            told = _told(lambda: conn.execute(_SEVERAL))
+        assert told is not None and _REFUSED in told, told
+        assert guaranteed.source() == before
+
+
+def test_a_store_lost_inside_a_request_stops_it_at_the_next_statement(guaranteed):
+    """What ran before the store went is recorded; what comes after it does not run."""
+    with _pgwire(guaranteed.boot, _ROLE) as conn:
+        conn.execute("INSERT INTO sales.orders (id, region) VALUES (62, 'north')")
+        with guaranteed.down():
+            told = _told(
+                lambda: conn.execute("INSERT INTO sales.orders (id, region) VALUES (63, 'north')")
+            )
+            assert told is not None and _REFUSED in told, told
+    ids = {order_id for order_id, _ in guaranteed.source()}
+    assert 62 in ids and 63 not in ids
 
 
 def test_requests_do_not_pile_up_behind_a_store_that_hangs(guaranteed):
@@ -383,18 +447,87 @@ def test_requests_do_not_pile_up_behind_a_store_that_hangs(guaranteed):
     )
 
 
-def test_every_served_statement_gets_its_outcome(guaranteed):
-    for reader in ("graphql", "sql_http", "pgwire", "bolt", "flight", "grpc"):
+class _Watched:
+    """What the log says of the statements started since it was made."""
+
+    def __init__(self, deployment: _Deployment) -> None:
+        self.deployment = deployment
+        self.unknown = set(deployment.unknown())
+        self.last = self._newest()
+
+    def _newest(self) -> int:
+        return self.deployment.rows(
+            f'SELECT coalesce(max(id), 0) FROM "{self.deployment.schema}".query_audit_start'
+        )[0][0]
+
+    def statuses(self) -> list[int]:
+        """The outcome of every statement started since, once each has one."""
+        _until(
+            lambda: set(self.deployment.unknown()) <= self.unknown,
+            "a statement that ended has no outcome in the log",
+            30,
+        )
+        said = self.deployment.rows(
+            f'SELECT l.status_code FROM "{self.deployment.schema}".query_audit_start s '
+            f'JOIN "{self.deployment.schema}".query_audit_log l USING (id) WHERE s.id > :last',
+            last=self.last,
+        )
+        return [status for (status,) in said]
+
+
+@pytest.mark.parametrize("reader", list(_READS))
+def test_every_read_that_is_served_gets_its_outcome(guaranteed, reader):
+    for _ in range(2):  # the second from its kept plan, or the cache
+        watched = _Watched(guaranteed)
         assert _READS[reader](guaranteed.boot, _ROLE) == _IDS
-    guaranteed.settled()
-    newest = guaranteed.rows(f'SELECT max(id) FROM "{guaranteed.schema}".query_audit_log')[0][0]
-    assert newest is not None
-    # What is unknown belongs to the tests that took the store away, not to a request served now.
-    served = guaranteed.rows(
-        f'SELECT status_code FROM "{guaranteed.schema}".query_audit_log l '
-        f'JOIN "{guaranteed.schema}".query_audit_start s USING (id) ORDER BY l.id DESC LIMIT 6'
-    )
-    assert [status for (status,) in served] == [200] * 6
+        assert set(watched.statuses()) == {200}
+
+
+@pytest.mark.parametrize("writer", _WRITERS)
+def test_every_write_gets_its_outcome_made_or_refused_by_the_source(guaranteed, writer):
+    write = _SURFACES[writer].insert
+    watched = _Watched(guaranteed)
+    assert _told(lambda: write(guaranteed.boot, _ROLE, 80, "north")) is None
+    assert set(watched.statuses()) == {200}
+    before = guaranteed.source()
+    watched = _Watched(guaranteed)
+    assert _told(lambda: write(guaranteed.boot, _ROLE, 80, "south")) is not None  # its key is taken
+    statuses = watched.statuses()
+    assert statuses and 200 not in statuses
+    assert guaranteed.source() == before
+
+
+_FAILS = "SELECT CAST(region AS integer) AS n FROM sales.orders"
+
+
+@pytest.mark.parametrize("surface", ["sql_http", "mcp", "pgwire", "pgwire_copy", "flight"])
+def test_a_read_that_fails_gets_its_outcome(guaranteed, surface):
+    def flight() -> None:
+        import pyarrow.flight as fl
+
+        client = fl.connect(f"grpc://127.0.0.1:{guaranteed.boot.ports['flight']}")
+        try:
+            ticket = fl.Ticket(json.dumps({"query": _FAILS, "role": _ROLE}).encode())
+            client.do_get(ticket).read_all()
+        finally:
+            client.close()
+
+    def copy() -> None:
+        with _pgwire(guaranteed.boot, _ROLE) as conn, conn.cursor() as cur:
+            with cur.copy(f"COPY ({_FAILS}) TO STDOUT") as out:
+                list(out)
+
+    ask: Callable[[], Any] = {
+        "sql_http": lambda: _SURFACES["sql_http"]._send(guaranteed.boot, _ROLE, _FAILS),  # noqa: SLF001
+        "mcp": lambda: _SURFACES["mcp"]._send(guaranteed.boot, _ROLE, _FAILS),  # noqa: SLF001
+        "pgwire": lambda: _SURFACES["pgwire"]._send(guaranteed.boot, _ROLE, _FAILS),  # noqa: SLF001
+        "pgwire_copy": copy,
+        "flight": flight,
+    }[surface]
+    watched = _Watched(guaranteed)
+    assert _told(ask) is not None
+    statuses = watched.statuses()
+    assert statuses and 200 not in statuses
 
 
 # --- the process is killed --------------------------------------------------------------------------

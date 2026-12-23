@@ -9,7 +9,8 @@
 # permission from the copyright holder.
 
 """``main:app`` with an audit queue of a few records, so a test of a full one (REQ-2410) sends
-tens of statements and not the 15,000 the shipped queue and batch hold."""
+tens of statements and not the 15,000 the shipped queue and batch hold. It says what its compiled
+adapter answered (kept_reads_main's own routes)."""
 
 import functools
 
@@ -25,4 +26,4 @@ writer.AuditWriter = functools.partial(  # pyright: ignore[reportAttributeAccess
 
 as_launched()
 
-from main import app  # noqa: E402, F401 -- made once the listener is settled
+from tests.kept_reads_main import app  # noqa: E402, F401 -- made once the listener is settled

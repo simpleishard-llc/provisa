@@ -471,7 +471,7 @@ A few statements can be in the log without having run. The request may give up w
 
 High security mode means Guaranteed. The level is Guaranteed there when none was set, and an explicit Best effort is refused by name. Guaranteed needs the query audit log on, so turning `audit.query_log` off is refused while the level is Guaranteed.
 
-Denials, and the engine SQL an administrator runs, are never dropped at either level: while the queue is full their request waits, and then fails. Provisa's usage counts are kept apart from the log. A failure to save them stops no statement.
+Denials, and the engine SQL an administrator runs, are never dropped at either level. While the queue is full their request waits, and then fails. At Guaranteed an administrator's engine SQL is recorded before it runs, like any other statement, and its outcome waits for nothing. Provisa's usage counts are kept apart from the log. A failure to save them stops no statement.
 
 ### Keeping the log
 

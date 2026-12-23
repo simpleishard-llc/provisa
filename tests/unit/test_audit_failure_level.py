@@ -194,7 +194,8 @@ def test_a_dropped_record_is_still_metered_and_its_grants_marked(store, gaps):
     assert marked == [("alice", ["analyst"])]
 
 
-def test_a_metering_failure_holds_up_no_row(store):
+@pytest.mark.parametrize("level", ["best_effort", "guaranteed"])
+def test_a_metering_failure_holds_up_no_row(store, level):
     async def meter(_pool: object, _org_id: str) -> None:
         raise ConnectionError("control plane unreachable")
 
@@ -217,7 +218,10 @@ def test_a_metering_failure_holds_up_no_row(store):
     try:
         pool = object()
         for n in range(40):
-            writer.enqueue(_record(n, meter_pool=pool))
+            record = _record(n, meter_pool=pool)
+            if level == "guaranteed":
+                record = dataclasses.replace(record, start_id=100 + n)
+            writer.enqueue(record)
         _until(lambda: len(store.rows()) == 40, 2.0)
     finally:
         writer.close(0.1)
@@ -487,6 +491,28 @@ def test_a_denial_at_guaranteed_is_a_plain_row(guaranteed, lane, starts, state, 
     assert starts.batches == []
     (record,) = seen
     assert record.kind == "denial" and record.start_id is None and record.waits
+
+
+@pytest.mark.parametrize("started", [True, False])
+def test_a_statement_that_fails_before_its_terminal_has_its_outcome(monkeypatch, started):
+    """Waking the engine, or landing what the statement reads, can fail after its start is saved.
+    At Best effort there is no start to answer for, and nothing is recorded, as before."""
+    from provisa.pgwire import _pipeline
+
+    ended: list[int] = []
+
+    async def fails(_plan: Any, _state: Any) -> None:
+        raise ConnectionError("the engine did not wake")
+
+    async def finalize(_plan: Any, status: int, _state: Any) -> None:
+        ended.append(status)
+
+    monkeypatch.setattr(_pipeline, "_execute_plan_with_secrets", fails)
+    monkeypatch.setattr(_pipeline, "finalize_audit", finalize)
+    plan = SimpleNamespace(audit=SimpleNamespace(start=object() if started else None), scratch=[])
+    with pytest.raises(ConnectionError):
+        asyncio.run(_pipeline._execute_plan_bound(plan, None))  # type: ignore[arg-type]  # noqa: SLF001
+    assert ended == ([500] if started else [])
 
 
 def test_a_command_response_that_fails_in_the_engine_has_its_outcome(
