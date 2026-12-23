@@ -11,17 +11,17 @@
 """REQ-2404 (amended 2026-12-23): a source read only through the compiled adapter is in use. A
 server whose nested read is answered by the adapter alone, for several periods of the indexes'
 schedule, keeps reading the list per row of its parent by the child's index: no statement it sends
-is grouped, and each costs PostgreSQL no more than twice what the same per-row statement costs
-run ad hoc.
+is grouped, and PostgreSQL reads of the child only the rows the answers hold, by its index, where
+the grouped form scans the whole of it.
 
-The statements and their times are those the source logged."""
+The statements are those the source logged, and the rows those it counted
+(``pg_stat_user_tables``): neither depends on how fast the machine is."""
 
 # Requirements: REQ-2404
 
 from __future__ import annotations
 
 import re
-import statistics
 import tempfile
 import time
 from pathlib import Path
@@ -39,17 +39,31 @@ _ADMIN = "org_admin"
 #: The schedule's period, in minutes: six seconds.
 _MINUTES = "0.1"
 _PERIOD_S = 6.0
-_REGIONS = 1000
-#: Every statement logged with its time, each line led by the client's application name.
+#: 200 customers a region and 50 orders a customer. A grouped read of so many scans the orders; of
+#: a region of 20 customers PostgreSQL reads them by the index in either form, the same rows.
+_REGIONS, _CUSTOMERS, _ORDERS = 100, 20_000, 1_000_000
+_IN_REGION = _CUSTOMERS // _REGIONS
+_OF_CUSTOMER = _ORDERS // _CUSTOMERS
+_ROWS_A_READ = _IN_REGION * _OF_CUSTOMER
+#: The longest a PostgreSQL session keeps what it counted to itself: ten seconds idle, one at work.
+_COUNTED_S = 11.0
+#: Every statement logged, each line led by the client's application name.
 _LOGGED = {"log_min_duration_statement": "0", "log_line_prefix": "'%a|'"}
-_AD_HOC = "adhoc"
 #: How the statement reads a list: per row of its parent.
 _PER_ROW = "LATERAL"
 _QUERY = "query($r: String!) { customers(where: {region: {eq: $r}}) { id orders { id } } }"
 _EXECUTED = re.compile(
-    r"(?ms)^(?P<app>[^|\n]*)\|LOG:  duration: (?P<ms>[\d.]+) ms  (?:execute [^:\n]*|statement): (?P<sql>.*?)"
-    r"(?:^[^|\n]*\|DETAIL:  [Pp]arameters: (?P<params>[^\n]*)\n)?(?=^[^|\n]*\||\Z)"
+    r"(?ms)^[^|\n]*\|LOG:  duration: [\d.]+ ms  (?:execute [^:\n]*|statement): (?P<sql>.*?)"
+    r"(?=^[^|\n]*\||\Z)"
 )
+#: The grouped form of the read, as the server states it of a source it knows no index of.
+_GROUPED = """
+WITH c AS (SELECT * FROM customers WHERE region = 'r1')
+SELECT c.id, o.read FROM c LEFT JOIN (
+  SELECT customer_id, json_agg(json_build_object('id', id)) AS read FROM orders
+  WHERE customer_id IN (SELECT id FROM c) GROUP BY customer_id
+) o ON o.customer_id = c.id
+"""
 
 
 def _table(name: str, columns: dict[str, str]) -> dict:
@@ -124,10 +138,10 @@ def stack():
                 for statement in (
                     "CREATE TABLE customers (id int PRIMARY KEY, region text)",
                     "CREATE TABLE orders (id int PRIMARY KEY, customer_id int)",
-                    # 20 customers a region, 50 orders a customer: a grouped read scans a million.
                     f"INSERT INTO customers SELECT g, 'r' || g % {_REGIONS}"
-                    " FROM generate_series(0, 19999) g",
-                    "INSERT INTO orders SELECT g, g % 20000 FROM generate_series(1, 1000000) g",
+                    f" FROM generate_series(0, {_CUSTOMERS - 1}) g",
+                    f"INSERT INTO orders SELECT g, g % {_CUSTOMERS}"
+                    f" FROM generate_series(1, {_ORDERS}) g",
                     "CREATE INDEX ON customers (region)",
                     "CREATE INDEX ON orders (customer_id)",
                     "ANALYZE",
@@ -176,16 +190,27 @@ def _ask(srv, n: int) -> None:
     payload = response.json()
     assert "errors" not in payload, f"{payload}\n{srv.dump_stderr_debug()[-6000:]}"
     customers = payload["data"]["customers"]
-    assert len(customers) == 20 and all(len(c["orders"]) == 50 for c in customers), payload
+    assert len(customers) == _IN_REGION, len(customers)
+    assert all(len(c["orders"]) == _OF_CUSTOMER for c in customers), customers[0]
 
 
-def _executed(pg, since: int) -> list[re.Match]:
-    """Each statement ``pg`` ran since byte ``since`` of its log: who sent it, its time, its text
-    and its parameters."""
+def _executed(pg, since: int) -> list[str]:
+    """Each statement of the orders ``pg`` ran since byte ``since`` of its log."""
     with (pg.root / "postgres.log").open("rb") as held:
         held.seek(since)
         said = held.read().decode(errors="replace")
-    return [m for m in _EXECUTED.finditer(said) if "orders" in m["sql"]]
+    return [m["sql"] for m in _EXECUTED.finditer(said) if '"orders"' in m["sql"]]
+
+
+def _counted(pg) -> tuple[int, int]:
+    """How many rows of the orders ``pg`` has counted as read: by scans of the whole table, and by
+    its indexes."""
+    with psycopg.connect(pg.dsn(), autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT seq_tup_read, idx_tup_fetch FROM pg_stat_user_tables WHERE relname = 'orders'"
+        ).fetchone()
+    assert row is not None
+    return row
 
 
 def _log_size(pg) -> int:
@@ -201,57 +226,62 @@ def _kept_per_row(srv, pg) -> None:
         _ask(srv, n)
         n += 1
         sent = _executed(pg, mark)
-        steady = _served(srv) > served and all(_PER_ROW in m["sql"] for m in sent)
+        steady = _served(srv) > served and all(_PER_ROW in sql for sql in sent)
         if not steady:
             since = None
         elif since is None:
             since = time.monotonic()
 
 
-def _ad_hoc_ms(pg, statement: re.Match) -> float:
-    """The median time PostgreSQL takes to run ``statement`` parsed afresh each time."""
-    assert statement["params"], statement.group(0)[:3000]
-    values = [
-        v.encode() for v in re.findall(r"\$\d+ = '((?:[^']|'')*)'", statement["params"] or "")
-    ]
-    values = [v.replace(b"''", b"'") for v in values]
-    with psycopg.connect(pg.dsn(), autocommit=True, application_name=_AD_HOC) as conn:
-        mark = _log_size(pg)
-        for _ in range(30):
-            result = conn.pgconn.exec_params(statement["sql"].strip().encode(), values)
-            assert result.status == psycopg.pq.ExecStatus.TUPLES_OK, result.error_message
-    times = [float(m["ms"]) for m in _executed(pg, mark) if m["app"] == _AD_HOC]
-    assert len(times) >= 30, times
-    return statistics.median(times)
+def _grouped_scans(pg) -> None:
+    """Of this data, the grouped form is one the count of the rows read tells apart."""
+    with psycopg.connect(pg.dsn(), autocommit=True) as conn:
+        plan = "\n".join(row[0] for row in conn.execute(f"EXPLAIN {_GROUPED}"))  # pyright: ignore[reportArgumentType]
+    assert "Seq Scan on orders" in plan, plan
 
 
 def test_a_nested_read_served_only_by_the_adapter_stays_per_row(stack):
     srv, source = stack
+    _grouped_scans(source)
     _kept_per_row(srv, source)
     mark, began = _log_size(source), time.time()
     # Until the adapter alone has answered for longer than two periods of the schedule: two of
     # its reads, at least, came with no compile asking of the source between them, the second of
     # which quiets a source nothing counted as answered.
-    deadline = time.monotonic() + 12 * _PERIOD_S
-    asked, python, alone_since = 0, 0, time.monotonic()
+    started = alone_since = time.monotonic()
+    deadline = started + 12 * _PERIOD_S
+    asked, python = 0, 0
+    before, counted_from = None, mark
     while time.monotonic() - alone_since < 2.5 * _PERIOD_S:
         assert time.monotonic() < deadline, (asked, python)
+        # What the source read before the adapter answered alone is counted by now. Nothing stops
+        # asking meanwhile: a source nobody reads goes quiet.
+        if before is None and time.monotonic() - started >= _COUNTED_S:
+            before, counted_from = _counted(source), _log_size(source)
         served = _served(srv)
         _ask(srv, asked)
         asked += 1
         if _served(srv) == served:
             python += 1
             alone_since = time.monotonic()
-    time.sleep(0.5)  # the source log's last lines
-    sent = [m for m in _executed(source, mark) if m["app"] != _AD_HOC]
-    assert sent, "the source was sent nothing"
-    grouped = [m["sql"] for m in sent if _PER_ROW not in m["sql"]]
-    assert not grouped, f"{len(grouped)} of {len(sent)} statements grouped:\n{grouped[0][:3000]}"
-    # Nothing ended what the adapter keeps: no source's facts were dropped.
+    assert before is not None
     moves = [
         m for at, m in httpx.get(f"{srv.base_url}/test/moves", timeout=30).json() if at >= began
     ]
+    time.sleep(_COUNTED_S)  # the source's last counts, and its log's last lines
+    after = _counted(source)
+    sent, counted = _executed(source, mark), _executed(source, counted_from)
+    scanned, fetched = (now - then for now, then in zip(after, before, strict=True))
+    read = f"{scanned} rows scanned, {fetched} by index, {len(counted)} of {len(sent)} statements"
+    assert counted, "the source was sent nothing"
+    grouped = [sql for sql in sent if _PER_ROW not in sql]
+    assert not grouped, (
+        f"{len(grouped)} of {len(sent)} statements grouped ({read}):\n{grouped[0][:3000]}"
+    )
+    # Nothing ended what the adapter keeps: no source's facts were dropped.
     assert not moves, (asked, python, moves[-4:])
-    sent_ms = statistics.median(float(m["ms"]) for m in sent)
-    ad_hoc = _ad_hoc_ms(source, sent[-1])
-    assert sent_ms <= 2 * ad_hoc, (sent_ms, ad_hoc)
+    # Each statement read the rows of its answer by the index, and no other. Those sent just before
+    # the first count may be in the second one alone.
+    assert scanned == 0, read
+    assert len(counted) * _ROWS_A_READ <= fetched <= len(sent) * _ROWS_A_READ, read
+    print(read)
