@@ -4558,7 +4558,7 @@
   "he/logsFields.json::logsFields.ownLogHelp": "What ran on this source, when and by whom, as a table of its own. When it is switched off, the rows read so far stay.",
   "he/logsFields.json::logsFields.ownLogTable": "Log table",
   "he/logsFields.json::logsFields.neverRead": "{{table}}: not read yet",
-  "he/logsFields.json::logsFields.lastRead": "{{table}}: {{rows}} rows, last read {{at}}",
+  "he/logsFields.json::logsFields.lastRead": "{{table}}: {{rows}} rows, last read <at/>",
   "he/logsFields.json::logsFields.offer": "The source {{source}} reads the log of this database. Attach the log to this source to keep its table, its rows and its read position.",
   "he/logsFields.json::logsFields.attach": "Attach the log",
   "he/logsFields.json::logsFields.filesFound": "Files matched: {{count}}",
