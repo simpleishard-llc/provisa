@@ -252,7 +252,10 @@ class TableProcessor(ABC):
         async def _fire() -> None:
             tok = set_current_org(org_id)
             try:
-                await self.inject(probe_factory())
+                _r = await self.inject(probe_factory())
+                import logging as _dl
+
+                _dl.getLogger("uvicorn.error").warning("DIAGX fire %s -> %s", self.node, _r)
             finally:
                 reset_current_org(tok)
 

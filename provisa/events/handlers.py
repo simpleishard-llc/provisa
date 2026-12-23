@@ -218,8 +218,17 @@ def make_source_build(
         again itself."""
         if record is not None and record.build_state == replica_state.BUILDING:
             return
-        await replica_state.request_build(
+        _r = await replica_state.request_build(
             conn, key, replica_state.REASON_REFRESH, retry=replica_state.retry_policy()
+        )
+        import logging as _dl
+
+        _dl.getLogger("uvicorn.error").warning(
+            "DIAGX ask %s state=%s retired=%s -> %s",
+            key,
+            record and record.build_state,
+            record and record.retired_at,
+            _r,
         )
         kick()
 

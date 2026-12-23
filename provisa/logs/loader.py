@@ -198,6 +198,15 @@ class _UnitsRead:
             return
         states = {of: FileState.of(token) for of, token in kept.items()}
         files, gone = await _found(settings, states)
+        import logging as _dl
+
+        _dl.getLogger("uvicorn.error").warning(
+            "DIAGX read %s kept=%s files=%s gone=%s",
+            self._source.id,
+            {k: v.offset for k, v in states.items()},
+            [(f.path, f.size, f.state.offset) for f in files],
+            gone,
+        )
         self.total = len(files)
         for file_id in gone:
             yield Unit(self._positions.account(file_id), forget=True)
@@ -327,7 +336,11 @@ def make_logs_loader(state: Any) -> Any:
             own = await _kept(state, source, settings)
             if own is not None:
                 return await own.token()
-            return await asyncio.to_thread(files_token, settings)
+            _t = await asyncio.to_thread(files_token, settings)
+            import logging as _dl
+
+            _dl.getLogger("uvicorn.error").warning("DIAGX token %s %s", source.id, _t[:8])
+            return _t
 
         return token
 

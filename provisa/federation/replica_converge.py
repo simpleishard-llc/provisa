@@ -328,6 +328,9 @@ async def converge_replicas(state: Any) -> Converged:
             if record is not None and record.retired_at is not None:
                 if await replica_state.unretire(conn, key):
                     done.kept.append(key)
+                    import logging as _dl
+
+                    _dl.getLogger("uvicorn.error").warning("DIAGX unretire %s stamp %s", key, stamp)
             shape = shapes.get(key)
             if shape is None:
                 continue
@@ -371,6 +374,11 @@ async def converge_replicas(state: Any) -> Converged:
                 continue  # requested under a newer model than this node has loaded: not gone
             if await replica_state.retire(conn, key, now=now):
                 done.retired.append(key)
+                import logging as _dl
+
+                _dl.getLogger("uvicorn.error").warning(
+                    "DIAGX retire %s stamp %s rec %s", key, stamp, record.model_stamp
+                )
     if done.requested:
         replica_builds.kick(org_id)
     return done
