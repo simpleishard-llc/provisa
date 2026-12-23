@@ -216,8 +216,7 @@ const STAFF: StatingRelationship = {
   from_entity: "company",
   to_entity: "party",
   hierarchical: false,
-  term_edge_type: "RELATED_TO",
-  origin: "term_edge",
+  origin: "relationship",
   row_entity: "party",
   end_entity: "company",
 };

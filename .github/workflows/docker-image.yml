@@ -20,6 +20,10 @@ on:
         description: Push this commit's demo image to GHCR as provisa-demo:<sha>.
         type: boolean
         default: false
+      demos:
+        description: Open these demos alone in the demo image, comma-separated (empty = every demo).
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -41,6 +45,13 @@ jobs:
     # The demo templates are prepared in the app image (REQ-2006): every demo's stores and template.
     timeout-minutes: 150
     steps:
+      # A published image is deployed: each of its demos has been opened (REQ-2006).
+      - name: An image is published only with every demo opened
+        if: inputs.publish && inputs.demos != ''
+        run: |
+          echo "::error::publish opens every demo: leave the demos input empty"
+          exit 1
+
       # The whole history: the demo image's staging places each bundle's commit in it (REQ-2006).
       - uses: actions/checkout@v4
         with:
@@ -142,8 +153,10 @@ jobs:
       - name: Every demo opens in the demo image
         env:
           ASKAMERICA_API_KEY: ${{ secrets.ASKAMERICA_API_KEY }}
+          DEMOS: ${{ inputs.demos }}
         run: >-
           uv run --frozen python scripts/demo_image.py open
+          --demos "$DEMOS"
           --prepared-work "$RUNNER_TEMP/demo-prepare"
           --image provisa/provisa-demo:ci
           --work "$RUNNER_TEMP/demo-open"

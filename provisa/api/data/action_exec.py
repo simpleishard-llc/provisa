@@ -17,7 +17,9 @@ Authorizes by contract (REQ-869) then hands off to the extensible-function dispa
 
 from __future__ import annotations
 
-from typing import Any
+import contextlib
+from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -36,6 +38,9 @@ from provisa.security.mutation_authz import (
     admit_command as _admit_command,
     command_reachable,
 )
+
+if TYPE_CHECKING:
+    from provisa.audit.pipeline import PendingAudit
 
 
 def unknown_command(name: str) -> ApiError:
@@ -65,18 +70,19 @@ def admit_command(command: dict, state, role_id: str | None, name: str) -> dict:
     return role
 
 
-def _record_call(name: str, args: dict, state, role_id: str) -> None:
-    """The record notes the call: the command, the role, and the NAMES of its arguments (never
-    their values)."""
+def _open_call(name: str, args: dict, state, role_id: str) -> "PendingAudit | None":
+    """The record of a call: the command, the role, and the NAMES of its arguments (never their
+    values). At Guaranteed the record that it started is committed (REQ-2410)."""
     import time
 
     from provisa.audit.context import current_audit_identity
-    from provisa.audit.pipeline import PendingAudit, enqueue_audit
+    from provisa.audit.pipeline import PendingAudit
+    from provisa.audit.start import begin_started
 
     identity = current_audit_identity()
     if identity is None:
-        return
-    enqueue_audit(
+        return None
+    return begin_started(
         PendingAudit(
             user_id=identity.user_id,
             surface=identity.surface,
@@ -88,10 +94,30 @@ def _record_call(name: str, args: dict, state, role_id: str) -> None:
             model_stamp=state.model_stamp,
             enforced={"command": {"name": name, "arguments": list(args)}},
         ),
-        200,
         state,
-        route="command",
     )
+
+
+@contextlib.contextmanager
+def _recorded_call(name: str, args: dict, state, role_id: str) -> Iterator[None]:
+    """Record a call, which the block runs: before it runs; and at Guaranteed (REQ-2410) its start
+    before it runs, and how it ended after."""
+    from provisa.audit.pipeline import enqueue_audit
+
+    pending = _open_call(name, args, state, role_id)
+    if pending is None or pending.start is None:
+        enqueue_audit(pending, 200, state, route="command")
+        yield
+        return
+    status = 500
+    try:
+        yield
+        status = 200
+    except ApiError as exc:
+        status = exc.status_code
+        raise
+    finally:
+        enqueue_audit(pending, status, state, route="command")
 
 
 def _statement_failed(fn: dict, exc: Exception) -> ApiError | None:
@@ -133,13 +159,44 @@ async def _run_recorded(fn: dict, args: dict, state, role_id: str) -> list[dict]
 
     from provisa.audit.context import current_audit_identity
     from provisa.audit.pipeline import PendingAudit, enqueue_audit
+    from provisa.audit.start import begin_started
     from provisa.executor.function_dispatch import _bind_arg_names
     from provisa.executor.statement_command import RUN_FACTS
 
     identity = current_audit_identity()
     contract = fn["contract"]
     values = _bind_arg_names(fn, args)
+
+    def _pending(embed: list) -> PendingAudit | None:
+        if identity is None:
+            return None
+        return PendingAudit(
+            user_id=identity.user_id,
+            surface=identity.surface,
+            role_id=role_id,
+            query_text=fn["binding"]["sql"],
+            language="sql",
+            table_ids=[],
+            started=started,
+            model_stamp=state.model_stamp,
+            enforced={
+                "command": {
+                    "name": fn["name"],
+                    "kind": "statement",
+                    "statement_hash": contract["statement_hash"],
+                    "contract_version": contract["version"],
+                    "arguments": {k: _recorded(v) for k, v in values.items()},
+                    "reads": list(contract["reads"]),
+                    "writes": contract["writes"],
+                    "embed": embed,
+                }
+            },
+        )
+
     started = time.monotonic()
+    opened = _pending([])
+    if opened is not None:
+        begin_started(opened, state)  # REQ-2410
     token = RUN_FACTS.set(None)
     status = 500
     try:
@@ -158,35 +215,16 @@ async def _run_recorded(fn: dict, args: dict, state, role_id: str) -> list[dict]
     finally:
         facts = RUN_FACTS.get()
         RUN_FACTS.reset(token)
-        if identity is not None:
-            enqueue_audit(
-                PendingAudit(
-                    user_id=identity.user_id,
-                    surface=identity.surface,
-                    role_id=role_id,
-                    query_text=fn["binding"]["sql"],
-                    language="sql",
-                    table_ids=[],
-                    started=started,
-                    model_stamp=state.model_stamp,
-                    enforced={
-                        "command": {
-                            "name": fn["name"],
-                            "kind": "statement",
-                            "statement_hash": contract["statement_hash"],
-                            "contract_version": contract["version"],
-                            "arguments": {k: _recorded(v) for k, v in values.items()},
-                            "reads": list(contract["reads"]),
-                            "writes": contract["writes"],
-                            "embed": facts["embed"] if facts is not None else [],
-                        }
-                    },
-                ),
-                status,
-                state,
-                route="command",
-                row_count=facts["rows"] if facts is not None else None,
-            )
+        ended = _pending(facts["embed"] if facts is not None else [])
+        if ended is not None and opened is not None:
+            ended.start = opened.start
+        enqueue_audit(
+            ended,
+            status,
+            state,
+            route="command",
+            row_count=facts["rows"] if facts is not None else None,
+        )
 
 
 def _recorded(value):
@@ -567,8 +605,8 @@ async def invoke_command(
         if fn.get("impl_kind") == "statement":
             rows = await _run_recorded(fn, args, state, role_id)  # REQ-2001
             return await _answered(rows, fn, role_id, state)
-        _record_call(name, args, state, role_id)
-        rows = await dispatch_function(fn, args, state, role_id)
+        with _recorded_call(name, args, state, role_id):
+            rows = await dispatch_function(fn, args, state, role_id)
         # A statement command's write passed the pipeline's own write terminal, which already
         # did what follows a write to its table (REQ-2001).
         if fn.get("writes_table") and fn.get("impl_kind") != "statement":
@@ -598,18 +636,31 @@ async def _approved(name: str, fn: dict, args: dict, state, role_id: str | None)
     return args
 
 
-async def admitted_call(name: str, given: dict, state, role_id: str) -> tuple[dict, dict]:
+async def admitted_call(
+    name: str, given: dict, state, role_id: str
+) -> tuple[dict, dict, Callable[[int, int], None]]:
     """A call of the built-in command ``name`` that its own surface runs part by part (REQ-2282, a
     search streamed by source): admitted, its named arguments bound and read as their declared
-    types, approved and recorded as :func:`invoke_command` does, and not run. The command and its
-    arguments; each part's rows pass :func:`answered_rows`."""
+    types and approved as :func:`invoke_command` does, and not run; at Guaranteed (REQ-2410) the
+    record that it started is committed. The command, its arguments, and what records the call once
+    it has ended, however it ended: called with its status and the rows it answered. Each part's
+    rows pass :func:`answered_rows`."""
+    from provisa.audit.pipeline import build_audit_record, complete_audit_record
+
     bound = bind_named_args(name, given, state, role_id)
     fn = state.tracked_functions[name]
     declared = [a for a in fn.get("arguments") or [] if a.get("name")]
     bound = _of_declared_types(name, declared, bound)
     args = await _approved(name, fn, bound, state, role_id)
-    _record_call(name, args, state, role_id)
-    return fn, args
+    pending = _open_call(name, args, state, role_id)
+    # Built here, in the caller's context, which may be gone when its stream ends.
+    record = build_audit_record(pending, 200, state, route="command")
+
+    def ended(status_code: int, rows: int) -> None:
+        if pending is not None and record is not None:
+            complete_audit_record(record, pending.started, status_code, rows)
+
+    return fn, args, ended
 
 
 async def answered_rows(rows: list[dict], fn: dict, role_id: str, state) -> list[dict]:
@@ -675,15 +726,15 @@ async def _invoke_webhook(
     if wh.get("requires_approval"):
         # REQ-209: approved before the webhook is called, exactly as a command is (REQ-1924).
         await _require_approval(wh, args, state, role_id, role)
-    _record_call(name, args, state, role_id)
     timeout = wh["timeout_ms"] / 1000
-    # REQ-2006: a held org's webhook reaches public destinations only, each hop checked.
-    async with httpx.AsyncClient(
-        timeout=timeout, event_hooks=sandbox_egress.endpoint_event_hooks()
-    ) as client:
-        # The URL is kept as written; an environment or secret reference in it is resolved here.
-        url = resolve_secrets(wh["url"])
-        resp = await client.request(wh["method"].upper(), url, json=_webhook_body(wh, args))
+    with _recorded_call(name, args, state, role_id):
+        # REQ-2006: a held org's webhook reaches public destinations only, each hop checked.
+        async with httpx.AsyncClient(
+            timeout=timeout, event_hooks=sandbox_egress.endpoint_event_hooks()
+        ) as client:
+            # The URL is kept as written; an environment or secret reference in it is resolved here.
+            url = resolve_secrets(wh["url"])
+            resp = await client.request(wh["method"].upper(), url, json=_webhook_body(wh, args))
     body = resp.json()
     rows = body if isinstance(body, list) else [body]
     return await govern_action_rows(rows, wh, role_id, state)

@@ -138,7 +138,9 @@
         "not_a_subnet": "Voer een netwerk in CIDR-notatie in, zoals 172.30.250.0/24 ({{value}}).",
         "not_an_address": "Voer een IP-adres in ({{value}}).",
         "outside_subnet": "Het adres van de coördinator moet op het engine-netwerk liggen ({{subnet}}).",
-        "not_reserved_for_coordinator": "Het adres van de coördinator moet in de onderste helft van het engine-netwerk liggen, voorbij de gateway ({{subnet}})."
+        "not_reserved_for_coordinator": "Het adres van de coördinator moet in de onderste helft van het engine-netwerk liggen, voorbij de gateway ({{subnet}}).",
+        "high_security_audit": "De modus voor hoge beveiliging werkt op het auditniveau Gegarandeerd.",
+        "audit_log_off": "Bij het auditniveau Gegarandeerd moet het query-auditlog aan staan."
       },
       "group": {
         "general": "Algemeen en HTTP",

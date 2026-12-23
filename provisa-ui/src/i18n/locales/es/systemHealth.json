@@ -32,6 +32,12 @@
     "stopped": "Detenido",
     "copyUrl": "Copiar URL",
     "singleAdminTitle": "Solo un administrador de la plataforma",
-    "singleAdminBody": "Si esa cuenta deja de estar accesible, solo un operador con acceso al host puede restablecer la administración. Añada un segundo: invítelo a la organización raíz y asígnele allí platform_admin."
+    "singleAdminBody": "Si esa cuenta deja de estar accesible, solo un operador con acceso al host puede restablecer la administración. Añada un segundo: invítelo a la organización raíz y asígnele allí platform_admin.",
+    "auditKeptTitle": "Las entradas de auditoría conservadas al detenerse están en riesgo",
+    "auditKeptBody": "Un servidor que se detuvo no pudo guardar algunas entradas de auditoría y las conserva en disco. La carpeta no se puede usar, o algunos de sus archivos no se pueden incorporar al registro de auditoría. El registro del servidor indica el motivo.",
+    "auditMissingTitle": "Se están descartando entradas de auditoría",
+    "auditMissingBody": "El almacén de auditoría no da abasto o no está accesible. Las consultas siguen ejecutándose. Cuando vuelva, el registro de auditoría mostrará cuántas entradas faltan.",
+    "auditStoreDownTitle": "Se rechazan las consultas: no se pueden guardar entradas de auditoría",
+    "auditStoreDownBody": "Este despliegue no ejecuta ninguna consulta sin una entrada de auditoría guardada, y el almacén de auditoría no está accesible. Las consultas se reanudarán en cuanto vuelva."
   }
 }

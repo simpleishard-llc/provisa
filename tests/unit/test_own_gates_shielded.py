@@ -899,6 +899,8 @@ _TAKES = {"acquire", "try_acquire", "acquire_read", "acquire_write", "take_turn"
 
 #: Where one is taken outside the shield, and why no request's deadline can leave it taken.
 _NOT_A_REQUESTS = {
+    # A signal, not a lock: taken as it is made, given back by the lane's answer, held by no one.
+    "audit/start.py:Start.__init__": "made taken; the lane's answer releases it",
     "api/flight/server.py:ProvisaFlightServer._acquire_stream_slot": "hands on the slot "
     "StreamSlots.acquire took in the shield, which gives itself back when dropped",
     "api/flight/stream_slots.py:StreamSlots.slot": "the same slot, held for a block",

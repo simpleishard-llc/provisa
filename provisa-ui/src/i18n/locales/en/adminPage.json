@@ -138,7 +138,9 @@
         "not_a_subnet": "Enter a network in CIDR form, such as 172.30.250.0/24 ({{value}}).",
         "not_an_address": "Enter an IP address ({{value}}).",
         "outside_subnet": "The coordinator's address must be on the engine network ({{subnet}}).",
-        "not_reserved_for_coordinator": "The coordinator's address must be in the lower half of the engine network, past its gateway ({{subnet}})."
+        "not_reserved_for_coordinator": "The coordinator's address must be in the lower half of the engine network, past its gateway ({{subnet}}).",
+        "high_security_audit": "High security mode runs at the Guaranteed audit level.",
+        "audit_log_off": "At the Guaranteed audit level the query audit log must be on."
       },
       "group": {
         "general": "General and HTTP",

@@ -2145,7 +2145,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "Les sociétés mères selon GLEIF",
-        "description": "<strong>CONSOLIDATED_BY</strong> relie chaque entité GLEIF à l'entité qui la consolide directement, du LEI de la filiale au LEI de la mère. Son type est la hiérarchie : HSBC Bank USA remonte par HSBC USA Inc. et deux sociétés holding jusqu'à HSBC Holdings plc."
+        "description": "<strong>CHILD_OF</strong> relie chaque entité GLEIF à l'entité qui la consolide directement, du LEI de la filiale au LEI de la mère. Son type est la hiérarchie : HSBC Bank USA remonte par HSBC USA Inc. et deux sociétés holding jusqu'à HSBC Holdings plc."
       },
       "realcustomersGlobalId": {
         "title": "Le LEI, un identifiant global",

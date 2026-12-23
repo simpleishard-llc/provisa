@@ -87,7 +87,7 @@ impl Adapter {
         let read_from = Pending { replicas: judged.read, ..pending(values.caller, started, 200, Some(said.rows)) };
         let took = read_from.duration;
         if let Some(recorder) = read.recorder.as_deref() {
-            record(recorder, read_from, limits.until).await?;
+            record(recorder, read_from)?;
         }
         Ok((said.rows, took))
     }

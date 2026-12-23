@@ -111,6 +111,7 @@ def _state(rls_by_role: dict[str, RLSContext] | None = None, roles: dict | None 
         },
         rls_contexts=rls_by_role or {},
         federation_engine=_Engine(),
+        model_stamp=1,
     )
 
 

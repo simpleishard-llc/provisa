@@ -11,17 +11,15 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Code, Text } from "@mantine/core";
-import { fetchRelationshipEdges, type RelationshipEdges } from "../../api/entityGraph";
+import { fetchRelationshipEdges, type RelationshipEdge } from "../../api/entityGraph";
 
 type Read = Awaited<ReturnType<typeof fetchRelationshipEdges>>;
 
 /**
- * REQ-2281 (amended 2026-12-01): what a relationship yields as entity edges, on its form. Rules 2
- * and 3 (amended 2026-12-03): an identity feeds entity resolution and yields none; a lookup feeds
- * the referencing entity's attributes and yields none; a hierarchical or related relationship
- * whose ends resolve to entities states edges under each confirmed term edge of the type its kind
- * gives (PART_OF, RELATED_TO), served under its alias or type, and none until a steward confirms
- * one. Read again whenever the relationship (or its kind) is, so a changed kind shows what it
+ * REQ-2281 (amended 2026-12-01): what a relationship yields as entity edges, on its form: an
+ * identity feeds entity resolution and yields none; a lookup feeds the referencing entity's
+ * attributes and yields none; a hierarchical or related relationship whose ends resolve to entities
+ * is an entity edge by itself, under its own name (amended 2026-12-23). Read again whenever the relationship (or its kind) is, so a changed kind shows what it
  * re-derived.
  */
 export function RelationshipEntityEdges({ id, kind }: { id: string; kind?: string }) {
@@ -53,22 +51,16 @@ export function RelationshipEntityEdges({ id, kind }: { id: string; kind?: strin
 function describe(
   t: ReturnType<typeof useTranslation>["t"],
   kind: Read["relation_kind"],
-  edges: RelationshipEdges | null,
+  edges: RelationshipEdge[] | null,
 ) {
   if (kind === "identity") return t("entityGraph.relationshipEdges.identity");
   if (kind === "lookup") return t("entityGraph.relationshipEdges.lookup");
   if (edges === null) return t("entityGraph.relationshipEdges.unresolved");
-  if (edges.state === "unconfirmed")
-    return t("entityGraph.relationshipEdges.unconfirmed", {
-      from: edges.row_entity,
-      to: edges.end_entity,
-      type: edges.term_edge_type,
-    });
   return (
     <>
-      {edges.edges.map((e) => (
+      {edges.map((e) => (
         <span key={`${e.edge_type}:${e.from_entity}:${e.to_entity}`}>
-          {t("entityGraph.relationshipEdges.confirmed", { from: e.from_entity, to: e.to_entity })}{" "}
+          {t("entityGraph.relationshipEdges.states", { from: e.from_entity, to: e.to_entity })}{" "}
           <Code>{e.edge_type}</Code>{" "}
         </span>
       ))}

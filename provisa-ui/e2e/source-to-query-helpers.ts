@@ -120,11 +120,14 @@ export async function fillCheckerConnection(page: Page, backendUrl: string = BAC
 }
 
 /** The (...) More actions button whose menu holds `action`, or null when the action stands in its
- * panel head's row. A head may have more than one (...): the menu names its own. */
+ * row. A panel head and a page header overflow alike (OverflowRow, REQ-2277), and a head may have
+ * more than one (...): the menu names its own. */
 async function menuButtonOf(action: Locator, timeout: number): Promise<Locator | null> {
   const id = await action.evaluate(
     (el) => {
-      const menu = el.closest("[data-testid='panel-actions-menu']");
+      const menu = el.closest(
+        "[data-testid='panel-actions-menu'], [data-testid='page-actions-menu']",
+      );
       return menu === null ? null : menu.getAttribute("aria-labelledby");
     },
     undefined,
@@ -155,7 +158,7 @@ export async function revealHeadAction(action: Locator, timeout = 60000): Promis
   }).toPass({ timeout });
 }
 
-/** Clicks an action of a detail panel's head, in its row or in its (...) menu
+/** Clicks an action of a detail panel's head or a page's header, in its row or in its (...) menu
  * (revealHeadAction). */
 export async function clickHeadAction(action: Locator, timeout = 60000): Promise<void> {
   await expect(async () => {

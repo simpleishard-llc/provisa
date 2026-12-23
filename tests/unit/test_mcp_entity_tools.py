@@ -18,6 +18,7 @@ read as the system only to count them, and never reach the answer by value."""
 
 from __future__ import annotations
 
+import contextlib
 import math
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -664,6 +665,41 @@ _LISTED = {
 }
 
 
+@contextlib.contextmanager
+def _stated(*types: EdgeType, unread: tuple[str, ...] = ()):
+    """``types`` in force, each stated by one column of a table of its own; the caller is served
+    every such column but those stating ``unread``."""
+    rows = [
+        {
+            "edge_type": t.name,
+            "from_entity": t.from_entity,
+            "to_entity": t.to_entity,
+            "table_id": i,
+            "stated_columns": ("ref",),
+        }
+        for i, t in enumerate(types)
+    ]
+    hidden = {r["table_id"] for r in rows if r["edge_type"] in unread}
+    reader = SimpleNamespace(column=lambda table_id, column: table_id not in hidden)
+    with (
+        patch("provisa.entities.mention_edges.in_force", new=AsyncMock(return_value=list(types))),
+        patch("provisa.entities.mention_edges.stating", new=AsyncMock(return_value=rows)),
+        patch("provisa.api.admin.read_rights.reader_for_request", return_value=reader),
+    ):
+        yield
+
+
+async def test_a_relationship_type_the_caller_reads_no_edge_of_is_not_listed():
+    owns = EdgeType("OWNS", "lei", "lei")
+    listed = AsyncMock(return_value={"can_create": False, "entities": [_LISTED]})
+    with (
+        patch("provisa.api.admin.entities_router.list_entities", new=listed),
+        _stated(_PARENT_OF, owns, unread=("OWNS",)),
+    ):
+        answer = await entity_tools.list_entities(_state(), "analyst", _request())
+    assert [t["name"] for t in answer["entities"][0]["relationship_types"]] == ["PARENT_OF"]
+
+
 async def test_list_entities_carries_definitions_rules_and_relationship_types():
     other = EdgeType("SUPPLIES", "duns", "duns")
     with (
@@ -671,10 +707,7 @@ async def test_list_entities_carries_definitions_rules_and_relationship_types():
             "provisa.api.admin.entities_router.list_entities",
             new=AsyncMock(return_value={"can_create": False, "entities": [_LISTED]}),
         ),
-        patch(
-            "provisa.entities.mention_edges.in_force",
-            new=AsyncMock(return_value=[_PARENT_OF, other]),
-        ),
+        _stated(_PARENT_OF, other),
     ):
         answer = await entity_tools.list_entities(_state(), "analyst", _request())
     [lei] = answer["entities"]
@@ -699,7 +732,7 @@ async def test_describe_entity_adds_its_relationship_types():
         patch(
             "provisa.api.admin.entities_router.get_entity", new=AsyncMock(return_value=found)
         ) as get,
-        patch("provisa.entities.mention_edges.in_force", new=AsyncMock(return_value=[_PARENT_OF])),
+        _stated(_PARENT_OF),
     ):
         answer = await entity_tools.describe_entity(_state(), "analyst", _request(), "lei")
     assert get.await_args.args[1] == "lei"

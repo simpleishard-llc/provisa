@@ -453,6 +453,19 @@ relationships:
   via_source_column: pet_id
   via_target_column: vet_id
   via_label_source: fixed
+# The pets a customer asked about: each inquiry names its user and its pet.
+- alias: ASKED_ABOUT
+  cardinality: one-to-many
+  id: users-asked-about-pets
+  relation_kind: related
+  source_column: id
+  source_table_id: users
+  target_column: id
+  target_table_id: pets
+  via_table: inquiries
+  via_source_column: user_id
+  via_target_column: pet_id
+  via_label_source: fixed
 - cardinality: one-to-many
   id: pets-in-playgroups
   relation_kind: related

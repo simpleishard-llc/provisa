@@ -168,7 +168,7 @@ def test_a_demo_whose_entity_cannot_be_built_is_failed_by_name(tier):
         assert time.monotonic() < deadline, (answered.text, tier.dump_stderr_debug()[-6000:])
         time.sleep(2)
     log = tier.dump_stderr_debug()
-    assert "demo template broken: documents not loaded or entities not built: " in log, log[-6000:]
+    assert "demo template broken: entities not built: " in log, log[-6000:]
     assert "refresh of entity 'cow' failed" in log, log[-6000:]
 
 
@@ -210,3 +210,45 @@ def test_a_demo_started_on_its_own_machine_builds_its_entities_as_it_starts(defa
         )
         time.sleep(2)
     assert answered.json()["data"]["sql"], "the vet hub holds no vet"
+
+
+#: Each entity edge the default demo's relationships state, walked by Cypher, and the same pairs
+#: read from the junction table that states it.
+_DEMO_EDGES = {
+    "MATCH (p:Entities:Pet)-[:TREATED_BY]->(v:Entities:Vet) "
+    "RETURN p.displayName AS a, v.displayName AS b": "SELECT p.name AS a, v.name AS b "
+    "FROM pet_store.pet_visits j JOIN pet_store.pets p ON p.id = j.pet_id "
+    "JOIN pet_store.vets v ON v.id = j.vet_id",
+    "MATCH (c:Entities:Customer)-[:ASKED_ABOUT]->(p:Entities:Pet) "
+    "RETURN c.displayName AS a, p.displayName AS b": "SELECT u.name AS a, p.name AS b "
+    "FROM pet_store.inquiries j JOIN pet_store.users u ON u.id = j.user_id "
+    "JOIN pet_store.pets p ON p.id = j.pet_id",
+}
+
+
+def test_cypher_walks_the_default_demos_table_relationships_between_records(default_demo):
+    """REQ-2281 (amended 2026-12-23): no term edge is confirmed; the relationships are the edges."""
+
+    def pairs(path: str, body: dict) -> list[tuple] | None:
+        answered = httpx.post(
+            f"{default_demo.url}{path}",
+            json=body,
+            headers={"X-Provisa-Role": "org_admin"},
+            timeout=120,
+        )
+        if answered.status_code != 200:
+            return None
+        found = answered.json()
+        rows = found["rows"] if path == "/data/cypher" else found["data"]["sql"]
+        return sorted((r["a"], r["b"]) for r in rows)
+
+    started = time.monotonic()
+    for cypher, sql in _DEMO_EDGES.items():
+        stated = pairs("/data/sql", {"sql": sql})
+        assert stated, sql
+        while (walked := pairs("/data/cypher", {"query": cypher})) != stated:
+            assert time.monotonic() - started < _AT_START_S, (
+                walked,
+                default_demo.backend_log()[-6000:],
+            )
+            time.sleep(2)

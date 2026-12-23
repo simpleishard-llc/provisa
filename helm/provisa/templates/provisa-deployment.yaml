@@ -18,6 +18,12 @@ metadata:
     app: provisa
 spec:
   replicas: {{ .Values.provisa.replicaCount }}
+  {{- if and (eq (include "provisa.auditGapsVolume" .) "true") (not .Values.provisa.auditGaps.volume.existingClaim) (ne (include "provisa.auditGapsAccessMode" .) "ReadWriteMany") }}
+  # One node mounts the gap folder's claim: the pod that has it stops before its successor starts,
+  # which may be on another node.
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app: provisa
@@ -29,6 +35,10 @@ spec:
       serviceAccountName: {{ .Release.Name }}-provisa
       securityContext:
         runAsNonRoot: true
+        {{- if eq (include "provisa.auditGapsVolume" .) "true" }}
+        fsGroup: {{ .Values.provisa.auditGaps.volume.fsGroup }}
+        fsGroupChangePolicy: OnRootMismatch
+        {{- end }}
         seccompProfile:
           type: RuntimeDefault
       {{- with .Values.global.imagePullSecrets }}
@@ -197,7 +207,7 @@ spec:
             # The product's on-disk state (a minted master key among it) on a persistent volume.
             - name: PROVISA_DATA_DIR
               value: {{ .Values.encryption.dataVolume.mountPath | quote }}
-            {{- else if .Values.provisa.orgFiles.sharedVolume.enabled }}
+            {{- else if or .Values.provisa.orgFiles.sharedVolume.enabled .Values.provisa.auditGaps.volume.enabled }}
             - name: PROVISA_DATA_DIR
               value: {{ .Values.provisa.orgFiles.sharedVolume.dataDir | quote }}
             {{- end }}
@@ -356,6 +366,13 @@ spec:
             - name: data
               mountPath: {{ .Values.encryption.dataVolume.mountPath }}
             {{- end }}
+            {{- if eq (include "provisa.auditGapsVolume" .) "true" }}
+            # REQ-2410: the data folder is the pod's own, and writable; its audit-gaps folder outlives it.
+            - name: pod-data
+              mountPath: {{ .Values.provisa.orgFiles.sharedVolume.dataDir }}
+            - name: audit-gaps
+              mountPath: {{ .Values.provisa.orgFiles.sharedVolume.dataDir }}/audit-gaps
+            {{- end }}
             {{- if .Values.provisa.orgFiles.sharedVolume.enabled }}
             - name: org-files
               mountPath: {{ printf "%s/orgs" (ternary .Values.encryption.dataVolume.mountPath .Values.provisa.orgFiles.sharedVolume.dataDir .Values.encryption.dataVolume.enabled) }}
@@ -409,6 +426,13 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Values.encryption.dataVolume.existingClaim | default (printf "%s-provisa-data" .Release.Name) }}
+        {{- end }}
+        {{- if eq (include "provisa.auditGapsVolume" .) "true" }}
+        - name: pod-data
+          emptyDir: {}
+        - name: audit-gaps
+          persistentVolumeClaim:
+            claimName: {{ .Values.provisa.auditGaps.volume.existingClaim | default (printf "%s-provisa-audit-gaps" .Release.Name) }}
         {{- end }}
         {{- if .Values.provisa.orgFiles.sharedVolume.enabled }}
         - name: org-files
