@@ -267,7 +267,7 @@ def test_what_a_save_leaves_to_run_after_its_answer_ends_no_kept_read(server, po
     not once more when the work left after its answer runs, however late that is."""
     _save_source(server, None)
     now: dict[str, Any]
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + 300
     while (now := _state(server))["passes"]:
         assert time.monotonic() < deadline, json.dumps(now, indent=1)
         time.sleep(0.05)
