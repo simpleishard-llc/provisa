@@ -328,8 +328,9 @@ class _Plan:
     # it reads, through a view, a Class or a copy too, or that table's source, or its scope is
     # all). A kept read of it would answer without asking (``api.kept_reads.check_answer``); one
     # it was not asked for is kept, and a change of a flag, the scope or the hook moves the model's
-    # epoch, which ends it.
-    approval_asked: bool = False
+    # epoch, which ends it. Required, with no default: a producer that does not say is a type
+    # error, never a plan the hook seems not to cover.
+    approval_asked: bool = field(kw_only=True)
     # REQ-074/REQ-1386 (ops `queries` report): the OTel span attributes for this statement —
     # provisa.table / provisa.domain / provisa.role / provisa.query_text, the attributes
     # TRACE_ATTR_COLS lifts into the trace table the report reads. Minted at the top of the
@@ -3552,10 +3553,9 @@ async def _route_bounded(governed: "_Governed", *, approved: bool = False, **how
         remembered, asked = False, approved
         if not approved:
             governed, remembered, asked = await _approved(governed, state, how.get("building"))
-        plan = await route_governed(governed, **how)
+        plan = await route_governed(governed, approval_asked=asked, **how)
         plan.refuse_moved()  # a kept route is decided without reading the sources again
     plan.approval_remembered = remembered  # REQ-203
-    plan.approval_asked = asked
     plan.scratch = tuple(scratch)
     if how.get("explain") is None:
         plan.row_limit = governed.gov_ctx.row_limit
@@ -3788,6 +3788,7 @@ async def _two_step_plan(
     as_of: str | None,
     audit: Any,
     state: Any,
+    approval_asked: bool,
 ) -> "_Plan":
     """The plan of a write in two steps: its governed read routed as any read, and the
     statement's own record (one audit row, one after-write for its target)."""
@@ -3796,7 +3797,9 @@ async def _two_step_plan(
     read_governed = _step(
         governed, two.read_query(two.template), parsed=two.read_query(governed.parsed), memo={}
     )
-    read = await route_governed(read_governed, params=params, as_of=as_of)
+    read = await route_governed(
+        read_governed, params=params, as_of=as_of, approval_asked=approval_asked
+    )
     read.audit = None  # the statement's one record is the write's
     read.embedded = governed.memo.get("embed")  # REQ-2002: its rows' texts, embedded once read
     read.columns = governed.memo.get("columns")  # REQ-2131: its rows' outputs, computed once read
@@ -3805,6 +3808,7 @@ async def _two_step_plan(
 
     return _Plan(
         route=Route.DIRECT,
+        approval_asked=approval_asked,
         sql=governed.governed_semantic,
         governed_tree=governed.tree,
         source_id=two.target_source,
@@ -3847,7 +3851,13 @@ def _engine_product(state: Any) -> str | None:
 
 
 def _staged_plan(
-    governed: "_Governed", staged: Any, *, params: list | None, as_of: str | None, audit: Any
+    governed: "_Governed",
+    staged: Any,
+    *,
+    params: list | None,
+    as_of: str | None,
+    audit: Any,
+    approval_asked: bool,
 ) -> "_Plan":
     """The plan of a statement run staged: its reads are routed when it runs, the keys a join
     restricts a stage to being known only then; the statement's own record is the plan's."""
@@ -3855,6 +3865,7 @@ def _staged_plan(
 
     return _Plan(
         route=Route.ENGINE,
+        approval_asked=approval_asked,
         sql=governed.governed_semantic,
         source_id="",
         dialect="postgres",
@@ -3935,7 +3946,9 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
         governed = _step(
             run.governed, read_tree, parsed=read_tree.copy(), comment_params=None, memo=memo
         )
-        part = await route_governed(governed, params=given or None, as_of=run.as_of)
+        part = await route_governed(
+            governed, params=given or None, as_of=run.as_of, approval_asked=plan.approval_asked
+        )
         part.audit = None  # the statement's one record is its own
         part.sources_read = plan.sources_read
         return await _step_rows(plan, part, state)
@@ -3990,6 +4003,7 @@ async def _code_write_plan(
     audit: Any,
     state: Any,
     read: Callable[[Any], Coroutine[Any, Any, "_Plan"]],
+    approval_asked: bool,
 ) -> "_Plan":
     """REQ-2100: the plan of a governed write ``tree`` to the code table ``table_id``: its command
     bound, the read it needs planned by ``read`` -- an ordinary read routed by the usual gates,
@@ -4004,6 +4018,7 @@ async def _code_write_plan(
         read_plan.audit = None  # the statement's one record is the write's
     return _Plan(
         route=Route.DIRECT,
+        approval_asked=approval_asked,
         sql=governed.governed_semantic,
         governed_tree=governed.tree,
         source_id=write.table["source_id"],
@@ -4067,6 +4082,7 @@ async def _keyed_write_plan(
     read: Callable[[Any], Coroutine[Any, Any, "_Plan"]],
     route_write: Callable[[Any, list | None], Coroutine[Any, Any, "_Plan"]],
     ctx: Any,
+    approval_asked: bool,
 ) -> "_Plan | None":
     """REQ-039, REQ-1366: the plan of a governed write in two steps (pgwire/keyed_writes.py): its
     key read planned by ``read`` -- the key-read path a code table's write takes -- then each write
@@ -4142,6 +4158,7 @@ async def _keyed_write_plan(
         read_plan.audit = None  # the statement's one record is the write's
     return _Plan(
         route=Route.DIRECT,
+        approval_asked=approval_asked,
         sql=governed.governed_semantic,
         governed_tree=governed.tree,
         source_id=target_source,
@@ -4425,7 +4442,9 @@ async def _run_two_step(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2001
         names = list(answered.column_names)
         statement, values = _merged_rows(two, names, await _merge_types(two.read, names), rows)
         write_governed = _step(two.governed, statement, comment_params=None, memo={})
-        write = await route_governed(write_governed, params=values)
+        write = await route_governed(
+            write_governed, params=values, approval_asked=plan.approval_asked
+        )
         return await _run_plan_terminal(write, state)
     written = 0
     for start in range(0, len(rows), two.batch):
@@ -4440,7 +4459,11 @@ async def _run_two_step(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2001
         statement = two.write()
         statement.set("expression", values)
         write_governed = _step(two.governed, statement, comment_params=None, memo={})
-        write = await route_governed(write_governed, params=[v for r in chunk for v in r])
+        write = await route_governed(
+            write_governed,
+            params=[v for r in chunk for v in r],
+            approval_asked=plan.approval_asked,
+        )
         result = await _run_plan_terminal(write, state)
         # The write's count, as pgwire's command tag reads it (server._write_tag).
         written += result.rowcount if result.rowcount is not None else len(result.rows)
@@ -4459,6 +4482,7 @@ async def route_governed(
     wire_formats: list[int] | None = None,
     route_hint: str | None = None,
     building: str | None = None,
+    approval_asked: bool,
 ) -> _Plan:
     """Stage two of the one pipeline: bind the statement's parameter values, optimize, route and
     build the executable plan. Runs against live state, so it runs once per execution; it accepts
@@ -4561,6 +4585,7 @@ async def route_governed(
         assert _written_table_id is not None
         return _Plan(
             route=Route.DIRECT,
+            approval_asked=approval_asked,
             sql=governed_semantic,
             source_id="",
             dialect="postgres",
@@ -4586,12 +4611,25 @@ async def route_governed(
         # write: refused before any of the plans that carry them out is built.
         raise ValueError("EXPLAIN is only supported for read statements")
     if _staged_read is not None:
-        return _staged_plan(governed, _staged_read, params=params, as_of=as_of, audit=_audit)
+        return _staged_plan(
+            governed,
+            _staged_read,
+            params=params,
+            as_of=as_of,
+            audit=_audit,
+            approval_asked=approval_asked,
+        )
     if _is_mutation and isinstance(_parsed_input, (exp.Insert, exp.Merge)):
         _two = _two_step_write(governed, _written_table_id, state)
         if _two is not None:
             return await _two_step_plan(
-                governed, _two, params=params, as_of=as_of, audit=_audit, state=state
+                governed,
+                _two,
+                params=params,
+                as_of=as_of,
+                audit=_audit,
+                state=state,
+                approval_asked=approval_asked,
             )
     if _is_mutation and isinstance(_parsed_input, exp.Merge):
         # REQ-2001: a MERGE sent whole carries its WHEN NOT MATCHED BY SOURCE THEN DELETE inside
@@ -4610,7 +4648,9 @@ async def route_governed(
             parsed=read_tree,
             memo={},
         )
-        return await route_governed(read_governed, params=params, as_of=as_of)
+        return await route_governed(
+            read_governed, params=params, as_of=as_of, approval_asked=approval_asked
+        )
 
     if _is_mutation and is_code_table(state, _written_table_id):
         assert _written_table_id is not None
@@ -4623,6 +4663,7 @@ async def route_governed(
             audit=_audit,
             state=state,
             read=_read_keys,
+            approval_asked=approval_asked,
         )
     if _is_mutation:
         assert _written_table_id is not None
@@ -4630,7 +4671,9 @@ async def route_governed(
         async def _write_by_key(statement: Any, values: list | None) -> _Plan:
             # A write by key: the governed write's own target, grant and rules, routed as it is.
             write_governed = _step(governed, statement, comment_params=None, memo={})
-            return await route_governed(write_governed, params=values)
+            return await route_governed(
+                write_governed, params=values, approval_asked=approval_asked
+            )
 
         _keyed = await _keyed_write_plan(
             governed,
@@ -4641,6 +4684,7 @@ async def route_governed(
             read=_read_keys,
             route_write=_write_by_key,
             ctx=governed.ctx,
+            approval_asked=approval_asked,
         )
         if _keyed is not None:
             return _keyed
@@ -4724,6 +4768,7 @@ async def route_governed(
                 travel=_travel,
                 result_shape=_result_shape,
                 ctx=ctx,
+                approval_asked=approval_asked,
             )
 
     if explain is not None:
@@ -5105,6 +5150,7 @@ async def route_governed(
             )
         return _Plan(
             route=Route.ENGINE,
+            approval_asked=approval_asked,
             stages=_stages,
             sql=governed_semantic,
             result_shape=_kept_result_shape(
@@ -5260,6 +5306,7 @@ async def route_governed(
             sql_to_run = wrap_explain(sql_to_run, dialect, analyze=explain)
         return _Plan(
             route=decision.route,
+            approval_asked=approval_asked,
             stages=_stages,
             sql=sql_to_run,
             direct=_direct,
@@ -6523,6 +6570,9 @@ async def _pre_keyed_plan(pending: Any, state: Any, role_id: str) -> _Plan | Non
             travel=kept.travel,
             result_shape=kept.result_shape,
             ctx=kept.ctx,
+            # REQ-203: a request is pre-keyed only while no approval hook is set
+            # (``_asks_approval``), so none was asked for it.
+            approval_asked=False,
         )
     return None
 
@@ -6558,6 +6608,7 @@ def _cached_plan(
     travel: Any,
     result_shape: _KeptResultShape,
     ctx: Any,
+    approval_asked: bool,
 ) -> _Plan:
     """The plan of a request answered from the response cache before routing: it names no source
     and carries no executable statement — only what its terminal needs to serve, account and
@@ -6571,6 +6622,7 @@ def _cached_plan(
     assert cache_table_ids is not None, "a cached answer of a read that did not opt in"
     return _Plan(
         route=Route.CACHE,
+        approval_asked=approval_asked,
         sql=governed_sql,
         result_shape=result_shape,
         ctx=ctx,
@@ -8256,11 +8308,11 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 api_compiled=api_compiled,
                 extra_selections=extra_selections,
                 explain=explain,
+                approval_asked=_asked,
             )
         plan.scratch = tuple(_scratch)
         plan.reads_session = _reads_session
         plan.approval_remembered = _remembered  # REQ-203
-        plan.approval_asked = _asked
         if explain is None:  # an EXPLAIN of the statement is no read of its rows and carries none
             plan.row_limit = gov_ctx.row_limit  # REQ-1949
             plan.list_limit = gov_ctx.list_limit  # REQ-005
@@ -8325,9 +8377,9 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 travel=_travel,
                 result_shape=_result_shape,
                 ctx=_ctx,
+                approval_asked=_asked,
             )
             _cached.approval_remembered = _remembered  # REQ-203
-            _cached.approval_asked = _asked
             if _held:
                 # REQ-1910: as on the route, a window opened on one of them covers the request.
                 await extend_trace_scope_to_sources(state, role_id, _sources)
@@ -8956,6 +9008,7 @@ async def _route_compiled(
     api_compiled: Any | None = None,
     extra_selections: dict | None = None,
     explain: bool | None = None,
+    approval_asked: bool,
 ) -> _Plan:
     """The per-call half of the compiled stage: optimization, routing and the plan. ``memo`` is
     the governed statement's own (see :func:`_kept_lowering`). ``as_of`` reads bitemporal views
@@ -9038,6 +9091,7 @@ async def _route_compiled(
                 travel=travel,
                 as_of=as_of,
                 steward_hint=steward_hint,
+                approval_asked=approval_asked,
             )
 
         async def _read_keys(read_tree: Any) -> _Plan:
@@ -9055,6 +9109,7 @@ async def _route_compiled(
                 audit=audit,
                 state=state,
                 read=_read_keys,
+                approval_asked=approval_asked,
             )
         # REQ-039: a write led by WITH on a source that cannot run one, in two steps.
         _keyed = await _keyed_write_plan(
@@ -9066,6 +9121,7 @@ async def _route_compiled(
             read=_read_keys,
             route_write=_routed,
             ctx=ctx,
+            approval_asked=approval_asked,
         )
         if _keyed is not None:
             return _keyed
@@ -9373,6 +9429,7 @@ async def _route_compiled(
             )
         return _Plan(
             route=Route.ENGINE,
+            approval_asked=approval_asked,
             stages=_stages,
             sql=governed_sql,
             result_shape=_kept_result_shape(memo, governed_tree, gov_ctx.table_map, ctx, state),
@@ -9515,6 +9572,7 @@ async def _route_compiled(
             sql_to_run = wrap_explain(sql_to_run, dialect, analyze=explain)
         return _Plan(
             route=decision.route,
+            approval_asked=approval_asked,
             stages=_stages,
             sql=sql_to_run,
             direct=_lowered_direct,

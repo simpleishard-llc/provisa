@@ -55,6 +55,7 @@ async def test_execute_sql_batch_runs_all_in_order_returns_last(monkeypatch):
 
     async def _gar(stmt, role_id, **kw):
         return _pipeline._Plan(
+            approval_asked=False,
             read_table_ids=(),
             route=Route.ENGINE,
             sql=stmt,
@@ -84,6 +85,7 @@ async def test_execute_sql_batch_single_statement(monkeypatch):
 
     async def _gar(stmt, role_id, **kw):
         return _pipeline._Plan(
+            approval_asked=False,
             read_table_ids=(),
             route=Route.ENGINE,
             sql=stmt,
@@ -112,6 +114,7 @@ async def test_govern_batch_final_plan_runs_leading_returns_final(monkeypatch):
 
     async def _gar(stmt, role_id, **kw):
         return _pipeline._Plan(
+            approval_asked=False,
             read_table_ids=(),
             route=Route.ENGINE,
             sql=stmt,
@@ -153,6 +156,7 @@ def _stub_pipeline(monkeypatch, order: list[str], fails: str | None = None):
         if stmt == fails:
             raise PermissionError(f"refused: {stmt}")
         return _pipeline._Plan(
+            approval_asked=False,
             read_table_ids=(),
             route=Route.ENGINE,
             sql=stmt,
