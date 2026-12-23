@@ -16,7 +16,7 @@ use tokio::sync::Notify;
 
 use crate::core::org::locked;
 use crate::core::{Fault, Meter, Named, Recorder, Replica, Run, Servable};
-use crate::http::{Ask, Headers, FAILURE_HEADER};
+use crate::http::{Ask, Headers, Surface, FAILURE_HEADER};
 use crate::json::bindable;
 use crate::rate::Rates;
 
@@ -85,10 +85,22 @@ pub struct Cached {
     pub recorders: Vec<Option<Arc<dyn Recorder>>>,
 }
 
+/// A kept SQL read: its one statement, and what of its answer is the same each time.
+pub struct Statement {
+    pub read: Field,
+    /// What follows the rows: `,"columns":[..],"column_types":[..]`.
+    pub columns: Box<[u8]>,
+    /// The role's own value of each session variable the statement reads, for a caller whose
+    /// session holds none of that name.
+    pub constants: Vec<(Box<str>, Box<str>)>,
+}
+
 /// What answers a kept read.
 pub enum Reads {
     /// Its statements, run.
     Fields(Vec<Field>),
+    /// A SQL request's one statement, run.
+    Statement(Box<Statement>),
     /// The response cache; Python when it keeps no answer now.
     Cached(Cached),
 }
@@ -117,21 +129,25 @@ impl Servable for Served {
     }
 
     fn closed(&self) -> bool {
+        let closed =
+            |field: &Field| field.run.closed() || field.replicas.iter().any(|replica| replica.facts.retired());
         match &self.reads {
-            Reads::Fields(fields) => fields.iter().any(|field| {
-                field.run.closed() || field.replicas.iter().any(|replica| replica.facts.retired())
-            }),
+            Reads::Fields(fields) => fields.iter().any(closed),
+            Reads::Statement(statement) => closed(&statement.read),
             Reads::Cached(_) => false,
         }
     }
 }
 
-/// One org's kept GraphQL reads.
+/// One org's kept reads, every front's.
 pub type Org = crate::core::Org<Served>;
 
 impl Named for Ask<'_> {
     fn stage(&self) -> Stage {
-        Stage::GraphQl
+        match self.surface {
+            Surface::GraphQl => Stage::GraphQl,
+            Surface::Sql => Stage::Sql,
+        }
     }
 
     /// The document without the values written in it (written.rs): texts that differ only in them
@@ -147,6 +163,9 @@ impl Named for Ask<'_> {
         digester.part(b'q', &query[from..]);
         if let Some(operation) = &self.body.operation {
             digester.part(b'o', operation.as_bytes());
+        }
+        if let Some((paged, given)) = self.body.sql {
+            digester.part(b'p', &[paged.into(), given.into()]);
         }
         digester.finish()
     }
@@ -178,12 +197,37 @@ pub struct Secured {
     pub rules: u64,
 }
 
-/// The headers, after its Date, of an answer one of whose headers has a value of its own.
-pub struct ValuedHeaders {
-    /// Before that value and after it.
-    pub own: [Box<[u8]>; 2],
-    /// For a page of another origin: before the value, between the two, and after the origin.
-    pub to_origin: [Box<[u8]>; 3],
+/// A stretch of an answer's headers as they are sent, or the place of a value of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    Text(Box<[u8]>),
+    /// The document's length, in bytes.
+    Length,
+    /// How old the response cache's answer is, in seconds.
+    Age,
+    /// What the answer says of itself (`X-Provisa-Warnings`).
+    Warned,
+    /// The page of another origin it goes to.
+    Origin,
+}
+
+/// An answer's headers after its Date: to its own origin's client, and to a page of another.
+#[derive(Clone)]
+pub struct Written {
+    pub own: Arc<[Piece]>,
+    pub to_origin: Arc<[Piece]>,
+}
+
+/// How one front's requests are answered.
+#[derive(Clone)]
+pub struct Answers {
+    pub timeout: Duration,
+    pub headers: Written,
+    /// Those of an answer the response cache gave, which says how old it is; None for a front
+    /// that keeps no such read.
+    pub hit: Option<Written>,
+    /// Those of an answer that says something of itself.
+    pub warned: Written,
 }
 
 /// Everything a request is served with, published whole.
@@ -194,29 +238,32 @@ pub struct Front {
     /// Each org served here, with the model stamp its runtime was loaded at.
     pub orgs: HashMap<Arc<str>, (Arc<Org>, u64)>,
     pub anonymous: Arc<str>,
-    pub timeout: Duration,
+    /// `Surface::GraphQl`'s, then `Surface::Sql`'s.
+    pub answers: [Answers; 2],
     /// Whether an answer has a Date.
     pub dated: bool,
     /// The rows Python reads of a statement before it answers: one that fails within them fails
     /// the request, so nothing of an answer is sent before they are past.
     pub batch_rows: u64,
-    /// An answer's headers after its Date.
-    pub headers: Box<[u8]>,
-    /// Those for a page of another origin, before and after the origin itself.
-    pub origin_headers: (Box<[u8]>, Box<[u8]>),
-    /// Those of an answer the response cache gave, which says how old it is.
-    pub hit_headers: ValuedHeaders,
-    /// Those of an answer that says something of itself (`X-Provisa-Warnings`).
-    pub warned_headers: ValuedHeaders,
     pub access_log: bool,
     /// Where this worker counts each role's requests, Python's own path's too.
     pub rates: Arc<Rates>,
+}
+
+impl Front {
+    pub fn answers(&self, surface: Surface) -> &Answers {
+        match surface {
+            Surface::GraphQl => &self.answers[0],
+            Surface::Sql => &self.answers[1],
+        }
+    }
 }
 
 /// A served request, for the server's access log.
 #[derive(Debug, PartialEq, Eq)]
 pub struct LogLine {
     pub client: SocketAddr,
+    pub path: &'static str,
     pub status: u16,
 }
 
@@ -388,7 +435,34 @@ mod tests {
 
     fn with<T>(query: &str, then: impl FnOnce(&Ask<'_>) -> T) -> T {
         let sent = body(query);
-        then(&Ask::of(&[], json::body(sent.as_bytes()).unwrap()).unwrap())
+        then(&Ask::of(Surface::GraphQl, &[], sent.as_bytes()).unwrap())
+    }
+
+    fn asked<T>(sent: &str, then: impl FnOnce(&Ask<'_>) -> T) -> T {
+        then(&Ask::of(Surface::Sql, &[("content-type", "application/json")], sent.as_bytes()).unwrap())
+    }
+
+    #[test]
+    fn a_statement_s_bound_values_share_one_plan() {
+        let org = org();
+        let sent = |id: &str, zone: &str| format!(r#"{{"sql":"s","params":[{id},{zone}]}}"#);
+        assert!(asked(&sent("5", "\"z\""), |ask| org.keep(ask, "r", vec!["$1".into()], plan())));
+        assert!(asked(&sent("7", "\"z\""), |ask| org.find(ask, "r")).is_some());
+        for other in [
+            sent("\"7\"", "\"z\""),
+            sent("7.5", "\"z\""),
+            sent("7", "\"y\""),
+            r#"{"sql":"s","params":[5,"z"],"paged":true}"#.into(),
+            r#"{"sql":"s","params":[5]}"#.into(),
+            r#"{"sql":"s"}"#.into(),
+            r#"{"sql":"t","params":[5,"z"]}"#.into(),
+        ] {
+            assert!(asked(&other, |ask| org.find(ask, "r")).is_none(), "{other}");
+        }
+        assert!(asked(&sent("5", "\"z\""), |ask| org.find(ask, "q")).is_none());
+        // The same words of another front are another document.
+        assert!(asked(r#"{"sql":"{ a }"}"#, |ask| org.keep(ask, "r", vec![], plan())));
+        assert!(with("{ a }", |ask| org.find(ask, "r")).is_none());
     }
 
     const BY_ID: &str = "{ a(where: {id: {_eq: VALUE}, zone: {_neq: \"z\"}}) { id } }";

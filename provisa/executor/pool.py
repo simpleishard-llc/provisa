@@ -61,6 +61,53 @@ def _opened_with(driver: DirectDriver) -> tuple[str, int]:
     return ("source driver", id(driver))
 
 
+async def connected(
+    source_id: str,
+    source_type: str,
+    host: str,
+    port: int,
+    database: str,
+    user: str,
+    password: str,
+    min_size: int,
+    max_size: int,
+    use_pgbouncer: bool = False,
+    pgbouncer_port: int = 6432,
+    extra: dict[str, str] | None = None,
+) -> DirectDriver:
+    """A driver of ``source_type`` connected to ``source_id``'s database, for whoever holds it to
+    close (:func:`close_connected`). The arguments are :meth:`SourcePool.add`'s."""
+    driver = create_driver(source_type, use_pgbouncer=use_pgbouncer)
+    driver.bind_source(source_id)  # REQ-2000
+    driver.configure(extra or {})  # warehouse drivers read federation_hints; RDBMS drivers no-op
+    connect_port = pgbouncer_port if use_pgbouncer else port
+    from provisa.transpiler.router import CODE_SOURCES
+
+    if driver.names_own_destination:
+        host = ""  # REQ-2191: checked and pinned by the driver, at the URL it connects to
+    # REQ-2100: a code source's driver dials nothing; its worker is started on first call.
+    elif host and source_type not in CODE_SOURCES:
+        # REQ-2006: checked at the connection itself, whatever the row said when saved --
+        # the name may resolve elsewhere by now.
+        from provisa.security.sandbox_egress import pin_host
+
+        host = pin_host(host, connect_port, source_type)  # at the address checked
+    # REQ-2087: what the pool signs in with stays matched by central redaction until the
+    # pool closes, as does a token its driver obtains to connect.
+    with redaction.held_for(_opened_with(driver)):
+        note_entered({"username": user, "password": password, **(extra or {})}, stored=True)
+        await driver.connect(host, connect_port, database, user, password, min_size, max_size)
+    return driver
+
+
+async def close_connected(driver: DirectDriver) -> None:
+    """Close a driver :func:`connected` made."""
+    try:
+        await driver.close()
+    finally:
+        redaction.release(_opened_with(driver))
+
+
 class SourcePool:  # REQ-052, REQ-053
     """Manages DirectDriver instances keyed by source_id.
 
@@ -115,30 +162,20 @@ class SourcePool:  # REQ-052, REQ-053
             # Re-check under the lock: a peer may have added it while we awaited entry.
             if source_id in self._drivers:
                 return
-            driver = create_driver(source_type, use_pgbouncer=use_pgbouncer)
-            driver.bind_source(source_id)  # REQ-2000
-            driver.configure(
-                extra or {}
-            )  # warehouse drivers read federation_hints; RDBMS drivers no-op
-            connect_port = pgbouncer_port if use_pgbouncer else port
-            from provisa.transpiler.router import CODE_SOURCES
-
-            if driver.names_own_destination:
-                host = ""  # REQ-2191: checked and pinned by the driver, at the URL it connects to
-            # REQ-2100: a code source's driver dials nothing; its worker is started on first call.
-            elif host and source_type not in CODE_SOURCES:
-                # REQ-2006: checked at the connection itself, whatever the row said when saved --
-                # the name may resolve elsewhere by now.
-                from provisa.security.sandbox_egress import pin_host
-
-                host = pin_host(host, connect_port, source_type)  # at the address checked
-            # REQ-2087: what the pool signs in with stays matched by central redaction until the
-            # pool closes, as does a token its driver obtains to connect.
-            with redaction.held_for(_opened_with(driver)):
-                note_entered({"username": user, "password": password, **(extra or {})}, stored=True)
-                await driver.connect(
-                    host, connect_port, database, user, password, min_size, max_size
-                )
+            driver = await connected(
+                source_id,
+                source_type,
+                host,
+                port,
+                database,
+                user,
+                password,
+                min_size,
+                max_size,
+                use_pgbouncer,
+                pgbouncer_port,
+                extra,
+            )
             from provisa.vector.capability import detect_vector_capability
 
             if driver.dialect is not None:
@@ -155,10 +192,7 @@ class SourcePool:  # REQ-052, REQ-053
             model_epochs.moved()  # REQ-2404
 
     async def _close(self, driver: DirectDriver) -> None:
-        try:
-            await driver.close()
-        finally:
-            redaction.release(_opened_with(driver))
+        await close_connected(driver)
 
     async def add_driver(
         self, source_id: str, driver: DirectDriver, dialect: str, *, made_at: int

@@ -249,3 +249,51 @@ async def test_the_build_pass_does_not_wait_for_the_first_builds(monkeypatch, or
     finally:
         release.set()
     assert await asyncio.to_thread(ended.wait, 10)
+
+
+@pytest.mark.parametrize(
+    ("org_id", "from_image", "starts"),
+    [
+        ("sbxtplhasuramigration", True, False),
+        ("sbxtplhasuramigration", False, True),
+        ("sbxf137deb38634", True, True),
+    ],
+    ids=["imported-template", "template-prepared-here", "sandbox"],
+)
+async def test_an_imported_templates_runtime_build_starts_no_entity_view_build(
+    monkeypatch, org_id, from_image, starts
+):
+    """The first open of a demo carrying a replica builds the imported template's runtime, whose
+    registry holds each entity view stale: the template's record says they are built, and the open
+    copies it next. Built again by that runtime's after-answer pass, a view was 'refreshing' as
+    the open read its record and the visitor was answered 500 (hasuramigration:
+    entity_links__crm, integration run 51322966846). A tier that prepares its templates itself
+    rebuilds their model, records and all, so there the pass still builds them (REQ-2006)."""
+    from provisa.api import app, demo_templates, rebuild_trace
+    from provisa.mv import transform_view_rules, view_rebuild
+    from provisa.reference_library import domain_tables
+
+    async def nothing(state):
+        return []
+
+    started: list[object] = []
+    monkeypatch.setattr(view_rebuild, "rebuild_redefined", nothing)
+    monkeypatch.setattr(transform_view_rules, "rebuild_for_rules", nothing)
+    monkeypatch.setattr(domain_tables, "first_builds", nothing)
+    monkeypatch.setattr(views, "start_first_builds", started.append)
+    monkeypatch.setattr(demo_templates, "from_image", lambda: from_image)
+
+    steps = app._after_answer_steps(
+        runtime=SimpleNamespace(role_build_inputs=None, org_id=org_id),
+        env="prod",
+        announce=False,
+        checked={},
+        names=None,
+        build=None,
+    )
+    token = set_current_org(org_id)
+    try:
+        await steps[rebuild_trace.VIEW_REBUILDS]()
+    finally:
+        reset_current_org(token)
+    assert bool(started) is starts

@@ -44,8 +44,10 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import (
     LINK_COLUMNS,
     MAX_ROUNDS,
+    STEWARDS_ALIAS,
     BuildTargets,
     Resolution,
+    alias_side,
     broader_statements,
     observation_select,
     observation_store_statements,
@@ -222,6 +224,7 @@ class EntityStore(Protocol):
     def schema(self, schema_name: str) -> exp.Table: ...
     async def prepare(self) -> None: ...
     async def run(self, statement: exp.Expr) -> None: ...
+    async def publish(self, statements: Sequence[exp.Expr]) -> None: ...
     async def read(self, statement: exp.Expr) -> list[tuple]: ...
     @property
     def takes_arrow(self) -> bool: ...
@@ -313,6 +316,13 @@ class EngineStore(_Addressed):
         event loop: one may hold a batch of rows (REQ-2404)."""
         physical = await asyncio.to_thread(self._runtime.engine_physical, statement)
         await run_as_system(self._runtime, physical, self._reason)
+
+    async def publish(self, statements: Sequence[exp.Expr]) -> None:
+        """Run ``statements``, which replace rows a reader is served, each as :meth:`run` does:
+        the engine writes its store a statement at a time, as a materialized view's refresh on it
+        does (``mv.refresh``)."""
+        for statement in statements:
+            await self.run(statement)
 
     @property
     def takes_arrow(self) -> bool:
@@ -418,6 +428,15 @@ class BrokerStore(_Addressed):
         """``statement``, a PostgreSQL-dialect tree, written as DuckDB SQL with no text read, off
         the event loop."""
         await asyncio.to_thread(lambda: self._broker.execute(self._duckdb(statement)))
+
+    async def publish(self, statements: Sequence[exp.Expr]) -> None:
+        """Run ``statements``, which replace rows a reader is served, under one lock hold of the
+        broker, as a materialized view's refresh writes its rows there (``write_mv``): a reader
+        is served the rows before them or those after, never the entity with its rows deleted and
+        the new ones not yet written."""
+        await asyncio.to_thread(
+            lambda: self._broker.execute_all([self._duckdb(s) for s in statements])
+        )
 
     #: DuckDB reads an Arrow batch itself (REQ-990).
     takes_arrow = True
@@ -606,7 +625,7 @@ async def _resolve(resolution: Resolution, store: EntityStore) -> None:
         else:
             raise resolution.not_converged()
         statements = resolution.next_stage()
-    await _run(store, resolution.finish())
+    await store.publish(resolution.finish())
 
 
 async def refresh_observations(
@@ -689,6 +708,7 @@ async def refresh_plan(
             feeding,
             now=now,
             found=plan.found,
+            untold=plan.untold,
         )
         await _resolve(resolution, store)
     except Exception as exc:
@@ -715,8 +735,8 @@ async def map_broader(
                 continue
             existing = [d for d in sorted(plan.domains) if await store.exists(link_table(d))]
             theirs = [d for d in sorted(other.domains) if await store.exists(link_table(d))]
-            await _run(
-                store, broader_statements(plan.entity, other.entity, existing, theirs, targets)
+            await store.publish(
+                broader_statements(plan.entity, other.entity, existing, theirs, targets)
             )
 
 
@@ -782,6 +802,14 @@ async def refresh_edges(
                 for d in sorted(domains)
                 if await store.exists(link_table(d))
             ]
+        alias_tables = {
+            entity: [
+                _node(store, aliases_table(d))
+                for d in sorted(domains)
+                if await store.exists(aliases_table(d))
+            ]
+            for entity, domains in plan.feeding.items()
+        }
         for domain_id in sorted(building):
             mine = [d for d in plan.signalled if d.domain_id == domain_id]
             signal = await signals(domain_id, mine)
@@ -800,18 +828,19 @@ async def refresh_edges(
                 book.edge_tokens.pop(domain_id, None)
             else:
                 book.edge_tokens[domain_id] = token
-            for statement in edge_statements(
+            stated = edge_statements(
                 plan.sources,
                 domain_id,
                 edge_table=_node(store, edge_table(domain_id)),
                 obs_table=_node(store, obs),
                 link_tables=link_tables,
+                entities=plan.entities,
+                alias_tables=alias_tables,
                 exclusions=plan.exclusions,
                 hub_exclusions=plan.hub_exclusions,
-            ):
-                await store.run(statement)
+            )
             scanned = mentions_table(domain_id)
-            for statement in mention_statements(
+            mentioned = mention_statements(
                 plan.mentions,
                 domain_id,
                 edge_table=_node(store, edge_table(domain_id)),
@@ -820,8 +849,8 @@ async def refresh_edges(
                 link_tables=link_tables,
                 exclusions=plan.exclusions,
                 hub_exclusions=plan.hub_exclusions,
-            ):
-                await store.run(statement)
+            )
+            await store.publish([*stated, *mentioned])
         gone = book.edge_fed - plan.domains if only is None else set()
         for domain_id in sorted(gone):
             table = edge_table(domain_id)
@@ -891,6 +920,22 @@ def _store_read(
     statement = select([col(c) for c in columns], _node(store, table), where=where)
     listed = [col(c) for c in order]
     return ordered(statement, listed) if listed else statement
+
+
+async def held_sources(store: EntityStore, entity_name: str) -> set[str]:
+    """REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every source a row of
+    ``entity_name``'s hub or values table names (``display_source``, ``source_ref``), retired
+    rows' included: what a reader's view of them is judged by."""
+    out: set[str] = set()
+    for table, column in (
+        (hub_table(entity_name), "display_source"),
+        (values_table(entity_name), "source_ref"),
+    ):
+        if not await store.exists(table):
+            continue
+        rows = await store.read(select([col(column)], _node(store, table), distinct=True))
+        out |= {str(ref) for (ref,) in rows if ref is not None}
+    return out
 
 
 async def read_links(store: EntityStore, entity_name: str, domains: list[str]) -> list[Link]:
@@ -1133,7 +1178,8 @@ async def read_column_aliases(
 ) -> list[dict]:
     """REQ-2281 (amended 2026-12-03): ``entity_name``'s column aliases in the column alias tables
     of ``domains`` that stand in the store, each with the name it maps to, its column, a spelling
-    of it and whether it maps to two different names (resolving to neither). Read as the system;
+    of it, whether it maps to two different names (resolving to neither) and whether a steward's
+    alias alone gives that name (``stewards``). Read as the system;
     the caller names only the domains its reader reaches."""
     out: list[dict] = []
     for domain_id in domains:
@@ -1144,7 +1190,15 @@ async def read_column_aliases(
             _store_read(
                 store,
                 table,
-                ("alias", "canonical", "source_table", "source_column", "raw_value", "conflict"),
+                (
+                    "alias",
+                    "canonical",
+                    "source_table",
+                    "source_column",
+                    "raw_value",
+                    "conflict",
+                    "source_ref",
+                ),
                 _of_entity(entity_name),
                 ("alias", "canonical", "source_table", "source_column"),
             )
@@ -1159,7 +1213,8 @@ async def read_column_aliases(
                 "column_name": column_name,
                 "raw_value": raw,
                 "conflict": bool(conflict),
+                "stewards": alias_side(ref) == STEWARDS_ALIAS,
             }
-            for alias, canonical, table_name, column_name, raw, conflict in rows
+            for alias, canonical, table_name, column_name, raw, conflict, ref in rows
         )
     return out

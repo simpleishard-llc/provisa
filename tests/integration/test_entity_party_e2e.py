@@ -320,15 +320,21 @@ def test_the_display_name_and_reference_identifier_are_the_canonical_sources(par
         assert (row["display_source"], row["display_reason"]) == ("gleif.legal_name", "canonical")
     values = _sql(
         party,
-        "SELECT hub_key, role, key_space, value, reference FROM entities.party__values "
-        "ORDER BY hub_key, role, key_space, value",
+        "SELECT hub_key, role, key_space, value, source_ref, reference "
+        "FROM entities.party__values ORDER BY hub_key, role, key_space, value, source_ref",
     )
     alphabet = hub["ALPHABET INC"]["hub_key"]
+    # REQ-2281 (amended 2026-12-14): a value is seen by who reads the column it came from, so a
+    # name two columns hold is a value of each.
     assert [
-        (v["role"], v["key_space"], v["value"], v["reference"])
+        (v["role"], v["key_space"], v["value"], v["source_ref"], v["reference"])
         for v in values
         if v["hub_key"] == alphabet
-    ] == [("identifier", "lei", _ALPHABET_LEI, True), ("name", None, "alphabet", False)]
+    ] == [
+        ("identifier", "lei", _ALPHABET_LEI, "gleif.lei", True),
+        ("name", None, "alphabet", "customers.name", False),
+        ("name", None, "alphabet", "gleif.legal_name", False),
+    ]
     # A key column is never a value of the hub.
     assert {v["role"] for v in values} == {"identifier", "name"}
 
@@ -580,15 +586,25 @@ def test_rest_and_jsonapi_read_each_sources_rows_from_the_hub(party):
     assert len(document["included"]) == 4, document["included"]
 
 
+def _reached_names(rows: list[dict], field: str) -> list[str]:
+    """The names of the rows ``field`` reaches from each hub row, all together."""
+    return sorted(r["name"] for row in rows for r in row[field])
+
+
 def test_a_reader_of_the_crm_alone_reaches_the_customers_and_not_gleif(party):
     # REQ-2426: a source the reader cannot read is left out, and the query from the hub runs.
     hub, reached = _hub_fields(party, "carla")
     assert set(reached) == {"customers"}, reached
     customers = reached["customers"]
-    rows = _graphql(party, "carla", f"{{ {hub} {{ display_name {customers} {{ name }} }} }}")[hub]
-    assert {r["display_name"]: [c["name"] for c in r[customers]] for r in rows} == {
-        "ALPHABET INC": ["Alphabet Inc."],
-        "GOOGLE LLC": ["Google LLC"],
+    # REQ-2281 (amended 2026-12-23): each party's name is GLEIF's, so its hub row is served
+    # without it, with the customers it reaches.
+    query = f"{{ {hub} {{ display_name {customers} {{ name }} }} }}"
+    seen, whole = _graphql(party, "carla", query)[hub], _graphql(party, "steward", query)[hub]
+    assert [r["display_name"] for r in seen] == [None, None]
+    assert _reached_names(seen, customers) == _reached_names(whole, customers) != []
+    assert {r["display_name"] for r in whole} == {
+        "ALPHABET INC",
+        "GOOGLE LLC",
     }
     edges = _sparql_edges(party, "carla")
     assert "HAS_CUSTOMER" in edges

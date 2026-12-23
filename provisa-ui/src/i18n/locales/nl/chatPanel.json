@@ -60,6 +60,14 @@
       "later": "nu niet, later",
       "change": "pas het aan",
       "delete": "verwijder het"
+    },
+    "plan": {
+      "label": "Plan van Polly",
+      "pending": "Niet begonnen",
+      "running": "Bezig",
+      "done": "Klaar",
+      "failed": "Mislukt",
+      "unfinished": "Niet afgerond"
     }
   }
 }

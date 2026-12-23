@@ -16,6 +16,9 @@
 // (a step that only ran tools) draws no row, except the live last one while Polly answers, which
 // shows her working mark (ChatWorkingMark, animated: amended 2026-12-19). Consecutive rows by one
 // author show the avatar once, on the first; the rest keep its room so the text column holds.
+//
+// REQ-2455: Polly's plan is drawn at the head of the message that first showed it. Its live region
+// is on every message of hers, there before a plan is, so a screen reader announces the plan too.
 
 import { ActionIcon, Box, CopyButton, Group } from "@mantine/core";
 import { Check, Copy } from "lucide-react";
@@ -26,6 +29,7 @@ import { ChatArtifact } from "./ChatArtifact";
 import { CHAT_AVATAR_SIZE, ChatAvatar } from "./ChatAvatar";
 import type { ChatAuthor } from "./chatAuthor";
 import { MarkdownLink } from "./DocsLink";
+import { ChatPlan } from "./ChatPlan";
 import { ChatWorkingMark } from "./ChatWorkingMark";
 import { Tip } from "./Tip";
 import { WRAP } from "./chatWrap";
@@ -48,7 +52,10 @@ type Props = {
 export function ChatMessageList({ messages, busy, me }: Props) {
   const shown = messages
     .map((m, i) => ({ m, i, live: busy && i === messages.length - 1 }))
-    .filter(({ m, live }) => m.text !== "" || (m.artifacts?.length ?? 0) > 0 || live);
+    .filter(
+      ({ m, live }) =>
+        m.text !== "" || (m.artifacts?.length ?? 0) > 0 || m.plan !== undefined || live,
+    );
   return shown.map(({ m, i, live }, k) => (
     <Group key={i} data-testid="chat-message" align="flex-start" gap={6} wrap="nowrap" mb="sm">
       {k === 0 || shown[k - 1].m.role !== m.role ? (
@@ -73,6 +80,11 @@ export function ChatMessageList({ messages, busy, me }: Props) {
           fontSize: "var(--mantine-font-size-xs)",
         }}
       >
+        {m.role === "assistant" && (
+          <div aria-live="polite" data-testid="chat-plan-region">
+            {m.plan && <ChatPlan plan={m.plan} />}
+          </div>
+        )}
         {m.text ? (
           <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
             {m.text}

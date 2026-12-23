@@ -14,7 +14,7 @@
 
 import type { Page, TestInfo } from "@playwright/test";
 import { test, expect } from "./coverage";
-import { openListRowDetail, openTablesPage } from "./source-to-query-helpers";
+import { openListRowDetail, openTablesPage, clickHeadAction } from "./source-to-query-helpers";
 
 const NAME = "e2e_species_breed";
 const EXPRESSION = "species || ' ' || breed_name";
@@ -43,8 +43,7 @@ async function openPetsColumns(page: Page) {
 
 async function edit(page: Page) {
   const editBtn = page.getByTestId("table-read-view-edit").first();
-  await editBtn.waitFor({ timeout: 10000 });
-  await editBtn.click();
+  await clickHeadAction(editBtn, 10000);
   await page.getByTestId("table-edit-save").waitFor({ timeout: 15000 });
   await page.getByTestId("table-section-columns").click();
 }

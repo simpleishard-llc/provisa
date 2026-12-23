@@ -249,6 +249,7 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     table_name  TEXT NOT NULL,
     alias       TEXT,
     root_fields JSONB NOT NULL DEFAULT '{}',  -- REQ-194, REQ-627: Hasura custom root field -> its name
+    log         JSONB,  -- REQ-2451: the log it holds: {kind, describes, mapping}; NULL = none of its own
     description TEXT,
     cache_ttl   INTEGER,
     role_ttl    JSONB NOT NULL DEFAULT '{}',  -- REQ-1907: role -> TTL seconds; effective = max(cache_ttl, role_ttl)
@@ -334,6 +335,8 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS computed_columns JSONB NO
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS gql_naming_convention TEXT;
 -- REQ-194, REQ-627: Hasura custom root field -> its name.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS root_fields JSONB NOT NULL DEFAULT '{}';
+-- REQ-2451: the log a table holds.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS log JSONB;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS mv_hold_on_failing_checks BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS approval_hook BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS hot BOOLEAN;
@@ -1519,6 +1522,10 @@ ALTER TABLE entities ADD COLUMN IF NOT EXISTS alias_lists JSONB NOT NULL DEFAULT
 -- [{table_id, golden_column, system_column, source_table_column, key_column,
 --   mappings: [{system, source_table, table_id, separator, columns}]}].
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS crosswalks JSONB NOT NULL DEFAULT '[]';
+-- REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every column the entity's builds
+-- have read values from, kept after it stops feeding the entity, so a value of a retired hub row is
+-- still judged by the column it came from: [{ref, table_id, column_name}].
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS value_sources JSONB NOT NULL DEFAULT '[]';
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is
@@ -1651,9 +1658,26 @@ CREATE TABLE IF NOT EXISTS text_entity_names (
     decided_by    TEXT,
     decided_at    TIMESTAMPTZ,
     first_found   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    text_recorded BOOLEAN NOT NULL DEFAULT FALSE,
     tenant_id     UUID,
     PRIMARY KEY (entity, norm_value),
     CONSTRAINT text_entity_names_one_decision CHECK (NOT (approved AND rejected))
+);
+-- REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): whether the text the name was found in
+-- is among its entity's text_entity_sources. A name found before texts were recorded came from a text
+-- not known, so it is shown to nobody until a scan finds it again.
+ALTER TABLE text_entity_names ADD COLUMN IF NOT EXISTS text_recorded BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every text column a built-in text
+-- entity's found names were read from (each a scan found one in, and those scanned at each build),
+-- kept after the column is no longer scanned: a found name records no text it was found in, so it is judged by every
+-- one of them.
+CREATE TABLE IF NOT EXISTS text_entity_sources (
+    entity      TEXT NOT NULL,
+    table_id    INTEGER NOT NULL,
+    column_name TEXT NOT NULL,
+    tenant_id   UUID,
+    PRIMARY KEY (entity, table_id, column_name)
 );
 
 -- REQ-2282: a found ontology edge, aggregated from the row-level mentions of one scanned text

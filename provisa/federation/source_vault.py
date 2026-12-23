@@ -40,10 +40,18 @@ def names_org_secret(source: Any) -> bool:
         if isinstance(value, str) and _ORG_SECRET_REF in value:
             return True
     for name in _CONNECTION_MAPS:
-        for value in (getattr(source, name, None) or {}).values():
-            if isinstance(value, str) and _ORG_SECRET_REF in value:
-                return True
+        if _refers(getattr(source, name, None)):
+            return True
     return False
+
+
+def _refers(value: Any) -> bool:
+    """Whether ``value``, or a value within it (a log's own credential, REQ-2451), is one."""
+    if isinstance(value, dict):
+        return any(_refers(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_refers(v) for v in value)
+    return isinstance(value, str) and _ORG_SECRET_REF in value
 
 
 @asynccontextmanager

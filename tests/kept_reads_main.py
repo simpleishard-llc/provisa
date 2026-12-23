@@ -29,12 +29,13 @@ from starlette.routing import Route, Router
 import main
 from provisa import otel_compat
 from provisa.api import build_after_answer, http_graphql, otel_setup
-from provisa.core import model_epochs
+from provisa.core import egress, model_epochs
 
 # Why a read was not kept, in the server's log.
-_why = logging.getLogger("provisa.api.http_graphql")
-_why.setLevel(logging.DEBUG)
-_why.addHandler(logging.StreamHandler())
+for _front in ("http_graphql", "http_sql"):
+    _why = logging.getLogger(f"provisa.api.{_front}")
+    _why.setLevel(logging.DEBUG)
+    _why.addHandler(logging.StreamHandler())
 
 # PyDLL keeps the GIL through the call, as no Python code can.
 _usleep = ctypes.PyDLL(None).usleep
@@ -170,12 +171,32 @@ otel_setup.query_counter = _counted
 otel_compat.register_query_instruments(_counted, _counted)
 
 
-async def _signals(_request: Request) -> JSONResponse:
-    """The GraphQL requests' server spans, newest first, and what was counted."""
+async def _signals(request: Request) -> JSONResponse:
+    """The server spans of the requests to ``path`` (GraphQL's when it names none), newest first,
+    and what was counted."""
+    name = f"POST {request.query_params.get('path', '/data/graphql')}"
     # REQ-2442: a span is put in the recent-spans view off the request path, after its response.
     assert otel_setup.spans_handed_on()
-    spans = [s for s in otel_setup.span_buffer.recent() if s["name"] == "POST /data/graphql"]
+    spans = [s for s in otel_setup.span_buffer.recent() if s["name"] == name]
     return JSONResponse({"spans": spans, "counted": _counted.given})
+
+
+#: The bytes each org's answers were metered as (REQ-1452), by either path, since the start.
+_metered: collections.Counter[str] = collections.Counter()
+_report = egress.report
+
+
+def _recorded_report(org_id: str | None, n_bytes: int) -> None:
+    if org_id is not None:
+        _metered[org_id] += n_bytes
+    _report(org_id, n_bytes)
+
+
+egress.report = _recorded_report
+
+
+async def _egress(_request: Request) -> JSONResponse:
+    return JSONResponse(_metered)
 
 
 _OWN = Router(
@@ -186,6 +207,7 @@ _OWN = Router(
         Route("/test/watcher", _watcher, methods=["PUT"]),
         Route("/test/scratch", _scratch),
         Route("/test/signals", _signals),
+        Route("/test/egress", _egress),
         Route("/test/setting", _setting, methods=["PUT"]),
         Route("/test/approval-hook", _approval_hook, methods=["PUT"]),
         Route("/test/plan", _plan, methods=["GET", "PUT"]),

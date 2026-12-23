@@ -611,6 +611,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     role_ttl: list[RoleTtlType] = strawberry.field(default_factory=list)
     # REQ-194, REQ-627: the custom root fields a Hasura import kept, edited in the table form.
     root_fields: RootFieldsType = strawberry.field(default_factory=RootFieldsType)
+    # REQ-2451: the log the table holds: {kind, describes, mapping}; null = none of its own.
+    log: JsonScalar | None = None
     # REQ-318: what reads the table page by page ("endpoint" | "connection"), null when nothing
     # does; its declared paging; and the operator's graphql_remote.max_rows a connection table's
     # own bound may only lower.
@@ -1853,6 +1855,7 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     gql_naming_convention: str | None = strawberry.UNSET
     role_ttl: list[RoleTtlInput] | None = strawberry.UNSET  # REQ-1907: the whole list
     root_fields: RootFieldsInput | None = strawberry.UNSET  # REQ-194, REQ-627: the whole set
+    log: JsonScalar | None = strawberry.UNSET  # REQ-2451: {kind, describes, mapping}; null = none
     approval_hook: bool | None = strawberry.UNSET  # REQ-204: the approval hook is asked for it
     replicate: int | None = strawberry.UNSET  # REQ-826: null inherits the source's value
     write_grants: list[WriteGrantInput] | None = strawberry.UNSET  # REQ-2074: the whole set

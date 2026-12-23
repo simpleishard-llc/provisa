@@ -14,7 +14,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from provisa.logparse.base import Column, FileContext, Format, ParseError
+from provisa.logparse.base import Column, ColumnType, FileContext, Format, ParseError
 from provisa.logparse.formats import RegexFormat
 from provisa.logparse.presets._shared import JsonFormat, utc
 
@@ -43,36 +43,113 @@ def _pg_time(stamp: str, ctx: FileContext) -> datetime:
     return value.replace(tzinfo=ctx.mtime.tzinfo)
 
 
-# --- PostgreSQL stderr (log_line_prefix = '%m [%p] ', the default) -----------------------------
+# --- PostgreSQL stderr (each line begins with the server's log_line_prefix) --------------------
 
 _PG_STAMP = r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? \S+"
 
+#: PostgreSQL's own default for log_line_prefix.
+PG_DEFAULT_PREFIX = "%m [%p] "
 
-def _pg_stderr(g: dict[str, str | None], ctx: FileContext) -> dict[str, Any]:
-    return {
-        "timestamp": _pg_time(g["stamp"] or "", ctx),
-        "pid": g["pid"],
-        "severity": g["severity"],
-        "message": g["message"],
-    }
+#: Each escape of log_line_prefix: the column it fills, the column's type, and the text it writes
+#: (PostgreSQL's documentation of the setting). ``%m``, ``%t`` and ``%n`` are one time, written
+#: three ways. A name may hold a space, and is empty or ``[unknown]`` before a login.
+_PG_ESCAPES: dict[str, tuple[str, ColumnType, str]] = {
+    "a": ("application_name", "string", r"[^\n]*?"),
+    "u": ("user", "string", r"[^\n]*?"),
+    "d": ("database", "string", r"[^\n]*?"),
+    "r": ("remote", "string", r"[^\s]*?"),
+    "h": ("remote_host", "string", r"[^\s]*?"),
+    "L": ("local_address", "string", r"[^\s]*?"),
+    "b": ("backend_type", "string", r"[^\n]*?"),
+    "p": ("pid", "integer", r"\d+"),
+    "P": ("leader_pid", "integer", r"\d*"),
+    "t": ("timestamp", "timestamp", _PG_STAMP),
+    "m": ("timestamp", "timestamp", _PG_STAMP),
+    "n": ("timestamp", "timestamp", r"\d+\.\d+"),
+    "i": ("command_tag", "string", r"[^\n]*?"),
+    "e": ("state_code", "string", r"[0-9A-Z]{5}"),
+    "c": ("session_id", "string", r"[0-9a-f]+\.[0-9a-f]+"),
+    "l": ("line_num", "integer", r"\d+"),
+    "s": ("session_start", "timestamp", _PG_STAMP),
+    "v": ("vxid", "string", r"[^\s]*?"),
+    "x": ("txid", "integer", r"\d+"),
+    "Q": ("query_id", "integer", r"-?\d+"),
+}
+_PG_ESCAPE = re.compile(r"%(?P<pad>-?\d+)?(?P<letter>.)|(?P<text>[^%]+)", re.DOTALL)
+_PG_MESSAGE = r"(?P<severity>[A-Z][A-Z0-9]*):\s+"
 
 
-PG_STDERR = RegexFormat(
-    "postgresql_stderr",
-    "PostgreSQL log (stderr)",
-    GROUP,
-    rf"^(?P<stamp>{_PG_STAMP}) \[(?P<pid>\d+)\] (?P<severity>[A-Z0-9]+):\s+(?P<message>.*)$",
-    [
-        Column("timestamp", "timestamp"),
-        Column("pid", "integer"),
-        Column("severity", "string"),
-        Column("message", "string"),
-    ],
-    _pg_stderr,
-    # A message's further lines (a multi-line statement) are indented with a tab.
-    record_start=_PG_STAMP + r" \[\d+\] ",
-    flags=re.DOTALL,
-)
+def _pg_prefix(prefix: str) -> tuple[str, list[Column]]:
+    """``prefix`` (a log_line_prefix) as the pattern of what it writes, with the columns it
+    fills. ``%q`` ends the prefix for a process with no session, so what follows it is optional."""
+    out: list[str] = []
+    columns: list[Column] = []
+    optional = False
+    at = 0
+    while at < len(prefix):
+        m = _PG_ESCAPE.match(prefix, at)
+        if m is None:
+            raise ValueError(f"log_line_prefix {prefix!r} ends in a % that names nothing")
+        at = m.end()
+        letter = m["letter"]
+        if letter is None:
+            out.append(re.escape(m["text"]))
+        elif letter == "%":
+            out.append("%")
+        elif letter == "q":
+            if not optional:
+                out.append("(?:")
+            optional = True
+        elif letter not in _PG_ESCAPES:
+            raise ValueError(f"log_line_prefix {prefix!r}: PostgreSQL has no escape %{letter}")
+        else:
+            name, kind, text = _PG_ESCAPES[letter]
+            pad = r" *" if m["pad"] else ""  # a width pads with spaces, on either side
+            if any(c.name == name for c in columns):
+                out.append(f"{pad}(?:{text}){pad}")  # the same value again, as %m beside %t
+            else:
+                columns.append(Column(name, kind))
+                out.append(f"{pad}(?P<{name}>{text}){pad}")
+    if optional:
+        out.append(")?")
+    return "".join(out), columns
+
+
+def pg_stderr(prefix: str = PG_DEFAULT_PREFIX) -> RegexFormat:
+    """PostgreSQL's plain log, each line begun as the server's log_line_prefix says."""
+    pattern, columns = _pg_prefix(prefix)
+    if not columns:
+        raise ValueError(
+            f"log_line_prefix {prefix!r} names no value, so a record cannot be told from the "
+            "lines that continue one; PostgreSQL's default is '%m [%p] '"
+        )
+
+    def convert(g: dict[str, str | None], ctx: FileContext) -> dict[str, Any]:
+        row: dict[str, Any] = {c.name: g[c.name] or None for c in columns}
+        for c in columns:
+            stamp = row[c.name]
+            if c.type == "timestamp" and stamp is not None:
+                row[c.name] = (
+                    datetime.fromtimestamp(float(stamp), timezone.utc)
+                    if " " not in stamp
+                    else _pg_time(stamp, ctx)
+                )
+        return {**row, "severity": g["severity"], "message": g["message"]}
+
+    return RegexFormat(
+        "postgresql_stderr",
+        "PostgreSQL log (stderr)",
+        GROUP,
+        rf"^{pattern}{_PG_MESSAGE}(?P<message>.*)$",
+        [*columns, Column("severity", "string"), Column("message", "string")],
+        convert,
+        # A message's further lines (a multi-line statement) are indented with a tab.
+        record_start=pattern + _PG_MESSAGE,
+        flags=re.DOTALL,
+    )
+
+
+PG_STDERR = pg_stderr()
 
 # --- PostgreSQL csvlog -------------------------------------------------------------------------
 
@@ -141,6 +218,11 @@ class PgCsvLog(Format):
         values = next(csv.reader([record]))
         if len(values) < 23:
             raise ParseError(f"{len(values)} fields, fewer than the 23 of the {self.label}")
+        if len(values) > len(_PG_CSV_FIELDS):
+            raise ParseError(
+                f"{len(values)} fields: the {self.label} ends at "
+                f"{_PG_CSV_FIELDS[-1]}, its field {len(_PG_CSV_FIELDS)}"
+            )
         padded = values + [""] * (len(_PG_CSV_FIELDS) - len(values))
         row: dict[str, Any] = {f: (v or None) for f, v in zip(_PG_CSV_FIELDS, padded)}
         for f in ("log_time", "session_start_time"):

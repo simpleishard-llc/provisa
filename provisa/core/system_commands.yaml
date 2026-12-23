@@ -126,7 +126,7 @@ functions:
     sparql:
       exclude: true
 - name: provisa.describe_role
-  description: 'The role the caller acts as and what it is for, and the roles it may switch to: role, members (JSON null unless a meta-role) and can_switch_to, each as JSON. Never what any role is granted or denied.'
+  description: 'The role the caller acts as and what it is for, what the caller can do, and the roles it may switch to: role, members (JSON null unless a meta-role), can_do (the actions its rights allow now, in each domain and across the org) and can_switch_to, each as JSON. Never what data the caller is not served.'
   domain_id: meta
   kind: query
   impl_kind: builtin

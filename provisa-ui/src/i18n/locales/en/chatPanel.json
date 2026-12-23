@@ -46,6 +46,14 @@
     "queued": "Queued",
     "queuedSend": "Send now",
     "queuedEdit": "Edit queued prompt",
-    "queuedRemove": "Remove queued prompt"
+    "queuedRemove": "Remove queued prompt",
+    "plan": {
+      "label": "Polly's plan",
+      "pending": "Not started",
+      "running": "In progress",
+      "done": "Done",
+      "failed": "Failed",
+      "unfinished": "Not finished"
+    }
   }
 }

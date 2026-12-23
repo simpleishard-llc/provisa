@@ -21,6 +21,9 @@ pub struct Body<'a> {
     /// Where each value written in the query stands (written.rs): each is read as a variable
     /// named by its number, a name no variable of the request has.
     pub written: Vec<Range<usize>>,
+    /// Of a SQL request: whether it is one page its caller bounds, and whether it came with a
+    /// list of values, which one with none is not. None for a GraphQL request.
+    pub sql: Option<(bool, bool)>,
 }
 
 impl Body<'_> {
@@ -62,7 +65,38 @@ pub fn body(text: &[u8]) -> Option<Body<'_>> {
         return None;
     }
     let written = written(&query);
-    Some(Body { query, operation, variables, written })
+    Some(Body { query, operation, variables, written, sql: None })
+}
+
+/// The name a SQL request's value is read as: its placeholder's.
+pub fn placeholder(number: usize) -> String {
+    format!("${number}")
+}
+
+/// A SQL request whose last statement's result is asked for, its values named `$1` on, and the
+/// role it names; None for any other body.
+pub fn sql(text: &[u8]) -> Option<(Body<'_>, Option<Cow<'_, str>>)> {
+    let mut at = Reader { text: std::str::from_utf8(text).ok()?, at: 0 };
+    let (mut query, mut role, mut paged, mut params) = (None, None, false, None);
+    for (name, value) in at.object(0)? {
+        let string = || Reader { text: value, at: 0 }.string();
+        match &*name {
+            "sql" => query = Some(string()?),
+            "role" => role = Some(string()?),
+            "results" if string()? != "last" => return None,
+            "paged" => paged = value.parse().ok()?,
+            "params" if value != "null" => params = Some(items(value)?),
+            _ => {}
+        }
+    }
+    at.end()?;
+    let query = query.filter(|q| !q.is_empty())?;
+    let given = params.is_some();
+    let named = params.unwrap_or_default().into_iter().enumerate();
+    let mut variables: Vec<(Cow<'_, str>, &str)> = named.map(|(n, value)| (Cow::Owned(placeholder(n + 1)), value)).collect();
+    variables.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let body = Body { query, operation: None, variables, written: Vec::new(), sql: Some((paged, given)) };
+    Some((body, role))
 }
 
 /// The value of a variable that may be bound, not compiled into the statement: a GraphQL Int, or
@@ -414,6 +448,36 @@ mod tests {
         }
         let deep = format!(r#"{{"query":"a","variables":{{"n":{}{}}}}}"#, "[".repeat(99), "]".repeat(99));
         assert!(body(deep.as_bytes()).is_none());
+    }
+
+    #[test]
+    fn a_statement_s_values_are_named_as_its_placeholders() {
+        let values = (0..12).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+        let sent = format!(r#"{{"sql": "SELECT \u0024\u0031", "params": [{values}], "paged": true, "results": "last"}}"#);
+        let (read, role) = sql(sent.as_bytes()).unwrap();
+        assert_eq!((&*read.query, read.sql, role), ("SELECT $1", Some((true, true)), None));
+        for n in 1..=12 {
+            assert_eq!(read.variable(&placeholder(n)), Some(&*(n - 1).to_string()));
+        }
+        assert_eq!(read.variable("$13"), None);
+        let (read, role) = sql(br#"{"sql":"q","params":null,"role":"a"}"#).unwrap();
+        assert_eq!((read.sql, role.as_deref()), (Some((false, false)), Some("a")));
+        assert_eq!(sql(br#"{"sql":"q","params":[]}"#).unwrap().0.sql, Some((false, true)));
+        for text in [
+            r#"{"sql":""}"#,
+            r#"{"query":"q"}"#,
+            r#"{"sql":"q","results":"each"}"#,
+            r#"{"sql":"q","results":null}"#,
+            r#"{"sql":"q","paged":1}"#,
+            r#"{"sql":"q","paged":"true"}"#,
+            r#"{"sql":"q","paged":null}"#,
+            r#"{"sql":"q","role":null}"#,
+            r#"{"sql":"q","params":{}}"#,
+            r#"{"sql":"q","params":[NaN]}"#,
+            r#"{"sql":"q","sql":"r"}"#,
+        ] {
+            assert!(sql(text.as_bytes()).is_none(), "{text}");
+        }
     }
 
     #[test]

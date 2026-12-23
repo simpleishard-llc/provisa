@@ -220,7 +220,10 @@ def _edge_view(edge: dict) -> dict:
 @router.get("/edges")
 async def list_edges(request: Request) -> dict:
     """The found and curated edges the caller may see: it reads the text and, for a table or
-    column target, sees that table or column."""
+    column target, sees that table or column. REQ-2281 (amended 2026-12-14): its score and count are
+    drawn from every row of the text, so it is shown only to a caller reading the text column whole;
+    the others it could see are counted (``hidden_count``)."""
+    from provisa.api._entity_admission import kept_reads
     from provisa.entities.text.governance import visible_edge
 
     _require_reader(request)
@@ -228,20 +231,27 @@ async def list_edges(request: Request) -> dict:
     pool = await _pool()
     async with pool.acquire() as conn:
         edges = await found.list_edges(cast("Connection", conn))
+        reads = await kept_reads(cast("Connection", conn), request.state.role)
     sees_column = _input_judge(request)
     sees_target = _target_judge(request)
+    seen = [
+        e
+        for e in edges
+        if visible_edge(
+            e,
+            reads_domain=lambda d: allowed is None or d in allowed,
+            sees_column=sees_column,
+            sees_target=sees_target,
+        )
+    ]
+    shown = [
+        e for e in seen if reads.named(e["source_domain"], e["source_table"], [e["source_column"]])
+    ]
+    await reads.approved("FOUND EDGES")
     return {
         "can_decide": _is_steward(request),
-        "edges": [
-            _edge_view(e)
-            for e in edges
-            if visible_edge(
-                e,
-                reads_domain=lambda d: allowed is None or d in allowed,
-                sees_column=sees_column,
-                sees_target=sees_target,
-            )
-        ],
+        "edges": [_edge_view(e) for e in shown],
+        "hidden_count": len(seen) - len(shown),
     }
 
 
@@ -335,13 +345,27 @@ async def edge_rows(request: Request, edge_id: int) -> dict:
 @router.get("/found-values")
 async def list_found_values(request: Request) -> dict:
     """The names the model found for the text entities: approved ones (marked found by the
-    model) and those waiting for review, each with its count and examples."""
+    model) and those waiting for review, each with its count and examples. REQ-2281 (amended
+    2026-12-14): a found name records no text it was found in, so they are shown only to a steward
+    who reads every text column one may have come from (scanned now or at a build) whole, once the
+    approval hook allows it; the others, and any whose text was not recorded, are counted
+    (``hidden_count``)."""
+    from provisa.api._entity_admission import kept_reads
+    from provisa.entities.text.found import found_texts
+
     _require_reader(request)
+    steward = _is_steward(request)
     pool = await _pool()
     async with pool.acquire() as conn:
-        rows = await found.found_values(cast("Connection", conn))
+        c = cast("Connection", conn)
+        rows = await found.found_values(c)
+        reads = await kept_reads(c, request.state.role)
+        texts = await found_texts(c) if steward and rows else []
+    shown = [r for r in rows if steward and reads.found_name(r, texts)]
+    await reads.approved("FOUND VALUES")
     return {
-        "can_decide": _is_steward(request),
+        "can_decide": steward,
+        "hidden_count": len(rows) - len(shown),
         "values": [
             {
                 **{
@@ -359,7 +383,7 @@ async def list_found_values(request: Request) -> dict:
                     )
                 },
             }
-            for r in rows
+            for r in shown
         ],
     }
 
@@ -383,10 +407,9 @@ async def decide_found_value(request: Request) -> dict:
             "entity_text.value_not_found",
             f"No found value {body['norm_value']!r} of {body['entity']!r}",
         )
-    if body["approve"]:
-        # REQ-2282 (amended 2026-12-02): an approved name is a hub row of its text entity once the
-        # hub is refreshed, and its mentions are linked by the next scan.
-        from provisa.api._entity_tables import refresh_in_background
+    # REQ-2282 (amended 2026-12-02): an approved name is a hub row of its text entity once the hub
+    # is refreshed, and its mentions are linked by the next scan; a rejected one is retired.
+    from provisa.api._entity_tables import refresh_in_background
 
-        refresh_in_background({str(body["entity"])})
+    refresh_in_background({str(body["entity"])})
     return {"entity": body["entity"], "norm_value": body["norm_value"], "approved": body["approve"]}

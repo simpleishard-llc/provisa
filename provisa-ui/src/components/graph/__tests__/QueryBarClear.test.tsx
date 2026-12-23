@@ -24,6 +24,7 @@ function bar(language: "cypher" | "sparql", onQueryChange: (q: string) => void) 
         initialQuery="MATCH (x:Pet) RETURN x"
         onQueryChange={onQueryChange}
         autoImpute={false}
+        namesOf={() => []}
         onToggleAutoImpute={vi.fn()}
         language={language}
       />

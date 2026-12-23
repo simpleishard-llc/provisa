@@ -514,6 +514,8 @@
       "parameter_set_by_source": "Un paramètre de '{{table}}' garde ce que sa source dit de lui : la façon dont il atteint la source et le fait que la source l'exige ne peuvent pas être modifiés. Un responsable rend un paramètre obligatoire avec son interrupteur « Obligatoire ».",
       "logs_invalid": "Source Logs {{source}} : {{error}}",
       "logs_path_refused": "Source Logs {{source}} : {{reason}}",
+      "logs_saved_with_notes": "Source « {{source}} » enregistrée : {{notes}}",
+      "table_log_invalid": "Table « {{table}} » : {{reason}}",
       "file_path_leaves_org": "Source {{source}} : {{path}} sort du dossier de l'organisation.",
       "relationship_alias_taken": "L'alias '{{alias}}' est déjà l'alias de la relation '{{relationship}}' depuis '{{table}}'",
       "relationship_ambiguous_table": "Le nom de table '{{table}}' ({{end}}) désigne une table dans plus d'une source ({{sources}})",

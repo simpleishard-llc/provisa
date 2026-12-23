@@ -60,6 +60,14 @@
       "later": "לא עכשיו, אחר כך",
       "change": "שנה את זה",
       "delete": "מחק את זה"
+    },
+    "plan": {
+      "label": "התוכנית של Polly",
+      "pending": "לא התחיל",
+      "running": "בתהליך",
+      "done": "הושלם",
+      "failed": "נכשל",
+      "unfinished": "לא הסתיים"
     }
   }
 }

@@ -1818,13 +1818,14 @@ def _no_relation_violation(col: exp.Column) -> ValidationViolation:
 def _filters_plaintext(gov_ctx: GovernanceContext, tid: int, col_name: str) -> bool:
     """Whether a predicate on the column would read the real value under its mask. A faked
     column's predicates read its fake -- the faked projection of its table -- never the real value
-    (REQ-1494), so it may be filtered on."""
+    (REQ-1494), so it may be filtered on. So may an entity's name withheld by its source
+    (REQ-2281, amended 2026-12-23): the governed relation gives the name or NULL."""
     entry = gov_ctx.masking_rules.get((tid, registered_name(gov_ctx, tid, col_name)))
     if entry is None:
         return False
-    from provisa.security.masking import MaskType
+    from provisa.security.masking import MaskType, withholds
 
-    return entry[0].mask_type != MaskType.fake
+    return entry[0].mask_type != MaskType.fake and not withholds(entry[0])
 
 
 def _check_xml_mappings(tree: exp.Expr) -> list[ValidationViolation]:  # REQ-2167

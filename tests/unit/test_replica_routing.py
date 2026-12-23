@@ -415,6 +415,7 @@ async def test_a_table_kept_in_another_region_is_not_reconciled_here(monkeypatch
             "cache_ttl": None,
             "row_materialize": False,
             "landing_filter": None,
+            "log": None,
             "columns": [
                 {
                     "column_name": "id",

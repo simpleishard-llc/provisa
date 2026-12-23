@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from provisa.api.http_sql import Written
     from provisa.gql.label_map import CypherLabelMap
     from provisa.pgwire._pipeline import StatementOutcome
 
@@ -476,9 +477,11 @@ async def sql_endpoint(  # REQ-264, REQ-266, REQ-267
       4. Apply Stage 2 governance: RLS, masking, visibility, ceiling.
       5. Route and execute the governed SQL.
     """
+    from provisa.api import http_sql
     from provisa.api.app import state
     from provisa.api.data.endpoint_helpers import _parse_accept, _format_response
 
+    observed = await http_sql.observe(raw_request)  # REQ-2404
     role_id = _resolve_role_id(raw_request, x_provisa_role, request)
     output_format = _parse_accept(accept)
     stats_enabled = (x_provisa_stats or "").lower() == "true"
@@ -625,13 +628,35 @@ async def sql_endpoint(  # REQ-264, REQ-266, REQ-267
             deliver=delivery,
             buffered=not request.paged,
             params=request.params,
+            answered=None if observed is None else observed.answered,
         )
     except Exception as exc:  # allow-ble: request boundary -- answered as _sql_error maps it
         mapped = _sql_error(exc)
         if mapped is exc:
             raise
         raise mapped from exc
-    return await _finalize(result)
+    response = await _finalize(result)
+    if observed is not None and output_format == "json" and not stats_enabled:
+        plain = result.redirect is None and result.cache_entry is None
+        written = await _written_as(result) if plain else None
+        await observed.keep(
+            raw_request, state, role_id, request.sql, request.params, response, written
+        )
+    return response
+
+
+async def _written_as(result) -> "Written":  # REQ-2404
+    """How :func:`_answer_values` writes ``result``, for the adapter to write a later run of its
+    statement so."""
+    from provisa.api.http_sql import Written
+    from provisa.executor.money_typing import decimal_arrays
+
+    return Written(
+        list(result.column_names),
+        await _column_types(result),
+        await _written_integers(result),
+        any(await decimal_arrays(result, result.result_shape)),
+    )
 
 
 class SplitRequest(BaseModel):
