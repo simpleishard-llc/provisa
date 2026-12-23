@@ -10,6 +10,7 @@
 
 import { test, expect } from "./coverage";
 import type { Page, Route } from "@playwright/test";
+import { clickHeadAction, headActionOffered } from "./source-to-query-helpers";
 
 /**
  * REQ-2247, REQ-1074: publishing from the Context Sync page, driven end to end in a browser.
@@ -155,7 +156,7 @@ test("turning a DataZone catalog's Export on asks for its owning project and rol
   await openPage(page);
 
   await page.getByTestId("syncing-row-datazone").click();
-  await page.getByTestId("syncing-edit").click();
+  await clickHeadAction(page.getByTestId("syncing-edit"));
   await page.getByTestId("syncing-direction").click();
   await page.getByRole("option", { name: "Export and Import", exact: true }).click();
   await page.getByTestId("syncing-datazone-project-id").fill("prj_1");
@@ -183,7 +184,7 @@ test("an org below the tier is told which plan opens publishing", async ({ page 
 
   await expect(page.getByTestId("syncing-not-entitled")).toContainText("premium");
   await page.getByTestId("syncing-row-marquez").click();
-  await expect(page.getByTestId("syncing-test")).toBeVisible();
+  await headActionOffered(page.getByTestId("syncing-test"));
   await expect(page.getByTestId("syncing-publish")).toHaveCount(0);
 });
 
@@ -204,7 +205,7 @@ test("a refused connection reports the reason the catalog gave", async ({ page }
   await openPage(page);
 
   await page.getByTestId("syncing-row-marquez").click();
-  await page.getByTestId("syncing-test").click();
+  await clickHeadAction(page.getByTestId("syncing-test"));
   await expect(page.getByTestId("syncing-health")).toContainText("Name or service not known");
 });
 
@@ -236,7 +237,7 @@ test("a partial publish lists the assets the catalog rejected", async ({ page })
   await openPage(page);
 
   await page.getByTestId("syncing-row-marquez").click();
-  await page.getByTestId("syncing-publish").click();
+  await clickHeadAction(page.getByTestId("syncing-publish"));
   const errors = page.getByTestId("syncing-last-run-errors");
   await expect(errors).toContainText("wh.public.orders");
   await expect(errors).toContainText("422 unknown field type");

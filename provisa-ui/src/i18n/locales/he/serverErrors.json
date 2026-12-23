@@ -514,6 +514,8 @@
       "parameter_set_by_source": "פרמטר של '{{table}}' שומר על מה שהמקור שלו אומר עליו: לא ניתן לשנות איך הוא מגיע למקור ואם המקור דורש אותו. אחראי נתונים הופך פרמטר לנדרש באמצעות מתג הנדרש שלו.",
       "logs_invalid": "מקור Logs {{source}}: {{error}}",
       "logs_path_refused": "מקור Logs {{source}}: {{reason}}",
+      "logs_saved_with_notes": "המקור '{{source}}' נשמר: {{notes}}",
+      "table_log_invalid": "הטבלה '{{table}}': {{reason}}",
       "file_path_leaves_org": "מקור {{source}}: {{path}} יוצא מתיקיית הארגון.",
       "relationship_alias_taken": "הכינוי '{{alias}}' כבר משמש ככינוי של הקשר '{{relationship}}' מ-'{{table}}'",
       "relationship_ambiguous_table": "שם הטבלה '{{table}}' ({{end}}) מציין טבלה ביותר ממקור אחד ({{sources}})",

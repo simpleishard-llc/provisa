@@ -70,6 +70,7 @@ from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
 from provisa.security.rights import ALL_DOMAINS
+from provisa.api.admin._logs_source import logs_notes, logs_sources_refusal
 from provisa.api.admin._retired_objects import restore as restore_retired
 from provisa.api.admin._retired_objects import retired_name_result
 from provisa.core.repositories.key_size import KeyColumnUnsized
@@ -3903,6 +3904,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 _logs_refusal = (
                     await download_source_file(input)
                     or logs_refusal(input)
+                    or await logs_sources_refusal(input)  # REQ-2451
                     or file_source_path(input)
                     or jdbc_source_refusal(input)  # REQ-2191
                     or spark_source_refusal(input)  # REQ-2272
@@ -4095,6 +4097,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 return said
             if not_attached is not None:  # REQ-1914: saved, and told it is not attached
                 return not_attached
+            async with bound_to_request_org():
+                logs_said = await logs_notes(input)
+            if logs_said is not None:  # REQ-2451: saved, and told what is wrong with a log
+                return logs_said
             return MutationResult(
                 success=True,
                 message=f"Source {input.id!r} created",
@@ -4355,6 +4361,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             _logs_refusal = (
                 (await download_source_file(input) if _fetch else None)
                 or logs_refusal(input)
+                or await logs_sources_refusal(input)  # REQ-2451
                 or file_source_path(input)
                 or jdbc_source_refusal(input)  # REQ-2191
                 or spark_source_refusal(input)  # REQ-2272
@@ -4577,6 +4584,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 await _rebuild_schemas()
             if not_attached is not None:  # REQ-1914: saved, and told it is not attached
                 return not_attached
+            async with bound_to_request_org():
+                logs_said = await logs_notes(input)
+            if logs_said is not None:  # REQ-2451: saved, and told what is wrong with a log
+                return logs_said
             return MutationResult(
                 success=True,
                 message=f"Source {input.id!r} updated",

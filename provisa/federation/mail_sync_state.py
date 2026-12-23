@@ -26,6 +26,7 @@ ahead of the copy it describes. Kept in the org's state store, beside ``replica_
 # Requirements: REQ-1923
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any
 
@@ -62,19 +63,23 @@ async def read_all(conn: Any, source_id: str) -> dict[Key, str]:
     return {(r.account, r.scope, r.kind): r.token for r in found.fetchall()}
 
 
-async def replace(conn: Any, source_id: str, rows: dict[Key, str]) -> None:
+async def replace(
+    conn: Any, source_id: str, rows: dict[Key, str], *, instead_of: Collection[str] | None = None
+) -> None:
     """Make ``rows`` everything kept for ``source_id``: what a completed read of its mailboxes
-    reached, with the mailboxes and folders it no longer saw forgotten. One transaction."""
+    reached, with the mailboxes and folders it no longer saw forgotten. One transaction.
+    ``instead_of`` names the accounts the read was of, where it was not of the whole source (one
+    log of many, REQ-2451): only what was kept of those, and of the accounts ``rows`` names, is
+    replaced."""
     unknown = sorted({kind for _a, _s, kind in rows} - KINDS)
     if unknown:
         raise ValueError(f"mail_sync_state: no such kind of token: {', '.join(unknown)}")
     now = datetime.now(UTC)
+    kept = (mail_sync_state.c.source_id == source_id) & mail_sync_state.c.kind.in_(KINDS)
+    if instead_of is not None:
+        kept &= mail_sync_state.c.account.in_({*instead_of, *(account for account, _s, _k in rows)})
     async with conn.transaction():
-        await conn.execute_core(
-            delete(mail_sync_state).where(
-                mail_sync_state.c.source_id == source_id, mail_sync_state.c.kind.in_(KINDS)
-            )
-        )
+        await conn.execute_core(delete(mail_sync_state).where(kept))
         for (account, scope, kind), token in rows.items():
             await conn.execute_core(
                 mail_sync_state.insert().values(

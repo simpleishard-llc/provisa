@@ -10,6 +10,7 @@
 // three-picker builder; a fact-derived metric prefills the pickers on edit.
 
 import { test, expect, BACKEND_URL } from "./coverage";
+import { clickHeadAction } from "./source-to-query-helpers";
 
 const ADMIN_GQL = `${BACKEND_URL}/admin/graphql`;
 // REQ-2248: deleting a table retires it and keeps its name, so a name is never registered twice;
@@ -96,7 +97,7 @@ test("REQ-1323: row click opens detail panel with source fact; edit lives inside
 
   // Edit from within the detail panel swaps it for the inline form (no modal),
   // prefilled with the builder pickers parsed from the expression.
-  await page.getByTestId(`metric-detail-edit-${FACT_METRIC}`).click();
+  await clickHeadAction(page.getByTestId(`metric-detail-edit-${FACT_METRIC}`));
   await expect(page.getByTestId("metric-form")).toBeVisible();
   await expect(page.getByTestId("metric-expression-input")).toHaveValue(`SUM(${FACT_NAME}.price)`);
   // MetricsPage derives factTables from the tables query, so the picker stays disabled until that
@@ -143,7 +144,7 @@ test("REQ-1324: builder composes AGG(fact.column); delete lives inside detail", 
   await expect(page.getByTestId(`metric-detail-${BUILT_METRIC}`)).toBeVisible();
 
   // Delete from within the detail panel (REQ-1323).
-  await page.getByTestId(`metric-detail-delete-${BUILT_METRIC}`).click();
+  await clickHeadAction(page.getByTestId(`metric-detail-delete-${BUILT_METRIC}`));
   // Assert on the confirm button: Mantine's Modal-root wrapper (which carries the
   // testid) has an empty bounding box, so Playwright reads it as hidden. The dialog is the shared
   // PanelDelete's (REQ-2198): its confirm button is the dialog's test id with -confirm.

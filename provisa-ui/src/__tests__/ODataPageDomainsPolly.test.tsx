@@ -19,7 +19,7 @@ import i18n from "../i18n";
 
 const filter = vi.hoisted(() => ({
   checked: new Set<string>(),
-  ensureDomainChecked: vi.fn(),
+  bringDomains: vi.fn(() => () => undefined),
 }));
 
 vi.mock("../context/AuthContext", () => ({
@@ -28,7 +28,10 @@ vi.mock("../context/AuthContext", () => ({
 vi.mock("../context/DomainFilterContext", () => ({
   useDomainFilter: () => ({
     checkedDomains: filter.checked,
-    ensureDomainChecked: filter.ensureDomainChecked,
+    domains: ["sales", "ops"],
+    domainsEnabled: true,
+    domainsPending: false,
+    bringDomains: filter.bringDomains,
   }),
 }));
 
@@ -85,7 +88,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
 beforeEach(() => {
   reads = {};
   filter.checked = new Set();
-  filter.ensureDomainChecked.mockClear();
+  filter.bringDomains.mockClear();
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
   HTMLElement.prototype.checkVisibility = () => true;
@@ -295,7 +298,7 @@ describe("Polly on the OData page", () => {
     );
     await screen.findByTestId("odata-set-row-orders");
     act(() => screen.getByText("go").click());
-    await waitFor(() => expect(filter.ensureDomainChecked).toHaveBeenCalledWith("ops"));
+    await waitFor(() => expect(filter.bringDomains).toHaveBeenCalledWith(["ops"]));
   });
 
   it.each([

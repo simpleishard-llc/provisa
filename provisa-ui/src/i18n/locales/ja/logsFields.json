@@ -83,6 +83,32 @@
       "zeek_json": "Zeek (JSON) – ログ",
       "suricata_eve": "Suricata EVE JSON",
       "snort_fast": "Snort alert (fast)"
+    },
+    "formatByName": "ファイル名から判断",
+    "name": "名前",
+    "nameHint": "ログのテーブルの名前です。",
+    "newLog": "新しいログ",
+    "addLog": "ログ",
+    "removeLog": "このログを削除",
+    "preset": "ログ",
+    "presetHelp": "Provisa が認識しているログです。その形式またはテーブルと、何が、いつ、誰によって実行されたかを示す列が決まっています。その他のログには最初の項目を選びます。",
+    "via": "読み取り元",
+    "viaHelp": "このログを保持している登録済みソースです。そのソースの接続とログインで読み取ります。",
+    "describes": "対象",
+    "describesHelp": "ログが活動を記録している登録済みソースです。ステートメントに出てくるテーブルはそのソースのものです。",
+    "linePrefix": "行プレフィックス",
+    "linePrefixHelp": "プレーンなログファイル用の、サーバーの log_line_prefix です。PostgreSQL の既定値を使う場合は空のままにします。",
+    "ownLogin": "このログに別のログインを使う",
+    "ownLoginHint": "このログの読み取りだけに使います。",
+    "username": "ユーザー名",
+    "password": "パスワード",
+    "passwordHint": "保存済みシークレットへの参照です。",
+    "warehouse": "ウェアハウス",
+    "role": "ロール",
+    "presets": {
+      "none": "その他: 形式を選択",
+      "postgresql": "PostgreSQL ステートメントログ",
+      "snowflake": "Snowflake クエリ履歴"
     }
   }
 }

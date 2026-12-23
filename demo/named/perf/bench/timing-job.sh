@@ -23,6 +23,8 @@
 #   and without), and the restricted role's table, against every product named that plays it
 #   nested-index-more: the rounds of 2026-12-14 that did not fit its VM, on its bench
 #   nested-index-cpus: the third round of its table by CPUs alone
+#   lean-rounds: the lean timing and the mix with drawn values, uncached, in the rounds of ROUNDS,
+#   each a step; no-index-rounds: the same on the database without the child keys' indexes
 set -uo pipefail
 source ~/step.sh
 SRC=~/src
@@ -186,6 +188,27 @@ index_smoke() {
   smoke_without
 }
 
+# Of the stages lean-rounds and no-index-rounds (REQ-2396, amended 2026-12-15: a margin of error
+# from at least 3 rounds on one VM): the lean timing, uncached, no cold start and no first-compile
+# stream, the mix with its variables drawn per request, on a load generator of 10 cores and Redis
+# and the OTLP receiver on a core of their own (an n2-standard-32: 1 + 2 + 2 + 1 + 10 cores).
+ROUND_ARGS="--configuration lean --restarts 0 --modes uncached --compile-shapes 0"
+ROUND_SPLIT="--harness-cores 10 --service-cores 1"
+
+rounds() {
+  # rounds NAME ARGS: the smoke, then each round of ROUNDS as a step of its own, so a round that
+  # is finished is fetched whatever becomes of the VM; timing_rounds.py makes their tables
+  local name=$1; shift
+  # shellcheck disable=SC2086
+  step "smoke-$name-rounds" bench competitor_timing.py "smoke-$name-rounds" $ROUND_ARGS "$@" \
+    $ROUND_SPLIT --sizes 1 10 --concurrency 1 4 --warmup-s 0.5 --window-s 1 --mix-requests 20 \
+    --mix-buckets 1 10 100 $TIMING_ARGS
+  for n in $ROUNDS; do
+    # shellcheck disable=SC2086
+    step "$name-$n" bench competitor_timing.py "$name-$n" $ROUND_ARGS "$@" $ROUND_SPLIT $TIMING_ARGS
+  done
+}
+
 compared() {
   # The products the nested comparison names, of PRODUCTS: Provisa is the one compared, and
   # Constellation plays the flat timing alone (nested_forms.COMPETITORS)
@@ -340,6 +363,10 @@ for stage in $STAGES; do
     # shellcheck disable=SC2086
     step nested-report nested nested_report.py ~/out/nested $EARLIER \
       --scaling ~/out/nested-scaling;;
+  lean-rounds)
+    rounds lean;;
+  no-index-rounds)
+    rounds no-index --no-child-index;;
   no-index)
     NESTED_ALONE="--configuration lean --no-child-index --families zone_trips --no-mix"
     # shellcheck disable=SC2086

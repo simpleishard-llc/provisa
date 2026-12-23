@@ -85,8 +85,14 @@ export function OverflowRow({
   const rowRef = useRef<HTMLDivElement>(null);
   // How many buttons stand in the row, for the number of buttons the row now has: a row that
   // gains or loses a button lays itself out again from all of them.
-  const [fit, setFit] = useState<{ total: number; shown: number }>({ total, shown: total });
-  const shown = fit.total === total ? fit.shown : total;
+  // `trying`: every button is tried in the row again, from a row that had some in the menu.
+  const [fit, setFit] = useState({ total, shown: total, trying: false });
+  const relaying = fit.total !== total;
+  const shown = relaying ? total : fit.shown;
+  // The (...) stays the same button while the row tries itself out, not drawn when nothing is in
+  // its menu: taken away and put back, it would be another button, and a press begun on the first
+  // would be lost.
+  const trying = fit.trying || (relaying && fit.shown < fit.total);
   // Set when the measured element grew: the row then tries one more button at a time until one
   // overflows.
   const growing = useRef(false);
@@ -106,13 +112,15 @@ export function OverflowRow({
       lastWidth.current = width;
       if (overflows(measured)) {
         growing.current = false;
-        if (shown > 0) setFit({ total, shown: shown - 1 });
-      } else if (growing.current) {
-        if (shown < total) setFit({ total, shown: shown + 1 });
-        else growing.current = false;
-      } else if (fit.total !== total) {
-        setFit({ total, shown });
+        if (shown > 0) setFit({ total, shown: shown - 1, trying: false });
+        return;
       }
+      if (growing.current && shown < total) {
+        setFit({ total, shown: shown + 1, trying: shown + 1 === total });
+        return;
+      }
+      growing.current = false;
+      if (relaying || fit.trying) setFit({ total, shown, trying: false });
     };
     decide();
     const observer = new ResizeObserver(decide);
@@ -134,7 +142,7 @@ export function OverflowRow({
       {items.slice(0, shown).map((item) => (
         <Fragment key={item.key}>{item.row}</Fragment>
       ))}
-      {hidden.length > 0 && (
+      {(hidden.length > 0 || trying) && (
         <Menu
           opened={opened}
           onChange={setOpened}
@@ -148,6 +156,7 @@ export function OverflowRow({
             <ActionIcon
               variant="subtle"
               size={moreSize}
+              display={hidden.length > 0 ? undefined : "none"}
               aria-label={t("pageActions.more")}
               data-testid={moreTestId}
             >

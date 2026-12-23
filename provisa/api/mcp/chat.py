@@ -19,7 +19,8 @@ bound by the same domain access + governance as any other client.
 The loop yields discrete events (assistant text, tool_use, tool_result, done,
 error) that the endpoint streams to the browser as SSE, and an artifact -- a picture
 render_graph drew, a file run_sql delivered -- that the chat panel shows with its download
-and that never enters the model's context.
+and that never enters the model's context. The plan Polly states (polly_plan.py) is an event of its
+own too, `plan`, never a tool_use.
 
 CLIENT TOOLS (REQ-1795): a second tool category — `navigate` and admin-mutation
 dispatch — that only make sense in the browser (router, Apollo client, confirm
@@ -60,7 +61,7 @@ from provisa.api import catalog_commands, search_commands
 from provisa.api.json_response import dumps_plain
 from provisa.api.mcp import tools as mcp_tools
 from provisa.vector.text_runtime import from_rows as text_from_rows
-from provisa.api.mcp import code_upload
+from provisa.api.mcp import code_upload, polly_plan
 from provisa.api.mcp.code_upload import UPLOAD_CODE
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.mcp.sql_quoting import quote_identifiers
@@ -985,6 +986,7 @@ _TOOLS: list[Any] = [
     },
     # REQ-1934/1494/1939/1919: the profiler, fakes, synthetic datasets and the config export.
     *model_tool_specs.SPECS,
+    polly_plan.SPEC,
 ]
 
 # REQ-1795: executed in the BROWSER, never on the server — see the module docstring. Kept as a
@@ -1758,6 +1760,8 @@ _SYSTEM = (
     + polly_pages.CATALOG_READS
     + "\n\n"
     + polly_pages.TECHNICAL_TAGS
+    + "\n\n"
+    + polly_plan.SYSTEM_SECTION
     + "\n\n"
     "THE QUERY SURFACES: Provisa has TEN query surfaces under Explore, each its "
     "own route and each with its own exact deep-link format — never assume one surface's names or "
@@ -3217,6 +3221,15 @@ async def _run_chat_anthropic(
             break
         if resp.stop_reason != "tool_use":
             break
+        # REQ-2455: the answer written beside the plan's last tick waits for no result.
+        closing = polly_plan.closing(
+            [(b.name, b.input) for b in resp.content if b.type == "tool_use"]
+        )
+        text = "".join(b.text for b in resp.content if b.type == "text" and b.text)
+        if closing is not None and _is_answer(text):
+            yield closing
+            yield {"type": "text", "text": text}
+            break
         if round_no == max_iterations - 1:
             # The last round was asked to call none; a call it made anyway is not run.
             yield _STEPS_SPENT
@@ -3227,7 +3240,13 @@ async def _run_chat_anthropic(
         server_blocks = [b for b in tool_use_blocks if b.name not in _CLIENT_TOOL_NAMES]
 
         tool_results = []
-        for block in server_blocks:
+        # REQ-2455: a plan is shown before the work stated beside it, and is no tool of the strip.
+        for block in [b for b in server_blocks if b.name == polly_plan.SHOW_PLAN]:
+            plan, told = polly_plan.take(block.id, block.input)
+            if plan is not None:
+                yield plan
+            tool_results.append(told)
+        for block in [b for b in server_blocks if b.name != polly_plan.SHOW_PLAN]:
             yield {"type": "tool_use", "name": block.name, "input": block.input}
             try:
                 result, artifact = _split_artifact(
@@ -3555,17 +3574,29 @@ async def _run_chat_aisuite(
                     continue
                 yield _no_answer(convo, str(resp.choices[0].finish_reason))
             break
+        # REQ-2455: the answer written beside the plan's last tick (see the Anthropic loop).
+        wire_blocks = _openai_message_to_wire_blocks(message)
+        calls = [b for b in wire_blocks if b["type"] == "tool_use"]
+        closing = polly_plan.closing([(c["name"], c["input"]) for c in calls])
+        if closing is not None and _is_answer(message.content):
+            yield closing
+            yield {"type": "text", "text": message.content}
+            break
         if last_round:
             # The last round had no tools to call; a call it made anyway is not run.
             yield _STEPS_SPENT
             break
 
-        wire_blocks = _openai_message_to_wire_blocks(message)
-        calls = [b for b in wire_blocks if b["type"] == "tool_use"]
         client_calls, server_calls = _split_tool_calls(calls)
 
         tool_results = []
-        for call in server_calls:
+        # REQ-2455: the plan first, and never in the strip (see the Anthropic loop).
+        for call in [c for c in server_calls if c["name"] == polly_plan.SHOW_PLAN]:
+            plan, told = polly_plan.take(call["id"], call["input"])
+            if plan is not None:
+                yield plan
+            tool_results.append(told)
+        for call in [c for c in server_calls if c["name"] != polly_plan.SHOW_PLAN]:
             yield {"type": "tool_use", "name": call["name"], "input": call["input"]}
             try:
                 result, artifact = _split_artifact(

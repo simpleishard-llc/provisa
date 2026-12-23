@@ -4941,8 +4941,17 @@ def _after_answer_steps(
         # REQ-2281 (amended 2026-12-01): an entity view just registered gets its first build,
         # on a background worker as the redefined views' rebuilds are: the pass (a boot's
         # included, which /health waits on) never waits for it.
+        from provisa.api import demo_templates
+        from provisa.api.sandbox_tier import is_template_org
         from provisa.entities.views import start_first_builds
 
+        if is_template_org(runtime.org_id) and demo_templates.from_image():
+            # REQ-2006: a template imported from the demo image holds every entity view built,
+            # each with its record, and the open that builds its runtime copies both next. Started
+            # here, a build held a view's claim as that open read its record, and the visitor was
+            # refused. A template prepared here is rebuilt from its configuration, its records
+            # with it (demo_templates.rebuild_template), so its views are still built here.
+            return
         start_first_builds(state)
 
     warm_inputs = runtime.role_build_inputs

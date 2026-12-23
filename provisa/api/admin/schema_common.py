@@ -527,18 +527,20 @@ async def download_source_file(input: SourceInput) -> Optional[MutationResult]: 
 
 def logs_refusal(input: SourceInput) -> Optional[MutationResult]:  # REQ-1996
     """Why a Logs source's settings cannot be a source, or None: for another source type, and
-    for settings that can. Its glob must resolve inside the directories log files may be read
+    for settings that can. Each log's glob must resolve inside the directories log files may be read
     from, and no server of many organizations reads a log file of its own: refused by name."""
     import json as _json
 
     from provisa.logs import SOURCE_TYPE
     from provisa.logs.roots import LogPathRefused, checked_glob
-    from provisa.logs.settings import InvalidLogsSource, parse
+    from provisa.logs.settings import InvalidLogsSource, logs_of
 
     if input.type != SOURCE_TYPE:
         return None
     try:
-        checked_glob(parse(_json.loads(input.mapping_json or "{}")).glob)
+        for log in logs_of(input.id, _json.loads(input.mapping_json or "{}")).values():
+            if log.glob is not None:
+                checked_glob(log.files())
     except InvalidLogsSource as exc:
         return MutationResult(
             success=False,

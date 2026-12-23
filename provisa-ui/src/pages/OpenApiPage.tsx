@@ -9,12 +9,14 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useRef, useCallback, useEffect, useState } from "react";
+import { useRef, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavPayload } from "../hooks/useNavPayload";
 import { useTranslation } from "react-i18next";
 import { useComputedColorScheme } from "@mantine/core";
 import { useAuth } from "../context/AuthContext";
 import { useDomainFilter } from "../context/DomainFilterContext";
+import { useBringDomains } from "../hooks/useQueryDomains";
+import { domainInPath } from "../lib/queryNames/names";
 import { useScreenInputsReader } from "../mcp/screenState";
 import {
   bodyInput,
@@ -45,7 +47,7 @@ export function OpenApiPage() {
   // "auto" is not "light", so the docs frame rendered dark on a light app.
   const colorScheme = useComputedColorScheme("light");
   const { loading: authLoading, actingRoles } = useAuth();
-  const { checkedDomains } = useDomainFilter();
+  const { checkedDomains, domains: roleDomains } = useDomainFilter();
   // REQ-1620: the ACTIVE roles — one, or under "Role: All" the set served as their meta-role.
   const roleId = actingRoles ?? "";
   const domainsParam = checkedDomains.size > 0 ? [...checkedDomains].join(",") : "";
@@ -80,6 +82,14 @@ export function OpenApiPage() {
     setAnswered(false);
     setDriveError(null);
   });
+  // REQ-2376: the domain a handed call names, in its path. The docs are the selection's, so the
+  // call is driven once its domain is in it.
+  const handedNames = useMemo(() => {
+    if (handoff === null) return null;
+    const said = parseCall(handoff.url)?.path.match(/^\/data\/rest\/([^/]+)\//)?.[1];
+    return { seq: handoff.seq, names: said === undefined ? [] : domainInPath(said, roleDomains) };
+  }, [handoff, roleDomains]);
+  const broughtSeq = useBringDomains(handedNames);
   // The document the frame has loaded (its key), so a hand-off waits for the current frame.
   const [frameLoaded, setFrameLoaded] = useState<string | null>(null);
   const drivenSeqRef = useRef<number | null>(null);
@@ -256,10 +266,11 @@ export function OpenApiPage() {
 
   const frameKey = `${roleId}:${domainsParam}:${theme}`;
   useEffect(() => {
-    if (!handoff || frameLoaded !== frameKey || drivenSeqRef.current === handoff.seq) return;
+    if (!handoff || broughtSeq !== handoff.seq) return;
+    if (frameLoaded !== frameKey || drivenSeqRef.current === handoff.seq) return;
     drivenSeqRef.current = handoff.seq;
     drive(handoff.url, handoff.body, handoff.autoRun);
-  }, [handoff, frameLoaded, frameKey, drive]);
+  }, [handoff, broughtSeq, frameLoaded, frameKey, drive]);
 
   return (
     <ExploreShell testId="openapi-page" className="openapi-page" answered={answered}>

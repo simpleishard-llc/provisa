@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from provisa.logparse import BUILT_IN, FileContext, ParseError, catalog, records
+from provisa.logparse import BUILT_IN, FileContext, ParseError, catalog, format_for, records
 
 _FIXTURES = Path(__file__).parent / "fixtures" / "logparse" / "databases"
 _UTC = timezone.utc
@@ -170,3 +170,54 @@ def test_python_logging_default_joins_a_traceback():
     )
     assert error["logger"] == "app.orders"
     assert error["message"].splitlines()[-1] == "KeyError: 7"
+
+
+@pytest.mark.parametrize(
+    ("prefix", "line", "has"),
+    [
+        (
+            "%t [%p]: user=%u,db=%d,app=%a,client=%h ",
+            "2023-05-11 08:15:23 UTC [42]: user=app,db=shop,app=my app,client=10.0.0.7 LOG:  hi",
+            {"pid": "42", "user": "app", "database": "shop", "application_name": "my app"},
+        ),
+        # %q ends the prefix for a process with no session of its own.
+        (
+            "%m [%p] %q%u@%d ",
+            "2023-05-11 08:15:23.456 UTC [1] LOG:  checkpoint starting: time",
+            {"pid": "1", "user": None, "database": None},
+        ),
+        (
+            "%m [%p] %q%u@%d ",
+            "2023-05-11 08:15:23.456 UTC [9] app@shop LOG:  hi",
+            {"pid": "9", "user": "app", "database": "shop"},
+        ),
+        # A width pads, %% is a percent sign, %n is a time in seconds, %e the SQLSTATE.
+        ("%-8p%% %n %e ", "42      % 1683792923.456 00000 LOG:  hi", {"state_code": "00000"}),
+    ],
+)
+def test_postgresql_stderr_is_read_by_the_server_s_own_prefix(prefix, line, has):
+    fmt = format_for("postgresql_stderr", line_prefix=prefix)
+    row = fmt.parse(line, _ctx())
+    assert {name: row[name] for name in has} == has
+    assert row["severity"] == "LOG" and row["message"]
+    assert row["timestamp"].astimezone(_UTC).replace(microsecond=0) == datetime(
+        2023, 5, 11, 8, 15, 23, tzinfo=_UTC
+    )
+    assert set(row) == {c.name for c in fmt.columns([])}
+    (whole,) = records([(0, line), (90, "\tgoes on")], fmt.record_start)
+    assert whole[1].endswith("goes on")
+
+
+@pytest.mark.parametrize(
+    ("prefix", "says"),
+    [("%m [%z] ", "no escape %z"), ("%m %", "names nothing"), ("pg: ", "names no value")],
+)
+def test_a_prefix_that_cannot_be_read_is_refused_by_name(prefix, says):
+    with pytest.raises(ValueError, match=says):
+        format_for("postgresql_stderr", line_prefix=prefix)
+
+
+def test_a_csvlog_of_more_fields_than_are_known_is_refused_not_cut_short():
+    record = ",".join(["2023-05-11 08:16:01.002 UTC", *[""] * 26])
+    with pytest.raises(ParseError, match="27 fields: the PostgreSQL csvlog"):
+        BUILT_IN["postgresql_csvlog"].parse(record, _ctx())

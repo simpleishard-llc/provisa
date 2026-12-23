@@ -33,6 +33,7 @@ function bar(language: "cypher" | "sparql", initialQuery?: string) {
         initialQuery={initialQuery}
         onQueryChange={vi.fn()}
         autoImpute={false}
+        namesOf={() => []}
         onToggleAutoImpute={vi.fn()}
         language={language}
       />

@@ -45,6 +45,8 @@ const props = {
   setSqlText: noop,
   role: "analyst",
   sqlExtensions: [],
+  outside: [],
+  outsideError: null,
   editorViewRef: { current: null },
   copied: false,
   handleCopy: noop,
