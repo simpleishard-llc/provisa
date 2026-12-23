@@ -4817,7 +4817,8 @@ async def _rebuild_schemas_impl(
         # the process loop before any request is served, the pass runs here so boot is ordered
         # (listeners, ingest engines and scheduler jobs are wired before the next startup step)
         # and a step that fails is the boot build's failure (J743). The warm-up is never waited
-        # for: the entry hands it to a background worker with every other build's pass.
+        # for here: the entry hands it to a background worker with every other build's pass, and
+        # readiness waits for that (REQ-2403, app_startup._warmup_readiness).
         await build_after_answer.run(_after, before=rebuild_trace.WARM_UP)
 
 
@@ -5007,7 +5008,7 @@ def _after_answer_steps(
             # that serves them all in one process; a sandbox's tour roles are built by its tour's
             # warm-up (demo_warmup).
             return
-        await warm_role_surfaces(runtime, warm_inputs, build=build)
+        await warm_role_surfaces(runtime, warm_inputs, build=build, serving=lambda: state.is_warm)
 
     return {
         rebuild_trace.DERIVED_WRITES: functools.partial(_as_the_system, derived_writes),
@@ -6361,7 +6362,7 @@ def create_app() -> FastAPI:
             await ensure_serving_runtime(env_org, selected_env)
             from provisa.api.sandbox_tier import is_sandbox_tier_org, is_template_org
 
-            from provisa.api.demo_warmup import WARMING
+            from provisa.core.request_thread import WARMING
 
             if is_sandbox_tier_org(env_org) and not is_template_org(env_org) and not WARMING.get():
                 # REQ-2006, REQ-1600: a request to a demo sandbox restarts its idle expiry -- the

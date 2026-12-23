@@ -353,3 +353,12 @@ def test_the_base_uri_is_starlettes(changed):
 
     scope = {**_scope("/data/graphql"), **changed}
     assert request_base_uri(scope) == str(Request(scope).base_url)
+
+
+async def test_a_data_request_loads_no_demo_tour(stack, monkeypatch):
+    """REQ-2403: whether a request is a tour's warm-up is the request thread's to say. Read off the
+    tour module, the first request after ready loaded it (run 51395549043)."""
+    monkeypatch.delitem(sys.modules, "provisa.api.demo_warmup", raising=False)
+    monkeypatch.delattr("provisa.api.demo_warmup", raising=False)
+    await stack.serve(_scope())
+    assert "provisa.api.demo_warmup" not in sys.modules
