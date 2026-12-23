@@ -540,6 +540,19 @@ async def read_all(conn: "Connection") -> list[ReplicaRecord]:
     return [_record(r) for r in (await conn.execute_core(select(*_COLUMNS))).fetchall()]
 
 
+async def read_many(
+    conn: "Connection", keys: "list[ReplicaKey]"
+) -> dict[ReplicaKey, ReplicaRecord]:
+    """The records of the replicas ``keys``, in one statement (REQ-2404: a worker's background
+    re-read of the replicas it reads). A key with no row is not in the answer."""
+    if not keys:
+        return {}
+    rows = (
+        await conn.execute_core(select(*_COLUMNS).where(or_(*(_is(k) for k in keys))))
+    ).fetchall()
+    return {(record := _record(r)).key: record for r in rows}
+
+
 class Failure(NamedTuple):
     """One recorded failure: how many in a row, and whether it repeats the one before."""
 

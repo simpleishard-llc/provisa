@@ -28,7 +28,9 @@ anything a read is decided under. The adapter is told at once, and serves no rea
 another. What changes with no write in this process is looked at by :meth:`_Serving._tend`.
 
 WHAT THE ADAPTER LEAVES TO PYTHON, done by one thread (:meth:`_Serving._tend`): connections for
-psycopg's pool to close, the access log, the metered egress, and the requests' spans and metrics.
+psycopg's pool to close, the access log, the metered egress, the requests' spans and metrics, and
+the sources the reads it served were sent to, each in use and keeping what is known of its indexes
+(``core.source_indexes``) as a read Python compiles does.
 
 A SOURCE THAT IS NOT POSTGRESQL. The statement of a kept read of a MySQL, Oracle or SQL Server
 source runs through the source's own Python driver and pool (:class:`_DriverRead`), on threads of
@@ -356,7 +358,7 @@ class _Serving:
                     except Exception:
                         # Lost to its pool, which opens another; the rest go back.
                         log.exception("a connection could not be given back to its pool")
-                self._settle()
+                self._settle(state)
                 self.lines.close_gone()
                 if last:
                     return
@@ -384,13 +386,16 @@ class _Serving:
             if last:
                 return
 
-    def _settle(self) -> None:
-        """The access log, the metered bytes, the spans and the metrics of the requests answered."""
+    def _settle(self, state: Any) -> None:
+        """The access log, the metered bytes, the spans and the metrics of the requests answered,
+        and the sources they read, each in use as one Python reads is (REQ-2404)."""
         from provisa.api.otel_setup import record_served
-        from provisa.core import egress
+        from provisa.core import egress, source_indexes
 
         for org_id, sent in self.adapter.take_egress().items():
             egress.report(org_id, sent)
+        for org_id, source_id in self.adapter.take_answered():
+            source_indexes.answered_in(state, org_id, source_id)
         for ip, port, status in self.adapter.take_log():
             _access.info(
                 '%s - "%s %s HTTP/%s" %d', f"{ip}:{port}", "POST", "/data/graphql", "1.1", status

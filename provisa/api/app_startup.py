@@ -496,6 +496,7 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
     #   idle reaper        NOT gated — it measures idleness from THIS process's activity.
     #   temp-tables        NOT gated — a session's liveness is known only to the worker holding it;
     #                      each worker renews its own sessions and drops what gone ones left.
+    #   replica-facts      NOT gated — each worker keeps the facts of the replicas it reads.
     _holder = _scheduler_holders(state).region
 
     # REQ-1915: spool files a build left when its process died are removed at node start. A
@@ -608,6 +609,12 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
     from provisa.pgwire.temp_keeper import keep as _keep_temp_tables
 
     state._temp_keeper_task = spawn_long_lived(_keep_temp_tables(state), name="temp-tables")
+    # REQ-2404: and re-reads the records of the replicas it has read recently, so its replica
+    # facts follow every completion and failure, and an old copy is served only while its
+    # refresh is still asked for.
+    from provisa.federation.replica_state_view import keep as _keep_replica_facts
+
+    state._replica_facts_task = spawn_long_lived(_keep_replica_facts(state), name="replica-facts")
     # REQ-2176: and sweeps the principals' graph sessions: one past its retention, or whose
     # principal's roles changed, is ended.
     from provisa.api.graph_session import keep as _keep_graph_sessions

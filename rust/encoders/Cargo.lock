@@ -791,6 +791,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ops_freshness"
+version = "0.1.0"
+dependencies = [
+ "pyo3",
+]
+
+[[package]]
 name = "ops_http_graphql"
 version = "0.1.0"
 dependencies = [
@@ -985,6 +992,7 @@ dependencies = [
  "json_encoder",
  "ops_audit",
  "ops_bind",
+ "ops_freshness",
  "ops_http_graphql",
  "ops_listener",
  "ops_mysqlexec",

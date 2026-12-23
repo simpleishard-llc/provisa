@@ -10,14 +10,21 @@
 
 """The CPU a pgwire point lookup's tracing costs, run in a process of its own (REQ-2442).
 
-``python -m tests.unit.otel_span_cost_probe on|off <batches> <requests>`` sets OpenTelemetry up as
-the server does with no collector (``off``: with ``OTEL_SDK_DISABLED=true``), then serves batches
-of requests that do what a traced pgwire point lookup does to its span: the request span held
-across the protocol's messages, the govern, execute and encode stages, and the facts the pipeline
-annotates. After each batch every span is handed on and exported, and the process CPU the
-batch took -- the request's thread and every other thread, the span recorder's and the drain's
-included -- is printed per request, in microseconds, as one JSON line: ``{"cpu_us": [...],
-"landed": <trace rows in the store>}``."""
+``python -m tests.unit.otel_span_cost_probe <rounds> <requests>`` sets OpenTelemetry up as the
+server does with no collector, then serves batches of requests that do what a traced pgwire point
+lookup does to its span: the request span held across the protocol's messages, the govern, execute
+and encode stages, and the facts the pipeline annotates. Each round serves one batch each way:
+
+* ``recorded``: the request span recorded by the span recorder, as the server records it;
+* ``sdk``: the same lookup with its request span the OpenTelemetry SDK's, handed on as the server
+  hands on an SDK span (an HTTP request's);
+* ``untraced``: the same lookup with the tracer the SDK gives when it is disabled.
+
+A batch ends when every span of it is handed on and exported, and its figure is the process CPU it
+took -- the request's thread and every other thread, the drain's included -- per request, in
+microseconds. The batches of a round follow each other within a fraction of a second, so what a
+shared host does to its processes' CPU falls on all of them. One JSON line is printed:
+``{"recorded": [...], "sdk": [...], "untraced": [...], "landed": <trace rows in the store>}``."""
 
 # Requirements: REQ-2442
 
@@ -29,33 +36,41 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 
-def _environment(mode: str) -> None:
+def _environment() -> None:
     for name in [n for n in os.environ if n.startswith("OTEL_")]:
         del os.environ[name]
-    if mode == "off":
-        os.environ["OTEL_SDK_DISABLED"] = "true"
     os.environ["PROVISA_TELEMETRY_DIR"] = tempfile.mkdtemp(prefix="otel-span-cost-")
     config = Path(tempfile.mkdtemp(prefix="otel-span-cost-config-")) / "provisa.yaml"
     config.write_text("{}\n")
     os.environ["PROVISA_CONFIG"] = str(config)
 
 
-def main(mode: str, batches: int, requests: int) -> None:
-    _environment(mode)
+def main(rounds: int, requests: int) -> None:
+    _environment()
+    import pyarrow.parquet as pq
     from fastapi import FastAPI
+    from opentelemetry.trace import NoOpTracer
 
     from provisa.api import otel_setup
     from provisa.core.request_context import set_current_org
-    from provisa.otel_compat import HeldRequestSpan, annotate_request, get_tracer, stage
+    from provisa.observability.native_traces import traces_dir
+    from provisa.otel_compat import (
+        HeldRequestSpan,
+        annotate_request,
+        get_tracer,
+        stage,
+        use_span_recorder,
+    )
 
     otel_setup.setup_otel(FastAPI())
     otel_setup.land_traces_natively(False)
-    tracer = get_tracer("provisa.pgwire.server")
+    server_tracer = get_tracer("provisa.pgwire.server")
     set_current_org("bench")
 
-    def lookup() -> None:
+    def lookup(tracer: Any) -> None:
         request = HeldRequestSpan(tracer, "pgwire.query", transport="pgwire")
         request.open()  # Parse
         request.open()  # Bind
@@ -82,28 +97,30 @@ def main(mode: str, batches: int, requests: int) -> None:
         if switch is not None and not switch.force_flush(60_000):
             raise SystemExit("spans were still being handed on after 60 s")
 
-    for _ in range(requests):  # warm
-        lookup()
-    handed_on()
-    cpu_us = []
-    for _ in range(batches):
+    def batch(way: str) -> float:
+        """The CPU a request of one batch takes, in microseconds."""
+        use_span_recorder(1.0 if way == "recorded" else None)
+        tracer = NoOpTracer() if way == "untraced" else server_tracer
         started = time.process_time()
         for _ in range(requests):
-            lookup()
+            lookup(tracer)
         handed_on()
-        cpu_us.append((time.process_time() - started) / requests * 1e6)
-    landed = 0
-    if mode == "on":
-        import pyarrow.parquet as pq
+        return (time.process_time() - started) / requests * 1e6
 
-        from provisa.observability.native_traces import traces_dir
-
-        landed = sum(
-            pq.ParquetFile(path).metadata.num_rows
-            for path in Path(traces_dir()).glob("_date=*/*.parquet")
-        )
-    print(json.dumps({"cpu_us": cpu_us, "landed": landed}))
+    ways = ("recorded", "sdk", "untraced")
+    for way in ways:  # warm
+        batch(way)
+    cpu_us: dict[str, list[float]] = {way: [] for way in ways}
+    for n in range(rounds):
+        # Every other round runs backwards, so a host slowing down or speeding up favours no way.
+        for way in ways if n % 2 == 0 else reversed(ways):
+            cpu_us[way].append(batch(way))
+    landed = sum(
+        pq.ParquetFile(path).metadata.num_rows
+        for path in Path(traces_dir()).glob("_date=*/*.parquet")
+    )
+    print(json.dumps({**cpu_us, "landed": landed}))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]))
+    main(int(sys.argv[1]), int(sys.argv[2]))
