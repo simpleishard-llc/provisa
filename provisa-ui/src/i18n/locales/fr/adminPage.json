@@ -138,7 +138,9 @@
         "not_a_subnet": "Saisissez un réseau au format CIDR, par exemple 172.30.250.0/24 ({{value}}).",
         "not_an_address": "Saisissez une adresse IP ({{value}}).",
         "outside_subnet": "L'adresse du coordinateur doit se trouver sur le réseau du moteur ({{subnet}}).",
-        "not_reserved_for_coordinator": "L'adresse du coordinateur doit se trouver dans la moitié inférieure du réseau du moteur, après sa passerelle ({{subnet}})."
+        "not_reserved_for_coordinator": "L'adresse du coordinateur doit se trouver dans la moitié inférieure du réseau du moteur, après sa passerelle ({{subnet}}).",
+        "high_security_audit": "Le mode haute sécurité fonctionne au niveau d'audit Garanti.",
+        "audit_log_off": "Au niveau d'audit Garanti, le journal d'audit des requêtes doit être activé."
       },
       "group": {
         "general": "Général et HTTP",

@@ -15,8 +15,9 @@ returns; one writer thread per process inserts the queued records in batches. Wh
 
 - the request does not wait for the INSERT;
 - records land, batched, within the batch interval, each exactly once;
-- nothing is lost quietly: a full queue makes the enqueue wait for the request's remaining
-  deadline and then raise; a failed insert is logged at error and retried until it lands;
+- nothing is lost quietly: a full queue drops a statement's own record, counts it and writes a gap
+  entry (REQ-2410, test_audit_failure_level.py), and makes a denial's wait for the request's
+  remaining deadline and then raise; a failed insert is logged at error and retried until it lands;
 - shutdown writes what is queued;
 - every worker process has its own writer and all of them land rows in the one log.
 """
@@ -39,6 +40,7 @@ import pytest
 from provisa.audit.writer import AuditQueueFull, AuditRecord, AuditWriter
 from provisa.core import request_deadline
 from provisa.encryption import NullEncryption
+from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
 
 _DB = object()
 
@@ -52,6 +54,7 @@ def _record(
     route: str | None = None,
     status_code: Any = 200,  # Any: None stands for a status nobody worked out
     query_log: bool = True,
+    kind: str = "query",
 ) -> AuditRecord:
     return AuditRecord(
         record_db=db,
@@ -84,7 +87,13 @@ def _record(
             {"id": 7, "source_id": "sales-pg", "schema_name": "public", "table_name": "orders"}
         ],
         query_log=query_log,
+        kind=kind,
     )
+
+
+def _denial(n: int) -> AuditRecord:
+    """A record that waits for room in a full queue: no level of REQ-2410 drops it."""
+    return _record(n, status_code=403, kind="denial")
 
 
 class _Store:
@@ -129,10 +138,15 @@ def writer(store):
 
 
 def test_the_request_does_not_wait_for_the_insert(writer, store):
+    writer.enqueue(_record(0))  # the first record of a store starts its thread
+    assert writer.flush(2.0)
+    store.calls.clear()
+    store.entered.clear()
     store.gate.clear()  # the INSERT cannot complete
-    started = time.monotonic()
-    writer.enqueue(_record(1))
-    returned_in = time.monotonic() - started
+    with heap_frozen_as_a_ready_worker_freezes_it():
+        started = time.monotonic()
+        writer.enqueue(_record(1))
+        returned_in = time.monotonic() - started
     assert store.entered.wait(2), "the writer never attempted the insert"
     assert returned_in < 0.02
     assert writer.pending() == 1  # accepted, not yet written
@@ -143,19 +157,21 @@ def test_the_request_does_not_wait_for_the_insert(writer, store):
 
 
 def test_the_insert_runs_on_the_writer_thread_with_no_request_context(writer, store):
-    with request_deadline.within(5.0):
+    with request_deadline.within(5.0) as asked:
         writer.enqueue(_record(1))
     assert writer.flush(2.0)
     assert store.thread_names == ["provisa-bg:audit-writer"]
-    assert store.deadlines == [None]  # the first caller's deadline did not follow it there
+    # Not the first caller's. The call's own time is no request's deadline (audit/store_call.py).
+    assert asked is not None and store.deadlines == [None]
 
 
 def test_records_land_in_a_batch_within_the_interval(writer, store):
-    started = time.monotonic()
-    for n in range(40):
-        writer.enqueue(_record(n))
-    assert writer.flush(2.0)
-    elapsed = time.monotonic() - started
+    with heap_frozen_as_a_ready_worker_freezes_it():
+        started = time.monotonic()
+        for n in range(40):
+            writer.enqueue(_record(n))
+        assert writer.flush(2.0)
+        elapsed = time.monotonic() - started
     assert [r["duration_ms"] for r in store.rows()] == list(range(40))  # each once, in order
     assert len(store.calls) <= 2  # one INSERT (two if the first record's window closed early)
     assert elapsed < 0.5
@@ -198,7 +214,7 @@ def test_a_full_queue_makes_the_enqueue_wait_for_the_deadline_then_raise(store, 
         started = time.monotonic()
         with request_deadline.within(0.3):
             with pytest.raises(AuditQueueFull, match="audit queue full"):
-                writer.enqueue(_record(3))
+                writer.enqueue(_denial(3))
         waited = time.monotonic() - started
         assert 0.25 <= waited < 1.0  # it waited for the request's budget, no longer
         assert writer.pending() == 3  # the refused record is not counted as accepted
@@ -222,7 +238,7 @@ def test_a_waiting_enqueue_is_accepted_as_soon_as_there_is_room(store):
         writer.enqueue(_record(1))  # queue full
         threading.Timer(0.1, store.gate.set).start()
         with request_deadline.within(5.0):
-            writer.enqueue(_record(2))  # waits ~0.1 s, then lands
+            writer.enqueue(_denial(2))  # waits ~0.1 s, then lands
         assert writer.flush(2.0)
         assert [r["duration_ms"] for r in store.rows()] == [0, 1, 2]
     finally:
@@ -609,7 +625,7 @@ def test_shutdown_gives_up_on_a_store_that_is_gone_within_its_budget(store, capl
     assert unwritten == 3
     assert time.monotonic() - started < 3.0
     assert any("3 record(s) unwritten" in r.getMessage() for r in caplog.records)
-    assert writer._thread is not None and writer._thread.done()  # noqa: SLF001 - the thread ended
+    assert writer.store(_DB)._thread.done()  # noqa: SLF001 - the thread ended
     attempts = len(store.thread_names)
     time.sleep(0.3)
     assert len(store.thread_names) == attempts  # and no insert is attempted after it
@@ -864,14 +880,15 @@ def test_a_writer_whose_thread_was_stopped_from_outside_accepts_nothing(store):
     writer = AuditWriter(interval_s=0.01, retry_s=0.01, insert=store.insert).start()
     writer.enqueue(_record(1))
     assert writer.flush(2.0)
-    assert writer._thread is not None  # noqa: SLF001
-    writer._thread.cancel()  # noqa: SLF001 - what shutdown_background does to it
-    assert writer._thread.join(5.0)  # noqa: SLF001
+    thread = writer.store(_DB)._thread  # noqa: SLF001
+    assert thread is not None
+    thread.cancel()  # what shutdown_background does to it
+    assert thread.join(5.0)
     assert not writer.running()
     with pytest.raises(RuntimeError, match="not running"):
         writer.enqueue(_record(2))
     assert writer.pending() == 0
-    assert "stopped" in writer.status()
+    assert "stopped" in writer.store(_DB).status()
 
 
 def test_an_idle_writer_stops_at_once_after_the_process_clock_was_set_ahead_and_back(
@@ -881,13 +898,14 @@ def test_an_idle_writer_stops_at_once_after_the_process_clock_was_set_ahead_and_
     Its wait, begun on a clock ahead of the real one, ended only when the real one caught up, and
     a background shutdown waited its whole bound for a thread that did not see its cancel."""
     writer = AuditWriter(insert=store.insert).start()
+    thread = writer.store(_DB)._thread  # noqa: SLF001
+    assert thread is not None
     real = time.monotonic
     with monkeypatch.context() as ahead:
         ahead.setattr(time, "monotonic", lambda: real() + 3600)
-        time.sleep(0.3)  # several of the writer's waits begin on it
-    assert writer._thread is not None  # noqa: SLF001
-    writer._thread.cancel()  # noqa: SLF001 - what shutdown_background does to it
-    stopped = writer._thread.join(5.0)  # noqa: SLF001
+        time.sleep(1.2)  # some of the writer's waits begin on it
+    thread.cancel()  # what shutdown_background does to it
+    stopped = thread.join(5.0)
     writer.close(1.0)  # ends it either way
     assert stopped, "the idle writer did not see its cancel"
 

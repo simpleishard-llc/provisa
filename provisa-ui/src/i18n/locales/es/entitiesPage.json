@@ -154,7 +154,7 @@
     "edgesTitle": "Aristas",
     "edgesIntro": "Las relaciones registradas que declaran las aristas de esta entidad. Las aristas se derivan de los tipos de relación; cámbielas en la página Relaciones.",
     "noEdges": "Ninguna relación declara una arista de esta entidad.",
-    "hiddenEdges": "En dominios que no puede leer: {{count}}",
+    "hiddenEdges": "Aristas que no puede leer: {{count}}",
     "saved": "Guardado.",
     "savedRequested_one": "Guardado. Se envió {{count}} cambio de rol a los stewards de su dominio.",
     "savedRequested_other": "Guardado. Se enviaron {{count}} cambios de rol a los stewards de sus dominios.",

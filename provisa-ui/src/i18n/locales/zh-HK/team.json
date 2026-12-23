@@ -97,6 +97,10 @@
     "accessTab": "存取",
     "filterPlaceholder": "篩選成員",
     "inviteButton": "邀請",
-    "closeInvite": "關閉邀請表單"
+    "closeInvite": "關閉邀請表單",
+    "gitId": {
+      "label": "Git 託管平台使用者名稱",
+      "hint": "其在 GitHub 或 GitLab 上的使用者名稱，其負責的網域的審查會在該平台上請求。"
+    }
   }
 }

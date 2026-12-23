@@ -138,7 +138,9 @@
         "not_a_subnet": "Inserisci una rete in forma CIDR, ad esempio 172.30.250.0/24 ({{value}}).",
         "not_an_address": "Inserisci un indirizzo IP ({{value}}).",
         "outside_subnet": "L'indirizzo del coordinatore deve trovarsi sulla rete del motore ({{subnet}}).",
-        "not_reserved_for_coordinator": "L'indirizzo del coordinatore deve trovarsi nella metà inferiore della rete del motore, dopo il suo gateway ({{subnet}})."
+        "not_reserved_for_coordinator": "L'indirizzo del coordinatore deve trovarsi nella metà inferiore della rete del motore, dopo il suo gateway ({{subnet}}).",
+        "high_security_audit": "La modalità ad alta sicurezza funziona al livello di audit Garantito.",
+        "audit_log_off": "Al livello di audit Garantito il log di audit delle query deve essere attivo."
       },
       "group": {
         "general": "Generale e HTTP",

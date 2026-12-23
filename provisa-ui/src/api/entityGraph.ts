@@ -8,9 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2281 (amended 2026-11-30): the entity graph's reads -- the relationships stating edges
-// (rules 2 and 3, amended 2026-12-03: under the confirmed term edges their kinds give) and what one
-// relationship yields
+// REQ-2281 (amended 2026-11-30): the entity graph's reads -- the relationships that are entity
+// edges (amended 2026-12-23: each by itself, under its own name) and what one relationship yields
 // (provisa/api/admin/entity_graph_router.py). REQ-2281 rule 11 (amended 2026-12-03): the
 // relationship types list and the unification review are retired.
 
@@ -19,25 +18,24 @@ import type { RelationKind } from "../types/admin";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
-/** A relationship type entity edges are served under. REQ-2281 rule 3 (amended 2026-12-03): a
- * confirmed PART_OF or RELATED_TO term edge's alias, else its type, between one pair of entities;
- * inverse names are retired. */
+/** A relationship type entity edges are served under (REQ-2281, amended 2026-12-23): a table
+ * relationship's name, between one pair of entities. */
 export interface EdgeType {
   name: string;
   from_entity: string;
   to_entity: string;
-  /** A PART_OF term edge's: transitive and acyclic. */
+  /** A hierarchical relationship's, or one a PART_OF term edge covers: transitive and acyclic. */
   hierarchical: boolean;
   /** The Cypher type its edges are served under: its name. */
   cypher_type: string;
 }
 
-/** How a relationship's edges follow (REQ-2281 rule 3): under a confirmed term edge. */
-export type EdgeOrigin = "term_edge";
+/** What states an edge (REQ-2281, amended 2026-12-23): the relationship itself. */
+export type EdgeOrigin = "relationship";
 
-/** A hierarchical or related relationship stating edges under one confirmed term edge between
- * its ends' entities: each source row is one end, the row its column references the other, typed
- * by ``edge_type`` (the term edge's alias, else its type) from ``from_entity`` to ``to_entity``. */
+/** A hierarchical or related relationship between two entities: each source row is one end, the row
+ * its column references the other, typed by ``edge_type`` (the relationship's name) from
+ * ``from_entity`` to ``to_entity``. */
 export interface StatingRelationship {
   id: string;
   relationship_id: string;
@@ -57,24 +55,16 @@ export interface StatingRelationship {
   from_entity: string;
   to_entity: string;
   hierarchical: boolean;
-  term_edge_type: string;
   origin: EdgeOrigin;
   row_entity: string;
   end_entity: string;
 }
 
-/** A relationship's state: its edges follow under a confirmed term edge, or none yet. */
-export type RelationshipEdgeState = "confirmed" | "unconfirmed";
-
-/** A hierarchical or related relationship whose ends resolve to entities, as its form reads it:
- * the term edge type its kind gives, and the edges it states under confirmed term edges. */
-export interface RelationshipEdges {
-  relationship_id: string;
-  row_entity: string;
-  end_entity: string;
-  term_edge_type: string;
-  state: RelationshipEdgeState;
-  edges: { edge_type: string; from_entity: string; to_entity: string }[];
+/** An entity edge a relationship yields, as its form reads it. */
+export interface RelationshipEdge {
+  edge_type: string;
+  from_entity: string;
+  to_entity: string;
 }
 
 async function call<T>(op: string, path: string): Promise<T> {
@@ -98,7 +88,7 @@ export const fetchRelationshipEdges = (relationshipId: string) =>
   call<{
     relation_kind: RelationKind;
     relation_kind_confirmed: boolean;
-    edges: RelationshipEdges | null;
+    edges: RelationshipEdge[] | null;
   }>(
     "fetchRelationshipEdges",
     `/admin/entity-graph/relationships/${encodeURIComponent(relationshipId)}`,

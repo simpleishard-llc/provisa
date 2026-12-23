@@ -341,7 +341,8 @@
     "query": {
       "catalog_view_refused": "{{view}} is a catalog view of the meta domain and cannot be read in one statement with a table of a data source: read them in two statements.",
       "engine_starting": "The query engine {{engine}} is still starting and this query needs it. Try again shortly.",
-      "function_unsupported": "{{function}}() has no form on {{dialect}}."
+      "function_unsupported": "{{function}}() has no form on {{dialect}}.",
+      "audit_unavailable": "The query was not run: its audit record could not be saved, and this deployment runs no query without one. Try again shortly."
     },
     "replication": {
       "answer_not_json": "The answer read for the replica of {{table}} is not valid JSON: [{{content_type}}] {{cause}} (in the {{kib}} KiB before byte {{before_byte}} of the answer).",
@@ -514,12 +515,6 @@
       "parameter_set_by_source": "A parameter of '{{table}}' keeps what its source says of it: how it reaches the source and whether the source requires it cannot be changed. A steward makes a parameter required with its required switch.",
       "logs_invalid": "Logs source {{source}}: {{error}}",
       "logs_path_refused": "Logs source {{source}}: {{reason}}",
-      "logs_saved_with_notes": "Source '{{source}}' saved: {{notes}}",
-      "log_invalid": "The log of source {{source}}: {{error}}",
-      "log_path_refused": "The log of source {{source}}: {{reason}}",
-      "log_not_attached": "The log was not attached to source {{source}}: {{reason}}",
-      "log_attached": "The log of {{logs_source}} is now held by source {{source}}",
-      "table_log_invalid": "Table '{{table}}': {{reason}}",
       "file_path_leaves_org": "Source {{source}}: {{path}} leaves the organization's folder.",
       "relationship_alias_taken": "Alias '{{alias}}' is already the alias of relationship '{{relationship}}' from '{{table}}'",
       "relationship_ambiguous_table": "The {{end}} table name '{{table}}' names a table in more than one source ({{sources}})",
@@ -578,7 +573,6 @@
       "incremental_no_change": "The code source has no @change function for {{table}}. Declare one with @change table={{table}}.",
       "incremental_needs_rebuild_every": "{{table}} is kept incrementally, so it is rebuilt whole on a clock. Set how often, in seconds, in \"Whole rebuild every\".",
       "table_derived_from_function": "Table '{{name}}' is derived from a function: it is removed by turning off the function's table, and its columns and parameters are edited on the function",
-      "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source",
       "table_withdrawn": "Table {{table}} withdrawn",
       "table_put_back": "Table {{table}} put back",
       "source_withdrawn": "Source {{source}} withdrawn",
@@ -613,7 +607,14 @@
       "tags_at_registration": "Column {{column}}: tags are put on as a table is registered. On a registered table, put a tag on or take it off instead.",
       "source_setting_null": "{{setting}} cannot be null: leave it out to keep what the source has",
       "name_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. Use another name.",
-      "source_column_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. To register a source column of that name, give the column an alias."
+      "source_column_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. To register a source column of that name, give the column an alias.",
+      "logs_saved_with_notes": "Source '{{source}}' saved: {{notes}}",
+      "table_log_invalid": "Table '{{table}}': {{reason}}",
+      "log_invalid": "The log of source {{source}}: {{error}}",
+      "log_path_refused": "The log of source {{source}}: {{reason}}",
+      "log_not_attached": "The log was not attached to source {{source}}: {{reason}}",
+      "log_attached": "The log of {{logs_source}} is now held by source {{source}}",
+      "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",

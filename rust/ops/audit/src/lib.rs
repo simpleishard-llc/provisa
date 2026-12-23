@@ -104,6 +104,19 @@ impl fmt::Display for Refused {
     }
 }
 
+/// Records of one plan and one caller a full queue dropped (REQ-2410, Best effort): how many, and
+/// between when.
+#[derive(Debug)]
+pub struct Dropped<C> {
+    pub constant: Arc<C>,
+    pub user_id: Arc<str>,
+    /// Whether the statements were served: below 400.
+    pub served: bool,
+    pub count: u64,
+    pub first: SystemTime,
+    pub last: SystemTime,
+}
+
 /// How many records were accepted and how many the writer has settled (written, or given up as it
 /// does today). The two are equal when nothing is owed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -128,6 +141,13 @@ pub trait Queue<C: Send + Sync>: Send + Sync {
 
     /// Accepts it now or gives it back: for an event loop, which must not block.
     fn try_enqueue(&self, record: Record<C>, haste: Haste) -> Result<(), Box<(Record<C>, Refused)>>;
+
+    /// Accepts it now, or drops and counts it when the queue is full: for a record whose request
+    /// never waits (REQ-2410, Best effort). Refused only when nothing drains the queue.
+    fn accept_or_drop(&self, constant: &Arc<C>, event: Event, haste: Haste) -> Result<(), Refused>;
+
+    /// The writer's: what `accept_or_drop` dropped since the last call.
+    fn take_dropped(&self) -> Vec<Dropped<C>>;
 
     /// The writer's: up to `most` records in order, and no more than `Limits::batch`, waiting `idle`
     /// for the first and then `Limits::batch_wait` for the rest. Empty when none came. A closed

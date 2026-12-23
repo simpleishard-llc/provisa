@@ -95,7 +95,7 @@ tables:
   - { name: parent_lei, data_type: varchar, visible_to: [org_admin] }
 relationships:
 - id: gleif-parent
-  alias: CONSOLIDATED_BY
+  alias: CHILD_OF
   relation_kind: hierarchical
   relation_kind_confirmed: true
   cardinality: many-to-one
@@ -162,7 +162,7 @@ tables:
   - { name: iso_alpha2, data_type: text, visible_to: [org_admin] }
 relationships:
 - id: wikidata-company-country
-  alias: IN_COUNTRY
+  alias: BASED_IN
   relation_kind: related
   relation_kind_confirmed: true
   cardinality: many-to-one
@@ -249,7 +249,7 @@ Every LEI column is an identifier in the `lei` key space, so equal LEIs match ex
 
 The canonical list decides what a company is called. GLEIF's legal name ranks first, then Wikidata's. A customer that neither one knows keeps the name your CRM gave it.
 
-`CHILD_OF` is a term edge from `company` to itself. Together with GLEIF's hierarchical relationship, it gives each company an edge to its direct parent. `BASED_IN` does the same for Wikidata's country relationship.
+GLEIF's hierarchical relationship, `CHILD_OF`, gives each company an edge to its direct parent. Wikidata's country relationship, `BASED_IN`, gives each company an edge to its country. The two term edges say the same of the terms; the records are joined without them.
 
 `parent_lei` has no grounding on purpose. Grounded beside `child_lei`, it would say that a child and its parent are the same company.
 

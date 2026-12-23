@@ -297,7 +297,7 @@ relationships:
 - {id: invoice-products, relation_kind: related, relation_kind_confirmed: true, alias: CONTAINS, cardinality: one-to-many, source_table_id: invoices, source_column: invoice_id, target_table_id: products, target_column: product_id, via_table: invoice_lines, via_source_column: invoice_id, via_target_column: product_id, via_label_source: fixed}
 - {id: billing-address-account, relation_kind: hierarchical, relation_kind_confirmed: true, alias: BILLS, cardinality: many-to-one, source_table_id: billing_addresses, source_column: account_id, target_table_id: accounts, target_column: account_id}
 - {id: shipping-address-account, relation_kind: hierarchical, relation_kind_confirmed: true, alias: SHIPS_TO, cardinality: many-to-one, source_table_id: shipping_addresses, source_column: account_id, target_table_id: accounts, target_column: account_id}
-- {id: gleif-parent, relation_kind: hierarchical, relation_kind_confirmed: true, alias: CONSOLIDATED_BY, cardinality: many-to-one, source_table_id: gleif_parents, source_column: parent_lei, target_table_id: gleif_entities, target_column: lei}
+- {id: gleif-parent, relation_kind: hierarchical, relation_kind_confirmed: true, alias: CHILD_OF, cardinality: many-to-one, source_table_id: gleif_parents, source_column: parent_lei, target_table_id: gleif_entities, target_column: lei}
 - {id: document-ticket, relation_kind: hierarchical, relation_kind_confirmed: true, alias: FILED_WITH, cardinality: many-to-one, source_table_id: documents, source_column: ticket_id, target_table_id: tickets, target_column: ticket_id}
 # REQ-1858: the demo's context. The measures the metrics name, and the customer records policy
 # (documents/customer-records-policy.md) the terms cite.
@@ -321,9 +321,9 @@ metrics:
 # relationship IS_CUSTOMER. An LEI is a global identifier: the CRM's lei, GLEIF's lei and the child
 # LEI of GLEIF's parents ground it in one key space, so a CRM record carrying one joins GLEIF's record
 # of the company exactly, and GLEIF's legal name, the authoritative name, names the customer. GLEIF's
-# parents state the hierarchy: the confirmed PART_OF edge from customer to itself, CHILD_OF (the one
-# term self-edge allowed, REQ-2281 amended 2026-12-06), reads each child to its direct parent through
-# the gleif-parent relationship. A billing address and a shipping address are two kinds of address, two
+# parents state the hierarchy: the gleif-parent relationship, CHILD_OF, is the edge from each child to
+# its direct parent (REQ-2281, amended 2026-12-23). The PART_OF edge from customer to itself (the one
+# term self-edge allowed, REQ-2281 amended 2026-12-06) says the same of the term. A billing address and a shipping address are two kinds of address, two
 # meanings between the same concepts.
 glossary_terms:
 - name: customer

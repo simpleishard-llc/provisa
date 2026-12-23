@@ -351,21 +351,15 @@ def connected(inquiry):
         },
     )
     assert created == {"name": "animal"}
-    _steward(
-        inquiry,
-        "POST",
-        f"/admin/glossary/terms/{terms['inquiry']}/edges",
-        {"to_term_id": animal["id"], "rel_type": "RELATED_TO", "alias": "ABOUT"},
-    )
     assert _steward(inquiry, "POST", "/admin/entities/animal/refresh")["scan"]["state"] == "built"
     assert _steward(inquiry, "POST", "/admin/entity-graph/refresh")["scan"]["state"] == "built"
     return inquiry
 
 
-def test_a_confirmed_term_edge_from_the_keyed_entity_yields_its_entity_edges(connected):
-    # REQ-2281 rules 2 and 3: the keyed entity's authoritative rows state edges under the
-    # confirmed term edge exactly as a resolved entity's rows do: each inquiry's hub row to the
-    # hub row of the pet its pet_id locates.
+def test_a_table_relationship_of_the_keyed_entity_is_its_entity_edge(connected):
+    # REQ-2281 (amended 2026-12-23): the keyed entity's authoritative rows state edges exactly as a
+    # resolved entity's rows do, with no term edge: each inquiry's hub row to the hub row of the pet
+    # its pet_id locates.
     inquiries = _hub_of_key(connected)
     animals = {
         r["display_name"]: r["hub_key"]
@@ -377,15 +371,15 @@ def test_a_confirmed_term_edge_from_the_keyed_entity_yields_its_entity_edges(con
     )
     assert sorted((r["from_key"], r["type"], r["to_key"]) for r in edges) == sorted(
         [
-            (inquiries["1"], "ABOUT", animals["Biscuit"]),
-            (inquiries["2"], "ABOUT", animals["Mochi"]),
-            (inquiries["3"], "ABOUT", animals["Biscuit"]),
+            (inquiries["1"], "ABOUT_PET", animals["Biscuit"]),
+            (inquiries["2"], "ABOUT_PET", animals["Mochi"]),
+            (inquiries["3"], "ABOUT_PET", animals["Biscuit"]),
         ]
     )
     assert {(r["origin"], r["source_table"]) for r in edges} == {("declared", "inquiries")}
     rows = _cypher(
         connected,
-        "MATCH (i:Inquiry)-[:ABOUT]->(a:Animal) RETURN i.hub_key AS inquiry, "
+        "MATCH (i:Inquiry)-[:ABOUT_PET]->(a:Animal) RETURN i.hub_key AS inquiry, "
         "a.display_name AS animal ORDER BY animal, inquiry",
     )
     assert sorted((r["inquiry"], r["animal"]) for r in rows) == sorted(

@@ -10,7 +10,7 @@
 
 """CRUD endpoints for local_users (basic auth user management)."""
 
-# Requirements: REQ-124, REQ-125, REQ-042
+# Requirements: REQ-124, REQ-125, REQ-042, REQ-1551
 
 from __future__ import annotations
 
@@ -585,6 +585,75 @@ async def remove_assignment(user_id: str, assignment_id: int, request: Request):
     if row is None:
         raise ApiError(404, "users.assignment_not_found", "Assignment not found")
     return {"deleted": row[0]}
+
+
+class GitIdBody(BaseModel):
+    git_id: str | None
+
+
+async def _require_person(request: Request, user_id: str) -> None:
+    """404 unless ``user_id`` is somebody the caller administers: a member of the org the request
+    acts in, or a holder of a role there (a single-org install records no memberships for its local
+    users). The holder of the cross-org right reaches any account."""
+    from provisa.core.schema_admin import user_org_memberships
+
+    if _acts_across_orgs(request):
+        if await _account_exists(_admin_pool(request), user_id):
+            return
+        raise ApiError(404, "users.user_not_found", "User not found")
+    members, grants = user_org_memberships.c, user_role_assignments.c
+    async with _admin_pool(request).acquire() as conn:
+        member = await conn.execute_core(
+            select(members.user_id).where(
+                members.user_id == user_id, members.org_id == require_active_org_id(request)
+            )
+        )
+        if member.fetchone() is not None:
+            return
+    async with _pool(request).acquire() as conn:
+        grant = await conn.execute_core(select(grants.id).where(grants.user_id == user_id).limit(1))
+        if grant.fetchone() is None:
+            raise ApiError(404, "users.user_not_found", "User not found")
+
+
+@router.get("/{user_id}/git-id")
+async def get_git_id(user_id: str, request: Request):  # REQ-1551
+    """The user's username on the org's git host; null when none is recorded."""
+    from provisa.core.env_review import git_ids
+
+    _require_user_management(request)
+    await _require_person(request, user_id)
+    return {"git_id": (await git_ids(_admin_pool(request), [user_id])).get(user_id)}
+
+
+@router.put("/{user_id}/git-id")
+async def set_git_id(user_id: str, body: GitIdBody, request: Request):  # REQ-1551
+    """Record the user's username on the org's git host; null or blank clears it. Only a user with
+    one is an eligible approver: a review requested on the host asks the touched domains' stewards
+    by it. An upsert, because a local user who has not signed in has no profile row yet."""
+    from provisa.api.admin.orgs_router import _caller_user_id
+    from provisa.core.org_membership import record_admin_action
+    from provisa.core.schema_admin import user_profiles
+
+    _require_user_management(request)
+    await _require_person(request, user_id)
+    git_id = (body.git_id or "").strip() or None
+    async with _admin_pool(request).acquire() as conn:
+        await conn.upsert(
+            user_profiles,
+            {"user_id": user_id, "git_id": git_id},
+            index_elements=["user_id"],
+            update_columns=["git_id"],
+        )
+    await record_admin_action(
+        _pool(request),
+        org_id=require_active_org_id(request),
+        action="set_git_id",
+        actor_id=_caller_user_id(request) or "anonymous",
+        subject_id=user_id,
+        detail={"git_id": git_id},
+    )
+    return {"git_id": git_id}
 
 
 class AttributeBody(BaseModel):

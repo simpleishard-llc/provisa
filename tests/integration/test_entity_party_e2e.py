@@ -24,9 +24,8 @@ When the hub and edges are built:
 * the hub row's display name is the canonical source's, with that reason, and its reference
   identifier the GLEIF LEI; no key column is a value of the hub;
 * the registered relationship ``customers.sub`` -> ``customers.id``, hierarchical (REQ-2371),
-  states edges under the PART_OF term edge from party to itself (a hierarchy within one concept)
-  that a steward confirms with the alias ``SUBSIDIARY_OF`` (REQ-2281 rules 2 and 3, amended
-  2026-12-03), and resolves its end through the customer row its key locates;
+  states ``SUBSIDIARY_OF`` edges from party to itself with no term edge (REQ-2281, amended
+  2026-12-23), and resolves its end through the customer row its key locates;
 * Google ``SUBSIDIARY_OF`` Alphabet is walked starting from the GLEIF side: from Google's LEI,
   through its link to its hub row, along the CRM domain's edge to Alphabet's hub row, and through
   its link to Alphabet's LEI, at the product of the scores;
@@ -214,8 +213,8 @@ def _sql(boot, statement: str) -> list[dict]:
 @pytest.fixture(scope="module")
 def party(server):
     """Entity party, made from its term with its three groundings' roles confirmed and GLEIF's
-    legal name canonical; the customers' sub relationship, hierarchical, under the confirmed
-    PART_OF term edge party -> party aliased SUBSIDIARY_OF; hubs and edges built."""
+    legal name canonical; the customers' sub relationship, hierarchical,
+    SUBSIDIARY_OF; hubs and edges built."""
     term = _steward(
         server,
         "POST",
@@ -246,14 +245,6 @@ def party(server):
             f"/admin/glossary/terms/{cls['id']}/edges",
             {"to_term_id": term["id"], "rel_type": "KIND_OF"},
         )
-    # REQ-2281 rules 2 and 3: the steward confirms the PART_OF term edge within party, the child
-    # (the subsidiary) to the parent, with its alias.
-    _steward(
-        server,
-        "POST",
-        f"/admin/glossary/terms/{term['id']}/edges",
-        {"to_term_id": term["id"], "rel_type": "PART_OF", "alias": "SUBSIDIARY_OF"},
-    )
     listed = _steward(server, "GET", f"/admin/entities/terms/{term['id']}/groundings")
     # The Classes' refs: each table's key and name, and the customers' sub, a foreign key.
     assert listed["entity"] is None, listed

@@ -1597,6 +1597,7 @@ class TestChatCallsACommand:
 
     async def test_a_registered_command_is_called_by_its_mcp_binding(self, state, monkeypatch):
         from provisa.api.data import action_exec
+        from provisa.api.mcp.chat import run_confirmed_command
 
         state.tracked_functions["archive_orders"] = {
             "name": "archive_orders",
@@ -1616,7 +1617,18 @@ class TestChatCallsACommand:
             return [{"archived": 3}]
 
         monkeypatch.setattr(action_exec, "invoke_tracked_function", invoke)
-        answer = await _chat_call(state, "analyst", "archive_old_orders", {"before": "2026-01-31"})
+        # REQ-2114: a change, so it runs once the person confirms it, never by the model's call
+        with pytest.raises(ValueError, match="must confirm it"):
+            await _chat_call(state, "analyst", "archive_old_orders", {"before": "2026-01-31"})
+        assert ran == []
+        answer = await run_confirmed_command(
+            state,
+            "analyst",
+            "archive_old_orders",
+            {"before": "2026-01-31"},
+            domains=None,
+            request=None,
+        )
         assert answer == {
             "rows": [{"archived": 3}],
             "row_count": 1,

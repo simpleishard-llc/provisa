@@ -11,8 +11,9 @@
 # on domain-policy apply, and the recent-traces read each degrade (log/pass/empty) rather than crash a
 # settings request"
 
-# Requirements: REQ-164, REQ-165, REQ-194, REQ-253, REQ-302, REQ-303, REQ-416
+# Requirements: REQ-164, REQ-165, REQ-194, REQ-253, REQ-302, REQ-303, REQ-416, REQ-2410
 
+import copy
 import os
 from pathlib import Path
 
@@ -151,25 +152,32 @@ def _require_trigger_roles(request: Request, body: bytes) -> None:  # REQ-1003
         require_trigger_role(request, trigger["role"])
 
 
-async def _refuse_sensitive_changes(request: Request, path: Path, body: bytes) -> None:
+def _uploaded(path: Path, body: bytes) -> dict:
+    """The config ``body`` is, read beside the deployment's file, so its includes resolve as they
+    will once it is in place."""
+    from provisa.core.config_loader import read_config_with_includes
+
+    probe = path.with_name(f".{path.name}.upload-check")
+    probe.write_bytes(body)
+    try:
+        return read_config_with_includes(probe)
+    finally:
+        probe.unlink()
+
+
+async def _refuse_sensitive_changes(request: Request, uploaded: dict) -> None:
     """REQ-1943: a configuration applied by a caller not holding sensitive_data -- a platform
     administrator holds no data rights -- may not change how a sensitive column is hidden; it is
-    refused, naming the changes, before anything is written. Read beside the deployment's file,
-    so its includes resolve as they will."""
+    refused, naming the changes, before anything is written."""
     from provisa.api.admin.capabilities import has_capability_request
     from provisa.api.app import state
     from provisa.api.errors import ApiError
-    from provisa.core.config_loader import parse_config_dict, read_config_with_includes
+    from provisa.core.config_loader import parse_config_dict
     from provisa.security.sensitive import SENSITIVE_DATA, config_changes, refusal
 
     if has_capability_request(request, SENSITIVE_DATA):
         return
-    probe = path.with_name(f".{path.name}.sensitive-check")
-    probe.write_bytes(body)
-    try:
-        config = parse_config_dict(read_config_with_includes(probe))
-    finally:
-        probe.unlink()
+    config = parse_config_dict(uploaded)
     assert state.model_db is not None, "a configuration is applied to the acting org's store"
     async with state.model_db.acquire() as conn:
         changes = await config_changes(conn, config)
@@ -205,7 +213,16 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
         ).encode("utf-8")
 
     path = config_path()
-    await _refuse_sensitive_changes(request, path, body)  # REQ-1943
+    from provisa.api.admin.settings_catalog_router import accept_config
+
+    try:
+        uploaded = _uploaded(path, body)
+    except (OSError, ValueError) as e:  # an include that cannot be read: nothing is written
+        return {"success": False, "message": client_text(str(e))}
+    identity = getattr(request.state, "identity", None)
+    applied_by = getattr(identity, "user_id", "anonymous")
+    await _refuse_sensitive_changes(request, copy.deepcopy(uploaded))  # REQ-1943
+    await accept_config(state, uploaded, updated_by=applied_by)  # REQ-2410
     if not path.exists() or path.read_bytes() != body:
         if path.exists():
             backup = path.with_suffix(".yaml.bak")
@@ -243,10 +260,9 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
         finally:
             reset_current_env(env_token)
             reset_current_org(org_token)
-        identity = getattr(request.state, "identity", None)
         # The apply names its tables as they are registered: the answer reads the object applied.
         config = parse_config_dict(read_config_with_includes(path))
-        await apply_configuration(config, applied_by=getattr(identity, "user_id", "anonymous"))
+        await apply_configuration(config, applied_by=applied_by)
         proposals = await text_proposals_of(first_registered(config, held))
         return {
             "success": True,

@@ -87,10 +87,8 @@ PAGES: dict[str, PollyPage] = {
         "edit form show the entity edges the stored kind yields (relationship-entity-edges): an "
         "identity feeds entity resolution and yields none, a lookup feeds attributes and yields "
         "none; a hierarchical or related relationship whose ends resolve to "
-        "entities yields edges of its type (by rule, applied automatically by its score, or "
-        "accepted), or waits in the entity relationship review, or was rejected there, linking "
-        "to it (relationship-entity-edges-review); relationship-entity-edges-problem when it "
-        "cannot be read. A changed kind, once saved, re-derives the edges",
+        "entities is an entity edge by itself, under its own name, with no term edge to confirm; "
+        "relationship-entity-edges-problem when it cannot be read. A changed kind, once saved, re-derives the edges",
         "query parameters: view=erd, relationship=<id>, domains, objects, collapsed, layout, "
         "as /tables; discover=new (the Discover relationships dialog setting up a run) or "
         "discover=<run id> (the dialog showing that run); sqlModeling=open (the SQL modeling "
@@ -381,8 +379,9 @@ PAGES: dict[str, PollyPage] = {
         + CUT
         + ". The Map tab (entities-map, entity-map-view) is the entity map: the one "
         "ontology graph with its lanes reversed, the terms that have an entity first, joined by "
-        "their PART_OF and RELATED_TO term edges (an edge's alias labels its link); focusing "
-        "one draws its grounded and related terms, then their columns, then their tables. It is "
+        "the table relationships between them, each labelled by its name (a term edge alone "
+        "joins no records and draws no line there); focusing "
+        "one draws its related entities, its grounded and related terms, then their columns, then their tables. It is "
         "the entity model, not its records. Above it, entity-instance-entity chooses an entity "
         "whose records the reader may read (clicking an entity on the map chooses it too) and "
         "entity-instance-record finds one of its records by name, alias or identifier; the record "

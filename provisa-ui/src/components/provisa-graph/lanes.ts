@@ -84,6 +84,8 @@ export interface LaneLine {
   source: string;
   target: string;
   label?: string;
+  /** Laid over the placed lane, placing nothing. */
+  overlay?: boolean;
 }
 
 /** Two keys equal within the float tolerance: a relative 1e-14 (a node with no key, Infinity, equals
@@ -149,7 +151,7 @@ export function sortLanes(
     }
     // A node joining nothing to its left takes its place from the nodes of its lane it joins, nearest
     // the keyed ones first, in the order given.
-    for (let grew = true; grew; ) {
+    for (let grew = true; grew;) {
       grew = false;
       for (const n of out[i].items) {
         if (key.has(n.id)) continue;
@@ -165,7 +167,7 @@ export function sortLanes(
       .map((n, order) => ({ n, k: key.get(n.id) ?? Infinity, order }))
       .sort((p, q) => (same(p.k, q.k) ? 0 : p.k - q.k) || p.order - q.order);
     const items: LaneItem[] = [];
-    for (let a = 0; a < sorted.length; ) {
+    for (let a = 0; a < sorted.length;) {
       let b = a + 1;
       while (b < sorted.length && same(sorted[b].k, sorted[a].k)) b++;
       items.push(
@@ -206,7 +208,8 @@ function chainShared(tied: LaneItem[], reach: (id: string) => Set<string>): Lane
 
 /** The lines between two nodes of ``lane`` (``laneOf``) given its order: each on a track beside the
  * lane, the first track nearest it. A line takes the first track where it meets no line it shares no
- * node with along its span (lines from one node share a track, a comb), the shortest lines first, so a
+ * node with along its span (lines from one node share a track, a comb; two lines between one pair
+ * stand on two), the shortest lines first, so a
  * line nests inside a longer one and two lines cross only where their spans interleave. */
 function besideTracks(order: string[], lines: LaneLine[]): Map<string, number> {
   const row = new Map(order.map((id, i) => [id, i]));
@@ -220,8 +223,13 @@ function besideTracks(order: string[], lines: LaneLine[]): Map<string, number> {
     .sort((p, q) => p.hi - p.lo - (q.hi - q.lo) || p.lo - q.lo || (p.k.id < q.k.id ? -1 : 1));
   const tracks: (typeof spans)[] = [];
   const out = new Map<string, number>();
+  const joins = (p: LaneLine, id: string) => p.source === id || p.target === id;
+  // Two lines laid over the lane share a track only from one source or into one target: end to end
+  // on one track they would read as one line past the node between them.
   const shares = (p: LaneLine, q: LaneLine) =>
-    [p.source, p.target].some((id) => id === q.source || id === q.target);
+    p.overlay && q.overlay
+      ? (p.source === q.source) !== (p.target === q.target)
+      : joins(p, q.source) !== joins(p, q.target);
   for (const s of spans) {
     let t = 0;
     while (
@@ -632,6 +640,7 @@ function drawnLines(cy: Core): LaneLine[] {
       source: e.data("source") as string,
       target: e.data("target") as string,
       label: (e.data("label") as string | undefined) ?? "",
+      overlay: e.data("overlay") === true,
     });
   });
   return lines;
@@ -696,6 +705,42 @@ function ownEnds(lines: LaneLine[]): Map<string, string> {
       (degree.get(k.target) as number) < (degree.get(k.source) as number) ? k.target : k.source,
     ]),
   );
+}
+
+/** How far above and below its node's middle a loop's control points stand: the loop is half as tall
+ * each way, clear of a name and inside its node's row. */
+const LOOP_HALF = 24;
+
+/** REQ-2281 (amended 2026-12-23): the loops on the left of the ``beside`` lane when it is the first
+ * lane, where nothing else is drawn: each line from a node to itself, by id, its reach out from the
+ * node's middle. A node's loops stand one outside the other, by id, each as far out as its name
+ * takes beside the ones within it. */
+export function sideLoops(items: LaneItem[], lines: LaneLine[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const n of items) {
+    let edge = n.w / 2 + NAME_END;
+    for (const k of lines
+      .filter((l) => l.source === n.id && l.target === n.id)
+      .sort((p, q) => (p.id < q.id ? -1 : 1))) {
+      const w = k.label ? nameWidth(k.label) : TRACK_STEP;
+      out.set(k.id, edge + w / 2);
+      edge += w + NAME_GAP;
+    }
+  }
+  return out;
+}
+
+/** Draws ``loops`` (sideLoops) to the left of their nodes, each name on its loop's far end. */
+function drawSideLoops(cy: Core, loops: Map<string, number>): void {
+  loops.forEach((reach, id) => {
+    const sweep = 2 * Math.atan2(LOOP_HALF, reach);
+    cy.getElementById(id).style({
+      "loop-direction": "-90deg",
+      "loop-sweep": `${-sweep}rad`,
+      // Cytoscape stands a loop's control points 1.4 times this distance out.
+      "control-point-step-size": Math.hypot(reach, LOOP_HALF) / 1.4,
+    });
+  });
 }
 
 /** A box drawn on the canvas. */
@@ -770,11 +815,23 @@ export function runLanes(
     const where = placeLanes(lanes, lines, opts.beside, gap, laid);
     cy.batch(() => where.forEach((p, id) => cy.getElementById(id).position(p)));
     const routed = opts.beside === undefined ? new Set<string>() : routeBeside(cy, opts.beside);
+    const loops = loopsBeside(cy, opts);
+    drawSideLoops(cy, loops);
+    for (const id of loops.keys()) routed.add(id);
     bendLanePairs(cy as unknown as CyInstance, routed);
     boxLanes(cy, opts);
     fitClear(cy as unknown as CyInstance, 24);
     done();
   });
+}
+
+/** The side loops of the lanes drawn on ``cy`` (sideLoops): none unless the beside lane is first. */
+function loopsBeside(cy: Core, opts: LanesOptions): Map<string, number> {
+  if (opts.beside === undefined || opts.lanes[0].id !== opts.beside) return new Map();
+  return sideLoops(
+    placedItems(cy).filter((n) => n.lane === opts.beside),
+    drawnLines(cy),
+  );
 }
 
 /** REQ-2277, as on every graph (pairs.ts): the lines between one pair of nodes bend apart and
@@ -846,10 +903,19 @@ function boxLanes(cy: Core, opts: LanesOptions): void {
     ...[...routes.values()].map((p) => p[1].x),
     ...names.map((b) => b.x2),
   );
+  const loops = loopsBeside(cy, opts);
+  const at = new Map(items.map((n) => [n.id, n.x]));
+  const loopsLeft = drawnLines(cy)
+    .filter((k) => loops.has(k.id))
+    .map(
+      (k) =>
+        (at.get(k.source) as number) - (loops.get(k.id) as number) - nameWidth(k.label ?? "") / 2,
+    );
   for (const lane of opts.lanes) {
     const inLane = items.filter((n) => n.lane === lane.id);
     if (inLane.length === 0) continue;
-    const x1 = Math.min(...inLane.map((n) => n.x - n.w / 2)) - LANE_PAD;
+    const nodesLeft = inLane.map((n) => n.x - n.w / 2);
+    const x1 = Math.min(...nodesLeft, ...(lane.id === opts.beside ? loopsLeft : [])) - LANE_PAD;
     const nodesRight = Math.max(...inLane.map((n) => n.x + n.w / 2));
     const x2 = (lane.id === opts.beside ? Math.max(nodesRight, trackRight) : nodesRight) + LANE_PAD;
     const own = lane.id === opts.beside ? names : [];

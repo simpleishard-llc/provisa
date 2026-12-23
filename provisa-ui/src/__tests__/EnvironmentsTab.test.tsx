@@ -815,7 +815,13 @@ describe("EnvironmentsTab", () => {
     // REQ-1551: where the target branch is governed by pull requests, an approval recorded here
     // decides nothing — the review has to happen where the push will be refused.
     mockReview.mockResolvedValue({
-      pull_request: { url: "https://github.com/acme/model/pull/4", number: 4, new: true },
+      pull_request: {
+        url: "https://github.com/acme/model/pull/4",
+        number: 4,
+        new: true,
+        reviewers: ["ann-gh"],
+      },
+      reviewers: { sales: ["ann-gh"] },
       pushed: "abc123",
       sync: {
         local: "abc123",

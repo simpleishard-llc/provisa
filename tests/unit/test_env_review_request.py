@@ -67,12 +67,21 @@ def wired(monkeypatch):
     async def _remote_of(org_id):
         return REMOTE
 
+    async def _reviewers(org_id, name, target, remote, *, user_id):
+        calls.append(("reviewers", name, target))
+        return {"sales": ["ann-gh", "bob-gh"], "hr": ["ann-gh"], "ops": []}
+
     def push(org_id, env, remote):
         calls.append(("push", org_id, env, remote))
 
-    def open_pull_request(remote, *, head, base, title, body):
-        calls.append(("pr", remote, head, base, title, body))
-        return {"url": "https://github.com/acme/model/pull/4", "number": 4, "new": True}
+    def open_pull_request(remote, *, head, base, title, body, reviewers):
+        calls.append(("pr", remote, head, base, title, body, reviewers))
+        return {
+            "url": "https://github.com/acme/model/pull/4",
+            "number": 4,
+            "new": True,
+            "reviewers": reviewers,
+        }
 
     # REQ-1557: a git call that resolves ``${secret:...}`` runs with the org bound, so the router
     # reaches for the control plane before it reaches for git. Standing in for the binding keeps
@@ -90,6 +99,7 @@ def wired(monkeypatch):
     monkeypatch.setattr(er, "_known", _known)
     monkeypatch.setattr(er, "_audit", _audit)
     monkeypatch.setattr(er, "_remote_of", _remote_of)
+    monkeypatch.setattr(er, "_reviewers", _reviewers)
     monkeypatch.setattr(er, "_track_pushed", lambda org_id, env, sha: calls.append(("track", sha)))
     monkeypatch.setattr(env_ci, "push", push)
     monkeypatch.setattr(env_remote, "open_pull_request", open_pull_request)
@@ -158,7 +168,7 @@ class TestRequestReview:
     ):
         """REQ-1551/REQ-1537: a Gitea or a bare mirror is told plainly, not tracebacked at."""
 
-        def refuse(remote, *, head, base, title, body):
+        def refuse(remote, *, head, base, title, body, reviewers):
             raise env_remote.RemoteError("Provisa opens pull requests on GitHub and GitLab")
 
         monkeypatch.setattr(env_remote, "open_pull_request", refuse)
@@ -166,6 +176,18 @@ class TestRequestReview:
             await er.request_review(_Request(), ORG, "feature", er.ReviewBody(message="adds tags"))
         assert exc.value.status_code == 400
         assert exc.value.code == "environments.review_unavailable"
+
+    async def test_every_touched_domains_stewards_are_asked_once_each(self, wired):
+        """REQ-1551: worked out on the pushed branch, asked on the host, and answered and audited
+        by domain, a domain with nobody to ask among them."""
+        out = await er.request_review(_Request(), ORG, "feature", er.ReviewBody(message="x"))
+        kinds = [c[0] for c in wired]
+        assert kinds.index("push") < kinds.index("reviewers") < kinds.index("pr")
+        assert next(c for c in wired if c[0] == "reviewers") == ("reviewers", "feature", "staging")
+        assert next(c for c in wired if c[0] == "pr")[6] == ["ann-gh", "bob-gh"]
+        by_domain = {"sales": ["ann-gh", "bob-gh"], "hr": ["ann-gh"], "ops": []}
+        assert out["reviewers"] == by_domain
+        assert next(c for c in wired if c[0] == "audit")[3]["domains"] == by_domain
 
     async def test_the_link_is_audited_against_the_environment_that_asked(self, wired):
         await er.request_review(_Request(), ORG, "feature", er.ReviewBody(message="adds tags"))
@@ -183,3 +205,57 @@ async def test_the_request_is_opened_with_the_orgs_secrets_bound(wired):
     await er.request_review(_Request(), ORG, "feature", er.ReviewBody(message="please look"))
     order = [c[0] for c in wired if c[0] in ("bound", "push", "pr")]
     assert order == ["bound", "push", "bound", "pr"]
+
+
+class TestTheTargetIsReadAsTheHostHoldsIt:
+    """REQ-1551: the changes under review are those since the branch last shared a commit with the
+    target on the HOST, so the remote is fetched before they are worked out."""
+
+    @pytest.fixture
+    def host(self, monkeypatch):
+        from provisa.core import env_repo, env_review
+
+        calls: list[tuple] = []
+        branches: dict[str, str] = {}
+
+        async def _remotely(org_id, call, *args, user_id, **kwargs):
+            return call(*args, **kwargs)
+
+        def _fetch(org_id, remote):
+            calls.append(("fetch", remote))
+            branches.update({"feature": "aaa", "staging": "bbb"})
+
+        def _branch_domains(org_id, head, base):
+            calls.append(("diff", head, base))
+            return {"sales"}
+
+        async def _asked(admin_db, conn, domains):
+            return {d: ["ann-gh"] for d in domains}
+
+        class _Db:
+            @asynccontextmanager
+            async def acquire(self):
+                yield "conn"
+
+        async def _model_db(org_id):
+            return _Db()
+
+        monkeypatch.setattr(er, "_admin_pool", lambda: "admin-db")
+        monkeypatch.setattr(er, "_remotely", _remotely)
+        monkeypatch.setattr(env_ci, "fetch", _fetch)
+        monkeypatch.setattr(env_repo, "remote_branches", lambda org_id: branches)
+        monkeypatch.setattr(env_review, "branch_domains", _branch_domains)
+        monkeypatch.setattr(env_review, "reviewers", _asked)
+        monkeypatch.setattr("provisa.api.admin.orgs_router._org_model_db", _model_db)
+        return calls
+
+    async def test_the_fetched_target_is_what_the_branch_is_compared_with(self, host):
+        asked = await er._reviewers(ORG, "feature", "staging", REMOTE, user_id="u")
+        assert host == [("fetch", REMOTE), ("diff", "aaa", "bbb")]
+        assert asked == {"sales": ["ann-gh"]}
+
+    async def test_a_target_the_host_does_not_hold_is_refused_by_name(self, host):
+        with pytest.raises(ApiError) as exc:
+            await er._reviewers(ORG, "feature", "prod", REMOTE, user_id="u")
+        assert exc.value.code == "environments.no_remote_branch"
+        assert exc.value.params["env"] == "prod"
