@@ -21,7 +21,14 @@ cargo build --release --lib
 mkdir -p "$out"
 for lib in target/release/lib_encoders.dylib target/release/lib_encoders.so; do
   [ -f "$lib" ] || continue
-  cp "$lib" "$out/_encoders.so"
+  # A new file renamed over the module, never a copy onto it: macOS keeps the code signature it
+  # checked for a file, so the next process that maps a module rewritten in place is killed
+  # (SIGKILL, Code Signature Invalid).
+  staged="$(mktemp "$out/._encoders.so.XXXXXX")"
+  trap 'rm -f "$staged"' EXIT
+  cp "$lib" "$staged"
+  chmod 755 "$staged"
+  mv -f "$staged" "$out/_encoders.so"
   for suffix in $suffixes; do
     hiding="$out/_encoders$suffix"
     if [ "$suffix" != .so ] && [ -f "$hiding" ]; then
