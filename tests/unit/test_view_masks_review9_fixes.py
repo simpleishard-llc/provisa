@@ -459,3 +459,85 @@ def test_the_real_lowering_refuses_what_its_dialect_has_no_form_of(fake_state): 
     fake_state.federation_engine = _runtime("duckdb")
     with pytest.raises(ValueError, match="to_tsvector"):
         schema_common.check_view_calls("ts", "SELECT to_tsvector(region) AS t FROM o")
+
+
+# --- what an argument's type is read from ---------------------------------------------------------
+
+_DEPT_TYPED = {"dept": {"id": "integer", "emp_id": "integer", "label": "varchar", "h": "hstore"}}
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        # An operator over an integer column is an integer.
+        "SELECT d.id, initcap(d.emp_id + 1) AS ssn FROM dept d",
+        # A call of pg_catalog's returns its overload's type: abs(int4) is an int4.
+        "SELECT d.id, initcap(abs(d.emp_id)) AS ssn FROM dept d",
+        # A derived table's output is typed by what its query computes.
+        "SELECT x.id, initcap(x.e) AS ssn FROM (SELECT d.id, d.emp_id AS e FROM dept d) AS x",
+        # ... and a CTE's.
+        "WITH c AS (SELECT id, emp_id FROM dept) SELECT c.id, initcap(c.emp_id) AS ssn FROM c",
+        # A scalar subquery is its one output's type.
+        "SELECT d.id, initcap((SELECT max(e.emp_id) FROM dept e)) AS ssn FROM dept d",
+        # A type pg_catalog does not hold is taken only by a parameter that takes any value.
+        "SELECT d.id, upper(d.h) AS ssn FROM dept d",
+    ],
+)
+def test_an_argument_is_typed_by_what_computes_it(definition):
+    """REQ-2131 (amended 2026-12-22): each resolves to no overload of pg_catalog, so to a user's
+    function of that name: refused when the view is defined, and unknown at read."""
+    from provisa.mv.transform_view_rules import ViewRelationUntraced
+
+    from tests.unit.test_view_masks_review3_probes import _read
+
+    assert unexpressed_calls(definition, {}, {}, _DEPT_TYPED) != []
+    if "d.h)" not in definition:  # review 3's dept holds no hstore column
+        assert _reads(definition)[1] != []
+        with pytest.raises(ViewRelationUntraced, match=r"\[V003\]"):
+            _read(definition, [("id", "integer"), ("ssn", "varchar")], ("ssn",))
+
+
+def test_a_cte_named_like_a_table_is_typed_as_the_cte():
+    definition = (
+        "WITH dept AS (SELECT label AS emp_id FROM fx.dept) "
+        "SELECT initcap(dept.emp_id) AS ssn FROM dept"
+    )
+    assert unexpressed_calls(definition, {}, {}, _DEPT_TYPED) == []
+
+
+def test_a_column_read_by_its_published_name_is_typed():
+    """The read's column types hold each column by its published name too."""
+    from provisa.mv.transform_view_rules import column_types
+
+    from tests.unit.test_view_masks_review3_probes import _gov
+
+    gov = _gov([("id", "integer"), ("ssn", "varchar")])
+    gov.published = {3: {"empid": "emp_id"}}
+    typed = column_types(gov)
+    assert typed["dept"]["empid"] == "integer"
+    assert unexpressed_calls("SELECT initcap(d.empid) AS s FROM dept d", {}, {}, typed) != []
+
+
+def test_the_save_types_a_call_by_the_registered_columns(fake_state):  # noqa: F811
+    """check_view_calls types each argument by state.tables' columns, in the shape the schema
+    build reads them (stage2.build_governance_context)."""
+    from provisa.api.admin import schema_common
+
+    fake_state.tables = [
+        {
+            "id": 1,
+            "source_id": "s",
+            "schema_name": "public",
+            "domain_id": "sales",
+            "table_name": "o",
+            "columns": [
+                {"column_name": "amt", "data_type": "integer"},
+                {"column_name": "region", "data_type": "varchar"},
+            ],
+        }
+    ]
+    schema_common.check_view_calls("typed", "SELECT initcap(o.region) AS r FROM sales.o")
+    with pytest.raises(ValueError, match="initcap"):
+        schema_common.check_view_calls("typed", "SELECT initcap(o.amt) AS r FROM sales.o")
+    with pytest.raises(ValueError, match="initcap"):
+        schema_common.check_view_calls("typed", "SELECT initcap(amt) AS r FROM o")

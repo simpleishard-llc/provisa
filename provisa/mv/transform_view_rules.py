@@ -267,8 +267,9 @@ _WRITTEN = "written_name"
 #: builds by a parser of its own (``initcap`` as Initcap) among them.
 _CALLED = "called_name"
 #: The meta key of a call's arguments as written (:func:`_written_tree`): each the expression
-#: its tokens parse to alone (None where they parse to none); None for a call written in a form
-#: of PostgreSQL's grammar (``substring(a FROM 1)``), which calls pg_catalog's function.
+#: its tokens parse to alone (None where they parse to none, which no overload is known to take);
+#: None for a call written in a form of PostgreSQL's grammar (``substring(a FROM 1)``), which
+#: calls pg_catalog's function.
 _ARGUMENTS = "written_arguments"
 #: The meta key of the type of each written argument (:func:`_named_view`): pg_type's oid, or
 #: None where the definition does not say it.
@@ -331,7 +332,8 @@ def _written_arguments(
     name: str, tokens: list, opened: int, definition: str
 ) -> tuple[tuple[exp.Expr | None, ...] | None, bool]:  # pyright: ignore[reportPrivateImportUsage]
     """The arguments a call of ``name`` whose ``(`` is ``tokens[opened]`` is written with, each
-    the expression its tokens parse to alone (None where they parse to none), and
+    the expression its tokens parse to alone (:func:`_written_parser`, so a call in it keeps its
+    own; None where they parse to none, which no overload is known to take), and
     whether the last is written ``VARIADIC``; None for a form of PostgreSQL's grammar
     (:data:`_GRAMMAR_FORMS`). An aggregate's DISTINCT or ALL and its ORDER BY are no argument;
     ``count(*)`` takes none; a named argument (``a => 1``) is its value."""
@@ -362,10 +364,10 @@ def _written_arguments(
         if [t.token_type for t in part] == [TokenType.STAR]:
             continue  # count(*): pg_proc's count() of no argument
         try:
-            parsed = Postgres().parser().parse(part, definition)
+            parsed = _written_parser()(dialect=Postgres()).parse(part, definition)
         except ParseError:
-            # REQ-2131: what the tokens are is not said here; the argument then fits any type,
-            # as a column of no declared type does (REQ-2167's overload reading).
+            # Tokens no expression is read from (a keyword of a form of PostgreSQL's grammar
+            # under a name that has none): the call resolves to no overload (:func:`_overloaded`).
             parsed = []
         written.append(parsed[0] if parsed else None)
     return tuple(written), spread
@@ -450,14 +452,14 @@ def _named_view(
         arguments = call.meta.get(_ARGUMENTS)
         if arguments is None:
             continue
-        typed = [_argument_type(argument, call, columns or {}) for argument in arguments]
+        typed = [_value_type(argument, call, columns or {}) for argument in arguments]
         holder = call.parent
         if isinstance(holder, exp.WithinGroup) and holder.this is call:
             # An ordered-set aggregate's aggregated arguments: pg_proc lists them after its
             # direct ones.
             order = holder.expression
             typed += [
-                _argument_type(ordered.this, call, columns or {})
+                _value_type(ordered.this, ordered, columns or {})
                 for ordered in (order.expressions if isinstance(order, exp.Order) else [])
             ]
         call.meta[_ARGUMENT_TYPES] = tuple(typed)
@@ -878,8 +880,8 @@ _IMPLICIT_CASTS: dict[str, frozenset[str]] = {
     "text": frozenset({"bpchar", "varchar", "name", "regclass"}),
     "varchar": frozenset({"text", "bpchar", "name", "regclass"}),
     "bpchar": frozenset({"text", "varchar", "name"}),
-    "name": frozenset({"text", "varchar", "bpchar"}),
-    "char": frozenset({"text"}),
+    "name": frozenset({"text"}),
+    "char": frozenset({"text"}),  # "char", pg_type's one-byte type
     "date": frozenset({"timestamp", "timestamptz"}),
     "timestamp": frozenset({"timestamptz"}),
     "time": frozenset({"interval", "timetz"}),
@@ -938,75 +940,244 @@ def _type_name(oid: int) -> str:
     return TYPES[oid][1]
 
 
+#: The type of a value whose type pg_catalog does not hold (an extension's or a user's: hstore,
+#: a domain): only a parameter taking any value takes it (:func:`_coerced`).
+_FOREIGN = -1
+
+
 @functools.lru_cache(maxsize=512)
-def _declared_type(declared: str) -> int | None:
+def _declared_type(declared: str) -> int:
     """pg_type's oid of a column's declared type (``integer``, ``varchar(255)``, ``text[]``),
-    or None for one pg_catalog does not hold: the column then fits any overload (REQ-2167's
-    reading of a column whose type is not said)."""
+    else :data:`_FOREIGN`."""
     from sqlglot.errors import ParseError  # noqa: PLC0415
 
     try:
-        return _type_oid(exp.DataType.build(declared, dialect="postgres", udt=True))
+        oid = _type_oid(exp.DataType.build(declared, dialect="postgres", udt=True))
     except (ParseError, ValueError):
         # A type sqlglot cannot read is none pg_catalog holds by name.
+        return _FOREIGN
+    return _FOREIGN if oid is None else oid
+
+
+def _cte_named(select: exp.Expr, name: str) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The query of the CTE named ``name`` a WITH around ``select`` defines, nearest first."""
+    holder: exp.Expr | None = select
+    while holder is not None:
+        with_ = holder.args.get("with_") if isinstance(holder, exp.Query) else None
+        for cte in with_.expressions if isinstance(with_, exp.With) else []:
+            if cte.alias_or_name.lower() == name:
+                return cte.this
+        holder = holder.parent
+    return None
+
+
+def _output_type(
+    query: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    name: str,
+    columns: Mapping[str, Mapping[str, str]],
+    seen: frozenset[int],
+) -> int | None:
+    """The type of output ``name`` of ``query`` (a derived table's or a CTE's), as its first
+    SELECT computes it; None where it holds no such output, or is read again in itself."""
+    if id(query) in seen:
+        return None  # a recursive CTE's own rows: typed by its first SELECT alone
+    while isinstance(query, exp.SetOperation):
+        query = query.this
+    if not isinstance(query, exp.Select):
         return None
+    for item in query.expressions:
+        if output_name(item) == name:
+            value = item.this if isinstance(item, exp.Alias) else item
+            return _value_type(value, value, columns, seen | {id(query)})
+    return None
 
 
 def _column_type(
     column: exp.Column,  # pyright: ignore[reportPrivateImportUsage]
-    call: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    scope: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     columns: Mapping[str, Mapping[str, str]],
+    seen: frozenset[int],
 ) -> int | None:
-    """The type of ``column``, an argument of ``call``, read in the SELECT holding ``call``: a
-    column of a registered table that SELECT reads, by ``columns``. None where it names no such
-    table's column, or one whose type is not given."""
-    select = call.find_ancestor(exp.Select)
-    if select is None or not columns:
-        return None
-    relations = [select.args.get("from_") and select.args["from_"].this]
-    relations += [join.this for join in select.args.get("joins") or []]
-    name = column.name.lower()
-    qualifier = column.table.lower()
-    found: list[str] = []
-    for relation in relations:
-        if not isinstance(relation, exp.Table) or not isinstance(relation.this, exp.Identifier):
-            continue
-        if qualifier and relation.alias_or_name.lower() != qualifier:
-            continue
-        held = columns.get(".".join(p for p in (relation.db, relation.name) if p).lower())
-        held = held if held is not None else columns.get(relation.name.lower())
-        typed = {key.lower(): value for key, value in (held or {}).items()}
-        if name in typed:
-            found.append(typed[name])
-    return _declared_type(found[0]) if len(found) == 1 else None
-
-
-def _argument_type(
-    argument: exp.Expr | None,  # pyright: ignore[reportPrivateImportUsage]
-    call: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-    columns: Mapping[str, Mapping[str, str]],
-) -> int | None:
-    """pg_type's oid of ``argument`` of ``call`` where the definition says it: a cast's, a
-    number's, a boolean's, a column's (:func:`_column_type`). A string literal is of unknown
-    type, which fits any overload; anything else is not typed here, and fits any too."""
-    if isinstance(argument, (exp.Paren, exp.Neg)):
-        return _argument_type(argument.this, call, columns)
-    if isinstance(argument, exp.Literal) and not argument.is_string:
-        if not argument.this.isdigit():
-            # 1.5, 1e3: numeric. A hex, octal or binary integer, or one with underscores, is not
-            # typed here (it fits any overload).
-            return _type_oids()["numeric"] if any(c in argument.this for c in ".eE") else None
-        value = int(argument.this)
-        return _type_oids()["int4" if value < 2**31 else "int8" if value < 2**63 else "numeric"]
-    if isinstance(argument, exp.Boolean):
-        return _type_oids()["bool"]
-    if isinstance(argument, (exp.Cast, exp.TryCast)):
-        return _type_oid(argument.to)
-    if isinstance(argument, exp.Interval):
-        return _type_oids()["interval"]
-    if isinstance(argument, exp.Column) and isinstance(argument.this, exp.Identifier):
-        return _column_type(argument, call, columns)
+    """The type of ``column``, read in the SELECT holding ``scope`` or, correlated, one around
+    it: a registered table's column by ``columns`` (its declared type), a derived table's or a
+    CTE's by what its query computes (:func:`_output_type`). None where it names none of those
+    (a function's columns)."""
+    name, qualifier = column.name.lower(), column.table.lower()
+    select = scope if isinstance(scope, exp.Select) else scope.find_ancestor(exp.Select)
+    while select is not None:
+        found: list[int | None] = []
+        for relation in _relations(select):
+            if qualifier and relation.alias_or_name.lower() != qualifier:
+                continue
+            if isinstance(relation, exp.Subquery):
+                query = relation.this
+            elif isinstance(relation, exp.Table) and isinstance(relation.this, exp.Identifier):
+                cte = None if relation.db else _cte_named(select, relation.name.lower())
+                if cte is not None:
+                    query = cte
+                else:
+                    key = ".".join(p for p in (relation.db, relation.name) if p).lower()
+                    held = columns.get(key, columns.get(relation.name.lower(), {}))
+                    typed = {k.lower(): v for k, v in held.items()}
+                    if name in typed:
+                        found.append(_declared_type(typed[name]))
+                    continue
+            else:
+                if qualifier:
+                    return None  # a function's or a VALUES list's column
+                continue
+            if any(output_name(item) == name for item in _outputs_of(query)):
+                found.append(_output_type(query, name, columns, seen))
+        if len(found) == 1 or (qualifier and found):
+            return found[0]
+        if found:
+            return None  # ambiguous: PostgreSQL refuses the statement
+        select = select.parent.find_ancestor(exp.Select) if select.parent else None
     return None
+
+
+def _outputs_of(query: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    while isinstance(query, exp.SetOperation):
+        query = query.this
+    return list(query.expressions) if isinstance(query, exp.Select) else []
+
+
+#: PostgreSQL's numeric types, narrowest first: an arithmetic operator over two of them is the
+#: wider's (its operators, and the implicit casts to the wider).
+_NUMERIC_ORDER = ("int2", "int4", "int8", "numeric", "float4", "float8")
+
+
+def _arithmetic_type(node: exp.Binary, left: int | None, right: int | None) -> int | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The type PostgreSQL's operator of ``node`` returns over ``left`` and ``right``, for the
+    operators over numbers and dates; None for another."""
+    if left is None or right is None or _FOREIGN in (left, right):
+        return None
+    lname, rname = _type_name(left), _type_name(right)
+    if lname in _NUMERIC_ORDER and rname in _NUMERIC_ORDER:
+        wider = max(_NUMERIC_ORDER.index(lname), _NUMERIC_ORDER.index(rname))
+        return _type_oids()[_NUMERIC_ORDER[max(wider, 1)]]
+    pair = (lname, rname)
+    if isinstance(node, exp.Sub) and pair == ("date", "date"):
+        return _type_oids()["int4"]
+    if pair in (("date", "int4"), ("int4", "date")):
+        return _type_oids()["date"]
+    if isinstance(node, exp.Sub) and lname == rname and lname in ("timestamp", "timestamptz"):
+        return _type_oids()["interval"]
+    if "interval" in pair and {lname, rname} - {"interval"} <= {"timestamp", "timestamptz"}:
+        other = ({lname, rname} - {"interval"}) or {"interval"}
+        return _type_oids()[other.pop()]
+    if "interval" in pair and {lname, rname} == {"interval", "date"}:
+        return _type_oids()["timestamp"]
+    return None
+
+
+def _value_type(
+    node: exp.Expr | None,  # pyright: ignore[reportPrivateImportUsage]
+    scope: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    columns: Mapping[str, Mapping[str, str]],
+    seen: frozenset[int] = frozenset(),
+) -> int | None:
+    """pg_type's oid of the value ``node`` computes, its columns read in the SELECT holding
+    ``scope``: a column's (:func:`_column_type`), a cast's, a literal's, an operator's over
+    numbers, dates and text, a comparison's, a CASE's, a call's (:func:`_call_type`). A string
+    literal and NULL are of PostgreSQL's unknown type, which fits every parameter, so None; so
+    is the result of a call no overload of pg_catalog takes, which is named once, by itself."""
+    if node is None:
+        return None
+    if isinstance(node, (exp.Paren, exp.Neg)):
+        return _value_type(node.this, scope, columns, seen)
+    if isinstance(node, exp.Literal) and not node.is_string:
+        if not node.this.isdigit():
+            # 1.5, 1e3: numeric. A hex, octal or binary integer, or one with underscores: an
+            # integer of the width it is read as, at least int4.
+            return _type_oids()["numeric" if any(c in node.this for c in ".eE") else "int8"]
+        value = int(node.this)
+        return _type_oids()["int4" if value < 2**31 else "int8" if value < 2**63 else "numeric"]
+    if isinstance(node, (exp.Literal, exp.Null)):
+        return None
+    if isinstance(node, exp.Boolean) or isinstance(
+        node, (exp.Predicate, exp.Connector, exp.Not, exp.Exists)
+    ):
+        return _type_oids()["bool"]
+    if isinstance(node, (exp.Cast, exp.TryCast)):
+        oid = _type_oid(node.to)
+        return _FOREIGN if oid is None else oid
+    if isinstance(node, exp.Interval):
+        return _type_oids()["interval"]
+    if isinstance(node, exp.Column) and isinstance(node.this, exp.Identifier):
+        return _column_type(node, scope, columns, seen)
+    if isinstance(node, (exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Mod)):
+        return _arithmetic_type(
+            node,
+            _value_type(node.this, scope, columns, seen),
+            _value_type(node.expression, scope, columns, seen),
+        )
+    if isinstance(node, exp.DPipe):
+        sides = [_value_type(side, scope, columns, seen) for side in (node.this, node.expression)]
+        names = {_type_name(t) for t in sides if t is not None and t != _FOREIGN}
+        return _type_oids()["jsonb" if names == {"jsonb"} else "text"]
+    if isinstance(node, exp.JSONExtractScalar):
+        return _type_oids()["text"]
+    if isinstance(node, exp.Case):
+        branches = [branch.args.get("true") for branch in node.args.get("ifs") or []]
+        for branch in [*branches, node.args.get("default")]:
+            typed = _value_type(branch, scope, columns, seen)
+            if typed is not None:
+                return typed
+        return None
+    if isinstance(node, (exp.Coalesce, exp.Greatest, exp.Least, exp.Nullif)):
+        for each in [node.this, *(node.expressions or []), node.args.get("expression")]:
+            typed = _value_type(each, scope, columns, seen) if isinstance(each, exp.Expr) else None
+            if typed is not None:
+                return typed
+        return None
+    if isinstance(node, exp.Subquery):
+        outputs = _outputs_of(node.this)
+        if len(outputs) == 1:
+            value = outputs[0].this if isinstance(outputs[0], exp.Alias) else outputs[0]
+            return _value_type(value, value, columns, seen)
+        return None
+    if _CALLED in node.meta and node.meta.get(_ARGUMENTS) is not None:
+        return _call_type(node, scope, columns, seen)
+    return None
+
+
+def _call_type(
+    call: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    scope: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    columns: Mapping[str, Mapping[str, str]],
+    seen: frozenset[int],
+) -> int | None:
+    """The type a call of a pg_catalog function returns: its overload's, of those that take its
+    arguments, where they agree (a polymorphic result is its argument's type); None where none
+    takes them, or they disagree, or its name is none of pg_catalog's."""
+    from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
+
+    overloads = _overloads().get(call.meta[_CALLED], ())
+    given = tuple(_value_type(a, scope, columns, seen) for a in call.meta[_ARGUMENTS])
+    spread = call.meta.get(_SPREAD, False)
+    fitting = [overload for overload in overloads if _fits(overload, given, spread)]
+    # PostgreSQL's func_select_candidate: those matching the most arguments' types exactly.
+    exact = [sum(t == p for t, p in zip(given, o[0], strict=False)) for o in fitting]
+    fitting = [o for o, n in zip(fitting, exact, strict=True) if n == max(exact, default=0)]
+    returned: set[int | None] = set()
+    for overload in fitting:
+        parameters, _, _, result = overload
+        if TYPES[result][3] != "p":
+            returned.add(result)
+            continue
+        # A polymorphic result: the type of the argument given its polymorphic parameter.
+        bound = [t for t, p in zip(given, parameters, strict=False) if t and TYPES[p][3] == "p"]
+        element = bound[0] if bound else None
+        if element is None or element == _FOREIGN:
+            returned.add(None)
+        elif TYPES[result][1] in ("anyarray", "anycompatiblearray") and TYPES[element][4] != "A":
+            returned.add(_type_oids().get("_" + TYPES[element][1]))
+        elif TYPES[result][1] in ("anyelement", "anycompatible") and TYPES[element][4] == "A":
+            returned.add(TYPES[element][10] or None)
+        else:
+            returned.add(element)
+    return returned.pop() if len(returned) == 1 else None
 
 
 def _pseudo_takes(held: tuple, pseudo: str) -> bool:
@@ -1040,7 +1211,11 @@ def _coerced(given: int, parameter: int) -> bool:
 
     if given == parameter:
         return True
-    held, wanted = TYPES[given], TYPES[parameter]
+    wanted = TYPES[parameter]
+    if given == _FOREIGN:
+        # A type pg_catalog does not hold: only a parameter taking any value takes it.
+        return wanted[1] in ("any", "anyelement", "anycompatible", "anynonarray")
+    held = TYPES[given]
     if wanted[3] == "p":
         return _pseudo_takes(held, wanted[1])
     if held[4] == "A" and wanted[4] == "A" and held[10] and wanted[10]:
@@ -1051,31 +1226,32 @@ def _coerced(given: int, parameter: int) -> bool:
 
 
 @functools.lru_cache(maxsize=1)
-def _overloads() -> dict[str, tuple[tuple[tuple[int, ...], int, int], ...]]:
+def _overloads() -> dict[str, tuple[tuple[tuple[int, ...], int, int, int], ...]]:
     """pg_catalog's callable functions (pg_proc's kinds f, a and w) by name: each overload's
-    argument types, how many of its last arguments have defaults, and its variadic element's
-    type (0: none)."""
+    argument types, how many of its last arguments have defaults, its variadic element's type
+    (0: none) and its result's type."""
     from provisa.pgcatalog_core.pg17_procs import PROCS  # noqa: PLC0415
     from provisa.pgcatalog_core.types import PG_CATALOG_OID  # noqa: PLC0415
 
-    found: dict[str, list[tuple[tuple[int, ...], int, int]]] = {}
+    found: dict[str, list[tuple[tuple[int, ...], int, int, int]]] = {}
     for row in PROCS:
         # pg_proc's columns: proname 1, pronamespace 2, provariadic 6, prokind 8,
-        # pronargdefaults 16, proargtypes 18.
+        # pronargdefaults 16, prorettype 17, proargtypes 18.
         if row[2] == PG_CATALOG_OID and row[8] in ("f", "a", "w"):
             types = tuple(int(oid) for oid in row[18].split())
-            found.setdefault(row[1], []).append((types, row[16], row[6]))
+            found.setdefault(row[1], []).append((types, row[16], row[6], row[17]))
     return {name: tuple(each) for name, each in found.items()}
 
 
 def _fits(
-    overload: tuple[tuple[int, ...], int, int], given: tuple[int | None, ...], spread: bool
+    overload: tuple[tuple[int, ...], int, int, int], given: tuple[int | None, ...], spread: bool
 ) -> bool:
-    """Whether a call of ``given`` argument types (None: any) resolves to ``overload``: its
+    """Whether a call of ``given`` argument types (None: PostgreSQL's unknown, which fits every
+    parameter) resolves to ``overload``: its
     arity, with defaults and a variadic parameter's elements, and each argument coerced to its
     parameter (:func:`_coerced`). A VARIADIC argument (``spread``) is passed as the array."""
 
-    parameters, defaults, variadic = overload
+    parameters, defaults, variadic, _ = overload
     count = len(parameters)
     if variadic and not spread:
         if len(given) < count:
@@ -1108,6 +1284,8 @@ def _overloaded(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportU
     if overloads is None:
         # Not one of pg_catalog's names: judged by its name (:func:`_postgres_own`).
         return True
+    if any(argument is None for argument in arguments):
+        return False  # an argument no expression is read from: no overload is known to take it
     given = call.meta.get(_ARGUMENT_TYPES, (None,) * len(arguments))
     spread = call.meta.get(_SPREAD, False)
     return any(_fits(overload, given, spread) for overload in overloads)
@@ -1971,12 +2149,16 @@ def _output_named(outputs: Outputs, name: str) -> str | None:
 
 
 def column_types(gov: "GovernanceContext") -> dict[str, dict[str, str]]:
-    """Each registered table's columns' declared types, by the table's names lower-cased: what a
-    call's arguments are typed by when its overload is chosen (:func:`_overloaded`)."""
-    return {
-        name.lower(): dict(gov.all_columns.get(table_id, []))
-        for name, table_id in gov.table_map.items()
-    }
+    """Each registered table's columns' declared types, by the table's names lower-cased and by
+    each column's physical and published name (``stage2.registered_name``): what a call's
+    arguments are typed by when its overload is chosen (:func:`_overloaded`)."""
+    found: dict[str, dict[str, str]] = {}
+    for name, table_id in gov.table_map.items():
+        declared = dict(gov.all_columns.get(table_id, []))
+        published = gov.published.get(table_id, {})
+        declared |= {said: declared[held] for said, held in published.items() if held in declared}
+        found[name.lower()] = declared
+    return found
 
 
 def tables_read(
