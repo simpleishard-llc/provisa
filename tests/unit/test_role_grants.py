@@ -106,6 +106,16 @@ def _state(members: dict[str, set[int]]) -> SimpleNamespace:
     return SimpleNamespace(surfaces=surfaces)
 
 
+def test_a_grants_use_has_a_reader_only_when_a_role_sets_inactivity_days():
+    """REQ-2077 (amended 2026-12-21): what the build holds as the model's inactivity rule, which
+    decides whether, with the query audit log off, a grant's use is recorded at all."""
+    assert not role_grants.inactivity_rule([{"id": "reader", "inactivity_days": None}])
+    assert role_grants.inactivity_rule(
+        [{"id": "reader", "inactivity_days": None}, {"id": "contractor", "inactivity_days": 30}]
+    )
+    assert not role_grants.inactivity_rule([])
+
+
 def test_a_single_acting_role_that_served_the_request_is_used():
     assert role_grants.used_roles("reader", [], _state({})) == ("reader",)
 

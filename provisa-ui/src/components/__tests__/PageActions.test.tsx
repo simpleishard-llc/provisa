@@ -260,18 +260,23 @@ describe("the page header's filter", () => {
     return Number(m[1]);
   };
 
-  it("shrinks below the filter's own minimum width before the actions give", () => {
+  it("shrinks below the filter's own minimum width, centred while the actions give", () => {
     const filterMin = rem("--page-filter-min", /--page-filter-min:\s*([\d.]+)rem/);
     const searchMin = rem(
       ".search-wrap min-width",
       /\.search-wrap \{[^}]*min-width:\s*([\d.]+)rem/,
     );
     expect(filterMin).toBeLessThan(searchMin);
-    // The middle track floors at --page-filter-min between two side tracks of one fraction each;
-    // above the floor it follows its own share of the header (App.css .page-header).
+    // The middle track floors at --page-filter-min between two equal side tracks that floor at 0
+    // (REQ-2277, amended 2026-12-22: the filter's line does not move), so an action row wider than
+    // its track cannot push the filter off centre; above the floor the filter follows its own share
+    // of the header (App.css .page-header).
     expect(css).toMatch(
-      /grid-template-columns:\s*1fr\s+minmax\(var\(--page-filter-min\),[^;]*\)\s+1fr;/,
+      /grid-template-columns:\s*minmax\(0, 1fr\)\s+minmax\(var\(--page-filter-min\),[^;]*\)\s+minmax\(0, 1fr\);/,
     );
+    // The row overflows the header's right edge, not over the filter: that overflow is what moves
+    // its buttons into the (...) menu.
+    expect(css).toMatch(/\.page-header \.page-actions \{[^}]*margin-inline-start:\s*auto;/);
     expect(css).toMatch(/\.page-header \.search-wrap \{[^}]*min-width:\s*0;/);
   });
 });

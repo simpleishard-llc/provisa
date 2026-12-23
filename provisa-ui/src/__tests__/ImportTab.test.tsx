@@ -326,5 +326,13 @@ describe("ImportTab — connections and domain picker (REQ-1687)", () => {
     expect(
       within(calls).getByText("The sample could not be read: the server is gone"),
     ).toBeInTheDocument();
+
+    // REQ-2277 rule 12: the list's count strip on its filter's line, counting the tables shown.
+    expect(screen.getByTestId("import-text-proposals-counts-total")).toHaveTextContent("2");
+    fireEvent.change(screen.getByTestId("import-text-proposals-filter"), {
+      target: { value: "tickets" },
+    });
+    expect(screen.getByTestId("import-text-proposals-counts-total")).toHaveTextContent("1");
+    expect(within(list).queryByTestId("import-text-proposal-mongo.d.calls")).toBeNull();
   });
 });

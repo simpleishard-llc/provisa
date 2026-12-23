@@ -365,7 +365,7 @@ def build_audit_record(
 
     from provisa.audit.writer import AuditRecord
     from provisa.auth.role_grants import used_roles_of
-    from provisa.core import process_region
+    from provisa.core import commerce, process_region
     from provisa.core.environments import PROD
     from provisa.core.request_context import active_env, current_env, require_current_org
     from provisa.encryption.runtime import encryption_service
@@ -383,6 +383,11 @@ def build_audit_record(
     # meta-RLS ContextVar that used to be read here is set by nothing in production, so every
     # audit row carried a NULL tenant and every ops report showed a NULL tenant column.
     org_id = require_current_org()
+    query_log = _query_log_on()
+    # REQ-2077 (amended 2026-12-21): with the query audit log off, a grant's use is recorded only
+    # when a role sets inactivity_days, the one reader of those marks; otherwise the record marks
+    # nothing and, with nothing else owed, is never queued (REQ-2403).
+    marks_use = state.model_db is not None and (query_log or state.inactivity_rule)
     return AuditRecord(
         record_db=record_db,
         tenant_id=org_id,
@@ -399,8 +404,10 @@ def build_audit_record(
         trace_id=current_udf_correlation_id(),
         encryption=encryption_service(),
         # REQ-1454: the org's clock hour is marked active for this statement. No control
-        # plane (single-tenant / desktop) = no org registry, no subscription, nothing to meter.
-        meter_pool=state.admin_db,
+        # plane (single-tenant / desktop) = no org registry, no subscription, nothing to meter;
+        # no commercial plugin = metering is not configured (commerce.meter_op does nothing), so
+        # the record owes no meter (REQ-2403: a feature not configured adds no per-request work).
+        meter_pool=state.admin_db if commerce.enabled() else None,
         meter_org=org_id,
         model_env=active_env(),
         # REQ-826: the statement's tables count toward Hot replication in this org environment.
@@ -421,10 +428,10 @@ def build_audit_record(
         # The model's tables as this statement ran under them: the names its row records.
         tables=state.tables,
         # REQ-2077: the role grants a served statement depended on are marked used.
-        usage_db=state.model_db,
-        used_roles=used_roles_of(pending.role_id, pending.table_ids, state),
+        usage_db=state.model_db if marks_use else None,
+        used_roles=used_roles_of(pending.role_id, pending.table_ids, state) if marks_use else None,
         # REQ-596: off, the record appends no row unless it is a denial (AuditRecord.appends_row).
-        query_log=_query_log_on(),
+        query_log=query_log,
     )
 
 
