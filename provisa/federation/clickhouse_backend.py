@@ -80,11 +80,14 @@ class ClickHouseBackend(NativeEngineBackend):
         table made as ``table`` is, whose partition of the key value then replaces ``table``'s in
         one statement (``REPLACE PARTITION``, which with no such rows removes the partition): one
         step a table."""
-        from provisa.federation.clickhouse_store import drop_table_ddl
-        from provisa.federation.clickhouse_quoting import ch_ident, ch_lit
-        from provisa.federation.execution_auth import run_as_system
+        from provisa.federation.clickhouse_store import (
+            drop_table_ddl,
+            replace_partition_ddl,
+            table_like_ddl,
+        )
         from provisa.federation.replica_target import build_table_name
 
+        del reason
         clickhouse = self._runtime_for(state)
         run, backend = clickhouse._land_guard.run, clickhouse._backend
 
@@ -95,17 +98,14 @@ class ClickHouseBackend(NativeEngineBackend):
             database, name = rows.table.db, rows.table.name
             # One aside table per key value: entities of one domain are refreshed side by side.
             aside = build_table_name(f"{name}|{rows.key}|{rows.value}")
-            table, beside = ch_ident(database, name), ch_ident(database, aside)
-            await command(drop_table_ddl((database, aside)))
-            await command("CREATE TABLE " + beside + " AS " + table)
+            table, beside = (database, name), (database, aside)
+            await command(drop_table_ddl(beside))
+            await command(table_like_ddl(beside, table))
             if rows.rows is not None:
                 node = exp.table_(aside, db=database, quoted=True)
-                await run_as_system(runtime, runtime.engine_physical(rows.added_to(node)), reason)
-            # REQ-913: writer, SQLGlot writes no REPLACE PARTITION ... FROM for ClickHouse; the
-            # names are ch_ident and the value ch_lit.
-            replace = " REPLACE PARTITION " + ch_lit(rows.value) + " FROM "
-            await command("ALTER TABLE " + table + replace + beside)
-            await command(drop_table_ddl((database, aside)))
+                await command(runtime.render(runtime.engine_physical(rows.added_to(node))))
+            await command(replace_partition_ddl(table, rows.value, beside))
+            await command(drop_table_ddl(beside))
 
     async def lays_out_placed_rows(self, state: Any, *, schema: str, table: str) -> bool:
         """Whether the table is partitioned: one made before its rows were replaced by partition

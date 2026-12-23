@@ -48,7 +48,7 @@ from provisa.entities.runner import BrokerStore, EngineStore, _resolve, _run, ta
 from provisa.federation.runtime import EngineRuntime
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.transpile import transpile
-from tests.unit.test_req_913_store_trees import ENGINES, _refuse_parse, _runtime
+from tests.unit.test_req_913_store_trees import ENGINES, _refuse_parse, _runtime, laid_out
 from tests.helpers import finishing
 
 FIXTURE = Path(__file__).with_name("req_913_fixtures") / "entity_resolution_former.json"
@@ -277,11 +277,6 @@ def _answer(render: Any) -> str:
         return f"refused: {refused}"
 
 
-#: What ClickHouse's link table says beyond the statement: laid out by entity, one entity's links
-#: are replaced in one step there (``placed_rows.partitioned_by``).
-_BY_ENTITY = " PARTITION BY COALESCE(entity, '')"
-
-
 def test_every_former_statement_has_its_tree():
     assert sorted(EVERY_BUILT) == sorted(EVERY_FORMER)
     assert [len(EVERY_BUILT[k]) for k in sorted(EVERY_BUILT)] == [
@@ -297,8 +292,7 @@ def test_each_resolution_statement_renders_as_its_former_text(key):
             was = _answer(
                 lambda r=runtime: _physical_text(r, sqlglot.parse_one(text, read="postgres"))
             )
-            if name == "clickhouse" and text.startswith('CREATE TABLE IF NOT EXISTS "links_'):
-                was += _BY_ENTITY
+            was += laid_out(name, text)
             assert _answer(lambda r=runtime: _physical_text(r, built.copy())) == was, (name, text)
         was = transpile(text, "duckdb", generated=False)
         assert transpile(built.copy(), "duckdb", generated=False) == was, text

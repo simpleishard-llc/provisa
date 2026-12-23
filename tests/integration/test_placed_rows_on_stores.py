@@ -22,6 +22,7 @@ import pytest
 import sqlalchemy as sa
 from sqlglot import exp
 
+from provisa.core.database import create_engine_from_url
 from provisa.entities.sql_tree import create_table
 from provisa.federation.placed_rows import PlacedRows, commit_in_store, rows_replaced_by
 
@@ -70,8 +71,8 @@ STATE = (
 
 @pytest.fixture
 def postgres() -> Iterator[SimpleNamespace]:
-    dsn = f"postgresql+psycopg2://provisa:provisa@localhost:{os.environ['PG_PORT']}/provisa"
-    engine = sa.create_engine(dsn, isolation_level="AUTOCOMMIT")
+    dsn = f"postgresql://provisa:provisa@localhost:{os.environ['PG_PORT']}/provisa"
+    engine = create_engine_from_url(dsn).execution_options(isolation_level="AUTOCOMMIT")
     with engine.connect() as conn:
         conn.exec_driver_sql(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
         conn.exec_driver_sql(f"CREATE SCHEMA {SCHEMA}")

@@ -57,7 +57,7 @@ from provisa.entities.served import (
     hub_table,
 )
 from provisa.security.masking import MaskingRule, MaskType
-from tests.helpers import store_ref
+from tests.helpers import place_in_duckdb, store_ref
 from tests.unit._entity_view_rows import view_row
 
 #: The registered ids of the entity views a schema build's tables hold (REQ-2281, amended
@@ -182,15 +182,7 @@ class FakeRuntime:
         )
 
     async def place_rows(self, placed, *, reason) -> None:
-        """The store's one transaction (``EngineBackend.place_rows``)."""
-        self.con.execute("BEGIN TRANSACTION")
-        try:
-            for statement in (s for rows in placed for s in rows.statements()):
-                self.con.execute(self.engine_physical(statement))
-        except BaseException:
-            self.con.execute("ROLLBACK")
-            raise
-        self.con.execute("COMMIT")
+        place_in_duckdb(self.con, placed)
 
     async def lays_out_placed_rows(self, *, schema, table) -> bool:
         return True

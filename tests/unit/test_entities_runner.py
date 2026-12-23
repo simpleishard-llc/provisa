@@ -30,7 +30,7 @@ from provisa.entities.plans import EntityPlan, GroundedColumn, ListedTable
 from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
 from provisa.entities.served import LINK_TABLE, hub_table, link_table
 from provisa.federation.replica_address import ReplicaAddress
-from tests.helpers import store_ref
+from tests.helpers import place_in_duckdb, store_ref
 
 PARTY = Entity(name="party")
 CRM = GroundedColumn(
@@ -126,15 +126,7 @@ class FakeRuntime:
         )
 
     async def place_rows(self, placed, *, reason) -> None:
-        """The store's one transaction (``EngineBackend.place_rows``)."""
-        self.con.execute("BEGIN TRANSACTION")
-        try:
-            for statement in (s for rows in placed for s in rows.statements()):
-                self.con.execute(self.engine_physical(statement))
-        except BaseException:
-            self.con.execute("ROLLBACK")
-            raise
-        self.con.execute("COMMIT")
+        place_in_duckdb(self.con, placed)
 
     async def lays_out_placed_rows(self, *, schema, table) -> bool:
         return True
