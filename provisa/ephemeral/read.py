@@ -125,9 +125,11 @@ def overlay(model: Any, session: TempSession) -> Any:
         return model
     nodes = dict(model.nodes)
     nodes_by_table = {k: list(v) for k, v in model.nodes_by_table.items()}
+    # The labels the session holds matches of besides its properties of model nodes.
+    otherwise = graph.labels | {end for _, *ends in graph.rel_pairs for end in ends}
     for key, resolved in sorted(graph.resolved.items()):
         held = model.nodes.get(key)
-        if held is None and key in graph.model_props:
+        if held is None and key in graph.model_props and key not in otherwise:
             continue  # a model type this role does not read: the session's properties of it neither
         properties = {prop: alias for prop, alias, _ in _model_columns(held)} if held else {}
         types = {alias: kind for _, alias, kind in _model_columns(held)} if held else {}
@@ -288,6 +290,11 @@ def _labels_of(graph_id: exp.Expression, session: TempSession) -> exp.Expression
     return exp.Coalesce(this=exp.Subquery(this=held), expressions=[empty])
 
 
+def _read_columns(side: exp.Expr | None) -> set[str]:
+    """The columns a relationship's computed join side reads of its table."""
+    return set() if side is None else {c.name for c in side.find_all(exp.Column)}
+
+
 def _join_columns(key: str, nm: Any, model: Any, sql: exp.Expression, alias: str) -> list[str]:
     """The model columns ``sql`` joins the label ``key``'s relation (read as ``alias``) on that
     its overlay mapping ``nm`` publishes under another name or not at all: a relationship of the
@@ -299,8 +306,10 @@ def _join_columns(key: str, nm: Any, model: Any, sql: exp.Expression, alias: str
     for rm in model.relationships.values():
         if rm.source_label == key:
             keys.update(key_list(rm.join_source_column))
+            keys.update(_read_columns(rm.source_expr))
         if rm.target_label == key:
             keys.update(key_list(rm.join_target_column))
+            keys.update(_read_columns(rm.target_expr))
     keys -= {*nm.properties.values(), NODE_ID, GRAPH_ID}
     if not keys:
         return []

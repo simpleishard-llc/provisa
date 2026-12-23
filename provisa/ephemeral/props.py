@@ -24,8 +24,9 @@ On a model node, a property its table declares is a governed column: a SET of on
 path's, unchanged, and a REMOVE of one is refused by name, as it is there. Any other property is
 the session's (REQ-2448): held in the session beside the node (store.props_table), read back by
 every statement of the session, never written to the source, and gone when the session ends. A
-SET of both splits, as a CREATE of both does: its governed items are a statement of their own on
-the governed path, the rest the session's.
+SET of both splits, as a CREATE of both does: each node's governed columns are written by its key
+on the governed path, the rest is the session's. So is a SET of governed columns alone that reads
+a property the session holds, which the governed path, writing at the source, does not see.
 """
 
 # Requirements: REQ-2176, REQ-2448
@@ -186,6 +187,46 @@ def _governed_alone(clause: PropClause, label_map: Any) -> bool:
     return True
 
 
+def _reads_held(clause: PropClause, session: TempSession) -> bool:
+    """Whether the clause's leading clauses or its values name a property the session holds of
+    model nodes: the source has no such column, so the governed path would read it null."""
+    from provisa.ephemeral.then import names_in
+
+    held = {
+        name
+        for type_name in store.graph(session).model_props
+        for table in [session.tables.get(store.props_table(type_name))]
+        if table is not None
+        for name, _ in table.columns
+        if name != store.NODE_ID
+    }
+    # A dot parted from its property is a space to names_in, which passes over ``n.p`` alone.
+    text = " ".join([clause.prefix, *(item.value for item in clause.items if item.value)])
+    return bool(held & names_in(text.replace(".", " ")))
+
+
+async def _write_governed(
+    rows: dict[tuple[str, str], tuple[Any, dict[str, Any]]], governed_write: Write
+) -> None:
+    """Write each model node's governed columns (``rows``: (type name, graph identity) -> its
+    mapping and properties as read, and property -> value) on the governed path, by its key."""
+    from provisa.ephemeral.merge import _name
+    from provisa.ephemeral.write import _model_identity
+
+    writes: list[tuple[str, dict[str, Any]]] = []
+    for (_, identity), ((nm, props), values) in sorted(rows.items(), key=lambda r: r[0]):
+        key = [nm.property_of(c) for c in (nm.key_columns or (nm.id_column,))]
+        if any(props.get(k) is None for k in key) or _model_identity(nm, props) != identity:
+            raise CypherParseError(f"A SET of a {nm.label} reads it with its key, {', '.join(key)}")
+        matched = ", ".join(f"{_name(k)}: $k{i}" for i, k in enumerate(key))
+        items = ", ".join(f"n.{_name(p)} = $v{i}" for i, p in enumerate(values))
+        bound = {f"k{i}": props[k] for i, k in enumerate(key)}
+        bound |= {f"v{i}": v for i, v in enumerate(values.values())}
+        writes.append((f"MATCH (n:{nm.label} {{{matched}}}) SET {items}", bound))
+    for statement, bound in writes:
+        await governed_write(statement, bound)
+
+
 def _held_properties(value: Any) -> dict[str, Any]:
     """The properties a node or relationship a read returned holds now (its built-in ``_id`` and
     a relationship's read id aside)."""
@@ -247,7 +288,7 @@ async def write_props(
     properties the session holds of model nodes, and with ``keep`` (the variables a read after it
     names) give each row's bindings of them (then.Bound); None when it is anything else, or a SET
     of model nodes' governed columns alone (the governed path's)."""
-    from provisa.ephemeral.merge import set_text
+    from provisa.ephemeral.delete import _node_properties
     from provisa.ephemeral.then import bound_value
 
     clause = prop_clause(statement)
@@ -273,6 +314,8 @@ async def write_props(
     rels: dict[str, dict[str, Any]] = {}
     held_of: dict[tuple[str, str], dict[str, Any]] = {}  # (type name, graph identity) -> values
     governed: dict[int, str] = {}  # each item writing a governed column -> its variable
+    # Each model node given a governed column -> its mapping and properties, and the values.
+    columns: dict[tuple[str, str], tuple[Any, dict[str, Any]]] = {}
     session_items: set[int] = set()
     written = 0
     for row in answer:
@@ -289,8 +332,13 @@ async def write_props(
                 target = rels.setdefault(held[1], {})
             elif held[0] == "n":
                 [type_name] = held[2]
-                if _governed_item(label_map.nodes[type_name], item, value):
+                nm = label_map.nodes[type_name]
+                if _governed_item(nm, item, value):
                     governed[i] = var
+                    if item.property is not None:
+                        read_as = (nm, _node_properties(row[f"_v_{var}"]))
+                        given_to = columns.setdefault((type_name, held[1]), (read_as, {}))
+                        given_to[1][item.property] = value
                     continue
                 target = held_of.setdefault((type_name, held[1]), {})
             else:
@@ -315,7 +363,8 @@ async def write_props(
             f"A REMOVE of a property is not written on a model node ({model}): "
             f"a property its table declares is a governed column, written only by SET"
         )
-    if governed and not session_items:
+    by_name = all(clause.items[i].property is not None for i in governed)
+    if governed and not session_items and not (by_name and _reads_held(clause, session)):
         return None
     if governed:
         if nodes or rels or governed.keys() & session_items:
@@ -323,9 +372,13 @@ async def write_props(
                 f"A SET writes {model} -- model nodes -- and the session's own "
                 f"in one statement: write each in a statement of its own"
             )
-        # Its governed columns first, as a statement of their own: refused, nothing is written.
-        items = tuple(item for i, item in enumerate(clause.items) if i in governed)
-        await governed_write(f"{clause.prefix} {set_text(items)}".strip(), params)
+        if not by_name:
+            raise CypherParseError(
+                f"A SET of a map writes governed columns of {model} beside the session's own "
+                f"properties: name each governed column, n.key = value"
+            )
+        # The governed columns first: refused, nothing is written in the session.
+        await _write_governed(columns, governed_write)
     if nodes or rels or held_of:
         await store.set_properties(state, session, nodes, rels, held_of)
     # Each property a SET writes or a REMOVE clears, as Neo4j's properties-set counts it.

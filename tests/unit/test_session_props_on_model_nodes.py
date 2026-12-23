@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 212a330c-c327-4dc3-b943-e49a90fdcae2
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -25,6 +26,7 @@ import pytest
 
 from provisa.compiler import temp_tables
 from provisa.compiler.sql_gen import CompilationContext
+from provisa.compiler.sql_types import hole_column
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.cypher.parser import CypherParseError, has_write_clause, writes_in
 from provisa.ephemeral import seam, store
@@ -44,12 +46,25 @@ _MODEL = {
     "Vet": ({"id": "integer", "name": "text"}, "(10, 'Ann'), (11, 'Cy')"),
 }
 _TREATED_BY = RelationshipMapping("TREATED_BY", "Pet", "Vet", "vetId", "id", "vet")
+#: The same join written as a computed side of each table, as the model writes some.
+_SEEN_BY = RelationshipMapping(
+    "SEEN_BY",
+    "Pet",
+    "Vet",
+    "",
+    "",
+    "seen",
+    source_expr=hole_column("vetId"),
+    target_expr=hole_column("id"),
+)
 _SCORES = "MATCH (p:Pet) RETURN p.name AS name, p.score AS score ORDER BY name"
 
 
 @pytest.fixture(params=[True, False], ids=["in_place", "landed_whole"])
 def s(request, monkeypatch) -> Session:
-    held = Session(monkeypatch, _MODEL, in_place=request.param, relationships=[_TREATED_BY])
+    held = Session(
+        monkeypatch, _MODEL, in_place=request.param, relationships=[_TREATED_BY, _SEEN_BY]
+    )
     # The key a relationship joins on is published under another name than the table's.
     pet = held.model.nodes["Pet"]
     held.model.nodes["Pet"] = replace(
@@ -126,18 +141,61 @@ def test_a_tag_reads_it(s):
     assert rows == [{"name": "Mia", "score": None}, {"name": "Rex", "score": 3}]
 
 
-def test_the_models_relationships_are_walked_as_before(s):
-    walk = "MATCH (p:Pet)-[:TREATED_BY]->(v:Vet) RETURN p.name AS p, v.name AS v ORDER BY p"
+@pytest.mark.parametrize(
+    "walk",
+    [
+        "MATCH (p:Pet)-[:TREATED_BY]->(v:Vet) RETURN p.name AS a, v.name AS b ORDER BY a",
+        "MATCH (v:Vet)<-[:TREATED_BY]-(p:Pet) RETURN p.name AS a, v.name AS b ORDER BY a",
+        "MATCH (p:Pet)-[:SEEN_BY]->(v:Vet) RETURN p.name AS a, v.name AS b ORDER BY a",
+        "MATCH (p:Pet)-[:TREATED_BY]->(v) RETURN p.name AS a, v.name AS b ORDER BY a",
+        "MATCH (p)-[:TREATED_BY]->(v:Vet) RETURN p.name AS a, v.name AS b ORDER BY a",
+        "MATCH (p:Pet)-[:TREATED_BY*1..2]->(v:Vet) RETURN p.name AS a, v.name AS b ORDER BY a",
+        "MATCH (p:Pet) WHERE EXISTS { (p)-[:TREATED_BY]->(:Vet {name: 'Ann'}) } "
+        "RETURN p.name AS a ORDER BY a",
+        "MATCH (p:Pet) RETURN p.name AS a, [(p)-[:TREATED_BY]->(v:Vet) | v.name] AS b ORDER BY a",
+        "MATCH (p:Pet) OPTIONAL MATCH (p)-[:TREATED_BY]->(v:Vet {name: 'Ann'}) "
+        "RETURN p.name AS a, v.name AS b ORDER BY a",
+    ],
+)
+def test_the_models_relationships_are_walked_as_before(s, walk):
     before = s.run(walk)
-    assert len(before) == 3
+    assert before
     s.run("MATCH (p:Pet) SET p.score = p.id")
+    assert s.run(walk) == before
     s.run("MATCH (v:Vet) SET v.score = v.id")
     assert s.run(walk) == before
+
+
+def test_a_walk_reads_the_scores_of_both_ends(s):
+    s.run("MATCH (p:Pet) SET p.score = p.id")
+    s.run("MATCH (v:Vet) SET v.score = v.id")
     rows = s.run(
         "MATCH (p:Pet)-[:TREATED_BY]->(v:Vet) WHERE p.score > 1 "
         "RETURN p.score AS p, v.score AS v ORDER BY p"
     )
     assert rows == [{"p": 2, "v": 10}, {"p": 3, "v": 11}]
+
+
+def test_the_key_is_compared_as_before(s):
+    s.run("MATCH (p:Pet) SET p.score = p.id")
+    assert s.run("MATCH (p:Pet) WHERE p._id = 1 RETURN p.name AS n") == [{"n": "Rex"}]
+
+
+def test_a_role_without_the_type_reads_the_rest_of_the_session(s):
+    s.run("MATCH (p:Pet) WHERE p.id = 1 SET p.score = 1")
+    del s.model.nodes["Pet"], s.model.nodes_by_table["Pet"]
+    s.model.relationships.clear()
+    s.model.aliases.clear()
+    assert s.run("MATCH (v:Vet) RETURN count(v) AS c") == [{"c": 2}]
+
+
+def test_a_role_without_the_type_reads_a_note_about_one_of_its_nodes(s):
+    s.run("MATCH (p:Pet) WHERE p.id = 1 SET p.score = 1")
+    s.run("MATCH (p:Pet) WHERE p.id = 1 CREATE (:Note {k: 1})-[:ABOUT]->(p)")
+    del s.model.nodes["Pet"], s.model.nodes_by_table["Pet"]
+    s.model.relationships.clear()
+    s.model.aliases.clear()
+    assert s.run("MATCH (n:Note) RETURN n.k AS k") == [{"k": 1}]
 
 
 @pytest.mark.parametrize("clearing", ["SET p.score = null", "REMOVE p.score"])
@@ -227,6 +285,27 @@ def test_a_set_of_both_writes_each_on_its_own_path(s):
     assert s.run("MATCH (p:Pet) WHERE p.id = 1 RETURN p.name AS n, p.score AS s") == [
         {"n": "Al", "s": 9}
     ]
+
+
+@pytest.mark.parametrize(
+    ("matched", "names"),
+    [
+        ("(p:Pet) WHERE p.score IS NULL", ["Rex", "Mia", "Al"]),
+        ("(p:Pet) WHERE p.score > 1", ["Rex", "Al", "Bo"]),
+        ("(p:Pet {score: 1})", ["Al", "Mia", "Bo"]),
+    ],
+)
+@pytest.mark.parametrize("beside", ["", ", p.tier = 'gold'"])
+def test_a_governed_set_of_the_rows_a_held_property_matches(s, matched, names, beside):
+    # The source has no such column: written there as matched, it would take every row, or none.
+    s.run("MATCH (p:Pet) WHERE p.id < 3 SET p.score = p.id")
+    s.run(f"MATCH {matched} SET p.name = 'Al'{beside}")
+    assert [row[1] for row in _source(s)] == names
+
+
+def test_a_governed_column_takes_an_expressions_value_beside_a_held_one(s):
+    s.run("MATCH (p:Pet) WHERE p.id = 1 SET p.name = toUpper(p.name), p.score = 1")
+    assert _source(s)[0] == (1, "REX", 10)
 
 
 def test_a_refused_governed_part_leaves_the_session_as_it_was(s):
