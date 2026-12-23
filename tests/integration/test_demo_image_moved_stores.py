@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -53,6 +54,8 @@ pytestmark = [
 
 _REPO = Path(__file__).resolve().parents[2]
 _COMMIT = "1" * 40
+#: The line a traceback ends with, which names the exception and says why.
+_RAISED = re.compile(r"[\w.]*(Error|Exception|Refused|Moved)\b.*: ")
 #: What the visitors open, in turn: each opens a sandbox of its own. Between them their replicas are
 #: read from PostgreSQL, MongoDB, Elasticsearch, Neo4j and OpenAPI sources; and from SPARQL,
 #: Salesforce, ServiceNow, cloud operations and code sources.
@@ -181,6 +184,12 @@ def _run(
     )
     print(done.stdout[-6000:])
     print(done.stderr, file=sys.stderr)
+    if done.returncode != 0:
+        # The run prints its tier's log's tail alone: a demo refused before the last one is not in it.
+        for log in sorted(work.glob("*.log")):
+            said = log.read_text(errors="replace").splitlines()
+            raised = dict.fromkeys(line for line in said if _RAISED.match(line))
+            print(f"{log.name} raised:", *raised, sep="\n  ")
     assert done.returncode == 0, f"{command}: {done.stderr[-6000:]}"
 
 
