@@ -391,70 +391,147 @@ def test_a_template_already_at_its_addresses_is_left_as_it_is(built, control_pla
     assert changed is False
 
 
-@pytest.mark.parametrize("built", ["affirmation"], indirect=True)
-def test_a_replicas_definition_moves_with_its_source(
-    built, control_plane, second_plane, tmp_path, monkeypatch
-):
-    """The definition a replica is recorded built from names where its source is, and a sandbox is
-    given only a replica whose definition is its template's model's (demo_replicas)."""
-    from provisa.api.demo_replicas import store_identity
-    from provisa.core.env_data import _table
-    from provisa.core.models import Source
+async def _definitions(plane, org: str) -> dict[tuple[str, str, str], tuple[str, list]]:
+    """What a build of each table of ``org`` a build copies whole would record of it, by the
+    build's own steps (replica_builds._build_whole_copy): its definition and its columns."""
+    from types import SimpleNamespace
+
+    from provisa.core.change_signal import PUSH_SOURCE_TYPES
+    from provisa.federation.registry_view import registered_sources, registered_tables
     from provisa.federation.replica_address import REPLICAS_SUFFIX, ReplicaAddress
     from provisa.federation.replica_address import replica_table_name
-    from provisa.federation.replica_converge import definition_hash
+    from provisa.federation.replica_converge import replica_definition
+    from provisa.federation.residency import resolve_landing_args
 
-    table = next(t for t in built.seed().tables if t.source_id != "__derived__" and t.columns)
-    key = (table.source_id, table.schema_name, table.table_name)
-    columns = [[c.name, "text"] for c in table.columns]
-    keyed = [c.name for c in table.columns if c.is_primary_key]
+    state = SimpleNamespace(model_db=object())  # read through the connection given
+    async with plane.org(org).acquire() as conn:
+        sources = {s.id: s for s in await registered_sources(state, conn)}
+        tables = await registered_tables(state, conn)
+    out = {}
+    for table in tables:
+        source = sources.get(table.source_id)
+        if (
+            source is None
+            or source.type.value in PUSH_SOURCE_TYPES
+            or table.row_materialize
+            or any(c.native_filter_type is not None for c in table.columns)
+        ):
+            continue
+        key = (table.source_id, table.schema_name, table.table_name)
+        args = resolve_landing_args(source, table, platform="duckdb")
+        address = ReplicaAddress(org_schema(org, None, REPLICAS_SUFFIX), replica_table_name(*key))
+        out[key] = (replica_definition(source, address, args), args.columns)
+    return out
 
-    def defined(source: Source) -> str:
-        address = ReplicaAddress(
-            org_schema(built.org, None, REPLICAS_SUFFIX), replica_table_name(*key)
+
+async def _land(plane, org: str) -> dict[tuple[str, str, str], str]:
+    """Record a replica of each table of ``org`` as its build does; the definitions recorded.
+    What reading the stores fills in is written first: a column's type, and the row an OpenAPI
+    source's tables are called through."""
+    from sqlalchemy import update
+
+    from provisa.api_source.openapi_endpoint import register_openapi_source
+    from provisa.core.schema_org import replica_state, sources, table_columns
+
+    async with plane.org(org).acquire() as conn:
+        await conn.execute_core(
+            update(table_columns)
+            .where(table_columns.c.data_type.is_(None))
+            .values(data_type="varchar")
         )
-        return definition_hash(
-            source,
-            address,
-            [(name, kind) for name, kind in columns],
-            keyed,
-            landing_filter=table.landing_filter,
-        )
-
-    def source_of(machine: Machine) -> Source:
-        return next(s for s in machine.seed().sources if s.id == table.source_id)
-
-    state = _table("replica_state", org_schema(built.org))
-
-    async def _record() -> None:
-        _platform, tenant = _planes(control_plane)
-        async with tenant.acquire() as conn:
+        for source_id, base_url in (
             await conn.execute_core(
-                insert(state).values(
+                select(sources.c.id, sources.c.base_url).where(sources.c.type == "openapi")
+            )
+        ).fetchall():
+            await register_openapi_source(conn, source_id, base_url)
+    wanted = await _definitions(plane, org)
+    async with plane.org(org).acquire() as conn:
+        for key, (definition, columns) in wanted.items():
+            await conn.execute_core(
+                insert(replica_state).values(
                     source_id=key[0],
                     schema_name=key[1],
                     table_name=key[2],
-                    built_columns=columns,
-                    definition_hash=defined(source_of(built)),
+                    built_columns=[[name, kind] for name, kind in columns],
+                    definition_hash=definition,
                     built_store="the build's file",
                     completed_at=datetime.now(UTC),
                 )
             )
+    return {key: definition for key, (definition, _columns) in wanted.items()}
 
-    async def _recorded(plane) -> tuple[str, str]:
-        _platform, tenant = _planes(plane)
-        async with tenant.acquire() as conn:
-            row = await conn.execute_core(select(state.c.definition_hash, state.c.built_store))
-            return tuple(row.one())
 
-    asyncio.run(_record())
+async def _recorded(plane, org: str) -> dict[tuple[str, str, str], tuple[str, str]]:
+    from provisa.core.env_data import _table
+
+    _platform, tenant = _planes(plane)
+    state = _table("replica_state", org_schema(org))
+    async with tenant.acquire() as conn:
+        rows = (await conn.execute_core(select(state))).fetchall()
+    return {
+        (r.source_id, r.schema_name, r.table_name): (r.definition_hash, r.built_store) for r in rows
+    }
+
+
+@pytest.mark.parametrize("built", _demos(), indirect=True)
+def test_every_replicas_definition_moves_with_its_source(
+    built, control_plane, second_plane, tmp_path, monkeypatch
+):
+    """The definition a replica is recorded built from names where its source is, and a sandbox is
+    given only a replica whose definition is its template's model's (demo_replicas). Whatever kind
+    of source it is read from: the 520 demo image's export refused reviews' Neo4j replica, whose
+    place holds its ``api_sources`` row (run 51260289266)."""
+    from provisa.api.demo_replicas import store_identity
+
+    landed = asyncio.run(_land(control_plane, built.org))
     export = _export(control_plane, built, tmp_path / "templates", monkeypatch)
     node = _node(tmp_path, built.demo, second_plane, export, monkeypatch)
     asyncio.run(demo_templates.serve_ready(node.demo))
-    assert asyncio.run(_recorded(second_plane)) == (
-        defined(source_of(node)),
-        store_identity(node.org),
+
+    recorded = asyncio.run(_recorded(second_plane, node.org))
+    assert set(recorded) == set(landed)
+    wanted = asyncio.run(_definitions(second_plane, node.org))
+    store = store_identity(node.org)
+    assert recorded == {key: (wanted[key][0], store) for key in landed}
+
+
+def test_the_replicas_moved_are_of_each_kind_of_source_with_an_api_row():
+    """Neo4j, SPARQL and OpenAPI sources are called through an ``api_sources`` row."""
+    kinds = {
+        source["type"]
+        for demo in _demos()
+        for source in yaml.safe_load((_NAMED / demo / "config.yaml").read_text())["sources"]
+    }
+    assert {"neo4j", "sparql", "openapi"} <= kinds
+
+
+@pytest.mark.parametrize("built", ["reviews"], indirect=True)
+def test_a_replica_not_built_from_the_templates_model_is_refused(
+    built, control_plane, tmp_path, monkeypatch
+):
+    """Its table's landing filter changed after it was built."""
+    from sqlalchemy import update
+
+    from provisa.api.demo_addresses import AddressNotMoved
+    from provisa.core.schema_org import registered_tables
+
+    async def _filter() -> None:
+        async with control_plane.org(built.org).acquire() as conn:
+            await conn.execute_core(
+                update(registered_tables)
+                .where(registered_tables.c.table_name == "bought_together")
+                .values(landing_filter="times > 1")
+            )
+
+    asyncio.run(_land(control_plane, built.org))
+    asyncio.run(_filter())
+    with pytest.raises(AddressNotMoved) as refused:
+        _export(control_plane, built, tmp_path / "templates", monkeypatch)
+    assert "purchases.neo4j.bought_together was not built from the template's model" in str(
+        refused.value
     )
+    assert "columns, key or landing filter have changed" in str(refused.value)
 
 
 @pytest.mark.parametrize("built", ["affirmation"], indirect=True)

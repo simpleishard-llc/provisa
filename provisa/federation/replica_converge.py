@@ -52,11 +52,14 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.core.runtime_gone import RuntimeNotBuilt, left_to_the_next_runtime
 from provisa.federation import replica_state
 from provisa.federation.replica_state import ReplicaKey
+
+if TYPE_CHECKING:
+    from provisa.federation.residency import LandingArgs
 
 log = logging.getLogger(__name__)
 
@@ -128,6 +131,21 @@ def definition_hash(
         **commit_time,
     }
     return f"{place}:{hashlib.sha256(json.dumps(described, sort_keys=True).encode()).hexdigest()}"
+
+
+def replica_definition(source: Any, address: Any, args: LandingArgs) -> str:
+    """The definition a whole-table replica of ``args`` (``residency.resolve_landing_args``) at
+    ``address`` is recorded built from, ``source`` as ``registry_view.placed_sources`` gives it:
+    the build's record, and what a demo template's export compares it with before moving it to
+    its source's new address (``demo_addresses``)."""
+    return definition_hash(
+        source, address, args.columns, args.pk_columns, landing_filter=args.landing_filter
+    )
+
+
+def same_place(was: Any, now: Any) -> bool:
+    """Whether a source as it was and as it is are at one place (:func:`_place`)."""
+    return _place(was) == _place(now)
 
 
 def _plain(value: Any) -> Any:
