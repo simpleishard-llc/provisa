@@ -583,18 +583,17 @@ async def rebuild_template(directory: Path, seed: Any, conn: Any, engine: Any) -
     its runs, lost them at its runtime's first build, and every sandbox cloned from it after that
     had none. A bundle of a demo that profiles and carries no runs is refused by name.
 
-    A template that is ready is not rebuilt: its model is that configuration already, as this
-    demo version's preparation on this release left it, with what the preparation added -- the
-    record of every view it built, its documents and what cites them. Its runtime's first build
-    here loads it. Rebuilt, it lost them: a template imported from the demo image is first built a
-    runtime by an open, which then found no record of the entity views it carries and was refused
-    (reviews, groupexposure, hasuramigration, cloudpolicy: run 51291467491)."""
+    A template imported from the demo image is not rebuilt: its model is that configuration
+    already, as its preparation left it, with what the preparation added -- the record of every
+    view it built, its documents and what cites them -- and its addresses are written at each open
+    (:func:`settle_template`). Its runtime's build here loads it. Rebuilt, it lost them: an open
+    builds the runtime first, and then found no record of the entity views it carries and was
+    refused (reviews, groupexposure, hasuramigration, cloudpolicy: run 51291467491)."""
     from provisa.core.config_loader import rebuild_from_config
-    from provisa.core.request_context import require_current_org
     from provisa.profiler.carry import results_path
     from provisa.term_finding.carry import scans_path
 
-    if template_builds.state_of(require_current_org().removeprefix(TEMPLATE_PREFIX)) == "ready":
+    if from_image():
         return []
     carried = None
     if demo_profilers(directory):

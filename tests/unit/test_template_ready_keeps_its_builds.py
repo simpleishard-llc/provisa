@@ -8,7 +8,7 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A template that is ready keeps what its preparation built when its runtime is built (REQ-2006).
+"""An imported template keeps what its preparation built when its runtime is built (REQ-2006).
 
 The demo image's node imports a template and serves it as built, with no runtime. The first open of
 a demo that carries a replica builds the template's runtime to compare the replica's definition, and
@@ -54,8 +54,7 @@ _SANDBOX = "sbx0c4f"
 
 @pytest.fixture
 async def template(control_plane, monkeypatch):
-    """The template's model store, bound as its runtime build binds it, and the tier's record of
-    its templates."""
+    """The template's model store, bound as its runtime build binds it."""
 
     @contextlib.asynccontextmanager
     async def _unbound():
@@ -64,7 +63,7 @@ async def template(control_plane, monkeypatch):
     # The demo's source carries no secret reference: the apply needs no org vault bound.
     monkeypatch.setattr(secrets_store, "bound_to_request_org", _unbound)
     monkeypatch.setenv("AGENTDATA_PG_NS", "")
-    monkeypatch.setattr(demo_templates, "template_builds", demo_templates.TemplateBuilds())
+    monkeypatch.setattr(demo_templates, "from_image", lambda: False)
     monkeypatch.setattr("provisa.api.admin.orgs_router._pool", lambda: control_plane.org(_TEMPLATE))
     plane = control_plane.org(_TEMPLATE)
     for org in (_TEMPLATE, _SANDBOX):
@@ -125,9 +124,11 @@ async def _recorded(plane) -> set[str]:
         return {r[0] for r in await conn.execute_core(select(mv_build_state.c.mv_id))}
 
 
-async def test_a_ready_templates_runtime_build_keeps_the_record_a_sandbox_is_given(template):
+async def test_an_imported_templates_runtime_build_keeps_the_record_a_sandbox_is_given(
+    template, monkeypatch
+):
     ids = await _prepared(template)
-    demo_templates.template_builds.record("agentdata", True)
+    monkeypatch.setattr(demo_templates, "from_image", lambda: True)
 
     await _runtime_built(template)
 
@@ -135,7 +136,8 @@ async def test_a_ready_templates_runtime_build_keeps_the_record_a_sandbox_is_giv
     assert sorted(b["mv_id"] for b in carried) == sorted(ids)
 
 
-async def test_a_template_being_prepared_is_rebuilt_from_its_configuration(template):
+async def test_a_tier_that_prepares_its_own_templates_rebuilds_from_the_configuration(template):
+    """Its demo's files may have changed under the same version, and its stores moved."""
     await _prepared(template)
 
     await _runtime_built(template)
