@@ -58,6 +58,38 @@ def _status_table(cur: Any) -> Any:
     return pa.table({name: [row[i] for row in rows] for i, name in enumerate(names)})
 
 
+def _empty_table(cur: Any) -> Any:
+    """A zero-row result as a ``pyarrow.Table`` of its columns' types, read from the cursor's
+    description: the connector yields no batch to take them from. Typed ``null``, every column of a
+    view's stored table, created from a zero-row read of the view's SQL, was text (confirmed live)."""
+    from snowflake.connector.constants import FIELD_ID_TO_NAME
+
+    fixed = {
+        "REAL": pa.float64(),
+        "TEXT": pa.string(),
+        "DATE": pa.date32(),
+        "TIMESTAMP": pa.timestamp("ns"),
+        "TIMESTAMP_NTZ": pa.timestamp("ns"),
+        "TIMESTAMP_LTZ": pa.timestamp("ns", tz="UTC"),
+        "TIMESTAMP_TZ": pa.timestamp("ns", tz="UTC"),
+        "VARIANT": pa.string(),
+        "OBJECT": pa.string(),
+        "ARRAY": pa.string(),
+        "BINARY": pa.binary(),
+        "TIME": pa.time64("ns"),
+        "BOOLEAN": pa.bool_(),
+    }
+
+    def arrow_type(column: Any) -> Any:
+        kind, precision, scale = FIELD_ID_TO_NAME[column[1]], column[4], column[5]
+        if kind == "FIXED":
+            return pa.decimal128(precision, scale) if scale else pa.int64()
+        # A kind whose Arrow type its name does not give (a VECTOR's element) stays untyped.
+        return fixed.get(kind, pa.null())
+
+    return pa.schema([(c[0], arrow_type(c)) for c in cur.description or []]).empty_table()
+
+
 class SnowflakeFederationRuntime:  # REQ-825, REQ-840, REQ-988
     def __init__(self, *, url: str) -> None:
         # snowflake://<user>:<pass>@<account>/<database>/<schema>?warehouse=<WH>&role=<ROLE>
@@ -438,8 +470,7 @@ class SnowflakeFederationRuntime:  # REQ-825, REQ-840, REQ-988
                 return _status_table(cur)
             table = cur.fetch_arrow_all()
             if table is None:  # snowflake returns None for a zero-row result
-                names = [d[0] for d in (cur.description or [])]
-                return pa.table({name: [] for name in names})
+                return _empty_table(cur)
             return table
         finally:
             close_cursor(cur)
@@ -453,7 +484,7 @@ class SnowflakeFederationRuntime:  # REQ-825, REQ-840, REQ-988
         Truly lazy: Snowflake's ``fetch_arrow_batches`` pulls result chunks from the server on demand,
         so the full result never materializes — peak memory is bounded by one chunk. The private
         cursor closes when the generator drains or the consumer stops early. A zero-row result yields
-        an empty-schema stream (column names from the cursor description, no rows)."""
+        a stream of the columns, named and typed from the cursor description, and no rows."""
         cur = open_cursor(self._conn)
         try:
             run_cancellable(self._conn, cur, sql, params or None)
@@ -464,9 +495,9 @@ class SnowflakeFederationRuntime:  # REQ-825, REQ-840, REQ-988
             batch_iter = iter(cur.fetch_arrow_batches())
             first = next(batch_iter, None)
             if first is None:  # snowflake yields no batches for a zero-row result
-                names = [d[0] for d in (cur.description or [])]
+                schema = _empty_table(cur).schema
                 close_cursor(cur)
-                return pa.table({name: [] for name in names}).schema, iter(())
+                return schema, iter(())
             schema = first.schema
         except BaseException:
             # A statement the deadline cut short, or one that failed: the cursor is closed here,

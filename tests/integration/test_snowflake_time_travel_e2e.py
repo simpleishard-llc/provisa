@@ -172,6 +172,8 @@ async def test_a_view_refreshed_twice_is_read_at_its_first_refresh(account, monk
 
         stored = f'SELECT "id", "amount" FROM "{_DB}"."mv"."orders" ORDER BY 1'
         assert _run(account, stored) == [(1, 11), (2, 20), (3, 30)]
+        types = f'SELECT DISTINCT SYSTEM$TYPEOF("amount") FROM "{_DB}"."mv"."orders"'
+        assert "NUMBER" in _run(account, types)[0][0]
         assert await read(first) == [(1, 10), (2, 20)]
         assert await read(await _between(account)) == [(1, 11), (2, 20), (3, 30)]
         with pytest.raises(ValueError, match="orders keeps its history for"):

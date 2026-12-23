@@ -75,3 +75,42 @@ def test_run_sync_streams_the_ddl_status_row():
     result = _runtime("json").run_sync('CREATE SCHEMA IF NOT EXISTS "_landing"."x"')
     assert result.column_names == ["status"]
     assert len(list(result.iter_rows())) == 1
+
+
+class _Empty(_Cursor):
+    """A zero-row Arrow result: described, with no batch."""
+
+    def __init__(self):
+        super().__init__("arrow")
+        self.description = [
+            ("id", 0, None, None, 38, 0, True),
+            ("price", 0, None, None, 20, 5, True),
+            ("name", 2, None, 16, None, None, True),
+            ("day", 3, None, None, None, None, True),
+        ]
+
+    def fetch_arrow_all(self):
+        return None
+
+    def fetch_arrow_batches(self):
+        return iter(())
+
+
+def test_a_result_of_no_rows_keeps_its_columns_types():
+    """A view's stored table is created from a zero-row read of its SQL: untyped, its every column
+    was made text."""
+    import pyarrow as pa
+
+    rt = _runtime("arrow")
+    rt._conn.cur = _Empty()
+    typed = {
+        "id": pa.int64(),
+        "price": pa.decimal128(20, 5),
+        "name": pa.string(),
+        "day": pa.date32(),
+    }
+    table = rt.run_arrow("SELECT 1")
+    assert dict(zip(table.column_names, table.schema.types)) == typed
+    schema, batches = rt.run_arrow_stream("SELECT 1")
+    assert dict(zip(schema.names, schema.types)) == typed and list(batches) == []
+    assert rt.run_sync("SELECT 1").column_types == ["BIGINT", "DECIMAL(20,5)", "VARCHAR", "DATE"]
