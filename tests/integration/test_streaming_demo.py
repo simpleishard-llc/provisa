@@ -34,6 +34,7 @@ import httpx
 import pytest
 
 from provisa.core.demo_bundles import store_namespaces
+from tests.timed_answers import untimed
 import yaml
 
 pytestmark = [pytest.mark.integration]
@@ -233,7 +234,7 @@ def test_the_cached_example_is_answered_from_the_cache_the_second_time(flowing):
     second = _post(flowing, "/data/graphql", {"query": text})
     assert first.status_code == second.status_code == 200
     assert second.headers.get("X-Provisa-Cache") == "HIT", dict(second.headers)
-    assert second.json() == first.json()
+    assert untimed(second.json()) == untimed(first.json())
 
 
 def test_the_subscription_sends_the_orders_again_when_a_batch_lands(flowing):

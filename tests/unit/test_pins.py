@@ -22,7 +22,7 @@ from typing import Any
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import insert, select, update
 
@@ -207,13 +207,21 @@ async def test_a_pin_whose_target_is_gone_or_unread_is_unavailable(model):
 
 @pytest.fixture
 async def api(model, monkeypatch):
-    state = SimpleNamespace(model_db=model.db)
+    # Sign-in on: the deployment has an auth section (state.auth_config, read by AuthMiddleware's
+    # wiring); `None` is a deployment that signs nobody in.
+    state = SimpleNamespace(model_db=model.db, auth_config={"provider": "basic"})
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
     monkeypatch.setattr(pins_router, "_reader", lambda _request: model.reads.reader())
     caller: dict[str, Any] = {"user": "ada"}
+    # The identity each request carried once its route answered.
+    seen: list[str | None] = []
 
     app = FastAPI()
     app.include_router(pins_router.router)
+
+    @app.get("/whoami")
+    async def _whoami(request: Request):  # pyright: ignore[reportUnusedFunction]
+        return {"user": getattr(request.state.identity, "user_id", None)}
 
     @app.exception_handler(ApiError)
     async def _coded(_request, exc):  # pyright: ignore[reportUnusedFunction]
@@ -226,11 +234,13 @@ async def api(model, monkeypatch):
     async def _bind(request, call_next):  # pyright: ignore[reportUnusedFunction]
         user = caller["user"]
         request.state.identity = None if user is None else SimpleNamespace(user_id=user)
-        return await call_next(request)
+        response = await call_next(request)
+        seen.append(getattr(request.state.identity, "user_id", None))
+        return response
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
-        yield SimpleNamespace(client=client, caller=caller, model=model)
+        yield SimpleNamespace(client=client, caller=caller, model=model, state=state, seen=seen)
 
 
 async def test_pins_are_kept_listed_renamed_and_removed_over_rest(api):
@@ -311,3 +321,60 @@ async def test_an_anonymous_caller_keeps_no_pins(api):
         "/admin/pins", json={"kind": "query", "label": "x", "language": "sql", "text": _SQL}
     )
     assert response.status_code == 401
+
+
+# --- sign-in off: the dev identity (REQ-2425 amended 2026-12-21) ----------------------------
+
+
+async def test_with_sign_in_off_pins_are_kept_and_listed_under_dev(api):
+    api.state.auth_config = None
+    api.caller["user"] = "anonymous"
+    made = await api.client.post(
+        "/admin/pins", json={"kind": "query", "label": "Orders", "language": "sql", "text": _SQL}
+    )
+    assert made.status_code == 200, made.text
+    listed = (await api.client.get("/admin/pins")).json()["pins"]
+    assert [(p["id"], p["label"]) for p in listed] == [(made.json()["id"], "Orders")]
+    renamed = await api.client.patch(f"/admin/pins/{made.json()['id']}", json={"label": "Mine"})
+    assert renamed.status_code == 200, renamed.text
+    async with api.model.db.acquire() as conn:
+        kept = (await conn.execute_core(select(pins.c.user_id, pins.c.label))).all()
+    assert [tuple(r) for r in kept] == [("dev", "Mine")]
+
+
+async def test_with_sign_in_off_the_devs_pins_are_not_a_signed_in_persons(api):
+    async with api.model.db.acquire() as conn:
+        async with conn.transaction():
+            await pin_repo.create(
+                conn,
+                "ada",
+                "query",
+                "Ada's",
+                language="sql",
+                text=_SQL,
+                reader=api.model.reads.reader(),
+            )
+    api.state.auth_config = None
+    api.caller["user"] = "anonymous"
+    assert (await api.client.get("/admin/pins")).json() == {"pins": []}
+
+
+async def test_with_sign_in_off_a_request_with_no_identity_is_still_refused(api):
+    api.state.auth_config = None
+    api.caller["user"] = None
+    response = await api.client.get("/admin/pins")
+    assert response.status_code == 401
+    assert response.json()["code"] == "pin.sign_in_required"
+
+
+async def test_the_dev_identity_is_the_pins_alone(api):
+    """The dev identity names the pins' owner and nothing else: the request keeps the server-wide
+    anonymous identity, and every other route sees that identity."""
+    api.state.auth_config = None
+    api.caller["user"] = "anonymous"
+    made = await api.client.post(
+        "/admin/pins", json={"kind": "query", "label": "Orders", "language": "sql", "text": _SQL}
+    )
+    assert made.status_code == 200, made.text
+    assert (await api.client.get("/whoami")).json() == {"user": "anonymous"}
+    assert api.seen == ["anonymous", "anonymous"]

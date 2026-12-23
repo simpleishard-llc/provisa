@@ -33,6 +33,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests.timed_answers import untimed
 
 pytestmark = [pytest.mark.integration]
 
@@ -265,12 +266,13 @@ def test_graphql_and_raw_sql_never_serve_each_others_entries(server):
     headers = {"X-Provisa-Role": _ROLE}
     first = httpx.post(f"{server.base_url}/data/graphql", json=gql, headers=headers, timeout=60)
     assert first.status_code == 200, first.text
-    assert first.json() == {"data": {"rc__events": [{"id": 1}, {"id": 2}]}}
+    assert untimed(first.json()) == {"data": {"rc__events": [{"id": 1}, {"id": 2}]}}
     rows, _ = _pgwire(server, _sql("amount"))  # a raw-SQL entry over the same table
     assert rows == _ORIGINAL
     again = httpx.post(f"{server.base_url}/data/graphql", json=gql, headers=headers, timeout=60)
     assert again.headers["X-Provisa-Cache"] == "HIT"
-    assert again.json() == first.json()  # the GraphQL shape, never a raw-SQL rows entry
+    # The GraphQL shape, never a raw-SQL rows entry.
+    assert untimed(again.json()) == untimed(first.json())
 
 
 def test_without_the_hint_pgwire_and_flight_never_touch_the_cache(server):
