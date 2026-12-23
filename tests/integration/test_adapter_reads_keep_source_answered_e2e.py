@@ -228,7 +228,7 @@ def _ad_hoc_ms(pg, statement: re.Match) -> float:
 def test_a_nested_read_served_only_by_the_adapter_stays_per_row(stack):
     srv, source = stack
     _kept_per_row(srv, source)
-    mark, served = _log_size(source), _served(srv)
+    mark, served, began = _log_size(source), _served(srv), time.time()
     asked = 0
     # Past three periods of the schedule: a source no compile asks of is quieted after one.
     end = time.monotonic() + 3.5 * _PERIOD_S
@@ -241,7 +241,10 @@ def test_a_nested_read_served_only_by_the_adapter_stays_per_row(stack):
     grouped = [m["sql"] for m in sent if _PER_ROW not in m["sql"]]
     assert not grouped, f"{len(grouped)} of {len(sent)} statements grouped:\n{grouped[0][:3000]}"
     # Every request was the adapter's: nothing moved what it keeps.
-    assert _served(srv) - served == asked, (asked, _served(srv) - served)
+    moves = [
+        m for at, m in httpx.get(f"{srv.base_url}/test/moves", timeout=30).json() if at >= began
+    ]
+    assert _served(srv) - served == asked, (asked, _served(srv) - served, moves[-4:])
     sent_ms = statistics.median(float(m["ms"]) for m in sent)
     ad_hoc = _ad_hoc_ms(source, sent[-1])
     assert sent_ms <= 2 * ad_hoc, (sent_ms, ad_hoc)
