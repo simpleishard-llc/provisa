@@ -446,7 +446,63 @@ Uma linha registra `tenant_id` (a organização), `user_id`, `role_id`, um hash 
 
 O log aceita só acréscimos, no próprio banco: regras do PostgreSQL transformam `DELETE` e `UPDATE` em `query_audit_log` em operações sem efeito. Dois índices, `(tenant_id, logged_at)` e `(user_id, logged_at)`, deixam rápidas as consultas de conformidade por organização e por usuário dentro de um intervalo de tempo.
 
-As linhas são mantidas para sempre. O Provisa não tem configuração de retenção e nunca expurga o log, e como `DELETE` não faz nada, apagar linhas antigas significa um operador excluir ou arquivar os dados da tabela fora do Provisa.
+### Quando não é possível salvar um registro {: #when-a-record-cannot-be-saved }
+
+A configuração `audit.failure_level` diz o que uma instrução faz quando não é possível salvar seu registro de auditoria. Ela está no cartão Segurança da página de configurações, na API de configurações e no arquivo de configuração como `audit.failure_level` (`PROVISA_AUDIT_FAILURE_LEVEL` no ambiente). Só um administrador da plataforma pode alterá-la. Cada alteração feita ali é registrada no histórico administrativo, assim como uma mudança do nível que venha do modo de segurança ou de uma configuração enviada.
+
+| | Melhor esforço (padrão) | Garantido |
+|---|---|---|
+| Quando o registro é criado | Quando a instrução termina, em memória. Um gravador em segundo plano o salva, geralmente em um vigésimo de segundo. | Antes de a instrução ser executada. Quem, o quê e quando são salvos, e a requisição espera por isso. O resultado (status, linhas, duração) vem depois, em segundo plano. |
+| O armazenamento de auditoria está fora do ar | As instruções continuam sendo executadas. Até 10.000 registros do log de cada organização esperam na memória de cada worker, e os seguintes são descartados e contados. | As instruções são recusadas de imediato com o erro `query.audit_unavailable`. Voltam a ser executadas assim que o armazenamento retorna. |
+| Como você fica sabendo | Um erro no log do servidor, a métrica `provisa.audit.records_dropped` e um aviso em `/health` e na visão geral de administração. Quando o armazenamento retorna, o log recebe uma entrada de lacuna: quando a lacuna começou e terminou e quantos registros estão faltando. | Um erro no log do servidor, a métrica `provisa.audit.statements_refused` e um aviso em `/health` e na visão geral de administração. |
+| Um servidor é parado ou reiniciado de forma ordenada | O Provisa grava primeiro o que está em memória. Se o armazenamento ainda estiver fora do ar, a contagem de registros faltantes e as negações não salvas ficam guardadas na pasta de dados do servidor. Elas são gravadas após o reinício, assim que a organização estiver em uso. | O mesmo, para resultados que não puderam ser salvos. O início de uma instrução que foi executada nunca fica esperando em memória. |
+| Um processo do servidor é morto | Os registros ainda em memória são perdidos, e também a contagem de registros descartados dele. Nenhuma entrada de lacuna informa isso. | Toda instrução que foi executada está no log. Aquela cujo resultado não foi salvo mostra "resultado desconhecido". |
+
+Os dois níveis cobrem leituras, escritas, cada instrução de uma requisição que contém várias e respostas dadas a partir do cache, em todos os protocolos.
+
+Garantido acrescenta a cada instrução o tempo de um commit. Instruções que chegam juntas compartilham um commit. Quando o armazenamento trava em vez de falhar, as primeiras instruções esperam até 6 segundos antes de serem recusadas, e as seguintes são recusadas de imediato. O Provisa pergunta uma vez por segundo a um armazenamento fora do ar se ele voltou a aceitar registros, e o aviso some quando isso acontece. O armazenamento de cada organização é avaliado separadamente, então um que esteja travado recusa só as instruções da própria organização. Resultados, negações e entradas de lacuna são separados do mesmo modo: o log de cada organização tem sua própria fila e seu próprio gravador em segundo plano. Uma chamada a um armazenamento que nunca responde é encerrada após 30 segundos, junto com sua conexão, e tentada de novo. Se foi encerrada durante o commit, o Provisa primeiro pergunta ao armazenamento se o commit foi feito, de modo que nenhum registro é salvo duas vezes. Até o armazenamento concluir esse commit, nada mais é gravado nesse log.
+
+Salvo significa confirmado por um commit no banco de dados que guarda o log de auditoria da organização. Um registro confirmado é tão durável quanto a configuração desse banco permite: um servidor PostgreSQL com `synchronous_commit` desligado, ou uma réplica promovida antes de ter o commit, pode perdê-lo.
+
+Em Garantido, o log guarda uma instrução em duas linhas que compartilham um id: seu início em `query_audit_start` e seu resultado em `query_audit_log`. Nenhuma das duas linhas é alterada, então o log continua aceitando só acréscimos. As tabelas de operação `query_audit_log` e `queries` fazem a junção delas para você. A coluna `outcome` dessas tabelas mostra `recorded`, ou `unknown` para uma instrução cujo resultado não está no log: ela ainda está em execução, ou seu processo terminou antes. As entradas de lacuna ficam na tabela de operação `query_audit_gap`.
+
+Algumas poucas instruções podem estar no log sem terem sido executadas. Quando uma requisição desiste enquanto seu início está sendo salvo, o resultado é a recusa, com status 503. Quando desiste antes disso, o log não tem início. Uma requisição também pode falhar entre seu início e a fonte. Um início assim tem resultado quando o Provisa conseguiu dizer como terminou, e mostra `unknown` caso contrário. O mesmo vale para um início cujo commit o armazenamento nunca confirmou.
+
+O modo de alta segurança significa Garantido. Nele o nível é Garantido quando nenhum foi definido, e um Melhor esforço explícito é recusado, citado pelo nome. Garantido precisa do log de auditoria de consultas ativado, então desativar `audit.query_log` é recusado enquanto o nível for Garantido. A mesma verificação vale em todas as páginas e em uma configuração enviada. O modo muda em um reinício e o nível de imediato, então o modo de alta segurança nunca funciona em Melhor esforço nesse intervalo. Isso vale também em uma frota: um servidor que ainda funciona em alta segurança permanece em Garantido até reiniciar, seja o que for que tenha sido salvo desde então. Para sair do modo quando o nível está definido como Garantido, altere o modo, reinicie e depois reduza o nível.
+
+As negações, e o SQL de motor que um administrador executa, não são descartados em nenhum dos dois níveis. Enquanto a fila está cheia, a requisição deles espera. Se ela depois falhar, o registro é contado na entrada de lacuna, então o log diz que falta algo. Os que ainda estão em memória quando um servidor para com o armazenamento fora do ar são guardados por inteiro na pasta de dados do servidor e gravados no log mais tarde, então nenhuma entrada de lacuna os conta. Em Garantido, o SQL de motor de um administrador é registrado antes de ser executado, como qualquer outra instrução, e seu resultado não espera por nada. As contagens de uso do Provisa são mantidas separadas do log. Uma falha ao salvá-las não interrompe nenhuma instrução.
+
+### O que um servidor que está parando guarda {: #what-a-stopping-server-keeps }
+
+Um servidor que para de forma ordenada enquanto um armazenamento de auditoria está fora do ar guarda duas coisas na pasta `audit-gaps` de sua pasta de dados: a contagem de registros faltantes e as negações que não conseguiu salvar. Uma negação é guardada como a linha que o log teria. O texto dela é ocultado, e criptografado com a mesma chave do texto do log. Uma implantação sem provedor de criptografia guarda ali o texto sem criptografia, como faz seu log. Os arquivos só podem ser lidos pela conta com que o servidor é executado.
+
+Os arquivos são gravados assim que o servidor recebe a ordem de parar, antes de qualquer etapa que precise de um banco de dados, e de novo à medida que os registros mudam. Eles ficam completos mesmo que um banco de dados esteja fora do ar ou travado, ou que uma requisição ou assinatura aberta segure a parada até o servidor ser morto.
+
+Enquanto espera as requisições abertas, um servidor que está parando ainda pode aceitar instruções. Ele não mantém em memória mais registros delas do que o habitual: as instruções além disso são contadas como faltantes, e as negações esperam por espaço, como fazem enquanto a fila está cheia.
+
+Uma negação é contada como faltante até seu texto estar criptografado. Se o serviço de chaves da organização não responder, a negação permanece na contagem. Os registros das outras organizações são guardados mesmo assim, e a parada ainda chega ao fim.
+
+Qualquer servidor que use a mesma pasta recolhe os arquivos, ao iniciar e a cada poucos segundos depois disso. Um arquivo só é tomado depois que o servidor que o gravou terminou, e por um único servidor. Se um armazenamento retornar com servidores em execução, não é preciso reiniciar. Um arquivo guardado por uma versão mais antiga também é lançado, e um guardado por uma versão mais nova espera por um servidor dessa versão.
+
+`/health` e a visão geral de administração mostram um aviso quando registros guardados precisam de atenção. O log do servidor informa o motivo:
+
+- A pasta não pode ser lida, ou nada pode ser gravado nela porque está somente leitura ou cheia. O Provisa tenta isso ao iniciar e a cada poucos segundos depois disso.
+- Um arquivo está danificado, ou sua gravação foi interrompida. Ele é renomeado para terminar em `.damaged`. O aviso permanece até você retirar o arquivo.
+- Um arquivo pertence a uma organização que este servidor não atende. Ele é lançado na próxima vez que a organização for usada.
+
+Se a conta de uma pessoa foi removida depois que um arquivo foi guardado, as negações dela são lançadas sob o mesmo token `deleted-user-` que o restante de seus registros.
+
+Um servidor morto durante sua parada pode deixar uma entrada de lacuna que conta alguns registros a mais: os que foram salvos depois que a contagem foi guardada pela última vez. O mesmo vale para um servidor cujo último commit o armazenamento nunca confirmou. Uma negação é lançada uma única vez mesmo assim: antes de um commit ser pedido, o arquivo cita a transação dele, e nada do arquivo é lançado até o armazenamento tê-la encerrado. Um servidor morto enquanto grava o arquivo pela primeira vez deixa um arquivo cortado, e não se sabe o que ele teria contado.
+
+No Kubernetes, o disco próprio de um pod some com o pod. Por isso o chart do Helm coloca a pasta em um volume persistente (`provisa.auditGaps.volume`), ativado por padrão porque o log de auditoria de consultas também é. Com uma réplica da API, o volume é `ReadWriteOnce`, que qualquer classe de armazenamento oferece. Com várias, o padrão, é `ReadWriteMany` e precisa de um armazenamento que suporte bloqueios de arquivo entre nós, como NFSv4. Se seu cluster não tiver uma classe de armazenamento assim, informe um claim ou desative o volume. Com ele desativado, um pod substituído enquanto o armazenamento está fora do ar perde a contagem e as negações não salvas.
+
+Quando uma organização ou um ambiente é excluído, os registros que ainda esperam pelo log dele são descartados. O log do servidor diz isso uma vez para cada servidor, com a quantidade.
+
+### Conservar o log {: #keeping-the-log }
+
+As linhas são mantidas para sempre. O Provisa não tem configuração de retenção e nunca expurga o log, e como `DELETE` não faz nada, apagar linhas antigas significa um operador excluir ou arquivar os dados das tabelas fora do Provisa.
+
+O log são duas tabelas, `query_audit_log` e `query_audit_start`. Em Garantido, cada instrução tem uma linha em cada uma, então o log cresce cerca de duas vezes mais rápido. Arquive as duas juntas e associe suas linhas por `id`. Se você arquivar só `query_audit_log`, toda instrução cujo início ficar para trás mostrará "resultado desconhecido" nos relatórios.
 
 ## Ocultação {: #redaction }
 
