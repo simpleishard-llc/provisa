@@ -13,8 +13,8 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, TextInput } from "@mantine/core";
-import { FieldGroup, FormField, FormLayout } from "../form/FormLayout";
+import { Alert, TextInput } from "@mantine/core";
+import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { fetchGitId, setGitId } from "../../api/admin";
 
 /** Mounted afresh for each person (keyed by the caller), so no value is carried over. */
@@ -51,24 +51,22 @@ export function GitIdField({ userId }: { userId: string }) {
           {error}
         </Alert>
       )}
-      <FieldGroup row>
-        <FormField size="medium" hint={t("teamPage.gitId.hint")}>
-          <TextInput
-            label={t("teamPage.gitId.label")}
-            value={value}
-            disabled={saved === null}
-            onChange={(e) => setValue(e.currentTarget.value)}
-            data-testid="git-id-input"
-          />
-        </FormField>
-        <Button
-          onClick={() => void save()}
-          disabled={saved === null || value.trim() === saved}
-          data-testid="git-id-save"
-        >
-          {t("teamPage.gitId.save")}
-        </Button>
-      </FieldGroup>
+      <FormField size="medium" hint={t("teamPage.gitId.hint")}>
+        <TextInput
+          label={t("teamPage.gitId.label")}
+          value={value}
+          disabled={saved === null}
+          onChange={(e) => setValue(e.currentTarget.value)}
+          data-testid="git-id-input"
+        />
+      </FormField>
+      <FormFooter
+        onSave={save}
+        saveProps={{
+          disabled: saved === null || value.trim() === saved,
+          "data-testid": "git-id-save",
+        }}
+      />
     </FormLayout>
   );
 }

@@ -169,8 +169,9 @@ describe("TeamPage offboarding", () => {
   });
 
   it("shows a member's git host username in their panel (REQ-1551)", async () => {
-    render(<TeamPage />);
-    fireEvent.click(await screen.findByTestId("team-member-uid-bob"));
+    mockMembers = [member({ user_id: "uid-bob" })];
+    renderTeamPage();
+    await openMember("uid-bob");
     await waitFor(() => expect(screen.getByTestId("git-id-input")).toHaveValue("bob-gh"));
   });
 

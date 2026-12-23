@@ -100,8 +100,7 @@
     "closeInvite": "Uitnodigingsformulier sluiten",
     "gitId": {
       "label": "Gebruikersnaam op de Git-host",
-      "hint": "De gebruikersnaam van deze persoon op GitHub of GitLab. Reviews van wijzigingen in de domeinen waarvan deze persoon steward is, worden daar aangevraagd.",
-      "save": "Opslaan"
+      "hint": "De gebruikersnaam op GitHub of GitLab, waar reviews voor de eigen domeinen worden aangevraagd."
     }
   }
 }

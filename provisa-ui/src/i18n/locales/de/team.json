@@ -100,8 +100,7 @@
     "closeInvite": "Einladungsformular schließen",
     "gitId": {
       "label": "Benutzername beim Git-Host",
-      "hint": "Der Benutzername dieser Person bei GitHub oder GitLab. Dort werden bei ihr Reviews für Änderungen an den Domänen angefordert, die sie als Steward betreut.",
-      "save": "Speichern"
+      "hint": "Der Benutzername bei GitHub oder GitLab, wo Reviews für die eigenen Domänen angefordert werden."
     }
   }
 }

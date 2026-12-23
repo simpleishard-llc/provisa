@@ -100,8 +100,7 @@
     "closeInvite": "關閉邀請表單",
     "gitId": {
       "label": "Git 託管平台使用者名稱",
-      "hint": "此人在 GitHub 或 GitLab 上的使用者名稱。對其負責的網域所作的變更，會在該平台上請此人審查。",
-      "save": "儲存"
+      "hint": "其在 GitHub 或 GitLab 上的使用者名稱，其負責的網域的審查會在該平台上請求。"
     }
   }
 }

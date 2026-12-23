@@ -100,8 +100,7 @@
     "closeInvite": "Chiudi il modulo di invito",
     "gitId": {
       "label": "Nome utente sull’host Git",
-      "hint": "Il suo nome utente su GitHub o GitLab. Lì le vengono richieste le revisioni delle modifiche ai domini di cui è steward.",
-      "save": "Salva"
+      "hint": "Il suo nome utente su GitHub o GitLab, dove vengono richieste le revisioni dei suoi domini."
     }
   }
 }

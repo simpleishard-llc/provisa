@@ -100,8 +100,7 @@
     "closeInvite": "Fermer le formulaire d'invitation",
     "gitId": {
       "label": "Nom d’utilisateur sur l’hôte Git",
-      "hint": "Son nom d’utilisateur sur GitHub ou GitLab. Les revues des modifications apportées aux domaines dont cette personne est steward lui y sont demandées.",
-      "save": "Enregistrer"
+      "hint": "Son nom d’utilisateur sur GitHub ou GitLab, où sont demandées les revues de ses domaines."
     }
   }
 }
