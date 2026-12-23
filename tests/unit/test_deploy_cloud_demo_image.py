@@ -209,6 +209,14 @@ def test_main_and_a_publish_dispatch_publish_the_commits_demo_image_and_a_plain_
     assert f'docker push "{_REGISTRY}:$GITHUB_SHA"' in steps[publish]["run"]
 
 
+def test_a_dispatch_that_publishes_and_names_demos_fails_in_its_first_step():
+    """An image pushed with only the named demos opened would be deployed with the rest unopened."""
+    first = _steps("docker-image.yml", "image")[0]
+    assert first["if"] == "inputs.publish && inputs.demos != ''"
+    assert "exit 1" in first["run"].splitlines()
+    assert "continue-on-error" not in first
+
+
 def test_the_release_builds_its_demo_image_on_its_app_image_and_opens_every_demo():
     workflow = yaml.safe_load((_WORKFLOWS / "release-prebuilt.yml").read_text())
     job = workflow["jobs"]["demo-image"]
