@@ -20,6 +20,7 @@ import provisa.api.app as app_mod
 from provisa.compiler.naming import apply_sql_name
 from provisa.compiler.rls import RuleNameUnanswered
 from provisa.compiler.sql_rewrite import lowered_to_physical
+from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.pgwire import _pipeline
 from tests.governed_pg import governed_database
 from tests.sql_text import apply_governance
@@ -88,17 +89,12 @@ async def test_a_delete_reading_a_second_relation_deletes_only_the_rule_rows_on_
 
 
 @pytest.mark.asyncio
-async def test_a_delete_using_the_rule_table_name_is_refused_by_postgres_as_ungoverned(
-    monkeypatch, pg
-):
-    """``USING s.cells AS orders`` beside an unaliased ``orders`` is refused by PostgreSQL itself
-    (the name twice); governed, it stays refused, and no row goes."""
-    from tests.governed_pg import Refused
-
+async def test_a_delete_using_the_rule_table_name_is_refused_by_name(monkeypatch):
+    """``USING s.cells AS orders`` beside an unaliased ``orders`` is the name twice, which
+    PostgreSQL refuses: it is refused by name before any engine is given it, so no row goes."""
     sql = "DELETE FROM s.orders USING s.cells AS orders WHERE orders.id > 0"
-    governed = await _governed(monkeypatch, sql, r12._camel_state())
-    with pytest.raises(Refused, match="specified more than once"):
-        pg.written(governed, _PG)
+    with pytest.raises(GovernanceRefused, match="V006.*'orders' names more than one relation"):
+        await _governed(monkeypatch, sql, r12._camel_state())
 
 
 # -- a refusal's advice, written in, is admitted (REQ-266) --------------------------------------
