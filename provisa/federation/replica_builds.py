@@ -204,6 +204,10 @@ async def confirm_source_stayed(read: "SourcesRead | None", source_id: str) -> N
 
 
 async def _distrust(state: Any, keys: Iterable[ReplicaKey]) -> None:
+    import logging as _dl
+
+    keys = list(keys)
+    _dl.getLogger("uvicorn.error").warning("DIAGX distrust %s", keys)
     async with state.tenant_db.acquire() as conn:
         for key in keys:
             await replica_state.distrust(conn, key, now=datetime.now(UTC))
