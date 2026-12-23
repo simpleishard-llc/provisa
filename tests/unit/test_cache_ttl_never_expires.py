@@ -96,7 +96,12 @@ def test_a_never_expiring_replica_is_read_only_from_itself():
     from provisa.federation.replica_routing import CACHE_TTL, live_while_building, table_floor
 
     src = SimpleNamespace(cache_ttl=-1, replicate=None, load_protected=False)
-    reg = {"cache_ttl": None, "replicate": None, "load_protected": None}
+    reg = {
+        "schema_name": "public",
+        "cache_ttl": None,
+        "replicate": None,
+        "load_protected": None,
+    }
     assert table_floor(src, reg, promoted=False) == CACHE_TTL
     import provisa.federation.replica_routing as routing
 
