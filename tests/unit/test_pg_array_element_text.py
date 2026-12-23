@@ -38,6 +38,16 @@ from tests.unit.json_encoder.rows import encoded
 pytestmark = pytest.mark.unit
 
 
+def _read(native: str) -> str:
+    """The statement a query of a ``native`` column ``v`` compiles to, over a relation ``r``."""
+    typing = column_typing(native, "postgresql")
+    nested = NestedColumn(
+        native, typing.array_depth, typing.element_type, platform=typing.native_platform or ""
+    )
+    read = exp.alias_(native_json_marker(exp.column("v", "r", quoted=True), nested), "v")
+    return transpile(f"SELECT {read.sql(dialect='postgres')} FROM r", "postgres", generated=False)
+
+
 async def _listed(pg: Any, native: str, array: str) -> Any:  # noqa: ANN401 — the JSON value
     """The JSON a query of a ``native`` column holding ``array`` answers."""
     typing = column_typing(native, "postgresql")
@@ -102,3 +112,14 @@ async def test_an_empty_array_is_empty_and_a_null_one_null(
     embedded_postgres, native: str, array: str, value: list[None] | None
 ) -> None:
     assert await _listed(embedded_postgres, native, array) == value
+
+
+@pytest.mark.parametrize(
+    "native",
+    ["geometry[]", "geography[]", "geometry(Point,4326)[]", "geography(Polygon,4326)[]"],
+)
+def test_a_postgis_array_is_read_as_a_text_array(native: str) -> None:
+    """The embedded server has no PostGIS: tests/integration/test_postgis_arrays_e2e.py reads the
+    values."""
+    assert 'CAST("r"."v" AS TEXT[])' in _read(native)
+    assert "TEXT[]" not in _read("inet[]")

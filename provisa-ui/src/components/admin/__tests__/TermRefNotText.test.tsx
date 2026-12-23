@@ -72,6 +72,7 @@ const term: GlossaryTermDetail = {
 const ref = (table_id: number, column_name: string, text: boolean): GlossaryRef => ({
   table_id,
   column_name,
+  column_alias: null,
   source_id: "pg",
   schema_name: "public",
   table_name: `t${table_id}`,
@@ -110,5 +111,32 @@ describe("a term tagged natural_language lists its columns that are not text", (
   it("marks no column when the term does not carry natural_language", () => {
     render(view([{ tag_id: "pii", reason: "a home address" }]));
     expect(screen.queryByTestId("glossary-ref-not-text-2-notes_code")).toBeNull();
+  });
+});
+
+describe("Grounded in columns names a column and its table as SQL serves them", () => {
+  it("by the alias where one is set, else the name", () => {
+    render(
+      <TermReadView
+        term={{
+          ...term,
+          refs: [
+            { ...ref(1, "qty", true), column_alias: "quantity", alias: "inventory" },
+            ref(2, "status", true),
+          ],
+          ref_count: 2,
+        }}
+        relTypeOptions={[]}
+        otherTermOptions={[]}
+        relLabel={(_o, relType) => relType}
+        navigateToTerm={vi.fn()}
+        canEdit={false}
+        onTagsChanged={vi.fn()}
+        onEdgesChanged={vi.fn()}
+      />,
+    );
+    for (const shown of ["quantity", "inventory", "status", "t2"])
+      expect(screen.getByText(shown)).toBeInTheDocument();
+    for (const registered of ["qty", "t1"]) expect(screen.queryByText(registered)).toBeNull();
   });
 });

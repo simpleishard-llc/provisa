@@ -13,11 +13,16 @@ NativeEngineBackend; this subclass supplies the SqlAlchemyFederationRuntime boun
 
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
 from provisa.federation.native_backend import NativeEngineBackend
 from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime, driver_bind_style
 from provisa.transpiler.bind_style import BindStyle
+
+if TYPE_CHECKING:
+    from provisa.federation.placed_rows import PlacedRows
 
 
 class SqlAlchemyBackend(NativeEngineBackend):
@@ -60,6 +65,28 @@ class SqlAlchemyBackend(NativeEngineBackend):
         return SqlAlchemySessionRows(
             self._runtime_for(state)._sa.url.render_as_string(hide_password=False)
         )
+
+    async def place_rows(
+        self, state: Any, runtime: Any, placed: Sequence[PlacedRows], *, reason: str
+    ) -> None:
+        """One transaction of this engine's own store, its statements written as the engine's
+        are. A store with no transaction over two statements is refused by name, as it is for a
+        replica (``SA_NO_ATOMIC_REPLACE``)."""
+        del reason
+        from provisa.federation.placed_rows import commit_together
+        from provisa.federation.replica_target import SA_NO_ATOMIC_REPLACE
+
+        sa = self._runtime_for(state)._sa
+        if sa.dialect.name in SA_NO_ATOMIC_REPLACE:
+            raise NotImplementedError(
+                f"a {sa.dialect.name!r} store has no way to replace a table's rows in one step"
+            )
+        written = [
+            runtime.render(runtime.engine_physical(statement))
+            for rows in placed
+            for statement in rows.statements()
+        ]
+        await asyncio.to_thread(commit_together, sa, written)
 
     def replica_indexer(self, state: Any, *, address: Any) -> Any:
         """REQ-2015: a replica in this engine's own store is indexed by that store's DDL -- a

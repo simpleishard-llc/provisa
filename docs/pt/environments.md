@@ -211,6 +211,10 @@ Dentro de um ambiente que você criou, você tem as capacidades da função Deve
 A concessão é derivada de `environments.created_by` no momento da autorização, nunca escrita em uma
 tabela de concessões. Excluir o ambiente a remove no mesmo ato.
 
+Os arquivos do modelo guardam como texto os aliases de steward de cada entidade. Como dono, você pode lê-los
+ali, mesmo quando não pode ler a coluna de origem da qual um alias veio. Nos demais lugares nada muda: a página
+de uma entidade e as suas consultas mostram os aliases dela apenas se você lê todas as fontes da entidade.
+
 A participação em domínios ainda limita o que o dono pode alterar. Fazer branch muda o que um membro pode fazer;
 nunca muda em quais domínios ele pode fazê-lo.
 

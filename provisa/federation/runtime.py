@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from provisa.executor.result import QueryResult, ResultStream
     from provisa.federation.engine import FederationEngine
     from provisa.federation.execution_auth import ExecutionAuthorization
+    from provisa.federation.placed_rows import PlacedRows
     from provisa.mv.models import TableIdentity
     from provisa.transpiler.bind_style import BoundStatement
     from provisa.transpiler.router import RouteDecision
@@ -880,6 +881,16 @@ class EngineRuntime:  # REQ-825, REQ-840
         return self._backend.replica_address(
             self._state, source_id=source_id, schema_name=schema_name, table_name=table_name
         )
+
+    async def place_rows(self, placed: Sequence[PlacedRows], *, reason: str) -> None:
+        """Put ``placed`` in place in the bound engine's store in one step -- delegated to the
+        backend (``EngineBackend.place_rows``)."""
+        await self._backend.place_rows(self._state, self, placed, reason=reason)
+
+    async def lays_out_placed_rows(self, *, schema: str, table: str) -> bool:
+        """Whether the standing table ``schema.table`` takes rows put in place in one step --
+        delegated to the backend (``EngineBackend.lays_out_placed_rows``)."""
+        return await self._backend.lays_out_placed_rows(self._state, schema=schema, table=table)
 
     async def landed_table_exists(self, *, schema: str, table: str) -> bool:
         """Whether ``schema.table`` has been landed, from the catalog of the store it lands in

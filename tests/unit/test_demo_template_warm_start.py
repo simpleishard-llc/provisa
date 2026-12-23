@@ -357,6 +357,7 @@ _NOT_ORG_SCHEMA_DDL = {
     "federation/materialize_broker.py": "replicas in the materialization store (data)",
     "federation/mssql_warehouse_runtime.py": "a warehouse engine",
     "federation/pg_runtime.py": "a pg engine's views of a source",
+    "federation/placed_rows.py": "names CREATE TABLE in its docstrings",
     "federation/replica_target.py": "replicas in their store (data)",
     "federation/replica_target_warehouse.py": "replicas in a warehouse (data)",
     "federation/session_rows.py": "indexes of a replica (data)",

@@ -13,10 +13,14 @@ subclass supplies the BigQueryFederationRuntime and the BigQuery SQL dialect (tr
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
 from provisa.federation.native_backend import NativeEngineBackend
 from provisa.transpiler.bind_style import BIGQUERY
+
+if TYPE_CHECKING:
+    from provisa.federation.placed_rows import PlacedRows
 
 
 class BigQueryBackend(NativeEngineBackend):
@@ -60,6 +64,13 @@ class BigQueryBackend(NativeEngineBackend):
         a BigQuery table is ordered by its own partitioning and clustering, and has no secondary index to build."""
         del state, address
         return None
+
+    async def place_rows(
+        self, state: Any, runtime: Any, placed: Sequence[PlacedRows], *, reason: str
+    ) -> None:
+        """One ``MERGE`` a table: the warehouse commits a statement as one."""
+        del state
+        await self._merge_rows(runtime, placed, reason=reason)
 
     def replica_target(self, state: Any, *, address: Any, args: Any, engine: Any) -> Any:
         """A replica in this project's replicas dataset: Arrow batches through one pending

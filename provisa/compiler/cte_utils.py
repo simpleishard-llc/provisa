@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Container, Iterator
 
 import sqlglot.expressions as exp
+from sqlglot.dialects.dialect import ASCII_LOWER
 
 from provisa.core.domain_policy import trusted_mark
 
@@ -59,10 +60,16 @@ def names_a_cte_in_scope(table: exp.Table) -> bool:
     return cte_in_scope(table) is not None
 
 
+def folded(name: str) -> str:
+    """``name`` as PostgreSQL and DuckDB fold it: A to Z in lower case, and no other letter
+    (``É`` and ``é`` are two names to both)."""
+    return name.lower() if name.isascii() else name.translate(ASCII_LOWER)
+
+
 def folded_identifier(identifier: exp.Expr) -> str:
-    """The name ``identifier`` denotes: as written when quoted, in lower case when not."""
+    """The name ``identifier`` denotes: as written when quoted, folded (:func:`folded`) when not."""
     quoted = isinstance(identifier, exp.Identifier) and identifier.quoted
-    return identifier.name if quoted else identifier.name.lower()
+    return identifier.name if quoted else folded(identifier.name)
 
 
 def registered_spelling(identifier: exp.Expr, registered: Collection[str]) -> str | None:
@@ -300,7 +307,7 @@ def relation_name(item: exp.Expr) -> str:
     if said is None and isinstance(item, exp.Table):
         said = item.this
     return (
-        folded_identifier(said) if isinstance(said, exp.Identifier) else item.alias_or_name.lower()
+        folded_identifier(said) if isinstance(said, exp.Identifier) else folded(item.alias_or_name)
     )
 
 
@@ -354,7 +361,7 @@ def relation_gives(
 
 def _among(name: str, said: list[str], any_case: bool) -> bool:
     """Whether ``name`` is one of ``said``: exactly, or in any letter case under ``any_case``."""
-    return name.lower() in [s.lower() for s in said] if any_case else name in said
+    return folded(name) in [folded(s) for s in said] if any_case else name in said
 
 
 def _gives(

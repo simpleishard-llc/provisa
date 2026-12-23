@@ -57,7 +57,7 @@ from provisa.entities.served import (
     hub_table,
 )
 from provisa.security.masking import MaskingRule, MaskType
-from tests.helpers import store_ref
+from tests.helpers import place_in_duckdb, store_ref
 from tests.unit._entity_view_rows import view_row
 
 #: The registered ids of the entity views a schema build's tables hold (REQ-2281, amended
@@ -180,6 +180,12 @@ class FakeRuntime:
                 [schema, table],
             ).fetchall()
         )
+
+    async def place_rows(self, placed, *, reason) -> None:
+        place_in_duckdb(self.con, placed)
+
+    async def lays_out_placed_rows(self, *, schema, table) -> bool:
+        return True
 
 
 class Signals:

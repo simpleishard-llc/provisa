@@ -15,12 +15,17 @@ in which env supplies the server + database. Dialect is T-SQL (transpile target)
 
 from __future__ import annotations
 
+import asyncio
 import os
-from typing import Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
 from provisa.federation.mssql_warehouse_runtime import driver_error
 from provisa.federation.native_backend import NativeEngineBackend
 from provisa.transpiler.bind_style import QMARK
+
+if TYPE_CHECKING:
+    from provisa.federation.placed_rows import PlacedRows
 
 
 class _MssqlWarehouseBackend(NativeEngineBackend):
@@ -58,6 +63,33 @@ class _MssqlWarehouseBackend(NativeEngineBackend):
             database=os.environ.get(self._database_env, ""),
             engine_name=self._engine_name,
         )
+
+    async def place_rows(
+        self, state: Any, runtime: Any, placed: Sequence[PlacedRows], *, reason: str
+    ) -> None:
+        """One transaction of the warehouse, on a connection of its own (not in autocommit)."""
+        del reason
+        written = [
+            runtime.render(runtime.engine_physical(statement))
+            for rows in placed
+            for statement in rows.statements()
+        ]
+        connect = self._runtime_for(state)._connect
+
+        def _commit() -> None:
+            conn = connect()
+            try:
+                cur = conn.cursor()
+                try:
+                    for statement in written:
+                        cur.execute(statement)
+                finally:
+                    cur.close()
+                conn.commit()
+            finally:
+                conn.close()  # what is not committed is rolled back
+
+        await asyncio.to_thread(_commit)
 
     def replica_indexer(self, state: Any, *, address: Any) -> Any:
         """REQ-2015: none. This engine's replicas live in its own warehouse (``replica_target``):

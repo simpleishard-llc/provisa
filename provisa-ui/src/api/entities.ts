@@ -99,6 +99,9 @@ export interface TermGrounding {
   table_id: number;
   table_name: string;
   column_name: string;
+  /** The names SQL serves its table and its column by; null where none is set. */
+  alias: string | null;
+  column_alias: string | null;
   data_type: string | null;
   /** The column holds integers: no name, and an identifier only of a numeric kind. */
   integer: boolean;
@@ -136,8 +139,12 @@ export interface TermGrounding {
 export interface GroundingReference {
   entity: string;
   relationship: string;
+  table_id: number;
   table_name: string;
   column_name: string;
+  /** The names SQL serves that table and column by; null where none is set. */
+  alias: string | null;
+  column_alias: string | null;
 }
 
 /** REQ-2281 (amended 2026-12-02, REQ-2147): an identifier kind an identifier grounding is chosen
@@ -244,6 +251,8 @@ export type EntityAliasList = EntityAliasListStored &
         canonical: string;
         alias: string;
         score: string | null;
+        /** Those columns as they are shown, by the names SQL serves them by. */
+        shown: { canonical: string; alias: string; score: string | null };
       }
   );
 
@@ -294,6 +303,12 @@ export interface EntityCrosswalkNew {
   mappings: EntityCrosswalkMappingInput[];
 }
 
+/** An adapter's tables and columns as they are shown. */
+export type CrosswalkShown = Pick<
+  EntityCrosswalkNew,
+  "table" | "golden_column" | "system_column" | "key_column"
+> & { mappings: Pick<EntityCrosswalkMappingInput, "system" | "source_table" | "table">[] };
+
 /** An adapter as read: its tables' addresses where the reader reads every domain it names; one it
  * cannot read is ``hidden`` and unnamed. */
 export type EntityCrosswalk = EntityCrosswalkStored &
@@ -303,6 +318,8 @@ export type EntityCrosswalk = EntityCrosswalkStored &
         hidden: false;
         table: string;
         mappings: (EntityCrosswalkMappingStored & { table: string })[];
+        /** Its tables and columns as they are shown, by the names SQL serves them by. */
+        shown: CrosswalkShown;
       }
   );
 
@@ -332,6 +349,9 @@ export interface EntityExclusion {
   domain_id: string | null;
   table_name?: string | null;
   column_name?: string | null;
+  /** The names SQL serves that table and column by; null where none is set. */
+  alias?: string | null;
+  column_alias?: string | null;
   raw_value?: string | null;
   /** The exclusion's link is in a domain the caller cannot reach: its place is not named. */
   hidden?: boolean;
@@ -348,6 +368,9 @@ export interface EntityAttribute {
     table_id: number;
     table_name: string;
     column_name: string;
+    /** The names SQL serves its table and the column by; null where none is set. */
+    alias: string | null;
+    column_alias: string | null;
     term_id: number;
   }[];
   /** Columns holding it in domains the caller cannot read. */
@@ -389,6 +412,11 @@ export interface EntityReferenceLink {
 /** An entity's references the caller may see, by domain, table and column; the rest a count. */
 export interface EntityReferences {
   references: Record<string, Record<string, Record<string, EntityReferenceLink[]>>>;
+  /** The names SQL serves those tables and columns by, under the same keys; null where none is set. */
+  names: Record<
+    string,
+    Record<string, Record<string, { alias: string | null; column_alias: string | null }>>
+  >;
   hidden_count: number;
 }
 

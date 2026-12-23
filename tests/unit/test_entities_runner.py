@@ -15,7 +15,9 @@ groundings of the entity's term, each with a role (amended 2026-12-01)."""
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import duckdb
 import pytest
@@ -28,7 +30,7 @@ from provisa.entities.plans import EntityPlan, GroundedColumn, ListedTable
 from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
 from provisa.entities.served import LINK_TABLE, hub_table, link_table
 from provisa.federation.replica_address import ReplicaAddress
-from tests.helpers import store_ref
+from tests.helpers import place_in_duckdb, store_ref
 
 PARTY = Entity(name="party")
 CRM = GroundedColumn(
@@ -122,6 +124,12 @@ class FakeRuntime:
                 [schema, table],
             ).fetchall()
         )
+
+    async def place_rows(self, placed, *, reason) -> None:
+        place_in_duckdb(self.con, placed)
+
+    async def lays_out_placed_rows(self, *, schema, table) -> bool:
+        return True
 
 
 @pytest.fixture
@@ -355,6 +363,181 @@ def test_a_rebuild_never_shows_a_reader_the_entity_without_its_rows(con, tmp_pat
     assert [s for s in seen if s != built] == []
 
 
+# -- REQ-2281: an entity's links are replaced in one step, on every store -------------------------
+
+
+def _named(domain: str, table: str, table_id: int) -> GroundedColumn:
+    return GroundedColumn(
+        table_id,
+        "pg",
+        "public",
+        Grounding(
+            domain,
+            table,
+            exp.table_(table, db="src", quoted=True),
+            "name",
+            "name",
+            key_columns=("id",),
+        ),
+    )
+
+
+#: An entity whose near names are scored as candidates, from two domains' names.
+MANUAL = Entity(name="manual", fuzzy_threshold=0.8)
+MANUALS = EntityPlan(3, MANUAL, [_named("crm", "manuals", 21), _named("billing", "guides", 22)], [])
+
+
+class _Watched:
+    """A DuckDB connection calling ``before`` with each statement it is about to run and ``after``
+    once it has run."""
+
+    def __init__(self, con, before=lambda sql: None, after=lambda: None) -> None:
+        self._con, self._before, self._after = con, before, after
+
+    def execute(self, sql, *params):
+        self._before(sql)
+        result = self._con.execute(sql, *params)
+        description = result.description
+        rows = result.fetchall() if description else None
+        self._after()
+        return SimpleNamespace(description=description, fetchall=lambda: rows)
+
+    def __getattr__(self, name):
+        return getattr(self._con, name)
+
+
+class _LinksStore:
+    """A store holding the links of ``MANUALS``' first build, its sources changed since: what
+    another connection reads of the links between any two statements of the next refresh."""
+
+    def __init__(self, con, kind: str, tmp_path: Path) -> None:
+        from provisa.federation.materialize_broker import get_broker
+
+        for table, name in (("manuals", "Charging handbook"), ("guides", "Safety guide")):
+            con.execute(f"CREATE TABLE src.{table} (id INTEGER, name VARCHAR)")
+            con.execute(f"INSERT INTO src.{table} VALUES (1, '{name}'), (2, '{name}s')")
+        self.con, self.runtime = con, FakeRuntime(con)
+        self.runtime.engine = SimpleNamespace(backend=_Backend(matches_fuzzy=True))
+        self.broker = None
+        if kind == "engine":
+            self.store = _engine_store(self.runtime)
+        else:
+            self.broker = get_broker(str(tmp_path / "store.duckdb"))
+            self.store = BrokerStore(self.runtime, self.broker, reason="test")
+        self.book = ScanBook()
+        self.refresh(MANUALS)
+        self.old = self.links()
+        for domain in ("crm", "billing"):
+            assert "fuzzy" in {how for *_, how in self.old[domain]}, self.old
+        con.execute("INSERT INTO src.manuals VALUES (3, 'Charging handbooks x')")
+        con.execute("INSERT INTO src.guides VALUES (3, 'Safety guides x')")
+
+    def refresh(self, plan):
+        return _run(plan, self.store, self.book, Signals())
+
+    def links(self) -> dict[str, list[tuple]]:
+        """Each domain's links as a reader on a connection of its own is served them."""
+        read = {
+            d: f'SELECT raw_value, hub_key, score, "match" FROM '
+            f"{store_ref(self.store, link_table(d))} WHERE entity = 'manual' ORDER BY ALL"
+            for d in ("crm", "billing")
+        }
+        if self.broker is not None:
+            return {d: self.broker.execute(sql) for d, sql in read.items()}
+        reader = self.con.cursor()
+        try:
+            return {d: reader.execute(sql).fetchall() for d, sql in read.items()}
+        finally:
+            reader.close()
+
+    def watch(self, monkeypatch, before=lambda sql: None, seen=None) -> None:
+        """The store's statements given to ``before``, and what a reader is served at each point
+        it can read added to ``seen``: after each statement of the engine's, or between two lock
+        holds of the broker's."""
+        look = (lambda: None) if seen is None else (lambda: seen.append(self.links()))
+        if self.broker is None:
+            monkeypatch.setattr(self.runtime, "con", _Watched(self.con, before, look))
+            return
+        operation, looking = self.broker._run, []
+
+        def watched(fn, **how):
+            if looking:
+                return operation(fn, **how)
+            result = operation(lambda c: fn(_Watched(c, before)), **how)
+            looking.append(True)
+            try:
+                look()
+            finally:
+                looking.clear()
+            return result
+
+        monkeypatch.setattr(self.broker, "_run", watched)
+
+
+@pytest.fixture(params=["engine", "broker"])
+def linked(request, con, tmp_path: Path) -> _LinksStore:
+    return _LinksStore(con, request.param, tmp_path)
+
+
+def test_a_reader_during_a_refresh_is_served_the_old_links_or_the_new_ones(linked, monkeypatch):
+    """A refresh wrote an entity's links in several statements: a reader between them was served
+    none, or the exact ones with no candidate."""
+    seen: list[dict[str, list[tuple]]] = []
+    with monkeypatch.context() as during:
+        linked.watch(during, seen=seen)
+        linked.refresh(MANUALS)
+    new = linked.links()
+    for domain, old in linked.old.items():
+        assert new[domain] != old and "fuzzy" in {how for *_, how in new[domain]}
+        served = [s[domain] for s in seen]
+        assert old in served
+        assert [s for s in served if s not in (old, new[domain])] == []
+
+
+class _Stopped(Exception):
+    pass
+
+
+def test_a_refresh_that_fails_leaves_the_old_links(linked, monkeypatch):
+    """Stopped in turn at the statements that write a served row or put the links in place, after
+    the labels settle: each of the engine's, and every fifth of the broker's, which are one
+    transaction. The step takes away the links of a domain that feeds the entity no more."""
+    billing_gone = EntityPlan(3, MANUAL, MANUALS.grounded[:1], [])
+
+    def refresh_stopped_at(nth: int) -> str:
+        """The statement the refresh was stopped at."""
+        ran: list[str] = []
+        settled = False
+
+        def ran_or_stopped(sql: str) -> None:
+            nonlocal settled
+            settled = settled or (sql.startswith("CREATE TABLE") and "manual__row__stage" in sql)
+            aside = re.match(r'(INSERT INTO|UPDATE|CREATE TABLE) \S+__stage"', sql)
+            if settled and sql != "COMMIT" and aside is None:
+                ran.append(sql)
+                if len(ran) == nth:
+                    raise _Stopped(sql)
+
+        with monkeypatch.context() as during:
+            linked.watch(during, ran_or_stopped)
+            with pytest.raises(_Stopped):
+                linked.refresh(billing_gone)
+        return ran[nth - 1]
+
+    every = 1 if linked.broker is None else 5
+    stopped, nth = "", 0
+    while linked.links() == linked.old:
+        nth += every
+        stopped = refresh_stopped_at(nth)
+    # Only once the step was taken did a reader see another state, and that one is the whole new
+    # one: the refresh was stopped dropping its stage tables.
+    changed = linked.links()
+    linked.refresh(billing_gone)
+    assert changed == linked.links(), stopped
+    assert changed["billing"] == [] and "fuzzy" in {how for *_, how in changed["crm"]}
+    assert stopped.startswith("DROP TABLE") and nth > 10
+
+
 def test_the_built_links_are_read_back_from_the_store(con, tmp_path: Path):
     from provisa.entities.runner import read_links
     from provisa.federation.materialize_broker import get_broker
@@ -382,8 +565,6 @@ class _Backend:
 
 
 def test_a_fuzzy_entity_is_refused_by_name_on_an_engine_without_edit_distance(con):
-    from types import SimpleNamespace
-
     from provisa.entities.runner import FuzzyMatchUnavailable
 
     runtime = FakeRuntime(con)
@@ -397,8 +578,6 @@ def test_a_fuzzy_entity_is_refused_by_name_on_an_engine_without_edit_distance(co
 
 
 def test_a_fuzzy_entity_is_scored_on_an_engine_with_edit_distance(con):
-    from types import SimpleNamespace
-
     runtime = FakeRuntime(con)
     runtime.engine = SimpleNamespace(backend=_Backend(matches_fuzzy=True))
     fuzzy = EntityPlan(3, Entity(name="party", fuzzy_threshold=0.8), [CRM, BILLING], [])
@@ -411,8 +590,6 @@ def test_a_suggested_identity_is_refused_by_name_on_an_engine_without_edit_dista
     # REQ-2281 (amended 2026-12-01): a suggested identity's candidates are scored by the agreement
     # of the two rows' names, never narrowed to the suggestion's confidence alone.
     from dataclasses import replace
-    from types import SimpleNamespace
-
     from provisa.entities.runner import FuzzyMatchUnavailable
 
     runtime = FakeRuntime(con)
@@ -427,8 +604,6 @@ def test_a_suggested_identity_is_refused_by_name_on_an_engine_without_edit_dista
 
 
 def test_an_exact_entity_needs_no_edit_distance(con):
-    from types import SimpleNamespace
-
     runtime = FakeRuntime(con)
     runtime.engine = SimpleNamespace(backend=_Backend(matches_fuzzy=False))
     book = ScanBook()

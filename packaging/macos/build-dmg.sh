@@ -175,6 +175,17 @@ build_ui() {
   mkdir -p "$res"
   cp "${REPO_ROOT}/scripts/provisa" "${res}/provisa-cli"
   chmod +x "${res}/provisa-cli"
+  # A release builds the UI once (release-prebuilt.yml's provisa-ui-dist) and every installer takes that one, as the
+  # Linux and Windows installers do: the workflow downloads it into provisa-ui/dist and sets PROVISA_SKIP_UI_BUILD,
+  # the switch build-wheel.sh reads.
+  if [ "${PROVISA_SKIP_UI_BUILD:-}" = "1" ]; then
+    if [ ! -f "${REPO_ROOT}/provisa-ui/dist/index.html" ]; then
+      err "PROVISA_SKIP_UI_BUILD=1, and provisa-ui/dist holds no built UI."
+      exit 1
+    fi
+    ok "React UI taken from provisa-ui/dist."
+    return
+  fi
   info "Building React UI..."
   local venv="${SCRIPT_DIR}/.build-venv"
   "${venv}/bin/pip" install mkdocs-material pymdown-extensions mkdocs-static-i18n --quiet --upgrade
@@ -185,7 +196,7 @@ build_ui() {
   # default heap on the Linux runners, where the same build passes, and fits in 7 GB.
   (cd "${REPO_ROOT}/provisa-ui" \
     && MKDOCS_BIN="${venv}/bin/mkdocs" PYTHON_BIN="${venv}/bin/python3" \
-       npm ci --silent && MKDOCS_BIN="${venv}/bin/mkdocs" PYTHON_BIN="${venv}/bin/python3" NODE_OPTIONS="--max-old-space-size=4096" npm run build)
+       npm ci --loglevel=error && MKDOCS_BIN="${venv}/bin/mkdocs" PYTHON_BIN="${venv}/bin/python3" NODE_OPTIONS="--max-old-space-size=4096" npm run build)
   ok "React UI built."
 }
 

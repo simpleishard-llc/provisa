@@ -13,12 +13,18 @@
 Two runs at once (one per branch) need more runners than the account's concurrent-job limit, and
 left each other's lanes waiting for hours. integration-suite.yml therefore holds two concurrency
 groups, at the two levels GitHub offers: per ref on the workflow (a newer push replaces that
-ref's run) and suite-wide on the one job that calls the lanes (runs wait, none is cancelled)."""
+ref's run) and suite-wide on the one job that calls the lanes (runs wait, none is cancelled).
+
+A run of the live warehouse lane alone (the nightly, or a dispatch of that lane and no other) is
+one job at a time for about 3 hours, so it takes a turn of its own: on 2026-12-23 the nightly held
+the suite-wide turn while release 520's full run waited for it."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
@@ -47,12 +53,82 @@ def test_the_whole_run_is_one_job_in_one_queue():
     assert jobs["lanes"]["needs"] == "resolve-ref"
     lanes = jobs["lanes"]
     assert lanes["uses"] == "./.github/workflows/integration-suite-lanes.yml"
-    # A full run (no tests named) shares the suite-wide group with every branch; a targeted run
-    # plans a few lanes and queues by its own ref.
-    assert lanes["concurrency"]["group"] == (
-        "${{ (inputs.tests || '') == '' && 'integration-suite' "
-        "|| format('integration-suite-targeted-{0}', github.ref) }}"
-    )
+
+
+_FULL = "integration-suite"
+_WAREHOUSE = "integration-suite-warehouse"
+_LIVE = ("warehouse", "salesforce", "athena", "servicenow", "microsoft_365", "google_workspace")
+
+
+def _queue(event: str, ref: str = "refs/heads/main", **chosen: object) -> str:
+    """The turn a run takes: the lanes job's group expression, evaluated as GitHub does for a run
+    of ``event`` on ``ref``. A dispatch fills every input it does not choose with its declared
+    default; a scheduled run has no inputs, and each reads as null."""
+    inputs: dict[str, object] = {}
+    if event == "workflow_dispatch":
+        declared = _caller()[True]["workflow_dispatch"]["inputs"]
+        inputs = {name: spec["default"] for name, spec in declared.items()}
+        assert set(chosen) <= set(inputs)
+        inputs.update(chosen)
+    group = _caller()["jobs"]["lanes"]["concurrency"]["group"]
+    body = re.fullmatch(r"\$\{\{(.*)\}\}", group.strip(), re.S)
+    assert body, group
+    # `a && b || c` picks a value by the same rule as Python's `a and b or c`.
+    code = body[1].replace("&&", " and ").replace("||", " or ")
+    code = re.sub(r"!(?!=)", " not ", code)
+    code = re.sub(r"\binputs\.(\w+)", r"inputs.get('\1')", code)
+    code = code.replace("github.event_name", "event").replace("github.ref", "ref")
+    names = {"inputs": inputs, "event": event, "ref": ref, "format": str.format}
+    return eval(" ".join(code.split()), {"__builtins__": {}}, names)  # noqa: S307 -- the repo's own workflow
+
+
+def test_a_full_run_takes_the_suite_wide_turn_whatever_its_branch():
+    for ref in ("refs/heads/main", "refs/heads/release/v1"):
+        assert _queue("workflow_dispatch", ref) == _FULL
+        assert _queue("workflow_dispatch", ref, include_warehouse=True) == _FULL
+
+
+def test_the_nightly_and_a_dispatched_warehouse_lane_alone_share_a_turn_of_their_own():
+    """Never the full runs' turn, so neither waits for the other; one turn for every ref, so
+    warehouse runs go one at a time."""
+    assert _queue("schedule") == _WAREHOUSE
+    for ref in ("refs/heads/main", "refs/heads/fix/x"):
+        alone = _queue("workflow_dispatch", ref, lanes="warehouse", include_warehouse=True)
+        assert alone == _WAREHOUSE
+
+
+@pytest.mark.parametrize("other", [lane for lane in _LIVE if lane != "warehouse"])
+def test_the_warehouse_lane_beside_another_live_lane_is_not_alone(other):
+    chosen = {"lanes": "warehouse", "include_warehouse": True, f"include_{other}": True}
+    assert _queue("workflow_dispatch", **chosen) == _FULL
+
+
+def test_the_warehouse_lane_beside_a_suite_lane_is_not_alone():
+    chosen = {"lanes": "warehouse,core", "include_warehouse": True}
+    assert _queue("workflow_dispatch", **chosen) == _FULL
+
+
+def test_the_live_lanes_the_turn_weighs_are_every_live_lane_a_dispatch_can_include():
+    declared = _caller()[True]["workflow_dispatch"]["inputs"]
+    assert {name for name in declared if name.startswith("include_")} == {
+        f"include_{lane}" for lane in _LIVE
+    }
+
+
+def test_a_targeted_run_takes_its_own_refs_turn():
+    ref = "refs/heads/fix/x"
+    for chosen in (
+        {},
+        {"include_warehouse": True},
+        {"lanes": "warehouse", "include_warehouse": True},
+    ):
+        taken = _queue("workflow_dispatch", ref, tests="tests/integration/test_x.py", **chosen)
+        assert taken == f"integration-suite-targeted-{ref}"
+
+
+def test_a_targeted_warehouse_ui_run_takes_the_suite_wide_turn():
+    spec = "e2e/source-to-query-special-cases.spec.ts"
+    assert _queue("workflow_dispatch", ui_specs=spec) == _FULL
 
 
 def test_a_waiting_run_is_never_cancelled_by_another_branchs_run():

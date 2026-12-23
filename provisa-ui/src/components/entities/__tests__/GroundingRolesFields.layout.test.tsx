@@ -26,6 +26,8 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   table_id: 5,
   table_name: "assignments",
   column_name: "start_date",
+  alias: null,
+  column_alias: null,
   data_type: "varchar",
   integer: false,
   text: true,
@@ -42,7 +44,9 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   ...over,
 });
 
-const TEXT_KINDS: IdentifierKind[] = [{ id: "email_address", label: "Email address", numeric: false }];
+const TEXT_KINDS: IdentifierKind[] = [
+  { id: "email_address", label: "Email address", numeric: false },
+];
 
 describe("GroundingRolesFields value-kind column layout (1280)", () => {
   beforeEach(() => {
@@ -66,6 +70,21 @@ describe("GroundingRolesFields value-kind column layout (1280)", () => {
     expect(roleSelect).toBeDefined();
     // The option text from i18n falls back to the key; at minimum the select renders.
     expect(screen.getByText("shelter.assignments.start_date")).toBeDefined();
+  });
+
+  it("names a column as SQL serves it: by its table's alias and its own where set", () => {
+    const g = grounding({ value_kind: true, alias: "stays", column_alias: "began_on" });
+    render(
+      <GroundingRolesFields
+        groundings={[g]}
+        kinds={TEXT_KINDS}
+        choices={{ [groundingKey(g)]: null }}
+        onChange={() => {}}
+        testPrefix="test"
+      />,
+    );
+    expect(screen.getByText("shelter.stays.began_on")).toBeDefined();
+    expect(screen.queryByText("shelter.assignments.start_date")).toBeNull();
   });
 
   it("renders a date-typed column as value_kind", () => {

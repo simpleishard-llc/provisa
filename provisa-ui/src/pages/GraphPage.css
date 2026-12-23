@@ -1642,11 +1642,13 @@ button.gf-overview-chip {
 }
 
 /* ── Expanded modal ─────────────────────────────────────────────────────────────── */
+/* REQ-2277 (amended 2026-12-21): laid out in the window less the room Polly's open panel takes. */
 /* Its layers are over the page and under the shared ones: a dialog (200, Mantine's), Polly's panel
    above it and a menu (300), each of which opens over the full-size view too. */
 .gf-modal-overlay {
   position: fixed;
-  inset: 0;
+  inset-block: 0;
+  inset-inline: 0 var(--polly-room);
   background: rgba(0, 0, 0, 0.6);
   display: flex;
   align-items: center;
@@ -1656,7 +1658,7 @@ button.gf-overview-chip {
 }
 
 .gf-modal-frame {
-  width: 95vw;
+  width: calc((100vw - var(--polly-room)) * 0.95);
   min-height: 44px;
   display: flex;
   flex-direction: column;
@@ -1667,7 +1669,7 @@ button.gf-overview-chip {
   pointer-events: auto;
   position: fixed;
   top: 2.5vh;
-  inset-inline-start: 2.5vw;
+  inset-inline-start: calc((100vw - var(--polly-room)) * 0.025);
   z-index: 199;
 }
 
@@ -1675,8 +1677,8 @@ button.gf-overview-chip {
 .gf-frame.gf-expanded {
   position: fixed;
   top: calc(2.5vh + 44px); /* overridden by inline style when modal header grows */
-  inset-inline-start: 2.5vw;
-  width: 95vw;
+  inset-inline-start: calc((100vw - var(--polly-room)) * 0.025);
+  width: calc((100vw - var(--polly-room)) * 0.95);
   height: calc(95vh - 44px); /* overridden by inline style when modal header grows */
   z-index: 198;
   border-radius: 0 0 8px 8px;
@@ -2072,100 +2074,6 @@ button.gf-overview-chip {
 
 .gf-node-ctx-submenu-wrap:hover > .gf-node-ctx-item {
   background: rgba(255, 255, 255, 0.07);
-}
-
-/* ── Native filter modal ───────────────────────────────────────────────── */
-.nf-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
-
-.nf-modal {
-  background: var(--surface, var(--surface-alt));
-  border: 1px solid var(--border, #333);
-  border-radius: 8px;
-  padding: 20px 24px;
-  min-width: 300px;
-  max-width: 440px;
-  width: 100%;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-}
-
-.nf-modal-title {
-  font-size: 0.95rem;
-  font-weight: 600;
-  color: var(--text, var(--text));
-  margin-bottom: 16px;
-}
-
-.nf-modal-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 12px;
-}
-
-.nf-modal-label {
-  font-size: 0.78rem;
-  color: var(--text-muted, var(--text-muted));
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.nf-modal-input {
-  background: var(--input-bg, var(--bg));
-  border: 1px solid var(--border, #333);
-  border-radius: 4px;
-  padding: 6px 10px;
-  color: var(--text, var(--text));
-  font-size: 0.88rem;
-  outline: none;
-}
-
-.nf-modal-input:focus {
-  border-color: var(--accent, #6366f1);
-}
-
-.nf-modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
-}
-
-.nf-modal-cancel {
-  background: transparent;
-  border: 1px solid var(--border, #333);
-  border-radius: 4px;
-  color: var(--text-muted, var(--text-muted));
-  padding: 5px 14px;
-  cursor: pointer;
-  font-size: 0.85rem;
-}
-
-.nf-modal-cancel:hover {
-  border-color: #555;
-  color: var(--text, var(--text));
-}
-
-.nf-modal-run {
-  background: var(--accent, #6366f1);
-  border: none;
-  border-radius: 4px;
-  color: #fff;
-  padding: 5px 16px;
-  cursor: pointer;
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-
-.nf-modal-run:hover {
-  background: #818cf8;
 }
 
 /* ── Neo4j export modal ──────────────────────────────────────────────────── */
