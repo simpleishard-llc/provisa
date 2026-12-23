@@ -127,12 +127,12 @@ Alle Routen liegen unter `/admin/orgs/{org_id}`. Der Org-Vault erfordert `org_se
 
 | Methode | Pfad | Was sie tut |
 | -------- | ------ | ------------- |
-| `GET` | `/secrets` | Namen und Referenzen des Org-Vaults auflisten |
-| `PUT` | `/secrets/{name}` | Ein Org-Secret anlegen oder ersetzen |
-| `DELETE` | `/secrets/{name}` | Ein Org-Secret löschen |
-| `GET` | `/my-secrets` | Die persönlichen Namen und Referenzen der aufrufenden Person auflisten |
-| `PUT` | `/my-secrets/{name}` | Ein Secret der aufrufenden Person anlegen oder ersetzen |
-| `DELETE` | `/my-secrets/{name}` | Ein Secret der aufrufenden Person löschen |
+| `GET` | `/admin/orgs/{org_id}/secrets` | Namen und Referenzen des Org-Vaults auflisten |
+| `PUT` | `/admin/orgs/{org_id}/secrets/{name}` | Ein Org-Secret anlegen oder ersetzen |
+| `DELETE` | `/admin/orgs/{org_id}/secrets/{name}` | Ein Org-Secret löschen |
+| `GET` | `/admin/orgs/{org_id}/my-secrets` | Die persönlichen Namen und Referenzen der aufrufenden Person auflisten |
+| `PUT` | `/admin/orgs/{org_id}/my-secrets/{name}` | Ein Secret der aufrufenden Person anlegen oder ersetzen |
+| `DELETE` | `/admin/orgs/{org_id}/my-secrets/{name}` | Ein Secret der aufrufenden Person löschen |
 
 Jede Antwort liefert Metadaten und nie den Wert: Name, Beschreibung, `updated_at`, `updated_by` und den einzufügenden `reference`-String. Der `PUT`-Body enthält `value` (Pflicht) und `description` (optional). Ersetzen ist derselbe Aufruf wie Anlegen, denn der Name ist die Identität, und es gibt keine separate ID.
 

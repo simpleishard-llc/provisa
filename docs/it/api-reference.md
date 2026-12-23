@@ -234,7 +234,7 @@ Le violazioni di governance su `POST /data/sql` restituiscono HTTP 403.
 
 Un solo endpoint per ogni linguaggio di query. Accetta GraphQL, SQL o Cypher e riconosce quale ha ricevuto.
 
-Le query Cypher possono anche essere inviate all'endpoint dedicato `POST /query/cypher`.
+Le query Cypher possono anche essere inviate all'endpoint dedicato `POST /data/cypher`.
 
 **Corpo della richiesta:**
 
@@ -366,7 +366,7 @@ Le risposte sono oggetti risorsa con `type`/`id`/`attributes`. Nessuna tabella v
 3. Una colonna chiamata `id`.
 4. La posizione della risorsa nella risposta.
 
-Una ricerca di una singola risorsa (`GET /{type}/{id}`) è offerta solo quando l'id è un vero identificatore (uno dei primi tre), non quando è una posizione. Una tabella identificata solo dalla posizione risponde alle richieste di elenco e agli include ma non alle ricerche di una singola risorsa.
+Una ricerca di una singola risorsa (`GET /data/jsonapi/{domain_id}/{table_name}/{id}`) è offerta solo quando l'id è un vero identificatore (uno dei primi tre), non quando è una posizione. Una tabella identificata solo dalla posizione risponde alle richieste di elenco e agli include ma non alle ricerche di una singola risorsa.
 
 Per `include`, una risorsa raggiunta da una relazione molti-a-uno è identificata dalla colonna a cui punta quella relazione. Una risorsa raggiunta da una relazione uno-a-molti è identificata dalla sua chiave primaria quando ne è dichiarata una, altrimenti dalla sua posizione tra le risorse incluse del suo genitore. Ogni riga figlia resta una risorsa a sé.
 

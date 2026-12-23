@@ -142,7 +142,9 @@ class _RelJoinMixin:  # mixin for _Translator
             self, fv: str | None, clause: _MatchClause
         ) -> dict | None: ...
 
-        def _build_domain_union(self, var: str, domain_name: str) -> exp.Expression: ...
+        def _build_domain_union(
+            self, var: str, domain_name: str, only: "NodeMapping | None" = None
+        ) -> exp.Expression: ...
 
         def _build_all_rels_union(
             self,
@@ -162,6 +164,7 @@ class _RelJoinMixin:  # mixin for _Translator
             loop: bool = False,
             src_keys: bool = False,
             tgt_keys: bool = False,
+            path_var: str | None = None,
         ) -> exp.Expression: ...
 
         def _translate_path_function(
@@ -436,6 +439,7 @@ class _RelJoinMixin:  # mixin for _Translator
         tgt_type: "str | None" = None,
         rel_type: "str | None" = None,
         direction: str = "right",
+        path_var: "str | None" = None,
     ) -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Handle an untyped rel pattern: UNION ALL over the relationship types whose endpoints
         are of the node types the pattern labels (``src_type`` / ``tgt_type``), every type where
@@ -468,7 +472,14 @@ class _RelJoinMixin:  # mixin for _Translator
             tgt_type=far_type,
             rel_type=rel_type,
             undirected=direction == "none",
+            path_var=path_var,
         )
+        if path_var is not None:
+            # The path: its first node, its relationship and its last node in the pattern's order.
+            first, last = self._all_rels_src_col, self._all_rels_tgt_col
+            if direction == "left":
+                first, last = last, first
+            self._hold_union_path(path_var, (first, self._all_rels_rel_col, last))  # type: ignore[attr-defined]
         if src_var:
             self._domain_nodes.pop(src_var, None)
             self._var_table[src_var] = (src_var, None)
@@ -883,6 +894,7 @@ class _RelJoinMixin:  # mixin for _Translator
                 tgt_var,
                 rel_type=rel.types[0],
                 direction=rel.direction,
+                path_var=clause.variable,
             )
             return from_expr, joins, True
 
@@ -893,7 +905,12 @@ class _RelJoinMixin:  # mixin for _Translator
             if joined_hop:
                 return every_rel_hop(None, None), joins, True
             from_expr = self._handle_unlabeled_rel_pattern(
-                src_var, rel.variable, tgt_var, rel_type=rel.types[0], direction="none"
+                src_var,
+                rel.variable,
+                tgt_var,
+                rel_type=rel.types[0],
+                direction="none",
+                path_var=clause.variable,
             )
             return from_expr, joins, True
 
@@ -945,6 +962,7 @@ class _RelJoinMixin:  # mixin for _Translator
                     tgt_type=explicit_tgt.type_name if explicit_tgt is not None else None,
                     rel_type=rel.types[0] if rel.types else None,
                     direction=rel.direction,
+                    path_var=clause.variable,
                 )
             return from_expr, joins, True
 

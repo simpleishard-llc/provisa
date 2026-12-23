@@ -30,9 +30,11 @@ from typing import TYPE_CHECKING, Any
 
 from provisa.audit.context import current_audit_identity
 from provisa.audit.pipeline import PendingAudit, enqueue_audit
+from provisa.audit.start import begin_started
 
 if TYPE_CHECKING:
     from provisa.audit.context import RequestAudit
+    from provisa.audit.start import Start
     from provisa.api.role_surface import RoleSurface
     from provisa.compiler.sql_types import CompilationContext, TableMeta
 
@@ -118,6 +120,35 @@ def _kept_table_ids(key: tuple[str, int, str, str], ctx: "CompilationContext") -
     return ids
 
 
+def start_graphql_request(
+    state: Any, role_id: str, query: str, surface: "RoleSurface"
+) -> "Start | None":  # REQ-2410
+    """At Guaranteed, commit the record that this GraphQL request started, and answer it for
+    :func:`audit_graphql_request`, which records its outcome; else None. Called before anything of
+    the request runs: a mutation, a command or a subscription passes no other terminal that would."""
+    from provisa.audit.level import guaranteed
+
+    identity = current_audit_identity()
+    if identity is None or not guaranteed():
+        return None
+    ctx = surface.context
+    key = (str(state.schema_boot_id), int(state.schema_version), role_id, query)
+    return begin_started(
+        PendingAudit(
+            user_id=identity.user_id,
+            surface=identity.surface,
+            role_id=role_id,
+            query_text=query,
+            language="graphql",
+            table_ids=lambda: _kept_table_ids(key, ctx),
+            started=0.0,  # the outcome's record says how long the request took
+            model_stamp=state.model_stamp,
+            enforced={},
+        ),
+        state,
+    ).start
+
+
 def audit_graphql_request(
     state: Any,
     role_id: str,
@@ -126,6 +157,7 @@ def audit_graphql_request(
     status_code: int,
     started: float,
     outcome: "RequestAudit | None" = None,
+    start: "Start | None" = None,
 ) -> None:
     """Enqueue the audit record of one GraphQL request. Nothing is parsed and no database is
     touched on the calling thread; a request with no acting principal records nothing. ``surface``
@@ -134,11 +166,13 @@ def audit_graphql_request(
     ``outcome`` is what the request's own terminal noted (``provisa.audit.context``): the route
     its fields were answered by, why, the sources and data they were answered from, and the rows
     returned. A request whose statement already wrote a row of its own — an action field's
-    governed statement — is not recorded a second time: that row is the request's record."""
+    governed statement — is not recorded a second time: that row is the request's record. At
+    Guaranteed it is: ``start`` (:func:`start_graphql_request`) is in the log, and this row is its
+    outcome (REQ-2410)."""
     identity = current_audit_identity()
     if identity is None:
         return
-    if outcome is not None and outcome.statements_audited:
+    if start is None and outcome is not None and outcome.statements_audited:
         return
     ctx = surface.context
     ok = status_code == 200  # noqa: PLR2004 - HTTP OK
@@ -161,6 +195,7 @@ def audit_graphql_request(
             model_stamp=state.model_stamp,
             enforced=lambda: summary(_kept_table_ids(key, ctx)),
             approval_remembered=outcome is not None and outcome.approval_remembered,
+            start=start,
         ),
         status_code,
         state,

@@ -42,6 +42,21 @@ def mcp_name(command: dict) -> str | None:
     return tool_commands.TOOL_OF.get(command["name"])
 
 
+def cypher_only(state: Any, role: str) -> dict[str, dict]:
+    """The system commands ``role`` may use that Cypher alone calls -- the graph algorithms
+    (``gds.pageRank.stream``) and Neo4j's and APOC's own procedures -- by their Cypher name: each
+    is offered as no MCP tool, so it is called by the name its ``CALL`` takes. A deployment's own
+    command excluded from MCP is not one: its owner took it from agents."""
+    from provisa.api.data.action_exec import usable_commands
+    from provisa.core.builtin_commands import is_system
+
+    return {
+        name: command
+        for name, command in usable_commands(state, role, language="cypher").items()
+        if is_system(command) and mcp_name(command) is None
+    }
+
+
 def visible(state: Any, role: str) -> list[dict]:
     """The commands ``role`` sees, each by its MCP command binding."""
     from provisa.api.data.action_exec import list_visible_commands
@@ -101,18 +116,42 @@ class UnknownTool(LookupError):
 async def call(state: Any, role: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Run the command whose MCP tool is ``name`` as ``role``, with ``arguments`` by name. A name
     no command visible to the role is bound to is refused by name, as an unknown tool."""
+    command = next((c for c in visible(state, role) if c["name"] == name), None)
+    if command is None:
+        raise UnknownTool(name)
+    return await _invoked(state, role, name, command["command"], command["arguments"], arguments)
+
+
+async def call_cypher_only(
+    state: Any, role: str, name: str, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    """Run the command whose Cypher ``CALL`` name is ``name`` (``cypher_only``) as ``role``, with
+    ``arguments`` by name, in the graph session bound now. A function is no ``CALL``: it is
+    refused by name, saying where it is written."""
+    command = cypher_only(state, role)[name]
+    if command["impl_kind"] == "sql_expression":
+        raise ValueError(f"{name} is a function: write it in a Cypher expression, not as a call")
+    return await _invoked(state, role, name, command["name"], command["arguments"], arguments)
+
+
+async def _invoked(
+    state: Any,
+    role: str,
+    name: str,
+    registered: str,
+    declared: list[dict],
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    """The rows of the command ``registered``, called as ``name`` with ``arguments`` checked
+    against those it declares, through the one command invocation."""
     import jsonschema
 
     from provisa.api.data.action_exec import bind_named_args, invoke_tracked_function
 
-    command = next((c for c in visible(state, role) if c["name"] == name), None)
-    if command is None:
-        raise UnknownTool(name)
     try:
-        jsonschema.validate(instance=arguments, schema=input_schema(command["arguments"]))
+        jsonschema.validate(instance=arguments, schema=input_schema(declared))
     except jsonschema.ValidationError as exc:
         raise ValueError(f"{name}: {exc.message}") from None
-    registered = command["command"]
     args = bind_named_args(registered, arguments, state, role)
     return {"rows": await invoke_tracked_function(registered, args, state, role)}
 

@@ -10,7 +10,7 @@
 
 """Compliance reporting for enterprise tier (REQ-074)."""
 
-# Requirements: REQ-074
+# Requirements: REQ-074, REQ-2410
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
-from provisa.core.schema_org import query_audit_log
+from provisa.audit.query_log import statements_run
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -38,6 +38,7 @@ _AUDIT_COLUMNS = (
     "status_code",
     "duration_ms",
     "logged_at",
+    "outcome",  # REQ-2410: recorded, or unknown (started, its outcome not in the log)
 )
 
 
@@ -64,23 +65,13 @@ async def export_audit_log(  # REQ-074
     end_ts: datetime,
     format: str = "json",
 ) -> str:
+    run = statements_run().c
     result = await conn.execute_core(
-        select(
-            query_audit_log.c.id,
-            query_audit_log.c.tenant_id,
-            query_audit_log.c.user_id,
-            query_audit_log.c.role_id,
-            query_audit_log.c.query_hash,
-            query_audit_log.c.table_ids,
-            query_audit_log.c.source,
-            query_audit_log.c.status_code,
-            query_audit_log.c.duration_ms,
-            query_audit_log.c.logged_at,
-        )
-        .where(query_audit_log.c.tenant_id == tenant_id)
-        .where(query_audit_log.c.logged_at >= start_ts)
-        .where(query_audit_log.c.logged_at <= end_ts)
-        .order_by(query_audit_log.c.logged_at.asc())
+        select(*(run[name] for name in _AUDIT_COLUMNS))
+        .where(run.tenant_id == tenant_id)
+        .where(run.logged_at >= start_ts)
+        .where(run.logged_at <= end_ts)
+        .order_by(run.logged_at.asc())
     )
 
     records = [_row_to_dict(dict(r._mapping)) for r in result.fetchall()]

@@ -1904,12 +1904,12 @@
         "description": "Las palabras de la norma están definidas en 31 CFR 1010.100: persona, día hábil, institución financiera, fraccionamiento. Cada definición es un pasaje propio, así que cada término se ofrece con el párrafo que lo define."
       },
       "banksecrecyLibrary": {
-        "title": "Conservado con el modelo",
-        "description": "La compilación de la demo conservó cada documento analizado, de modo que la normativa permanece con el modelo como referencia gobernada: Polly y los agentes de la organización citan sus pasajes al responder."
+        "title": "La normativa, conservada como documento",
+        "description": "Buscar términos conservó en Documentos cada normativa que leyó; esta es 31 CFR 1010.311. En esta historia un documento es la fuente: en sus pasajes se encontraron los términos de la ley, Polly cita esos pasajes al responder y el documento se vuelve a leer cuando la normativa cambia."
       },
       "banksecrecyGrounded": {
         "title": "Las palabras de la ley, ancladas",
-        "description": "Transaction in currency es el término de la normativa. La transacción en efectivo del banco es un tipo de ella, así que el término llega a la tabla cash_transactions. Persona llega así a los clientes, e institución financiera llega a las sucursales del banco."
+        "description": "Transaction in currency es un término que el análisis encontró en la normativa. La transacción en efectivo del banco es un tipo de ella, así que el término llega a la tabla cash_transactions. Persona llega así a los clientes, e institución financiera llega a las sucursales del banco."
       },
       "banksecrecyBusinessDay": {
         "title": "Día hábil, en su columna",

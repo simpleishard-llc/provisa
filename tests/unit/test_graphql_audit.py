@@ -495,3 +495,86 @@ def test_table_ids_follow_relationships_fragments_and_mutation_roots():
     ) == (9,)
     assert document_table_ids("mutation { send_invoice(id: 1) { ok } }", _CTX) == ()  # an action
     assert document_table_ids("{ orders { ", _CTX) == ()  # does not parse: reached no table
+
+
+# -- Guaranteed (REQ-2410): the request is recorded before any of it runs ---------------------------
+
+
+@pytest.fixture
+def guaranteed(audited, monkeypatch):
+    """``audited`` at Guaranteed: ``starts`` is what was committed, ``down`` says the store takes
+    none, ``said`` the order the start and the handler happened in."""
+    from provisa.audit import start
+
+    held = SimpleNamespace(audited=audited, starts=[], down=False, said=[])
+
+    async def _log_starts(pool, batch):
+        if held.down:
+            raise ConnectionError("store unreachable")
+        held.starts.extend(batch)
+        held.said.append("start")
+        return list(range(500, 500 + len(batch)))
+
+    monkeypatch.setenv("PROVISA_AUDIT_FAILURE_LEVEL", "guaranteed")
+    monkeypatch.setattr("provisa.audit.query_log.log_starts", _log_starts)
+    lane = start.StartLane(commit_s=1.0, probe_s=0.05).start()
+    monkeypatch.setattr(start, "_lane", lane)
+    yield held
+    lane.close(5.0)
+
+
+_MUTATION = 'mutation { insert_orders(objects: [{region: "eu"}]) { affected_rows } }'
+
+
+def _handles_mutations(monkeypatch, said: list[str]) -> None:
+    from graphql import parse
+
+    from provisa.api.data import endpoint
+
+    async def _mutate(*args, **kwargs):
+        said.append("ran")
+        return JSONResponse({"data": {"insert_orders": {"affected_rows": 1}}})
+
+    monkeypatch.setattr(
+        endpoint, "parse_query", lambda schema, query, variables=None, *, ctx: parse(query)
+    )
+    monkeypatch.setattr(endpoint, "_handle_mutation", _mutate)
+
+
+def test_a_write_is_recorded_before_it_runs_and_its_outcome_joins_it(guaranteed, monkeypatch):
+    _handles_mutations(monkeypatch, guaranteed.said)
+    guaranteed.audited.call(_MUTATION)
+    assert guaranteed.said == ["start", "ran"]
+    (start,) = guaranteed.starts
+    assert (start["tenant_id"], start["user_id"], start["query_text_enc"].decode()) == (
+        "acme",
+        "alice",
+        _MUTATION,
+    )
+    (row,) = guaranteed.audited.rows()
+    assert (row["id"], row["status_code"]) == (500, 200)
+
+
+def test_nothing_of_a_request_runs_while_its_start_cannot_be_saved(guaranteed, monkeypatch):
+    from provisa.audit.start import AuditUnavailable
+
+    _handles_mutations(monkeypatch, guaranteed.said)
+    guaranteed.down = True
+    with pytest.raises(AuditUnavailable):
+        guaranteed.audited.call(_MUTATION)
+    assert guaranteed.said == [] and guaranteed.audited.rows() == []
+
+
+def test_a_request_whose_statement_has_a_row_of_its_own_still_has_an_outcome(
+    guaranteed, monkeypatch
+):
+    from provisa.api.data import endpoint
+    from provisa.audit.context import note_statement_audited
+
+    async def _action(*args, **kwargs):
+        note_statement_audited()
+        return JSONResponse({"data": {}})
+
+    monkeypatch.setattr(endpoint, "_handle_query", _action)
+    guaranteed.audited.call(_QUERY)
+    assert [row["id"] for row in guaranteed.audited.rows()] == [500]

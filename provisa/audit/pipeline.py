@@ -16,8 +16,9 @@ REQ-074/REQ-1386: every governed statement appends a ``query_audit_log`` row, an
 execute governed SQL, the row is written there — once — and every surface inherits it rather than
 each transport re-implementing an audit call it can silently omit.
 
-Two moments are recorded:
+The moments recorded:
 
+    start      at Guaranteed, before the statement runs (REQ-2410, provisa/audit/start.py)
     denial     governance refused the statement (403), written before the PermissionError leaves
                the planner — this is what ``policy_denials`` reports on
     completion  the statement reached a terminal, with the real status and wall-clock duration
@@ -32,16 +33,19 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from provisa.audit.context import AuditIdentity, current_audit_identity
+from provisa.audit.level import query_log_on
+from provisa.audit.start import open_start
 from provisa.core.read_refusal import ReadRefused
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
+    from provisa.audit.start import Start
     from provisa.compiler.stage2 import GovernanceContext
     from provisa.security.redaction import StatementLanguage
 
@@ -89,16 +93,10 @@ def refuse_unlogged_reports(
     for report in unlogged_reports():
         if gov_ctx.table_map.get(semantic_relation_names("ops", report)[0]) in ids:
             if query_log is None:
-                query_log = _query_log_on()
+                query_log = query_log_on()
             if not query_log:
                 raise AuditLogOff(report)
             return
-
-
-def _query_log_on() -> bool:
-    from provisa.core import settings_registry
-
-    return bool(settings_registry.value(QUERY_LOG_SETTING))
 
 
 @dataclass
@@ -122,6 +120,11 @@ class PendingAudit:
     # REQ-203: the statement was approved by a remembered answer of the approval service (its
     # plan's ``approval_remembered``; a GraphQL request's fields, noted on its RequestAudit).
     approval_remembered: bool = False
+    # REQ-2410: what the record is of (``AuditRecord.kind``).
+    kind: str = "query"
+    # REQ-2410: at Guaranteed, the statement's start, committed before it runs
+    # (``start.open_start``). None: it was opened at Best effort, or never runs.
+    start: "Start | None" = field(default=None, repr=False)
 
 
 def _audited_text(
@@ -183,7 +186,7 @@ def begin_audit(
         # REQ-596: no row is ever appended without an acting principal; a report over the log
         # still says it has no data while the log is off. The setting is read first here, so a
         # statement with the log on pays no walk of its tree for it.
-        if not _query_log_on():
+        if not query_log_on():
             refuse_unlogged_reports(resolve_table_ids(tree, gov_ctx), gov_ctx, query_log=False)
         return None
     table_ids, enforced = _audited_reads(tree, gov_ctx, kept)
@@ -192,16 +195,18 @@ def begin_audit(
     refuse_unlogged_reports(table_ids, gov_ctx)
     # The pipeline governs SQL alone (REQ-913): ``query_text`` is the statement it governed.
     text, language = _audited_text(identity, query_text, "sql")
-    return PendingAudit(
-        user_id=identity.user_id,
-        surface=identity.surface,
-        role_id=role_id,
-        query_text=text,
-        language=language,
-        table_ids=list(table_ids),
-        started=time.monotonic(),
-        model_stamp=model_stamp,
-        enforced=enforced,
+    return open_start(
+        PendingAudit(
+            user_id=identity.user_id,
+            surface=identity.surface,
+            role_id=role_id,
+            query_text=text,
+            language=language,
+            table_ids=list(table_ids),
+            started=time.monotonic(),
+            model_stamp=model_stamp,
+            enforced=enforced,
+        )
     )
 
 
@@ -296,13 +301,26 @@ def complete_audit_record(record: Any, started: float, status_code: int, row_cou
     from provisa._encoders.audit import Event  # pyright: ignore[reportMissingModuleSource]
     from provisa.audit.writer import audit_writer
 
+    duration_ms, ended = int((time.monotonic() - started) * 1000), datetime.now(timezone.utc)
+    if status_code == 403:  # noqa: PLR2004 - HTTP Forbidden
+        # REQ-2410: handed over whole, for a full queue holds a denial's caller and drops the rest.
+        audit_writer().enqueue(
+            replace(
+                record,
+                status_code=status_code,
+                duration_ms=duration_ms,
+                logged_at=ended,
+                row_count=row_count,
+            )
+        )
+        return
     audit_writer().enqueue(
         record,
         Event(
             user_id=record.user_id,
             status_code=status_code,
-            duration_ms=int((time.monotonic() - started) * 1000),
-            logged_at=datetime.now(timezone.utc),
+            duration_ms=duration_ms,
+            logged_at=ended,
             trace_id=record.trace_id,
             row_count=row_count,
         ),
@@ -355,9 +373,23 @@ def build_audit_record(
     correlation id — is resolved HERE, on the request thread.
 
     The meter rides the record, after the ``pending is None`` guard, so it inherits the audit's
-    definition of a user query exactly: no surface can execute governed SQL and bill nothing."""
+    definition of a user query exactly: no surface can execute governed SQL and bill nothing.
+
+    REQ-2410: None too for a statement refused because its start could not be saved: it did not
+    run, and its start, if the store holds one, has the refusal already (``start.Start.give_up``);
+    a denial is recorded whatever became of its start. A statement that says it was served
+    with its start never committed ran past every terminal's :func:`commit_start`; that is a defect
+    of the terminal, and its answer is withheld."""
     if pending is None:
         return None
+    if pending.start is not None and pending.start.id is None:
+        if pending.start.refused and status_code != 403:  # noqa: PLR2004 - HTTP Forbidden
+            return None
+        if status_code == 200:  # noqa: PLR2004 - HTTP OK
+            raise RuntimeError(
+                "a statement was run without its start in the audit log, which Guaranteed "
+                "requires: its terminal does not commit it (audit.start.commit_start)"
+            )
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
 
@@ -383,7 +415,7 @@ def build_audit_record(
     # meta-RLS ContextVar that used to be read here is set by nothing in production, so every
     # audit row carried a NULL tenant and every ops report showed a NULL tenant column.
     org_id = require_current_org()
-    query_log = _query_log_on()
+    query_log = query_log_on()
     # REQ-2077 (amended 2026-12-21): with the query audit log off, a grant's use is recorded only
     # when a role sets inactivity_days, the one reader of those marks; otherwise the record marks
     # nothing and, with nothing else owed, is never queued (REQ-2403).
@@ -403,11 +435,13 @@ def build_audit_record(
         # REQ-886: a row written under a UDF's minted session joins back to its trace.
         trace_id=current_udf_correlation_id(),
         encryption=encryption_service(),
-        # REQ-1454: the org's clock hour is marked active for this statement. No control
+        # The control plane holds the environment's stage and position, which the row records.
+        # REQ-1454: the org's clock hour is marked active there for this statement. No control
         # plane (single-tenant / desktop) = no org registry, no subscription, nothing to meter;
         # no commercial plugin = metering is not configured (commerce.meter_op does nothing), so
         # the record owes no meter (REQ-2403: a feature not configured adds no per-request work).
-        meter_pool=state.admin_db if commerce.enabled() else None,
+        meter_pool=state.admin_db,
+        metered=commerce.enabled(),
         meter_org=org_id,
         model_env=active_env(),
         # REQ-826: the statement's tables count toward Hot replication in this org environment.
@@ -432,6 +466,8 @@ def build_audit_record(
         used_roles=used_roles_of(pending.role_id, pending.table_ids, state) if marks_use else None,
         # REQ-596: off, the record appends no row unless it is a denial (AuditRecord.appends_row).
         query_log=query_log,
+        kind=pending.kind,
+        start_id=None if pending.start is None else pending.start.id,
     )
 
 
@@ -484,6 +520,7 @@ async def write_denial(
             enforced={},
             # REQ-203: refused by a remembered answer of the approval service.
             approval_remembered=approval_remembered,
+            kind="denial",
         ),
         403,
         state,

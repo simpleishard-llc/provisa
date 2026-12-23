@@ -841,6 +841,14 @@
       "query_log": {
         "label": "Query-auditlog",
         "help": "Aan: elk beheerd statement voegt een rij toe aan het query-auditlog, dat de ops-rapporten lezen. Uit: statements voegen geen rij toe, weigeringen worden nog steeds gelogd en een ops-rapport dat het log leest, meldt dat het geen gegevens heeft. Standaard aan; met bevestiging."
+      },
+      "failure_level": {
+        "label": "Als een auditrecord niet kan worden opgeslagen",
+        "help": "Naar beste vermogen: een query wacht nooit op het auditlog. Een record dat niet kan worden opgeslagen, vervalt, er volgt een waarschuwing en het log toont hoeveel er ontbreken. Gegarandeerd: elke query wacht tot het record van de start is opgeslagen en wordt geweigerd zolang dat niet kan. De modus voor hoge beveiliging werkt op Gegarandeerd.",
+        "choices": {
+          "best_effort": "Naar beste vermogen",
+          "guaranteed": "Gegarandeerd"
+        }
       }
     },
     "commands": {

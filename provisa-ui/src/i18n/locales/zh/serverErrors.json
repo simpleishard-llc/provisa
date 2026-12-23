@@ -341,7 +341,8 @@
     "query": {
       "catalog_view_refused": "{{view}} 是 meta 域的目录视图,不能与数据源的表在同一条语句中读取:请用两条语句分别读取。",
       "engine_starting": "查询引擎 {{engine}} 仍在启动,而此查询需要它。请稍后重试。",
-      "function_unsupported": "{{function}}() 在 {{dialect}} 上没有对应形式。"
+      "function_unsupported": "{{function}}() 在 {{dialect}} 上没有对应形式。",
+      "audit_unavailable": "查询未运行：无法保存其审计记录，而此部署不会在没有审计记录的情况下运行查询。请稍后重试。"
     },
     "replication": {
       "answer_not_json": "为 {{table}} 的副本读取的响应不是有效的 JSON：[{{content_type}}] {{cause}}（位于响应第 {{before_byte}} 字节之前的 {{kib}} KiB 内）。",
@@ -514,12 +515,6 @@
       "parameter_set_by_source": "'{{table}}' 的参数保留其源对它的描述：传给源的方式以及源是否要求它都不能更改。数据管理员通过参数的必填开关将其设为必填。",
       "logs_invalid": "Logs 源 {{source}}：{{error}}",
       "logs_path_refused": "Logs 源 {{source}}：{{reason}}",
-      "logs_saved_with_notes": "数据源“{{source}}”已保存：{{notes}}",
-      "log_invalid": "数据源 {{source}} 的日志：{{error}}",
-      "log_path_refused": "数据源 {{source}} 的日志：{{reason}}",
-      "log_not_attached": "日志未附加到数据源 {{source}}：{{reason}}",
-      "log_attached": "{{logs_source}} 的日志现在归数据源 {{source}} 所有",
-      "table_log_invalid": "表“{{table}}”：{{reason}}",
       "file_path_leaves_org": "数据源 {{source}}：{{path}} 超出了组织的文件夹。",
       "relationship_alias_taken": "别名 '{{alias}}' 已是来自 '{{table}}' 的关系 '{{relationship}}' 的别名",
       "relationship_ambiguous_table": "表名 '{{table}}'（{{end}}）指向多个数据源中的表（{{sources}}）",
@@ -578,7 +573,6 @@
       "incremental_no_change": "代码源没有针对 {{table}} 的 @change 函数。请使用 @change table={{table}} 声明一个。",
       "incremental_needs_rebuild_every": "{{table}} 采用增量维护，因此会按时钟完整重建。请在“完整重建间隔”中设置间隔（秒）。",
       "table_derived_from_function": "表 '{{name}}' 派生自函数：通过关闭该函数的表来删除它，其列和参数在函数上编辑",
-      "table_is_a_sources_log": "表 '{{name}}' 是数据源 {{source}} 的日志：请在该数据源中关闭日志",
       "table_withdrawn": "表 {{table}} 已撤下",
       "table_put_back": "表 {{table}} 已恢复",
       "source_withdrawn": "源 {{source}} 已撤下",
@@ -613,7 +607,14 @@
       "tags_at_registration": "列 {{column}}：标签在注册表时添加。对于已注册的表，请直接添加或移除该标签。",
       "source_setting_null": "{{setting}} 不能为 null：省略它即可保留数据源的现有值",
       "name_reserved_prefix": "名称 '{{table}}' 为保留名称：以 _provisa_ 开头的名称归 Provisa 专用。请使用其他名称。",
-      "source_column_reserved_prefix": "名称 '{{table}}' 为保留名称：以 _provisa_ 开头的名称归 Provisa 专用。要注册该名称的源列，请为该列设置别名。"
+      "source_column_reserved_prefix": "名称 '{{table}}' 为保留名称：以 _provisa_ 开头的名称归 Provisa 专用。要注册该名称的源列，请为该列设置别名。",
+      "logs_saved_with_notes": "数据源“{{source}}”已保存：{{notes}}",
+      "table_log_invalid": "表“{{table}}”：{{reason}}",
+      "log_invalid": "数据源 {{source}} 的日志：{{error}}",
+      "log_path_refused": "数据源 {{source}} 的日志：{{reason}}",
+      "log_not_attached": "日志未附加到数据源 {{source}}：{{reason}}",
+      "log_attached": "{{logs_source}} 的日志现在归数据源 {{source}} 所有",
+      "table_is_a_sources_log": "表 '{{name}}' 是数据源 {{source}} 的日志：请在该数据源中关闭日志"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",

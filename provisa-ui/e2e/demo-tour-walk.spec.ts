@@ -10,7 +10,8 @@
 
 // REQ-2010: a demo's whole tour, walked as a visitor walks it: Next on every card, in a sandbox of
 // the demo on a tier of this spec's own (tests/integration/demo_tour_tier.py): retail's two-region
-// tier, and the plain sandbox tier for realcustomers, whose steps open entities and graphs.
+// tier, and the plain sandbox tier for realcustomers, whose steps open entities and graphs, and for
+// banksecrecy, whose steps open the scans of a regulation and its terms by name.
 // A step that stalls, shows an error or answers no rows fails by its key. The browser loads this
 // lane's UI, its requests sent to that tier.
 
@@ -35,10 +36,20 @@ const COPY = (
   ) as { tour: { steps: Record<string, { title: string }> } }
 ).tour.steps;
 
+/** What Find terms shows of a scan stopped by the visitor (REQ-2201): a find_terms step starts a
+ *  scan and stops it, then explains the stopped scan, so this is its anchor, not an error. */
+const STOPPED_BY_VISITOR = (
+  JSON.parse(
+    fs.readFileSync(path.join(REPO, "provisa-ui/src/i18n/locales/en/findTerms.json"), "utf8"),
+  ) as { findTerms: { failed: string } }
+).findTerms.failed.replace("{{error}}", "cancelled by ");
+
 interface Step {
   key: string;
   sql: boolean;
   cypher: boolean;
+  /** A find_terms step: it starts a scan and stops it. */
+  findTerms: boolean;
   /** The operation its example query names, for a step that runs one. */
   graphql: string | null;
 }
@@ -56,6 +67,7 @@ function stepsOf(demo: string): Step[] {
         key: step.slice(0, step.indexOf("\n")).trim(),
         sql: /^ {2}sql:/m.test(step),
         cypher: /^ {2}cypher:/m.test(step),
+        findTerms: /^ {2}find_terms:/m.test(step),
         graphql: example === null ? null : operationOf(home, example[1]),
       };
     });
@@ -131,7 +143,10 @@ async function cardOf(page: Page, steps: Step[], at: number): Promise<void> {
   });
   if (await stuck.isVisible()) {
     const said = await page.locator(".tour-status-message").innerText();
-    throw new Error(`${key} (${at + 1}/${steps.length}) stopped at ${page.url()}: ${said}`);
+    // The selector the step's wait timed out on, when one did (REQ-2052).
+    const waitedOn = page.getByTestId("tour-status-waited-on");
+    const on = (await waitedOn.count()) ? ` (waited on ${await waitedOn.innerText()})` : "";
+    throw new Error(`${key} (${at + 1}/${steps.length}) stopped at ${page.url()}: ${said}${on}`);
   }
   await expect(card.locator(".driver-popover-title"), key).toHaveText(COPY[key].title);
 }
@@ -187,7 +202,15 @@ async function walk(
   for (const [at, step] of steps.entries()) {
     await test.step(`${at + 1}/${steps.length} ${step.key}`, async () => {
       await cardOf(page, steps, at);
-      expect(await errorsShown(page), `${step.key} shows an error`).toEqual([]);
+      const errors = await errorsShown(page);
+      // The scan a find_terms step stopped, shown stopped by the visitor: exactly one, and only on
+      // that step. A scan stopped for any other reason (the model's error) is an error.
+      const stopped = errors.filter((shown) => shown.startsWith(STOPPED_BY_VISITOR));
+      expect(stopped.length, `${step.key} shows the scan it stopped`).toBe(step.findTerms ? 1 : 0);
+      expect(
+        errors.filter((shown) => !stopped.includes(shown)),
+        `${step.key} shows an error`,
+      ).toEqual([]);
       if (step.sql) {
         const rows = page.locator(
           '.sql-results-table tbody tr:not([data-testid="results-grid-empty"])',
@@ -253,6 +276,34 @@ test.describe("realcustomers", () => {
   test("the realcustomers tour runs through, Next on every card", async ({ page }) => {
     test.setTimeout(25 * 60_000);
     await walk(page, "realcustomers", async () => {});
+    await page.getByTestId("tour-where-next-own").click();
+    await expect(page.locator(".driver-popover")).toHaveCount(0);
+  });
+});
+
+test.describe("banksecrecy", () => {
+  test.beforeAll(() => serve("banksecrecy"));
+  test.afterAll(stopServing);
+
+  test("the banksecrecy tour runs through, Next on every card", async ({ page }) => {
+    test.setTimeout(25 * 60_000);
+    // Each term step's card is over the term it names: "transaction in currency" sorts past the
+    // Ontology list's first fifty, where a row to click never was.
+    const opened: Record<string, string> = {
+      banksecrecyGrounded: "transaction in currency",
+      banksecrecyBusinessDay: "business day",
+      banksecrecyRecap: "currency transaction report",
+    };
+    const steps = stepsOf("banksecrecy").map((s) => s.key);
+    await walk(page, "banksecrecy", async (before) => {
+      const key = steps[before === undefined ? 0 : steps.indexOf(before) + 1];
+      if (key in opened) {
+        await expect(page.getByTestId("glossary-detail"), key).toHaveAttribute(
+          "data-glossary-open",
+          opened[key],
+        );
+      }
+    });
     await page.getByTestId("tour-where-next-own").click();
     await expect(page.locator(".driver-popover")).toHaveCount(0);
   });

@@ -177,13 +177,17 @@ describe("a tour step that acts, then explains", () => {
     // a poll set before the clock was faked resolves on the real one.
     const realPause = globalThis.setTimeout.bind(globalThis);
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    for (let s = 0; s < 60 && !screen.queryByText("tour.status.stuck"); s++) {
+    // REQ-2052: stuck naming the action it could not do, not as a page still loading.
+    const retry = () => document.querySelector(".tour-status-btn.primary");
+    for (let s = 0; s < 60 && !retry(); s++) {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1000);
         await new Promise((r) => realPause(r, 5));
       });
     }
-    expect(screen.getByText("tour.status.stuck")).toBeInTheDocument();
+    expect(screen.getByText("tour.status.retry")).toBeInTheDocument();
+    expect(document.querySelector(".tour-status-message")?.textContent).toMatch(/sources/);
+    expect(screen.queryByText("tour.status.stuck")).toBeNull();
     expect(screen.getByText("tour.status.skip")).toBeInTheDocument();
     expect(document.body.classList.contains("tour-acting")).toBe(false);
   });

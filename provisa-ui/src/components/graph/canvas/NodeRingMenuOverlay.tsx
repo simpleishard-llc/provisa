@@ -11,6 +11,7 @@
 import { useRef, useEffect, type ReactNode, type MutableRefObject } from "react";
 import type { CyInstance } from "../cytoscape-types";
 import type { NodeRingMenuState } from "./canvas-types";
+import { onDialogOpened } from "../../modal/openedDialogs";
 
 interface NodeRingMenuOverlayProps {
   nodeRingMenu: NodeRingMenuState;
@@ -36,6 +37,9 @@ export function NodeRingMenuOverlay({
   onToggleChildren,
 }: NodeRingMenuOverlayProps) {
   const ringMenuRef = useRef<HTMLDivElement>(null);
+
+  // A dialog opening closes the ring.
+  useEffect(() => onDialogOpened(() => setNodeRingMenu(null)), [setNodeRingMenu]);
 
   // Track node position as viewport changes (pan / zoom)
   useEffect(() => {

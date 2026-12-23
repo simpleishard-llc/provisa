@@ -38,5 +38,9 @@ export { cytoscape };
 export type { EventObject, ElementDefinition } from "cytoscape";
 export type NodeSingular = cytoscape.NodeSingular;
 export type EdgeSingular = cytoscape.EdgeSingular;
-/** A core, with the resize cytoscape's typings leave out. */
-export type Core = ReturnType<typeof cytoscape> & { resize(): void };
+/** A core, with what cytoscape's typings leave out: its resize, and the element it draws in (null for
+ * a headless one). */
+export type Core = ReturnType<typeof cytoscape> & {
+  resize(): void;
+  container(): HTMLElement | null;
+};

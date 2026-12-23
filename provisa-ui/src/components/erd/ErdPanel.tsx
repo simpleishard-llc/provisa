@@ -23,7 +23,8 @@ import { useErdCollapseLink } from "./useErdCollapseLink";
 import { useErdOptions } from "./useErdOptions";
 import { erdPlaces, standOf } from "./erd-saved-layout";
 import type { SavedLayout } from "../../api/erdLayouts";
-import { ProvisaGraph, type LayeredOptions } from "../provisa-graph/ProvisaGraph";
+import { ProvisaGraph, type GraphHover, type LayeredOptions } from "../provisa-graph/ProvisaGraph";
+import { ErdRelationshipCard } from "./ErdRelationshipCard";
 import { GraphOptionsBar } from "../provisa-graph/GraphOptionsBar";
 import { ParameterizedToggle } from "../provisa-graph/ParameterizedToggle";
 import { useIncludeChoice } from "../provisa-graph/useIncludeChoice";
@@ -142,6 +143,17 @@ export function ErdPanel({
     clicks.current.onArrange?.();
   };
 
+  /** A line's card is its relationship's -- the one a click on it opens; a table's, the graph's. */
+  const hoverCard = (h: GraphHover) => {
+    if (h.kind === "node") return undefined;
+    const drawn = elements.edges.find((e) => e.data.id === h.id)?.data.relationshipId;
+    const relationship = relationships.find((r) => String(r.id) === drawn);
+    // The line hovered just before the diagram was drawn again without it: no card.
+    return relationship ? (
+      <ErdRelationshipCard relationship={relationship} tables={tables} />
+    ) : null;
+  };
+
   // The domains drawn, by the graph's group ids.
   const allDomainIds = [...new Set(tables.map((tb) => tb.domainId))];
   const visibleDomainIds = allDomainIds.filter((id) => !hiddenDomains.has(id));
@@ -208,6 +220,7 @@ export function ErdPanel({
         onEdgeClick={(_id, data) =>
           clicks.current.onRelationshipClick?.(data("relationshipId") as string)
         }
+        hoverCard={hoverCard}
         focused={focused}
         onFocused={onFocused}
         filter={filter}

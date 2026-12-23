@@ -32,6 +32,7 @@ from __future__ import annotations
 import sqlglot.expressions as exp
 
 from provisa.core.ir_arrays import column_array_type
+from provisa.core.native_types import json_array_depth
 from provisa.core.source_registry import engine_dialect
 from provisa.transpiler.form_templates import fill
 from provisa.transpiler.pg_literals import array_input
@@ -137,6 +138,8 @@ def from_json(value: exp.Expr, to: exp.DataType, nested: NestedColumn, dialect: 
 
     base = (nested.element_type or "").split("(", 1)[0]
     if dialect in _POSTGRES:
+        if json_array_depth(nested.native_type):
+            return exp.Cast(this=exp.paren(_json_values(text), copy=False), to=to.copy())
         if nested.array_depth == 0:
             if nested.native_type.strip().lower() == "hstore":
                 raise refused("no from-JSON form of hstore")
@@ -159,6 +162,18 @@ def from_json(value: exp.Expr, to: exp.DataType, nested: NestedColumn, dialect: 
     else:
         parsed = exp.ParseJSON(this=text.copy())
     return exp.Cast(this=parsed, to=to.copy())
+
+
+def _json_values(text: exp.Expr) -> exp.Expr:
+    """JSON ``text``, a list, as PostgreSQL's array of its values, a null among them NULL. A list
+    in it is one value: ``jsonb_to_record`` reads one as a further dimension, which lists of
+    different lengths have no array of."""
+    return fill(
+        "CASE WHEN CAST(__text AS JSON) IS NULL THEN NULL ELSE ARRAY(SELECT "
+        "CASE WHEN json_typeof(e.v) <> 'null' THEN e.v END FROM "
+        "json_array_elements(CAST(__text AS JSON)) WITH ORDINALITY AS e(v, i) ORDER BY e.i) END",
+        text=text,
+    )
 
 
 def _populated(text: exp.Expr, to: exp.DataType) -> exp.Expr:
@@ -385,9 +400,18 @@ def resolve_native_arrays(said: str, tree: exp.Expr, dialect: str) -> exp.Expr:
     return tree
 
 
+def _is_written_array(value: exp.Expr) -> bool:
+    """Whether ``value`` is an array and no JSON list: ``ARRAY[...]``, a cast to an array, or the
+    text PostgreSQL writes one as (``{...}``, which as JSON is an object and so no list)."""
+    held = value.unnest()
+    if isinstance(held, exp.Array) or (isinstance(held, exp.Cast) and _is_array(held.to)):
+        return True
+    return isinstance(held, exp.Literal) and held.is_string and held.name.lstrip().startswith("{")
+
+
 def _written_value(value: exp.Expr, nested: NestedColumn, dialect: str) -> exp.Expr:
     """``value``, written into a natively nested column, in the column's own type."""
-    if nested.array_depth:
+    if nested.array_depth and not json_array_depth(nested.native_type):
         return _value(value, nested, dialect)
     if not nested.platform or engine_dialect(nested.platform) != dialect:
         raise NativeJsonUnsupported(
@@ -398,4 +422,6 @@ def _written_value(value: exp.Expr, nested: NestedColumn, dialect: str) -> exp.E
             operation="from_json",
         )
     to = exp.DataType.build(nested.native_type, dialect=dialect, udt=True)
+    if json_array_depth(nested.native_type) and _is_written_array(value):
+        return exp.Cast(this=value.unnest().copy(), to=to)
     return from_json(value, to, nested, dialect)

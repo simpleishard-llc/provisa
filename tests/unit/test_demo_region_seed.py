@@ -348,6 +348,45 @@ def test_a_store_is_attached_on_a_connection_that_knows_the_staged_repositories(
     assert seen == [extension_config()["extension_repository_directory"]]
 
 
+@pytest.mark.asyncio
+async def test_a_seed_is_written_once_the_templates_pass_has_run_and_no_build_writes_meanwhile(
+    monkeypatch, tmp_path
+):
+    """e2e-core runs 50559335304 and 50668446453 (ui-core-provisioning): retail's seeding node
+    listed its replica store's tables while the template's after-answer pass built an entity
+    view, whose build drops and makes its stage tables there; the stage table listed was gone when
+    it was copied. The seed is written once the pass has run, holding the rebuild lock, so no
+    build starts a pass while it is copied."""
+    import asyncio
+    import concurrent.futures
+
+    from provisa.api import build_after_answer, demo_replicas
+    from provisa.api.app import _rebuild_lock
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    org = "sbxtplretail"
+    pass_running: concurrent.futures.Future[None] = concurrent.futures.Future()
+    monkeypatch.setattr(build_after_answer, "start", lambda key: None)
+    monkeypatch.setattr(build_after_answer, "draining", lambda key: pass_running)
+    monkeypatch.setattr(demo_region_seed, "regional", lambda: True)
+    seen: list[bool] = []
+
+    async def _export(template_org, demo_directory) -> None:
+        token = set_current_org(template_org)
+        try:
+            seen.append(_rebuild_lock().locked())
+        finally:
+            reset_current_org(token)
+
+    monkeypatch.setattr(demo_region_seed, "export_seed", _export)
+    task = asyncio.ensure_future(demo_replicas.export_seed(org, tmp_path))
+    await asyncio.sleep(0.05)
+    assert seen == [], "the seed was copied while the template's after-answer pass ran"
+    pass_running.set_result(None)
+    await asyncio.wait_for(task, 5)
+    assert seen == [True], "the seed is copied holding the template's rebuild lock"
+
+
 def _stage_table(entity: str, part: str) -> str:
     """The table an entity build stages ``part`` in, named as the build's store names it."""
     from provisa.compiler.naming import entity_stage_name

@@ -10,7 +10,7 @@
 | Spark, DuckDB, pipeline ad alto throughput | Arrow Flight (ADBC) | Streaming columnar illimitato direttamente in memoria Arrow |
 | Servizio a servizio (contratti tipizzati) | Protobuf gRPC | Proto generato per ruolo; righe in streaming; sicurezza dei tipi |
 | Applicazioni web, scripting | HTTP (`/data/graphql`, `/data/sql`) | Nessun driver; HTTP standard; scelta completa del linguaggio di query |
-| Client REST (standard JSON:API) | `GET /data/jsonapi/{table}` | Busta JSON:API v1.0; set di campi parziali, paginazione, filtraggio tramite parametri di query; nessun driver |
+| Client REST (standard JSON:API) | `GET /data/jsonapi/{domain_id}/{table_name}` | Busta JSON:API v1.0; set di campi parziali, paginazione, filtraggio tramite parametri di query; nessun driver |
 
 ---
 

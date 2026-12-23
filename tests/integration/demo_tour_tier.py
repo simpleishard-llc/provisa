@@ -77,11 +77,27 @@ def _as_published(demo: str, work: Path) -> Path:
     return named
 
 
+def sandbox_ai_env() -> dict[str, str]:
+    """The sandbox AI the demos site's tier names (scripts/deploy-cloud.sh, REQ-2006): OpenRouter,
+    its key the node's own OPENROUTER_API_KEY, named and never written. A tour acts with it -- a
+    find_terms step starts a scan, which the server refuses with no model for finding terms."""
+    if not os.environ.get("OPENROUTER_API_KEY"):
+        raise RuntimeError(
+            "OPENROUTER_API_KEY is unset: a demo's sandbox reaches its AI with the tier's key, as "
+            "the demos site's does (scripts/deploy-cloud.sh)"
+        )
+    return {
+        "PROVISA_SANDBOX_AI_BASE_URL": "https://openrouter.ai/api/v1",
+        "PROVISA_SANDBOX_AI_API_KEY": "${env:OPENROUTER_API_KEY}",
+    }
+
+
 def serve(demo: str) -> None:
     tier = _regions_tier if serves_on_regions_tier(_NAMED / demo) else _plain_tier_of_its_own
     # The demos site's tier names its public address (PROVISA_PUBLIC_URL, scripts/deploy-cloud.sh), as
     # every subject's IRI starts with it: unset, the vocabulary a table's panel reads is refused.
     os.environ["PROVISA_PUBLIC_URL"] = "https://demos.provisa.example"
+    os.environ.update(sandbox_ai_env())
     with tempfile.TemporaryDirectory(prefix=f"tour-{demo}-") as tmp:
         work = Path(tmp)
         bundle = _bundle(demo, work / "built", _as_published(demo, work))

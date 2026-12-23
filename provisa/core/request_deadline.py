@@ -924,9 +924,13 @@ def expire_all(reason: str) -> int:
 
 
 @contextlib.contextmanager
-def expire_on_stop_signals() -> Generator[None]:
+def expire_on_stop_signals(begin: Callable[[], object] | None = None) -> Generator[None]:
     """While the block runs, SIGTERM and SIGINT first expire every live request deadline and then
     run the handler that was installed before (the server's own shutdown).
+
+    ``begin`` is called before the deadlines are expired, for what cannot wait for the server's own
+    shutdown: that waits for every open connection, and one may stay open until the process is killed
+    (a subscription has no deadline). It must not wait on a store.
 
     Every request runs on its own thread and blocks it in driver calls (REQ-1882). The server's
     shutdown waits for in-flight requests, and a request thread inside a long run of statements
@@ -949,6 +953,11 @@ def expire_on_stop_signals() -> Generator[None]:
     def _expire_when_told() -> None:
         # A zero byte is the block's end; any other is a signal's number.
         while (signum := os.read(told, 1)[0]) != 0:
+            if begin is not None:
+                try:
+                    begin()
+                except Exception:  # the requests are ended all the same
+                    log.exception("stop signal %s: what the stop begins with failed", signum)
             ended = expire_all(_SHUTTING_DOWN)
             if ended:
                 log.warning("stop signal %s: ended %d in-flight request(s)", signum, ended)

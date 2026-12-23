@@ -138,7 +138,9 @@
         "not_a_subnet": "CIDR形式のネットワークを入力してください（例: 172.30.250.0/24）（{{value}}）。",
         "not_an_address": "IPアドレスを入力してください（{{value}}）。",
         "outside_subnet": "コーディネーターのアドレスはエンジンネットワーク内にある必要があります（{{subnet}}）。",
-        "not_reserved_for_coordinator": "コーディネーターのアドレスは、エンジンネットワークの下半分で、ゲートウェイより後ろにある必要があります（{{subnet}}）。"
+        "not_reserved_for_coordinator": "コーディネーターのアドレスは、エンジンネットワークの下半分で、ゲートウェイより後ろにある必要があります（{{subnet}}）。",
+        "high_security_audit": "高セキュリティモードは監査レベル「保証」で動作します。",
+        "audit_log_off": "監査レベル「保証」では、クエリ監査ログをオンにする必要があります。"
       },
       "group": {
         "general": "全般と HTTP",

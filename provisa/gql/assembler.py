@@ -344,12 +344,8 @@ def _parse_edge(data: dict) -> Edge | None:
     end_node = _parse_node(end_raw) if end_raw is not None else None
     if start_node is None or end_node is None:
         return None  # a relationship with a null end is null (an OPTIONAL MATCH matched nothing)
-    return Edge(
-        id=edge_id,
-        type=str(data.get("type", "")),
-        start_node=start_node,
-        end_node=end_node,
-        properties=data["properties"]
+    raw_props = (
+        data["properties"]
         if "properties" in data and isinstance(data["properties"], dict)
         else {
             k: v
@@ -368,7 +364,15 @@ def _parse_edge(data: dict) -> Edge | None:
                 "properties",
                 "junctionTable",
             )
-        },
+        }
+    )
+    return Edge(
+        id=edge_id,
+        type=str(data.get("type", "")),
+        start_node=start_node,
+        end_node=end_node,
+        # A property with no value is no property, as a node's (_parse_node).
+        properties={k: v for k, v in raw_props.items() if v is not None},
         junction_table=data.get("junctionTable"),
     )
 

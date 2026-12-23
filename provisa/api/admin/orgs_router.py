@@ -18,8 +18,6 @@ import asyncio
 import concurrent.futures
 import logging
 import re
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
@@ -1194,46 +1192,11 @@ async def delete_org(org_id: str, request: Request, confirm: str | None = None):
     return {"deleted": org_id}
 
 
-@asynccontextmanager
-async def _runtime_quiesced(org_id: str, env: str) -> AsyncIterator[None]:  # REQ-2006
-    """Held while one environment's schemas of an org being destroyed are dropped: its runtime's
-    rebuild lock, taken once its after-answer pass has run. The runtime is evicted already, so no
-    rebuild starts for it now; one the config watcher began before the eviction finishes first.
-    Dropped under a running rebuild, the rebuild's notify-trigger install (CREATE OR REPLACE
-    FUNCTION in the org's schema) and DROP SCHEMA ... CASCADE deadlocked on the catalog."""
-    from provisa.api import build_after_answer
-    from provisa.api.app import _rebuild_lock
-    from provisa.api.org_runtime import runtime_key
-    from provisa.core.request_context import (
-        reset_current_env,
-        reset_current_org,
-        set_current_env,
-        set_current_org,
-    )
-
-    # The lock is the runtime's, keyed by the org and environment bound (``_rebuild_lock``).
-    org_token = set_current_org(org_id)
-    env_token = set_current_env(env)
-    try:
-        lock = _rebuild_lock()
-    finally:
-        reset_current_env(env_token)
-        reset_current_org(org_token)
-    async with lock:
-        # The pass of the last build published, started here if its build has not started it yet,
-        # and awaited either way: none of its writes meets the drop.
-        key = runtime_key(org_id, env)
-        build_after_answer.start(key)
-        running = build_after_answer.draining(key)
-        if running is not None:
-            await asyncio.wrap_future(running)
-        yield
-
-
 async def destroy_org(org_id: str) -> None:  # REQ-1300, REQ-1312, REQ-2006
     """Remove an org whole: every environment's region stores, its control-plane rows, its schemas,
     role and ACL, and its cached runtimes. The caller has decided it goes -- delete_org after its
     confirmation, the demo sandbox reaper after the sandbox's idle expiry."""
+    from provisa.api import build_after_answer
     from provisa.api.demo_sandbox import record_ended
     from provisa.core.env_store import list_envs
     from provisa.core.environments import PROD
@@ -1305,9 +1268,9 @@ async def destroy_org(org_id: str) -> None:  # REQ-1300, REQ-1312, REQ-2006
     # dropped holding its runtime's rebuild lock once its after-answer pass has run (REQ-2006).
     for env in envs:
         if env != PROD:
-            async with _runtime_quiesced(org_id, env):
+            async with build_after_answer.quiesced(org_id, env):
                 await deprovision_org(_pool(), org_id, env=env)
-    async with _runtime_quiesced(org_id, PROD):
+    async with build_after_answer.quiesced(org_id, PROD):
         # REQ-1301: the registry view names the org's schema, and the schema's drop (CASCADE)
         # takes the view with it. Both happen in one transaction with the view made again without
         # the org, so no session ever finds it missing; deprovision_org then drops what else the

@@ -341,7 +341,8 @@
     "query": {
       "catalog_view_refused": "{{view}} ist eine Katalogsicht der Meta-Domäne und kann nicht in einer Anweisung zusammen mit einer Tabelle einer Datenquelle gelesen werden: Lesen Sie sie in zwei Anweisungen.",
       "engine_starting": "Die Abfrage-Engine {{engine}} startet noch, und diese Abfrage benötigt sie. Versuchen Sie es in Kürze erneut.",
-      "function_unsupported": "{{function}}() hat auf {{dialect}} keine Entsprechung."
+      "function_unsupported": "{{function}}() hat auf {{dialect}} keine Entsprechung.",
+      "audit_unavailable": "Die Abfrage wurde nicht ausgeführt: Ihr Audit-Datensatz konnte nicht gespeichert werden, und diese Bereitstellung führt keine Abfrage ohne ihn aus. Versuchen Sie es in Kürze erneut."
     },
     "replication": {
       "answer_not_json": "Die für das Replikat von {{table}} gelesene Antwort ist kein gültiges JSON: [{{content_type}}] {{cause}} (in den {{kib}} KiB vor Byte {{before_byte}} der Antwort).",
@@ -514,12 +515,6 @@
       "parameter_set_by_source": "Ein Parameter von '{{table}}' behält, was seine Quelle über ihn sagt: wie er die Quelle erreicht und ob die Quelle ihn verlangt, lässt sich nicht ändern. Ein Steward macht einen Parameter mit seinem Schalter „Erforderlich“ verpflichtend.",
       "logs_invalid": "Logs-Quelle {{source}}: {{error}}",
       "logs_path_refused": "Logs-Quelle {{source}}: {{reason}}",
-      "logs_saved_with_notes": "Quelle '{{source}}' gespeichert: {{notes}}",
-      "log_invalid": "Das Log der Quelle {{source}}: {{error}}",
-      "log_path_refused": "Das Log der Quelle {{source}}: {{reason}}",
-      "log_not_attached": "Das Log wurde nicht an die Quelle {{source}} angehängt: {{reason}}",
-      "log_attached": "Das Log von {{logs_source}} gehört jetzt zur Quelle {{source}}",
-      "table_log_invalid": "Tabelle '{{table}}': {{reason}}",
       "file_path_leaves_org": "Quelle {{source}}: {{path}} verlässt den Ordner der Organisation.",
       "relationship_alias_taken": "Der Alias '{{alias}}' ist bereits der Alias der Beziehung '{{relationship}}' von '{{table}}'",
       "relationship_ambiguous_table": "Der Tabellenname '{{table}}' ({{end}}) bezeichnet eine Tabelle in mehr als einer Quelle ({{sources}})",
@@ -578,7 +573,6 @@
       "incremental_no_change": "Die Codequelle hat keine @change-Funktion für {{table}}. Deklarieren Sie eine mit @change table={{table}}.",
       "incremental_needs_rebuild_every": "{{table}} wird inkrementell gepflegt und daher nach Zeitplan vollständig neu aufgebaut. Legen Sie unter „Vollständiger Neuaufbau alle“ fest, wie oft (in Sekunden).",
       "table_derived_from_function": "Die Tabelle '{{name}}' ist von einer Funktion abgeleitet: Sie wird entfernt, indem die Tabelle der Funktion ausgeschaltet wird, und ihre Spalten und Parameter werden an der Funktion bearbeitet",
-      "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus",
       "table_withdrawn": "Tabelle {{table}} zurückgezogen",
       "table_put_back": "Tabelle {{table}} wieder in Betrieb genommen",
       "source_withdrawn": "Quelle {{source}} zurückgezogen",
@@ -613,7 +607,14 @@
       "tags_at_registration": "Spalte {{column}}: Tags werden bei der Registrierung einer Tabelle gesetzt. Setzen oder entfernen Sie an einer registrierten Tabelle stattdessen das einzelne Tag.",
       "source_setting_null": "{{setting}} darf nicht null sein: Lassen Sie es weg, um den Wert der Quelle beizubehalten",
       "name_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Verwenden Sie einen anderen Namen.",
-      "source_column_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Um eine Quellspalte dieses Namens zu registrieren, geben Sie der Spalte einen Alias."
+      "source_column_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Um eine Quellspalte dieses Namens zu registrieren, geben Sie der Spalte einen Alias.",
+      "logs_saved_with_notes": "Quelle '{{source}}' gespeichert: {{notes}}",
+      "table_log_invalid": "Tabelle '{{table}}': {{reason}}",
+      "log_invalid": "Das Log der Quelle {{source}}: {{error}}",
+      "log_path_refused": "Das Log der Quelle {{source}}: {{reason}}",
+      "log_not_attached": "Das Log wurde nicht an die Quelle {{source}} angehängt: {{reason}}",
+      "log_attached": "Das Log von {{logs_source}} gehört jetzt zur Quelle {{source}}",
+      "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",

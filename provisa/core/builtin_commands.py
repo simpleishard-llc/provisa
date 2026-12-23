@@ -185,6 +185,12 @@ def _declared() -> tuple[dict, ...]:
     )
 
 
+@cache
+def shipped_kinds() -> dict[str, str]:
+    """Each command Provisa ships, by its registered name, to its implementation kind."""
+    return {f["name"]: f["impl_kind"] for f in _declared()}
+
+
 def is_system(command: dict) -> bool:
     """Whether ``command`` is one Provisa ships: listed marked system, its definition not editable."""
     return bool(command.get("system"))
