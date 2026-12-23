@@ -115,27 +115,36 @@ function actionsOf(children: ReactNode, path = ""): { key: string; action: React
 
 /**
  * An action as the (...) menu draws it. An icon action is named in the head only by its tip, so
- * here its name stands beside it; a text action already reads as its name. The name is a label of
- * the action, so a click on it runs the action.
+ * here its name stands beside it; a text action already reads as its name. A click on the name runs
+ * the action. The name does not wrap the action: a form the action opens stands in the menu beside
+ * it, and a click on that form's ground is not a click on the name.
  */
 function MenuAction({ children }: { children: ReactNode }) {
-  const ref = useRef<HTMLLabelElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const control = () => ref.current?.querySelector<HTMLElement>("button, a, [role='button']");
   const [name, setName] = useState("");
   // Read after every render: the action's label changes with what it does (Power on, Power off).
   useLayoutEffect(() => {
     const read = () => {
-      const control = ref.current?.querySelector<HTMLElement>("button, a, [role='button']");
-      const own = control?.textContent?.trim() ?? "";
-      const named = own === "" ? (control?.getAttribute("aria-label") ?? "") : "";
+      const own = control()?.textContent?.trim() ?? "";
+      const named = own === "" ? (control()?.getAttribute("aria-label") ?? "") : "";
       if (named !== name) setName(named);
     };
     read();
   });
   return (
-    <label ref={ref} className="panel-head-menu-action">
+    <div ref={ref} className="panel-head-menu-action">
       {children}
-      {name !== "" && <span aria-hidden>{name}</span>}
-    </label>
+      {name !== "" && (
+        <span
+          aria-hidden
+          className="panel-head-menu-action__name"
+          onClick={() => control()?.click()}
+        >
+          {name}
+        </span>
+      )}
+    </div>
   );
 }
 
