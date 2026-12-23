@@ -514,9 +514,19 @@ def _with_secret(tables: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict
 def test_no_write_returns_a_column_the_model_does_not_know(engine, write, read, hidden):
     gov = lambda: _gov(hidden=hidden, dialect=_dialect(engine))  # noqa: E731
     sql = f"{write} RETURNING {read}"
-    with pytest.raises(PermissionError, match=_NOT_READ):
-        apply_governance(sql, gov())
+    if " FROM hr.badge" not in write or read != "t.secret":
+        # Those rows are read as the role reads them: the engine finds no such column in them.
+        with pytest.raises(PermissionError, match=_NOT_READ):
+            apply_governance(sql, gov())
     assert _seen(engine, sql, gov(), _with_secret(_TABLES)) == "refused"
+
+
+def test_an_update_from_returns_the_row_as_the_role_reads_it(engine):
+    sql = f"{_WRITES['update from']} AND t.id = 2 RETURNING CAST(t AS text)"
+    [[row]] = engine.written(
+        apply_governance(sql, _gov(dialect=_dialect(engine))), _with_secret(_TABLES)
+    ).returned
+    assert "M" in row and "s2" not in row and "x2" not in row
 
 
 _NAMED_SECRET = "MERGE INTO sales.customer AS t USING {} AS secret ON t.id = secret.id "
@@ -626,6 +636,24 @@ def test_a_merge_reads_what_the_role_is_served(engine, merge, on_pg, on_duck, hi
             apply_governance(_ON + merge, gov)
         return
     assert [r[3] for r in _after(engine, _ON + merge, gov, _with_secret(_TABLES))] == expected
+
+
+@pytest.mark.parametrize("hidden", [True, False], ids=["column list", "no column list"])
+@pytest.mark.parametrize(
+    "merge",
+    [
+        "AND len(list_filter([1], t -> t.ssn = 'x2')) = 1 WHEN MATCHED THEN DELETE",
+        "WHEN MATCHED AND len(list_filter([1], T -> t.name = 's2')) = 1 THEN DELETE",
+        "WHEN MATCHED THEN UPDATE SET region = list_transform([1], t -> t.ssn)[1]",
+        "WHEN MATCHED THEN UPDATE SET region = 'z' RETURNING list_transform([1], t -> t.ssn)",
+    ],
+)
+def test_a_lambdas_parameter_does_not_hide_the_target(merge, hidden):
+    """DuckDB reads ``t.ssn`` as the relation's column, though ``t`` is the parameter too."""
+    gov = lambda: _gov(hidden=hidden, dialect="duckdb")  # noqa: E731
+    with pytest.raises(PermissionError, match="V003"):
+        apply_governance(_ON + merge, gov())
+    assert _seen(_Duck(), _ON + merge, gov(), _TABLES) == "refused"
 
 
 def test_a_schemas_function_is_called_where_postgresql_runs_the_write():

@@ -3900,12 +3900,13 @@ class _WriteReads:  # REQ-039
     def reads_nothing(self, node: exp.Expr, parts: list[exp.Expr]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
         """Whether the name ``parts`` is no column: a function's, named in its schema (on
         PostgreSQL ``x.f(...)`` is always one; DuckDB may read it as ``f(x, ...)``), or a
-        parameter of a lambda it stands in."""
+        parameter of a lambda it stands in, by itself: ``x.c`` is a relation's column before it
+        is a field of the parameter."""
         called = len(parts) > 1 and not isinstance(parts[1], (exp.Identifier, exp.Star))
         if called and (self.postgres or folded(parts[0].name) == "pg_catalog"):
             return True
         said = folded(parts[0].name)
-        within = node.find_ancestor(exp.Lambda)
+        within = node.find_ancestor(exp.Lambda) if len(parts) == 1 else None
         while within is not None and not self.postgres:
             call = within.parent
             if (
@@ -4112,10 +4113,10 @@ def _govern_returned_names(reads: _WriteReads, returning: exp.Returning) -> None
 def _judge_returned_reads(reads: _WriteReads, returning: exp.Returning) -> None:
     """Judge a RETURNING read over the rows written as the role reads them
     (:func:`_read_returned`), which leave out a faked column: refuse (V006) one that reads a
-    faked column of them, by name, by a star or by the whole row; and, outside a query, a name
-    the target registers no column by (V003)."""
+    faked column of them, by name, by a star or by the whole row; and, outside a query, an
+    unqualified name the target registers no column by (V003). Any other reads those rows, which
+    hold no column the role is not served."""
     gov_ctx, tid = reads.gov_ctx, reads.tid
-    _refuse_unnamed_reads(reads.write, returning)
     faked = [
         c
         for c, _ in gov_ctx.all_columns.get(tid, [])
@@ -4126,6 +4127,7 @@ def _judge_returned_reads(reads: _WriteReads, returning: exp.Returning) -> None:
     rows = {folded(_alias_for(reads.target)), folded(reads.target.name)}
     names = {form: c for c in faked for form in _forms_of(gov_ctx, tid, c)}
     if faked:
+        _refuse_unnamed_reads(reads.write, returning)
         names |= dict.fromkeys(rows, faked[0])
         for star in returning.find_all(exp.Star):
             if not isinstance(star.parent, exp.Column) and star.find_ancestor(exp.Query) is None:
@@ -4144,8 +4146,9 @@ def _judge_returned_reads(reads: _WriteReads, returning: exp.Returning) -> None:
         read = said[1] if ours else said[0]
         if read in names:
             _refuse_faked(tid, names[read], gov_ctx)
-        if (ours or len(parts) == 1) and node.find_ancestor(exp.Query) is reads.outer:
-            if read not in SERVED_WITH_EVERY_TABLE and not reads.target_registers(read):
+        if len(parts) == 1 and node.find_ancestor(exp.Query) is reads.outer:
+            known = read in rows or read in SERVED_WITH_EVERY_TABLE
+            if not known and not reads.target_registers(read):
                 raise PermissionError(f"[V003] Column {read!r} is not visible to this role")
 
 
