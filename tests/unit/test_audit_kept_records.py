@@ -462,12 +462,13 @@ def test_what_an_open_transaction_may_still_write_is_not_entered(control_plane, 
     db = control_plane.org()
     denied = _record(1, db=db, status_code=403, kind="denial")
     path = _kept(tmp_path, 0, [denied], db=db)
-    from provisa.audit.query_log import _APPEND, _row_batch
+    from provisa.audit.query_log import _APPEND, _log_batch, _sending
 
     with db.engine.connect() as conn:
         with conn.begin():
             row = {**denied.row(None, None)}
-            _last, transaction = conn.execute(_APPEND.params(**_row_batch([row]))).one()
+            with _sending(_log_batch([row])):
+                _last, transaction = conn.execute(_APPEND).one()
             _edit(path, lambda said: said.update(running=[int(transaction)]))
             writer = AuditWriter(
                 interval_s=0.01,

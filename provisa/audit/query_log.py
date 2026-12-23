@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import threading
@@ -45,6 +46,7 @@ from provisa.core import identity_caches
 from provisa.core.schema_org import query_audit_gap, query_audit_log, query_audit_start
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from datetime import datetime
 
     from sqlalchemy import Column, ColumnClause, Select, Subquery, Table
@@ -309,11 +311,16 @@ async def log_query(  # REQ-074, REQ-689
         )
 
 
+#: The batch a statement sends, read as it runs. ``Select.params`` would copy the whole statement for
+#: each batch, about as much CPU as all else the batch costs (REQ-2403).
+_sent: "ContextVar[str]" = ContextVar("provisa_audit_batch")
+
+
 def _batch(columns: "Sequence[Column[Any]]", *further: "ColumnClause[Any]") -> Any:
     """``json_to_recordset(:rows)`` with ``columns`` and ``further``: the rows of a batch, as one
     bound value."""
     return (
-        func.json_to_recordset(cast(bindparam("rows", type_=Text()), JSON))
+        func.json_to_recordset(cast(bindparam("rows", type_=Text(), callable_=_sent.get), JSON))
         .table_valued(
             *(
                 column(c.name, Text() if isinstance(c.type, LargeBinary) else c.type)
@@ -503,21 +510,32 @@ async def log_queries(pool: "Database", rows: list[dict]) -> None:  # REQ-074, R
     :mod:`provisa.audit.writer`): one prepared INSERT carrying every row (:func:`_append_statement`),
     one commit. Each row is already complete: query text encrypted, hash computed, ``logged_at``
     the time its statement finished, ``id`` its start's (REQ-2410) or None."""
-    await _write(pool, query_audit_log, _APPEND.params(**_row_batch(rows)))
+    with _sending(_log_batch(rows)):
+        await _write(pool, query_audit_log, _APPEND)
 
 
-def _row_batch(rows: list[dict]) -> dict[str, str]:
-    batch = [
+def _log_batch(rows: list[dict]) -> list[dict]:
+    return [
         {**_checked(row, ROW_KEYS, "query_audit_log"), "logged_at": row["logged_at"].isoformat()}
         for row in rows
     ]
-    return {"rows": json.dumps(batch)}
+
+
+@contextlib.contextmanager
+def _sending(batch: list[dict]) -> "Iterator[None]":
+    """Within the block ``batch`` is what a statement of :func:`_batch` sends."""
+    token = _sent.set(json.dumps(batch))
+    try:
+        yield
+    finally:
+        _sent.reset(token)
 
 
 async def log_kept(pool: "Database", rows: list[dict]) -> None:  # REQ-2410
     """Append the rows a process kept at its stop, less those the log holds already: one may have
     been committed as that process, or an earlier one entering them, was ended."""
-    await _write(pool, query_audit_log, _APPEND_ONCE.params(**_row_batch(rows)))
+    with _sending(_log_batch(rows)):
+        await _write(pool, query_audit_log, _APPEND_ONCE)
 
 
 async def name_erased(pool: "Database", user_id: str, tombstone: str, until: "datetime") -> None:
@@ -559,7 +577,8 @@ async def log_starts(pool: "Database", rows: list[dict]) -> list[int]:  # REQ-24
     ]
     async with pool.acquire() as conn:
         async with conn.transaction():
-            result = await conn.execute_core(_START.params(rows=json.dumps(batch)))
+            with _sending(batch):
+                result = await conn.execute_core(_START)
             if not rows:
                 await conn.execute_core(
                     select(func.pg_logical_emit_message(True, "provisa.audit", ""))
