@@ -101,6 +101,23 @@ class DevSource:
 
 
 @dataclass(frozen=True)
+class ServedCode:
+    """What an engine's attach of a dev-mode source's sidecar was made of: the code the sidecar
+    serves and the schemas it serves it in. The address is the source's own, and the rest of the
+    source's row (its mapping, its base URL) is no part of the attach."""
+
+    connector: CodeHost
+    org_id: str
+    source_id: str
+    content_hash: str
+    schemas: str
+
+    def stands(self) -> bool:
+        """Whether the schema build still names the source with this code in these schemas."""
+        return self.connector.served_code(self.org_id, self.source_id) == self
+
+
+@dataclass(frozen=True)
 class Target:
     """Where an engine's attach of a code source dials, and how: ``tls`` is the built host's
     identity (None for a dev-mode source's sidecar, reached in plain PostgreSQL)."""
@@ -226,6 +243,15 @@ class CodeHost:
         with _lock:
             return source_id in _DEV.get(self._key(_org()), {})
 
+    def served_code(self, org_id: str, source_id: str) -> ServedCode | None:
+        """What an attach of the organisation's dev-mode source is made of now; None for one the
+        schema build has not named."""
+        with _lock:
+            dev = _DEV.get(self._key(org_id), {}).get(source_id)
+        if dev is None:
+            return None
+        return ServedCode(self, org_id, source_id, dev.prepared.content_hash, dev.schemas)
+
     def dev_source(self, source_id: str) -> DevSource:
         org_id = _org()
         with _lock:
@@ -295,6 +321,8 @@ class DuckDBCodeHostConnector(CodeHost, Connector):
         return ProbeResult(True, "the postgres extension, loaded for every Postgres attach")
 
     def details(self, source: Any) -> dict:
+        # Read before the target: code named meanwhile is attached again, never taken for this.
+        served = self.served_code(_org(), source.id) if is_dev(source) else None
         at = self.target(source)
         if at.tls is None:
             security = "sslmode=disable"
@@ -315,6 +343,7 @@ class DuckDBCodeHostConnector(CodeHost, Connector):
                 dsn, alias, attach_option("TYPE", "postgres"), attach_option("READ_ONLY")
             ),
             "raw_alias": alias,
+            "served_code": served,
         }
 
 

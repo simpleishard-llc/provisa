@@ -189,8 +189,19 @@ def test_single_table_surfaces_get_plain_postgres_requests(
 # ------------------------------------------------------------------ through the client loop
 
 
+class _Clock:
+    """The loop's clock: it moves only when a request is answered, one second each, so a window of
+    n seconds is exactly n requests however slow the machine is."""
+
+    now = 0.0
+
+    def perf_counter(self) -> float:
+        return self.now
+
+
 class _Recorder:
     last: Any = None
+    clock: _Clock
 
     def __init__(self, ep: Any) -> None:
         self.sent: list[Any] = []
@@ -198,6 +209,7 @@ class _Recorder:
 
     def call(self, query: Any, role: str) -> tuple[int, int, bool | None]:
         self.sent.append(query)
+        self.clock.now += 1.0
         return 1, 1, None
 
     def close(self) -> None:
@@ -207,20 +219,34 @@ class _Recorder:
 def test_the_loop_sends_the_mix_and_records_what_it_sent(
     monkeypatch: pytest.MonkeyPatch, mix: contract_model.Setup
 ) -> None:
+    requests = 1000
+    clock = _Clock()
+    monkeypatch.setattr(ol, "time", clock)
+    monkeypatch.setattr(_Recorder, "clock", clock, raising=False)
     monkeypatch.setitem(ol.CLIENTS, "graphql", _Recorder)
     ep = ol.endpoints_from_setup(mix)
     go = threading.Event()
     go.set()
     ready: queue.Queue = queue.Queue()
     out: queue.Queue = queue.Queue()
-    ol._client_process("graphql", ep, 0, 1, 0.3, ready, go, out)  # noqa: SLF001
+    ol._client_process("graphql", ep, 0, 1, float(requests), ready, go, out)  # noqa: SLF001
     assert ready.get() is None
     records = out.get()["records"]
     sent = _Recorder.last.sent
-    assert len(records) > 200
+    # the generator's own sequence, whose proportions the tests above check, each recorded once
+    expected = _specs(mix, "graphql", requests, stream="graphql/0/0")
+    recorded = [r[1] for r in records]
+    assert recorded == expected
+    assert [s.repeat for s in recorded] == [s.repeat for s in expected]  # not part of equality
+    renderer = request_render.Renderer(mix)
+    warm = len(sent) - len(records)  # the warm-up requests are sent but not recorded
+    assert warm > 0
+    assert sent[warm:] == [renderer.render(s) for s in expected]
+    assert {r[0] for r in records} == {1.0}  # each record carries its own request's latency
     assert all(q.graphql is not None for q in sent)
     assert len({q.graphql for q in sent}) > 50  # a mix, not one request
-    summary = ol.summarize_requests(records, window_s=0.3)
+    summary = ol.summarize_requests(records, window_s=float(requests))
+    assert summary["requests"] == requests
     assert set(summary["by_source"]) >= {"bench-postgresql", "bench-clickhouse"}
     assert set(summary["by_route"]) == {"auto", "direct", "federated"}
     assert set(summary["by_repeat"]) == {"fresh", "repeat"}

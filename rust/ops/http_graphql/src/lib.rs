@@ -35,13 +35,13 @@ pub mod rate;
 pub use answer::{Answer, Outcome};
 #[cfg(unix)]
 pub use crate::core::{
-    Cancel, Client, Connection, Connections, Encoder, Fault, Part, Pending, Recorder, Run, Said, Started, Statements,
+    Cancel, Client, Connection, Connections, Encoder, Fault, Judges, Part, Pending, Recorder, Replica, Run, Said, Started, Statements,
     Thrown, Unwritten, Writing,
 };
 #[cfg(unix)]
 pub use front::{
-    Adapter, Cached, CachedTimes, Field, Front, HitHeaders, LogLine, Org, Rate, Reads, Secured, Seen, Served, Tracer,
-    RATE_WINDOW_S,
+    Adapter, Cached, CachedTimes, Field, Front, LogLine, Org, Rate, Reads, Secured, Seen, Served, Tracer,
+    ValuedHeaders, RATE_WINDOW_S,
 };
 #[cfg(unix)]
 pub use http::{next, Ask, Next, FAILURE_HEADER};

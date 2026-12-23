@@ -804,6 +804,7 @@ dependencies = [
  "json_encoder",
  "ops_audit",
  "ops_bind",
+ "ops_freshness",
  "ops_pgexec",
  "ops_plans",
  "ops_redis",
