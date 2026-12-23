@@ -163,7 +163,7 @@ async def projected_keys_of(
     out: dict[int, dict[str, tuple[int, str]]] = {table_id: {} for table_id in table_ids}
     if not table_ids:
         return out
-    views = {
+    asked = {
         r.id: r
         for r in (
             await conn.execute_core(
@@ -174,8 +174,9 @@ async def projected_keys_of(
                 ).where(registered_tables.c.id.in_(table_ids))
             )
         ).fetchall()
-        if r.view_sql
     }
+    # A table that is not registered has no row here: refused, never read as one with no keys.
+    views = {table_id: asked[table_id] for table_id in out if asked[table_id].view_sql}
     if not views:
         return out
     own = await _columns_of(conn, views)

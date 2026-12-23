@@ -187,13 +187,18 @@ def _result_of(stmt, empty):
     """``empty`` for a statement, except the reads of the saved table's own row (its key is asked
     for, so the row exists). The table is no view: it has no definition (view_sql), so it
     projects no key of another table (class_identifiers.projected_keys)."""
-    if str(stmt).startswith("SELECT registered_tables.id, registered_tables.unique_constraints"):
-        # class_identifiers.table_identifiers_of: the table declares no unique constraint
+    if str(stmt).startswith(
+        (
+            "SELECT registered_tables.id, registered_tables.unique_constraints",
+            "SELECT registered_tables.id, registered_tables.view_sql",
+        )
+    ):
+        # class_identifiers.table_identifiers_of: it declares no unique constraint either
         own = MagicMock()
-        own.fetchall.return_value = [SimpleNamespace(id=1, unique_constraints=[])]
+        own.fetchall.return_value = [
+            SimpleNamespace(id=1, unique_constraints=[], view_sql=None, domain_id="default")
+        ]
         return own
-    if str(stmt).startswith("SELECT registered_tables.id, registered_tables.view_sql"):
-        return empty  # class_identifiers.projected_keys_of: no view among those asked for
     if str(stmt).startswith("SELECT sources.type"):
         # REQ-1375: the first registration asks its source's type for the tags it supplies; a
         # postgresql source supplies none.

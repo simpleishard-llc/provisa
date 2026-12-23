@@ -110,11 +110,16 @@ class _Conn:
         res.fetchone.return_value = row if registered else None
         # class_identifiers.table_identifiers_of: neither table declares a unique constraint.
         identified = str(stmt).startswith(
-            "SELECT registered_tables.id, registered_tables.unique_constraints"
+            (
+                "SELECT registered_tables.id, registered_tables.unique_constraints",
+                "SELECT registered_tables.id, registered_tables.view_sql",
+            )
         )
-        res.fetchall.return_value = (
-            [SimpleNamespace(id=i, unique_constraints=[]) for i in (1, 2)] if identified else []
-        )
+        own = [
+            SimpleNamespace(id=i, unique_constraints=[], view_sql=None, domain_id="src1")
+            for i in (1, 2)
+        ]
+        res.fetchall.return_value = own if identified else []
         return res
 
 
