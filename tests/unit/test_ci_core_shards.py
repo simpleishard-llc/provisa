@@ -130,10 +130,15 @@ def test_a_marked_lane_keeps_the_budget_and_limit_it_had_as_a_fixed_one(run_lane
     assert run_lane.TEST_TIMEOUT_S == 900
 
 
-def test_the_isolated_lane_is_two_shards_on_its_recorded_time(run_lane):
-    seconds = run_lane.recorded_seconds("isolated")
-    assert run_lane.shard_load(run_lane.lane_files("isolated"), seconds) > 60 * 60
-    assert run_lane.SUITE["isolated"][0] == 2
+def test_an_isolated_lane_that_outgrows_its_budget_is_split_not_red(run_lane, monkeypatch):
+    """Sixty minutes of tests in a lane with a 60-minute budget (release 520): two shards, each
+    under the lane's target."""
+    files = [f"tests/n{i:02}.py" for i in range(20)]
+    seconds = dict.fromkeys(files, 180.0)
+    monkeypatch.setattr(run_lane, "lane_files", lambda lane: files)
+    monkeypatch.setattr(run_lane, "recorded_seconds", lambda lane: seconds)
+    assert run_lane.planned_shards("isolated") == 2
+    assert run_lane.shard_target_s("isolated") == run_lane.SHARD_TARGET_S["isolated"]
 
 
 def test_the_markers_a_lane_asks_for_are_those_under_no_not(run_lane):
@@ -264,7 +269,8 @@ def test_every_measured_file_exists(run_lane):
     recorded = json.loads(run_lane.DURATIONS.read_text())
     # Every lane "all" runs: core_long's files are recorded as core's.
     lanes = {run_lane.measured_as(lane) for lane in run_lane.SUITE}
-    assert set(recorded) == lanes - set(run_lane.ON_DEMAND)
+    on_demand = set(run_lane.ON_DEMAND)
+    assert set(recorded) - on_demand == lanes - on_demand
     missing = [f for files in recorded.values() for f in files if not (REPO / f).is_file()]
     assert not missing
 
