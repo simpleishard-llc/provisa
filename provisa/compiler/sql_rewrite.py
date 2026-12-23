@@ -457,9 +457,9 @@ def make_semantic_sql(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
     return _renamed(tree, context_derived(ctx, "physical_to_semantic", _physical_to_semantic))
 
 
-def _from_entries(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """The relations ``node`` (a SELECT, UPDATE or DELETE) names in its own FROM, JOINs (those
-    hung on a joined relation too), target and USING -- never a nested query's."""
+def _from_sources(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """What ``node`` (a SELECT, UPDATE or DELETE) reads in its own FROM, JOINs (those hung on a
+    joined relation too), target and USING -- never a nested query's."""
     entries = [node.this] if isinstance(node, (exp.Update, exp.Delete)) else []
     from_ = node.args.get("from_")
     if from_ is not None:
@@ -468,7 +468,12 @@ def _from_entries(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPr
     entries.extend(node.args.get("using") or [])
     for entry in entries:  # read as it grows: a joined relation may carry JOINs of its own
         entries.extend(j.this for j in entry.args.get("joins") or [])
-    return [e for e in entries if isinstance(e, (exp.Table, exp.Subquery))]
+    return entries
+
+
+def _from_entries(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """The tables and derived tables of :func:`_from_sources`."""
+    return [e for e in _from_sources(node) if isinstance(e, (exp.Table, exp.Subquery))]
 
 
 def _scopes_naming(col: exp.Column) -> Iterator[list[exp.Expr]]:  # REQ-2204
@@ -510,6 +515,21 @@ def _spell_as(col: exp.Column, entry: exp.Expr) -> None:  # REQ-2204
     ident = _exposed_ident(entry)
     if ident is not None and ident.name != col.table:
         col.set("table", ident.copy())
+
+
+def _reads_an_unquoted_name(col: exp.Column) -> bool:  # REQ-2204
+    """Whether what ``col``'s table name reads, in the nearest scope with that name, is read by an
+    unquoted one that :func:`normalized_tables` leaves so: a CTE's, a VALUES', a function's. (A
+    derived table's it quotes with its references.)"""
+    said = col.table.lower()
+    scope = col.find_ancestor(exp.Select, exp.Update, exp.Delete)
+    while scope is not None:
+        for source in _from_sources(scope):
+            ident = _exposed_ident(source)
+            if ident is not None and ident.name.lower() == said:
+                return not (ident.quoted or isinstance(source, exp.Subquery))
+        scope = scope.find_ancestor(exp.Select, exp.Update, exp.Delete)
+    return False
 
 
 def _same_named_tables(  # REQ-2204
@@ -943,7 +963,13 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
 
     for col in tree.find_all(exp.Column):
         tbl_id = col.args.get("table")
-        if isinstance(tbl_id, exp.Identifier) and tbl_id.this in quoted_aliases:
+        if (
+            isinstance(tbl_id, exp.Identifier)
+            and tbl_id.this in quoted_aliases
+            # Quoted, a name not in lower case no longer reads a CTE's unquoted one but an outer
+            # table's. In lower case the two are one name.
+            and (_ident_name(tbl_id) == tbl_id.name or not _reads_an_unquoted_name(col))
+        ):
             tbl_id.set("quoted", True)
     # A derived table under one of those names -- governance's relation in a table's place keeps
     # the statement's alias (stage2, governed_relation.read_name) -- is bound by the

@@ -480,3 +480,25 @@ def test_a_hidden_column_is_refused_in_any_spelling_of_its_table(said, table):
 def test_a_name_no_outer_query_has_is_left_as_written(said):
     sql = f"SELECT {said}.id FROM sales.Customer"
     assert _bound(sql).sql(dialect="postgres") == sql
+
+
+@pytest.mark.parametrize("governed", [False, True], ids=["lowered", "governed"])
+@pytest.mark.parametrize(
+    "inner", ["kept", "other Kept", "other AS kept", "(VALUES (1)) AS kept(id)"]
+)
+def test_a_reference_to_an_unquoted_name_stays_unquoted(inner, governed):
+    """The outer table is read as ``"Kept"``; quoted so too, the inner reference would read it."""
+    ctx = _ctx(_SCHEMAS[0])
+    sql = (
+        "WITH kept AS (SELECT 1 AS id), other AS (SELECT 1 AS id) "
+        "SELECT Kept.id FROM sales.customer Kept "
+        f"WHERE EXISTS (SELECT 1 FROM {inner} WHERE Kept.id = 1)"
+    )
+    if governed:
+        sql = apply_governance(sql, _gov(ctx))
+    tree = sqlglot.parse_one(rewrite_semantic_to_physical(sql, ctx), read="postgres")
+    exists = tree.find(exp.Exists)
+    outer = tree.args["from_"].this.args["alias"].this
+    assert exists is not None and outer.quoted
+    assert tree.expressions[0].find(exp.Column).args["table"] == outer
+    assert not exists.this.args["where"].this.this.args["table"].quoted
