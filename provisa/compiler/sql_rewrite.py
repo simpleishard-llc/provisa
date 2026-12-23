@@ -471,13 +471,16 @@ def _from_entries(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPr
     return [e for e in entries if isinstance(e, (exp.Table, exp.Subquery))]
 
 
-def _entries_named(col: exp.Column) -> list[exp.Expr]:  # REQ-2204
-    """The relations ``col``'s table name names: those of that name in the nearest scope with one."""
+def _entries_named(col: exp.Column, *, any_case: bool = False) -> list[exp.Expr]:  # REQ-2204
+    """The relations ``col``'s table name names: those of that name in the nearest scope with one,
+    compared as written, or without letter case (``any_case``)."""
     scope = col.find_ancestor(exp.Select, exp.Update, exp.Delete)
     while scope is not None:
-        entries = _from_entries(scope)
-        named = [e for e in entries if e.alias_or_name == col.table] or [
-            e for e in entries if e.alias_or_name.lower() == col.table.lower()
+        named = [
+            e
+            for e in _from_entries(scope)
+            if e.alias_or_name == col.table
+            or (any_case and e.alias_or_name.lower() == col.table.lower())
         ]
         if named:
             return named
@@ -489,11 +492,13 @@ def _same_named_tables(  # REQ-2204
     tree: exp.Expr, columns: list[exp.Column], tables: list[exp.Table]
 ) -> dict[int, str]:
     """The name to read each table by (by node id) where one FROM reads several unaliased tables
-    of one name, told apart by schema (``sales.customer JOIN hr.customer``): one the statement
-    uses nowhere, but a write's target keeps its own. PostgreSQL reads such a FROM; under one name
+    of one name, told apart by schema (``sales.customer JOIN hr.customer``): its schema and name
+    (``sales_customer``, which a refusal of its column then says), numbered where the statement
+    uses that already; but a write's target keeps its own. PostgreSQL reads such a FROM; under one name
     every engine refuses it. One PostgreSQL refuses is left as written, for the engine to refuse:
     the same table twice, a CTE, derived table or alias of that name beside it, or a column
-    qualified by the bare name, which is either table's."""
+    qualified by the bare name, which is either table's. Names are compared without letter case, as
+    the model and DuckDB read them."""
     schemas: dict[str, set[tuple[str, str]]] = {}
     for table in tables:
         if not table.alias:
@@ -524,7 +529,7 @@ def _same_named_tables(  # REQ-2204
         id(entry)
         for col in columns
         if col.table and col.args.get("db") is None
-        for entry in _entries_named(col)
+        for entry in _entries_named(col, any_case=True)
     }
     taken = {identifier.name.lower() for identifier in tree.find_all(exp.Identifier)}
     names: dict[int, str] = {}
@@ -535,7 +540,10 @@ def _same_named_tables(  # REQ-2204
             if isinstance(entry.parent, (exp.Update, exp.Delete)) and entry.arg_key == "this":
                 names[id(entry)] = entry.name
                 continue
-            names[id(entry)] = find_new_name(taken, "joined")
+            said = "_".join(entry.text(k) for k in ("catalog", "db", "this") if entry.text(k))
+            # Short of the 63 bytes PostgreSQL cuts a name at, so no two are cut to one.
+            said = said.lower().encode()[:50].decode(errors="ignore")
+            names[id(entry)] = find_new_name(taken, said)
             taken.add(names[id(entry)])
     return names
 
@@ -571,8 +579,8 @@ def bind_schema_qualified_columns(tree: exp.Expr) -> None:  # REQ-2204
             for e in named
             if isinstance(e, exp.Table)
             and not e.alias
-            and e.db.lower() == db.name.lower()
-            and (catalog is None or e.catalog.lower() == catalog.name.lower())
+            and e.db == db.name
+            and (catalog is None or e.catalog == catalog.name)
         ]
         if len(read) != 1 or (len(named) > 1 and id(read[0]) not in names):
             continue

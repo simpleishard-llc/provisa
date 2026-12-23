@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: cd07f5dd-a2d3-42ee-a7ba-42ca844c7ddc
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -16,12 +17,14 @@ import duckdb
 import pytest
 import sqlglot
 import sqlglot.expressions as exp
+from sqlglot.errors import OptimizeError
 
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_rewrite import bind_schema_qualified_columns
 from provisa.compiler.sql_types import JoinMeta, TableMeta
 from provisa.compiler.stage2 import GovernanceContext, context_table_map
 from tests.sql_text import apply_governance, rewrite_semantic_to_physical, validate_sql
+from tests.unit.test_governed_plan_stages import pipeline  # noqa: F401
 
 _JOIN = "FROM sales.customer JOIN hr.customer ON sales.customer.id = hr.customer.id"
 #: Each domain's physical schema: the domain's own name, or another.
@@ -131,6 +134,7 @@ def test_a_table_hidden_columns_stay_hidden_on_its_own_side():
         f"SELECT customer.name {_JOIN}",
         # The nearest scope decides: never the outer query's customer.
         f"SELECT (SELECT customer.name {_JOIN}) FROM sales.customer",
+        f"SELECT (SELECT Customer.name {_JOIN}) FROM sales.Customer",
         "SELECT sales.customer.name FROM sales.customer JOIN sales.customer ON true",
     ],
 )
@@ -143,9 +147,11 @@ def test_a_reference_to_either_table_is_still_refused(sql, governed):
         _run(rewrite_semantic_to_physical(sql, ctx), _SCHEMAS[0])
 
 
-def _refused(sql: str, ctx: CompilationContext, gov: GovernanceContext) -> list[str]:
-    role = {"id": "reader", "capabilities": [], "domain_access": ["*"]}
-    return [v.code for v in validate_sql(sql, ctx, gov, role, [])]
+def _refused(
+    sql: str, ctx: CompilationContext, gov: GovernanceContext, domains: tuple[str, ...] = ("*",)
+) -> list[tuple[str, str]]:
+    role = {"id": "reader", "capabilities": [], "domain_access": list(domains)}
+    return [(v.code, v.message) for v in validate_sql(sql, ctx, gov, role, [])]
 
 
 def _related(ctx: CompilationContext) -> CompilationContext:
@@ -163,20 +169,127 @@ def _related(ctx: CompilationContext) -> CompilationContext:
     return ctx
 
 
-@pytest.mark.parametrize(("shown", "hidden"), [("hr", "sales"), ("sales", "hr")])
-def test_a_column_is_judged_by_the_table_of_its_schema(shown, hidden):
+#: The join with either table first, and what each table is read by: unaliased, and aliased.
+_ORDERS = [("sales", "hr"), ("hr", "sales")]
+
+
+def _forms(select: str, first: str, second: str) -> tuple[str, str]:
+    """``select`` over the join of the two tables, unaliased and aliased; ``{sales}`` and ``{hr}``
+    stand for the name each table is read by. The aliases are the names the unaliased form is
+    given, so the two are refused in the same words."""
+    plain = {d: f"{d}.customer" for d in (first, second)}
+    aliased = {"sales": "sales_customer", "hr": "hr_customer"}
+    on = "{sales}.id = {hr}.id"
+    return (
+        f"SELECT {select} FROM {first}.customer JOIN {second}.customer ON {on}".format(**plain),
+        f"SELECT {select} FROM {first}.customer {aliased[first]} "
+        f"JOIN {second}.customer {aliased[second]} ON {on}".format(**aliased),
+    )
+
+
+@pytest.mark.parametrize(("first", "second"), _ORDERS)
+@pytest.mark.parametrize(("shown", "hidden"), _ORDERS)
+@pytest.mark.parametrize("read", ["{%s}.name", "upper({%s}.name)", "1 AS one, {%s}.name AS id"])
+def test_a_hidden_column_is_refused_at_its_own_table(read, shown, hidden, first, second):
     ctx = _related(_ctx(_SCHEMAS[0]))
     gov = _gov(ctx)
     gov.visible_columns[{"sales": 1, "hr": 2}[hidden]] = frozenset({"id"})
-    assert _refused(f"SELECT {shown}.customer.name {_JOIN}", ctx, gov) == []
-    assert _refused(f"SELECT {hidden}.customer.name {_JOIN}", ctx, gov) == ["V003"]
+    plain, aliased = _forms(read % hidden, first, second)
+    refused = _refused(plain, ctx, gov)
+    assert [code for code, _ in refused] == ["V003"]
+    assert refused == _refused(aliased, ctx, gov)
+    for sql in _forms(read % shown, first, second):
+        assert _refused(sql, ctx, gov) == []
 
 
-def test_the_join_is_judged_as_one_of_the_two_tables():
-    ctx = _ctx(_SCHEMAS[0])
-    assert _refused(f"SELECT sales.customer.name {_JOIN}", ctx, _gov(ctx)) == ["V002"]
+@pytest.mark.parametrize(("first", "second"), _ORDERS)
+def test_a_table_outside_the_roles_domains_is_refused(first, second):
+    """V001 judges the FROM table; a joined one is reached along its relationship."""
     ctx = _related(_ctx(_SCHEMAS[0]))
-    assert _refused(f"SELECT sales.customer.name {_JOIN}", ctx, _gov(ctx)) == []
+    gov = _gov(ctx)
+    plain, aliased = _forms("{%s}.name" % second, first, second)
+    refused = _refused(plain, ctx, gov, (second,))
+    assert [code for code, _ in refused] == ["V001"]
+    assert f"{first}.customer" in refused[0][1]
+    assert refused == _refused(aliased, ctx, gov, (second,))
+    assert _refused(plain, ctx, gov, (first,)) == _refused(aliased, ctx, gov, (first,)) == []
+
+
+@pytest.mark.parametrize(("first", "second"), _ORDERS)
+@pytest.mark.parametrize(("granted", "withheld"), _ORDERS)
+@pytest.mark.parametrize("read", _ORDERS[0])
+def test_a_table_the_role_is_not_given_is_refused(read, granted, withheld, first, second):
+    ctx = _ctx(_SCHEMAS[0])
+    del ctx.tables[f"{withheld}__customer"]
+    gov = _gov(ctx)
+    plain, aliased = _forms("{%s}.name" % read, first, second)
+    refused = _refused(plain, ctx, gov)
+    assert "V003" in [code for code, _ in refused]
+    assert any(f"{withheld}_customer" in message for _, message in refused)
+    assert not any(f"{granted}_customer" in message for _, message in refused)
+    assert refused == _refused(aliased, ctx, gov)
+
+
+@pytest.mark.parametrize(("first", "second"), _ORDERS)
+def test_an_unapproved_join_is_refused(first, second):
+    ctx = _ctx(_SCHEMAS[0])
+    plain, aliased = _forms("{sales}.name", first, second)
+    refused = _refused(plain, ctx, _gov(ctx))
+    assert [code for code, _ in refused] == ["V002"]
+    assert refused == _refused(aliased, ctx, _gov(ctx))
+    ctx = _related(_ctx(_SCHEMAS[0]))
+    assert _refused(plain, ctx, _gov(ctx)) == _refused(aliased, ctx, _gov(ctx)) == []
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT t.name FROM sales.customer t JOIN hr.customer t ON t.id = t.id",
+        "SELECT t.id FROM sales.customer t JOIN hr.badge t ON t.id = t.id",
+        "SELECT sales.customer.name FROM sales.customer "
+        "JOIN hr.badge customer ON sales.customer.id = customer.id",
+        f"SELECT customer.name {_JOIN}",
+        "SELECT sales.customer.name FROM sales.customer JOIN sales.customer ON true",
+    ],
+)
+def test_one_name_for_two_relations_is_still_refused(sql):
+    ctx = _related(_ctx(_SCHEMAS[0]))
+    with pytest.raises(OptimizeError, match="Alias already used"):
+        _refused(sql, ctx, _gov(ctx))
+
+
+def test_validating_leaves_the_statement_as_it_was():
+    ctx = _related(_ctx(_SCHEMAS[0]))
+    tree = sqlglot.parse_one(f"SELECT sales.customer.name {_JOIN}", read="postgres")
+    before = tree.copy()
+    role = {"id": "reader", "capabilities": [], "domain_access": ["*"]}
+    assert validate_sql(tree, ctx, _gov(ctx), role, []) == []
+    assert tree == before
+
+
+async def test_the_pipeline_reads_each_table_for_its_own_references(pipeline):  # noqa: F811
+    """The whole way a client's statement goes: validated, governed, and lowered for its source."""
+    state = pipeline.state
+    ctx = _related(_ctx(_SCHEMAS[1]))
+    state.contexts = {"analyst": ctx}
+    state.tables = [
+        {
+            "id": meta.table_id,
+            "source_id": meta.source_id,
+            "domain_id": meta.domain_id,
+            "schema_name": meta.schema_name,
+            "table_name": meta.table_name,
+            "columns": [
+                {"column_name": name, "data_type": kind, "visible_to": ["analyst"]}
+                for name, kind in _gov(ctx).all_columns[meta.table_id]
+            ],
+        }
+        for meta in ctx.tables.values()
+    ]
+    plan = await pipeline.mod._govern_and_route(
+        f"SELECT sales.customer.name, hr.customer.name {_JOIN}", "analyst"
+    )
+    assert _run(rewrite_semantic_to_physical(plan.sql, ctx), _SCHEMAS[1]) == [("s2", "h2")]
 
 
 def _bound(sql: str) -> exp.Expr:
@@ -186,10 +299,15 @@ def _bound(sql: str) -> exp.Expr:
 
 
 def test_the_names_given_are_used_nowhere_else_in_the_statement():
-    tree = _bound(f"SELECT sales.customer.joined, hr.customer.joined_2 {_JOIN}")
+    tree = _bound(f"SELECT sales.customer.Sales_Customer, hr.customer.id AS hr_customer {_JOIN}")
+    assert [t.alias for t in tree.find_all(exp.Table)] == ["sales_customer_2", "hr_customer_2"]
+
+
+def test_the_names_given_differ_within_the_length_postgresql_keeps():
+    schema = "\u00e9" * 60
+    tree = _bound(f'SELECT 1 FROM "{schema}a".customer JOIN "{schema}b".customer ON true')
     aliases = [t.alias for t in tree.find_all(exp.Table)]
-    assert len(set(aliases)) == 2
-    assert not {"", "joined", "joined_2", "customer", "sales", "hr"} & set(aliases)
+    assert len({a.encode()[:63] for a in aliases}) == 2
 
 
 def test_a_write_keeps_its_targets_name():
@@ -206,3 +324,11 @@ def test_a_write_keeps_its_targets_name():
 def test_a_cte_of_the_same_name_is_left_as_written():
     sql = "WITH customer AS (SELECT 1 AS id) SELECT 1 FROM customer JOIN hr.customer ON TRUE"
     assert _bound(sql).sql(dialect="postgres") == sql
+
+
+def test_a_quoted_schema_names_only_the_table_written_so():
+    tree = _bound('SELECT "Sales".customer.name, sales.customer.name FROM "Sales".customer')
+    assert [c.sql(dialect="postgres") for c in tree.expressions] == [
+        "customer.name",
+        "sales.customer.name",
+    ]
