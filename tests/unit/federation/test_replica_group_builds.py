@@ -298,7 +298,7 @@ def in_place(group, monkeypatch):
 
     loader = app_wiring.build_adapter_loaders(None, None)["openapi"]
     loader.replica_unit_source = make
-    loader.replica_key_columns = cm.key_columns
+    loader.replica_key_columns = lambda _source, table: cm.key_columns(table)
     loader.replica_stamp_column = cm.LANDED_AT
 
     async def record_partial(conn, key, **kw):

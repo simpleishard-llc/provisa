@@ -38,6 +38,7 @@ from provisa.core.source_registry import (
     _PG_WIRE_TYPES,
 )
 from provisa.core.source_type_descriptor import dialects
+from provisa.core.table_log import TableLog, problem as table_log_problem
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.core.regions import (
     OrgRegion,
@@ -2437,6 +2438,10 @@ class Table(
     # is its alias), by Hasura's custom_root_fields key (naming.CUSTOM_ROOT_FIELDS): a table
     # served in a Hasura preset serves each under that exact name. Empty = none set.
     root_fields: dict[str, str] = Field(default_factory=dict)
+    # REQ-2451: the log the table holds -- its kind, the source it describes, and which of its
+    # columns give the common views' values. None: not a log, or a Logs source's own table, whose
+    # log says it (logs.settings.log_held_by).
+    log: TableLog | None = None
     # REQ-1375, REQ-2282: the tags its source supplies for the table that were removed from it
     # (Column.removed_source_tags for a column's).
     removed_source_tags: list[str] = Field(default_factory=list)
@@ -2851,6 +2856,14 @@ class Table(
                 f"table {self.table_name!r}: root_fields names {unknown}; a table keeps a custom "
                 f"name for {', '.join(CUSTOM_ROOT_FIELDS)} (its select is its alias)"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_log(self) -> "Table":  # REQ-2451
+        if self.log is not None:
+            why = table_log_problem(self.log, [c.name for c in self.columns])
+            if why is not None:
+                raise ValueError(f"table {self.table_name!r}: {why}")
         return self
 
     @model_validator(mode="after")

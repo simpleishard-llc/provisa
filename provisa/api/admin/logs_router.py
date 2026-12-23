@@ -20,6 +20,7 @@ from provisa.api.errors import ApiError
 from provisa.logparse import catalog
 from provisa.logs import preview as logs_preview
 from provisa.logs import settings as logs_settings
+from provisa.logs.presets import preset_catalog
 from provisa.logs.roots import LogPathRefused
 
 router = APIRouter(prefix="/admin/logs", tags=["admin", "sources"])
@@ -29,14 +30,14 @@ PREVIEW_ROWS = 20
 
 
 class PreviewBody(BaseModel):
-    #: The source's settings, as its mapping states them.
+    #: One log's settings, as its source's mapping states them.
     mapping: dict[str, Any]
 
 
 @router.get("/formats")
 async def formats(request: Request) -> dict:
     require_capability_request(request, "source_registration")
-    return {"formats": catalog()}
+    return {"formats": catalog(), "presets": preset_catalog()}
 
 
 @router.post("/preview")
@@ -46,7 +47,34 @@ async def preview(request: Request, body: PreviewBody) -> dict:
         settings = logs_settings.parse(body.mapping)
     except logs_settings.InvalidLogsSource as invalid:
         raise ApiError(400, "logs.invalid", str(invalid), None, error=str(invalid)) from None
+    from provisa.core.secrets_store import bound_to_request_org
+
+    async with bound_to_request_org():
+        if settings.via is not None:
+            return await _via_preview(settings)
+        try:
+            return await asyncio.to_thread(logs_preview.preview, settings, PREVIEW_ROWS)
+        except logs_settings.InvalidLogsSource as invalid:
+            raise ApiError(400, "logs.invalid", str(invalid), None, error=str(invalid)) from None
+        except LogPathRefused as refused:
+            raise ApiError(
+                403, "logs.path_refused", str(refused), None, reason=str(refused)
+            ) from None
+
+
+async def _via_preview(settings: logs_settings.LogsSettings) -> dict:
+    """The columns and the first rows of a log a registered source keeps (REQ-2451)."""
+    from provisa.api.app import state
+    from provisa.federation.registry_view import registered_sources
+    from provisa.logs.via import LogUnreadable, ViaLog
+
+    holder = next((s for s in await registered_sources(state) if s.id == settings.via), None)
+    if holder is None:
+        reason = f"no source {settings.via} is registered to read it via"
+        raise ApiError(400, "logs.invalid", reason, None, error=reason)
     try:
-        return await asyncio.to_thread(logs_preview.preview, settings, PREVIEW_ROWS)
-    except LogPathRefused as refused:
-        raise ApiError(403, "logs.path_refused", str(refused), None, reason=str(refused)) from None
+        rows = await ViaLog(state, settings.preset or "", holder, settings).sample(PREVIEW_ROWS)
+    except LogUnreadable as unreadable:
+        reason = str(unreadable)
+        raise ApiError(400, "logs.invalid", reason, None, error=reason) from None
+    return logs_preview.answer([], logs_preview.columns(settings), rows)

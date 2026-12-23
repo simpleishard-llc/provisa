@@ -30,6 +30,7 @@ from provisa.api.admin.types import MutationResult
 from provisa.core.schema_org import registered_tables, roles, sources
 
 if TYPE_CHECKING:
+    from provisa.core.table_log import TableLog
     from provisa.api.admin.types import (
         RLSRuleInput,
         RoleTtlInput,
@@ -308,6 +309,40 @@ def null_refused(name: str) -> MutationResult:
     )
 
 
+async def _table_log(
+    conn: "Connection", given: "dict[str, Any] | None", model: "Table"
+) -> "TableLog | None":  # REQ-2451
+    """The log ``given`` says the table holds, checked against its columns and the registered
+    sources; None takes it away. Raises TableSaveRefused for one it cannot hold."""
+    from pydantic import ValidationError
+
+    from provisa.core.repositories import source as source_repo
+    from provisa.core.table_log import TableLog, problem
+
+    def refused(reason: str) -> TableSaveRefused:
+        return TableSaveRefused(
+            MutationResult(
+                success=False,
+                message=f"Table {model.table_name!r}: {reason}",
+                code="schema.table_log_invalid",
+                params={"table": model.table_name, "reason": reason},
+            )
+        )
+
+    if given is None:
+        return None
+    try:
+        log = TableLog.model_validate(given)
+    except ValidationError as exc:
+        raise refused("; ".join(str(e["msg"]) for e in exc.errors())) from exc
+    why = problem(log, [c.name for c in model.columns])
+    if why is not None:
+        raise refused(why)
+    if log.describes is not None and await source_repo.get(conn, log.describes) is None:
+        raise refused(f"no source {log.describes} is registered for the log to describe")
+    return log
+
+
 async def with_carried_settings(
     info: Any, conn: "Connection", inp: "TableInput", model: "Table"
 ) -> "Table":
@@ -342,6 +377,8 @@ async def with_carried_settings(
         if refusal is not None:
             raise TableSaveRefused(refusal)
         updates["root_fields"] = root_fields
+    if carried(inp.log):
+        updates["log"] = await _table_log(conn, inp.log, model)  # REQ-2451
     if carried(inp.approval_hook):
         if inp.approval_hook is None:
             raise TableSaveRefused(null_refused("approvalHook"))
@@ -413,8 +450,8 @@ async def keep_uncarried(conn: "Connection", inp: "TableInput", model: "Table") 
     return kept.model_copy(
         update={
             name: getattr(model, name)
-            # REQ-2074, REQ-627, REQ-204
-            for name in ("write_grants", "root_fields", "approval_hook")
+            # REQ-2074, REQ-627, REQ-204, REQ-2451
+            for name in ("write_grants", "root_fields", "approval_hook", "log")
             if carried(getattr(inp, name))
         }
     )
