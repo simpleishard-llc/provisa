@@ -20,6 +20,7 @@ import logging
 
 import pytest
 
+from provisa.api import app_rebuild
 from provisa.compiler.name_binding import NameNotBound
 from provisa.mv.models import MVStatus
 from tests.unit.test_redefined_view_refused import _model_built, _store_alone
@@ -44,6 +45,11 @@ ALL_PEOPLE = "SELECT id, name AS customer_name FROM sales.people"
 UNBOUND = (
     "SELECT p.id, p.name AS customer_name FROM sales.people p JOIN sales.people p ON p.id = p.id"
 )
+#: The model build's own lowering, which the ``rebuilt`` fixture stands in for.
+LOWERING = {
+    name: getattr(app_rebuild, name)
+    for name in ("compile_view_sql_to_physical", "lower_mv_to_physical")
+}
 LIVE = [(7, "Ada"), (8, "Bo")]
 
 
@@ -79,8 +85,6 @@ async def test_the_view_is_refused_by_its_name(beside, sql) -> None:
 
 
 async def test_the_model_build_reports_the_view_by_its_name(beside, caplog) -> None:
-    from provisa.api import app_rebuild
-
     state = beside.state
     with caplog.at_level(logging.ERROR):
         app_rebuild.compile_registry_mvs_to_physical(state.mv_registry, state.view_context)
@@ -116,7 +120,11 @@ async def test_corrected_it_is_read(beside, monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("definition", [ALL, TRANSFORM], ids=["plain", "transform"])
-async def test_every_other_views_build_is_registered_and_run(org, caplog, definition) -> None:  # noqa: F811
+async def test_every_other_views_build_is_registered_and_run(
+    org, monkeypatch, caplog, definition
+) -> None:  # noqa: F811
+    for name, lowering in LOWERING.items():
+        monkeypatch.setattr(app_rebuild, name, lowering)
     await org.save("sales.aside", "SELECT b.id FROM base b JOIN base b ON b.id = b.id")
     await org.save("sales.customer", definition)
     await org.build()
