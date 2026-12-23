@@ -121,16 +121,31 @@ def test_the_gate_passes_a_fully_audited_report(tmp_path, monkeypatch):
     assert gate.main([str(path), "0"]) == 0
 
 
+def _locked_version(package: str) -> str:
+    [version] = [
+        p["version"]
+        for p in tomllib.loads((REPO / "uv.lock").read_text())["package"]
+        if p["name"] == package
+    ]
+    return version
+
+
 def test_the_gate_passes_the_lock_report_with_its_accepted_advisories(tmp_path):
-    """The 516 build's finding (orjson 3.11.9, three advisories, none fixed) passes as accepted."""
-    report = _report(
-        _vuln("PYSEC-2026-4403", [], ("CVE-2026-111182", "GHSA-8w9h-qcf8-jg86")),
-        _vuln("PYSEC-2026-4405", [], ("CVE-2026-111189", "GHSA-xx49-6mph-j9xm")),
-        _vuln("PYSEC-2026-4406", [], ("CVE-2026-120506", "GHSA-x24x-6cph-g679")),
-    )
+    """The lock's report, one unfixed finding per ACCEPTED advisory at its locked version, passes."""
+    gate = _gate()
+    report = {
+        "dependencies": [
+            {
+                "name": package,
+                "version": _locked_version(package),
+                "vulns": [_vuln(advisory, []) for advisory in ids],
+            }
+            for package, ids in gate.ACCEPTED.items()
+        ]
+    }
     path = tmp_path / "report.json"
     path.write_text(json.dumps(report))
-    assert _gate().main([str(path), "1"]) == 0
+    assert gate.main([str(path), "1"]) == 0
 
 
 def _vuln(vid: str, fix: list[str], aliases: tuple[str, ...] = ()) -> dict:

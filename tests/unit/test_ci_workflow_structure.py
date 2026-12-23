@@ -2367,6 +2367,7 @@ _PRIMED_ARTIFACT = {
     "./.github/actions/trino-plugins": "trino-plugins",
     "./.github/actions/zaychik-image": "zaychik-image",
     "./.github/actions/duckdb-ext-wheels": "duckdb-ext-wheels",
+    "./.github/actions/maven-jars": "maven-jars",
 }
 
 
@@ -3537,10 +3538,67 @@ def test_the_maven_jars_are_checked_on_a_hit_and_on_a_miss():
     restore = steps[names.index("Restore the Maven jars")]
     check = steps[names.index("Fetch what is missing and check every jar")]
     save = steps[names.index("Cache the Maven jars")]
-    assert check["if"] == "inputs.phase == 'keep'"  # whether or not the entry was there
+    assert check["if"] == "inputs.phase != 'restore'"  # whether or not the entry was there
     assert save["if"] == "steps.own.outputs.save == 'true'"
     assert save["with"] == {k: restore["with"][k] for k in ("path", "key")}
     assert names.index(restore["name"]) < names.index(check["name"]) < names.index(save["name"])
+
+
+def _maven_jar_phases(body: dict) -> list[str]:
+    """The maven-jars phases a job runs: its own action steps, or `restore` for a call of the lane
+    workflow with maven-jars switched on."""
+    if body.get("uses") == _LANE_WORKFLOW:
+        return ["restore"] if (body.get("with") or {}).get("maven-jars", False) else []
+    return [w["phase"] for w in _maven_jar_steps(body)]
+
+
+def test_every_maven_jar_restore_waits_for_a_job_that_primed_them():
+    """Integration suite run 50990508638 (release/v0.1.0-alpha.520): main's entry had been evicted,
+    the suite's lanes restored nothing, and every test that loads a jar asked Maven Central itself
+    at once: HTTP 429 past the waiter's limit for sqlite-jdbc and postgresql. One job per run now
+    primes the jars (a hit, or one fetch, checked) and every job that restores them waits for it."""
+    restoring = []
+    for path in WORKFLOWS:
+        if path.name in ("lane.yml", "pgwire-bundle-cache.yml", "ci-leaf-check.yml"):
+            continue  # the callee, main's keeper, and the action's own check
+        jobs = yaml.safe_load(path.read_text()).get("jobs") or {}
+        primers = {j for j, body in jobs.items() if "prime" in _maven_jar_phases(body)}
+        assert len(primers) <= 1, f"{path.name}: Maven jars primed by {sorted(primers)}"
+        for job, body in jobs.items():
+            phases = _maven_jar_phases(body)
+            assert set(phases) <= {"prime", "restore"}, f"{path.name}:{job}: {phases}"
+            if "restore" in phases:
+                restoring.append(f"{path.name}:{job}")
+                assert _needed(jobs, job) & primers, (
+                    f"{path.name}:{job} restores the Maven jars without waiting for a job that "
+                    f"primes them (primers here: {sorted(primers)})"
+                )
+    assert restoring, "no job restores the Maven jars"
+
+
+def test_a_maven_jar_cache_miss_is_answered_by_the_runs_artifact_not_a_download():
+    """The cache is evictable; the run's own artifact is not. Priming uploads the checked jars, and
+    a restore that missed takes them from there and fetches nothing."""
+    step = {"uses": _MAVEN_JARS}
+    given = {"script": "tests/maven_jars.py", "path": "~/.cache/provisa-test-jars"}
+
+    def effective(phase: str) -> list[dict]:
+        return _effective_steps([{**step, "with": {**given, "phase": phase}}])
+
+    def artifacts(phase: str, kind: str) -> list[str]:
+        return [s["with"]["name"] for s in effective(phase) if kind in (s.get("uses") or "")]
+
+    assert artifacts("prime", "upload-artifact") == [_PRIMED_ARTIFACT[_MAVEN_JARS]]
+    assert artifacts("prime", "download-artifact") == []
+    assert artifacts("restore", "upload-artifact") == []
+    assert artifacts("restore", "download-artifact") == [_PRIMED_ARTIFACT[_MAVEN_JARS]]
+    assert artifacts("keep", "upload-artifact") == artifacts("keep", "download-artifact") == []
+    assert not [s for s in effective("restore") if "maven_jars.py" in str(s.get("run") or "")]
+    steps = yaml.safe_load((REPO / ".github/actions/maven-jars/action.yml").read_text())["runs"][
+        "steps"
+    ]
+    down = next(s for s in steps if "download-artifact" in str(s.get("uses")))
+    assert down["if"] == "inputs.phase == 'restore' && steps.restore.outputs.cache-hit != 'true'"
 
 
 def test_main_keeps_the_maven_jars_every_branch_restores():

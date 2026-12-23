@@ -57,6 +57,15 @@ ACCEPTED: dict[str, dict[str, str]] = {
             "fixed release; accepted until one ships, when this gate fails and the lock upgrades."
         ),
     },
+    "pillow": {
+        "CVE-2026-137940": (
+            "ImageMath integer divide or modulo of INT32_MIN by -1 traps the process. No Provisa "
+            "module imports PIL; pillow is locked only by matplotlib and python-pptx, and neither "
+            "calls ImageMath (no ImageMath, lambda_eval or unsafe_eval in their sources), so no "
+            "path reaches it. Every release up to the latest (13.0.0) is affected. No fixed "
+            "release; accepted until one ships, when this gate fails and the lock upgrades."
+        ),
+    },
 }
 
 #: pip-audit's exit statuses: 0 no finding, 1 a finding (or an error, told apart by the report).

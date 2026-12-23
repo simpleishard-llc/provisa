@@ -141,12 +141,18 @@ def query(server, sql: str) -> list[dict[str, Any]]:
 
 
 def views(server) -> dict[str, tuple[str, int | None]]:
-    """Each view's status and row count, as the MV registry a read asks has them."""
+    """Each of the demo's own views' status and row count, as the MV registry a read asks has them.
+
+    The registry also lists the views REQ-2281 generates for the demo's store entity (its hub,
+    values and link views, in ``entity_views``); those are the entity machinery's, not the chain's.
+    """
     resp = _post(server, "/admin/graphql", {"query": "{ mvList { id status rowCount } }"})
     assert resp.status_code == 200, resp.text
+    own = "view-views.view_"
     return {
-        m["id"].removeprefix("view-views.view_"): (m["status"], m["rowCount"])
+        m["id"].removeprefix(own): (m["status"], m["rowCount"])
         for m in resp.json()["data"]["mvList"]
+        if m["id"].startswith(own)
     }
 
 
