@@ -1,13 +1,18 @@
-# Hasura v2 Community Edition from an empty machine to the served API (REQ-2396, claim 4), on the
-# documented quick start: run the engine's Docker image against an existing database
-# (https://hasura.io/docs/2.0/getting-started/docker-simple/) and model in the console.
+# Hasura v2 Community Edition from an empty machine to the served API (REQ-2396, claim 4). The
+# engine's Docker image starts with only its metadata database (HASURA_GRAPHQL_METADATA_DATABASE_URL)
+# and no source, as Provisa's start names no database; the bench database is then connected in the
+# console by its URL and its tables tracked (maintainer 2026-12-22). The console steps through the
+# tracking are hasura-ui/steps.yaml's, measured in the browser by
+# provisa-ui/e2e/bench-setup-ui.spec.ts (test_setup_effort.py holds the two equal); the relationship
+# and the permission after them are read from the v2 console.
 #
-# The console steps are what a new user clicks, read from the v2 console. The harness replays each
-# console step that saves anything as the metadata API call the console makes for it.
+# The harness replays each console step that saves anything as the metadata API call the console
+# makes for it.
 product: hasura
 version: v2.51.9
 docs:
-- https://hasura.io/docs/2.0/getting-started/docker-simple/
+- https://hasura.io/docs/2.0/deployment/graphql-engine-flags/reference/
+- https://hasura.io/docs/2.0/databases/quickstart/
 - https://hasura.io/docs/2.0/schema/postgres/table-relationships/create/
 - https://hasura.io/docs/2.0/auth/authorization/permissions/
 graphql_path: /v1/graphql
@@ -15,18 +20,18 @@ role_header: {x-hasura-role: card_analyst}
 steps:
 - kind: command
   phase: install
-  text: docker pull hasura/graphql-engine:v2.51.9
-  run: docker pull hasura/graphql-engine:v2.51.9
+  text: docker pull hasura/graphql-engine:v2.51.9-ce
+  run: docker pull hasura/graphql-engine:v2.51.9-ce
 - kind: command
   phase: start
   text: >-
     docker run -d -p 8080:8080
-    -e HASURA_GRAPHQL_DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/DATABASE
-    -e HASURA_GRAPHQL_ENABLE_CONSOLE=true hasura/graphql-engine:v2.51.9
+    -e HASURA_GRAPHQL_METADATA_DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/postgres
+    -e HASURA_GRAPHQL_ENABLE_CONSOLE=true hasura/graphql-engine:v2.51.9-ce
   run: >-
     docker run -d --name {name} --network {network} -p 127.0.0.1:{port}:8080
-    -e HASURA_GRAPHQL_DATABASE_URL={database_url_network}
-    -e HASURA_GRAPHQL_ENABLE_CONSOLE=true hasura/graphql-engine:v2.51.9
+    -e HASURA_GRAPHQL_METADATA_DATABASE_URL={metadata_url_network}
+    -e HASURA_GRAPHQL_ENABLE_CONSOLE=true hasura/graphql-engine:v2.51.9-ce
   ready: /healthz
 - kind: console
   action: Open the console at http://localhost:8080/console
@@ -35,16 +40,40 @@ steps:
   action: Click Data
   input: click
 - kind: console
-  action: Click the default database
+  action: Click Connect Existing Database
   input: click
 - kind: console
-  action: Click the public schema
+  action: Click the Database name field
   input: click
 - kind: console
-  action: Click Track All under the untracked tables
+  action: Type the database name default
+  input: type
+- kind: console
+  action: Pick Database URL under Connect Database via
+  input: pick
+- kind: console
+  action: Click the Database URL field
   input: click
 - kind: console
-  action: Confirm Track All
+  action: Paste the URL
+  input: type
+- kind: console
+  action: Click Connect Database
+  input: click
+  api:
+    type: pg_add_source
+    args:
+      name: default
+      configuration:
+        connection_info: {database_url: '{database_url_network}'}
+- kind: console
+  action: Click the database default in the sidebar
+  input: click
+- kind: console
+  action: Tick every untracked table
+  input: click
+- kind: console
+  action: Click Track Selected (2)
   input: click
   api:
     type: bulk

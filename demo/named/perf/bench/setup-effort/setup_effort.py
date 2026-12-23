@@ -59,13 +59,15 @@ import yaml
 HERE = Path(__file__).resolve().parent
 PRODUCTS = ("provisa", "hasura", "postgraphile", "apollo")
 # Paths through a product's own web UI, measured by a browser test rather than carried out by the
-# harness: Provisa's admin UI path is provisa-ui/e2e/bench-setup-ui.spec.ts, which drives every
-# console step of provisa-ui/steps.yaml and fails when the UI takes a step the manifest does not list.
-UI_PATHS = ("provisa-ui",)
+# harness: provisa-ui/e2e/bench-setup-ui.spec.ts drives every console step of provisa-ui/steps.yaml
+# (Provisa's admin UI) and of hasura-ui/steps.yaml (Hasura's console, from a start with no source to
+# both tables tracked), and fails when a UI takes a step its manifest does not list.
+UI_PATHS = ("provisa-ui", "hasura-ui")
 LABEL = {
     "provisa": "Provisa",
     "provisa-ui": "Provisa (admin UI)",
     "hasura": "Hasura v2 CE",
+    "hasura-ui": "Hasura v2 CE (console)",
     "postgraphile": "PostGraphile v5",
     "apollo": "Apollo Server + Prisma",
 }
@@ -114,6 +116,9 @@ class Manifest:
     # (naming.domain_prefix with domains on): tlc's taxiTrips is then t__taxiTrips. Every committed
     # path serves it unprefixed; the admin UI's runs on a fresh install, with domains off.
     root_prefix: str
+    # The forms the path's served API is asked: every form unless the manifest names fewer (a path
+    # whose measure stops short of the bench API, as the admin UI's does).
+    forms: tuple[str, ...]
 
 
 class ManifestError(ValueError):
@@ -147,6 +152,11 @@ def load_manifest(product: str, root: Path = HERE) -> Manifest:
     starts = [s for s in steps if s.phase == "start"]
     if len(starts) != 1:
         raise ManifestError(f"{product}: {len(starts)} start steps; exactly one serves the API")
+    every_form = tuple(f.id for f in forms())
+    asked = tuple(raw.get("forms", every_form))
+    unknown = [f for f in asked if f not in every_form]
+    if unknown or not asked:
+        raise ManifestError(f"{product}: forms {unknown or asked!r} are not among {every_form}")
     return Manifest(
         product=product,
         directory=directory,
@@ -160,6 +170,7 @@ def load_manifest(product: str, root: Path = HERE) -> Manifest:
         generated=tuple(raw.get("generated", [])),
         spelling=raw.get("spelling", product),
         root_prefix=raw.get("root_prefix", ""),
+        forms=asked,
     )
 
 
@@ -572,6 +583,8 @@ def ask_all(client: httpx.Client, manifest: Manifest, base_url: str, probe: Prob
     url = base_url.rstrip("/") + manifest.graphql_path
     answers = []
     for form in forms():
+        if form.id not in manifest.forms:
+            continue
         spelling = form.spellings[manifest.spelling]
         query = prefixed_query(spelling.query, manifest.root_prefix)
         headers = dict(manifest.role_header if form.restricted else manifest.admin_header)
@@ -624,6 +637,12 @@ class Stack:
         return f"postgres://{self.user}:{self.password}@{self.pg_container}:5432/{self.database}"
 
     @property
+    def metadata_url_network(self) -> str:
+        """Hasura's metadata database: the server's own ``postgres`` database, which every
+        PostgreSQL server has, beside the bench database rather than in it."""
+        return f"postgres://{self.user}:{self.password}@{self.pg_container}:5432/postgres"
+
+    @property
     def dsn(self) -> str:
         return f"postgresql://{self.user}:{self.password}@127.0.0.1:{self.pg_port}/{self.database}"
 
@@ -635,6 +654,7 @@ class Stack:
             port=self.port,
             python=self.python,
             database_url_network=self.database_url_network,
+            metadata_url_network=self.metadata_url_network,
         )
 
 
@@ -732,6 +752,47 @@ def _wait_ready(url: str, deadline: float) -> None:
     raise TimeoutError(f"nothing answered at {url}")
 
 
+# The host's IPv6 addresses, one per line: address, interface index, prefix length, scope, flags,
+# interface name (Linux's /proc/net/if_inet6). A link-local address is added tentative when a docker
+# bridge or veth comes up, and leaves that state a second or two later, when duplicate address
+# detection ends; Chromium counts it from then on and aborts every request in flight
+# (ERR_NETWORK_CHANGED, run 51187168331: both bench-setup-ui tests, on every attempt).
+IF_INET6 = Path("/proc/net/if_inet6")
+IFA_F_TENTATIVE = 0x40
+
+
+def tentative_addresses(if_inet6: str) -> list[str]:
+    """The interfaces of the addresses in ``if_inet6`` (the text of /proc/net/if_inet6) that are
+    still tentative."""
+    return [
+        fields[5]
+        for fields in (line.split() for line in if_inet6.splitlines() if line.strip())
+        if int(fields[4], 16) & IFA_F_TENTATIVE
+    ]
+
+
+def wait_addresses_settled(deadline: float) -> None:
+    """Return once no host address is tentative, so the containers just started change the host's
+    addresses no more and a browser started after this sees none change. Without the file the host
+    has no IPv6 address that could be tentative (IPv6 off, or docker's interfaces inside Docker
+    Desktop's VM on macOS)."""
+    while IF_INET6.exists() and (pending := tentative_addresses(IF_INET6.read_text())):
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"addresses still tentative on {sorted(set(pending))}")
+        time.sleep(0.2)
+
+
+def fill_api(api: Any, stack: Stack) -> Any:
+    """A console save with the stack's values in its strings (the source's database URL)."""
+    if isinstance(api, str):
+        return stack.fill(api)
+    if isinstance(api, Mapping):
+        return {k: fill_api(v, stack) for k, v in api.items()}
+    if isinstance(api, list):
+        return [fill_api(v, stack) for v in api]
+    return api
+
+
 def _replay(base_url: str, api: Mapping[str, Any], log: list[str]) -> None:
     resp = httpx.post(f"{base_url.rstrip('/')}/v1/metadata", json=api, timeout=60.0)
     log.append(f"console -> {api['type']}: HTTP {resp.status_code} {resp.text[:300]}")
@@ -824,7 +885,7 @@ def run_product(
                 apply_edit(stack.workdir / raw["file"], raw, stack)
             elif step.kind == "console":
                 if "api" in raw:
-                    _replay(base_url, raw["api"], log)
+                    _replay(base_url, fill_api(raw["api"], stack), log)
             elif "sql" in raw:
                 _run_sql(stack, stack.workdir / raw["sql"], log)
             elif "starter" in raw:
@@ -958,6 +1019,7 @@ def ui_db_up(name: str, port: int, cache_dir: Path) -> dict[str, Any]:
                 raise
             time.sleep(1.0)
     tlc.load(ui_db_dsn(port), cache_dir, [UI_DB_MONTH], UI_DB_TRIPS)
+    wait_addresses_settled(time.monotonic() + 60)
     return {
         "host": "localhost",
         "port": port,
@@ -973,7 +1035,8 @@ def ui_db_down(name: str) -> None:
 
 def ui_check(product: str, base_url: str, port: int) -> list[str]:
     """Ask every form of the served API at ``base_url``, as ``product``'s manifest says, and return
-    each wrong answer against the rows the database gives (none when all five are right)."""
+    each wrong answer against the rows the database gives (none when every form the manifest names
+    is right)."""
     manifest = load_manifest(product)
     dsn = ui_db_dsn(port)
     probe = choose_probe(dsn)
@@ -982,6 +1045,80 @@ def ui_check(product: str, base_url: str, port: int) -> list[str]:
         answers = ask_all(client, manifest, base_url, probe)
     result = RunResult(product, 0.0, 0.0, 1, answers)
     return wrong_answers(result, expected)
+
+
+def hasura_up(name: str, pg_name: str, pg_port: int, port: int) -> dict[str, Any]:
+    """Start Hasura as hasura-ui/steps.yaml's start command does, with only its metadata database,
+    on a docker network of its own that the browser test's database (container ``pg_name``) joins.
+    Returns the console's base URL and the bench database's URL as the engine reaches it, the URL a
+    user pastes into the console's Database URL field."""
+    manifest = load_manifest("hasura-ui")
+    [start] = [s for s in manifest.steps if s.phase == "start"]
+    stack = Stack(
+        workdir=HERE,
+        network=name,
+        pg_container=pg_name,
+        pg_port=pg_port,
+        database=UI_DB_NAME,
+        user=UI_DB_USER,
+        password=UI_DB_PASSWORD,
+        port=port,
+        name=name,
+    )
+    log: list[str] = []
+    _sh(["docker", "network", "create", name], log)
+    _sh(["docker", "network", "connect", name, pg_name], log)
+    for step in manifest.steps:
+        if step.kind == "command" and step.phase == "install":
+            _sh(stack.fill(step.raw["run"]), log, shell=True)
+    _sh(stack.fill(start.raw["run"]), log, shell=True)
+    base_url = f"http://localhost:{port}"
+    _wait_ready(base_url + start.raw["ready"], time.monotonic() + 300)
+    wait_addresses_settled(time.monotonic() + 60)
+    return {"url": base_url, "database_url": stack.database_url_network}
+
+
+def hasura_down(name: str, pg_name: str) -> None:
+    """Remove what hasura_up started: the engine, and its network once the database has left it.
+    A run interrupted before hasura_up made the network leaves none to remove."""
+    subprocess.run(["docker", "rm", "-f", name], check=True, capture_output=True)  # noqa: S603
+    networks = subprocess.run(  # noqa: S603
+        ["docker", "network", "ls", "--filter", f"name=^{name}$", "--format", "{{.Name}}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    if name not in networks:
+        return
+    members = subprocess.run(  # noqa: S603
+        [
+            "docker",
+            "network",
+            "inspect",
+            name,
+            "--format",
+            "{{range .Containers}}{{.Name}} {{end}}",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    if pg_name in members:
+        subprocess.run(  # noqa: S603
+            ["docker", "network", "disconnect", name, pg_name], check=True, capture_output=True
+        )
+    subprocess.run(["docker", "network", "rm", name], check=True, capture_output=True)  # noqa: S603
+
+
+def side_by_side_table(left: str, right: str) -> str:
+    """Two console paths action by action, as the report sets them side by side."""
+    a = [s["action"] for s in console_steps(left)]
+    b = [s["action"] for s in console_steps(right)]
+    rows = [f"| {LABEL[left]} | {LABEL[right]} |", "|---|---|"]
+    for i in range(max(len(a), len(b))):
+        rows.append(f"| {a[i] if i < len(a) else ''} | {b[i] if i < len(b) else ''} |")
+    rows.append(f"| **{len(a)} actions** | **{len(b)} actions** |")
+    return "\n".join(rows)
 
 
 def console_steps(product: str) -> list[dict[str, Any]]:
@@ -1009,6 +1146,16 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--port", type=int, required=True)
     steps = sub.add_parser("ui-steps", help="a UI path's console steps (JSON out)")
     steps.add_argument("--product", choices=UI_PATHS, required=True)
+    hup = sub.add_parser(
+        "hasura-up", help="start Hasura with only its metadata database (JSON out)"
+    )
+    hup.add_argument("--name", required=True)
+    hup.add_argument("--pg-name", required=True)
+    hup.add_argument("--pg-port", type=int, required=True)
+    hup.add_argument("--port", type=int, required=True)
+    hdown = sub.add_parser("hasura-down", help="remove what hasura-up started")
+    hdown.add_argument("--name", required=True)
+    hdown.add_argument("--pg-name", required=True)
     args = parser.parse_args(argv)
     if args.command == "count":
         print(tally_table(tally(load_manifest(p)) for p in PRODUCTS + UI_PATHS))
@@ -1020,6 +1167,8 @@ def main(argv: list[str] | None = None) -> int:
                 if any(s.kind == "console" for s in m.steps)
             )
         )
+        print()
+        print(side_by_side_table("provisa-ui", "hasura-ui"))
     elif args.command == "ui-db-up":
         print(json.dumps(ui_db_up(args.name, args.port, args.cache_dir)))
     elif args.command == "ui-db-down":
@@ -1030,6 +1179,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if wrong else 0
     elif args.command == "ui-steps":
         print(json.dumps(console_steps(args.product)))
+    elif args.command == "hasura-up":
+        print(json.dumps(hasura_up(args.name, args.pg_name, args.pg_port, args.port)))
+    elif args.command == "hasura-down":
+        hasura_down(args.name, args.pg_name)
     return 0
 
 

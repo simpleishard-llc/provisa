@@ -28,19 +28,25 @@ from provisa.auth.approval_hook import (
     ApprovalHookConfig,
     ApprovalRequest,
     ApprovalResponse,
-    load_approval_hook_config,
 )
+from provisa.core import settings_registry
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
 from tests.unit.test_audit_pipeline import _CapturingState
 from tests.unit.test_approval_hook_every_path import _no_response_cache, _prepared, asked_of  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def _remembering_for_5_seconds(monkeypatch):
+    """The operator's remembering time (auth.approval_hook.remember_s), set by its variable."""
+    monkeypatch.setenv("PROVISA_APPROVAL_HOOK_REMEMBER_S", "5")
+
+
 class _Remembering(approval_hook._ServiceHook):
     """A service hook whose service answers ``answer``, remembering for 5 seconds."""
 
     def __init__(self, answer: ApprovalResponse) -> None:
-        super().__init__(ApprovalHookConfig(remember_s=5))
+        super().__init__(ApprovalHookConfig())
         self.asked: list[ApprovalRequest] = []
         self.answer = answer
 
@@ -95,9 +101,11 @@ def test_a_row_written_on_the_run_that_planned_says_the_approval_was_remembered(
 
 
 @pytest.mark.parametrize("seconds", [0.5, 0.001])
-def test_remember_s_below_a_second_is_refused_as_the_page_and_the_docs_say(seconds):
+@pytest.mark.parametrize("source", ["stored", "env", "config"])
+def test_remember_s_below_a_second_is_refused_as_the_page_and_the_docs_say(seconds, source):
     """docs/security.md: "it can be set from 1 to 60"; the page's input takes 1 at least. The
-    store takes any time above 0, so a fraction of a second, set in the file or over the API, is
-    remembering the page cannot show."""
-    with pytest.raises(ValueError, match="remember_s"):
-        load_approval_hook_config({"url": "u", "remember_s": seconds})
+    setting is whole seconds, so a fraction of a second, stored, in the environment or in the
+    file, is refused by name rather than remembering the page cannot show."""
+    s = settings_registry.setting("auth.approval_hook.remember_s")
+    with pytest.raises(settings_registry.SettingInvalid, match="remember_s"):
+        settings_registry.parse(s, seconds, source)

@@ -17,6 +17,7 @@ themselves are compared end to end in tests/integration/test_bench_competitors_e
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections import Counter
 from decimal import Decimal
@@ -144,7 +145,7 @@ def test_an_empty_answer_is_never_equal() -> None:
 
 def test_the_competitors_are_pinned_compose_services_off_by_default() -> None:
     services = COMPOSE["services"]
-    assert services["hasura"]["image"] == "hasura/graphql-engine:v2.51.9"
+    assert services["hasura"]["image"] == HASURA_IMAGE
     assert services["hasura"]["environment"]["HASURA_GRAPHQL_ENABLE_TELEMETRY"] == "false"
     graphile = services["postgraphile"]
     package = json.loads((cc.COMPETITORS / "postgraphile" / "package.json").read_text())
@@ -159,6 +160,26 @@ def test_the_competitors_are_pinned_compose_services_off_by_default() -> None:
             "environment"
         ].get("DATABASE_URL")
         assert url.endswith("@postgresql:5432/provisa_bench"), name
+
+
+HASURA_IMAGE = "hasura/graphql-engine:v2.51.9-ce"
+
+
+def test_every_place_the_bench_runs_hasura_names_the_community_edition_image() -> None:
+    # Maintainer 2026-12-22: the bench runs Hasura's -ce image. The limits probe records the image
+    # of the container the compose file starts; recorded results keep the image they ran.
+    results = cc.PERF / "bench" / "results"
+    named: dict[str, set[str]] = {}
+    for path in cc.PERF.rglob("*"):
+        if not path.is_file() or path.is_relative_to(results):
+            continue
+        if path.suffix not in {".yml", ".yaml", ".py", ".sh", ".json", ".md"}:
+            continue
+        for tag in re.findall(r"hasura/graphql-engine:([\w.\-]+)", path.read_text()):
+            named.setdefault(str(path.relative_to(cc.PERF)), set()).add(tag)
+    assert "docker-compose.yml" in named
+    assert "bench/setup-effort/hasura/steps.yaml" in named
+    assert {p: tags for p, tags in named.items() if tags != {"v2.51.9-ce"}} == {}
 
 
 def test_apollo_is_a_hand_written_baseline_reported_apart() -> None:

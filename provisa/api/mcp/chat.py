@@ -401,7 +401,11 @@ _TOOLS: list[Any] = [
             "Draw a Cypher read as a picture IN THE CHAT: runs the statement under your role, "
             "draws its nodes and relationships the way the Graph page draws them, and shows the "
             "PNG to the user with a Download button and an 'Open on Graph page' button that runs "
-            "the same statement there. Call cypher_field_names first for the real labels. The "
+            "the same statement there. Call cypher_field_names first for the real labels of the "
+            "catalog's tables. It runs in the user's own graph session, the one the Graph page's "
+            "Session panel lists: a label or relationship type the user made there (a CREATE on "
+            "the Graph page) is matched as the page matches it, though cypher_field_names does "
+            "not list it. The "
             "statement must bind and return the relationships along its path. Returns the counts "
             "of nodes and relationships drawn."
         ),
@@ -1002,7 +1006,7 @@ _CLIENT_TOOLS: list[Any] = [
             "`state` field below) the SAME way an in-app hyperlink to it already does, landing it "
             "in the editor with no copy-paste needed. /graph and /sparql run what they are handed "
             "as soon as they open, with no autoRun, unless state.hold holds it unrun for the user "
-            'to press Run: "write" for a statement that writes (a CALL of a command that writes), '
+            'to press Run: "write" for a statement that writes (a CREATE, MERGE, SET, REMOVE or DELETE on the graph session of the user, or a CALL of a command that writes), '
             '"parameters" for one that still carries placeholders the user must fill. The other '
             "surfaces run it immediately when state.autoRun is true. See the system prompt's "
             "section on the query surfaces for which tool to call first to get each surface's real field/name identifiers before "
@@ -1774,7 +1778,7 @@ _SYSTEM = (
     "output, value and error come back in the navigate "
     "result. Cypher /graph and SPARQL /sparql run a handed query as soon as they open, with no "
     'autoRun; set state.hold to open it unrun instead, waiting for Run: state.hold="write" for a '
-    'statement that writes (a CALL of a command that writes), state.hold="parameters" for one '
+    'statement that writes (a CREATE, MERGE, SET, REMOVE or DELETE on the graph session of the user, or a CALL of a command that writes), state.hold="parameters" for one '
     "that still carries placeholders the user must fill. On every other surface pass "
     "state.autoRun=true alongside so the query runs immediately instead of sitting unrun in the "
     "editor.\n"
@@ -1812,7 +1816,12 @@ _SYSTEM = (
     "e, t`: returning only the nodes draws no edges, so the page can neither connect nor group "
     "them. A /graph navigate is checked before it reaches the page -- one that does not run, or "
     "returns a path's nodes without its relationships, is refused: correct the statement from "
-    "the error and navigate again.\n"
+    "the error and navigate again. Your Cypher (render_graph, a /graph navigate) runs in the "
+    "user's own graph session, under the user's rights, as the Graph page's does: a label the "
+    "user made there (a CREATE on the Graph page, listed in its Session panel) is matched, though "
+    "cypher_field_names lists only the catalog's. A write to the session (CREATE, MERGE, SET, "
+    'REMOVE, DELETE) is put on the Graph page with state.hold="write": it opens in the editor '
+    "and runs only when the user presses Run.\n"
     "- gRPC: call graphql_field_names for the table — it also returns grpc_query_method/"
     "grpc_aggregate_method, the real rpc name. state.grpcMethod is that name plus `()`, e.g. "
     '`"QuerySIrisIris()"` — this is deterministic, not a guess; never omit the trailing `()`, '
@@ -2087,6 +2096,22 @@ async def _run_sql(state: Any, role: str, sql: str, args: dict) -> dict:
     return result
 
 
+def _users_graph_session(state: Any, request: Any) -> Any:
+    """The graph session of the user behind the chat (REQ-2176), for one statement with no write
+    clause: the one the Cypher page and Bolt use for that principal, under the user's own
+    rights. A statement Polly checks or draws runs in it, so a label the session holds is matched
+    as the page matches it, and no other principal's session is reached."""
+    from provisa.api import graph_session
+
+    if request is None:
+        raise ValueError(
+            "Cypher runs in the graph session of the user behind the chat, and this chat "
+            "carries no request"
+        )
+    user_id, claims = graph_session.principal(state, request.state.identity)
+    return graph_session.session_for(state, user_id, claims, writes=False)
+
+
 async def _render_graph(state: Any, role: str, cypher: str, layout: str, *, request: Any) -> dict:
     """render_graph for the chat: the statement checked as a Graph page navigate is, run under
     the role, and drawn as a PNG the chat panel shows with its download and its way to the Graph
@@ -2097,18 +2122,17 @@ async def _render_graph(state: Any, role: str, cypher: str, layout: str, *, requ
 
     from provisa.api.mcp.cypher_check import check_graph_read
 
-    read = await check_graph_read(state, role, cypher)
-    if read.problem is not None:
-        raise ValueError(
-            f"Not drawn: {read.problem}. Correct the statement and call render_graph again."
-        )
     from provisa.api import graph_session
 
-    if request is None:
-        raise ValueError("render_graph draws for the user behind the chat: it has no request")
-    ran = await mcp_tools.run_cypher(
-        state, role, cypher, principal=graph_session.principal(state, request.state.identity)
-    )
+    async with _users_graph_session(state, request):
+        read = await check_graph_read(state, role, cypher)
+        if read.problem is not None:
+            raise ValueError(
+                f"Not drawn: {read.problem}. Correct the statement and call render_graph again."
+            )
+        ran = await mcp_tools.run_cypher(
+            state, role, cypher, principal=graph_session.principal(state, request.state.identity)
+        )
     elements = ran["elements"]
     png = await asyncio.to_thread(mcp_tools.render_graph, elements, layout)
     nodes, relationships = len(elements["nodes"]), len(elements["edges"])
@@ -2665,15 +2689,37 @@ def _tool_error(exc: BaseException) -> str:
     return client_text(f"Error: {text}")
 
 
+def _session_write_problem(call: dict, query: str) -> str | None:
+    """Why a statement that writes cannot be put in the Graph page's editor, or None: it parses
+    as a write, and it is held (state.hold="write") so it runs only when the user presses Run."""
+    from provisa.cypher.parser import CypherParseError, parse_cypher_statement
+    from provisa.gql.translator_types import CypherTranslateError
+
+    try:
+        parse_cypher_statement(query)
+    except (CypherParseError, CypherTranslateError) as exc:
+        return str(exc)
+    if (call["input"].get("state") or {}).get("hold") != "write":
+        return (
+            'it writes, and a write opens unrun for the user to press Run: set state.hold="write"'
+        )
+    return None
+
+
 async def _checked_graph_navigates(
-    state: Any, role: str, calls: list[dict], *, scope: Scope
+    state: Any, role: str, calls: list[dict], *, scope: Scope, request: Any
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Each Graph page navigate, by call id: refused -- its Cypher statement could not run, or
     would draw no edges -- with the tool result the model gets instead (the statement never
     reaches the page, and the model corrects it); or let through, with what the navigate's result
     can confirm. The browser reports only that it navigated, never what the page drew, so the
-    confirmation says what the page was handed and that the drawing is not reported back."""
+    confirmation says what the page was handed and that the drawing is not reported back.
+
+    REQ-2176: a read is checked in the user's own graph session, so a label it holds is matched;
+    a write to it (CREATE, MERGE, SET, REMOVE, DELETE) is put in the editor, held, for the user
+    to run."""
     from provisa.api.mcp.cypher_check import check_graph_read, graph_query
+    from provisa.cypher.parser import writes_in
     from provisa.security.selected_domains import within
 
     refused: dict[str, str] = {}
@@ -2692,8 +2738,23 @@ async def _checked_graph_navigates(
                     "already on screen; the page does not report back what it drew."
                 )
             continue
-        with within(scope):  # REQ-2253: a statement outside the selected domains does not run
-            read = await check_graph_read(state, role, query)
+        if writes_in(query):
+            problem = _session_write_problem(call, query)
+            if problem is not None:
+                refused[call["id"]] = client_text(
+                    "Not navigated: this Cypher write was not put on the Graph page. "
+                    f"{problem}. Correct it and navigate again."
+                )
+                continue
+            confirmed[call["id"]] = (
+                "The Graph page editor was handed the write, unrun: it writes the user's graph "
+                "session only when the user presses Run, and the page does not report back "
+                "whether they did."
+            )
+            continue
+        async with _users_graph_session(state, request):
+            with within(scope):  # REQ-2253: a statement outside the selected domains does not run
+                read = await check_graph_read(state, role, query)
         if read.problem is not None:
             refused[call["id"]] = client_text(
                 "Not navigated: this Cypher statement does not run, so it was not put on the "
@@ -3199,7 +3260,9 @@ async def _run_chat_anthropic(
             )
 
         raw_blocks = [{"id": b.id, "name": b.name, "input": b.input} for b in client_blocks]
-        refused, confirmed = await _checked_graph_navigates(state, role, raw_blocks, scope=scope)
+        refused, confirmed = await _checked_graph_navigates(
+            state, role, raw_blocks, scope=scope, request=request
+        )
         refused |= _refused_client_calls(raw_blocks, request)
         for block in client_blocks:
             if block.id in refused:
@@ -3534,7 +3597,9 @@ async def _run_chat_aisuite(
                 }
             )
 
-        refused, confirmed = await _checked_graph_navigates(state, role, client_calls, scope=scope)
+        refused, confirmed = await _checked_graph_navigates(
+            state, role, client_calls, scope=scope, request=request
+        )
         refused |= _refused_client_calls(client_calls, request)
         for call in client_calls:
             if call["id"] in refused:

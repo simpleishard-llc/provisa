@@ -1,0 +1,5 @@
+NAME                      ZONE           MACHINE_TYPE     PREEMPTIBLE  INTERNAL_IP  EXTERNAL_IP      STATUS
+provisa-saas-coordinator  us-central1-a  e2-standard-4                 10.10.0.4    136.111.142.111  RUNNING
+provisa-saas-front-door   us-central1-a  e2-micro                      10.10.0.84   136.119.234.142  RUNNING
+provisa-saas-sandbox      us-central1-a  e2-highmem-8                  10.10.0.5    35.224.4.65      SUSPENDING
+provisa-dev-runner        us-central1-b  n2d-standard-16  true         10.128.0.11  35.184.219.40    RUNNING

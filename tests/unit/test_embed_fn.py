@@ -20,6 +20,7 @@ id, provider, dimensions and version are in the audit of every statement that us
 from __future__ import annotations
 
 import sys
+from importlib.machinery import ModuleSpec
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -214,7 +215,11 @@ async def test_a_local_huggingface_model_reports_its_snapshot_commit(monkeypatch
     monkeypatch.setitem(
         sys.modules,
         "sentence_transformers",
-        SimpleNamespace(SentenceTransformer=lambda _path, token: None),
+        # An imported module carries its spec; the provider's library check reads it (REQ-2443).
+        SimpleNamespace(
+            SentenceTransformer=lambda _path, token: None,
+            __spec__=ModuleSpec("sentence_transformers", None),
+        ),
     )
     monkeypatch.setattr(HuggingFaceLocalProvider, "_cache", {})
     monkeypatch.setattr(HuggingFaceLocalProvider, "_snapshots", {})

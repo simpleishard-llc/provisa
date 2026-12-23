@@ -28,6 +28,7 @@ from provisa.api.errors import ApiError
 from provisa.compiler.mutation_gen import compile_mutation
 from provisa.core.numeric_type import DecimalText
 from provisa.core.settings_catalog_responses import exact_decimals
+from provisa.executor import stats as _qs_mod
 from provisa.api.data.action_exec import (
     bind_named_args,
     invoke_tracked_function,
@@ -94,8 +95,9 @@ async def _related_rows(  # REQ-001, REQ-361, REQ-1176
         compiled=compiled,
         sdl_joins=True,
     )
-    result = await _execute_plan(plan, state)
-    answer = graphql_field(result_batches(result), compiled.columns, compiled.result_limit)
+    with _qs_mod.phase("query"):  # REQ-2441
+        result = await _execute_plan(plan, state)
+        answer = graphql_field(result_batches(result), compiled.columns, compiled.result_limit)
     # The answer's own JSON, a number inside it kept as the text it was written as (REQ-1867).
     return json.loads(answer.body, parse_float=JsonNumber)
 
@@ -395,9 +397,9 @@ async def _execute_action_field(  # REQ-205, REQ-208, REQ-209, REQ-360, REQ-869
 
     fn = state.tracked_functions.get(field_name)
     if fn:
-        rows = await invoke_tracked_function(
-            field_name, bind_named_args(field_name, args, state, role_id), state, role_id
-        )
+        bound = bind_named_args(field_name, args, state, role_id)
+        with _qs_mod.phase("query"):  # REQ-2441
+            rows = await invoke_tracked_function(field_name, bound, state, role_id)
         rows = await _maybe_resolve_relationships(
             rows, field_node, fn.get("returns", ""), ctx, state, role_id, variables
         )
@@ -405,9 +407,9 @@ async def _execute_action_field(  # REQ-205, REQ-208, REQ-209, REQ-360, REQ-869
 
     wh = state.tracked_webhooks.get(field_name)
     if wh:
-        rows = await invoke_tracked_webhook(
-            field_name, bind_named_args(field_name, args, state, role_id), state, role_id
-        )
+        bound = bind_named_args(field_name, args, state, role_id)
+        with _qs_mod.phase("query"):  # REQ-2441
+            rows = await invoke_tracked_webhook(field_name, bound, state, role_id)
         rows = await _maybe_resolve_relationships(
             rows, field_node, wh.get("returns", ""), ctx, state, role_id, variables
         )
@@ -534,7 +536,8 @@ async def _handle_mutation(
     for mutation in mutations:
         plan = await _planned_write(mutation, role_id, state)
         try:
-            result = await _execute_plan(plan, state)
+            with _qs_mod.phase("query"):  # REQ-2441
+                result = await _execute_plan(plan, state)
         except Exception as e:  # allow-ble: request boundary — a source or driver error of any type is this mutation's outcome, answered as a 500
             log.exception("Mutation execution failed")
             raise HTTPException(status_code=500, detail=str(e))

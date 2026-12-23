@@ -47,6 +47,14 @@
     "port": "Porta",
     "database": "Database",
     "username": "Nome utente",
-    "password": "Password"
+    "password": "Password",
+    "textProposalsHeading": "Colonne in linguaggio naturale proposte ({{count}})",
+    "textProposalsHelp": "Un campione di ogni tabella che questa importazione ha registrato per la prima volta propone quali delle sue colonne di testo si leggono come linguaggio naturale. Non viene applicato alcun tag: applica il tag natural_language a una colonna nella sua tabella perché il suo testo venga incorporato e cercato.",
+    "textProposalTable": "Tabella",
+    "textProposalColumns": "Colonne in linguaggio naturale",
+    "textProposalFailed": "Non è stato possibile leggere il campione: {{error}}",
+    "textProposalNotRead": "Questa origine non fornisce un campione, quindi non viene proposto nulla.",
+    "textProposalSourceDeclares": "La sua origine dichiara da sé le proprie colonne in linguaggio naturale.",
+    "textProposalSuggestsKey": "Il campione suggerisce {{column}}."
   }
 }

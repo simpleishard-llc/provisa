@@ -244,7 +244,7 @@ services:
   # Server + Prisma (below). Response caching and telemetry are off in both.
   hasura:
     profiles: [competitors]
-    image: hasura/graphql-engine:v2.51.9
+    image: hasura/graphql-engine:v2.51.9-ce
     restart: unless-stopped
     labels:
       <<: *demo-labels

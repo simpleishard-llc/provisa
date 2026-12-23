@@ -50,6 +50,7 @@ from tests.unit.test_http_graphql_adapter import (
     _TRIPS_COLUMNS,
     _TRIPS_TABLE,
     READS,
+    UNTIMED,
     Answer,
     Records,
     _ask,
@@ -230,7 +231,7 @@ def test_a_cached_answer_is_the_roles_own(server):
     _hit(server, query, role="analyst")
     masked = _is_pythons(server, query, role="masked")
     assert ("x-provisa-cache", "MISS") in masked.headers
-    expected = {"data": {"s__orders": [{"id": 1, "region": "***"}]}}
+    expected = {"data": {"s__orders": [{"id": 1, "region": "***"}]}, "extensions": UNTIMED}
     assert json.loads(masked.body) == expected
     assert json.loads(_hit(server, query, role="masked").body) == expected
 
@@ -268,7 +269,8 @@ def test_another_name_of_a_root_field_reads_the_same_answer(server):
     renamed = _is_pythons(server, "query @cached { mine: s__orders(order_by: {id: asc}) { id } }")
     assert ("x-provisa-cache", "HIT") in renamed.headers
     renamed = _hit(server, "query @cached { mine: s__orders(order_by: {id: asc}) { id } }")
-    assert json.loads(renamed.body) == {"data": {"mine": [{"id": 1}, {"id": 2}]}}
+    expected = {"data": {"mine": [{"id": 1}, {"id": 2}]}, "extensions": UNTIMED}
+    assert json.loads(renamed.body) == expected
 
 
 def test_an_answer_past_its_time_is_read_again(server):

@@ -307,3 +307,32 @@ def test_start_ui_install_builds_the_module_before_the_api_starts() -> None:
 
 def test_start_ui_builds_the_module_before_the_api_starts() -> None:
     _ensure_before_backend("start-ui.sh", "\n_start_backend\n")
+
+
+def test_build_local_puts_each_build_in_a_new_file(tmp_path: Path) -> None:
+    """A rebuild renames a new file over provisa/_encoders.so instead of rewriting the old one in
+    place: macOS keeps the code signature it checked for a file, so the next process that maps a
+    rewritten module is killed (SIGKILL, Code Signature Invalid). Nothing of the copy is left
+    beside it."""
+    root = _checkout(tmp_path)
+    shutil.copy(BUILD, root / "rust" / "build-local.sh")
+    cargo = tmp_path / "bin" / "cargo"
+    cargo.parent.mkdir()
+    cargo.write_text("#!/bin/bash\nexit 0\n")
+    cargo.chmod(0o755)
+    built = root / "rust/encoders/target/release/lib_encoders.dylib"
+    module = root / "provisa" / "_encoders.so"
+    inodes = []
+    for build in ("first build\n", "second build\n"):
+        built.write_text(build)
+        done = subprocess.run(
+            ["/bin/bash", str(root / "rust" / "build-local.sh")],
+            capture_output=True,
+            text=True,
+            env={"PATH": f"{cargo.parent}:/usr/bin:/bin"},
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert module.read_text() == build
+        inodes.append(module.stat().st_ino)
+    assert inodes[0] != inodes[1]
+    assert sorted(p.name for p in module.parent.iterdir()) == ["_encoders.so"]

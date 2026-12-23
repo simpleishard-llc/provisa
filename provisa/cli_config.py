@@ -475,7 +475,51 @@ def _cmd_apply(args: argparse.Namespace) -> int:
     for name, value in result["summary"].items():
         if isinstance(value, int):
             print(f"  {name} {value}")
+    _print_text_proposals(result["text_proposals"])
     return 0
+
+
+#: REQ-2282: why a column is proposed as natural language, as the registration form says it.
+_PROSE_REASONS = {
+    "prose": "{words} words on average, {different} of its values differ",
+    "prose_by_name": (
+        "{words} words on average, {different} of its values differ, and its name says prose"
+    ),
+}
+
+
+def _prose_column(column: dict[str, Any]) -> str:
+    said = _PROSE_REASONS[column["reason"]].format(
+        words=f"{column['words']:g}", different=f"{column['different']:.0%}"
+    )
+    return f"{column['name']} ({said})"
+
+
+def _text_proposal_line(proposal: dict[str, Any]) -> str:
+    status = proposal["status"]
+    if status == "failed":
+        return f"the sample could not be read: {proposal['error']}"
+    if status == "not_read":
+        return "this source gives no sample"
+    if status == "source_declares":
+        return "its source declares its natural language columns"
+    if not proposal["key"]:
+        suggested = proposal["suggested_key"]
+        return "no primary key, so nothing is ticked; " + (
+            f"the sample suggests {suggested}" if suggested else "the sample suggests none"
+        )
+    ticked = [_prose_column(c) for c in proposal["columns"] if c["ticked"]]
+    return ", ".join(ticked) if ticked else "no natural language column"
+
+
+def _print_text_proposals(proposals: list[dict[str, Any]]) -> None:
+    """REQ-2282: what each table the apply registered first proposes for its text, one line a
+    table. Nothing is tagged by it: the file's tag_assignments state what is."""
+    for p in proposals:
+        table = f"{p['source_id']}/{p['schema_name']}/{p['table_name']}"
+        print(f"  prose {table}: {_text_proposal_line(p['proposal'])}")
+    if proposals:
+        print("  Nothing is tagged by these: tag a column natural_language to embed its text.")
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
