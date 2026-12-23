@@ -10,8 +10,11 @@
 
 """The conversation a chat request brings back (REQ-1008, REQ-1797): a reply that said nothing never
 reaches the model as empty content, which Anthropic refuses, and a round of tools only reaches it as
-its calls and results, on both vendor paths."""
+its calls and results, on both vendor paths. A tool id from the vendor the conversation used before
+is rewritten, alike in the call and its result, when the vendor in use now refuses it."""
 
+import copy
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -48,7 +51,7 @@ def sent(request, monkeypatch):
     prompt aside, its model call was sent."""
     vendor = request.param
 
-    async def _run(convo):
+    async def _run(convo, named="openai", model="gpt-x"):
         if vendor == "anthropic":
             reply = SimpleNamespace(
                 content=[_block(type="text", text="You are welcome.")], stop_reason="end_turn"
@@ -57,13 +60,13 @@ def sent(request, monkeypatch):
         else:
 
             async def _vendor(_state):
-                return "openai"
+                return named
 
             async def _model(_state):
-                return "gpt-x"
+                return model
 
             async def _routing(_state, _vendor, _model):
-                return "openai:gpt-x", {"openai": {"api_key": "k"}}
+                return f"{named}:{model}", {named: {"api_key": "k"}}
 
             async def _ready(_state):
                 return True, ""
@@ -106,3 +109,79 @@ async def test_a_round_of_tools_only_is_sent_as_its_calls_and_results(sent):
     else:
         assert messages[1]["tool_calls"][0]["id"] == messages[2]["tool_call_id"] == "n1"
         assert messages[1]["tool_calls"][0]["function"]["name"] == "navigate"
+
+
+def _round(tool_id, result):
+    """One tool call and its result, as the browser resends them."""
+    call = {"type": "tool_use", "id": tool_id, "name": "search_catalog", "input": {"query": "x"}}
+    back = {"type": "tool_result", "tool_use_id": tool_id, "content": result, "is_error": False}
+    return [{"role": "assistant", "content": [call]}, {"role": "user", "content": [back]}]
+
+
+def _ids(vendor, messages):
+    """The (call id, result id, result) of each round sent."""
+    if vendor == "anthropic":
+        calls = [m["content"][0]["id"] for m in messages if _is_block(m, "tool_use")]
+        results = [m["content"][0] for m in messages if _is_block(m, "tool_result")]
+        return [(c, r["tool_use_id"], r["content"]) for c, r in zip(calls, results, strict=True)]
+    calls = [m["tool_calls"][0]["id"] for m in messages if m.get("tool_calls")]
+    results = [m for m in messages if m["role"] == "tool"]
+    return [(c, r["tool_call_id"], r["content"]) for c, r in zip(calls, results, strict=True)]
+
+
+def _is_block(message, kind):
+    return isinstance(message["content"], list) and message["content"][0]["type"] == kind
+
+
+# What each vendor accepts, and an id another vendor made that it refuses.
+_ANTHROPIC = r"[A-Za-z0-9_-]{1,64}"
+_OPENAI = r".{1,40}"
+_MISTRAL = r"[A-Za-z0-9]{9}"
+
+
+async def test_an_id_the_vendor_refuses_is_rewritten_alike_in_call_and_result(sent):
+    # Refused by both: Anthropic's characters, OpenAI's length.
+    foreign = "functions.search_catalog:0|" + "x" * 30
+    history = [ASKED, *_round(foreign, "one"), *_round("call_1", "two"), ANSWERED, NEXT]
+    before = copy.deepcopy(history)
+    vendor, messages = await sent(history)
+    (call, result, content), kept = _ids(vendor, messages)
+    assert call == result != foreign
+    assert re.fullmatch(_ANTHROPIC if vendor == "anthropic" else _OPENAI, call)
+    assert content == "one"
+    assert kept == ("call_1", "call_1", "two")  # one it accepts is sent as it is
+    assert history == before
+
+
+async def test_an_id_used_by_two_rounds_is_told_apart(sent):
+    vendor, messages = await sent([ASKED, *_round("n1", "one"), *_round("n1", "two"), NEXT])
+    first, second = _ids(vendor, messages)
+    assert first == ("n1", "n1", "one")
+    assert second[0] == second[1] != "n1"
+    assert second[2] == "two"
+
+
+@pytest.mark.parametrize("sent", ["openai"], indirect=True)
+@pytest.mark.parametrize(
+    ("named", "model", "foreign", "accepted"),
+    [
+        ("mistral", "mistral-large", "toolu_01A09q90qw90lq917835lq9", _MISTRAL),
+        ("openai", "anthropic/claude-x", "functions.search:0", _ANTHROPIC),
+        ("groq", "llama", "x" * 41, _OPENAI),
+    ],
+)
+async def test_each_vendor_is_sent_ids_it_accepts(sent, named, model, foreign, accepted):
+    history = [ASKED, *_round(foreign, "one"), NEXT]
+    vendor, messages = await sent(history, named, model)
+    [(call, result, _)] = _ids(vendor, messages)
+    assert call == result != foreign
+    assert re.fullmatch(accepted, call)
+    # The same id every time the conversation is sent, so the vendor's prompt cache still matches.
+    _, again = await sent(history, named, model)
+    assert _ids(vendor, again) == _ids(vendor, messages)
+
+
+async def test_a_question_that_says_the_role_changed_is_sent_whole(sent):
+    told = {"role": "user", "content": "(The acting role changed.)\n\nthanks"}
+    _, messages = await sent([ASKED, ANSWERED, told])
+    assert "The acting role changed." in str(messages[-1]["content"])

@@ -11,6 +11,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useMcpChat } from "../hooks/useMcpChat";
+import { ENV_STORAGE_KEY } from "../lib/authFetch";
+import { removeStored, setStored } from "../lib/browserStorage";
 
 // REQ-1800: the frontend sends its own current route with every chat turn, so the assistant can
 // answer "what page am I on" from the request body instead of a tool round-trip.
@@ -127,7 +129,7 @@ describe("useMcpChat streaming text accumulation", () => {
 
 // Anthropic refuses a message with empty content, and OpenAI-wire endpoints may. A round that only
 // calls tools has no text: the next question resends the round's calls and their results instead.
-describe("useMcpChat history of turns without text", () => {
+describe("useMcpChat history", () => {
   type Turn = { role: string; content: unknown };
 
   const blank = (turn: Turn) =>
@@ -148,10 +150,10 @@ describe("useMcpChat history of turns without text", () => {
     return posted;
   }
 
-  const chat = () =>
-    renderHook(() =>
-      useMcpChat("analyst", {
-        navigate: vi.fn(),
+  const chat = (navigate: () => void = vi.fn()) =>
+    renderHook(({ role }) =>
+      useMcpChat(role, {
+        navigate,
         confirm: vi.fn(),
         runMutation: vi.fn(),
         presentChoice: vi.fn(),
@@ -159,6 +161,7 @@ describe("useMcpChat history of turns without text", () => {
         chooseFile: vi.fn(),
         changed: vi.fn(),
       }),
+      { initialProps: { role: "analyst" } },
     );
 
   const searched = [
@@ -240,6 +243,78 @@ describe("useMcpChat history of turns without text", () => {
     expect(posted[1]).toEqual([
       { role: "user", content: "hi" },
       { role: "user", content: "hello?" },
+    ]);
+  });
+
+  // What was read as one role, organization or environment is not the next one's to be sent.
+  const ORG = "provisa_org";
+  const store = (key: string, value: string) => setStored(key, value, { global: true });
+  afterEach(() => {
+    removeStored(ORG, { global: true });
+    removeStored(ENV_STORAGE_KEY, { global: true });
+  });
+
+  it.each([
+    ["role", "analyst", "steward"],
+    ["organization", "acme", "globex"],
+    ["environment", "prod", "dev"],
+  ])("leaves out tool rounds read before the %s changed", async (what, from, to) => {
+    if (what === "organization") store(ORG, from);
+    const posted = answering(
+      paused,
+      says("Sources is open."),
+      says("Welcome."),
+      paused,
+      says("Opened again."),
+      says("Bye."),
+    );
+    const { result, rerender } = chat();
+    const ask = (text: string) => act(async () => result.current.send(text));
+    await ask("open the sources page");
+    if (what === "role") rerender({ role: to });
+    else store(what === "organization" ? ORG : ENV_STORAGE_KEY, to);
+    await ask("thanks");
+
+    const changed = posted[2];
+    expect(changed.slice(0, 2)).toEqual([
+      { role: "user", content: "open the sources page" },
+      { role: "assistant", content: "Sources is open." },
+    ]);
+    expect(changed).toHaveLength(3);
+    const [line, blankLine, question] = (changed[2].content as string).split("\n");
+    expect(line).toContain(`${what} changed from "${from}" to "${to}"`);
+    expect([blankLine, question]).toEqual(["", "thanks"]);
+    // The person sees what they wrote, and everything said before.
+    expect(result.current.messages.map((m) => m.text).filter(Boolean)).toEqual([
+      "open the sources page",
+      "Sources is open.",
+      "thanks",
+      "Welcome.",
+    ]);
+
+    // Rounds read since the change are kept; the change is told once, where it happened.
+    await ask("open it again");
+    await ask("bye");
+    const later = posted[5];
+    expect(later.slice(0, 3)).toEqual(changed);
+    expect(later.slice(0, posted[4].length)).toEqual(posted[4]);
+    expect(JSON.stringify(later).match(/changed from/g)).toHaveLength(1);
+    expect(later.filter((turn) => typeof turn.content !== "string")).toHaveLength(4);
+  });
+
+  it("leaves a round out of its own turn when the environment changes while it waits", async () => {
+    const posted = answering(paused, says("Sources is open."), says("Welcome."));
+    const { result } = chat(() => store(ENV_STORAGE_KEY, "dev"));
+    await act(async () => result.current.send("open the sources page"));
+    expect(posted[1]).toEqual([
+      { role: "user", content: "open the sources page" },
+      { role: "user", content: expect.stringContaining('environment changed from "prod" to "dev"') },
+    ]);
+    await act(async () => result.current.send("thanks"));
+    expect(posted[2]).toEqual([
+      ...posted[1],
+      { role: "assistant", content: "Sources is open." },
+      { role: "user", content: "thanks" },
     ]);
   });
 });

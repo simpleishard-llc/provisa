@@ -55,6 +55,7 @@ from provisa.api.mcp import (
     model_tool_specs,
     polly_files,
     polly_pages,
+    polly_tool_ids,
     polly_usage,
     tag_edit,
     tool_commands,
@@ -3210,6 +3211,7 @@ async def _run_chat_anthropic(
     )
     model = await _resolve_model(state)
     assert model is not None  # _llm_configured() guarantees this for vendor == "anthropic"
+    convo = polly_tool_ids.accepted_ids(convo, "anthropic", model)
     refused = await _budget_refusal(budget, model)
     if refused is not None:
         yield refused
@@ -3583,6 +3585,7 @@ async def _run_chat_aisuite(
     assert model is not None  # _llm_configured() guarantees this
     model_id, provider_configs = await _resolve_aisuite_routing(state, vendor, model)
     provider_key, model_name = model_id.split(":", 1)
+    convo = polly_tool_ids.accepted_ids(convo, provider_key, model_name)
     refused = await _budget_refusal(budget, model_name)
     if refused is not None:
         yield refused
