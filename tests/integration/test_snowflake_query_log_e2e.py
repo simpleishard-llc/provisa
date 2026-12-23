@@ -94,6 +94,12 @@ async def test_the_history_is_read_over_the_source_connection():
             assert row[values["executed_at"]] is not None
             assert row[values["db_user"]]
             assert row[values["outcome"]]
+        # A log's first read: the whole history, from its start.
+        first = [(name, SNOWFLAKE.columns[name]) for name in ("QUERY_ID", "START_TIME", "END_TIME")]
+        whole = {}
+        async for batch, _reached in log.rows(first, None, 5000):
+            whole.update({row["QUERY_ID"]: row for row in batch})
+        assert set(rows) <= set(whole)
     finally:
         await pool.close_all()
 

@@ -78,16 +78,19 @@ function SourceField({
 
 export function LogFields({ log, setLog, named, id, formats, presets, formatsError }: Props) {
   const { t } = useTranslation();
-  const [preview, setPreview] = useState<LogsPreview | null>(null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  // What was read, for the settings it was read with: shown while the log still has them.
+  const [answer, setAnswer] = useState<{
+    of: string;
+    preview?: LogsPreview;
+    error?: string;
+  } | null>(null);
   const [reading, setReading] = useState(false);
   const preset = presets.find((p) => p.name === log.logs_preset);
   const viaSource = preset ? preset.source_type !== null : Boolean(log.logs_via);
-  const change = (patch: LogFieldsOf) => {
-    setPreview(null);
-    setPreviewError(null);
-    setLog({ ...log, ...patch });
-  };
+  const asked = JSON.stringify(logMapping(log));
+  const preview = answer?.of === asked ? answer.preview : undefined;
+  const previewError = answer?.of === asked ? answer.error : undefined;
+  const change = (patch: LogFieldsOf) => setLog({ ...log, ...patch });
   const set = (key: string, value: string) => change({ [key]: value });
 
   // The formats in their groups, as the server lists them; each named in the reader's language.
@@ -119,12 +122,10 @@ export function LogFields({ log, setLog, named, id, formats, presets, formatsErr
 
   const read = async () => {
     setReading(true);
-    setPreviewError(null);
     try {
-      setPreview(await previewLogs(logMapping(log)));
+      setAnswer({ of: asked, preview: await previewLogs(logMapping(log)) });
     } catch (failed) {
-      setPreview(null);
-      setPreviewError((failed as Error).message);
+      setAnswer({ of: asked, error: (failed as Error).message });
     } finally {
       setReading(false);
     }

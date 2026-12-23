@@ -322,4 +322,17 @@ describe("a source of many logs (REQ-2451)", () => {
       describes: "warehouse",
     });
   });
+
+  it("shows no log what another's preview found", async () => {
+    await open(MANY);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => answer(PREVIEW)),
+    );
+    fireEvent.click(screen.getByTestId("logs-0-preview"));
+    await screen.findByTestId("logs-0-preview-result");
+    fireEvent.click(screen.getByTestId("logs-0-remove"));
+    expect(screen.getByTestId("logs-0-name")).toHaveValue("warehouse_log");
+    expect(screen.queryByTestId("logs-0-preview-result")).not.toBeInTheDocument();
+  });
 });
