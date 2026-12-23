@@ -552,6 +552,47 @@ async def test_the_first_query_after_a_quiet_time_reads_beside_it(worker, ticks,
     assert worker.drivers["a"].reads == 3
 
 
+async def test_a_source_read_only_through_the_adapter_stays_in_use(worker, ticks, monkeypatch):
+    """REQ-2404 (amended 2026-12-23): a read the compiled adapter serves, with no compile, counts
+    its source as in use, and one that was quiet is read again at once."""
+    worker.register("a", _TRIPS)
+    worker.state.org_registry.get = lambda org_id: worker.runtime if org_id == "acme" else None
+    await ticks()
+    for reads in (2, 3):
+        source_indexes.answered_in(worker.state, "acme", "a")
+        await ticks()
+        assert worker.drivers["a"].reads == reads
+        assert source_indexes.of_source(worker.state, "a") == _TRIPS
+    # One of an org dropped since counts nothing: the source goes quiet.
+    source_indexes.answered_in(worker.state, "gone", "a")
+    await ticks()
+    assert worker.drivers["a"].reads == 3 and source_indexes.of_source(worker.state, "a") == {}
+
+    started: list[asyncio.Task] = []
+    monkeypatch.setattr(
+        source_indexes,
+        "spawn_background",
+        lambda work, *, name: started.append(asyncio.create_task(work, name=name)),
+    )
+    before = worker.runtime.source_indexes.turns["a"]
+    source_indexes.answered_in(worker.state, "acme", "a")
+    assert len(started) == 1
+    await asyncio.gather(*started)
+    assert source_indexes.of_source(worker.state, "a") == _TRIPS
+    assert worker.runtime.source_indexes.turns["a"] == before + 1
+    assert worker.drivers["a"].reads == 4
+
+
+def test_a_test_may_name_a_shorter_period(monkeypatch):
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    monkeypatch.setenv(source_indexes.MINUTES_ENV, "0.1")
+    scheduler = AsyncIOScheduler()
+    source_indexes.schedule(scheduler)
+    (job,) = scheduler.get_jobs()
+    assert job.trigger.interval.total_seconds() == 6
+
+
 def test_the_reason_is_shown_with_the_source_to_who_may_see_its_connection(monkeypatch, worker):
     from provisa.api.admin._row_mappers import _source_from_row
 
