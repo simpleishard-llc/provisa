@@ -453,3 +453,30 @@ async def test_deleting_one_scanned_table_registers_the_link_view_again_without_
     assert after["id"] == link["id"]
     read = {t for _, _, t in table_refs(after["view_sql"])}
     assert read == {"tickets"}
+
+
+def test_a_templates_entity_views_are_left_out_of_its_event_loop():
+    """REQ-2281: a demo template's entity views are built by its preparation alone
+    (demo_templates.build_entities). Nobody reads the template; on its event loop every fire of
+    one rebuilt its hub and values whole, in every template already ready, for the life of the
+    tier: the demo image's preparation of 32 templates ran past its 3600s (Build Provisa Packages
+    run 51195041756, each template about twice and the later ones three times as long as
+    alpha.519's). Every other view of it, and every view of any other org, is wired."""
+    from provisa.core.org_ids import TEMPLATE_PREFIX
+    from provisa.events.app_wiring import _views_built_here
+
+    registry = MVRegistry()
+    hub = _entity_mv(entity_view=(served.HUB, "party"))
+    other = MVDefinition(
+        id="mv_other",
+        source_tables=[],
+        target_catalog="store",
+        target_schema="views_store",
+        target_table="mv_other",
+        sql="SELECT 1",
+    )
+    registry.register(hub)
+    registry.register(other)
+    assert sorted(v.id for v in _views_built_here(registry, "acme")) == sorted([hub.id, other.id])
+    template = f"{TEMPLATE_PREFIX}shop"
+    assert [v.id for v in _views_built_here(registry, template)] == [other.id]
