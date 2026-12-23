@@ -6936,14 +6936,21 @@ def serve_stream_through_cache(  # REQ-1897
         from provisa.pgwire.pg_passthrough import PassthroughError
 
         permits = acquire_plan_permits(state, plan)
-        try:
-            stream = open_passthrough()
-        except PassthroughError:
-            log.debug("[PGWIRE] passthrough declined; decoded path", exc_info=True)
-        except BaseException:
-            permits.release()
-            raise
-        else:
+        stream = None
+        # REQ-1910: the forward is the read's execute stage. A declined one is no error of the
+        # request and carries no statement: the decoded read below is the stage that does.
+        with _stage(_tracer, "postgres.passthrough", name="execute") as span:
+            try:
+                stream = open_passthrough()
+            except PassthroughError:
+                log.debug("[PGWIRE] passthrough declined; decoded path", exc_info=True)
+            except BaseException:
+                permits.release()
+                raise
+            else:
+                span.set_attribute("db.system", "postgres")
+                span.set_attribute("db.statement", _forwarded_text(plan)[:1000])
+        if stream is not None:
             tee = _cache_tee(plan, state, run, wire_formats)
             stream = stream if tee is None else tee.datarows(stream, wire_formats)
             return permits.wrap_stream(stream)
@@ -6974,6 +6981,17 @@ def serve_stream_through_cache(  # REQ-1897
             raise
     tee = response_cache_tee(plan, state, run=run)
     return permits.wrap_stream(stream if tee is None else tee.rows(stream))
+
+
+def _forwarded_text(plan: _Plan) -> str:
+    """The statement a raw forward runs (REQ-1863): the engine's physical statement on the ENGINE
+    route, the source's on the DIRECT route, as pgwire hands each to its passthrough."""
+    from provisa.transpiler.router import Route
+
+    if plan.route == Route.ENGINE:
+        assert plan.physical_sql is not None, "an ENGINE plan without its physical statement"
+        return plan.physical_sql
+    return plan.sql
 
 
 async def serve_buffered_through_cache(  # REQ-1897
@@ -7169,12 +7187,17 @@ async def _lent_plan_rows(plan: _Plan, state: Any, statement: "BoundStatement") 
     permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
     try:
         handed_failure.raise_for_read()  # REQ-2404
-        async with _org_secrets_bound(plan, state):
-            cursor = await asyncio.to_thread(
-                state.federation_engine.execute_engine_lent,
-                statement,
-                authorization=plan_authorization(plan),
-            )
+        engine = state.federation_engine
+        # REQ-1910: the lent read is the request's execute stage, as the engine's stream is.
+        with _stage(_tracer, f"{engine.dialect}.execute", name="execute") as span:
+            span.set_attribute("db.system", engine.dialect)
+            span.set_attribute("db.statement", statement.text[:1000])
+            async with _org_secrets_bound(plan, state):
+                cursor = await asyncio.to_thread(
+                    engine.execute_engine_lent,
+                    statement,
+                    authorization=plan_authorization(plan),
+                )
     except BaseException as exc:
         permits.release()
         if isinstance(exc, Exception):
@@ -7219,9 +7242,14 @@ async def _direct_plan_rows(plan: _Plan, state: Any) -> PlanRows:
     try:
         handed_failure.raise_for_read()  # REQ-2404
         assert plan.source_id is not None  # a DIRECT plan names its source
-        cursor = await plan.handles(state).open_stream(
-            plan.source_id, plan.bound_statement(state.source_pools)
-        )
+        statement = plan.bound_statement(state.source_pools)
+        # REQ-1910: the source's cursor opening is the request's execute stage, as pgwire's
+        # (executor.direct.open_direct_stream), with the source's dialect as its db.system.
+        with _stage(_tracer, "direct.stream", name="execute") as span:
+            span.set_attribute("db.system", plan.dialect)
+            span.set_attribute("db.source_id", plan.source_id)
+            span.set_attribute("db.statement", statement.text[:1000])
+            cursor = await plan.handles(state).open_stream(plan.source_id, statement)
     except BaseException as exc:
         permits.release()
         if isinstance(exc, Exception):

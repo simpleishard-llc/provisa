@@ -289,6 +289,7 @@ def test_normal_pgwire_point_lookup_exports_one_span(normal_server):
     assert not {"provisa.role", "provisa.table", "provisa.domain"} & set(attrs), attrs
     for stage in ("govern", "execute", "encode"):
         assert attrs[f"stage.{stage}.ms"] >= 0, (stage, attrs)
+    assert "stage.execute.count" not in attrs, attrs  # REQ-1910: the read is counted once
     assert _sql_text(spans) == []
 
 
@@ -313,8 +314,12 @@ def test_debug_pgwire_point_lookup_records_the_statement_text(debug_server):
     names = _names(spans)
     request = [s for s in spans if s.name == "pgwire.query"]
     assert len(request) == 1, names
-    # Debug detail: a span per stage of the statement, under the request span.
-    assert {"pgwire.govern", "pgwire.execute", "pgwire.encode"} <= {s.name for s in spans}, names
+    # Debug detail: a span per stage of the statement, under the request span. The execute stage
+    # is the terminal's own span, one, carrying the statement it ran (REQ-1910).
+    assert {"pgwire.govern", "pgwire.encode"} <= {s.name for s in spans}, names
+    executed = [s for s in spans if s is not request[0] and "db.statement" in s.attrs]
+    assert len(executed) == 1, names
+    assert "db.system" in executed[0].attrs, executed[0].attrs
     assert all(s.parent_span_id for s in spans if s is not request[0]), names
     # The statement text is recorded in debug detail (and only there).
     assert request[0].attrs["db.statement"] == _SQL, request[0].attrs
