@@ -2265,8 +2265,14 @@ class _RoleParts:
             )
 
 
-#: The pause between two roles' builds in the warm-up, so it yields to requests.
+#: The least pause between two roles' builds in the warm-up, so it yields to requests.
 _WARM_PAUSE_S = 0.05
+#: The share of the event loop the warm-up may hold: after a role's build it pauses long enough
+#: that requests get the rest. A role's build holds the loop for most of a second; with a fixed
+#: 50 ms pause the warm-up held it 90% of the time, and a read beside it that needs the loop
+#: often (the Tables page's tables list) waited for the whole warm-up: the table editor's Save
+#: stayed busy 8-15 s after the write answered (e2e source-to-query, run 51222388776).
+_WARM_SHARE = 0.25
 #: A warm-up that held the loop this long is logged at WARNING, as a slow build is.
 _WARM_SLOW_S = 2.0
 
@@ -2274,10 +2280,10 @@ _WARM_SLOW_S = 2.0
 async def warm_role_surfaces(
     runtime: Any, inputs: Any, *, build: "rebuild_trace.BuildRecord | None"
 ) -> None:
-    """Build every role's surface, at low priority: the last phase of a build's after-answer pass
-    (``build_after_answer``). A role whose build fails is found (logged as an ERROR naming it)
-    within seconds of the change, not at someone's first request, and later requests find their
-    role built. Until it has run a role's surface is built by the first request that reads it.
+    """Build every role's surface, at low priority (at most ``_WARM_SHARE`` of the loop): the
+    last phase of a build's after-answer pass (``build_after_answer``). A role whose build fails
+    is found (logged as an ERROR naming it) within seconds of the change, not at someone's first
+    request, and later requests find their role built. Until it has run a role's surface is built by the first request that reads it.
     A newer rebuild supersedes it: it stops as soon as the runtime's build inputs are no longer
     ``inputs``, the ones of the build it follows. What it spent goes on ``build``'s record
     (REQ-1914): the build's own time ended before this began."""
@@ -2300,9 +2306,10 @@ async def warm_role_surfaces(
             except RoleSurfaceUnbuilt:
                 pass  # held and logged by the surface itself; its requests raise it
             finally:
+                took = time.perf_counter() - began
                 warmed.roles += 1
-                warmed.busy_s += time.perf_counter() - began
-            await asyncio.sleep(_WARM_PAUSE_S)
+                warmed.busy_s += took
+            await asyncio.sleep(max(_WARM_PAUSE_S, took * (1 - _WARM_SHARE) / _WARM_SHARE))
     finally:
         rebuild_trace.warm_up_ended(build, runtime.org_id, warmed, slow_s=_WARM_SLOW_S)
 
