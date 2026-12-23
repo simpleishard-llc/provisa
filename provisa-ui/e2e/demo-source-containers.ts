@@ -29,17 +29,124 @@ import { fileURLToPath } from "url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-export const E2E_NEO4J_HTTP_PORT = 37474;
-export const E2E_NEO4J_BOLT_PORT = 37687;
-export const E2E_MONGO_PORT = 37117;
-export const E2E_ES_PORT = 39200;
-export const E2E_REDIS_PORT = 36379;
-export const E2E_CASSANDRA_PORT = 39042;
-export const E2E_SPARQL_PORT = 33030;
-export const E2E_PROMETHEUS_PORT = 39090;
-export const E2E_CHINOOK_PORT = 35433;
-export const E2E_SPLUNK_PORT = 38089;
-export const E2E_SPLUNK_HEC_PORT = 38088;
+// Every host port the UI e2e publishes a container on or listens on itself, but for the backends' own
+// (playwright.config.ts). Two rules, held by tests/unit/test_e2e_host_ports.py:
+//   - below 32768: Linux gives outgoing connections a local port from 32768-60999, so a port in there
+//     can be taken when its container starts (run 51246647148, Neo4j's 37474), and
+//     net.ipv4.ip_local_reserved_ports frees none that a socket already has;
+//   - used by no other stack of this repository: local-dev's demo sources, the named demos, the
+//     integration stacks, provisa/core/port_lease.py. 31200-31999 is the test stacks' own span
+//     (31400 on: playwright.config.ts PGWIRE_PORTS_BASE; 31901 on: docker-compose.test.yml).
+export const E2E_HOST_PORTS = {
+  shared: {
+    neo4jHttp: 31201,
+    neo4jBolt: 31202,
+    mongo: 31203,
+    elasticsearch: 31204,
+    redis: 31205,
+    cassandra: 31206,
+    sparql: 31207,
+    prometheus: 31208,
+    chinook: 31209,
+    splunk: 31210,
+    splunkHec: 31211,
+  },
+  sourceToQuery: {
+    mysql: 31221,
+    trino: 31222,
+  },
+  communityExt: {
+    firebird: 31226,
+    airport: 31227,
+  },
+  exasol: {
+    exasol: 31231,
+  },
+  genericRdbms: {
+    mariadb: 31241,
+    tidb: 31242,
+    cockroachdb: 31243,
+    yugabytedb: 31244,
+    clickhouse: 31245,
+    sqlserver: 31246,
+    oracle: 31247,
+    greenplum: 31248,
+    postgresql: 31249,
+    saphana: 31250,
+    saphanaSystemDb: 31251,
+    saphanaSystemDbSql: 31252,
+  },
+  olapLake: {
+    hiveserver2: 31261,
+  },
+  olapLakeTrino: {
+    pinotController: 31266,
+    pinotBroker: 31267,
+    druidCoordinator: 31268,
+    druidBroker: 31269,
+  },
+  streaming: {
+    rss: 31276,
+    websocket: 31277,
+    kafka: 31278,
+    kafkaSchemaRegistry: 31279,
+  },
+  specialCases: {
+    grpcRemote: 31286,
+  },
+  splunkConnector: {
+    management: 31291,
+  },
+  benchSetup: {
+    postgresql: 31296,
+    hasura: 31297,
+  },
+  engineSwap: {
+    firebird: 31301,
+    airport: 31302,
+    singlestore: 31303,
+    exasol: 31304,
+    grpcRemote: 31305,
+    kafka: 31306,
+    kafkaSchemaRegistry: 31307,
+    rss: 31308,
+    websocket: 31309,
+    pinotController: 31310,
+    pinotBroker: 31311,
+    druidCoordinator: 31312,
+    druidBroker: 31313,
+    trino: 31314,
+    saphanaSystemDb: 31315,
+    saphanaSystemDbSql: 31316,
+  },
+  // Keyed by demo/sources/<name>: provisionSwapSource builds PROVISA_DEMO_<NAME>_PORT from the key.
+  engineSwapRdbms: {
+    postgresql: 31321,
+    mysql: 31322,
+    mariadb: 31323,
+    sqlserver: 31324,
+    oracle: 31325,
+    cockroachdb: 31326,
+    yugabytedb: 31327,
+    greenplum: 31328,
+    tidb: 31329,
+    clickhouse: 31330,
+    hiveserver2: 31331,
+    saphana: 31332,
+  },
+};
+
+export const E2E_NEO4J_HTTP_PORT = E2E_HOST_PORTS.shared.neo4jHttp;
+export const E2E_NEO4J_BOLT_PORT = E2E_HOST_PORTS.shared.neo4jBolt;
+export const E2E_MONGO_PORT = E2E_HOST_PORTS.shared.mongo;
+export const E2E_ES_PORT = E2E_HOST_PORTS.shared.elasticsearch;
+export const E2E_REDIS_PORT = E2E_HOST_PORTS.shared.redis;
+export const E2E_CASSANDRA_PORT = E2E_HOST_PORTS.shared.cassandra;
+export const E2E_SPARQL_PORT = E2E_HOST_PORTS.shared.sparql;
+export const E2E_PROMETHEUS_PORT = E2E_HOST_PORTS.shared.prometheus;
+export const E2E_CHINOOK_PORT = E2E_HOST_PORTS.shared.chinook;
+export const E2E_SPLUNK_PORT = E2E_HOST_PORTS.shared.splunk;
+export const E2E_SPLUNK_HEC_PORT = E2E_HOST_PORTS.shared.splunkHec;
 
 export const DEMO_SOURCE_ENV: Record<string, string> = {
   PROVISA_DEMO_NEO4J_HTTP_PORT: String(E2E_NEO4J_HTTP_PORT),

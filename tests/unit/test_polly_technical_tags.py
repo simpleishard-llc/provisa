@@ -31,6 +31,8 @@ import pytest
 
 from provisa.api.mcp import chat, polly_pages
 from provisa.api.mcp import tools as mcp_tools
+from provisa.api.mcp.prompt_guide import whole
+from tests.polly_people import APP, whole_prompt
 from tests.unit.test_mcp_chat import _block, _FakeStream, _state, _with_usage
 
 _REFUSAL = "Relation 'information_schema.tables' is not a registered table"
@@ -125,7 +127,7 @@ def _tool_results(messages: list[Any]) -> list[dict]:
 
 
 def _request():
-    return SimpleNamespace(state=SimpleNamespace(active_org_id="acme"))
+    return SimpleNamespace(app=APP, state=SimpleNamespace(active_org_id="acme"))
 
 
 async def _turn(convo: list[dict]) -> list[dict]:
@@ -221,9 +223,9 @@ async def test_a_second_blank_round_says_what_failed(monkeypatch, ran_sql):
 def test_catalog_reads_are_steered_away_from_information_schema():
     """The prompt and run_sql's description name the catalog tools and the ontology schema for
     terms, groundings and columns, and say information_schema is not there."""
-    system = chat._system_prompt(None, {})
+    system = whole_prompt()
     for said in (polly_pages.CATALOG_READS, polly_pages.TECHNICAL_TAGS):
-        assert said in system
+        assert whole(said) in system
     assert "there is no information_schema" in polly_pages.CATALOG_READS
     for tool in ("list_schemas", "list_tables", "describe_table", "list_glossary_terms"):
         assert tool in polly_pages.CATALOG_READS

@@ -845,6 +845,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
     gov.published = published_columns(ctx)
     gov.published_name = dict(ctx.physical_to_sql)
     gov.join_keys = approved_joins(ctx)
+    _joined_as_read(gov)
 
     # Column visibility is each column's visible_to grant and nothing above it: no capability sees
     # every column regardless (REQ-1327). The lockdown domains (ops) need an explicit grant; the
@@ -1280,6 +1281,25 @@ def _with_member_reads(gov: GovernanceContext, rls_context) -> None:  # REQ-1620
             )
             if fakes:
                 gov.masking_rules[(tid, column)] = (fakes[0][1], fakes[0][2])
+
+
+def _joined_as_read(gov: GovernanceContext) -> None:
+    """REQ-2281 (amended 2026-12-23): no join reads a name of an entity withheld from the role by
+    its source: a relationship on one relates the rows by the names the role is shown, not by the
+    real key (REQ-603), which would tell which of its rows a withheld name matches."""
+    named = {key for key, (rule, _) in gov.masking_rules.items() if rule.only_from is not None}
+    for tid, reads in gov.member_reads.items():
+        named |= {
+            (tid, column)
+            for column, given in reads.columns.items()
+            if any(rule is not None and rule.only_from is not None for _, rule, _ in given)
+        }
+    if named:
+        gov.join_keys = {
+            (a, b, c1, c2)
+            for a, b, c1, c2 in gov.join_keys
+            if (a, c1) not in named and (b, c2) not in named
+        }
 
 
 def _bind_fakes(gov: GovernanceContext) -> None:  # REQ-1494

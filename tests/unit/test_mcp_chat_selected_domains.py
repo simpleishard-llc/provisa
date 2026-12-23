@@ -95,7 +95,7 @@ def _state(domain_access: list[str]) -> RoleState:
     )
     return RoleState(
         contexts={"analyst": ctx},
-        roles={"analyst": {"id": "analyst", "domain_access": domain_access}},
+        roles={"analyst": {"id": "analyst", "description": "", "domain_access": domain_access}},
         config=SimpleNamespace(
             domains=[
                 SimpleNamespace(id="sales", description="Sales"),

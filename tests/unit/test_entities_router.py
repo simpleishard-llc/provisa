@@ -1100,6 +1100,7 @@ async def test_context_health_lists_the_conflicting_column_aliases_the_caller_re
             "column_name": "aka",
             "raw_value": "ACME",
             "conflict": conflict,
+            "stewards": False,
         }
 
     async def column_aliases(name, domains):

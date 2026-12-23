@@ -90,6 +90,15 @@ def _refused(exc: Exception) -> ApiError:
     return ApiError(400, exc.code, str(exc), rule=exc.rule)
 
 
+async def _refused_to(request: Request, conn: "Connection", exc: Exception) -> ApiError:
+    """:func:`_refused`, naming an entity's aliases only to a caller shown them."""
+    from provisa.api._entity_admission import refusal_told
+
+    if isinstance(exc, EntityRefused):
+        exc = await refusal_told(conn, request.state.role, exc)
+    return _refused(exc)
+
+
 async def _servable(conn: "Connection") -> None:
     """REQ-2281: judge the model as ``conn``'s transaction holds it by the schema build's own
     refusals (``apply_dry_run.check_model_build``) before the change is committed. A change that
@@ -551,10 +560,13 @@ async def alias_conflicts(request: Request) -> dict:
 
     def admits(row: dict) -> bool:
         # Whether an alias maps to two names is judged over every domain and alias list feeding
-        # the entity: shown only to a reader of every one of them.
-        return reads.table(
-            row["entity"], row["domain_id"], row["table_name"], ALIASED
-        ) and reads.entity(row["entity"], ALIASED)
+        # the entity: shown only to a reader of every one of them; and a name a steward's alias
+        # alone gives, where the entity's aliases are.
+        return (
+            reads.table(row["entity"], row["domain_id"], row["table_name"], ALIASED)
+            and reads.entity(row["entity"], ALIASED)
+            and (not row["stewards"] or reads.aliases(row["entity"]))
+        )
 
     out = _reached(rows, allowed, None, "conflicts", admits)
     await reads.approved("ENTITY CONFLICTS")
@@ -766,7 +778,7 @@ async def confirm_grounding(request: Request, table_id: int, column_name: str) -
                 fed = await _confirm(c, table_id, column_name, payload, by)
                 await _servable(c)
         except EntityRefused as exc:
-            raise _refused(exc) from exc
+            raise await _refused_to(request, c, exc) from exc
         except ModelNotServable as exc:
             raise _unservable(exc) from exc
     await _entity_tables.after_grounding_change(set(fed))
@@ -873,8 +885,33 @@ async def carry_out_request(info: Any, payload: dict) -> Any:
     )
 
 
+def _exclusion_row(e: dict, allowed: frozenset[str] | None, reads: Any) -> dict:
+    """An exclusion as the entity's page shows it: a link's place only to a caller reaching its
+    domain, and its raw value only where the caller reads the column it came from whole
+    (REQ-2281, amended 2026-12-14); otherwise it is counted as hidden."""
+    named = (
+        e["domain_id"] is None
+        or (allowed is None or e["domain_id"] in allowed)
+        and (
+            e["raw_value"] is None
+            or reads.named(e["domain_id"], e["table_name"], [e["column_name"]])
+        )
+    )
+    return {
+        **{k: e[k] for k in ("id", "hub_key", "reason", "excluded_by", "reversed")},
+        "reversal_reason": e["reversal_reason"],
+        **(
+            {k: e[k] for k in ("domain_id", "table_name", "column_name", "raw_value")}
+            if named
+            else {"domain_id": None, "hidden": True}
+        ),
+    }
+
+
 @router.get("/{name}")
 async def get_entity(request: Request, name: str) -> dict:
+    from provisa.api._entity_admission import kept_reads
+
     _require_reader(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
@@ -888,12 +925,17 @@ async def get_entity(request: Request, name: str) -> dict:
         except EntityRefused as exc:
             # REQ-2281 (amended 2026-12-04): an alias stored before aliases kept their own text
             # is refused by name, answered with its code and the aliases to remove.
-            raise _refused(exc) from exc
+            raise await _refused_to(request, c, exc) from exc
         exclusions = await store.exclusions(c, name)
         columns = await groundings.entity_sources(c, name)
         listing = await _term_listing(c, entity["term_id"], allowed)
         alias_lists = await _alias_lists(c, entity, allowed)
         crosswalks = await _crosswalks(c, entity, allowed)
+        reads = await kept_reads(c, request.state.role)
+    excluded = [_exclusion_row(e, allowed, reads) for e in exclusions]
+    # REQ-2281 (amended 2026-12-14): an alias may be a value of any of the entity's sources.
+    named = aliases if reads.aliases(name) else []
+    await reads.approved("ENTITY EXCLUSIONS")
     return {
         **_public(entity),
         **_feeding(columns, allowed),
@@ -909,23 +951,13 @@ async def get_entity(request: Request, name: str) -> dict:
                 "negative": a["negative"],
                 "reason": a["reason"],
             }
-            for a in aliases
+            for a in named
         ],
+        # REQ-2281: how many are withheld, unless the entity's disclosure hides even that.
+        "hidden_aliases": (len(aliases) - len(named) if entity["disclosure"] == "count" else None),
         "alias_lists": alias_lists,
         "crosswalks": crosswalks,
-        "exclusions": [
-            {
-                **{k: e[k] for k in ("id", "hub_key", "reason", "excluded_by", "reversed")},
-                "reversal_reason": e["reversal_reason"],
-                # A link's place is named only to a caller reaching its domain.
-                **(
-                    {k: e[k] for k in ("domain_id", "table_name", "column_name", "raw_value")}
-                    if e["domain_id"] is None or allowed is None or e["domain_id"] in allowed
-                    else {"domain_id": None, "hidden": True}
-                ),
-            }
-            for e in exclusions
-        ],
+        "exclusions": excluded,
     }
 
 
@@ -1115,7 +1147,7 @@ async def create_entity(request: Request) -> dict:
                 await _refuse_kinds_without_rules(c, name)
                 await _servable(c)
         except (EntityRefused, UnknownRule) as exc:
-            raise _refused(exc) from exc
+            raise await _refused_to(request, c, exc) from exc
         except ModelNotServable as exc:
             raise _unservable(exc) from exc
     await _entity_tables.after_grounding_change({name})
@@ -1177,7 +1209,7 @@ async def update_entity(request: Request, name: str) -> dict:
                 await _refuse_kinds_without_rules(c, name)
                 await _servable(c)
         except (EntityRefused, UnknownRule) as exc:
-            raise _refused(exc) from exc
+            raise await _refused_to(request, c, exc) from exc
         except ModelNotServable as exc:
             raise _unservable(exc) from exc
     return {"name": name}
@@ -1217,7 +1249,7 @@ async def name_explanation(request: Request, name: str, a: str, b: str) -> dict:
     the caller reaches whose names it reads as they are. A name no such domain holds is refused by
     name."""
     from provisa.api import _entity_tables
-    from provisa.api._entity_admission import WEIGHED, kept_reads
+    from provisa.api._entity_admission import WEIGHED, built_as_told, kept_reads
 
     _require_reader(request)
     allowed = allowed_domains_request(request)
@@ -1225,7 +1257,8 @@ async def name_explanation(request: Request, name: str, a: str, b: str) -> dict:
     async with pool.acquire() as conn:
         c = cast("Connection", conn)
         try:
-            built = await store.entity_for_build(c, name)
+            # REQ-2281 (amended 2026-12-14): as the name it stands for to a role shown the aliases.
+            built = await built_as_told(c, request.state.role, name)
             pair = [
                 built.aliases.get(n, n)
                 for n in [await store._normalized(c, list(built.name_rules), v) for v in (a, b)]
@@ -1391,7 +1424,8 @@ async def refresh_entity(request: Request, name: str) -> dict:
     except EntityRefused as exc:
         # The refresh builds each entity from the store, which refuses aliases it cannot fold
         # (entity.alias_without_text, entity.aliases_fold_together): answered by code and name.
-        raise _refused(exc) from exc
+        async with pool.acquire() as conn:
+            raise await _refused_to(request, cast("Connection", conn), exc) from exc
     except EntityRefreshFailed as exc:
         # REQ-2281: the failure is the entity's scan status (failed, with its error), answered
         # by name with it.

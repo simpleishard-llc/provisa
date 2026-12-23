@@ -31,6 +31,7 @@ import pytest
 from provisa.api.admin import types as admin_types
 from provisa.api.errors import ApiError
 from provisa.api.mcp import chat, model_tool_specs, model_tools
+from provisa.api.mcp.prompt_guide import whole
 from provisa.profiler.governance import ColumnRule
 from tests.unit.gate_identity import serve_every_column
 
@@ -292,7 +293,7 @@ async def test_dispatch_requires_the_verified_request(app_state):
 async def test_chat_routes_the_new_tools_and_lists_them_for_the_model(app_state):
     listed = {t["name"] for t in chat._TOOLS}
     assert model_tool_specs.NAMES <= listed
-    assert model_tool_specs.SYSTEM_SECTION in chat._SYSTEM
+    assert whole(model_tool_specs.SYSTEM_SECTION) in chat._SYSTEM
     with pytest.raises(ApiError, match="source_registration"):
         await chat._execute_tool(
             app_state,
@@ -960,7 +961,7 @@ def test_propose_fakes_is_no_prerequisite_for_named_columns():
     specs = {s["name"]: s["description"] for s in model_tool_specs.SPECS}
     assert "no_profile_run" in specs["propose_fakes"]
     assert "not a prerequisite" in specs["propose_fakes"]
-    section = model_tool_specs.SYSTEM_SECTION
+    section = whole(model_tool_specs.SYSTEM_SECTION)
     assert "When the user names the columns" in section
     assert "list_fake_kinds" in section and "set_column_fake" in section
     # "fake defs" are column fakes, never a switch to a fake environment.
@@ -976,7 +977,7 @@ def test_a_proposal_question_is_answered_not_asked():
     answered with the proposal, its fake named; she asks which to save only when the user asked
     for the fakes to be saved."""
     specs = {s["name"]: s["description"] for s in model_tool_specs.SPECS}
-    for text in (specs["propose_fakes"], model_tool_specs.SYSTEM_SECTION):
+    for text in (specs["propose_fakes"], whole(model_tool_specs.SYSTEM_SECTION)):
         assert "only asks what you would propose" in text
         assert "answer with each proposal and its fake" in text
         assert "only when the user asked to save" in text

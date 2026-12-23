@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import sqlite3
 
 import httpx
@@ -432,7 +433,22 @@ async def test_near_names_are_reviewed_as_aliases_and_a_decision_ends_the_sugges
         review = await _send(srv, "GET", "/admin/entity-alias-review")
         return {s["alias"]: s for s in review["suggestions"] if s["entity"] == "manual"}
 
-    found = await suggested()
+    # Tagging the manuals' text redefined their domain's link view and so the hub that reads it
+    # (``mv.view_read.defined_through``). The hub is built again detached from the schema build
+    # (``views.first_builds``), and its build writes the scored candidates last: wait for them.
+    deadline = asyncio.get_running_loop().time() + _FIRST_BUILD_SECONDS
+    while not (found := await suggested()):
+        assert asyncio.get_running_loop().time() < deadline, (
+            "no alias was ever suggested: "
+            + json.dumps(
+                {
+                    "entity": await _send(srv, "GET", "/admin/entities/manual"),
+                    "links": await _sql(srv, "SELECT * FROM catalog.catalog_entity_links"),
+                },
+                default=str,
+            )
+        )
+        await asyncio.sleep(1)
     assert set(found) == {"Charging handbook", "Charging handbooks"}
     one = found["Charging handbooks"]
     assert [o["canonical"] for o in one["options"]] == ["Charging handbook"]

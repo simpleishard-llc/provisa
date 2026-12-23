@@ -26,6 +26,7 @@ import pytest
 
 from provisa.api.mcp import chat as chat_mod
 from provisa.api.mcp import polly_files as pf
+from tests.polly_people import everyone_may
 
 
 def _b64(content: bytes) -> str:
@@ -234,11 +235,13 @@ class TestThroughTheChat:
 
     def test_the_system_prompt_lists_the_attached_files(self):
         atts = _attach(("orders.csv", b"id\n1\n"))
-        system = chat_mod._system_prompt(None, atts)
+        person = everyone_may()
+        given = {"person": person, "tools": chat_mod._tools_for(person, hosted=True)}
+        system = chat_mod._system_prompt(None, atts, **given)
         assert '"id": "a0"' in system
         assert '"name": "orders.csv"' in system
         assert "read_attachment" in system
-        assert "read_attachment by its id" not in chat_mod._system_prompt(None)
+        assert "read_attachment by its id" not in chat_mod._system_prompt(None, **given)
 
 
 class TestDownloads:

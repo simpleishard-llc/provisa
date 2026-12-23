@@ -1196,6 +1196,10 @@ entities = Table(
     # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the entity's
     # cross-reference adapters (provisa.entities.crosswalk_store).
     Column("crosswalks", JSON, nullable=False, server_default="[]"),
+    # REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every column the entity's builds
+    # have read values from, kept after it stops feeding the entity, so a value of a retired hub
+    # row is still judged by the column it came from: [{ref, table_id, column_name}].
+    Column("value_sources", JSON, nullable=False, server_default="[]"),
     CheckConstraint("kind IN ('resolved', 'keyed')", name="entities_kind_check"),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(
@@ -1342,8 +1346,20 @@ text_entity_names = Table(
     Column("decided_by", Text),
     Column("decided_at", DateTime(timezone=True)),
     Column("first_found", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("text_recorded", Boolean, nullable=False, server_default=false()),
     Column("tenant_id", Uuid),
     CheckConstraint("NOT (approved AND rejected)", name="text_entity_names_one_decision"),
+)
+
+# REQ-2281 (amended 2026-12-14): every text column a built-in text entity's found names were read
+# from (schema.sql).
+text_entity_sources = Table(
+    "text_entity_sources",
+    metadata,
+    Column("entity", Text, primary_key=True),
+    Column("table_id", Integer, primary_key=True),
+    Column("column_name", Text, primary_key=True),
+    Column("tenant_id", Uuid),
 )
 
 # REQ-2282: a found ontology edge from a scanned text column or section (schema.sql).

@@ -157,7 +157,7 @@ legs:
     lane: free
     image: monetdb/monetdb@sha256:a71e6e8c8402beadc51aebf944b465ee5b185c7ae4a9e6808b5d9133ee921786  # monetdb/monetdb:latest
     service: monetdb
-    engine-url: monetdb://monetdb:monetdb@127.0.0.1:50000/provisa
+    engine-url: monetdb://monetdb:monetdb@127.0.0.1:31901/provisa
     ready-sql: SELECT 1
     extras: dev monetdb
   - engine: opengauss
@@ -172,7 +172,7 @@ legs:
     lane: free
     image: icr.io/db2_community/db2@sha256:77095d4e04cf4448c0257086afcb2c166193d718dc33441da3b949f97e21efd5  # icr.io/db2_community/db2:11.5.9.0
     service: db2
-    engine-url: db2+ibm_db://db2inst1:provisa@127.0.0.1:50001/PROVISA
+    engine-url: db2+ibm_db://db2inst1:provisa@127.0.0.1:31902/PROVISA
     ready-sql: SELECT 1 FROM SYSIBM.SYSDUMMY1
     extras: dev db2
     wait: 1200
