@@ -514,6 +514,8 @@
       "parameter_set_by_source": "A parameter of '{{table}}' keeps what its source says of it: how it reaches the source and whether the source requires it cannot be changed. A steward makes a parameter required with its required switch.",
       "logs_invalid": "Logs source {{source}}: {{error}}",
       "logs_path_refused": "Logs source {{source}}: {{reason}}",
+      "logs_saved_with_notes": "Source '{{source}}' saved: {{notes}}",
+      "table_log_invalid": "Table '{{table}}': {{reason}}",
       "file_path_leaves_org": "Source {{source}}: {{path}} leaves the organization's folder.",
       "relationship_alias_taken": "Alias '{{alias}}' is already the alias of relationship '{{relationship}}' from '{{table}}'",
       "relationship_ambiguous_table": "The {{end}} table name '{{table}}' names a table in more than one source ({{sources}})",

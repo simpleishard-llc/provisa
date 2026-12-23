@@ -565,6 +565,7 @@ async def _fetch_table_with_columns(
         role_ttl=[
             RoleTtlType(role=role, ttl=ttl) for role, ttl in dict(row["role_ttl"]).items()
         ],  # REQ-1907
+        log=row["log"],  # REQ-2451
         root_fields=RootFieldsType(**dict(row["root_fields"])),  # REQ-194, REQ-627
         paging_kind=_paging_kind,  # REQ-318
         pagination=paging_type(row["pagination"]),

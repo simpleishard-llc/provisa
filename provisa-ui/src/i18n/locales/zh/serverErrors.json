@@ -514,6 +514,8 @@
       "parameter_set_by_source": "'{{table}}' 的参数保留其源对它的描述：传给源的方式以及源是否要求它都不能更改。数据管理员通过参数的必填开关将其设为必填。",
       "logs_invalid": "Logs 源 {{source}}：{{error}}",
       "logs_path_refused": "Logs 源 {{source}}：{{reason}}",
+      "logs_saved_with_notes": "数据源“{{source}}”已保存：{{notes}}",
+      "table_log_invalid": "表“{{table}}”：{{reason}}",
       "file_path_leaves_org": "数据源 {{source}}：{{path}} 超出了组织的文件夹。",
       "relationship_alias_taken": "别名 '{{alias}}' 已是来自 '{{table}}' 的关系 '{{relationship}}' 的别名",
       "relationship_ambiguous_table": "表名 '{{table}}'（{{end}}）指向多个数据源中的表（{{sources}}）",

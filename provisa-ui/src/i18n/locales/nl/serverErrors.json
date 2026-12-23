@@ -514,6 +514,8 @@
       "parameter_set_by_source": "Een parameter van '{{table}}' houdt wat de bron erover zegt: hoe hij de bron bereikt en of de bron hem vereist, kan niet worden gewijzigd. Een steward maakt een parameter verplicht met de schakelaar Verplicht.",
       "logs_invalid": "Logs-bron {{source}}: {{error}}",
       "logs_path_refused": "Logs-bron {{source}}: {{reason}}",
+      "logs_saved_with_notes": "Bron '{{source}}' opgeslagen: {{notes}}",
+      "table_log_invalid": "Tabel '{{table}}': {{reason}}",
       "file_path_leaves_org": "Bron {{source}}: {{path}} gaat buiten de map van de organisatie.",
       "relationship_alias_taken": "De alias '{{alias}}' is al de alias van relatie '{{relationship}}' vanuit '{{table}}'",
       "relationship_ambiguous_table": "De tabelnaam '{{table}}' ({{end}}) wijst een tabel aan in meer dan één bron ({{sources}})",

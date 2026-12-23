@@ -508,7 +508,7 @@ def make_microsoft365_loader(connect: Connect) -> Any:
     _load.replica_unit_source = lambda source, tables, _columns: _UnitsRead(  # type: ignore[attr-defined]
         connect, source, tuple(tables)
     )
-    _load.replica_key_columns = cm.key_columns  # type: ignore[attr-defined]
+    _load.replica_key_columns = lambda _source, table: cm.key_columns(table)  # type: ignore[attr-defined]
     _load.replica_stamp_column = cm.LANDED_AT  # type: ignore[attr-defined]
     return _load
 

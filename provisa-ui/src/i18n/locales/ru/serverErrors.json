@@ -514,6 +514,8 @@
       "parameter_set_by_source": "Параметр '{{table}}' сохраняет то, что о нём говорит источник: нельзя изменить, как он передаётся источнику и обязателен ли он для источника. Ответственный за данные делает параметр обязательным переключателем «Обязательный».",
       "logs_invalid": "Источник Logs {{source}}: {{error}}",
       "logs_path_refused": "Источник Logs {{source}}: {{reason}}",
+      "logs_saved_with_notes": "Источник «{{source}}» сохранён: {{notes}}",
+      "table_log_invalid": "Таблица «{{table}}»: {{reason}}",
       "file_path_leaves_org": "Источник {{source}}: {{path}} выходит за пределы папки организации.",
       "relationship_alias_taken": "Псевдоним '{{alias}}' уже является псевдонимом связи '{{relationship}}' из '{{table}}'",
       "relationship_ambiguous_table": "Имя таблицы '{{table}}' ({{end}}) обозначает таблицу более чем в одном источнике ({{sources}})",
