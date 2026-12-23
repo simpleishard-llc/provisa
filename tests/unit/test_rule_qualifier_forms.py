@@ -246,6 +246,45 @@ async def test_every_read_refuses_a_quoted_column_in_another_case(monkeypatch, r
         await _physical(monkeypatch, rule)
 
 
+def _fare_published_as(rule: str, name: str):
+    """The model of ``source`` with ``rule`` on ``s.trips`` and its column ``fare`` published as
+    ``name``."""
+    state = _state(rule)
+    for column in state.tables[0]["columns"]:
+        if column["column_name"] == "fare":
+            column["alias"] = name
+    state.contexts["analyst"].physical_to_sql[(1, "fare")] = name
+    return state
+
+
+async def _published_physical(monkeypatch, rule: str, name: str):
+    monkeypatch.setattr(app_mod, "state", _fare_published_as(rule, name), raising=False)
+    governed = await _pipeline.govern_statement(_READ, "analyst")
+    return lowered_to_physical(governed.tree.copy(), governed.ctx)
+
+
+def _published_saved(rule: str, name: str) -> str | None:
+    tables = _fare_published_as(rule, name).tables
+    return validate_rls_predicate(rule, tables[:1], tables, naming=PLAIN_NAMING)
+
+
+#: A column published under its stored name in another letter case is read by that name quoted,
+#: as PostgreSQL reads a quoted name: it saves and reads the row with fare 20.
+@pytest.mark.asyncio
+async def test_a_quoted_published_name_in_another_case_reads_the_row(monkeypatch):
+    assert _published_saved('"Fare" > 15', "Fare") is None
+    assert _on_duckdb(await _published_physical(monkeypatch, '"Fare" > 15', "Fare")) == [2]
+
+
+#: The stored name in a third letter case, quoted, is no name of the column: refused at save and
+#: on read.
+@pytest.mark.asyncio
+async def test_a_quoted_name_in_a_third_case_is_refused(monkeypatch):
+    assert _published_saved('"FARE" > 15', "Fare") is not None
+    with pytest.raises(RuleNameUnanswered):
+        await _published_physical(monkeypatch, '"FARE" > 15', "Fare")
+
+
 #: A schema-qualified name of a table a subquery reads by a name without a schema: the inner
 #: table is the one that name resolves to (``s.trips``), so ``x.trips`` is neither it nor the
 #: rule's own table, and PostgreSQL refuses it. The save refuses each; so does every read.

@@ -98,7 +98,6 @@ class _Table:
     """A registered table as the validator sees it: its accepted names and its columns."""
 
     label: str  # the name reported in an error message
-    names: frozenset[str]  # bare names the rule's own table answers to, lower case
     # REQ-039: the names it is registered by, as registered: bare and, where the registry holds
     # it, qualified (``schema.table``), as stage2 ``_own_rule`` reads the table map.
     said: frozenset[str] = frozenset()
@@ -199,7 +198,6 @@ def _named(
 def _table_from_row(row: Mapping[str, Any]) -> _Table:
     """``row`` as the validator sees it: the names a rule's own table goes by and its columns."""
     exposed = row.get("alias") or row["table_name"]
-    names = {name.lower() for name in (exposed, apply_sql_name(exposed), row["table_name"])}
     columns: dict[str, str] = {}
     booleans: set[str] = set()
     for col in row.get("columns") or []:
@@ -213,7 +211,6 @@ def _table_from_row(row: Mapping[str, Any]) -> _Table:
     stored = tuple(c["column_name"] for c in cols if not c.get("native_filter_type"))
     return _Table(
         label=exposed,
-        names=frozenset(names),
         columns=columns,
         boolean_columns=frozenset(booleans),
         stored=stored,
@@ -280,16 +277,16 @@ class _Registry:
         _, full = self.named(ref)
         return None if full is None else self.tables[self.table_map[".".join(full)]]
 
-    def target(self, row: Mapping[str, Any], action: str | None) -> _Table:  # REQ-039
+    def target(self, row: Mapping[str, Any], of_action: bool) -> _Table:  # REQ-039
         """``row``, a table a rule binds to, with every name the table map gives it
         (``rls.names_held``), as the apply reads the names of the rule's table (stage2
         ``_own_rule``). An action's response contract (REQ-1679) is no registered table: the
-        map gives it no name, and it goes by the names of ``action`` its apply gives it
+        map gives it no name, and it goes by the names its apply gives it, of the action's name
         (``rls.action_relation_names``)."""
         held = (
-            names_held(self.table_map, row["id"])
-            if action is None
-            else frozenset(action_relation_names(action))
+            frozenset(action_relation_names(row["table_name"]))
+            if of_action
+            else names_held(self.table_map, row["id"])
         )
         return replace(_table_from_row(row), said=held)
 
@@ -449,7 +446,7 @@ def validate_action_rls_predicate(
     against no registry, so any table a subquery in it reads is refused here, at save, as run
     time refuses it."""
     return validate_rls_predicate(
-        filter_expr, [target], [], source_catalogs, naming=_NO_REGISTRY, action=target["table_name"]
+        filter_expr, [target], [], source_catalogs, naming=_NO_REGISTRY, of_action=True
     )
 
 
@@ -460,7 +457,7 @@ def validate_rls_predicate(  # REQ-1676
     source_catalogs: Mapping[str, str] | None = None,
     *,
     naming: RuleNaming,
-    action: str | None = None,
+    of_action: bool = False,
 ) -> str | None:
     """Return why ``filter_expr`` cannot be saved as an RLS rule, or None when it can.
 
@@ -472,8 +469,9 @@ def validate_rls_predicate(  # REQ-1676
     is accepted exactly where the query path resolves it; None in a model whose sources are read
     under their base catalogs (naming.lowered_catalog). ``naming`` is how the serving org names
     its tables' fields (:class:`RuleNaming`), so a table is named by its served field names.
-    ``action`` is the action whose response contract the one target is (REQ-1679), None for a
-    registered table's rule: the names the rule's table goes by are those its apply gives it.
+    ``of_action`` says the one target is an action's response contract (REQ-1679), its
+    ``table_name`` the action's name: the names the rule's table goes by are those its apply
+    gives it.
     """
     if not filter_expr or not filter_expr.strip():
         return "RLS predicate is empty"
@@ -507,7 +505,7 @@ def validate_rls_predicate(  # REQ-1676
         return f"RLS predicate {pivots[0]}"  # REQ-1366: refused, never dropped
 
     registry_tables = _Registry.of(registry, source_catalogs, naming)
-    target_tables = [registry_tables.target(r, action) for r in targets]
+    target_tables = [registry_tables.target(r, of_action) for r in targets]
 
     # REQ-1676, REQ-263 (lead's decision, fix 8): the guard the rule meets where it is applied
     # cannot see which tables the model registers, so a table it does not register is refused
@@ -592,6 +590,7 @@ def _refused_where_applied(
                 row_names(target.stored, target.published),
                 model_only_names(target.computed, target.parameters, target.published),
                 answers_of,
+                target.columns,
             )
         except RuleNameUnanswered as refused:
             return str(refused)

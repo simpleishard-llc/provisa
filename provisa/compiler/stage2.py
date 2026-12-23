@@ -2484,6 +2484,8 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     region's, an action's or a domain's, put in by the context that applies it -- has its tables
     named here, the one point every rule passes into a query, like a role's (REQ-1366,
     :func:`_name_rule_tables`)."""
+    from provisa.compiler.naming import apply_sql_name
+
     if written_as_said(rule):
         rule = _named_rule(rule, gov_ctx)
     rule = rule_in_full(rule, gov_ctx)
@@ -2521,6 +2523,14 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
             computed, [name for name, _ in gov_ctx.parameter_columns.get(tid, [])], published
         ),
         answers_of,
+        # Each column's names exactly as served: its physical one and the one it is published
+        # under, as the save reads them (rls_validate ``_Table.columns``).
+        None
+        if physical is None
+        else {
+            *physical,
+            *(gov_ctx.published_name.get((tid, name), apply_sql_name(name)) for name in physical),
+        },
     )
 
 

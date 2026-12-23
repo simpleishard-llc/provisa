@@ -641,26 +641,22 @@ def _whole_row_of_own_table(
 
 
 def _refuse_quoted_case_variant(
-    column: exp.Column, row: Mapping[str, str] | None, model_only: Mapping[str, str] | None
+    column: exp.Column,
+    row: Mapping[str, str] | None,
+    model_only: Mapping[str, str] | None,
+    served: Collection[str] | None,
 ) -> None:  # REQ-039, REQ-1676
     """Refuse (:class:`RuleNameUnanswered`) ``column``, a column of the row outside the rule's
-    subqueries its author quoted (:data:`QUOTED_ROW_NAME`), where it is a physical column's name
-    in another letter case and no name the model serves the row by: PostgreSQL reads a quoted
-    name as written, so ``"FARE"`` is no column ``fare``, and the save refuses it so
-    (``rls_validate``). An engine that binds a name without case would read it."""
-    from provisa.compiler.naming import apply_sql_name
-
-    if not column.meta.get(QUOTED_ROW_NAME) or row is None:
+    subqueries its author quoted (:data:`QUOTED_ROW_NAME`), where it is a name of the row's
+    (``row``) in another letter case and none of ``served``, the names, exactly as written, the
+    model serves the row's columns by (each physical name and the one it publishes it under):
+    PostgreSQL reads a quoted name as written, so ``"FARE"`` is no column ``fare``, and the save
+    refuses it so (``rls_validate``). An engine that binds a name without case would read it."""
+    if not column.meta.get(QUOTED_ROW_NAME) or row is None or served is None:
         return
     name = column.name
     physical = row.get(name.lower())
-    if (
-        physical is None
-        or physical == name
-        or physical.lower() != name.lower()
-        or apply_sql_name(physical) == name
-        or name in (model_only or {})
-    ):
+    if physical is None or name in served or name in (model_only or {}):
         return
     raise RuleNameUnanswered(
         f"Row rule: {_said(column)!r} names no column of the row: a quoted name is read as "
@@ -688,6 +684,7 @@ def _refuse_open_names(
     model_only: Mapping[str, str] | None,
     answers_of: ColumnsOf = unregistered,
     names: Collection[str] = (),
+    served: Collection[str] | None = None,
 ) -> None:  # REQ-039, REQ-1676, REQ-263
     """The last guard of a rule about to stand in a statement, however the rule got in (a save, a
     configuration, a deploy, a table that joined its domain later): refused
@@ -731,7 +728,7 @@ def _refuse_open_names(
                 elif _whole_row_of_own_table(column, names, row, model_only):
                     _refuse_whole_row(column)
                 else:
-                    _refuse_quoted_case_variant(column, row, model_only)
+                    _refuse_quoted_case_variant(column, row, model_only, served)
                 continue
             if relation_of(column) is not None:
                 continue
@@ -1231,6 +1228,7 @@ def qualified_filter(
     row: Mapping[str, str] | None = None,
     model_only: Mapping[str, str] | None = None,
     answers_of: ColumnsOf = unregistered,
+    served: Collection[str] | None = None,
 ) -> Rule:  # REQ-913
     """A copy of ``rule`` -- an administrator's rule, read once where it entered -- with its bare
     columns qualified by ``alias``, and so each column it qualifies by one of ``names``, the names
@@ -1262,7 +1260,7 @@ def qualified_filter(
             "its stored letter case"
         )
         raise RuleNameUnanswered(f"Row rule: {problem}{advice}")
-    _refuse_open_names(pred, alias, row, columns_of, model_only, answers_of, names)
+    _refuse_open_names(pred, alias, row, columns_of, model_only, answers_of, names, served)
     _qualify_row_names(pred, alias)
     for column in pred.find_all(exp.Column):
         if column.find_ancestor(exp.Query) is not None:
