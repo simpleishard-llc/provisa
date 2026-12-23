@@ -282,7 +282,7 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
   },
   "pages/library/LibraryReading.tsx::referenceLibrary.readingCorrect": {
     kind: "form",
-    what: "the reading profile a document's PDF is read by, corrected",
+    what: "the reading profile a PDF or plain-text document is read by, corrected",
   },
   "pages/tables/ComputedColumnRows.tsx::computedColumns.editTitle": {
     kind: "form",

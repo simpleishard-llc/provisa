@@ -748,8 +748,8 @@ export function LibraryDetail({
                     ),
                 },
                 { label: t("referenceLibrary.fieldIndex"), value: <IndexBadge doc={doc} /> },
-                // REQ-2389 (amended 2026-12-19): how a PDF's structure was read, and a steward's
-                // correction of its reading profile.
+                // REQ-2389 (amended 2026-12-19): how a PDF's or plain text's structure was read,
+                // and a steward's correction of its reading profile.
                 ...(detail?.reading
                   ? [
                       {
@@ -760,6 +760,7 @@ export function LibraryDetail({
                             {canEdit && detail.reading.correctable && (
                               <CorrectReadingProfile
                                 documentId={doc.id}
+                                mediaType={detail.media_type}
                                 reading={detail.reading}
                                 onCorrected={() =>
                                   fetchLibraryDocument(doc.id)

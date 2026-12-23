@@ -624,7 +624,7 @@ export function AiModelsTab() {
                     </Text>
                   )}
                   {k === "library_pdf_structure" && (
-                    // REQ-2389: the org setting that lets this model read unstructured PDFs.
+                    // REQ-2389: the org setting that lets this model read unstructured PDFs and plain text.
                     <FormChecks>
                       <FormField
                         size="long"
