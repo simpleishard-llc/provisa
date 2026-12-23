@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot
 import sqlglot.expressions as exp
+from sqlglot.helper import find_new_name
 
 from provisa.compiler.cte_utils import (
     RULE_NAME_AS_JUDGED,
@@ -457,15 +458,86 @@ def make_semantic_sql(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
 
 
 def _from_entries(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """The relations ``node`` (a SELECT, UPDATE or DELETE) names in its own FROM, JOINs, target
-    and USING -- never a nested query's."""
+    """The relations ``node`` (a SELECT, UPDATE or DELETE) names in its own FROM, JOINs (those
+    hung on a joined relation too), target and USING -- never a nested query's."""
     entries = [node.this] if isinstance(node, (exp.Update, exp.Delete)) else []
     from_ = node.args.get("from_")
     if from_ is not None:
         entries.append(from_.this)
     entries.extend(j.this for j in node.args.get("joins") or [])
     entries.extend(node.args.get("using") or [])
+    for entry in entries:  # read as it grows: a joined relation may carry JOINs of its own
+        entries.extend(j.this for j in entry.args.get("joins") or [])
     return [e for e in entries if isinstance(e, (exp.Table, exp.Subquery))]
+
+
+def _entries_named(col: exp.Column) -> list[exp.Expr]:  # REQ-2204
+    """The relations ``col``'s table name names: those of that name in the nearest scope with one."""
+    scope = col.find_ancestor(exp.Select, exp.Update, exp.Delete)
+    while scope is not None:
+        entries = _from_entries(scope)
+        named = [e for e in entries if e.alias_or_name == col.table] or [
+            e for e in entries if e.alias_or_name.lower() == col.table.lower()
+        ]
+        if named:
+            return named
+        scope = scope.find_ancestor(exp.Select, exp.Update, exp.Delete)
+    return []
+
+
+def _same_named_tables(  # REQ-2204
+    tree: exp.Expr, columns: list[exp.Column], tables: list[exp.Table]
+) -> dict[int, str]:
+    """The name to read each table by (by node id) where one FROM reads several unaliased tables
+    of one name, told apart by schema (``sales.customer JOIN hr.customer``): one the statement
+    uses nowhere, but a write's target keeps its own. PostgreSQL reads such a FROM; under one name
+    every engine refuses it. One PostgreSQL refuses is left as written, for the engine to refuse:
+    the same table twice, a CTE, derived table or alias of that name beside it, or a column
+    qualified by the bare name, which is either table's."""
+    schemas: dict[str, set[tuple[str, str]]] = {}
+    for table in tables:
+        if not table.alias:
+            schemas.setdefault(table.name.lower(), set()).add(
+                (table.catalog.lower(), table.db.lower())
+            )
+    if all(len(of_name) < 2 for of_name in schemas.values()):
+        return {}
+    groups: list[list[exp.Expr]] = []
+    for scope in tree.find_all(exp.Select, exp.Update, exp.Delete):
+        by_name: dict[str, list[exp.Expr]] = {}
+        for entry in _from_entries(scope):
+            by_name.setdefault(entry.alias_or_name.lower(), []).append(entry)
+        for named in by_name.values():
+            plain = [
+                (e.catalog.lower(), e.db.lower())
+                for e in named
+                if isinstance(e, exp.Table)
+                and isinstance(e.this, exp.Identifier)
+                and not e.alias
+                and not names_a_cte_in_scope(e)
+            ]
+            if len(named) > 1 and len(set(plain)) == len(named):
+                groups.append(named)
+    if not groups:
+        return {}
+    either = {
+        id(entry)
+        for col in columns
+        if col.table and col.args.get("db") is None
+        for entry in _entries_named(col)
+    }
+    taken = {identifier.name.lower() for identifier in tree.find_all(exp.Identifier)}
+    names: dict[int, str] = {}
+    for group in groups:
+        if any(id(entry) in either for entry in group):
+            continue
+        for entry in group:
+            if isinstance(entry.parent, (exp.Update, exp.Delete)) and entry.arg_key == "this":
+                names[id(entry)] = entry.name
+                continue
+            names[id(entry)] = find_new_name(taken, "joined")
+            taken.add(names[id(entry)])
+    return names
 
 
 def bind_schema_qualified_columns(tree: exp.Expr) -> None:  # REQ-2204
@@ -475,30 +547,43 @@ def bind_schema_qualified_columns(tree: exp.Expr) -> None:  # REQ-2204
     (normalize_table_refs pins its own name) or puts a governed projection in its place (stage2),
     the schema-qualified form names nothing and PostgreSQL refuses it (42P01 "invalid reference
     to FROM-clause entry"). Bound before those steps, the reference reads the name they keep.
+    Tables of one name in one FROM are first given a name each (:func:`_same_named_tables`).
 
     The nearest scope with a relation of the reference's table name decides: an unaliased table
     of that schema (and catalog, when the reference names one) binds it; anything else -- an
     alias, another schema's table, a derived relation -- leaves it as written."""
-    for col in list(tree.find_all(exp.Column)):
+    columns: list[exp.Column] = []
+    tables: list[exp.Table] = []
+    for node in tree.find_all(exp.Column, exp.Table):
+        if isinstance(node, exp.Column):
+            columns.append(node)
+        else:
+            tables.append(node)
+    names = _same_named_tables(tree, columns, tables)
+    for col in columns:
         db = col.args.get("db")
         if db is None:
             continue
-        scope = col.find_ancestor(exp.Select, exp.Update, exp.Delete)
-        while scope is not None:
-            named = [e for e in _from_entries(scope) if e.alias_or_name == col.table]
-            if named:
-                entry = named[0]
-                catalog = col.args.get("catalog")
-                if (
-                    isinstance(entry, exp.Table)
-                    and not entry.alias
-                    and entry.db == db.name
-                    and (catalog is None or entry.catalog == catalog.name)
-                ):
-                    col.set("db", None)
-                    col.set("catalog", None)
-                break
-            scope = scope.find_ancestor(exp.Select, exp.Update, exp.Delete)
+        catalog = col.args.get("catalog")
+        named = _entries_named(col)
+        read = [
+            e
+            for e in named
+            if isinstance(e, exp.Table)
+            and not e.alias
+            and e.db.lower() == db.name.lower()
+            and (catalog is None or e.catalog.lower() == catalog.name.lower())
+        ]
+        if len(read) != 1 or (len(named) > 1 and id(read[0]) not in names):
+            continue
+        if id(read[0]) in names:
+            col.set("table", exp.to_identifier(names[id(read[0])], quoted=True))
+        col.set("db", None)
+        col.set("catalog", None)
+    for table in tables:
+        name = names.get(id(table))
+        if name is not None and name != table.name:
+            table.set("alias", exp.TableAlias(this=exp.to_identifier(name, quoted=True)))
 
 
 TableLookups = tuple[
