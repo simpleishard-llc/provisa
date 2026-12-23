@@ -40,6 +40,8 @@ from provisa.lineage.columns import resolve_column_lineage
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from sqlalchemy import Row
+
     from provisa.core.database import Connection
 
 #: The system tag whose assignment to a column makes it a soft identifier of its table's Class.
@@ -96,12 +98,14 @@ def unchanged_projections(view_sql: str) -> tuple[tuple[str, str, str, str], ...
     return tuple(out)
 
 
-async def _read_table(conn: "Connection", view_domain: str, db: str, name: str) -> int | None:
-    """The registered table a view's definition reads as ``db``.``name``: by its domain's SQL name
-    and its SQL name, as a statement names it; a bare name is a table of the view's own domain.
-    None when no registered table, or more than one, has that name."""
-    domain = db or domain_to_sql_name(view_domain)
-    rows = (
+async def _tables_read(
+    conn: "Connection", reads: dict[int, tuple[str, str]]
+) -> dict[int, int | None]:
+    """Per view of ``reads``, the registered table its definition reads as (domain SQL name, SQL
+    name), as a statement names it. None when no registered table, or more than one, has that
+    name."""
+    named: dict[tuple[str, str], list[int]] = {}
+    for r in (
         await conn.execute_core(
             select(
                 registered_tables.c.id,
@@ -110,120 +114,157 @@ async def _read_table(conn: "Connection", view_domain: str, db: str, name: str) 
                 registered_tables.c.alias,
             ).where(registered_tables.c.retired.is_(False))
         )
-    ).fetchall()
-    found = [
-        r.id
-        for r in rows
-        if domain_to_sql_name(r.domain_id) == domain
-        and apply_sql_name(r.alias or r.table_name) == name
-    ]
-    return found[0] if len(found) == 1 else None
+    ).fetchall():
+        name = (domain_to_sql_name(r.domain_id), apply_sql_name(r.alias or r.table_name))
+        named.setdefault(name, []).append(r.id)
+    found = {view_id: named.get(name, []) for view_id, name in reads.items()}
+    return {view_id: ids[0] if len(ids) == 1 else None for view_id, ids in found.items()}
 
 
-async def _physical_column(conn: "Connection", table_id: int, name: str) -> str | None:
-    """The physical column of ``table_id`` a statement names ``name`` (its alias, else its SQL
-    name)."""
-    rows = (
+async def _columns_of(conn: "Connection", table_ids: "Iterable[int]") -> "dict[int, list[Row]]":
+    """The stored columns of each of ``table_ids``, with their aliases and declared keys."""
+    out: dict[int, list[Row]] = {table_id: [] for table_id in table_ids}
+    for r in (
         await conn.execute_core(
-            select(table_columns.c.column_name, table_columns.c.alias).where(
-                table_columns.c.table_id == table_id
-            )
+            select(
+                table_columns.c.table_id,
+                table_columns.c.column_name,
+                table_columns.c.alias,
+                table_columns.c.is_primary_key,
+                table_columns.c.is_alternate_key,
+            ).where(table_columns.c.table_id.in_(list(out)))
         )
-    ).fetchall()
-    found = [r.column_name for r in rows if (r.alias or apply_sql_name(r.column_name)) == name]
+    ).fetchall():
+        out[r.table_id].append(r)
+    return out
+
+
+def _physical_column(columns: "list[Row]", name: str) -> str | None:
+    """The physical column among a table's ``columns`` a statement names ``name`` (its alias, else
+    its SQL name)."""
+    found = [r.column_name for r in columns if (r.alias or apply_sql_name(r.column_name)) == name]
     return found[0] if len(found) == 1 else None
 
 
 async def projected_keys(conn: "Connection", table_id: int) -> dict[str, tuple[int, str]]:
-    """REQ-2141 (amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): each column of view
-    ``table_id`` that projects a key column (:func:`table_identifiers`, kind ``key``) of the table
-    it reads unchanged, with that table and column: dim_pet.id is pets.id, so it is a key of
-    dim_pet. Empty for a table with no definition, or whose definition does not keep its input's
-    rows one for one (:func:`unchanged_projections`)."""
-    view = (
-        await conn.execute_core(
-            select(registered_tables.c.view_sql, registered_tables.c.domain_id).where(
-                registered_tables.c.id == table_id
-            )
-        )
-    ).one()
-    if not view.view_sql:
-        return {}
-    own = set(
-        (
+    """The projected keys of one table (:func:`projected_keys_of`)."""
+    return (await projected_keys_of(conn, [table_id]))[table_id]
+
+
+async def projected_keys_of(
+    conn: "Connection", table_ids: list[int]
+) -> dict[int, dict[str, tuple[int, str]]]:
+    """REQ-2141 (amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): per table of ``table_ids``,
+    each column of the view that projects a key column (:func:`table_identifiers`, kind ``key``)
+    of the table it reads unchanged, with that table and column: dim_pet.id is pets.id, so it is a
+    key of dim_pet. Empty for a table with no definition, or whose definition does not keep its
+    input's rows one for one (:func:`unchanged_projections`). The views are read together, one
+    round of statements for each level of views over views."""
+    out: dict[int, dict[str, tuple[int, str]]] = {table_id: {} for table_id in table_ids}
+    if not table_ids:
+        return out
+    views = {
+        r.id: r
+        for r in (
             await conn.execute_core(
-                select(table_columns.c.column_name).where(table_columns.c.table_id == table_id)
+                select(
+                    registered_tables.c.id,
+                    registered_tables.c.view_sql,
+                    registered_tables.c.domain_id,
+                ).where(registered_tables.c.id.in_(table_ids))
             )
-        )
-        .scalars()
-        .all()
-    )
-    projected = [p for p in unchanged_projections(view.view_sql) if p[0] in own]
-    if not projected:
-        return {}
-    [(db, name)] = {(p[1], p[2]) for p in projected}  # one table read (unchanged_projections)
-    source = await _read_table(conn, view.domain_id, db, name)
-    if source is None or source == table_id:
-        return {}
-    physical = {
-        output: await _physical_column(conn, source, column) for output, *_, column in projected
+        ).fetchall()
+        if r.view_sql
     }
-    kinds = await table_identifiers(conn, source)
-    primary = set(
-        (
-            await conn.execute_core(
-                select(table_columns.c.column_name).where(
-                    (table_columns.c.table_id == source) & table_columns.c.is_primary_key
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    # A part of a composite primary key is a key of the view only with the rest of it.
-    whole = primary <= set(physical.values())
-    return {
-        output: (source, column)
-        for output, column in physical.items()
-        if column is not None and kinds.get(column) == "key" and (column not in primary or whole)
+    if not views:
+        return out
+    own = await _columns_of(conn, views)
+    projected: dict[int, list[tuple[str, str, str, str]]] = {}
+    reads: dict[int, tuple[str, str]] = {}
+    for view_id, view in views.items():
+        names = {c.column_name for c in own[view_id]}
+        kept = [p for p in unchanged_projections(view.view_sql) if p[0] in names]
+        if kept:
+            projected[view_id] = kept
+            [(db, name)] = {(p[1], p[2]) for p in kept}  # one table read (unchanged_projections)
+            # A bare name is a table of the view's own domain.
+            reads[view_id] = (db or domain_to_sql_name(view.domain_id), name)
+    if not reads:
+        return out
+    read = {
+        view_id: source
+        for view_id, source in (await _tables_read(conn, reads)).items()
+        if source is not None and source != view_id
     }
+    if not read:
+        return out
+    sources = sorted(set(read.values()))
+    columns = await _columns_of(conn, sources)
+    kinds = await table_identifiers_of(conn, sources)
+    for view_id, source in read.items():
+        physical = {
+            output: _physical_column(columns[source], column)
+            for output, *_, column in projected[view_id]
+        }
+        primary = {c.column_name for c in columns[source] if c.is_primary_key}
+        # A part of a composite primary key is a key of the view only with the rest of it.
+        whole = primary <= set(physical.values())
+        out[view_id] = {
+            output: (source, column)
+            for output, column in physical.items()
+            if column is not None
+            and kinds[source].get(column) == "key"
+            and (column not in primary or whole)
+        }
+    return out
 
 
 async def table_identifiers(conn: "Connection", table_id: int) -> dict[str, Kind]:
-    """The identifier columns of ``table_id`` with their kinds (:func:`identifier_kinds`), a view's
-    projected keys (:func:`projected_keys`) among its keys."""
-    columns = (
+    """The identifier columns of one table with their kinds (:func:`table_identifiers_of`)."""
+    return (await table_identifiers_of(conn, [table_id]))[table_id]
+
+
+async def table_identifiers_of(
+    conn: "Connection", table_ids: list[int]
+) -> dict[int, dict[str, Kind]]:
+    """The identifier columns of each of ``table_ids`` with their kinds
+    (:func:`identifier_kinds`), a view's projected keys (:func:`projected_keys_of`) among its
+    keys."""
+    columns = await _columns_of(conn, table_ids)
+    uniques = {
+        r.id: r.unique_constraints
+        for r in (
+            await conn.execute_core(
+                select(registered_tables.c.id, registered_tables.c.unique_constraints).where(
+                    registered_tables.c.id.in_(table_ids)
+                )
+            )
+        ).fetchall()
+    }
+    tagged: dict[int, list[str]] = {}
+    for r in (
         await conn.execute_core(
-            select(
-                table_columns.c.column_name,
-                table_columns.c.is_primary_key,
-                table_columns.c.is_alternate_key,
-            ).where(table_columns.c.table_id == table_id)
-        )
-    ).fetchall()
-    uniques = (
-        await conn.execute_core(
-            select(registered_tables.c.unique_constraints).where(registered_tables.c.id == table_id)
-        )
-    ).scalar_one()
-    tagged = (
-        await conn.execute_core(
-            select(tag_assignments.c.column_name).where(
-                (tag_assignments.c.table_id == table_id)
+            select(tag_assignments.c.table_id, tag_assignments.c.column_name).where(
+                tag_assignments.c.table_id.in_(table_ids)
                 & (tag_assignments.c.object_type == "column")
                 & (tag_assignments.c.base_tag_id == IDENTIFIER_TAG)
             )
         )
-    ).fetchall()
-    return identifier_kinds(
-        primary=[c.column_name for c in columns if c.is_primary_key],
-        alternate=[
-            *(c.column_name for c in columns if c.is_alternate_key),
-            *await projected_keys(conn, table_id),
-        ],
-        unique_constraints=uniques,
-        tagged=[r.column_name for r in tagged],
-    )
+    ).fetchall():
+        tagged.setdefault(r.table_id, []).append(r.column_name)
+    projected = await projected_keys_of(conn, table_ids)
+    return {
+        table_id: identifier_kinds(
+            primary=[c.column_name for c in columns[table_id] if c.is_primary_key],
+            alternate=[
+                *(c.column_name for c in columns[table_id] if c.is_alternate_key),
+                *projected[table_id],
+            ],
+            unique_constraints=uniques[table_id],
+            tagged=tagged.get(table_id, []),
+        )
+        for table_id in table_ids
+    }
 
 
 def moves_identifiers(tag_id: str, object_type: str) -> bool:

@@ -39,6 +39,6 @@ def _view_table() -> SimpleNamespace:
 async def test_summarize_returns_none_for_provisa_view_without_raising():
     from provisa.api.admin._refresh_summary import summarize_table_policy
 
-    # No engine/db is touched: the __derived__ guard short-circuits before _resolve_engine/_load_source.
+    # No engine/db is touched: the __derived__ guard short-circuits before _resolve_engine and the source's read.
     result = await summarize_table_policy(cast("RegisteredTableType", _view_table()))
     assert result is None

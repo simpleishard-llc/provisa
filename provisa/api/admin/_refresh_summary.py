@@ -18,9 +18,13 @@ this only marshals config into it, so the admin surface never re-derives the pol
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
+from provisa.api.admin._table_reads import TableReads
+
 if TYPE_CHECKING:
+    from provisa.core.models import Source
     from provisa.api.admin.types import RefreshPolicySummaryType, RegisteredTableType
 
 
@@ -57,6 +61,7 @@ async def _summarize(
     off_peak_window: str | None,
     off_peak_tz: str | None,
     change_signal: str | None,
+    source_row: Callable[[str], Awaitable[dict | None]],
 ) -> RefreshPolicySummaryType | None:
     """Marshal a set of table knobs through the pure ``describe_refresh_policy`` (REQ-1143).
 
@@ -81,7 +86,10 @@ async def _summarize(
 
     default_ttl = getattr(state, "response_cache_default_ttl", 300)
 
-    source = await _load_source(source_id)
+    row = await source_row(source_id)
+    if row is None:
+        raise ValueError(f"table references unknown source {source_id!r}")
+    source = _source(row)
     tbl = Table(
         source_id=source_id,
         domain_id=domain_id,
@@ -122,6 +130,7 @@ async def summarize_table_policy(table: RegisteredTableType) -> RefreshPolicySum
         off_peak_window=table.off_peak_window,
         off_peak_tz=table.off_peak_tz,
         change_signal=table.change_signal,
+        source_row=lambda source_id: table.reads.source_rows.load(source_id),
     )
 
 
@@ -154,21 +163,15 @@ async def preview_table_policy(
         off_peak_window=off_peak_window,
         off_peak_tz=off_peak_tz,
         change_signal=change_signal,
+        source_row=TableReads().source_rows.load,
     )
 
 
-async def _load_source(source_id: str):
+def _source(row: dict) -> Source:
     """Reconstruct the minimal Source model from the persisted row (its type + the load-protection /
-    freshness config the policy reads). An unknown source_id is a referential inconsistency — raise."""
-    from provisa.api.admin._table_ops import _get_pool
+    freshness config the policy reads)."""
     from provisa.core.models import Source, SourceType as SourceTypeEnum
-    from provisa.core.repositories import source as source_repo
 
-    pool = await _get_pool()
-    async with pool.acquire() as conn:
-        row = await source_repo.get(conn, source_id)
-    if row is None:
-        raise ValueError(f"table references unknown source {source_id!r}")
     return Source(
         id=row["id"],
         type=SourceTypeEnum(row["type"]),
