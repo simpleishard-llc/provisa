@@ -23,9 +23,10 @@ relationships of each finding. Gated on
 ``GET /admin/relationships/consistency`` (REQ-2281 rules 7 and 8): the uncovered table
 relationships per pair of terms, at the most specific pair and rolled up to broader concepts; the
 confirmed term edges no table relationship states; the term edges between entities with no entity
-edges; the relationships waiting on term approval and the proposed term edges; and the keyed
-entities, counted as keyed (:mod:`provisa.core.relationship_consistency`). A relationship is
-listed when the caller reads both its tables and counted otherwise. Same right.
+edges; the relationships waiting on term approval, each with its draft class terms, and the
+proposed term edges; and the keyed entities, counted as keyed
+(:mod:`provisa.core.relationship_consistency`). A relationship is listed when the caller reads
+both its tables and counted otherwise; a draft term is named when the caller reads it. Same right.
 
 REQ-1387 (amended 2026-12-15): neither counts, lists or links a relationship joining a table of a
 system domain or a derived or internal table (:mod:`provisa.core.health_scope`), for any caller.
@@ -264,6 +265,7 @@ async def consistency(
 ) -> dict:
     """REQ-2281 rules 7 and 8: the consistency counts (see the module docstring), of the navbar's
     selected ``domains``."""
+    from provisa.api.admin.read_rights import reader_for_request
     from provisa.api.app import state
     from provisa.core import relationship_consistency as rc
     from provisa.core.repositories.glossary import term_domains
@@ -296,13 +298,14 @@ async def consistency(
 
     viewed = {str(r["id"]) for r in model.rels if relationship_in_view(selected, r, tables)}
     readable = readable_ids(request, model)
+    reader = reader_for_request(request)
     specific = {
         p: kept
         for p, ids in rc.uncovered(model).items()
         if (kept := [i for i in ids if i in viewed])
     }
     rolled = rc.rolled_up(specific, model.closure(up=True))
-    waiting = [i for i in rc.waiting_on_approval(model) if i in viewed]
+    waiting = {i: d for i, d in rc.waiting_on_approval(model).items() if i in viewed}
     return {
         "uncovered": {
             "count": sum(len(ids) for ids in specific.values()),
@@ -324,7 +327,19 @@ async def consistency(
         ],
         "waiting": {
             "count": len(waiting),
-            "relationships": [i for i in waiting if i in readable],
+            # Each with its draft class terms; one the caller does not read is not named.
+            "relationships": [
+                {
+                    "id": i,
+                    "terms": [
+                        {"id": t, "name": names[t]}
+                        for t in drafts
+                        if reader.term(scopes.get(t, set()))
+                    ],
+                }
+                for i, drafts in waiting.items()
+                if i in readable
+            ],
         },
         "proposed": [_term_edge(e, names) for e in edges_viewed(rc.proposed_edges(model))],
         "keyed": sorted(

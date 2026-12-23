@@ -192,3 +192,12 @@ async def test_a_class_is_asked_for_as_the_tables_bound_to_it(
     plan = await _class_plan(built)
     assert plan.approval_asked is asked
     assert len(hook.asked) == int(asked)
+
+
+def test_a_plan_minted_without_saying_whether_it_was_asked_is_refused():
+    """A plan producer that forgets ``approval_asked`` is a type error, never a plan the hook seems
+    not to cover (which a kept read would then answer without asking)."""
+    from provisa.pgwire._pipeline import _Plan
+
+    with pytest.raises(TypeError, match="approval_asked"):
+        _Plan(route=Route.DIRECT, sql="SELECT 1", source_id="s", dialect="postgres")

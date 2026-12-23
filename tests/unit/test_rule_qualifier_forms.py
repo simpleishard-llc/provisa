@@ -227,3 +227,105 @@ def test_the_save_folds_an_unquoted_qualifier():
 @pytest.mark.asyncio
 async def test_a_folded_qualifier_reads_the_row(monkeypatch):
     assert _on_duckdb(await _physical(monkeypatch, _FOLDED)) == [2]
+
+
+#: A quoted name keeps its letter case: ``"FARE"`` is no column of the row, whose column is
+#: ``fare``, so PostgreSQL refuses it. The save refuses it; so does every read.
+_QUOTED_IN_ANOTHER_CASE = ['"FARE" > 15', '"Fare" > 15', 'trips."FARE" > 15']
+
+
+@pytest.mark.parametrize("rule", _QUOTED_IN_ANOTHER_CASE)
+def test_the_save_refuses_a_quoted_column_in_another_case(rule):
+    assert _saved(rule) is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", _QUOTED_IN_ANOTHER_CASE)
+async def test_every_read_refuses_a_quoted_column_in_another_case(monkeypatch, rule):
+    with pytest.raises(RuleNameUnanswered):
+        await _physical(monkeypatch, rule)
+
+
+def _fare_published_as(rule: str, name: str):
+    """The model of ``source`` with ``rule`` on ``s.trips`` and its column ``fare`` published as
+    ``name``."""
+    state = _state(rule)
+    for column in state.tables[0]["columns"]:
+        if column["column_name"] == "fare":
+            column["alias"] = name
+    state.contexts["analyst"].physical_to_sql[(1, "fare")] = name
+    return state
+
+
+async def _published_physical(monkeypatch, rule: str, name: str):
+    monkeypatch.setattr(app_mod, "state", _fare_published_as(rule, name), raising=False)
+    governed = await _pipeline.govern_statement(_READ, "analyst")
+    return lowered_to_physical(governed.tree.copy(), governed.ctx)
+
+
+def _published_saved(rule: str, name: str) -> str | None:
+    tables = _fare_published_as(rule, name).tables
+    return validate_rls_predicate(rule, tables[:1], tables, naming=PLAIN_NAMING)
+
+
+#: A column published under its stored name in another letter case is read by that name quoted,
+#: as PostgreSQL reads a quoted name: it saves and reads the row with fare 20.
+@pytest.mark.asyncio
+async def test_a_quoted_published_name_in_another_case_reads_the_row(monkeypatch):
+    assert _published_saved('"Fare" > 15', "Fare") is None
+    assert _on_duckdb(await _published_physical(monkeypatch, '"Fare" > 15', "Fare")) == [2]
+
+
+#: The stored name in a third letter case, quoted, is no name of the column: refused at save and
+#: on read.
+@pytest.mark.asyncio
+async def test_a_quoted_name_in_a_third_case_is_refused(monkeypatch):
+    assert _published_saved('"FARE" > 15', "Fare") is not None
+    with pytest.raises(RuleNameUnanswered):
+        await _published_physical(monkeypatch, '"FARE" > 15', "Fare")
+
+
+#: A schema-qualified name of a table a subquery reads by a name without a schema: the inner
+#: table is the one that name resolves to (``s.trips``), so ``x.trips`` is neither it nor the
+#: rule's own table, and PostgreSQL refuses it. The save refuses each; so does every read.
+_ANOTHER_SCHEMA = [
+    "NOT EXISTS (SELECT 1 FROM trips WHERE x.trips.fare > 15)",
+    "EXISTS (SELECT 1 FROM trips WHERE x.trips.id = 1)",
+    "NOT EXISTS (SELECT 1 FROM s.zones z JOIN trips ON true WHERE x.trips.fare > 15)",
+]
+
+
+@pytest.mark.parametrize("rule", _ANOTHER_SCHEMA)
+def test_the_save_refuses_another_schema_of_an_inner_table(rule):
+    assert _saved(rule) is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", _ANOTHER_SCHEMA)
+async def test_every_read_refuses_another_schema_of_an_inner_table(monkeypatch, rule):
+    with pytest.raises(RuleNameUnanswered):
+        await _physical(monkeypatch, rule)
+
+
+#: An action's rule reads its response by the action's own name, as the save takes it: each saves
+#: and reads the rows with id above 2 (REQ-1679).
+_BY_THE_ACTIONS_NAME = ["customer_lookup.id > 2", "Customer_Lookup.id > 2", "id > 2"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", _BY_THE_ACTIONS_NAME)
+async def test_an_action_rule_by_the_actions_name_reads_what_it_saves(rule):
+    from provisa.api.admin.schema_mutation import _action_rule_target
+    from provisa.api.data.action_governance import govern_action_rows
+    from provisa.compiler.rls import RLSContext
+    from provisa.compiler.rls_validate import validate_action_rls_predicate
+    from tests.unit import test_action_governance as actions
+
+    target = _action_rule_target(actions.FN)
+    assert target is not None
+    assert validate_action_rls_predicate(rule, target) is None
+    state = actions._state(
+        {"analyst": RLSContext(rules={}, domain_rules={}, action_rules={"customer_lookup": rule})}
+    )
+    rows, _ = await govern_action_rows(actions.ROWS, actions.FN, "analyst", state)
+    assert [r["id"] for r in rows] == [3]

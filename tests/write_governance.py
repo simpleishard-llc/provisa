@@ -126,6 +126,7 @@ def run_after_write(table_id: int, table_name: str, source_id: str) -> dict[str,
         hot_manager=None,
     )
     plan = _Plan(
+        approval_asked=False,
         read_table_ids=tuple((table_id,)),
         route=Route.DIRECT,
         sql="INSERT",

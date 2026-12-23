@@ -246,9 +246,9 @@ async def test_a_prepared_statement_resolves_at_each_execution(served):
     db, _state, at_routing = served
     with _request_of_the_served_org():  # the pgwire session's org, bound for each statement
         governed = await _pipeline.govern_statement(_SQL, "analyst")
-        await _pipeline.route_governed(governed)
+        await _pipeline.route_governed(governed, approval_asked=False)
         await _window(db, "org", "acme")
-        await _pipeline.route_governed(governed)
+        await _pipeline.route_governed(governed, approval_asked=False)
     assert at_routing == ["normal", "debug"]
 
 

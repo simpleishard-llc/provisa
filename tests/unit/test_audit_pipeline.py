@@ -326,6 +326,7 @@ def _plan_with_audit(pending: PendingAudit | None):
     from provisa.transpiler.router import Route
 
     return _Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.ENGINE,
         sql="SELECT 1",

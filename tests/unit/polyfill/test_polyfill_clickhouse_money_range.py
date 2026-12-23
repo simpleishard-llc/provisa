@@ -137,6 +137,7 @@ def _plan(text: str) -> Any:
     tree = lowered(text, "clickhouse", generated=False)
     sql = written(tree.copy(), "clickhouse")
     return _Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.ENGINE,
         sql=sql,

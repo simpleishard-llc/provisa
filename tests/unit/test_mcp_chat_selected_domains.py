@@ -258,6 +258,7 @@ async def test_the_compiled_pipeline_refuses_a_table_outside_the_selection():
                 cache_missed=(),
                 row_level=None,  # type: ignore[arg-type]
                 travel=None,
+                approval_asked=False,
             )
 
 

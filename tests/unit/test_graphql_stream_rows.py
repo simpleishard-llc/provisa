@@ -114,6 +114,7 @@ def _state(engine: Any = None, pools: Any = None) -> Any:
 
 def _plan(route: Route, **fields: Any) -> P._Plan:
     return P._Plan(
+        approval_asked=False,
         route=route,
         sql="SELECT n FROM t",
         source_id="pg",
