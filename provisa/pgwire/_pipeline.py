@@ -9658,8 +9658,8 @@ def _refuse_explained_write(sql: str, parsed: Callable[[], Any] | None) -> Calla
     EXPLAIN that arrives as text (``/data/sql/explain``, the dev analyze), which is read here
     once. Answers the reading governance takes in place of its own, the tree read here, so the
     statement is read once; each reading is a copy of it, since governance changes the one it is
-    given and may read the statement again (:func:`_narrowed_by_approval`). A text that does not read is not refused here: governance refuses
-    it as it refuses any."""
+    given and may read the statement again (:func:`_narrowed_by_approval`). A text that
+    does not read is not refused here: governance refuses it as it refuses any."""
     from provisa.compiler.write_admission import is_write
     from provisa.pgwire.client_statement import ClientStatement
 

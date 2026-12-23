@@ -71,8 +71,8 @@ async def govern_own_statement(
     the same words, which is judged by its own names. ``approved`` (REQ-203): it is a step of a
     statement the approval hook was asked for (``_pipeline._route_bounded``); any other is asked
     for as a statement of its own. ``approval_rules``: the row rules the hook's filter gave that
-    statement, which its step is governed with; None where it added none. ``answer``: the statement's rows are a request's answer, buffered
-    and served as the raw-SQL chokepoint serves one (``_pipeline._run_statements``, REQ-1897);
+    statement, which its step is governed with; None where it added none. ``answer``: the
+    statement's rows are a request's answer, buffered and served as the raw-SQL chokepoint serves one (``_pipeline._run_statements``, REQ-1897);
     ``deliver`` is the delivery that request forced, or None (REQ-1194). ``hints``: the
     ``-- @provisa`` lines the statement was shown with (:func:`hint_lines`), read ahead of it as
     the pipeline reads a client's text of the same words: its route hint (REQ-030), cache opt-in

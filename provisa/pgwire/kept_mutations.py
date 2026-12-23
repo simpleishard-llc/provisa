@@ -13,7 +13,8 @@
 The governed, admitted mutation is never run on the source. What it would write is read first,
 through the one pipeline as the same role -- so the row filter and the environment's already kept
 mutations apply -- under what the approval hook answered for the mutation, which is asked for once
-and whose filter holds on every table read (REQ-203) -- and kept in the table's change log (:mod:`provisa.core.env_changes`):
+and whose filter holds on every table read (REQ-203) -- and kept in the table's change log
+(:mod:`provisa.core.env_changes`):
 
 * INSERT: each row it supplies, as a new version of its key;
 * UPDATE: each row its WHERE reaches, with its SET expressions applied, as a new version;
