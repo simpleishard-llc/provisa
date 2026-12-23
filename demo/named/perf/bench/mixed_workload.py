@@ -36,8 +36,20 @@ every timed answer must match):
 * the mix's expected CPU per request, each cell's alone cost weighted by its count in the mix,
   beside the measured one.
 
-The single-shape runs of ``competitor_timing`` stay as they are, the debugging baseline. Mixed
-results are internal analysis, as REQ-1911 results are (``INTERNAL``).
+Variables change from request to request (REQ-2396, amended 2026-12-13; maintainer 2026-12-22).
+Connection ``i`` draws each request's value from a third generator of its stream,
+``{seed}/mixed/{i}/values`` (``connection_draws``), so the cells it plays are the ones above: the
+zone of a filter or a join, from the zones with at least the bucket's rows of trips picked up in
+them, and the first trip id of a flat read, from the ids that leave the bucket's rows after them
+(``MixKeys``, read from the database once). A value is drawn again while it equals the one the
+same connection sent for the same cell last, so no two consecutive requests of a cell repeat
+values. Every drawn value is a form of its own (``drawn_forms``), so the same-rows gate checks
+each one on every product before anything is timed, and each one's answer size is its own.
+
+The single-shape runs of ``competitor_timing`` stay as they are, the debugging baseline. A mix of
+one fixed value a cell (``mix_forms``) is internal analysis, as REQ-1911 results are
+(``INTERNAL``); the mix with drawn values is the headline of the rounds (REQ-2396, amended
+2026-12-13; timing_rounds.py).
 """
 
 from __future__ import annotations
@@ -51,7 +63,7 @@ import threading
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +96,24 @@ ERROR_SAMPLES = 3
 class Cell:
     shape: str
     rows: int
+
+
+@dataclass(frozen=True, order=True)
+class Drawn:
+    """One request of the mix with its drawn value: the zone (filter, join) or the first trip id
+    (flat)."""
+
+    cell: Cell
+    value: int
+
+
+# The variable each shape draws.
+VALUE_NAME = {"flat": "from", "filter": "zone", "join": "zone"}
+
+
+def cell_of(item: Cell | Drawn) -> Cell:
+    """The cell of a request of a sequence, drawn or not."""
+    return item.cell if isinstance(item, Drawn) else item
 
 
 def cell_key(cell: Cell) -> str:
@@ -143,6 +173,75 @@ def filter_form(
             ),
         },
     )
+
+
+def from_form(size: int, first: int, trip_cols: Sequence[str] = cv.TRIP_FORM_COLUMNS) -> cc.Form:
+    """The first ``size`` trips by trip_id from trip ``first`` on, ``trip_cols`` of each: the flat
+    read of the mix, its start drawn per request."""
+    cols = tuple(trip_cols)
+    variables = {"from": first, "n": size}
+    camel, same = cv._names(cols, cv.camel), cv._names(cols, cv._same)
+    pf, hf = cv._fields(cols, cv.camel), cv._fields(cols, cv._same)
+    return cc.Form(
+        id=f"trips_{size}.from{first}",
+        description=f"The first {size} trips from trip {first}",
+        columns=cols,
+        spellings={
+            "provisa": cc.Spelling(
+                "query($from: Int!, $n: Int!) { pb__taxiTrips("
+                "where: {tripId: {gte: $from}}, order_by: {tripId: asc}, limit: $n) "
+                f"{{ {pf} }} }}",
+                variables,
+                lambda d: [cc._renamed(r, camel) for r in d["pb__taxiTrips"]],
+            ),
+            "hasura": cc.Spelling(
+                "query($from: Int!, $n: Int!) { taxi_trips("
+                "where: {trip_id: {_gte: $from}}, order_by: {trip_id: asc}, limit: $n) "
+                f"{{ {hf} }} }}",
+                variables,
+                lambda d: [cc._renamed(r, same) for r in d["taxi_trips"]],
+            ),
+            "postgraphile": cc.Spelling(
+                "query($from: Int!, $n: Int!) { allTaxiTrips("
+                "filter: {tripId: {greaterThanOrEqualTo: $from}}, orderBy: TRIP_ID_ASC, "
+                f"first: $n) {{ nodes {{ {pf} }} }} }}",
+                variables,
+                lambda d: [cc._renamed(r, camel) for r in d["allTaxiTrips"]["nodes"]],
+            ),
+            "apollo": cc.Spelling(
+                "query($from: Int!, $n: Int!) { taxi_trips("
+                "where: {trip_id: {gte: $from}}, order_by: {trip_id: asc}, limit: $n) "
+                f"{{ {hf} }} }}",
+                variables,
+                lambda d: [cc._renamed(r, same) for r in d["taxi_trips"]],
+            ),
+        },
+    )
+
+
+def drawn_form(drawn: Drawn, trip_cols: Sequence[str] = cv.TRIP_FORM_COLUMNS) -> cc.Form:
+    """The form of one drawn request, its id naming the value so that each is gated apart."""
+    cell, value = drawn.cell, drawn.value
+    if cell.shape == "flat":
+        return from_form(cell.rows, value, trip_cols)
+    if cell.shape == "filter":
+        form = filter_form(cell.rows, value, trip_cols)
+        return replace(form, id=f"{form.id}.zone{value}")
+    if cell.shape == "join":
+        return cv.nested_form(cell.rows, value, trip_cols=trip_cols, shape=f"zone{value}")
+    raise ValueError(f"shape {cell.shape!r} is not one of {SHAPES}")
+
+
+def drawn_forms(
+    seqs: Iterable[Sequence[Drawn]], trip_cols: Sequence[str] = cv.TRIP_FORM_COLUMNS
+) -> dict[Drawn, cc.Form]:
+    """Every distinct drawn request's form."""
+    return {d: drawn_form(d, trip_cols) for d in sorted({d for s in seqs for d in s})}
+
+
+def distinct_sets(seqs: Iterable[Sequence[Drawn]]) -> int:
+    """How many distinct variable sets the sequences play."""
+    return len({d for s in seqs for d in s})
 
 
 def cell_form(cell: Cell, zone_id: int, trip_cols: Sequence[str] = cv.TRIP_FORM_COLUMNS) -> cc.Form:
@@ -207,32 +306,121 @@ def sequences(
     return [connection_sequence(seed, i, length, buckets) for i in range(concurrency)]
 
 
-def cells_of(seqs: Iterable[Sequence[Cell]]) -> list[Cell]:
-    return sorted({c for s in seqs for c in s})
+@dataclass(frozen=True)
+class MixKeys:
+    """What the drawn values come from: each zone with the trips picked up in it, the first trip
+    id, and for each bucket the highest trip id that leaves the bucket's rows from it on."""
+
+    zones: tuple[tuple[int, int], ...]
+    first_trip: int
+    last_from: tuple[tuple[int, int], ...]
+
+    def choices(self, cell: Cell) -> tuple[int, int] | tuple[int, ...]:
+        """The values ``cell`` may draw: a range of trip ids (low, high) for a flat read, the
+        eligible zones otherwise."""
+        if cell.shape == "flat":
+            return (self.first_trip, dict(self.last_from)[cell.rows])
+        return tuple(z for z, trips in self.zones if trips >= cell.rows)
 
 
-def alone(seqs: Sequence[Sequence[Cell]], cell: Cell) -> list[list[Cell]]:
+def read_mix_keys(dsn: str, buckets: Sequence[int] = BUCKETS) -> MixKeys:
+    """The keys of the loaded TLC tables, read once: nothing about a product enters them."""
+    import psycopg2
+
+    import tlc
+
+    conn = psycopg2.connect(dsn)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"SELECT {tlc.TRIP_ZONE}, count(*) FROM {tlc.TRIPS_TABLE} "
+                f"WHERE {tlc.TRIP_ZONE} IS NOT NULL GROUP BY 1 ORDER BY 1"
+            )
+            zones = tuple((int(z), int(n)) for z, n in cur.fetchall())
+            cur.execute(f"SELECT min({tlc.TRIP_KEY}) FROM {tlc.TRIPS_TABLE}")
+            (first,) = cur.fetchone()
+            last = []
+            for b in sorted(buckets):
+                cur.execute(
+                    f"SELECT {tlc.TRIP_KEY} FROM {tlc.TRIPS_TABLE} "
+                    f"ORDER BY {tlc.TRIP_KEY} DESC OFFSET %s LIMIT 1",
+                    (b - 1,),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise RuntimeError(f"the trips table holds fewer than {b} rows")
+                last.append((b, int(row[0])))
+    finally:
+        conn.close()
+    return MixKeys(zones, int(first), tuple(last))
+
+
+def _draw(rng: random.Random, choices: tuple[int, ...], flat: bool) -> int:
+    return rng.randint(*choices) if flat else rng.choice(choices)
+
+
+def connection_draws(
+    cells: Sequence[Cell], seed: int, connection: int, keys: MixKeys
+) -> list[Drawn]:
+    """Each of a connection's cells with its value, from the connection's own values stream; a
+    value equal to the one the connection last sent for that cell is drawn again."""
+    rng = random.Random(f"{seed}/mixed/{connection}/values")
+    last: dict[Cell, int] = {}
+    out = []
+    for cell in cells:
+        choices = keys.choices(cell)
+        flat = cell.shape == "flat"
+        if (choices[1] - choices[0] + 1 if flat else len(choices)) < 2:
+            raise ValueError(f"{cell_key(cell)} has one value or none to draw: {choices}")
+        value = _draw(rng, choices, flat)
+        while value == last.get(cell):
+            value = _draw(rng, choices, flat)
+        last[cell] = value
+        out.append(Drawn(cell, value))
+    return out
+
+
+def drawn_sequences(
+    seed: int,
+    concurrency: int,
+    length: int,
+    keys: MixKeys,
+    buckets: Sequence[int] = BUCKETS,
+) -> list[list[Drawn]]:
+    """``sequences`` with every request's value drawn: the same on every product."""
+    return [
+        connection_draws(seq, seed, i, keys)
+        for i, seq in enumerate(sequences(seed, concurrency, length, buckets))
+    ]
+
+
+def cells_of(seqs: Iterable[Sequence[Cell | Drawn]]) -> list[Cell]:
+    return sorted({cell_of(c) for s in seqs for c in s})
+
+
+def alone(seqs: Sequence[Sequence[Any]], cell: Cell) -> list[list[Any]]:
     """Each connection's requests of ``cell``, in their order in the mix."""
-    return [[c for c in s if c == cell] for s in seqs]
+    return [[c for c in s if cell_of(c) == cell] for s in seqs]
 
 
 def requests(
-    seqs: Sequence[Sequence[Cell]],
-    forms: Mapping[Cell, cc.Form],
+    seqs: Sequence[Sequence[Any]],
+    forms: Mapping[Any, cc.Form],
     product: str,
     expect_bytes: Mapping[str, int],
 ) -> list[list[dict[str, Any]]]:
     """Each connection's requests as ``product`` spells them: the cell, the body and the answer
-    size the warm-up read (``expect_bytes`` by form id)."""
+    size the warm-up read (``expect_bytes`` by form id). A sequence holds cells, or drawn
+    requests, each the key of its form in ``forms``."""
     out = []
     for seq in seqs:
         conn = []
-        for cell in seq:
-            form = forms[cell]
+        for item in seq:
+            form = forms[item]
             spelling = form.spellings[product]
             conn.append(
                 {
-                    "cell": cell_key(cell),
+                    "cell": cell_key(cell_of(item)),
                     "body": {"query": spelling.query, "variables": dict(spelling.variables)},
                     "expect_bytes": expect_bytes[form.id],
                 }
@@ -331,6 +519,7 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
     samples: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
     finished: list[float] = []
+    timeouts = [0]
 
     def play(client: httpx.Client, reqs: Sequence[Mapping[str, Any]]) -> None:
         while time.monotonic() < go:
@@ -344,6 +533,9 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
                 failure = answer_failure(resp.status_code, body, req["expect_bytes"])
             except httpx.HTTPError as exc:
                 ms, failure = 0.0, f"connection: {type(exc).__name__}: {exc}"
+                if isinstance(exc, httpx.TimeoutException):
+                    with lock:
+                        timeouts[0] += 1
             with lock:
                 if failure is None:
                     samples.append({"cell": req["cell"], "ms": ms})
@@ -368,6 +560,7 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
         "errors": errors,
         "cpu_s": cpu_s,
         "finished": max(finished) if finished else go,
+        "timeouts": timeouts[0],
     }
 
 
@@ -431,6 +624,8 @@ def play(
         "samples": samples,
         "requests": len(samples),
         "errors": len(errors),
+        "timeouts": sum(r.get("timeouts", 0) for r in results),
+        "errors_by_cell": dict(sorted(Counter(e["cell"] for e in errors).items())),
         "error_samples": sorted({f"{e['cell']}: {e['error']}" for e in errors})[:ERROR_SAMPLES],
         "cpu_s": cpu_s,
         "wall_s": wall_s,
@@ -468,16 +663,24 @@ def warm_up(
             why = ct.rows_failure(form, product, status, body, want[form.id][product])
             if why is not None:
                 raise RuntimeError(f"{product}: mixed warm-up: {why}")
-            sizes[form.id] = len(body)
+            sizes[form.id] = ct.data_size(body)
     return sizes
+
+
+def took_by_cell(samples: Iterable[Mapping[str, Any]]) -> dict[str, list[float]]:
+    """Every answer's ms, ascending, by cell: what the margin of error resamples (margin.py)."""
+    out: dict[str, list[float]] = defaultdict(list)
+    for s in samples:
+        out[s["cell"]].append(round(s["ms"], 3))
+    return {k: sorted(v) for k, v in sorted(out.items())}
 
 
 def measure_mix(
     product: str,
     url: str,
-    forms: Mapping[Cell, cc.Form],
+    forms: Mapping[Any, cc.Form],
     want: Mapping[str, Mapping[str, Counter[cc.Row]]],
-    seqs: Sequence[Sequence[Cell]],
+    seqs: Sequence[Sequence[Any]],
     cpus: int,
     cpu_seconds: Callable[[], float],
     log: Callable[[dict[str, Any]], None] = lambda row: None,
@@ -495,7 +698,7 @@ def measure_mix(
         time.sleep(settle_s)  # what the warm-up left to do is not idle
         idle = idle_share(cpu_seconds, settle_s)
 
-    def run_of(played: Sequence[Sequence[Cell]]) -> dict[str, Any]:
+    def run_of(played: Sequence[Sequence[Any]]) -> dict[str, Any]:
         reqs = requests(played, forms, product, expect)
         return play(url, headers, reqs, cpus, cpu_seconds, settle_s, idle)
 
@@ -516,13 +719,20 @@ def measure_mix(
         }
         log({"product": product, "alone": cell_key(cell), "figures": alone_cells[cell_key(cell)]})
     mixed_cells = cell_figures(mixed["samples"])
-    counts = Counter(cell_key(c) for s in seqs for c in s)
+    counts = Counter(cell_key(cell_of(c)) for s in seqs for c in s)
     return {
         "product": product,
         "internal": INTERNAL,
         "requests": mixed["requests"],
         "errors": mixed["errors"],
+        "timeouts": mixed["timeouts"],
+        "errors_by_cell": mixed["errors_by_cell"],
         "error_samples": mixed["error_samples"],
+        # every answer's ms by cell, the mix's and each cell's alone: the rounds' margins
+        "took_ms": {
+            "mixed": took_by_cell(mixed["samples"]),
+            "alone": took_by_cell(alone_samples),
+        },
         "alone_errors": alone_errors,
         "wall_s": mixed["wall_s"],
         "settle_s": settle_s,
@@ -613,6 +823,16 @@ def settings(args: argparse.Namespace) -> dict[str, Any]:
         "shapes": list(SHAPES),
         "small_buckets": list(SMALL_BUCKETS),
         "settle_s": args.settle_s,
+    }
+
+
+def drawn_settings(args: argparse.Namespace) -> dict[str, Any]:
+    """``settings`` of a mix whose values are drawn per request."""
+    return settings(args) | {
+        "variables": {
+            "drawn": "per request, from each connection's stream {seed}/mixed/{i}/values",
+            "by_shape": dict(VALUE_NAME),
+        }
     }
 
 
