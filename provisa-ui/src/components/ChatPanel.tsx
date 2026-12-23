@@ -570,6 +570,9 @@ export function ChatPanel() {
           // REQ-2277: opaque, so a dialog's overlay never shows through her.
           background: "var(--bg)",
           flex: `0 0 ${width}px`,
+          // Exactly that wide: a flex item otherwise grows to its content's narrowest, past the room
+          // the dialogs leave her (usePollyRoom).
+          minWidth: 0,
           // Without this, a flex item's min-height defaults to its content's natural height, so
           // a tall message list grows the panel (and the whole `.app-body` row) taller than the
           // viewport instead of clipping here — the page then scrolls as one unit, taking `<main>`
@@ -695,8 +698,12 @@ export function ChatPanel() {
                   variant="light"
                   size="xs"
                   justify="flex-start"
-                  // Its own width, but never wider than the panel.
+                  // Its own width, but never wider than the panel: a longer question wraps.
                   maw="100%"
+                  mih={30}
+                  h="auto"
+                  py={6}
+                  styles={{ label: { whiteSpace: "normal", textAlign: "start", lineHeight: 1.4 } }}
                   onClick={() => {
                     promptHistory.record(q);
                     void send(q);

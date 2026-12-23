@@ -35,7 +35,12 @@ async function openPolly(page: Page): Promise<Locator> {
 
 /** The dialog ends left of Polly's panel, and nothing in it scrolls sideways. */
 async function expectBeside(dialog: Locator, chat: Locator) {
-  const left = (await box(chat)).x;
+  const { x: left, width } = await box(chat);
+  // The room every dialog leaves her (a drawer meets its edge) is exactly her width.
+  const room = await chat.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--polly-room"),
+  );
+  expect(parseFloat(room)).toBeCloseTo(width, 1);
   await expect
     .poll(async () => {
       const b = await box(dialog);
