@@ -32,6 +32,10 @@
     "stopped": "Parado",
     "copyUrl": "Copiar URL",
     "singleAdminTitle": "Apenas um administrador da plataforma",
-    "singleAdminBody": "Se essa conta ficar inacessível, apenas um operador com acesso ao host poderá restaurar a administração. Adicione um segundo: convide-o para a organização raiz e, em seguida, atribua-lhe platform_admin lá."
+    "singleAdminBody": "Se essa conta ficar inacessível, apenas um operador com acesso ao host poderá restaurar a administração. Adicione um segundo: convide-o para a organização raiz e, em seguida, atribua-lhe platform_admin lá.",
+    "auditMissingTitle": "Registros de auditoria estão sendo descartados",
+    "auditMissingBody": "O armazenamento de auditoria não está dando conta ou não pode ser acessado. As consultas continuam sendo executadas. Quando ele voltar, o log de auditoria mostrará quantos registros estão faltando.",
+    "auditStoreDownTitle": "Consultas estão sendo recusadas: não é possível salvar registros de auditoria",
+    "auditStoreDownBody": "Esta implantação não executa nenhuma consulta sem um registro de auditoria salvo, e o armazenamento de auditoria não pode ser acessado. As consultas voltarão a ser executadas assim que ele voltar."
   }
 }

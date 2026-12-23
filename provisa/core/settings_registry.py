@@ -771,6 +771,51 @@ def check_pairs(values: dict[str, Any] | None = None) -> None:
                 other_value=floor if field == higher else top,
                 where="as they would be stored",
             )
+    _check_audit_level(values)
+
+
+def _check_audit_level(values: dict[str, Any] | None) -> None:
+    """REQ-2410: high security mode is Guaranteed, so an explicit Best effort is refused there;
+    and Guaranteed, set or by that mode, is refused while the query audit log is off. ``values``
+    as :func:`check_pairs` takes them."""
+    level, query_log, mode = "audit.failure_level", "audit.query_log", "security.mode"
+    keys = (level, query_log, mode)
+    if any(key not in _settings for key in keys):
+        return  # a registry that does not declare them has no such pair (a test's own catalog)
+    saved = values or {}
+    if values is not None and not any(key in saved for key in keys):
+        return
+    would = {key: prospective(key, saved) for key in keys}
+    explicit = _is_set(level, saved)
+    if not explicit:  # the level then follows the mode as it would be stored
+        would[level] = "guaranteed" if would[mode] == "high" else "best_effort"
+    if explicit and would[level] == "best_effort" and would[mode] == "high":
+        pair, reason = (level, mode), "high_security_audit"
+    elif would[level] == "guaranteed" and not would[query_log]:
+        pair, reason = (level if explicit else mode, query_log), "audit_log_off"
+    else:
+        return
+    field, other = pair if values is None or pair[0] in saved else pair[::-1]
+    raise SettingsConflict(
+        field,
+        other,
+        reason,
+        value=would[field],
+        other_value=would[other],
+        where="as they would be stored"
+        if values is not None
+        else f"{field} from {_named(field, resolve(field).source)}, "
+        f"{other} from {_named(other, resolve(other).source)}",
+    )
+
+
+def _is_set(key: str, values: dict[str, Any]) -> bool:
+    """Whether ``key`` is set anywhere -- stored, environment or config -- once ``values`` are
+    stored."""
+    if values.get(key) is not None:
+        return True
+    stated = _stated(_raws(setting(key)))
+    return any(name != "stored" or key not in values for name, _raw in stated)
 
 
 def _named(key: str, source: str) -> str:

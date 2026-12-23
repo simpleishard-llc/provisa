@@ -32,6 +32,10 @@
     "stopped": "Arrêté",
     "copyUrl": "Copier l'URL",
     "singleAdminTitle": "Un seul administrateur de la plateforme",
-    "singleAdminBody": "Si ce compte devient injoignable, seul un opérateur ayant accès à l'hôte peut rétablir l'administration. Ajoutez-en un second : invitez-le dans l'organisation racine, puis attribuez-lui platform_admin dans celle-ci."
+    "singleAdminBody": "Si ce compte devient injoignable, seul un opérateur ayant accès à l'hôte peut rétablir l'administration. Ajoutez-en un second : invitez-le dans l'organisation racine, puis attribuez-lui platform_admin dans celle-ci.",
+    "auditMissingTitle": "Des enregistrements d'audit sont abandonnés",
+    "auditMissingBody": "Le stockage d'audit ne suit pas ou est injoignable. Les requêtes continuent de s'exécuter. À son retour, le journal d'audit indiquera combien d'enregistrements manquent.",
+    "auditStoreDownTitle": "Les requêtes sont refusées : les enregistrements d'audit ne peuvent pas être sauvegardés",
+    "auditStoreDownBody": "Ce déploiement n'exécute aucune requête sans enregistrement d'audit sauvegardé, et le stockage d'audit est injoignable. Les requêtes reprendront dès son retour."
   }
 }

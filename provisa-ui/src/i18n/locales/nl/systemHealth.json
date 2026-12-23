@@ -31,6 +31,10 @@
     "stopped": "Gestopt",
     "copyUrl": "URL kopiëren",
     "singleAdminTitle": "Slechts één platformbeheerder",
-    "singleAdminBody": "Als dat account onbereikbaar wordt, kan alleen een operator met toegang tot de host het beheer herstellen. Voeg een tweede toe: nodig die uit in de root-organisatie en wijs daar platform_admin toe."
+    "singleAdminBody": "Als dat account onbereikbaar wordt, kan alleen een operator met toegang tot de host het beheer herstellen. Voeg een tweede toe: nodig die uit in de root-organisatie en wijs daar platform_admin toe.",
+    "auditMissingTitle": "Auditrecords vervallen",
+    "auditMissingBody": "De auditopslag kan het niet bijhouden of is niet bereikbaar. Query's worden nog uitgevoerd. Zodra de opslag terug is, toont het auditlog hoeveel records ontbreken.",
+    "auditStoreDownTitle": "Query's worden geweigerd: auditrecords kunnen niet worden opgeslagen",
+    "auditStoreDownBody": "Deze implementatie voert geen query uit zonder opgeslagen auditrecord, en de auditopslag is niet bereikbaar. Zodra die terug is, worden query's weer uitgevoerd."
   }
 }

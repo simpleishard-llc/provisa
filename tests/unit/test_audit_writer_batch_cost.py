@@ -166,7 +166,7 @@ def test_a_batch_reaches_the_audit_log_in_one_statement_execution_whatever_its_s
     with db.engine.connect() as conn:
         landed = conn.execute(select(log).order_by(log.c.id)).mappings().all()
     assert [{k: v for k, v in row.items() if k != "id"} for row in landed] == [
-        rec.row(None, None) for rec in records
+        {k: v for k, v in rec.row(None, None).items() if k != "id"} for rec in records
     ]
 
 

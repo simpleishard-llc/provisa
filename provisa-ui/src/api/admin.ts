@@ -3425,7 +3425,8 @@ export interface SettingsCatalog {
 
 /** platform_admin only: a 403 carries `status` so the page can show that state, not an empty one. */
 /** REQ-2291: a standing warning the deployment carries on `GET /health` — while exactly one
- *  platform administrator exists, `single_platform_admin`. */
+ *  platform administrator exists, `single_platform_admin`; REQ-2410: while the audit store takes no
+ *  record, `audit_store_down` or `audit_records_missing`. */
 export interface DeploymentWarning {
   code: string;
   message: string;

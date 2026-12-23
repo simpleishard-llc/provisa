@@ -149,9 +149,9 @@ mod tests {
     struct Records(Mutex<Vec<Pending>>);
 
     impl Recorder for Records {
-        fn record(&self, record: Pending) -> Result<(), Option<Pending>> {
+        fn record(&self, record: Pending) -> bool {
             self.0.lock().unwrap().push(record);
-            Ok(())
+            true
         }
     }
 
@@ -220,7 +220,7 @@ mod tests {
             source.statement(&held.run, ready, None, &mut limits, &mut out).await.ok().expect("answered");
         out.text.extend_from_slice(b"}");
         source.done();
-        record(&*held.recorder, pending(&caller, started, 200, Some(said.rows)), limits.until).await.ok().unwrap();
+        record(&*held.recorder, pending(&caller, started, 200, Some(said.rows))).ok().unwrap();
 
         assert_eq!((said.rows, read), (1, 1));
         assert_eq!(*driver.asked.lock().unwrap(), [vec![Value::Int(7)]]);

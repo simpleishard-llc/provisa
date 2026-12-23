@@ -18,14 +18,29 @@ import hashlib
 import json
 import threading
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import JSON, LargeBinary, Text, bindparam, cast, column, func, insert, select
+from sqlalchemy import (
+    JSON,
+    Integer,
+    LargeBinary,
+    Text,
+    bindparam,
+    cast,
+    column,
+    exists,
+    func,
+    insert,
+    literal,
+    null,
+    select,
+)
 
 from provisa.core import identity_caches
-from provisa.core.schema_org import query_audit_log
+from provisa.core.schema_org import query_audit_gap, query_audit_log, query_audit_start
 
 if TYPE_CHECKING:
+    from sqlalchemy import Column, ColumnClause, Select, Subquery
     from sqlalchemy.sql.dml import Insert
 
     from provisa.core.database import Database
@@ -82,6 +97,64 @@ CREATE OR REPLACE RULE no_update_audit AS ON UPDATE TO query_audit_log
 
 CREATE INDEX IF NOT EXISTS idx_audit_tenant_time ON query_audit_log (tenant_id, logged_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_user_time ON query_audit_log (user_id, logged_at DESC);
+
+-- REQ-2410: a statement's start, committed before it runs (Guaranteed). Its outcome is the
+-- query_audit_log row of the same id: no row of either table is ever updated.
+CREATE TABLE IF NOT EXISTS query_audit_start (
+    id BIGINT PRIMARY KEY,
+    tenant_id TEXT,
+    user_id TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    query_hash TEXT NOT NULL,
+    query_text_enc BYTEA,
+    table_ids JSONB NOT NULL,
+    table_names JSONB NOT NULL,
+    source TEXT NOT NULL,
+    region TEXT NOT NULL,
+    model_stamp BIGINT,
+    trace_id TEXT,
+    started_at TIMESTAMPTZ NOT NULL
+);
+
+DO $$ BEGIN
+    CREATE RULE no_delete_audit_start AS ON DELETE TO query_audit_start DO INSTEAD NOTHING;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- The one update an account's erasure makes, as no_update_audit above.
+CREATE OR REPLACE RULE no_update_audit_start AS ON UPDATE TO query_audit_start
+    WHERE NOT (
+        OLD.user_id NOT LIKE 'deleted-user-%'
+        AND NEW.user_id = 'deleted-user-'
+            || left(encode(sha256(convert_to(OLD.user_id, 'UTF8')), 'hex'), 16)
+        AND (to_jsonb(NEW) - 'user_id') = (to_jsonb(OLD) - 'user_id')
+    )
+    DO INSTEAD NOTHING;
+
+CREATE INDEX IF NOT EXISTS idx_audit_start_tenant_time
+    ON query_audit_start (tenant_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_start_user_time
+    ON query_audit_start (user_id, started_at DESC);
+
+-- REQ-2410: a period the log is missing records for, and how many (Best effort).
+CREATE TABLE IF NOT EXISTS query_audit_gap (
+    id BIGSERIAL PRIMARY KEY,
+    tenant_id TEXT,
+    region TEXT NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL,
+    ended_at TIMESTAMPTZ NOT NULL,
+    missing BIGINT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+DO $$ BEGIN
+    CREATE RULE no_delete_audit_gap AS ON DELETE TO query_audit_gap DO INSTEAD NOTHING;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+CREATE OR REPLACE RULE no_update_audit_gap AS ON UPDATE TO query_audit_gap DO INSTEAD NOTHING;
+
+CREATE INDEX IF NOT EXISTS idx_audit_gap_tenant_time ON query_audit_gap (tenant_id, started_at DESC);
 """
 
 
@@ -229,59 +302,149 @@ async def log_query(  # REQ-074, REQ-689
         )
 
 
-def _append_statement() -> "Insert":
-    """``INSERT INTO query_audit_log (...) SELECT ... FROM json_to_recordset(:rows)``: a batch of
-    any size is this one statement with one value, so it is compiled and prepared once. An
-    executemany bound, sent and read the result of each row on its own (REQ-2403). JSON carries no
-    bytes: the encrypted query text travels as hex."""
-    columns = [c for c in query_audit_log.columns if c.name != "id"]
-    rows = (
+def _batch(columns: "Sequence[Column[Any]]", *further: "ColumnClause[Any]") -> Any:
+    """``json_to_recordset(:rows)`` with ``columns`` and ``further``: the rows of a batch, as one
+    bound value."""
+    return (
         func.json_to_recordset(cast(bindparam("rows", type_=Text()), JSON))
         .table_valued(
             *(
                 column(c.name, Text() if isinstance(c.type, LargeBinary) else c.type)
                 for c in columns
-            )
+            ),
+            *further,
         )
         .render_derived(name="batch", with_types=True)
     )
+
+
+def _given(rows: Any, c: "Column[Any]") -> Any:
+    """Column ``c`` of :func:`_batch`: JSON carries no bytes, so a binary one travels as hex."""
+    return func.decode(rows.c[c.name], "hex") if isinstance(c.type, LargeBinary) else rows.c[c.name]
+
+
+#: The sequence both a statement's start and its outcome take their id from (REQ-2410).
+_NEXT_ID = func.nextval(func.pg_get_serial_sequence("query_audit_log", "id"))
+
+
+def _append_statement() -> "Insert":
+    """``INSERT INTO query_audit_log (...) SELECT ... FROM json_to_recordset(:rows)``: a batch of
+    any size is this one statement with one value, so it is compiled and prepared once. An
+    executemany bound, sent and read the result of each row on its own (REQ-2403). A row whose
+    statement's start was recorded takes that start's id (REQ-2410), any other the next one."""
+    columns = list(query_audit_log.columns)
+    rows = _batch(columns)
     return insert(query_audit_log).from_select(
         [c.name for c in columns],
         select(
             *(
-                func.decode(rows.c[c.name], "hex")
-                if isinstance(c.type, LargeBinary)
-                else rows.c[c.name]
+                func.coalesce(rows.c.id, _NEXT_ID) if c.name == "id" else _given(rows, c)
                 for c in columns
             )
         ),
     )
 
 
+def _start_statement() -> "Select[Any]":
+    """The insert of a batch of starts, answering each one's id by its place ``n`` in the batch."""
+    columns = [c for c in query_audit_start.columns if c.name != "id"]
+    rows = _batch(columns, column("n", Integer()))
+    batch = (
+        select(_NEXT_ID.label("id"), rows.c.n, *(_given(rows, c).label(c.name) for c in columns))
+        .cte("numbered")
+        .prefix_with("MATERIALIZED")
+    )
+    written = (
+        insert(query_audit_start)
+        .from_select(
+            ["id", *(c.name for c in columns)],
+            select(batch.c.id, *(batch.c[c.name] for c in columns)),
+        )
+        .cte("written")
+    )
+    return select(batch.c.n, batch.c.id).add_cte(written)
+
+
 _APPEND = _append_statement()
-_ROW_KEYS = {c.name for c in query_audit_log.columns} - {"id"}
+_START = _start_statement()
+_ROW_KEYS = {c.name for c in query_audit_log.columns}
+_START_KEYS = {c.name for c in query_audit_start.columns} - {"id"}
+
+
+def _checked(row: dict, keys: set[str], table: str) -> dict:
+    if row.keys() != keys:
+        raise ValueError(f"audit row does not give {table}'s columns: {sorted(row.keys() ^ keys)}")
+    return {**row, "query_text_enc": row["query_text_enc"].hex()}
 
 
 async def log_queries(pool: "Database", rows: list[dict]) -> None:  # REQ-074, REQ-689
     """Append a batch of audit rows in one round of the store (the audit writer's insert,
     :mod:`provisa.audit.writer`): one prepared INSERT carrying every row (:func:`_append_statement`),
-    one commit. Each row is already complete: every column but ``id`` given, query text encrypted,
-    hash computed, ``logged_at`` the time its statement finished."""
-    batch = []
-    for row in rows:
-        if row.keys() != _ROW_KEYS:
-            raise ValueError(
-                f"audit row does not give query_audit_log's columns: {sorted(row.keys() ^ _ROW_KEYS)}"
-            )
-        batch.append(
-            {
-                **row,
-                "query_text_enc": row["query_text_enc"].hex(),
-                "logged_at": row["logged_at"].isoformat(),
-            }
-        )
+    one commit. Each row is already complete: query text encrypted, hash computed, ``logged_at``
+    the time its statement finished, ``id`` its start's (REQ-2410) or None."""
+    batch = [
+        {**_checked(row, _ROW_KEYS, "query_audit_log"), "logged_at": row["logged_at"].isoformat()}
+        for row in rows
+    ]
     async with pool.acquire() as conn:
         await conn.execute_core_many(_APPEND, [{"rows": json.dumps(batch)}])
+
+
+async def log_starts(pool: "Database", rows: list[dict]) -> list[int]:  # REQ-2410
+    """Commit the starts of ``rows``, in one statement and one commit, and answer their ids in the
+    same order."""
+    batch = [
+        {
+            **_checked(row, _START_KEYS, "query_audit_start"),
+            "started_at": row["started_at"].isoformat(),
+            "n": n,
+        }
+        for n, row in enumerate(rows)
+    ]
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            result = await conn.execute_core(_START.params(rows=json.dumps(batch)))
+            ids = {n: audit_id for n, audit_id in result.fetchall()}
+    return [ids[n] for n in range(len(rows))]
+
+
+def statements_run() -> "Subquery":  # REQ-2410
+    """What an export of the log reads: every row, and every statement whose start is recorded with
+    no outcome, at the time it started, with no status or duration and its ``outcome`` unknown."""
+    log, start = query_audit_log.c, query_audit_start.c
+    recorded = select(
+        log.id,
+        log.tenant_id,
+        log.user_id,
+        log.role_id,
+        log.query_hash,
+        log.table_ids,
+        log.source,
+        log.status_code,
+        log.duration_ms,
+        log.logged_at,
+        literal("recorded").label("outcome"),
+    )
+    unknown = select(
+        start.id,
+        start.tenant_id,
+        start.user_id,
+        start.role_id,
+        start.query_hash,
+        start.table_ids,
+        start.source,
+        null(),
+        null(),
+        start.started_at,
+        literal("unknown"),
+    ).where(~exists().where(log.id == start.id))
+    return recorded.union_all(unknown).subquery("statements_run")
+
+
+async def log_gaps(pool: "Database", rows: list[dict]) -> None:  # REQ-2410
+    """Append the gap entries ``rows``: a period, and how many records the log lacks for it."""
+    async with pool.acquire() as conn:
+        await conn.execute_core_many(insert(query_audit_gap), rows)
 
 
 async def read_query_text(  # REQ-689
@@ -294,7 +457,13 @@ async def read_query_text(  # REQ-689
     """
     async with pool.acquire() as conn:
         result = await conn.execute_core(
-            select(query_audit_log.c.query_text_enc).where(query_audit_log.c.id == audit_id)
+            # REQ-2410: a statement whose outcome is unknown has its start alone.
+            select(query_audit_log.c.query_text_enc)
+            .where(query_audit_log.c.id == audit_id)
+            .union_all(
+                select(query_audit_start.c.query_text_enc).where(query_audit_start.c.id == audit_id)
+            )
+            .limit(1)
         )
         row = result.fetchone()
     if row is None or row[0] is None:

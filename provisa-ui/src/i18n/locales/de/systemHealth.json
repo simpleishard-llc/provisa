@@ -31,6 +31,10 @@
     "stopped": "Gestoppt",
     "copyUrl": "URL kopieren",
     "singleAdminTitle": "Nur ein Plattformadministrator",
-    "singleAdminBody": "Wenn dieses Konto nicht mehr erreichbar ist, kann nur ein Betreiber mit Zugriff auf den Host die Administration wiederherstellen. Fügen Sie einen zweiten hinzu: Laden Sie ihn in die Root-Organisation ein und weisen Sie ihm dort platform_admin zu."
+    "singleAdminBody": "Wenn dieses Konto nicht mehr erreichbar ist, kann nur ein Betreiber mit Zugriff auf den Host die Administration wiederherstellen. Fügen Sie einen zweiten hinzu: Laden Sie ihn in die Root-Organisation ein und weisen Sie ihm dort platform_admin zu.",
+    "auditMissingTitle": "Audit-Datensätze werden verworfen",
+    "auditMissingBody": "Der Audit-Speicher kommt nicht nach oder ist nicht erreichbar. Abfragen laufen weiter. Sobald er wieder verfügbar ist, zeigt das Audit-Log, wie viele Datensätze fehlen.",
+    "auditStoreDownTitle": "Abfragen werden abgewiesen: Audit-Datensätze können nicht gespeichert werden",
+    "auditStoreDownBody": "Diese Bereitstellung führt keine Abfrage ohne gespeicherten Audit-Datensatz aus, und der Audit-Speicher ist nicht erreichbar. Sobald er wieder verfügbar ist, laufen Abfragen wieder."
   }
 }

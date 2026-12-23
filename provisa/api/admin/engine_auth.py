@@ -19,23 +19,28 @@ as — so the record shows who had it run."""
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from provisa.federation.execution_auth import catalog_read_auth, system_auth
 
 
-def _record(reason: str, sql: str, state: Any) -> None:
-    """Record ``sql`` against the acting admin. With no authenticated caller bound there is no
-    admin to record, and the call is refused."""
+@contextmanager
+def _recorded(reason: str, sql: str, state: Any) -> Iterator[None]:
+    """Record ``sql``, which the block runs, against the acting admin: before it runs; and at
+    Guaranteed (REQ-2410) its start before it runs, and how it ended after. With no authenticated
+    caller bound there is no admin to record, and the call is refused."""
     from provisa.audit.context import current_audit_identity
     from provisa.audit.pipeline import PendingAudit, enqueue_audit
+    from provisa.audit.start import begin_started
     from provisa.core.request_context import current_acting_role
 
     identity = current_audit_identity()
     role = current_acting_role.get()
     if identity is None or not role:
         raise PermissionError(f"{reason}: engine SQL runs for an acting admin, and none is bound")
-    enqueue_audit(
+    pending = begin_started(
         PendingAudit(
             user_id=identity.user_id,
             surface=identity.surface,
@@ -46,24 +51,35 @@ def _record(reason: str, sql: str, state: Any) -> None:
             started=time.monotonic(),
             model_stamp=state.model_stamp,
             enforced={"system": reason},
+            kind="admin",
         ),
-        200,
         state,
-        route="engine",
     )
+    if pending.start is None:
+        enqueue_audit(pending, 200, state, route="engine")
+        yield
+        return
+    status = 500
+    try:
+        yield
+        status = 200
+    finally:
+        enqueue_audit(pending, status, state, route="engine")
 
 
 async def run_admin_catalog_sql(state: Any, engine: Any, sql: str, reason: str) -> Any:
     """Run an admin handler's catalog read ``sql`` (the engine's own SQL) on ``engine``, read once
     and written from its tree for the engine's driver (REQ-913)."""
     statement = engine.bound(engine.authored(sql), ())
-    _record(reason, statement.text, state)
-    return await engine.execute_engine(statement, authorization=catalog_read_auth(reason))
+    with _recorded(reason, statement.text, state):
+        return await engine.execute_engine(statement, authorization=catalog_read_auth(reason))
 
 
 async def run_admin_maintenance_sql(state: Any, engine: Any, sql: str, reason: str) -> Any:
     """Run an admin handler's maintenance ``sql`` (the engine's own SQL, ANALYZE) on ``engine``,
     as :func:`run_admin_catalog_sql` does but as the system's work, pinned to the statement."""
     statement = engine.bound(engine.authored(sql), ())
-    _record(reason, statement.text, state)
-    return await engine.execute_engine(statement, authorization=system_auth(reason, statement.text))
+    with _recorded(reason, statement.text, state):
+        return await engine.execute_engine(
+            statement, authorization=system_auth(reason, statement.text)
+        )

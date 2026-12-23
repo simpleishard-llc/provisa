@@ -1,0 +1,527 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 3a96e0d4-58b1-4c7f-a2e9-6d10b7f4583c
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""What a statement does when its audit record cannot be saved, on a real server (REQ-2410).
+
+One deployment at each level, over a PostgreSQL source, its audit queue cut to a few records
+(small_audit_queue_app). The audit store is taken away under it two ways: ``down``, every insert
+into its tables fails as a lost connection does, and ``hanging``, the tables are locked so an
+insert never answers. Every protocol reads and writes meanwhile. A write is judged on the rows at
+the source.
+
+The crash tests end the server with SIGKILL while a statement runs, and between its commit at the
+source and its outcome."""
+
+# Requirements: REQ-2410
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import signal
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+
+from tests.helpers import config_write_grants
+from tests.integration.test_approval_hook_every_transport import _READERS, _sql
+from tests.integration.test_row_filter_every_transport import _http, _pgwire as _read_pgwire
+from tests.integration.test_write_admission_every_surface import _ALL as _WRITERS
+from tests.integration.test_write_admission_every_surface import _SURFACES, _pgwire
+from tests.integration.worker_boot_harness import WorkerBoot, _config, _group_members
+
+pytestmark = [pytest.mark.integration]
+
+_PG_HOST = os.environ.get("PG_HOST", "localhost")
+_PG_PORT = int(os.environ.get("PG_PORT", "5432"))
+_ROLE = "org_admin"
+_SEED = [(1, "east"), (2, "west"), (3, "east"), (4, "west")]
+_IDS = {1, 2, 3, 4}
+_REFUSED = "audit record could not be saved"
+_TABLES = ("query_audit_start", "query_audit_log", "query_audit_gap")
+#: The readers of tests that need a view this deployment does not declare are left to them.
+_READS = {name: read for name, read in _READERS.items() if name != "sql_http_view"}
+
+
+class _Deployment:
+    """A server at one level, and its audit store as the test reads it and takes it away."""
+
+    def __init__(
+        self, level: str, app: str = "tests.integration.small_audit_queue_app:app"
+    ) -> None:
+        self.level = level
+        base = _config(_PG_HOST, _PG_PORT, "unused")
+        orders = base["tables"][0]
+        orders["columns"][0]["is_primary_key"] = True
+        orders["write_grants"] = config_write_grants([_ROLE], ["id", "region"])
+        self.boot = WorkerBoot(
+            1,
+            pg_host=_PG_HOST,
+            pg_port=_PG_PORT,
+            app=app,
+            extra_config={"tables": [orders]},
+            env={
+                "PROVISA_REDIRECT_ENABLED": "false",
+                "PROVISA_PUBLIC_URL": "http://audit.test",
+                "PROVISA_AUDIT_FAILURE_LEVEL": level,
+            },
+        )
+        self.boot.create_database()
+        self.engine = sa.create_engine(self.boot.url, isolation_level="AUTOCOMMIT")
+        try:
+            self.start()
+            self.schema = self.rows(
+                "SELECT table_schema FROM information_schema.tables "
+                "WHERE table_name = 'query_audit_log' AND table_schema LIKE 'org%'"
+            )[0][0]
+        except BaseException:
+            self.close()
+            raise
+
+    def start(self) -> None:
+        self.boot.start()
+        self.boot.wait_all_ready(timeout=300)
+
+    def close(self) -> None:
+        self.engine.dispose()
+        self.boot.cleanup()
+
+    def kill(self) -> None:
+        """SIGKILL every process of the launch."""
+        assert self.boot._proc is not None  # noqa: SLF001
+        for pid in _group_members(self.boot._proc.pid):  # noqa: SLF001
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        self.boot.stop()
+
+    def rows(self, sql: str, **values: Any) -> list[tuple]:
+        with self.engine.connect() as conn:
+            return [tuple(r) for r in conn.execute(sa.text(sql), values)]
+
+    def run(self, sql: str) -> None:
+        with self.engine.connect() as conn:
+            conn.execute(sa.text(sql))
+
+    def reset(self) -> None:
+        self.run("DELETE FROM public.orders")
+        self.run("INSERT INTO public.orders VALUES (1,'east'),(2,'west'),(3,'east'),(4,'west')")
+
+    def source(self) -> list[tuple]:
+        return self.rows("SELECT id, region FROM public.orders ORDER BY id")
+
+    def logged(self) -> int:
+        return self.rows(f'SELECT count(*) FROM "{self.schema}".query_audit_log')[0][0]
+
+    def started(self) -> int:
+        return self.rows(f'SELECT count(*) FROM "{self.schema}".query_audit_start')[0][0]
+
+    def missing(self) -> int:
+        return self.rows(f'SELECT coalesce(sum(missing), 0) FROM "{self.schema}".query_audit_gap')[
+            0
+        ][0]
+
+    def unknown(self) -> list[int]:
+        """The statements whose outcome is not in the log."""
+        return [
+            i
+            for (i,) in self.rows(
+                f'SELECT s.id FROM "{self.schema}".query_audit_start s WHERE NOT EXISTS '
+                f'(SELECT 1 FROM "{self.schema}".query_audit_log l WHERE l.id = s.id) ORDER BY 1'
+            )
+        ]
+
+    def settled(self) -> tuple[int, int]:
+        """The log's rows and the records its gap entries count, once neither grows any more."""
+        last, since = (self.logged(), self.missing()), time.monotonic()
+        ends = since + 60
+        while time.monotonic() - since < 3 and time.monotonic() < ends:
+            time.sleep(0.25)
+            now = (self.logged(), self.missing())
+            if now != last:
+                last, since = now, time.monotonic()
+        return last
+
+    @contextlib.contextmanager
+    def down(self) -> Iterator[None]:
+        """Every insert into the audit store fails as one on a lost connection does."""
+        self.run(
+            f'CREATE OR REPLACE FUNCTION "{self.schema}".gone() RETURNS trigger LANGUAGE plpgsql '
+            "AS $$ BEGIN RAISE EXCEPTION 'the audit store is gone' USING ERRCODE = '08006'; END $$"
+        )
+        for table in _TABLES:
+            self.run(
+                f'CREATE TRIGGER gone BEFORE INSERT ON "{self.schema}".{table} '
+                f'EXECUTE FUNCTION "{self.schema}".gone()'
+            )
+        try:
+            yield
+        finally:
+            for table in _TABLES:
+                self.run(f'DROP TRIGGER gone ON "{self.schema}".{table}')
+
+    @contextlib.contextmanager
+    def locked(self, *tables: str) -> Iterator[None]:
+        """No statement on ``tables`` answers until this ends."""
+        engine = sa.create_engine(self.boot.url)
+        try:
+            with engine.connect() as conn, conn.begin():
+                conn.execute(sa.text(f"LOCK TABLE {', '.join(tables)} IN ACCESS EXCLUSIVE MODE"))
+                yield
+        finally:
+            engine.dispose()
+
+    def hanging(self) -> contextlib.AbstractContextManager[None]:
+        return self.locked(*(f'"{self.schema}".{table}' for table in _TABLES))
+
+    def warnings(self) -> list[str]:
+        health = self.boot.health()
+        assert health is not None
+        return [w["code"] for w in health["warnings"] or []]
+
+
+def _deployed(level: str) -> Iterator[_Deployment]:
+    deployment = _Deployment(level)
+    try:
+        yield deployment
+    finally:
+        deployment.close()
+
+
+@pytest.fixture(scope="module")
+def _best_effort() -> Iterator[_Deployment]:
+    yield from _deployed("best_effort")
+
+
+@pytest.fixture(scope="module")
+def _guaranteed() -> Iterator[_Deployment]:
+    yield from _deployed("guaranteed")
+
+
+@pytest.fixture
+def best_effort(_best_effort: _Deployment) -> _Deployment:
+    _best_effort.reset()
+    return _best_effort
+
+
+@pytest.fixture
+def guaranteed(_guaranteed: _Deployment) -> _Deployment:
+    _guaranteed.reset()
+    return _guaranteed
+
+
+def _until(holds: Callable[[], bool], said: str, seconds: float = 60.0) -> None:
+    ends = time.monotonic() + seconds
+    while not holds():
+        assert time.monotonic() < ends, said
+        time.sleep(0.05)
+
+
+def _told(ask: Callable[[], Any]) -> str | None:
+    """What the caller is told when ``ask`` is refused; None when it is answered."""
+    try:
+        answer = ask()
+    except Exception as exc:  # noqa: BLE001 -- each client's own error type
+        told = [str(exc), repr(exc)]
+        if hasattr(exc, "read"):
+            told.append(exc.read().decode())  # pyright: ignore[reportAttributeAccessIssue]
+        return " ".join(told)
+    if isinstance(answer, tuple):  # a writer's (accepted, what it answered)
+        accepted, text = answer
+        return None if accepted else text
+    return None
+
+
+# --- Best effort ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("reader", list(_READS))
+def test_reads_are_answered_while_the_store_is_down_and_the_log_counts_what_it_lacks(
+    best_effort, reader
+):
+    read = _READS[reader]
+    for _ in range(3):  # its plan is kept, and its answer cached where it opts in
+        assert read(best_effort.boot, _ROLE) == _IDS
+    before = sum(best_effort.settled())
+    for _ in range(5):
+        assert read(best_effort.boot, _ROLE) == _IDS
+    after = sum(best_effort.settled())
+    each, rest = divmod(after - before, 5)
+    assert each >= 1 and rest == 0  # the records one such request leaves
+    gaps = best_effort.missing()
+    with best_effort.down():
+        begun = time.monotonic()
+        for _ in range(15):
+            assert read(best_effort.boot, _ROLE) == _IDS
+        assert time.monotonic() - begun < 60
+        assert "audit_records_missing" in best_effort.warnings()
+    logged = best_effort.settled()
+    assert best_effort.missing() > gaps
+    assert sum(logged) - after == 15 * each  # written, or counted by a gap entry: none unsaid
+    assert "audit_records_missing" not in best_effort.warnings()
+
+
+@pytest.mark.parametrize("writer", _WRITERS)
+def test_writes_are_made_while_the_store_hangs(best_effort, writer):
+    before = best_effort.missing()
+    with best_effort.hanging():
+        for n in range(15):
+            assert (
+                _told(lambda n=n: _SURFACES[writer].insert(best_effort.boot, _ROLE, 100 + n, "n"))
+                is None
+            )
+        assert len(best_effort.source()) == len(_SEED) + 15
+    best_effort.settled()
+    assert best_effort.missing() > before
+    assert "ALERT" in best_effort.boot.log_text()
+
+
+def test_a_gap_entry_says_when_and_reads_through_the_ops_domain(best_effort):
+    with best_effort.down():
+        for _ in range(30):
+            _sql(best_effort.boot, _ROLE, "SELECT id FROM sales.orders")
+    best_effort.settled()
+    status, body = _http(
+        best_effort.boot,
+        _ROLE,
+        "POST",
+        "/data/sql",
+        {"sql": "SELECT missing, started_at, ended_at FROM ops.query_audit_gap ORDER BY id DESC"},
+    )
+    assert status == 200, body
+    newest = json.loads(body)["data"]["sql"][0]
+    assert newest["missing"] >= 1 and newest["started_at"] <= newest["ended_at"]
+
+
+# --- Guaranteed -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("reader", list(_READS))
+def test_every_read_is_recorded_before_it_is_answered_or_is_refused(guaranteed, reader):
+    read = _READS[reader]
+    for _ in range(3):
+        started = guaranteed.started()
+        assert read(guaranteed.boot, _ROLE) == _IDS
+        assert guaranteed.started() > started  # the answer is out: its record is there
+    with guaranteed.down():
+        told = _told(lambda: read(guaranteed.boot, _ROLE))
+        assert told is not None and _REFUSED in told, told
+    _until(lambda: _told(lambda: read(guaranteed.boot, _ROLE)) is None, "it never ran again")
+    guaranteed.settled()
+    assert guaranteed.missing() == 0
+
+
+@pytest.mark.parametrize("writer", _WRITERS)
+def test_no_write_reaches_the_source_without_its_record(guaranteed, writer):
+    write = _SURFACES[writer].insert
+    started = guaranteed.started()
+    assert _told(lambda: write(guaranteed.boot, _ROLE, 50, "north")) is None
+    assert guaranteed.started() > started
+    before = guaranteed.source()
+    with guaranteed.down():
+        told = _told(lambda: write(guaranteed.boot, _ROLE, 51, "north"))
+        assert told is not None and _REFUSED in told, told
+        assert guaranteed.source() == before
+    _until(
+        lambda: _told(lambda: write(guaranteed.boot, _ROLE, 51, "north")) is None,
+        "it never ran again",
+    )
+    assert (51, "north") in guaranteed.source()
+
+
+def test_each_statement_of_a_request_has_a_record_of_its_own(guaranteed):
+    started = guaranteed.started()
+    with _pgwire(guaranteed.boot, _ROLE) as conn:
+        conn.execute(
+            "INSERT INTO sales.orders (id, region) VALUES (60, 'north'); "
+            "SELECT id FROM sales.orders; "
+            "DELETE FROM sales.orders WHERE id = 60"
+        )
+    assert guaranteed.started() == started + 3
+
+
+def test_requests_do_not_pile_up_behind_a_store_that_hangs(guaranteed):
+    """The first wait out one commit's time together; from then on each is refused at once."""
+    waited: list[float] = []
+
+    def ask() -> None:
+        begun = time.monotonic()
+        told = _told(lambda: _sql(guaranteed.boot, _ROLE, "SELECT id FROM sales.orders"))
+        assert told is not None and _REFUSED in told, told
+        waited.append(time.monotonic() - begun)
+
+    with guaranteed.hanging():
+        first = [threading.Thread(target=ask) for _ in range(20)]
+        for thread in first:
+            thread.start()
+        for thread in first:
+            thread.join(60)
+        assert len(waited) == 20 and max(waited) < 15, waited
+        assert "audit_store_down" in guaranteed.warnings()
+        waited.clear()
+        for _ in range(20):
+            ask()
+        assert sorted(waited)[len(waited) // 2] < 1, waited
+    _until(
+        lambda: _told(lambda: _read_pgwire(guaranteed.boot, _ROLE)) is None, "it never ran again"
+    )
+
+
+def test_every_served_statement_gets_its_outcome(guaranteed):
+    for reader in ("graphql", "sql_http", "pgwire", "bolt", "flight", "grpc"):
+        assert _READS[reader](guaranteed.boot, _ROLE) == _IDS
+    guaranteed.settled()
+    newest = guaranteed.rows(f'SELECT max(id) FROM "{guaranteed.schema}".query_audit_log')[0][0]
+    assert newest is not None
+    # What is unknown belongs to the tests that took the store away, not to a request served now.
+    served = guaranteed.rows(
+        f'SELECT status_code FROM "{guaranteed.schema}".query_audit_log l '
+        f'JOIN "{guaranteed.schema}".query_audit_start s USING (id) ORDER BY l.id DESC LIMIT 6'
+    )
+    assert [status for (status,) in served] == [200] * 6
+
+
+# --- the process is killed --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def crashed() -> Iterator[_Deployment]:
+    """A deployment of the test's own, which it kills."""
+    yield from _deployed("guaranteed")
+
+
+def _insert_in_background(deployment: _Deployment, order_id: int) -> threading.Thread:
+    def send() -> None:
+        # The server is killed under it: whatever the client is told is not the test's.
+        with contextlib.suppress(Exception):
+            _http(
+                deployment.boot,
+                _ROLE,
+                "POST",
+                "/data/sql",
+                {"sql": f"INSERT INTO sales.orders (id, region) VALUES ({order_id}, 'crash')"},
+            )
+
+    thread = threading.Thread(target=send, daemon=True)
+    thread.start()
+    return thread
+
+
+def _reads_unknown(deployment: _Deployment, audit_ids: list[int]) -> None:
+    """The log and its reports show the statements as started, outcome unknown."""
+    for table in ("query_audit_log", "queries"):
+        status, body = _http(
+            deployment.boot,
+            _ROLE,
+            "POST",
+            "/data/sql",
+            {
+                "sql": f"SELECT id, outcome, status_code, user_id FROM ops.{table} "
+                "WHERE outcome = 'unknown' ORDER BY id"
+            },
+        )
+        assert status == 200, body
+        said = {row["id"]: row for row in json.loads(body)["data"]["sql"]}
+        for audit_id in audit_ids:
+            assert said[audit_id]["status_code"] is None and said[audit_id]["user_id"]
+
+
+def test_a_process_killed_while_a_statement_runs_leaves_its_record(crashed):
+    crashed.settled()
+    before = crashed.started()
+    with crashed.locked("public.orders"):
+        sent = _insert_in_background(crashed, 70)
+        _until(lambda: crashed.started() > before, "the start was not saved before the statement")
+        time.sleep(0.5)  # it is at the source now, waiting for the lock
+        crashed.kill()
+        sent.join(30)
+    unknown = crashed.unknown()
+    assert len(unknown) == 1
+    crashed.start()
+    _reads_unknown(crashed, unknown)
+
+
+def test_a_process_killed_after_the_sources_commit_leaves_its_record(crashed):
+    crashed.settled()
+    with crashed.locked(f'"{crashed.schema}".query_audit_log'):  # no outcome can be saved
+        sent = _insert_in_background(crashed, 71)
+        _until(lambda: (71, "crash") in crashed.source(), "the write never reached the source")
+        crashed.kill()
+        sent.join(30)
+    assert (71, "crash") in crashed.source()
+    unknown = crashed.unknown()
+    assert len(unknown) == 1
+    crashed.start()
+    _reads_unknown(crashed, unknown)
+
+
+# --- what each level costs ------------------------------------------------------------------------
+
+
+def _measure(deployment: _Deployment, callers: int, each: int) -> dict[str, float]:
+    """``callers`` pgwire connections, each running ``each`` reads by primary key."""
+    took: list[float] = []
+
+    def call() -> None:
+        with _pgwire(deployment.boot, _ROLE) as conn:
+            for n in range(each + 20):
+                begun = time.perf_counter()
+                conn.execute(
+                    "SELECT region FROM sales.orders WHERE id = %s", (1 + n % 4,)
+                ).fetchall()
+                if n >= 20:  # its plan is kept by then
+                    took.append(time.perf_counter() - begun)
+
+    threads = [threading.Thread(target=call) for _ in range(callers)]
+    begun = time.perf_counter()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    elapsed = time.perf_counter() - begun
+    assert len(took) == callers * each
+    took.sort()
+    return {
+        "callers": callers,
+        "p50_ms": round(took[len(took) // 2] * 1000, 2),
+        "p99_ms": round(took[int(len(took) * 0.99)] * 1000, 2),
+        "statements_per_s": round(callers * (each + 20) / elapsed),
+    }
+
+
+def test_what_each_level_costs(capsys):
+    """Measured and reported, not judged, on the audit queue as shipped: every statement is served
+    at both levels."""
+    figures: dict[str, Any] = {}
+    deployments: list[_Deployment] = []
+    try:
+        for level in ("best_effort", "guaranteed"):
+            deployments.append(_Deployment(level, "tests.integration.both_listeners_main:app"))
+            deployments[-1].reset()
+        for deployment in (*deployments, *deployments):
+            for callers in (1, 8, 32):
+                figures.setdefault(f"{deployment.level} x{callers}", []).append(
+                    _measure(deployment, callers, 200)
+                )
+    finally:
+        for deployment in deployments:
+            deployment.close()
+    report = json.dumps(figures, indent=1)
+    with capsys.disabled():
+        print(f"\nAUDIT LEVEL COST {report}")
+    kept = os.environ.get("PROVISA_TEST_SERVER_LOG_DIR")
+    if kept:
+        Path(kept).mkdir(parents=True, exist_ok=True)
+        (Path(kept) / "audit-level-cost.json").write_text(report)

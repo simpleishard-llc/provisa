@@ -301,6 +301,8 @@ PROVISA_INTERNAL_TABLES: frozenset[str] = frozenset(
         "user_role_assignments",
         "org_invites",
         "query_audit_log",
+        "query_audit_start",
+        "query_audit_gap",
         "tenants",
         "tenant_config",
         "source_catalog_cache",

@@ -620,6 +620,7 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
     )
     from provisa.core.schema_org import (
         query_audit_log,
+        query_audit_start,
         user_attributes,
         user_directory,
         user_idp_attributes,
@@ -676,11 +677,10 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
     for org_id in member_org_ids:
         # The record is this region's (record_db); the admin trail is the org's (model_db).
         async with (await record_db_of(org_id)).acquire() as conn:
-            await conn.execute_core(
-                update(query_audit_log)
-                .where(query_audit_log.c.user_id == user_id)
-                .values(user_id=tombstone)
-            )
+            for entries in (query_audit_log, query_audit_start):
+                await conn.execute_core(
+                    update(entries).where(entries.c.user_id == user_id).values(user_id=tombstone)
+                )
         async with model_dbs[org_id].acquire() as conn:
             # The org's own copies of who they are (REQ-1439, REQ-1382, REQ-1383) go with the
             # profile: a name and email left in user_directory would still label every audit row

@@ -637,13 +637,24 @@ async def _answer_graphql(
     # REQ-074/REQ-1386: one audit record per request — a query, a plan- or response-cache hit, a
     # mutation, a normalized read, a subscription being opened — handed to the audit writer (an
     # in-memory enqueue: no parse, no database).
-    from provisa.audit.graphql import audit_graphql_request
+    from provisa.audit.graphql import audit_graphql_request, start_graphql_request
+
+    # REQ-2410: at Guaranteed, recorded as started before any of it runs.
+    _audit_start = start_graphql_request(state, role_id, request.query, surface)
 
     if is_sub:
         from provisa.api.data.subscription_sse import handle_subscription_sse
 
         # The row records the subscription being opened; the stream outlives the request.
-        audit_graphql_request(state, role_id, request.query, surface, 200, _time.monotonic())
+        audit_graphql_request(
+            state,
+            role_id,
+            request.query,
+            surface,
+            200,
+            _time.monotonic(),
+            start=_audit_start,
+        )
         return await handle_subscription_sse(
             document,
             ctx,
@@ -757,6 +768,7 @@ async def _answer_graphql(
                 await answered_status(raw_request, exc),
                 _audit_started,
                 _audit_outcome,
+                _audit_start,
             )
             raise
     # REQ-2441: the handler has its answer; what is sent from here is the client's round trip.
@@ -786,6 +798,7 @@ async def _answer_graphql(
                     _status,
                     _audit_started,
                     _audit_outcome,
+                    _audit_start,
                 )
 
         async def _audit_once_ended(sent: bool) -> None:  # noqa: ARG001 -- recorded either way
@@ -797,7 +810,14 @@ async def _answer_graphql(
     else:
         with clock.phase("audit"):
             audit_graphql_request(
-                state, role_id, request.query, surface, _status, _audit_started, _audit_outcome
+                state,
+                role_id,
+                request.query,
+                surface,
+                _status,
+                _audit_started,
+                _audit_outcome,
+                _audit_start,
             )
     if _request_warnings:
         if observed is not None:

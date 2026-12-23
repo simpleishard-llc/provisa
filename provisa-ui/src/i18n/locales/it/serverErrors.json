@@ -341,7 +341,8 @@
     "query": {
       "catalog_view_refused": "{{view}} è una vista di catalogo del dominio meta e non può essere letta in un'unica istruzione con una tabella di un'origine dati: leggile in due istruzioni.",
       "engine_starting": "Il motore di query {{engine}} è ancora in fase di avvio e questa query ne ha bisogno. Riprova tra poco.",
-      "function_unsupported": "{{function}}() non ha un equivalente su {{dialect}}."
+      "function_unsupported": "{{function}}() non ha un equivalente su {{dialect}}.",
+      "audit_unavailable": "La query non è stata eseguita: il suo record di audit non è stato salvato e questa distribuzione non esegue alcuna query senza di esso. Riprova tra poco."
     },
     "replication": {
       "answer_not_json": "La risposta letta per la replica di {{table}} non è JSON valido: [{{content_type}}] {{cause}} (nei {{kib}} KiB prima del byte {{before_byte}} della risposta).",

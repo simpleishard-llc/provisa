@@ -138,7 +138,9 @@
         "not_a_subnet": "Informe uma rede no formato CIDR, como 172.30.250.0/24 ({{value}}).",
         "not_an_address": "Informe um endereço IP ({{value}}).",
         "outside_subnet": "O endereço do coordenador deve estar na rede do motor ({{subnet}}).",
-        "not_reserved_for_coordinator": "O endereço do coordenador deve estar na metade inferior da rede do motor, depois do gateway ({{subnet}})."
+        "not_reserved_for_coordinator": "O endereço do coordenador deve estar na metade inferior da rede do motor, depois do gateway ({{subnet}}).",
+        "high_security_audit": "O modo de alta segurança funciona no nível de auditoria Garantido.",
+        "audit_log_off": "No nível de auditoria Garantido, o log de auditoria de consultas precisa estar ativado."
       },
       "group": {
         "general": "Geral e HTTP",

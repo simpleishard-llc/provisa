@@ -64,6 +64,11 @@ def _record(n: int, user: str = "alice") -> AuditRecord:
     )
 
 
+def _denial(n: int, user: str = "alice") -> AuditRecord:
+    """A denial's record: one that waits for room in a full queue (REQ-2410 drops a served one's)."""
+    return dataclasses.replace(_record(n, user), status_code=403, kind="denial")
+
+
 class _Store:
     def __init__(self) -> None:
         self.rows: list[dict] = []
@@ -95,7 +100,7 @@ def test_records_of_concurrent_callers_are_each_written_once_and_in_their_caller
     def call(user: str) -> None:
         for n in range(100_000):
             try:
-                writer.enqueue(_record(n, user))
+                writer.enqueue(_denial(n, user))
             except RuntimeError as exc:
                 accepted[user] = n
                 refusals.append(str(exc))
@@ -130,7 +135,7 @@ def test_a_caller_held_by_a_full_queue_at_shutdown_is_refused_or_its_record_is_w
     def held() -> None:
         try:
             with request_deadline.within(15.0):
-                writer.enqueue(_record(2))
+                writer.enqueue(_denial(2))
             outcome.append("accepted")
         except RuntimeError as exc:
             outcome.append(exc)
@@ -176,7 +181,7 @@ def test_a_caller_with_no_deadline_waits_the_fixed_time_for_room(monkeypatch):
         writer.enqueue(_record(1))
         started = time.monotonic()
         with pytest.raises(AuditQueueFull) as refused:
-            writer.enqueue(_record(2))
+            writer.enqueue(_denial(2))
         assert time.monotonic() - started >= 0.3
         assert str(refused.value) == (
             "audit queue full (1 records) for 0.3s: the audit writer is not keeping up or its "

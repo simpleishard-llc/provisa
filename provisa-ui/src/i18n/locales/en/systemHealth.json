@@ -31,6 +31,10 @@
     "stopped": "Stopped",
     "copyUrl": "Copy URL",
     "singleAdminTitle": "Only one platform administrator",
-    "singleAdminBody": "If that account becomes unreachable, only an operator with host access can restore administration. Add a second: invite them into the root org, then assign them platform_admin there."
+    "singleAdminBody": "If that account becomes unreachable, only an operator with host access can restore administration. Add a second: invite them into the root org, then assign them platform_admin there.",
+    "auditMissingTitle": "Audit records are being dropped",
+    "auditMissingBody": "The audit store is not keeping up or cannot be reached. Queries still run. Once it is back, the audit log will show how many records are missing.",
+    "auditStoreDownTitle": "Queries are refused: audit records cannot be saved",
+    "auditStoreDownBody": "This deployment runs no query without a saved audit record, and the audit store cannot be reached. Queries run again as soon as it is back."
   }
 }

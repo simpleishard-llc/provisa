@@ -15,8 +15,9 @@ returns; one writer thread per process inserts the queued records in batches. Wh
 
 - the request does not wait for the INSERT;
 - records land, batched, within the batch interval, each exactly once;
-- nothing is lost quietly: a full queue makes the enqueue wait for the request's remaining
-  deadline and then raise; a failed insert is logged at error and retried until it lands;
+- nothing is lost quietly: a full queue drops a statement's own record, counts it and writes a gap
+  entry (REQ-2410, test_audit_failure_level.py), and makes a denial's wait for the request's
+  remaining deadline and then raise; a failed insert is logged at error and retried until it lands;
 - shutdown writes what is queued;
 - every worker process has its own writer and all of them land rows in the one log.
 """
@@ -52,6 +53,7 @@ def _record(
     route: str | None = None,
     status_code: Any = 200,  # Any: None stands for a status nobody worked out
     query_log: bool = True,
+    kind: str = "query",
 ) -> AuditRecord:
     return AuditRecord(
         record_db=db,
@@ -84,7 +86,13 @@ def _record(
             {"id": 7, "source_id": "sales-pg", "schema_name": "public", "table_name": "orders"}
         ],
         query_log=query_log,
+        kind=kind,
     )
+
+
+def _denial(n: int) -> AuditRecord:
+    """A record that waits for room in a full queue: no level of REQ-2410 drops it."""
+    return _record(n, status_code=403, kind="denial")
 
 
 class _Store:
@@ -198,7 +206,7 @@ def test_a_full_queue_makes_the_enqueue_wait_for_the_deadline_then_raise(store, 
         started = time.monotonic()
         with request_deadline.within(0.3):
             with pytest.raises(AuditQueueFull, match="audit queue full"):
-                writer.enqueue(_record(3))
+                writer.enqueue(_denial(3))
         waited = time.monotonic() - started
         assert 0.25 <= waited < 1.0  # it waited for the request's budget, no longer
         assert writer.pending() == 3  # the refused record is not counted as accepted
@@ -222,7 +230,7 @@ def test_a_waiting_enqueue_is_accepted_as_soon_as_there_is_room(store):
         writer.enqueue(_record(1))  # queue full
         threading.Timer(0.1, store.gate.set).start()
         with request_deadline.within(5.0):
-            writer.enqueue(_record(2))  # waits ~0.1 s, then lands
+            writer.enqueue(_denial(2))  # waits ~0.1 s, then lands
         assert writer.flush(2.0)
         assert [r["duration_ms"] for r in store.rows()] == [0, 1, 2]
     finally:

@@ -19,13 +19,20 @@ record and gathering a batch need no GIL, so the writer's thread runs Python onc
 
 No record is lost quietly:
 
-- the queue is bounded. When it is full the enqueue WAITS — for the request's remaining deadline —
-  and then raises :class:`AuditQueueFull`. A record is never dropped to make room.
+- the queue is bounded. What a full queue does with a record is the record's own
+  (:attr:`AuditRecord.waits`, REQ-2410). A statement's record in the query audit log never holds
+  its request: it is dropped, counted, and the log holds a gap entry for the period once the store
+  is back (:mod:`provisa.audit.gaps`). At Guaranteed the statement's start is committed already
+  (:mod:`provisa.audit.start`), and dropping its outcome leaves it "outcome unknown". A denial's
+  and an admin's engine SQL WAIT, for the request's remaining deadline, and then raise
+  :class:`AuditQueueFull`.
 - the queue is open only while the writer's thread reads it: a record is either accepted before
   the writer's last look at the queue, and written, or refused.
 - a batch whose insert fails is logged at error and retried until it lands; while it is held the
   writer takes no more than a batch's worth of further records, so a store that stays down fills
-  the queue and the requests behind it fail loudly rather than run unaudited.
+  the queue.
+- metering and the grants a statement used are kept as counts, whatever became of its row, and
+  tried again by themselves: a failure to save them stops neither a request nor the log's rows.
 - a record its store will never take (a value a column refuses, a table the model does not hold)
   is singled out of its batch, logged at error by name with the reason, and not tried again: the
   rest of the batch lands, and neither it nor the queue waits on that record.
@@ -40,13 +47,14 @@ enqueue with no writer running raises.
 
 Durability: a record is in memory from the enqueue until its batch commits, so a hard crash
 (SIGKILL, power loss) loses the records enqueued within the last batch window — at most
-``batch_size`` per window while the writer keeps up, and never more than the queue's capacity.
+``batch_size`` per window while the writer keeps up, and never more than the queue's capacity --
+and with them the count of what was dropped and not yet in a gap entry.
 
 Each worker process has its own queue and writer; rows from every worker land in the same
 ``query_audit_log``, each stamped with the time its statement finished, not the time of its batch.
 """
 
-# Requirements: REQ-074, REQ-689, REQ-1386, REQ-1454, REQ-1882, REQ-2404
+# Requirements: REQ-074, REQ-689, REQ-1386, REQ-1454, REQ-1882, REQ-2404, REQ-2410
 
 from __future__ import annotations
 
@@ -60,7 +68,7 @@ import os
 import threading
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -73,6 +81,7 @@ from provisa._encoders.audit import (  # pyright: ignore[reportMissingModuleSour
     Limits,
     Queue,
 )
+from provisa.audit.gaps import Drops
 from provisa.core import request_deadline
 
 if TYPE_CHECKING:
@@ -111,19 +120,22 @@ _NO_DEADLINE_WAIT_S = 30.0
 # How often a writer with nothing to write looks whether its thread has been cancelled, and for
 # records it was not woken for.
 _STOP_POLL_S = 0.05
+# Statements metered in one pass of the writer: each is a round trip, and a store that was away for
+# long leaves many. The log's rows are not held up behind them.
+_METERED_A_PASS = 2_000
 
 
 class RecordRefused(Exception):
     """A record no row can be made of, whenever it is tried: what it says of itself is wrong."""
 
 
-def _store_refuses(exc: BaseException) -> bool:
+def store_refuses(exc: BaseException) -> bool:
     """Whether ``exc`` is the store refusing a value, not the store failing: the same write is
     refused the same way however often it is tried. TypeError: a value that has no JSON form."""
     return isinstance(exc, (RecordRefused, IntegrityError, DataError, TypeError))
 
 
-def _refusal(exc: BaseException) -> str:
+def refusal(exc: BaseException) -> str:
     """Why a write was refused, on one line. The driver's further lines repeat the row itself, and
     SQLAlchemy's message its parameters: neither belongs in a log."""
     cause = exc.orig if isinstance(exc, DBAPIError) else exc
@@ -191,6 +203,23 @@ class AuditRecord:
     # Hot replication and, when a role sets inactivity_days (REQ-2077), marks its grants used
     # (see :attr:`appends_row`).
     query_log: bool = field(kw_only=True)
+    # REQ-2410: what the record is of. "query": a statement's own record in the query audit log,
+    # the one kind a full queue may drop. "denial": a statement refused (403). "admin": engine SQL
+    # run for an acting admin.
+    kind: str = field(default="query", kw_only=True)
+    # REQ-2410: the id its statement's start was committed under, at Guaranteed; else None.
+    start_id: int | None = field(default=None, kw_only=True)
+
+    @property
+    def waits(self) -> bool:
+        """Whether a full queue holds this record's caller, and then fails it. Otherwise the record
+        is dropped: a statement's own, whose start holds it at Guaranteed, and one that appends no
+        row (what else comes of it is kept as counts)."""
+        return (
+            self.appends_row
+            and self.start_id is None
+            and (self.kind != "query" or self.status_code == 403)
+        )
 
     @property
     def appends_row(self) -> bool:
@@ -290,6 +319,7 @@ class AuditRecord:
 
         text = redact_statement(self.query_text, self.tenant_id, self.language)
         return {
+            "id": self.start_id,
             "tenant_id": self.tenant_id,
             "user_id": self.user_id,
             "role_id": self.role_id,
@@ -345,6 +375,12 @@ async def _insert_rows(record_db: Any, rows: list[dict[str, Any]]) -> None:
     await log_queries(record_db, rows)
 
 
+async def _insert_gaps(record_db: Any, rows: list[dict[str, Any]]) -> None:
+    from provisa.audit.query_log import log_gaps
+
+    await log_gaps(record_db, rows)
+
+
 async def _mark_used(db: Any, user_id: str, role_ids: list[str]) -> None:
     from provisa.auth.role_grants import mark_used
 
@@ -385,6 +421,17 @@ def _count(records: "list[AuditRecord]") -> None:
         group[0].hot_counts.add(batch_hits(group), interval)
 
 
+@dataclass
+class _Meter:
+    """The statements of one org not yet metered: how many, and how many of them the queue counts
+    as pending until they are."""
+
+    pool: Any  # Any: the control-plane Database handle
+    org_id: str
+    count: int = 0
+    pending: int = 0
+
+
 class AuditWriter:
     """A bounded queue of finished audit records and the one thread that inserts them."""
 
@@ -402,6 +449,11 @@ class AuditWriter:
         env_stage: "Callable[[Any, str, str], Awaitable[str]] | None" = None,
         count: "Callable[[list[AuditRecord]], None]" = _count,
         mark_used: "Callable[[Any, str, list[str]], Awaitable[None]]" = _mark_used,
+        insert_gaps: "Callable[[Any, list[dict[str, Any]]], Awaitable[None]]" = _insert_gaps,
+        # When a gap entry is written: this long after the last record was dropped, or this long
+        # after the first (gaps.Drops).
+        gap_quiet_s: float = 1.0,
+        gap_most_s: float = 60.0,
     ) -> None:
         self._queue = Queue(
             Limits(
@@ -423,9 +475,18 @@ class AuditWriter:
         # model, so once proven it does not change; an unproven stamp is asked once a batch.
         self._proven_commits: dict[tuple[int, str, str, int], str] = {}
         self._count = count
-        # Taken off the queue, not yet landed: rows whose insert failed, meters whose call failed.
+        # Taken off the queue, not yet landed: rows whose insert failed.
         self._held_rows: list[AuditRecord] = []
-        self._held_meters: list[tuple[Any, str]] = []
+        # Statements not yet metered, by (control plane, org).
+        self._held_meters: dict[tuple[int, str], _Meter] = {}
+        # When metering and grant use are tried again after a failure, and a gap entry is.
+        self._meters_at = 0.0
+        self._usage_at = 0.0
+        self._gaps_at = 0.0
+        self._insert_gaps = insert_gaps
+        # Records dealt with whose settling waits for the grants they used to be recorded.
+        self._landed = 0
+        self._drops = Drops(quiet_s=gap_quiet_s, most_s=gap_most_s)
         # REQ-2077: grants a landed statement used, not yet recorded as used today, by
         # (store, user, role); and the day each was last recorded, so a grant is written once a day.
         self._held_usage: dict[tuple[int, str, str], tuple[Any, str, str]] = {}
@@ -445,8 +506,9 @@ class AuditWriter:
 
     def enqueue(self, record: AuditRecord, event: Event | None = None) -> None:
         """Hand ``record`` to the writer and return; a record nothing comes of
-        (:attr:`AuditRecord.is_read` false) is not queued. Waits only when the queue is full,
-        bounded by the request's remaining deadline, and then raises :class:`AuditQueueFull`.
+        (:attr:`AuditRecord.is_read` false) is not queued. When the queue is full, a record that
+        :attr:`~AuditRecord.waits` does so for the request's remaining deadline and then raises
+        :class:`AuditQueueFull`; any other is dropped and counted.
         Raises RuntimeError when no thread is reading the queue. ``event``: the outcome of a record made
         before it was known, joined to it on the writer's thread."""
         # REQ-1882 sanctioned hop: the INSERT of an audit row is the one piece of a request's
@@ -460,7 +522,11 @@ class AuditWriter:
         # a compiled adapter keeps each of its records, owed or not (kept_reads.owed).
         if record.is_read:
             wake = record.appends_row
-            if not self._queue.try_enqueue(record, event, wake=wake):
+            if self._queue.try_enqueue(record, event, wake=wake):
+                pass
+            elif not record.waits:
+                self._drops.add(record)
+            else:
                 budget = request_deadline.remaining()
                 wait_s = None if budget is None else max(budget, 0.0)
                 self._queue.enqueue(record, event, wait_s, wake=wake)
@@ -522,13 +588,18 @@ class AuditWriter:
         """Block for the next batch: up to ``batch_size`` records gathered over one interval from
         the first one's arrival. Fewer when rows are being held for retry. Returns early, with what
         it has, once shutdown is requested."""
-        room = self._batch_size - len(self._held_rows) - len(self._held_meters)
+        room = self._batch_size - len(self._held_rows)
         if room <= 0:
             self._stopping.wait(self._retry_s)
             return []
         return self._queue.drain(room, _STOP_POLL_S)
 
-    async def _write(self, batch: list[AuditRecord]) -> bool:
+    @property
+    def records_missing(self) -> int:
+        """The records dropped that no gap entry holds yet."""
+        return self._drops.records_missing
+
+    async def _write(self, batch: list[AuditRecord], *, draining: bool = False) -> bool:
         """Insert held + new rows (one INSERT per tenant database), then meter each. Whatever fails
         stays held for the next attempt; returns whether everything landed."""
         # Everything is HELD until it lands, so an interruption mid-write loses nothing.
@@ -548,33 +619,97 @@ class AuditWriter:
                     sum(id(rec) in held for rec in group),
                 )
         # Before the batch settles, so a flush covers it.
-        await self._record_usage()
-        todo, self._held_meters = self._held_meters, []
+        if self._held_usage and (draining or time.monotonic() >= self._usage_at):
+            await self._record_usage()
+        landed, self._landed = self._landed, 0
+        self._queue.settle(landed)
+        if self._held_meters and (draining or time.monotonic() >= self._meters_at):
+            await self._meter_held(None if draining else _METERED_A_PASS)
+        self._absorb_drops()
+        await self._write_gaps(draining)
+        return not (
+            self._held_rows or self._held_meters or self._held_usage or self._drops.records_missing
+        )
+
+    async def _meter_held(self, most: int | None) -> None:
+        """Meter up to ``most`` held statements. A call that fails leaves its org's to be tried
+        again after the retry interval; the other orgs' are metered."""
         settled = 0
-        for i, (pool, org_id) in enumerate(todo):
-            if pool is not None:
-                try:
-                    await self._meter(pool, org_id)
-                except Exception as exc:
-                    if _store_refuses(exc):
+        try:
+            for key, held in list(self._held_meters.items()):
+                while held.count and (most is None or most > 0):
+                    try:
+                        await self._meter(held.pool, held.org_id)
+                    except Exception as exc:
+                        if not store_refuses(exc):
+                            self.last_error = f"metering failed: {type(exc).__name__}: {exc}"
+                            log.exception(
+                                "audit metering failed for org %s: held and retried", held.org_id
+                            )
+                            self._meters_at = time.monotonic() + self._retry_s
+                            break
                         log.error(
                             "audit metering refused for org %s, not tried again: %s",
-                            org_id,
-                            _refusal(exc),
+                            held.org_id,
+                            refusal(exc),
                         )
+                    held.count -= 1
+                    if held.pending:
+                        held.pending -= 1
                         settled += 1
-                        continue
-                    self.last_error = f"metering failed: {type(exc).__name__}: {exc}"
-                    log.exception("audit metering failed for org %s: held and retried", org_id)
-                    self._held_meters.append((pool, org_id))
-                    continue
-                except BaseException:
-                    self._held_meters.extend(todo[i:])
-                    self._queue.settle(settled)
-                    raise
-            settled += 1
-        self._queue.settle(settled)
-        return not self._held_rows and not self._held_meters and not self._held_usage
+                    if most is not None:
+                        most -= 1
+                if not held.count:
+                    del self._held_meters[key]
+        finally:
+            self._queue.settle(settled)
+
+    def _hold_meter(self, pool: Any, org_id: str, count: int, *, pending: bool) -> None:
+        held = self._held_meters.setdefault((id(pool), org_id), _Meter(pool, org_id))
+        held.count += count
+        if pending:
+            held.pending += count
+
+    def _absorb_drops(self) -> None:
+        """Take what requests dropped since the last pass: a compiled adapter's from the queue; and
+        what is owed for each whatever became of its row, to be metered and marked."""
+        for record, user_id, served, count, first, last in self._queue.take_dropped():
+            self._drops.add(
+                replace(record, user_id=user_id, status_code=200 if served else 500),
+                count,
+                first,
+                last,
+            )
+        owed = self._drops.take_owed()
+        for pool, org_id, count in owed.meters:
+            self._hold_meter(pool, org_id, count, pending=False)
+        self._hold_used(owed.used)
+
+    async def _write_gaps(self, draining: bool) -> None:
+        """Write the gap entries that are due, once the store takes rows again. Only what an entry
+        says is missing is taken off the count: more may be dropped while it is written."""
+        if self._held_rows or (time.monotonic() < self._gaps_at and not draining):
+            return
+        for gap in self._drops.due(everything=draining):
+            try:
+                await self._insert_gaps(gap.record_db, [gap.row()])
+            except Exception as exc:
+                self.last_error = f"gap entry not written: {type(exc).__name__}: {exc}"
+                log.exception(
+                    "audit gap entry for org %s (%d record(s)) not written: tried again",
+                    gap.tenant_id,
+                    gap.missing,
+                )
+                self._gaps_at = time.monotonic() + self._retry_s
+                continue
+            self._drops.written(gap)
+            log.warning(
+                "audit log for org %s has a gap: %d record(s) dropped between %s and %s",
+                gap.tenant_id,
+                gap.missing,
+                gap.first.isoformat(),
+                gap.last.isoformat(),
+            )
 
     async def _append(self, records: list[AuditRecord]) -> None:
         """Insert ``records`` in one statement, and take each off the held rows as it is dealt
@@ -594,7 +729,7 @@ class AuditWriter:
                 ]
                 await self._insert(logged[0].record_db, rows)
         except Exception as exc:
-            if not _store_refuses(exc):
+            if not store_refuses(exc):
                 raise
             if len(records) > 1:
                 half = len(records) // 2
@@ -602,7 +737,7 @@ class AuditWriter:
                 await self._append(records[half:])
                 return
             log.error(
-                "audit record refused, not tried again (%s): %s", records[0].name, _refusal(exc)
+                "audit record refused, not tried again (%s): %s", records[0].name, refusal(exc)
             )
             # The statement ran, so it is metered; it marks and counts nothing.
             self._release(records)
@@ -621,25 +756,34 @@ class AuditWriter:
             else:
                 held.append(rec)
         self._held_rows = held
-        self._held_meters.extend((rec.meter_pool, rec.meter_org) for rec in records)
+        settled = 0
+        for rec in records:
+            if rec.meter_pool is None:
+                settled += 1
+            else:
+                self._hold_meter(rec.meter_pool, rec.meter_org, 1, pending=True)
+        self._landed += settled
 
     def _hold_usage(self, group: list[AuditRecord]) -> None:
         """The grants each served statement of a landed batch used, not yet recorded today."""
-        today = datetime.now(timezone.utc).date()
+        used: list[tuple[Any, str, str]] = []
         for rec in group:
             if rec.used_roles is None or rec.usage_db is None or rec.status_code >= 400:
                 continue
             try:
-                used = rec.used_roles()
+                used += [(rec.usage_db, rec.user_id, role_id) for role_id in rec.used_roles()]
             except Exception:
                 # The row has landed; which grants it used is the record's own to say, and asking
                 # again answers the same.
                 log.exception("role grants used not known for an audit record (%s)", rec.name)
-                continue
-            for role_id in used:
-                key = (id(rec.usage_db), rec.user_id, role_id)
-                if self._used_on.get(key) != today:
-                    self._held_usage[key] = (rec.usage_db, rec.user_id, role_id)
+        self._hold_used(used)
+
+    def _hold_used(self, used: "Iterable[tuple[Any, str, str]]") -> None:
+        today = datetime.now(timezone.utc).date()
+        for db, user_id, role_id in used:
+            key = (id(db), user_id, role_id)
+            if self._used_on.get(key) != today:
+                self._held_usage[key] = (db, user_id, role_id)
 
     async def _record_usage(self) -> None:
         """Record the held grants as used today, one call per (store, user); a failed call is
@@ -655,6 +799,7 @@ class AuditWriter:
             except Exception as exc:
                 self.last_error = f"role grant use not recorded: {type(exc).__name__}: {exc}"
                 log.exception("role grant use for %s not recorded: held and retried", user_id)
+                self._usage_at = time.monotonic() + self._retry_s
                 continue
             for k in keys:
                 del self._held_usage[k]
@@ -774,8 +919,18 @@ class AuditWriter:
             self._reading.set()
             while not self._stopping.is_set():
                 batch = self._take()
-                if batch or self._held_rows or self._held_meters or self._held_usage:
-                    if not await self._write(batch):
+                self._absorb_drops()
+                if (
+                    batch
+                    or self._held_rows
+                    or self._held_meters
+                    or self._held_usage
+                    or self._drops.records_missing
+                ):
+                    await self._write(batch)
+                    # Held rows alone are waited for: metering, grant use and gap entries are
+                    # tried again by their own time, and none of them holds the log's rows.
+                    if self._held_rows:
                         self._stopping.wait(self._retry_s)
                 # A suspension point per pass, so a cancel of this thread's task is delivered here.
                 await asyncio.sleep(0)
@@ -789,18 +944,23 @@ class AuditWriter:
         remaining: list[AuditRecord] = []
         while batch := self._queue.drain(self._batch_size, 0.0):
             remaining += batch
-        while not await self._write(remaining):
+        while not await self._write(remaining, draining=True):
             remaining = []
             if time.monotonic() + self._retry_s >= self._drain_until:
                 break
             time.sleep(self._retry_s)
-        lost = len(self._held_rows) + len(self._held_meters)
-        if lost:
+        meters = sum(held.count for held in self._held_meters.values())
+        if self._held_rows or meters:
             log.error(
                 "audit writer shut down with %d record(s) unwritten (%d row(s), %d meter(s))",
-                lost,
+                len(self._held_rows) + meters,
                 len(self._held_rows),
-                len(self._held_meters),
+                meters,
+            )
+        if self._drops.records_missing:
+            log.error(
+                "audit writer shut down with %d dropped record(s) in no gap entry",
+                self._drops.records_missing,
             )
         if self._held_usage:
             log.error(
@@ -845,7 +1005,10 @@ def _forget_parents_writer() -> None:
     """A forked child has the parent's writer without its thread, and copies of records the
     parent writes: it starts with no writer, and one of its own when its application starts."""
     global _writer, _writer_lock
+    from provisa.audit.start import forget_parents_lane
+
     _writer, _writer_lock = None, threading.Lock()
+    forget_parents_lane()
 
 
 os.register_at_fork(after_in_child=_forget_parents_writer)
@@ -863,6 +1026,10 @@ def start_audit_writer() -> AuditWriter:
             _writer = None
         if _writer is None:
             _writer = AuditWriter().start()
+        # REQ-2410: what commits a statement's start before it runs, at Guaranteed.
+        from provisa.audit.start import open_lane
+
+        open_lane()
         if not _exit_hook_registered:
             # A process that exits without running the application's shutdown (a test session, a
             # tool) still writes what is queued — bounded, and then it exits.
@@ -880,6 +1047,12 @@ def audit_writer() -> AuditWriter:
             "audit writer is not running: start_audit_writer() is called at application startup"
         )
     return writer
+
+
+def records_missing() -> int:
+    """The records this process dropped that no gap entry holds yet (REQ-2410)."""
+    writer = _writer
+    return 0 if writer is None else writer.records_missing
 
 
 def audit_writer_running() -> bool:
@@ -904,6 +1077,9 @@ def shutdown_audit_writer(timeout: float = 10.0) -> int:
     """Application shutdown / worker exit: write what is queued and stop the writer. Returns the
     number of records left unwritten when the budget ran out (0 when there was no writer)."""
     global _writer
+    from provisa.audit.start import close_lane
+
     with _writer_lock:
         writer, _writer = _writer, None
+        close_lane(timeout)
     return 0 if writer is None else writer.close(timeout)

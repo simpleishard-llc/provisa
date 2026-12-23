@@ -1295,6 +1295,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
 
             from provisa.federation.live_concurrency import acquire_plan_permits
 
+            require_governed_plan(plan)  # REQ-1176, REQ-2410: as the engine's stream above
             # REQ-1909: the DIRECT source's live-read permit is held until the stream ends.
             _live_permits = acquire_plan_permits(state, plan)
             try:

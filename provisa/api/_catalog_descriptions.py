@@ -158,6 +158,8 @@ _META: dict[str, str] = {
 _OPS: dict[str, str] = {
     "query_audit_log": "One row per governed statement: who ran it, under which role, over which "
     "protocol surface, and how it ended",
+    "query_audit_gap": "One row per period the query audit log lacks records for: when it began and "
+    "ended, and how many are missing, dropped while the audit store could not take them",
     "usage_ranking": "Query volume and distinct consumers per registered table; a table with "
     "zero queries is a deprecation candidate",
     "deprecated_usage": "Accesses to objects tagged deprecated — the consumers who must migrate "
@@ -1005,6 +1007,8 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "as_recorded": "The time the statement read bitemporal views as recorded at, when it set one",
         "stage": "Stage the environment declared when the statement ran — production, preprod, "
         "test or development",
+        "outcome": "recorded, or unknown: the statement started and how it ended is not in the log "
+        "(it is still running, or its process ended first)",
     },
     "usage_ranking": {
         "id": "The registered table this row ranks",
@@ -1080,6 +1084,14 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "logged_at": "When the refusal happened",
         "stage": "Stage the environment declared when the statement was refused",
     },
+    "query_audit_gap": {
+        "id": "Surrogate key, in the order the entries were written",
+        "region": "Region whose node dropped the records",
+        "started_at": "When the first missing statement finished",
+        "ended_at": "When the last missing statement finished",
+        "missing": "How many records are missing",
+        "recorded_at": "When this entry was written, once the audit store was back",
+    },
     "surface_mix": {
         "id": "Composite key of the surface, the day, and the stage",
         "source": "Protocol surface (http, grpc, pgwire, bolt, …)",
@@ -1097,6 +1109,8 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "avg_duration_ms": "Mean wall-clock milliseconds across them",
         "max_duration_ms": "Slowest statement that day, in milliseconds",
         "stage": "Stage the environment declared when those statements ran",
+        "unknown_count": "How many of them have no outcome in the log: still running, or their "
+        "process ended first",
     },
     "stale_metadata": {
         "id": "Kind-prefixed key of the object with the gap",
@@ -1246,6 +1260,8 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "table_count": "Number of registered tables the statement read",
         "stage": "Stage the environment declared when the statement ran — production, preprod, "
         "test or development",
+        "outcome": "recorded, or unknown: the statement started and how it ended is not in the log "
+        "(it is still running, or its process ended first)",
     },
     "replica_builds": {
         "id": "The replica's source, schema and table, dot-joined",

@@ -448,6 +448,31 @@ A row records `tenant_id` (the org), `user_id`, `role_id`, a SHA-256 hash of the
 
 The log is append-only in the database itself, where PostgreSQL rules turn `DELETE` and `UPDATE` on `query_audit_log` into no-ops. Two indexes, `(tenant_id, logged_at)` and `(user_id, logged_at)`, keep org-wide and per-user compliance queries over a time range fast.
 
+### When a record cannot be saved
+
+The setting `audit.failure_level` says what a statement does when its audit record cannot be saved. It is on the settings page's Security card, in the settings API, and in the config file as `audit.failure_level` (`PROVISA_AUDIT_FAILURE_LEVEL` in the environment). Only a platform administrator can change it, and each change made there is recorded in the administrative trail.
+
+| | Best effort (the default) | Guaranteed |
+|---|---|---|
+| When the record is made | When the statement finishes, in memory. A background writer saves it, usually within a twentieth of a second. | Before the statement runs. Who, what and when are saved, and the request waits for that. The outcome (status, rows, duration) follows in the background. |
+| The audit store is down | Statements keep running. Up to 10,000 records a worker wait in memory, and later ones are dropped and counted. | Statements are refused at once with the error `query.audit_unavailable`. They run again once the store is back. |
+| How you find out | An error in the server's log, the metric `provisa.audit.records_dropped`, and a warning in `/health` and on the admin overview. When the store is back, the log gets a gap entry: when the gap began and ended, and how many records are missing. | An error in the server's log, the metric `provisa.audit.statements_refused`, and a warning in `/health` and on the admin overview. |
+| A server process is killed | The records still in memory are lost, and so is its count of dropped records. No gap entry says so. | Every statement that ran is in the log. One whose outcome was not saved reads "outcome unknown". |
+
+Both levels cover reads, writes, each statement of a request that holds several, and answers given from the cache, on every protocol.
+
+Saved means committed in the database that holds the org's audit log. A committed record is as durable as that database is set up to be: a PostgreSQL server with `synchronous_commit` off, or a replica promoted before it had the commit, can lose it.
+
+At Guaranteed the log holds a statement in two rows that share an id: its start in `query_audit_start`, and its outcome in `query_audit_log`. Neither row is ever changed, so the log stays append-only. The ops tables `query_audit_log` and `queries` join them for you. Their `outcome` column says `recorded`, or `unknown` for a statement whose outcome is not in the log: it is still running, or its process ended first. Gap entries are in the ops table `query_audit_gap`.
+
+A few statements can be in the log without having run. The request may give up while its start is being saved, or fail between that and the source. Such a start has an outcome when Provisa could say how it ended, and reads `unknown` otherwise.
+
+High security mode means Guaranteed. The level is Guaranteed there when none was set, and an explicit Best effort is refused by name. Guaranteed needs the query audit log on, so turning `audit.query_log` off is refused while the level is Guaranteed.
+
+Denials, and the engine SQL an administrator runs, are never dropped at either level: while the queue is full their request waits, and then fails. Provisa's usage counts are kept apart from the log. A failure to save them stops no statement.
+
+### Keeping the log
+
 Rows are kept for good. Provisa has no retention setting and never purges the log, and since `DELETE` does nothing, clearing old rows means an operator dropping or archiving the table's data outside Provisa.
 
 ## Redaction

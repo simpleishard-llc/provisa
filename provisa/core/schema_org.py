@@ -2787,6 +2787,42 @@ query_audit_log = Table(
     Column("stage", Text),
 )
 
+# REQ-2410, at Guaranteed: the record that a statement started, committed before it runs. Append-only
+# like query_audit_log, and its other half: the statement's outcome is a whole query_audit_log row
+# under the same id (both draw from query_audit_log's sequence), so neither is ever updated. A start
+# with no such row is a statement whose outcome is unknown.
+query_audit_start = Table(
+    "query_audit_start",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=False),
+    Column("tenant_id", Text),
+    Column("user_id", Text, nullable=False),
+    Column("role_id", Text, nullable=False),
+    Column("query_hash", Text, nullable=False),
+    Column("query_text_enc", LargeBinary),
+    Column("table_ids", JSON, nullable=False),
+    Column("table_names", JSON, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("region", Text, nullable=False),
+    Column("model_stamp", BigInteger),
+    Column("trace_id", Text),
+    Column("started_at", DateTime(timezone=True), nullable=False),
+)
+
+# REQ-2410, at Best effort: a period query_audit_log holds no record of some statements for, because
+# the store could not take them, and how many. Written once the store is back; append-only.
+query_audit_gap = Table(
+    "query_audit_gap",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=True),
+    Column("tenant_id", Text),
+    Column("region", Text, nullable=False),
+    Column("started_at", DateTime(timezone=True), nullable=False),
+    Column("ended_at", DateTime(timezone=True), nullable=False),
+    Column("missing", BigInteger(), nullable=False),
+    Column("recorded_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
 # Service-level breaches (REQ-506). A row is opened when a measure goes past its limit and closed
 # when it comes back; the per-query record the measures are computed from is query_audit_log.
 sla_breach_log = Table(

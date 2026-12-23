@@ -22,7 +22,7 @@ out, and the error shape. It sits beside ``/admin/settings`` rather than inside 
 endpoint is read by ordinary pages and omits what a caller may not see; this one refuses.
 """
 
-# Requirements: REQ-1913, REQ-1337, REQ-1900
+# Requirements: REQ-1913, REQ-1337, REQ-1900, REQ-2410
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ from sqlalchemy import select
 from provisa.api.admin import settings_guards
 from provisa.api.admin._platform_guard import is_anonymous, require_deployment_settings
 from provisa.api.errors import ApiError
+from provisa.audit.level import LEVEL_SETTING
 from provisa.core import config_watch, settings_registry
 from provisa.core.schema_admin import deployment_settings as _table
 from provisa.core.settings_registry import Setting, SettingInvalid, UnknownSetting
@@ -147,6 +148,24 @@ def _check_guards(request: Request, values: dict[str, Any], confirmed: set[str])
             raise _refused(key, "confirmation_required")
 
 
+async def _record_audit_level(state: Any, actor_id: str, stored: Any) -> None:
+    """REQ-2410: who changed what a statement does when its audit record cannot be saved, in the
+    administrative trail of the deployment's own org. Written before the change is: one that cannot
+    be recorded is not made. ``stored`` None: the stored value is cleared."""
+    from provisa.core.org_membership import record_admin_action
+
+    model_db = state.platform_model_db
+    assert model_db is not None, "the deployment org's model store holds its administrative trail"
+    await record_admin_action(
+        model_db,
+        org_id=state.org_id,
+        action="audit_failure_level_changed",
+        actor_id=actor_id,
+        subject_id=LEVEL_SETTING,
+        detail={"from": settings_registry.value(LEVEL_SETTING), "stored": stored},
+    )
+
+
 @router.put("/admin/settings/catalog")
 async def put_catalog(request: Request) -> dict[str, Any]:  # REQ-1913
     """Store settings. Every value is checked before any is stored; ``null`` clears a setting's
@@ -161,9 +180,10 @@ async def put_catalog(request: Request) -> dict[str, Any]:  # REQ-1913
     try:
         settings_registry.validate(values)
         settings_guards.check(values)
-        settings_registry.store(
-            state.admin_db, values, updated_by=getattr(identity, "user_id", _ANONYMOUS)
-        )
+        updated_by = getattr(identity, "user_id", _ANONYMOUS)
+        if LEVEL_SETTING in values:
+            await _record_audit_level(state, updated_by, values[LEVEL_SETTING])
+        settings_registry.store(state.admin_db, values, updated_by=updated_by)
     except SettingInvalid as err:
         raise _invalid(err) from None
     except settings_guards.Refused as err:

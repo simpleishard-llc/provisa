@@ -392,3 +392,84 @@ def test_the_proxy_timeout_is_declared_for_the_settings_page():
     )  # fmt: skip
     # The variable is the UI server's, read in its own process; the API does not read it.
     assert declared.env is None
+
+
+# --- the audit failure level (REQ-2410) ----------------------------------------------------------
+
+
+@pytest.fixture
+def level_plane(settings_plane, control_plane, monkeypatch):
+    from provisa.core import settings_catalog
+
+    real = {
+        s.key: s
+        for s in settings_catalog.DECLARED
+        if s.key in ("audit.failure_level", "audit.query_log", "security.mode")
+    }
+    assert len(real) == 3
+    monkeypatch.setattr(settings_registry, "_settings", {**settings_registry._settings, **real})
+    for name in ("PROVISA_AUDIT_FAILURE_LEVEL", "PROVISA_AUDIT_QUERY_LOG", "PROVISA_SECURITY_MODE"):
+        monkeypatch.delenv(name, raising=False)
+    state = provisa.api.app.state
+    model_db = control_plane.org()
+    monkeypatch.setattr(state, "platform_model_db", model_db, raising=False)
+    monkeypatch.setattr(state, "org_id", "default", raising=False)
+    return model_db
+
+
+def _trail(db) -> list[tuple]:
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import admin_audit_log as log
+
+    with db.engine.connect() as conn:
+        rows = conn.execute(select(log.c.action, log.c.actor_id, log.c.detail)).fetchall()
+    return [tuple(row) for row in rows]
+
+
+async def test_changing_the_audit_level_is_in_the_administrative_trail(caller, level_plane):
+    key = "audit.failure_level"
+    body = {"values": {key: "guaranteed"}, "confirm": [key]}
+    await catalog.put_catalog(caller(*PLATFORM_ADMIN, body=body))
+    assert settings_registry.value(key) == "guaranteed"
+    assert _trail(level_plane) == [
+        (
+            "audit_failure_level_changed",
+            "alice",
+            {"from": "best_effort", "stored": "guaranteed"},
+        )
+    ]
+
+
+async def test_the_audit_level_is_changed_by_a_platform_administrator_only(caller, level_plane):
+    key = "audit.failure_level"
+    body = {"values": {key: "guaranteed"}, "confirm": [key]}
+    with pytest.raises(ApiError) as err:
+        await catalog.put_catalog(caller(*SINGLE_TENANT_ORG_ADMIN, body=body))
+    assert err.value.status_code == 403
+    assert settings_registry.value(key) == "best_effort" and _trail(level_plane) == []
+
+
+async def test_an_explicit_best_effort_is_refused_by_name_in_high_security(
+    caller, level_plane, monkeypatch
+):
+    monkeypatch.setenv("PROVISA_SECURITY_MODE", "high")
+    key = "audit.failure_level"
+    assert settings_registry.value(key) == "guaranteed"
+    body = {"values": {key: "best_effort"}, "confirm": [key]}
+    with pytest.raises(ApiError) as err:
+        await catalog.put_catalog(caller(*PLATFORM_ADMIN, body=body))
+    assert err.value.params["field"] == key
+    assert err.value.params["reason"] == "high_security_audit"
+    assert _trail(level_plane) == []
+
+
+async def test_guaranteed_is_refused_while_the_query_audit_log_is_off(
+    caller, level_plane, monkeypatch
+):
+    monkeypatch.setenv("PROVISA_AUDIT_QUERY_LOG", "false")
+    key = "audit.failure_level"
+    body = {"values": {key: "guaranteed"}, "confirm": [key]}
+    with pytest.raises(ApiError) as err:
+        await catalog.put_catalog(caller(*PLATFORM_ADMIN, body=body))
+    assert (err.value.params["field"], err.value.params["reason"]) == (key, "audit_log_off")

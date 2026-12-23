@@ -32,6 +32,10 @@
     "stopped": "Arrestato",
     "copyUrl": "Copia URL",
     "singleAdminTitle": "Un solo amministratore della piattaforma",
-    "singleAdminBody": "Se quell'account diventa irraggiungibile, solo un operatore con accesso all'host può ripristinare l'amministrazione. Aggiungine un secondo: invitalo nell'organizzazione radice, poi assegnagli lì platform_admin."
+    "singleAdminBody": "Se quell'account diventa irraggiungibile, solo un operatore con accesso all'host può ripristinare l'amministrazione. Aggiungine un secondo: invitalo nell'organizzazione radice, poi assegnagli lì platform_admin.",
+    "auditMissingTitle": "I record di audit vengono scartati",
+    "auditMissingBody": "L'archivio di audit non tiene il passo o non è raggiungibile. Le query continuano a essere eseguite. Quando tornerà disponibile, il log di audit mostrerà quanti record mancano.",
+    "auditStoreDownTitle": "Le query vengono rifiutate: i record di audit non possono essere salvati",
+    "auditStoreDownBody": "Questa distribuzione non esegue alcuna query senza un record di audit salvato e l'archivio di audit non è raggiungibile. Le query riprenderanno appena tornerà disponibile."
   }
 }

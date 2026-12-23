@@ -80,6 +80,10 @@ NOT_SEARCHED: dict[tuple[str, str], str] = {
         "the text of a statement someone ran, encrypted at rest; a record of the past, never "
         "resolved"
     ),
+    ("query_audit_start", "query_text_enc"): (
+        "the text of a statement someone started, encrypted at rest; a record of the past, never "
+        "resolved"
+    ),
     ("reference_documents", "pending_content"): (
         "an uploaded file's bytes waiting to be read into passages; a document's content, never "
         "resolved as a reference, and gone when it is indexed or the document is removed"
