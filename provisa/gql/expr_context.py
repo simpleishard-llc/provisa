@@ -1996,6 +1996,7 @@ class TranslatorExprContext:
         inner_ast = copy.deepcopy(body)
         _rename_variables(inner_ast, drawn)
         inner_tr = _Translator(inner_ast, outer._lm, outer._params)
+        inner_tr._all_rels_name = outer._embedded_rels_name()
         # The outer nodes it matches under names of its own are bound where it reads them.
         inner_tr._drawn_vars = set(drawn.values()) | outer._drawn_vars
         # Each such name's outer identity, and those the outer statement was handed and binds

@@ -1091,6 +1091,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._all_rels_rel_vars: set[str] = set()
         # node variables whose value is JSON_OBJECT({id,label,tableLabel,properties:{...}})
         self._all_rels_node_vars: set[str] = set()
+        # What this statement names its unions of every relationship by: a statement read inside
+        # another takes a name of its own (_embedded_rels_name), as SQL reads a qualifier of the
+        # nearest relation of that name (REQ-347).
+        self._all_rels_name = "_all_rels"
         # alias of the all-rels union subquery (when built)
         self._all_rels_alias: str | None = None
         # A union column -> the subquery, or the WITH, that gives it: a statement may read several
@@ -2583,7 +2587,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 held_in = (
                     self._var_table[bare][0]
                     if bare in self._cte_sources
-                    else self._all_rels_var_alias.get(bare, self._all_rels_alias or "_all_rels")
+                    else self._all_rels_var_alias.get(
+                        bare, self._all_rels_alias or self._all_rels_name
+                    )
                 )
                 key = alias or bare
                 exprs.append(exp.alias_(exp.column(bare, table=held_in), key, quoted=True))
