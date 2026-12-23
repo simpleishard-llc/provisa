@@ -47689,7 +47689,7 @@
     and returns; one writer thread per worker process inserts queued records in batches (one prepared INSERT,
     a parameter set per row, grouped per tenant database), each row stamped with the time its statement
     finished. No record is lost quietly: the queue is bounded, a full queue makes the enqueue wait for the
-    request''s remaining deadline and then raise; a failed batch insert is logged at error and retried until
+    request''s remaining deadline and then raise [superseded 2026-12-23 for ordinary statements, see the last amendment]; a failed batch insert is logged at error and retried until
     it lands; shutdown writes what is queued before the control-plane pools close and reports at error any
     record it could not write. Durability: a hard crash loses the records enqueued within the last batch
     window (at most the queue''s capacity). The active-hour meter (a private commercial requirement) rides
@@ -47739,7 +47739,7 @@
     list of reports is sorted alphabetically by report name, ignoring case; its panel''s width is resizable
     and is remembered and restored in the browser; each report''s description shows at most two lines with
     an ellipsis and expands in place on click, and collapses on a second click, without changing which report
-    is selected. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2295.) (Amended 2026-12-11 by the maintainer: the query audit log is an operator setting, in the settings catalog and the admin UI, on by default. When it is off, governed statements append no audit row, and the ops reports that read the query audit log say they have no data rather than show an empty result as real. Denials are still logged.) (Amended 2026-12-13, A RECORD THE STORE WILL NEVER TAKE DOES NOT HOLD THE OTHERS.) Lead decision 2026-12-13, open to the maintainer. This replaces "a failed batch insert is retried until it lands" for one case. A store that is down or unreachable is still retried until the batch lands. When the store refuses the data itself (an integrity or data error, a value with no JSON form), the batch is halved until the refused record stands alone; that record is logged at error with its org, user, role, source, status, time and reason, without the query text, and is not retried; the others land once. The recorded status is the one the client was sent.'
+    is selected. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2295.) (Amended 2026-12-11 by the maintainer: the query audit log is an operator setting, in the settings catalog and the admin UI, on by default. When it is off, governed statements append no audit row, and the ops reports that read the query audit log say they have no data rather than show an empty result as real. Denials are still logged.) (Amended 2026-12-13, A RECORD THE STORE WILL NEVER TAKE DOES NOT HOLD THE OTHERS.) Lead decision 2026-12-13, open to the maintainer. This replaces "a failed batch insert is retried until it lands" for one case. A store that is down or unreachable is still retried until the batch lands. When the store refuses the data itself (an integrity or data error, a value with no JSON form), the batch is halved until the refused record stands alone; that record is logged at error with its org, user, role, source, status, time and reason, without the query text, and is not retried; the others land once. The recorded status is the one the client was sent. (Amended 2026-12-23, maintainer) A FULL QUEUE FOLLOWS THE CHOSEN LEVEL (REQ-2410): at Best effort an ordinary statement runs and its lost record is counted in a gap entry; at Guaranteed it waits for the rest of its deadline and is then refused. A denial is never dropped at either level.'
   use_case: 'Provides self-service management/operations reporting through the governed pipeline without
     custom code: usage-driven deprecation decisions, PII-access oversight, governance-effectiveness inspection,
     and capacity/caching signals, all consumable from any BI tool over pgwire.'
@@ -102136,3 +102136,144 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   value: 'A steward finds one customer and sees, on one screen, the golden record, every source row behind it and why each was matched, and where each kept value came from.'
   description: 'Maintainer 2026-12-22 (relates to REQ-2281, REQ-2259). THE RECORD VIEW: the entity panel has a Find a record box at its top (not only on the Map tab). Choosing a record opens its record view with four parts. (1) Golden record: each attribute value the golden record keeps, labelled with the source table and the rule that chose it (as displaySource and displayReason already label the name); where no domain has adopted golden records for the entity, the view says so and offers adoption. (2) Source records: every source row matched to the record, with its system, table, key and values, and the evidence that linked it (match rule, alias or cross-reference row, and its score). (3) Lineage: a graph from the source rows through the match to the hub and to the golden record of each adopting domain, each golden column linking to its column lineage. (4) Show on map, for the record relationships to other entities. Every part is read under the viewer rules: a source row, value or column the role cannot read is not shown, by the same rules that govern entity hub and values reads.'
   scenario: 'Given a customer entity with sources users and crm, a hub record Bob Martinez matched from one users row by its key and one crm row by an alias, and golden records adopted in domain sales; When a steward types Bob in the entity panel Find a record box and chooses Bob Martinez; Then the golden record lists each kept value with its source table and rule; And both source rows are listed with the key and the alias that matched them; And the lineage graph runs from both rows through the hub to sales golden record; And a role that cannot read crm sees only the users row.'
+- id: REQ-2451
+  status: proposed
+  target: "2027-Q1"
+  group: 4. Source Connectors
+  category: Source Connectors
+  feature: connector-catalog-streams-logs-and-public-data
+  priority: SHOULD
+  type: behavioral
+  value: 'An operator names the logs an estate already keeps and gets their tables and common views, without modelling anything.'
+  description: 'Maintainer 2026-12-23 (extends REQ-1996, relates to REQ-1923, REQ-2452). A LOGS SOURCE DECLARES MANY LOGS: a source of type logs holds a list of logs, each with a name unique in the source, and each log is one table in its own native columns. A log is reached in one of two ways. (1) Files: a glob with a format, under every rule of REQ-1996 (allowed roots, rotation, parse-error rows, refusal on the multi-organisation SaaS plane). (2) via: the id of a registered source that already holds the log, such as a warehouse with a query-history table or a BI tool reached by its API; the log is read over that source''s connection, and no second credential is taken. A log that names both a glob and via, or neither, is refused by name. A log may name a preset, such as postgresql, snowflake or looker. A preset states the format or the table it reads, the kind of log, the mapping into the common views (REQ-2452) and its own version; what it reads is checked against that version, and a mismatch is reported by log and column name, never read as empty. kind is query (statements run), usage (content viewed) or access (a source reached directly); a log with no kind is a native table only and feeds no common view. describes is the id of the registered source whose activity the log records; a query log must name one, since table names in a statement resolve against it. kind, describes and the column mapping are properties of the table, so a registered table that is not in a logs source may carry them and feeds the common views the same way. At registration a via log is read once; a missing privilege is reported with the name of the object that was refused. Each log keeps its own read position, change probe and refresh, so a log that fails or is busy neither holds back nor refreshes the others. Two logs of one organisation that match the same file are reported when either is saved, since their rows would count twice. A source written in the single-log form of REQ-1996 stays valid, is read as a list of one, and keeps its table name.'
+  scenario: 'Given a registered PostgreSQL source orders-pg and a registered Snowflake source warehouse
+
+    When a logs source usage is saved with a log of preset postgresql over /var/log/postgresql/*.csv that describes orders-pg, and a log of preset snowflake via warehouse that describes warehouse
+
+    Then usage has one table for each log, and no Snowflake credential was asked for
+
+    And the statements of both logs are rows of the common view statements
+
+    When the PostgreSQL files grow and the Snowflake history does not
+
+    Then only the PostgreSQL log is refreshed
+
+    When a query log that names no describes is saved
+
+    Then it is refused by name'
+  related_reqs:
+  - REQ-1996
+  - REQ-1923
+  - REQ-2251
+  - REQ-2452
+  notes: 'Maintainer 2026-12-23: "perhaps the logs source would allow multiple logs"; then "this implies that logs source would be a method of declaring multiple log sources, and the tables and views might be predefined from it". The via and describes keys, the three kinds, preset versions and the table-level placement are an AI-drafted proposal, not yet reviewed by the maintainer. The first two presets proposed are PostgreSQL files and Snowflake QUERY_HISTORY, chosen because they differ most.'
+- id: REQ-2452
+  status: proposed
+  target: "2027-Q1"
+  group: 4. Source Connectors
+  category: Source Connectors
+  feature: observability-operational-views
+  priority: SHOULD
+  type: structural
+  value: 'Every analysis of outside query activity is written once, over one shape, whatever tool or database kept the log.'
+  description: 'Maintainer 2026-12-23 (relates to REQ-2451, REQ-1386, REQ-2087). THE STATEMENTS CONTRACT: every log of kind query lands in one common table, statements, one row per statement run. Beside it, statement_objects holds one row for each table or view a statement names. Columns of statements: log_id and statement_id (together the key: a record read twice is one row); executed_at; target_source_id (the log''s describes); database_name and default_schema (what an unqualified table name resolves against); dialect; statement_text (the statement with its comments removed and every literal replaced by a placeholder); statement_hash (of statement_text, so runs that differ only in their literals share it); db_user (the account the database saw); end_user (the person, where a BI tool''s comment or tag, or a usage log, names one); client_application; tool; content_type and content_id (the dashboard, workbook or report the statement came from); duration_ms; row_count; outcome (succeeded or failed); origin (external or provisa); resolution (resolved, partial or unresolved) and resolution_reason. (1) NULL MEANS NOT CARRIED: a column the log does not carry is NULL, and is never guessed from another; in particular end_user is never filled from db_user. log_id, statement_id, executed_at, target_source_id, dialect, statement_text, statement_hash, origin and resolution are never NULL. (2) IDENTITY BEFORE STRIPPING: a BI tool''s identity is read from the statement''s comment or the log''s query tag before comments and literals are removed. (3) NO LITERALS: no literal value of a statement is written to statements, nor to anything derived from it; the redaction rules of REQ-2087 apply as well. A statement that cannot be parsed cannot be proved free of literals, so its statement_text is the fixed marker unparsed, its hash is keyed with the organization''s key, so a guessed value cannot be confirmed against it, and it is unresolved. (4) NOTHING DROPPED: a statement whose tables are not registered, or that cannot be parsed, is kept, with its reason. The view log_coverage gives, for each log, the statements read and the share resolved, partial and unresolved, and lists each registered source that no query log describes. (5) THE OBJECTS OF A STATEMENT: statement_objects has log_id, statement_id, the object''s name as the statement wrote it, database_name and schema_name (filled from default_schema only where the log carries it), action (read, written, created or dropped; an object both read and written has a row for each), standing and table_id (the registered table, NULL where there is none). standing is registered, unregistered (the source''s catalog has it and the model does not), missing (the catalog does not have it), system or temporary, or unknown (the catalog could not be read, or the name fits more than one object); it is never guessed. A common table expression is not an object. standing is worked out against the model on read, so registering a table changes it without reading the log again. (6) PROVISA''S OWN STATEMENTS: a statement Provisa sent to the source has origin provisa, known by a marker Provisa puts on its connections, or by the connection''s account where a source takes no marker. Analyses read external statements only. (7) ACCESS: statements, statement_objects and log_coverage are in the ops domain. db_user and end_user are masked unless a role is granted them. (8) statements and statement_objects are written by a processing step, incrementally, from the native log tables; no model is asked. Counts by statement without one row per run, as pg_stat_statements keeps, do not meet this contract and are not read into it. Findings over statements (joins, aggregates and direct reads compared with the model) are requirements of their own.'
+  scenario: 'Given a PostgreSQL log describing orders-pg that holds SELECT * FROM orders WHERE email = ''ann@example.com'', the same statement with ''bob@example.com'', a statement over an unregistered table, one that cannot be parsed and one Provisa sent
+
+    And a statement in it that carries a Looker context comment
+
+    When the log is read
+
+    Then statements holds six rows
+
+    And the first two share a statement_hash, and neither address is in statements
+
+    And the unregistered table''s statement and the unparsed one are rows with their reasons
+
+    And the statement Provisa sent has origin provisa
+
+    And the Looker statement has tool looker and the user id in its comment as end_user
+
+    And the other statements have end_user NULL, not the database account
+
+    And log_coverage counts all six
+
+    And statement_objects gives orders the standing registered and the unregistered table the standing unregistered, both with action read
+
+    When a statement CREATE TABLE scratch.orders_copy AS SELECT * FROM orders is logged
+
+    Then statement_objects has orders read and scratch.orders_copy created
+
+    When the unregistered table is registered
+
+    Then its row''s standing is registered, and the log was not read again
+
+    When the same file is read again after rotation
+
+    Then statements holds no statement twice'
+  related_reqs:
+  - REQ-2451
+  - REQ-1386
+  - REQ-2087
+  - REQ-266
+  notes: 'AI-drafted 2026-12-23 at the maintainer''s request; the columns and rules are proposals for review. Decided by the maintainer 2026-12-23: the tables are in the ops domain, and database and person names are masked unless a role is granted them.'
+- id: REQ-2453
+  status: proposed
+  target: "2027-Q1"
+  group: 4. Source Connectors
+  category: Enterprise Sources
+  feature: catalog-and-discovery-discovery
+  priority: SHOULD
+  type: behavioral
+  value: 'A platform lead sees which managed databases exist in the clouds that nobody governs yet, and what was and was not checked.'
+  description: 'Maintainer 2026-12-23 (relates to REQ-1947, whose use case this delivers). UNREGISTERED SOURCES FROM CLOUD INVENTORY: Provisa compares the database_resources of each registered cloud inventory source with the registered sources, and gives each resource one standing. (1) registered: a registered source''s host and port are one of the resource''s endpoints, or its host is a DNS alias that leads to one. A resource that has no endpoint of its own (a DynamoDB table, a BigQuery dataset) is registered when a source of its type names its account or project and, where the type has one, its region. Hosts are compared after their environment and secret references are resolved, without regard to case; no resolved value, user or password is shown. (2) uncertain: only weaker evidence agrees, namely the resource''s name begins the registered host, or the only shared address is a private one, which two networks may both use; the evidence is shown. (3) unregistered: nothing agrees. A match is never forced: uncertain is not counted as either of the others. (4) GROUPING: a resource that belongs to another (an instance in a cluster, a database on a server) is shown under it, and the group is counted once; DynamoDB tables are grouped by account and region. A finding is about the server: registering one database of a server makes the server registered, and the finding names the databases registered, and says that others on it are not known from inventory. (5) SOURCES NOT PLACED: a registered source of a type the inventory covers whose host leads to no resource (a proxy, a tunnel, another account) is listed beside the findings, since an unregistered resource may be that source. (6) COVERAGE IS PART OF THE ANSWER: every count is given with the clouds, accounts and database types checked, and the database types Provisa has a connector for that the inventory does not list (such as Snowflake). A cloud whose listing fails is reported as not checked with its error; it never reads as having no unregistered databases. (7) DECISIONS: a holder of source_registration can register a resource, which opens the source form with the type, host and port filled in and no credential, or mark it ignored or to be retired, with a reason. A decision is kept by the resource''s id with who made it and when, survives the next comparison, and can be undone. (8) The findings are the table unregistered_sources in the ops domain, read by holders of observability as every ops table is; a decision (7) needs source_registration. No model is asked, and nothing is registered by itself.'
+  scenario: 'Given a cloud inventory source over AWS and GCP, with an RDS cluster orders of two instances, an RDS instance billing and a Cloud SQL instance crm
+
+    And a registered PostgreSQL source whose host is db.example.com, a DNS alias of the orders cluster''s endpoint
+
+    When the comparison runs
+
+    Then orders is one group and is registered
+
+    And billing and crm are unregistered
+
+    And the findings say that Snowflake was not checked
+
+    When a source registrar marks billing ignored with a reason and the comparison runs again
+
+    Then billing is still ignored, with that reason
+
+    When the GCP listing fails
+
+    Then GCP is reported as not checked with its error, and crm is not reported as gone'
+  related_reqs:
+  - REQ-1947
+  - REQ-2452
+  notes: 'Maintainer 2026-12-23: "we should also look for unregistered sources and unregistered tables or views"; then "so cloud inventory should identify unregistered sources". The rules are AI-drafted, for review. Depends on the endpoint and parent columns of the Calcite cloud-ops adapter (draft CLOUDOPS-001 in that repository); without them only the uncertain and unregistered standings can be given. REQ-1947 is complete and states this use case, but database_resources carries no endpoint and the meta table sources shows only id and type, so the join it describes cannot be written today.'
+- id: REQ-2454
+  status: proposed
+  target: "2027-Q1"
+  group: 1. Access Governance & Security
+  category: Column-Level Lineage Graph
+  feature: lineage-and-provenance-column-lineage
+  priority: SHOULD
+  type: behavioral
+  value: 'Lineage inside a database that nobody declared is read from the statements it already logged.'
+  description: 'Maintainer 2026-12-23 (relates to REQ-2452, REQ-2229, REQ-2230). LINEAGE OBSERVED IN QUERY LOGS: the logged statements that write a table from other tables (INSERT with a SELECT, CREATE TABLE AS, MERGE, UPDATE with a FROM) add edges to the lineage graph, from the tables they read to the table they wrote, within one database. An edge is by column where the columns can be traced, and by table where they cannot; the edge says which. Every such edge is marked observed, never defined, and carries when it was last seen and how many times it ran. A dataset that names a registered table is that table''s own node; any other is a box outside the model. What a log cannot show is said, not guessed: a change made outside the database between a read and a write, a statement the log did not keep, and dynamic SQL of which only the outer call was logged. The graph is read under the reader''s own rights, as every other lineage is, and no literal value of a statement is shown (REQ-2452).'
+  scenario: 'Given a query log of orders-pg in which INSERT INTO daily_sales SELECT region, sum(total) FROM orders GROUP BY region ran three times; When the lineage of daily_sales is opened; Then an edge marked observed runs from orders.region to daily_sales.region, with the time of its last run and a count of 3; And a logged write whose columns cannot be traced gives an edge between the tables that says so.'
+  related_reqs:
+  - REQ-2452
+  - REQ-2229
+  - REQ-2230
+- id: REQ-2455
+  status: proposed
+  target: "2027-Q1"
+  group: 10. UI & Admin Surfaces
+  category: Chat UI
+  feature: chat-assistant-panel
+  priority: SHOULD
+  type: ui
+  value: 'The reader sees what Polly is going to do, how far it is, and what each step gave.'
+  description: 'Maintainer 2026-12-23. POLLY SHOWS ITS PLAN: for a request that needs several steps, Polly lists the steps in plain words before it begins, ticks each off with animation as it finishes, and shows each step''s result under that step. A step that fails is shown as failed with its reason, and a step added or dropped on the way changes the list. The plan does not wait for approval. A simple question shows no plan. The strip of tool names stays as it is: it identifies which tools were used, and is not a checklist. The animation respects the reader''s reduced-motion setting.'
+  scenario: 'Given the reader asks Polly to register a table, relate it to orders and chart the result; Then a list of three steps in plain words appears; When the first step finishes; Then it is ticked and its result is shown under it, and the second step shows as running; And the strip of tool names still names each tool used; When the reader asks how many orders there are; Then no plan is shown.'
+  related_reqs:
+  - REQ-2434
