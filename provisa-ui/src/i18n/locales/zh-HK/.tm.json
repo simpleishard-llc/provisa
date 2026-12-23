@@ -1584,7 +1584,7 @@
   "zh-HK/contextHealth.json::contextHealth.relationshipsUnread_one": "{{count}} check over data you cannot read was not run",
   "zh-HK/contextHealth.json::contextHealth.relationshipsUnread_other": "{{count}} checks over data you cannot read were not run",
   "zh-HK/contextHealth.json::contextHealth.relationshipsUnstated": "Term edges no table relationship states",
-  "zh-HK/contextHealth.json::contextHealth.relationshipsWaiting": "Table relationships waiting on term approval",
+  "zh-HK/contextHealth.json::contextHealth.relationshipsWaiting": "Table relationships whose tables' terms are still drafts",
   "zh-HK/contextHealth.json::contextHealth.syncNoRun": "Not synced since this server started",
   "zh-HK/contextHealth.json::contextHealth.syncNone": "No outside systems sync with Provisa.",
   "zh-HK/contextHealth.json::contextHealth.syncRunFailed_one": "Last sync: {{count}} failure",

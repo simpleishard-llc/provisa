@@ -63,7 +63,7 @@
     "relationshipsPairRolledUp": "{{from}} – {{to}}, עם מונחים צרים יותר",
     "relationshipsUnstated": "קשתות מונח שאף קשר טבלה אינו מבטא",
     "relationshipsNoEntityEdges": "קשתות מונח בין ישויות ללא קשתות ישות",
-    "relationshipsWaiting": "קשרי טבלה שממתינים לאישור מונח",
+    "relationshipsWaiting": "קשרי טבלה שמונחי הטבלאות שלהם עדיין טיוטות",
     "relationshipsProposed": "קשתות מונח מוצעות לאישור",
     "relationshipsKeyed": "ישויות מבוססות מפתח, אף פעם לא חשודות",
     "relationshipsScheduled": "ממצאים בהרצה המתוזמנת של {{when}}",
