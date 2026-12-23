@@ -29,12 +29,22 @@ _TABLES = {"fx.emp": 1, "emp": 1, "fx.v": 2, "v": 2, "fx.dept": 3, "dept": 3}
 
 def _reads(definition: str, transforms: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
     """The relations and the calls ``definition`` reads that are no registered table, view or
-    command, nor PostgreSQL's own (nor, for a call, a registered transform)."""
-    from provisa.mv.transform_view_rules import table_reads
+    command, nor PostgreSQL's own (nor, for a call, a registered transform), each call's
+    arguments typed by the fixture's columns, as ``reader_rows`` types them."""
+    from provisa.mv.transform_view_rules import column_types, table_reads
 
     unknown: list[str] = []
     calls: list[str] = []
-    table_reads(definition, _TABLES, {}, {}, unknown=unknown, transforms=transforms, calls=calls)
+    table_reads(
+        definition,
+        _TABLES,
+        {},
+        {},
+        unknown=unknown,
+        transforms=transforms,
+        calls=calls,
+        columns=column_types(_gov([])),
+    )
     return unknown, calls
 
 

@@ -990,12 +990,18 @@ def _narrows_history(
     reader's, on any table, narrows it, as in ``reader_rows``. A registered transform's call is
     counted so too: ``reader_rows`` then reads it under the reader's rules, knowing the
     transforms (fail closed)."""
-    from provisa.mv.transform_view_rules import table_reads  # noqa: PLC0415
+    from provisa.mv.transform_view_rules import column_types, table_reads  # noqa: PLC0415
 
     unknown: list[str] = []
     calls: list[str] = []
     inputs = table_reads(
-        definitions[view], gov.table_map, definitions, commands, unknown=unknown, calls=calls
+        definitions[view],
+        gov.table_map,
+        definitions,
+        commands,
+        unknown=unknown,
+        calls=calls,
+        columns=column_types(gov),
     )
     if unknown or calls:
         masked = {table_id for table_id, _ in gov.masking_rules}

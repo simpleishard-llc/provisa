@@ -262,13 +262,183 @@ _CAST_NAMES: dict[Any, str] = {
 _WRITTEN = "written_name"
 
 
-def _named_view(definition: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
-    """``definition`` parsed (:func:`parsed_view`), each function call holding the name it is
+#: The meta key of a call's name as the token that calls it writes it, folded as PostgreSQL
+#: folds it (:func:`_written_tree`): kept for every call written ``name(...)``, those sqlglot
+#: builds by a parser of its own (``initcap`` as Initcap) among them.
+_CALLED = "called_name"
+#: The meta key of a call's arguments as written (:func:`_written_tree`): each the expression
+#: its tokens parse to alone (None where they parse to none); None for a call written in a form
+#: of PostgreSQL's grammar (``substring(a FROM 1)``), which calls pg_catalog's function.
+_ARGUMENTS = "written_arguments"
+#: The meta key of the type of each written argument (:func:`_named_view`): pg_type's oid, or
+#: None where the definition does not say it.
+_ARGUMENT_TYPES = "argument_types"
+#: The meta key of whether a call's last argument is written ``VARIADIC``.
+_SPREAD = "variadic_spread"
+
+#: The words a call of these names is written with in a form of PostgreSQL's grammar
+#: (gram.y's func_expr_common_subexpr), which always calls pg_catalog's function
+#: (SystemFuncName): ``extract(year FROM d)``, ``position('a' IN s)``, ``substring(s FROM 1 FOR
+#: 2)``, ``overlay(s PLACING 'x' FROM 1)``, ``normalize(s, NFC)``.
+_GRAMMAR_FORMS = {
+    "extract": frozenset({"FROM"}),
+    "position": frozenset({"IN"}),
+    "substring": frozenset({"FROM", "FOR", "SIMILAR"}),
+    "overlay": frozenset({"PLACING", "FROM", "FOR"}),
+    "normalize": frozenset({"NFC", "NFD", "NFKC", "NFKD"}),
+}
+
+
+def _split_arguments(tokens: list, opened: int) -> list[list]:  # noqa: ANN001
+    """The tokens of each argument of the call whose ``(`` is ``tokens[opened]``, split at its
+    commas outside any bracket."""
+    from sqlglot.tokens import TokenType  # noqa: PLC0415
+
+    opening = (TokenType.L_PAREN, TokenType.L_BRACKET, TokenType.L_BRACE)
+    closing = (TokenType.R_PAREN, TokenType.R_BRACKET, TokenType.R_BRACE)
+    parts: list[list] = [[]]
+    depth = 0
+    for token in tokens[opened + 1 :]:
+        if token.token_type in closing:
+            if depth == 0:
+                break
+            depth -= 1
+        elif token.token_type in opening:
+            depth += 1
+        elif token.token_type == TokenType.COMMA and depth == 0:
+            parts.append([])
+            continue
+        parts[-1].append(token)
+    return [] if parts == [[]] else parts
+
+
+def _top_level(part: list) -> list[int]:  # noqa: ANN001
+    """The index of each token of argument ``part`` outside any bracket."""
+    from sqlglot.tokens import TokenType  # noqa: PLC0415
+
+    found, depth = [], 0
+    for index, token in enumerate(part):
+        if token.token_type in (TokenType.L_PAREN, TokenType.L_BRACKET, TokenType.L_BRACE):
+            depth += 1
+        elif token.token_type in (TokenType.R_PAREN, TokenType.R_BRACKET, TokenType.R_BRACE):
+            depth -= 1
+        elif depth == 0:
+            found.append(index)
+    return found
+
+
+def _written_arguments(
+    name: str, tokens: list, opened: int, definition: str
+) -> tuple[tuple[exp.Expr | None, ...] | None, bool]:  # pyright: ignore[reportPrivateImportUsage]
+    """The arguments a call of ``name`` whose ``(`` is ``tokens[opened]`` is written with, each
+    the expression its tokens parse to alone (None where they parse to none), and
+    whether the last is written ``VARIADIC``; None for a form of PostgreSQL's grammar
+    (:data:`_GRAMMAR_FORMS`). An aggregate's DISTINCT or ALL and its ORDER BY are no argument;
+    ``count(*)`` takes none; a named argument (``a => 1``) is its value."""
+    from sqlglot.dialects.postgres import Postgres  # noqa: PLC0415
+    from sqlglot.errors import ParseError  # noqa: PLC0415
+    from sqlglot.tokens import TokenType  # noqa: PLC0415
+
+    parts = _split_arguments(tokens, opened)
+    words = _GRAMMAR_FORMS.get(name)
+    if words is not None and any(
+        part[index].token_type != TokenType.STRING and part[index].text.upper() in words
+        for part in parts
+        for index in _top_level(part)
+    ):
+        return None, False
+    spread = False
+    written: list[exp.Expr | None] = []  # pyright: ignore[reportPrivateImportUsage]
+    for index, part in enumerate(parts):
+        if index == 0 and part and part[0].token_type in (TokenType.DISTINCT, TokenType.ALL):
+            part = part[1:]
+        ordered = [i for i in _top_level(part) if part[i].token_type == TokenType.ORDER_BY]
+        if ordered:
+            part = part[: ordered[0]]
+        if part and part[0].token_type == TokenType.VARIADIC:
+            spread, part = True, part[1:]
+        if len(part) > 1 and part[1].token_type in (TokenType.FARROW, TokenType.COLON_EQ):
+            part = part[2:]
+        if [t.token_type for t in part] == [TokenType.STAR]:
+            continue  # count(*): pg_proc's count() of no argument
+        try:
+            parsed = Postgres().parser().parse(part, definition)
+        except ParseError:
+            # REQ-2131: what the tokens are is not said here; the argument then fits any type,
+            # as a column of no declared type does (REQ-2167's overload reading).
+            parsed = []
+        written.append(parsed[0] if parsed else None)
+    return tuple(written), spread
+
+
+@functools.lru_cache(maxsize=1)
+def _written_parser() -> type:
+    """PostgreSQL's sqlglot parser, keeping on each call written ``name(...)`` the name and the
+    arguments it is written with (:data:`_CALLED`, :data:`_ARGUMENTS`), which the node sqlglot
+    builds for it need not keep (``initcap(a, b)`` is Initcap of a alone)."""
+    from sqlglot.dialects.postgres import Postgres  # noqa: PLC0415
+    from sqlglot.tokens import TokenType  # noqa: PLC0415
+
+    class _WrittenParser(Postgres.Parser):  # type: ignore[misc,valid-type]
+        def _parse_function_call(  # noqa: ANN202
+            self,
+            functions=None,  # noqa: ANN001
+            anonymous=False,  # noqa: ANN001
+            optional_parens=True,  # noqa: ANN001
+            any_token=False,  # noqa: ANN001
+        ):
+            at = self._index
+            call = super()._parse_function_call(functions, anonymous, optional_parens, any_token)
+            tokens = self._tokens
+            if (
+                call is None
+                or at + 1 >= len(tokens)
+                or tokens[at + 1].token_type != TokenType.L_PAREN
+            ):
+                return call
+            node = call
+            while isinstance(node, (exp.Window, exp.Filter, exp.WithinGroup)):
+                node = node.this
+            written = tokens[at]
+            name = (
+                written.text if written.token_type == TokenType.IDENTIFIER else written.text.lower()
+            )
+            node.meta[_CALLED] = name
+            node.meta[_ARGUMENTS], node.meta[_SPREAD] = _written_arguments(
+                name, tokens, at + 1, self.sql
+            )
+            return call
+
+    return _WrittenParser
+
+
+@functools.lru_cache(maxsize=4096)
+def _written_tree(definition: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """``definition`` parsed as :func:`parsed_view` parses it, each call written ``name(...)``
+    keeping the name and arguments written (:func:`_written_parser`). Parsed once per text."""
+    from sqlglot.dialects.postgres import Postgres  # noqa: PLC0415
+    from sqlglot.errors import ParseError  # noqa: PLC0415
+
+    dialect = Postgres()
+    # REQ-913: admin-rule a view's definition is the administrator's SQL, read once and cached by its text.
+    parsed = _written_parser()(dialect=dialect).parse(dialect.tokenize(definition), definition)
+    if not parsed or parsed[0] is None:
+        raise ParseError(f"No expression was parsed from '{definition}'")
+    # As sqlglot.parse_one reads several statements.
+    return exp.Block(expressions=parsed) if len(parsed) > 1 else parsed[0]
+
+
+def _named_view(
+    definition: str, columns: Mapping[str, Mapping[str, str]] | None = None
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """``definition`` parsed (:func:`_written_tree`), each function call holding the name it is
     written by, read from the definition at the position sqlglot keeps for the call's name: a
-    function's, and a call sqlglot builds as no function (``glob(a, b)`` as Glob)."""
+    function's, and a call sqlglot builds as no function (``glob(a, b)`` as Glob); and each call
+    written ``name(...)`` the type of each argument it is written with (:data:`_ARGUMENT_TYPES`),
+    a column's by ``columns`` (a table's name, lower-cased, to each of its columns' type)."""
     from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
 
-    tree = parsed_view(definition)
+    tree = _written_tree(definition).copy()
     named = _built_by_name()[1]
     for call in tree.find_all(exp.Func, *named):
         start, end = call.meta.get("start"), call.meta.get("end")
@@ -276,6 +446,21 @@ def _named_view(definition: str) -> exp.Expr:  # pyright: ignore[reportPrivateIm
             written = definition[start : end + 1]
             quoted = written.startswith('"') and written.endswith('"')
             call.meta[_WRITTEN] = folded_name(exp.to_identifier(written.strip('"'), quoted=quoted))
+    for call in tree.walk():
+        arguments = call.meta.get(_ARGUMENTS)
+        if arguments is None:
+            continue
+        typed = [_argument_type(argument, call, columns or {}) for argument in arguments]
+        holder = call.parent
+        if isinstance(holder, exp.WithinGroup) and holder.this is call:
+            # An ordered-set aggregate's aggregated arguments: pg_proc lists them after its
+            # direct ones.
+            order = holder.expression
+            typed += [
+                _argument_type(ordered.this, call, columns or {})
+                for ordered in (order.expressions if isinstance(order, exp.Order) else [])
+            ]
+        call.meta[_ARGUMENT_TYPES] = tuple(typed)
     return tree
 
 
@@ -474,6 +659,7 @@ _GRAMMAR_FUNCTIONS = frozenset(
         "json_value",
         "json_table",
         "merge_action",
+        "grouping",
         "treat",
         "trim",
         "cast",
@@ -540,6 +726,10 @@ def _is_call(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsag
     written (:func:`_named_view`), one it builds for a call of a name PostgreSQL has no
     function of, keeping no name (:func:`_built_by_name`), or an operator of the engine's
     (:func:`_engine_syntax`)."""
+    if isinstance(node, exp.If) and isinstance(node.parent, exp.Case):
+        # A WHEN branch of CASE: PostgreSQL's grammar, which sqlglot holds as If, the node it
+        # also builds for a call of ``if(...)``.
+        return False
     return (
         isinstance(node, exp.Func)
         or _WRITTEN in node.meta
@@ -671,8 +861,232 @@ def _postgres_own(call: exp.Expr, names: Collection[str]) -> bool:  # pyright: i
     UNNEST, an operator), unless sqlglot built it for a name PostgreSQL has no function of
     (:func:`_built_by_name`)."""
     if _WRITTEN not in call.meta:
-        return type(call) not in _built_by_name()[0]
-    return call.meta[_WRITTEN] in names
+        return type(call) not in _built_by_name()[0] and _overloaded(call)
+    return call.meta[_WRITTEN] in names and _overloaded(call)
+
+
+#: PostgreSQL 17's implicit casts (pg_cast, castcontext 'i') between the types a view's
+#: columns and literals are of, by pg_type's name: what each type is coerced to when a call's
+#: overload is chosen (func_select_candidate). The object-identifier aliases (regclass and the
+#: like) are named by :data:`_IDENTIFIER_TYPES`.
+_IMPLICIT_CASTS: dict[str, frozenset[str]] = {
+    "int2": frozenset({"int4", "int8", "float4", "float8", "numeric"}),
+    "int4": frozenset({"int8", "float4", "float8", "numeric"}),
+    "int8": frozenset({"float4", "float8", "numeric"}),
+    "numeric": frozenset({"float4", "float8"}),
+    "float4": frozenset({"float8"}),
+    "text": frozenset({"bpchar", "varchar", "name", "regclass"}),
+    "varchar": frozenset({"text", "bpchar", "name", "regclass"}),
+    "bpchar": frozenset({"text", "varchar", "name"}),
+    "name": frozenset({"text", "varchar", "bpchar"}),
+    "char": frozenset({"text"}),
+    "date": frozenset({"timestamp", "timestamptz"}),
+    "timestamp": frozenset({"timestamptz"}),
+    "time": frozenset({"interval", "timetz"}),
+    "bit": frozenset({"varbit"}),
+    "varbit": frozenset({"bit"}),
+    "cidr": frozenset({"inet"}),
+}
+
+#: oid and its aliases: an integer is coerced to each implicitly, and each to another.
+_IDENTIFIER_TYPES = frozenset(
+    {
+        "oid", "regproc", "regprocedure", "regoper", "regoperator", "regclass", "regtype",
+        "regconfig", "regdictionary", "regrole", "regnamespace", "regcollation",
+    }
+)  # fmt: skip
+
+#: The name sqlglot holds a PostgreSQL type by, where pg_type's differs (and :data:`_CAST_NAMES`
+#: does not name it).
+_TYPE_NAMES: dict[Any, str] = {
+    exp.DataType.Type.VARBINARY: "bytea",
+    exp.DataType.Type.BPCHAR: "bpchar",
+    exp.DataType.Type.NCHAR: "bpchar",
+    exp.DataType.Type.NVARCHAR: "varchar",
+}
+
+
+@functools.lru_cache(maxsize=1)
+def _type_oids() -> dict[str, int]:
+    """pg_catalog's types by name (pg_type's typname)."""
+    from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
+
+    return {row[1]: oid for oid, row in TYPES.items() if row[0] == "pg_catalog"}
+
+
+def _type_oid(node: exp.DataType) -> int | None:  # pyright: ignore[reportPrivateImportUsage]
+    """pg_type's oid of type ``node``, or None for a type pg_catalog does not hold."""
+    if node.this == exp.DType.ARRAY:
+        element = node.expressions[0] if node.expressions else None
+        named = _type_oid(element) if isinstance(element, exp.DataType) else None
+        return None if named is None else _type_oids().get("_" + _type_name(named))
+    if node.this == exp.DType.USERDEFINED:
+        kind = node.args.get("kind")
+        return _type_oids().get(kind.name.lower()) if isinstance(kind, exp.Identifier) else None
+    if isinstance(node.this, str):
+        return _type_oids().get(node.this.lower())
+    if node.this in _CAST_NAMES:
+        return _type_oids().get(_CAST_NAMES[node.this])
+    if node.this in _TYPE_NAMES:
+        return _type_oids().get(_TYPE_NAMES[node.this])
+    return _type_oids().get(str(node.this.value).lower())
+
+
+def _type_name(oid: int) -> str:
+    from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
+
+    return TYPES[oid][1]
+
+
+@functools.lru_cache(maxsize=512)
+def _declared_type(declared: str) -> int | None:
+    """pg_type's oid of a column's declared type (``integer``, ``varchar(255)``, ``text[]``),
+    or None for one pg_catalog does not hold: the column then fits any overload (REQ-2167's
+    reading of a column whose type is not said)."""
+    from sqlglot.errors import ParseError  # noqa: PLC0415
+
+    try:
+        return _type_oid(exp.DataType.build(declared, dialect="postgres", udt=True))
+    except (ParseError, ValueError):
+        # A type sqlglot cannot read is none pg_catalog holds by name.
+        return None
+
+
+def _column_type(
+    column: exp.Column,  # pyright: ignore[reportPrivateImportUsage]
+    call: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    columns: Mapping[str, Mapping[str, str]],
+) -> int | None:
+    """The type of ``column``, an argument of ``call``, read in the SELECT holding ``call``: a
+    column of a registered table that SELECT reads, by ``columns``. None where it names no such
+    table's column, or one whose type is not given."""
+    select = call.find_ancestor(exp.Select)
+    if select is None or not columns:
+        return None
+    relations = [select.args.get("from_") and select.args["from_"].this]
+    relations += [join.this for join in select.args.get("joins") or []]
+    name = column.name.lower()
+    qualifier = column.table.lower()
+    found: list[str] = []
+    for relation in relations:
+        if not isinstance(relation, exp.Table) or not isinstance(relation.this, exp.Identifier):
+            continue
+        if qualifier and relation.alias_or_name.lower() != qualifier:
+            continue
+        held = columns.get(".".join(p for p in (relation.db, relation.name) if p).lower())
+        held = held if held is not None else columns.get(relation.name.lower())
+        typed = {key.lower(): value for key, value in (held or {}).items()}
+        if name in typed:
+            found.append(typed[name])
+    return _declared_type(found[0]) if len(found) == 1 else None
+
+
+def _argument_type(
+    argument: exp.Expr | None,  # pyright: ignore[reportPrivateImportUsage]
+    call: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    columns: Mapping[str, Mapping[str, str]],
+) -> int | None:
+    """pg_type's oid of ``argument`` of ``call`` where the definition says it: a cast's, a
+    number's, a boolean's, a column's (:func:`_column_type`). A string literal is of unknown
+    type, which fits any overload; anything else is not typed here, and fits any too."""
+    if isinstance(argument, (exp.Paren, exp.Neg)):
+        return _argument_type(argument.this, call, columns)
+    if isinstance(argument, exp.Literal) and not argument.is_string:
+        if not argument.this.isdigit():
+            # 1.5, 1e3: numeric. A hex, octal or binary integer, or one with underscores, is not
+            # typed here (it fits any overload).
+            return _type_oids()["numeric"] if any(c in argument.this for c in ".eE") else None
+        value = int(argument.this)
+        return _type_oids()["int4" if value < 2**31 else "int8" if value < 2**63 else "numeric"]
+    if isinstance(argument, exp.Boolean):
+        return _type_oids()["bool"]
+    if isinstance(argument, (exp.Cast, exp.TryCast)):
+        return _type_oid(argument.to)
+    if isinstance(argument, exp.Interval):
+        return _type_oids()["interval"]
+    if isinstance(argument, exp.Column) and isinstance(argument.this, exp.Identifier):
+        return _column_type(argument, call, columns)
+    return None
+
+
+def _coerced(given: int, parameter: int) -> bool:
+    """Whether a value of type ``given`` is passed to a parameter of type ``parameter``: the same
+    type, a pseudo-type taking any (``anyelement``, ``"any"``), or one PostgreSQL casts it to
+    implicitly (:data:`_IMPLICIT_CASTS`), an array's element by its own."""
+    from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
+
+    if given == parameter or TYPES[parameter][3] == "p":
+        return True
+    held, wanted = TYPES[given], TYPES[parameter]
+    if held[4] == "A" and wanted[4] == "A" and held[10] and wanted[10]:
+        return _coerced(held[10], wanted[10])
+    if held[1] in {"int2", "int4", "int8"} | _IDENTIFIER_TYPES and wanted[1] in _IDENTIFIER_TYPES:
+        return held[1] != "int2"
+    return wanted[1] in _IMPLICIT_CASTS.get(held[1], frozenset())
+
+
+@functools.lru_cache(maxsize=1)
+def _overloads() -> dict[str, tuple[tuple[tuple[int, ...], int, int], ...]]:
+    """pg_catalog's callable functions (pg_proc's kinds f, a and w) by name: each overload's
+    argument types, how many of its last arguments have defaults, and its variadic element's
+    type (0: none)."""
+    from provisa.pgcatalog_core.pg17_procs import PROCS  # noqa: PLC0415
+    from provisa.pgcatalog_core.types import PG_CATALOG_OID  # noqa: PLC0415
+
+    found: dict[str, list[tuple[tuple[int, ...], int, int]]] = {}
+    for row in PROCS:
+        # pg_proc's columns: proname 1, pronamespace 2, provariadic 6, prokind 8,
+        # pronargdefaults 16, proargtypes 18.
+        if row[2] == PG_CATALOG_OID and row[8] in ("f", "a", "w"):
+            types = tuple(int(oid) for oid in row[18].split())
+            found.setdefault(row[1], []).append((types, row[16], row[6]))
+    return {name: tuple(each) for name, each in found.items()}
+
+
+def _fits(
+    overload: tuple[tuple[int, ...], int, int], given: tuple[int | None, ...], spread: bool
+) -> bool:
+    """Whether a call of ``given`` argument types (None: any) resolves to ``overload``: its
+    arity, with defaults and a variadic parameter's elements, and each argument coerced to its
+    parameter (:func:`_coerced`). A VARIADIC argument (``spread``) is passed as the array."""
+    from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
+
+    parameters, defaults, variadic = overload
+    count = len(parameters)
+    if variadic and not spread:
+        if len(given) < count:
+            return False
+        element = variadic if TYPES[parameters[-1]][3] != "p" else parameters[-1]
+        wanted = (*parameters[:-1], *[element] * (len(given) - count + 1))
+    else:
+        if spread and not variadic:
+            return False
+        if not count - defaults <= len(given) <= count:
+            return False
+        wanted = parameters[: len(given)]
+    return all(t is None or _coerced(t, p) for t, p in zip(given, wanted, strict=True))
+
+
+def _overloaded(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """REQ-2131 (amended 2026-12-22, A USER OVERLOAD IS MATCHED BY ITS SIGNATURE): whether a call
+    of one of PostgreSQL's names resolves to pg_catalog's function of that name: some overload
+    of it takes the arguments the call is written with, by their number and types
+    (:func:`_fits`, each argument's type as :func:`_named_view` reads it). Any other resolves to
+    a user's function of that name, which may read any table. A call written in a form of
+    PostgreSQL's grammar, or by a name its grammar alone writes (``coalesce``, ``grouping``), is
+    pg_catalog's; so is one with no parenthesized arguments (``current_date``) or no call of a
+    name (an operator, CASE)."""
+    name = call.meta.get(_CALLED)
+    arguments = call.meta.get(_ARGUMENTS)
+    if name is None or arguments is None or name in _GRAMMAR_FUNCTIONS:
+        return True
+    overloads = _overloads().get(name)
+    if overloads is None:
+        # Not one of pg_catalog's names: judged by its name (:func:`_postgres_own`).
+        return True
+    given = call.meta.get(_ARGUMENT_TYPES, (None,) * len(arguments))
+    spread = call.meta.get(_SPREAD, False)
+    return any(_fits(overload, given, spread) for overload in overloads)
 
 
 def _transform_called(call: exp.Expr, transforms: Collection[str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -800,6 +1214,8 @@ class _Lineage:
         self.view = view
         self.gov = gov
         self.table_map = gov.table_map
+        #: Each registered table's columns' types, which a call's overload is chosen by.
+        self.columns = column_types(gov)
         self.views = views
         # A semantic definition names a view by its domain as well as by its schema.
         self.view_names = view_names(views, gov.table_map)
@@ -820,7 +1236,7 @@ class _Lineage:
 
     def parsed(self, definition: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
         """``definition`` parsed (:func:`_named_view`), held in :attr:`trees`."""
-        tree = _named_view(definition)
+        tree = _named_view(definition, self.columns)
         self.trees.append(tree)
         return tree
 
@@ -1530,6 +1946,15 @@ def _output_named(outputs: Outputs, name: str) -> str | None:
     return out if out is not None else next(iter(cased), None)
 
 
+def column_types(gov: "GovernanceContext") -> dict[str, dict[str, str]]:
+    """Each registered table's columns' declared types, by the table's names lower-cased: what a
+    call's arguments are typed by when its overload is chosen (:func:`_overloaded`)."""
+    return {
+        name.lower(): dict(gov.all_columns.get(table_id, []))
+        for name, table_id in gov.table_map.items()
+    }
+
+
 def tables_read(
     definition: str,
     table_map: Mapping[str, int],
@@ -1563,28 +1988,51 @@ def _unknown_calls(
     return found
 
 
-def unexpressed_calls(
-    definition: str, transforms: Collection[str], commands: Collection[str]
-) -> list[str]:
-    """REQ-2131 (amended 2026-12-22, THE NATIVE SQL IS ALWAYS CORRECTLY EXPRESSED): each call in
-    view ``definition`` that resolves to none of PostgreSQL's own functions or operators once
-    Provisa's own are expanded -- a polyfill (REQ-2236), a ``metric('name')`` reference
-    (REQ-1318) -- nor is a registered transform's or code command's (``transforms``,
-    ``commands``, by name): a call the build engine cannot express. Read in the definition as
-    written, not through the views it reads: each of those was judged when it was defined."""
+def _polyfill_called(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``call`` is one of Provisa's own functions, called by its own name -- no schema
+    qualifies it -- that a grid row writes in a form of PostgreSQL's own (REQ-2236): the form,
+    over the call's arguments, is what the build engine runs, so the call is PostgreSQL's own
+    over its arguments, at save and at read (REQ-2131, amended 2026-12-22, maintainer decision
+    of review 9: option a). ``fx.person_name(...)`` is schema fx's function, whatever its name."""
     from provisa.transpiler import polyfill  # noqa: PLC0415
 
-    def expanded(call: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-        if isinstance(call, exp.Anonymous) and not isinstance(call.parent, exp.Dot):
-            if call.name.lower() == "metric":
-                return True  # REQ-1318: the metric's governed expression replaces it
-        # A call of Provisa's own a grid row writes in a form of PostgreSQL's own (REQ-2236):
-        # the form is what the build engine runs.
-        applied = polyfill.GRID.read(call, "postgres")
-        return applied is not None and applied.form is not None
+    if isinstance(call.parent, exp.Dot) and call.parent.expression is call:
+        return False
+    applied = polyfill.GRID.read(call, "postgres")
+    return applied is not None and applied.form is not None
 
-    known = {name.lower() for name in (*transforms, *commands)}
-    return _unknown_calls(_named_view(definition), known, expanded)
+
+def unexpressed_calls(
+    definition: str,
+    transforms: Collection[str],
+    commands: Mapping[str, dict],
+    columns: Mapping[str, Mapping[str, str]] | None = None,
+) -> list[str]:
+    """REQ-2131 (amended 2026-12-22, THE NATIVE SQL IS ALWAYS CORRECTLY EXPRESSED): each call in
+    view ``definition`` that resolves -- by name, arity and argument types (:func:`_overloaded`,
+    each column typed by ``columns``) -- to none of PostgreSQL's own functions or operators once
+    Provisa's own polyfills are expanded (REQ-2236, :func:`_polyfill_called`), nor is a
+    registered transform's (``transforms``, by name): a call the build engine cannot express.
+    A function read as a relation is held to the same, unless it is a code command
+    (``commands``, REQ-2249), the one place Provisa runs one; a command called as a value is the
+    engine's function of that name. A ``metric('name')`` reference (REQ-1318) is expanded before
+    this is asked (``schema_common.check_view_calls``). Read in the definition as written, not
+    through the views it reads: each of those was judged when it was defined."""
+    tree = _named_view(definition, columns)
+    known = {name.lower() for name in transforms}
+    found = _unknown_calls(tree, known, _polyfill_called)
+    lowered = {name.lower(): command for name, command in commands.items()}
+    for table in tree.find_all(exp.Table):
+        if isinstance(table.this, exp.Identifier) or _command_of(table, lowered) is not None:
+            continue
+        if not _built_in_relation(table):
+            found.append(_call_name(table.this))
+    for lateral in tree.find_all(exp.Lateral):
+        inner = lateral.this
+        call = inner.expression if isinstance(inner, exp.Dot) else inner
+        if _is_call(call) and not _postgres_call(call):
+            found.append(_call_name(call))
+    return found
 
 
 def table_reads(
@@ -1597,6 +2045,7 @@ def table_reads(
     unknown: list[str] | None = None,
     transforms: Collection[str] = (),
     calls: list[str] | None = None,
+    columns: Mapping[str, Mapping[str, str]] | None = None,
 ) -> Counter[int]:
     """Every registered table ``definition`` reads, anywhere in it, through the other ``views``
     it reads (each view's own table among them: its rules hold on its rows) and, unless not
@@ -1607,7 +2056,8 @@ def table_reads(
     in FROM or through LATERAL), is named in ``unknown``. Each other call that is none of
     PostgreSQL's own functions (:func:`_postgres_call`) nor a registered transform's (by
     ``transforms``' names) is named in ``calls``: like such a function read as a relation, it may
-    read any table (REQ-2131)."""
+    read any table (REQ-2131). A call is judged by its arguments' types as well as by its name,
+    each column's by ``columns`` (:func:`column_types`)."""
     from provisa.compiler.cte_utils import physical_tables  # noqa: PLC0415
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
     from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
@@ -1621,14 +2071,14 @@ def table_reads(
     found: Counter[int] = Counter()
     pending, seen = [definition], set()
     while pending:
-        tree = _named_view(pending.pop())
+        tree = _named_view(pending.pop(), columns)
         for lateral in tree.find_all(exp.Lateral):
             inner = lateral.this
             call = inner.expression if isinstance(inner, exp.Dot) else inner
             if unknown is not None and _is_call(call) and not _postgres_call(call):
                 unknown.append(_alias_of(lateral))
         if calls is not None:
-            calls += _unknown_calls(tree, transformed, lambda _call: False)
+            calls += _unknown_calls(tree, transformed, _polyfill_called)
         tables = physical_tables(tree)
         while tables:
             table = tables.pop()
@@ -1939,6 +2389,7 @@ def reader_rows(
         unknown=unknown,
         transforms=state.column_transforms,
         calls=calls,
+        columns=column_types(gov),
     )
     # A table a code command is given (through any view below): the command reads every column
     # of it (REQ-2249), so a column hidden from the reader there narrows the read.

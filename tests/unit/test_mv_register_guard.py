@@ -63,6 +63,8 @@ def fake_state(monkeypatch):
         ],
         source_catalogs={},
         contexts={},
+        # The registered metrics a view's metric('name') references expand to (REQ-1318).
+        metrics={},
     )
     fake_app = types.ModuleType("provisa.api.app")
     fake_app.state = state  # type: ignore[attr-defined]
@@ -339,9 +341,13 @@ def test_stored_rows_answer_a_saved_view_only_when_built_for_it(fake_state, sche
     ],
 )
 def test_a_call_provisa_expands_or_postgresql_has_is_not_refused_when_defined(fake_state, sql):
-    """REQ-2131 (amended 2026-12-22): a metric reference, a registered transform's call and
-    PostgreSQL's own functions are each expressed on the build engine, so the view registers."""
+    """REQ-2131 (amended 2026-12-22): a reference to a registered metric (REQ-1318), a registered
+    transform's call and PostgreSQL's own functions are each expressed on the build engine, so
+    the view registers."""
+    from provisa.core.models import Metric
+
     fake_state.column_transforms = {"clean": {}}
+    fake_state.metrics = {"net_revenue": Metric(name="net_revenue", expression="SUM(o.amt)")}
     schema_common.check_view_calls("ok", sql)
 
 

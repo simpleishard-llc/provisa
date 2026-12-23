@@ -1180,31 +1180,74 @@ def check_view_mv(
     check_view_calls(table_name, view_sql)
 
 
+def _registered_column_types(tables: list[dict]) -> dict[str, dict[str, str]]:
+    """Each registered table's columns' declared types (``state.tables``), by each name a view
+    reads the table by, lower-cased: its table name, its alias, and each qualified by its schema
+    and by its domain."""
+    found: dict[str, dict[str, str]] = {}
+    for table in tables:
+        declared = {
+            column["column_name"]: column["data_type"]
+            for column in table.get("columns", [])
+            if column.get("data_type")
+        }
+        names = {table.get("table_name"), table.get("alias")}
+        for name in [n for n in names if n]:
+            for qualifier in (None, table.get("schema_name"), table.get("domain_id")):
+                key = f"{qualifier}.{name}" if qualifier else name
+                found[key.lower()] = declared
+    return found
+
+
 def check_view_calls(table_name: str, view_sql: str) -> None:
-    """REQ-2131 (amended 2026-12-22, THE NATIVE SQL IS ALWAYS CORRECTLY EXPRESSED), REQ-2236: a
-    view, materialized or plain, whose definition calls what the build engine cannot express is
-    refused when it is defined, raising ValueError naming the call: a call that is none of
-    PostgreSQL's own once Provisa's own are expanded, nor a registered transform's or code
-    command's; or one the build engine's dialect has no form of
-    (``function_macros.FunctionRefused``, raised by its lowering)."""
+    """REQ-2131 (amended 2026-12-22, THE NATIVE SQL IS ALWAYS CORRECTLY EXPRESSED), REQ-2236,
+    REQ-1318: a view, materialized or plain, whose definition calls what the build engine cannot
+    express is refused when it is defined, raising ValueError naming the call. Its
+    ``metric('name')`` references are expanded first, as every load expands them
+    (``config_loader._expand_view_metrics``): a reference no registered metric answers is
+    refused here, so no saved view stops an org's load. Then a call that resolves, by name,
+    arity and argument types, to none of PostgreSQL's own once Provisa's polyfills are expanded,
+    nor is a registered transform's (a code command is run only as a relation); or one the
+    build engine's dialect has no form of (its lowering's refusal)."""
     import sqlglot
+    import sqlglot.errors
 
     from provisa.api.app import state
+    from provisa.compiler.metric_expand import expand_metric_calls_in_sql
     from provisa.mv.transform_view_rules import unexpressed_calls
+    from provisa.transpiler import are_re2, pg_type_literals, to_char
+    from provisa.transpiler.polyfill import notation
 
-    unexpressed = unexpressed_calls(view_sql, state.column_transforms, state.tracked_functions)
+    expanded, _ = expand_metric_calls_in_sql(view_sql, state.metrics)
+    try:
+        unexpressed = unexpressed_calls(
+            expanded,
+            state.column_transforms,
+            state.tracked_functions,
+            _registered_column_types(state.tables),
+        )
+        if not unexpressed:
+            # REQ-913: admin-rule the view definition an administrator submitted, read where it
+            # is saved; the tree is this check's own, lowered through the build engine's one
+            # seam (its polyfills and forms, function_macros.inline among them), never written.
+            state.federation_engine.physical_tree(
+                sqlglot.parse_one(expanded, read="postgres"), generated=False
+            )
+    except (
+        sqlglot.errors.ParseError,
+        notation.Refused,
+        to_char.ElementRefused,
+        pg_type_literals.Refused,
+        are_re2.NoForm,
+    ) as refused:
+        # Each refusal of the reading or the lowering, as the save reports a refusal.
+        raise ValueError(f"view {table_name!r} cannot be expressed: {refused}") from refused
     if unexpressed:
         raise ValueError(
             f"view {table_name!r} calls {unexpressed[0]}, which is none of PostgreSQL's own "
-            "functions, no polyfill, and no registered transform or command: the build engine "
-            "cannot express it"
+            "functions for the arguments it is given, no polyfill, and no registered transform: "
+            "the build engine cannot express it"
         )
-    # REQ-913: admin-rule the view definition an administrator submitted, read where it is
-    # saved; the tree is this check's own, lowered through the build engine's one seam (its
-    # polyfills and forms, function_macros.inline among them) and never written.
-    state.federation_engine.physical_tree(
-        sqlglot.parse_one(view_sql, read="postgres"), generated=False
-    )
 
 
 async def _sync_view_mv(
