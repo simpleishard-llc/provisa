@@ -324,6 +324,13 @@ class _Pool:
         return Ctx()
 
 
+def _rule_rows(state, role: str, table_id: int) -> None:
+    """Give ``role`` a row rule of its own on ``table_id``, as a schema build does: the rule is in
+    its governance, and the table is no longer one it reads every source of whole (REQ-2281)."""
+    state.rules[role] = {table_id: object()}
+    state.entity_held_whole -= {(role, table_id)}
+
+
 @pytest.fixture
 def runtime(monkeypatch):
     """search_as over three tagged columns: notes.body (plain, keyed), reviews.comment (no
@@ -331,6 +338,7 @@ def runtime(monkeypatch):
     from provisa.api.mcp import column_state as column_state_mod
     from provisa.api import catalog_commands
     from provisa.api.mcp import tools
+    from provisa.compiler.stage2 import GovernanceContext
     from provisa.entities.text import scope
     from provisa.pgwire import _pipeline
     from provisa.vector import providers, text_runtime
@@ -371,7 +379,9 @@ def runtime(monkeypatch):
     monkeypatch.setattr(
         catalog_commands,
         "_role_governance",
-        lambda state, role: SimpleNamespace(rls_rules=rules.get(role, {})),
+        lambda state, role: GovernanceContext(
+            rls_rules=rules.get(role, {}), all_columns={HUB_ID: [], VALUES_ID: []}
+        ),
     )
     # The names Provisa holds, as one model build read them: the product entity's (its hub row
     # Widget) and the glossary term Shipment, scoped to sales.
@@ -436,6 +446,12 @@ def runtime(monkeypatch):
             }
         },
         rules=rules,
+        # Each role reads every source of the product entity whole, until a test rules its rows.
+        entity_held_whole=frozenset(
+            (role, table_id)
+            for role in ("analyst", "restricted")
+            for table_id in (HUB_ID, VALUES_ID)
+        ),
     )
     return state, store_holder, sent
 
@@ -772,7 +788,7 @@ class TestNameCorrection:
         state, holder = page
         holder["store"] = await _store()
         _no_vector_model(monkeypatch)
-        state.rules["restricted"] = {ruled: object()}
+        _rule_rows(state, "restricted", ruled)
         rows = await _page_rows(state, "restricted", "widgett")
         assert _said(rows) == [] and _found(rows) == []
         assert "widget" not in json.dumps(rows).replace("widgett", "")
@@ -802,7 +818,7 @@ class TestNameCorrection:
         )
         assert [h["row_key"] for h in found["hits"]] == ["2"]
         assert found["corrected"] == [{"typed": "widgett", "name": "widget"}]
-        state.rules["restricted"] = {HUB_ID: object()}
+        _rule_rows(state, "restricted", HUB_ID)
         hidden = await _dispatch_tool(
             state,
             "restricted",
