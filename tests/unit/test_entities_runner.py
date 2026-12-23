@@ -322,6 +322,39 @@ def test_an_embedded_duckdb_store_is_written_through_its_broker(con, tmp_path: P
     assert LINK_TABLE in store_ref(store, link_table("crm"))
 
 
+def test_a_rebuild_never_shows_a_reader_the_entity_without_its_rows(con, tmp_path: Path):
+    """A reader of an embedded store copies it between two operations of its broker: at none of
+    them, during a rebuild, are the links, hub or values of the build before gone and the new ones
+    not yet written (integration run 51322966846: a customer's links read as none)."""
+    from provisa.entities.served import values_table
+    from provisa.federation.materialize_broker import get_broker
+
+    broker = get_broker(str(tmp_path / "store.duckdb"))
+    store = BrokerStore(FakeRuntime(con), broker, reason="test")
+    _run(_plan(), store, ScanBook(), Signals())
+    read = {
+        "crm": f"SELECT raw_value FROM {store_ref(store, link_table('crm'))}",
+        "billing": f"SELECT raw_value FROM {store_ref(store, link_table('billing'))}",
+        "hub": f"SELECT hub_key FROM {store_ref(store, hub_table('party'))}",
+        "values": f"SELECT role, value FROM {store_ref(store, values_table('party'))}",
+    }
+    built = {name: broker.execute(sql) for name, sql in read.items()}
+    assert all(built.values()), built
+
+    operation = broker._run
+    seen: list[dict[str, list[tuple]]] = []
+
+    def observed(fn, **how):
+        result = operation(fn, **how)
+        seen.append({n: operation(lambda c, q=q: c.execute(q).fetchall()) for n, q in read.items()})
+        return result
+
+    broker._run = observed
+    _run(_plan(), store, ScanBook(), Signals(), at="2026-11-30 11:00:00")
+    assert seen
+    assert [s for s in seen if s != built] == []
+
+
 def test_the_built_links_are_read_back_from_the_store(con, tmp_path: Path):
     from provisa.entities.runner import read_links
     from provisa.federation.materialize_broker import get_broker
