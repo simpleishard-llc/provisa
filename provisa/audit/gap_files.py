@@ -14,8 +14,10 @@ until a later process writes their entries.
 A file holds one gap: the org, its region, the schema of its log, when the gap began and ended and
 how many records are missing. No record, no text and no address of a store is in it.
 
-A file is removed once its entry is committed, so a process that ends between the two leaves a gap
-that is entered twice, never one that is not entered.
+The files are written before a stopping process tries the store a last time, so one that is killed
+while it waits has kept them. A file is removed once what it counts is committed. A process that ends
+between the two leaves a gap that is entered though nothing is missing, or entered twice, never one
+that is not entered.
 """
 
 # Requirements: REQ-2410
@@ -65,13 +67,22 @@ class GapFiles:
         self._at = at
         self._record_db_of = record_db_of
         self._found: list[Path] = []
+        self._saved: list[Path] = []
         #: The records missing by the files whose entry this process has tried to write.
         self.records_missing = 0
 
-    def save(self, gaps: "Iterable[Gap]") -> int:
-        """Keep ``gaps``; how many records they are of."""
-        self._at.mkdir(mode=0o700, parents=True, exist_ok=True)
-        kept = 0
+    def save(self, gaps: "Iterable[Gap]") -> None:
+        """Keep ``gaps``, in place of those this process kept before."""
+        before, self._saved = self._saved, []
+        try:
+            self._write(gaps)
+        except OSError:
+            self._saved += before
+            raise
+        for path in before:
+            path.unlink()
+
+    def _write(self, gaps: "Iterable[Gap]") -> None:
         for gap in gaps:
             row = gap.row()
             said = {
@@ -80,6 +91,7 @@ class GapFiles:
                 "started_at": row["started_at"].isoformat(),
                 "ended_at": row["ended_at"].isoformat(),
             }
+            self._at.mkdir(mode=0o700, parents=True, exist_ok=True)
             path = self._at / f"{uuid.uuid4().hex}.json"
             part = path.with_suffix(".part")
             with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
@@ -87,8 +99,7 @@ class GapFiles:
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(part, path)
-            kept += gap.missing
-        return kept
+            self._saved.append(path)
 
     def look(self) -> None:
         """Find what earlier processes left."""
@@ -102,13 +113,16 @@ class GapFiles:
         self, insert: Callable[[Any, list[dict[str, Any]]], Awaitable[None]]
     ) -> Exception | None:
         """Write the entries of the files found, and remove each. One whose org is not served yet
-        or whose store fails stays; the last failure is answered. One process of a node writes at
-        a time."""
+        or whose store fails stays; the last failure is answered, a file that cannot be removed or
+        locked included. One process of a node writes at a time."""
         from provisa.core.host_lock import FileLock
 
         lock = FileLock(self._at / ".lock")
-        if not lock.try_acquire():
-            return None
+        try:
+            if not lock.try_acquire():
+                return None
+        except OSError as exc:
+            return exc
         failed: Exception | None = None
         left: list[Path] = []
         missing = 0
@@ -140,7 +154,10 @@ class GapFiles:
                     left.append(path)
                     missing += row["missing"]
                     continue
-                path.unlink()
+                try:
+                    path.unlink()
+                except OSError as exc:  # entered: not tried again by this process
+                    failed = exc
                 log.warning(
                     "audit log for org %s has a gap: %d record(s) dropped between %s and %s, "
                     "before this process started",

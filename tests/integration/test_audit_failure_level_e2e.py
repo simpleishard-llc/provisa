@@ -534,6 +534,37 @@ def test_a_read_that_fails_gets_its_outcome(guaranteed, surface):
     assert statuses and 200 not in statuses
 
 
+# --- the server is stopped in order ----------------------------------------------------------------
+
+
+@pytest.fixture
+def restarted() -> Iterator[_Deployment]:
+    """A deployment of the test's own, which it stops and starts again."""
+    yield from _deployed("best_effort")
+
+
+@pytest.mark.parametrize("away", ["down", "hanging"])
+def test_a_gap_open_at_a_stop_is_in_the_log_after_the_restart(restarted, away):
+    before = sum(restarted.settled())
+    assert restarted.missing() == 0
+    with getattr(restarted, away)():
+        for _ in range(30):
+            _sql(restarted.boot, _ROLE, "SELECT id FROM sales.orders")
+        begun = time.monotonic()
+        restarted.boot.stop()
+        assert time.monotonic() - begun < 19  # ended by itself, not killed
+        assert restarted.missing() == 0
+        kept = list((Path(restarted.boot.data_dir) / "audit-gaps").glob("*.json"))
+        assert kept, restarted.boot.log_text()[-4000:]
+    logged = restarted.logged()
+    restarted.start()
+    _sql(restarted.boot, _ROLE, "SELECT id FROM sales.orders")  # its org is served
+    _until(lambda: restarted.missing() > 0, "the gap was never entered")
+    rows, missing = restarted.settled()
+    assert missing == before + 30 - logged
+    assert rows > logged and not any(path.exists() for path in kept)
+
+
 # --- the process is killed --------------------------------------------------------------------------
 
 

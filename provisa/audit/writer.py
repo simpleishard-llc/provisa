@@ -132,6 +132,9 @@ _METERED_A_PASS = 2_000
 _CALL_S = 86_400.0
 # What a writer told to stop gives its last attempt, its budget being spent already.
 _LAST_TRY_S = 1.0
+# How long a stop lets a call to a store go on that was under way: a process has often 10 seconds to
+# stop in, and what the log lacks is to be kept well within them.
+_CALL_AT_STOP_S = 2.0
 
 
 class RecordRefused(Exception):
@@ -985,7 +988,10 @@ class AuditWriter:
             self._queue.open()
             self._reading.set()
             if self._gap_files is not None:
-                self._gap_files.look()
+                try:
+                    self._gap_files.look()
+                except OSError as exc:  # the log is written all the same
+                    log.error("the gaps kept at the last stop cannot be read: %s", exc)
             while not self._stopping.is_set():
                 batch = self._take()
                 self._absorb_drops()
@@ -1018,6 +1024,7 @@ class AuditWriter:
         remaining: list[AuditRecord] = []
         while batch := self._queue.drain(self._batch_size, 0.0):
             remaining += batch
+        self._keep_gaps([*self._held_rows, *remaining])  # before a store that may hang is tried
         while not await self._write(remaining, draining=True):
             remaining = []
             if time.monotonic() + self._retry_s >= self._drain_until:
@@ -1031,32 +1038,25 @@ class AuditWriter:
                 len(self._held_rows),
                 meters,
             )
-        self._keep_gaps()
+        missing = self._keep_gaps(self._held_rows)
+        if missing:
+            log.error("audit writer shut down with %d record(s) missing from the log", missing)
         if self._held_usage:
             log.error(
                 "audit writer shut down with %d role grant use(s) unrecorded",
                 len(self._held_usage),
             )
 
-    def _keep_gaps(self) -> None:
-        """The gaps no entry holds, with the rows given up now, for the next process to enter."""
-        self._drops.unsaved(self._held_rows)
-        missing = self._drops.records_missing
-        if not missing:
-            return
+    def _keep_gaps(self, unwritten: list[AuditRecord]) -> int:
+        """Keep what the log lacks, ``unwritten`` included, for the next process to enter. How many
+        records that is."""
+        gaps = self._drops.left(unwritten)
         if self._gap_files is not None:
             try:
-                self._gap_files.save(self._drops.left())
+                self._gap_files.save(gaps)
             except OSError as exc:
                 log.error("the audit log's gaps could not be kept for the next start: %s", exc)
-            else:
-                log.error(
-                    "audit writer shut down with %d record(s) missing from the log: their gap "
-                    "entries are written after the next start",
-                    missing,
-                )
-                return
-        log.error("audit writer shut down with %d missing record(s) in no gap entry", missing)
+        return sum(gap.missing for gap in gaps)
 
     def close(self, timeout: float) -> int:
         """Stop accepting records, write what is queued, stop the thread. Returns the number of
@@ -1074,13 +1074,14 @@ class AuditWriter:
         self._drain_until = time.monotonic() + timeout
         self._stopping.set()
         self._queue.close()
-        if not thread.join(timeout):
+        if not thread.join(min(timeout, _CALL_AT_STOP_S)):
             # A call to a store that hangs, begun before the stop: ended, so the drain can finish.
             call = self._call
             if call is not None:
                 call.expire("the audit writer is shutting down")
-        # The drain's last attempt, and what a cancelled call takes to end.
-        if not thread.join(self._retry_s + _LAST_TRY_S + 1.0):
+        # The rest of the budget, the drain's last attempt, and what a cancelled call takes to end.
+        left = max(self._drain_until - time.monotonic(), 0.0)
+        if not thread.join(left + self._retry_s + _LAST_TRY_S + 1.0):
             log.error(
                 "audit writer did not finish within %.1fs: %d record(s) unwritten",
                 timeout,
@@ -1178,6 +1179,6 @@ def shutdown_audit_writer(timeout: float = 10.0) -> int:
 
     with _writer_lock:
         # The lane first: a start it is committing may still leave an outcome with the writer.
-        close_lane(timeout)
+        close_lane(min(timeout, _CALL_AT_STOP_S))
         writer, _writer = _writer, None
     return 0 if writer is None else writer.close(timeout)

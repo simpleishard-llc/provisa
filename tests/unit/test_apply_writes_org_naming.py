@@ -561,9 +561,21 @@ async def test_an_upload_the_next_start_would_stop_on_is_refused_and_not_written
     for name in ("SECURITY_MODE", "AUDIT_FAILURE_LEVEL", "AUDIT_QUERY_LOG"):
         monkeypatch.delenv(f"PROVISA_{name}", raising=False)
     text = yaml.safe_dump(
-        {"security": {"mode": "high"}, "audit": {"failure_level": "best_effort"}, "sources": []}
+        {
+            "security": {"mode": "high"},
+            "audit": {"failure_level": "best_effort"},
+            **{part: [] for part in ("sources", "domains", "roles", "tables")},
+        }
     )
     with pytest.raises(ApiError) as err:
         await _put(text, monkeypatch, tmp_path)
     assert err.value.params["reason"] == "high_security_audit"
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_an_upload_whose_include_cannot_be_read_says_so_and_is_not_written(
+    runtime, monkeypatch, tmp_path
+):
+    with pytest.raises(RuntimeError, match="absent.yaml"):
+        await _put(yaml.safe_dump({"includes": ["absent.yaml"]}), monkeypatch, tmp_path)
     assert list(tmp_path.iterdir()) == []

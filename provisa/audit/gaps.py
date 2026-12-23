@@ -187,16 +187,6 @@ class Drops:
         held = self._tally.gaps.get(key)
         self._tally.gaps[key] = gap if held is None else _joined(held, gap)
 
-    def unsaved(self, records: "Iterable[AuditRecord]") -> None:
-        """``records`` were accepted and are given up at a stop: the log lacks them too. One whose
-        start is in the log is not missing from it."""
-        now = time.monotonic()
-        with self._held():
-            for rec in records:
-                if rec.appends_row and rec.start_id is None:
-                    at = rec.logged_at
-                    self._miss(Gap(rec.record_db, rec.tenant_id, rec.region, 1, at, at, now, now))
-
     def take_owed(self) -> Owed:
         tally = self._tally
         if not tally.meters and not tally.used:
@@ -233,9 +223,19 @@ class Drops:
         with self._held():
             self._miss(self._tally.writing.pop(_key(gap)))
 
-    def left(self) -> list[Gap]:
-        """Every gap no entry holds, at a stop."""
+    def left(self, unwritten: "Iterable[AuditRecord]") -> list[Gap]:
+        """What the log lacks if the process ends now: every gap no entry holds, and ``unwritten``,
+        the records accepted and not in the log. A served or failed statement whose start is in the
+        log is not missing from it; a denial is, for its reports read outcomes."""
+        now = time.monotonic()
         with self._held():
-            for gap in list(self._tally.writing.values()):
-                self._miss(self._tally.writing.pop(_key(gap)))
-            return list(self._tally.gaps.values())
+            held = [*self._tally.gaps.values(), *self._tally.writing.values()]
+        for rec in unwritten:
+            if rec.appends_row and (rec.start_id is None or rec.status_code == 403):  # noqa: PLR2004
+                at = rec.logged_at
+                held.append(Gap(rec.record_db, rec.tenant_id, rec.region, 1, at, at, now, now))
+        whole: dict[_Key, Gap] = {}
+        for gap in held:
+            other = whole.get(_key(gap))
+            whole[_key(gap)] = gap if other is None else _joined(other, gap)
+        return list(whole.values())

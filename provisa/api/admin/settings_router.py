@@ -215,7 +215,10 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
     path = config_path()
     from provisa.api.admin.settings_catalog_router import accept_config
 
-    uploaded = _uploaded(path, body)
+    try:
+        uploaded = _uploaded(path, body)
+    except (OSError, ValueError) as e:  # an include that cannot be read: nothing is written
+        return {"success": False, "message": client_text(str(e))}
     identity = getattr(request.state, "identity", None)
     applied_by = getattr(identity, "user_id", "anonymous")
     await _refuse_sensitive_changes(request, copy.deepcopy(uploaded))  # REQ-1943

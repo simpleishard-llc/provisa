@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import dataclasses
+import json
 import logging
 import threading
 import time
@@ -695,6 +696,84 @@ def test_a_kept_gap_is_tried_until_it_is_entered_and_counts_as_missing(tmp_path,
     assert not list(tmp_path.glob("*.json"))
 
 
+def test_what_a_stop_leaves_unwritten_is_kept_before_the_store_is_tried_again(tmp_path):
+    """A process killed while it waits for the store has kept the count; one whose store takes the
+    rows after all keeps none. A denial counts with its start saved, another outcome does not."""
+    db, down = _Db(), [True]
+    at_try: list[list[int]] = []
+    denied = dataclasses.replace(_record(1, db=db, status_code=403), start_id=7)
+    served = dataclasses.replace(_record(2, db=db), start_id=8)
+
+    async def insert(_db: object, _rows: list[dict[str, Any]]) -> None:
+        at_try.append([json.loads(p.read_text())["missing"] for p in tmp_path.glob("*.json")])
+        if down[0]:
+            if at_try[-1]:
+                down[0] = False
+            raise ConnectionError("store unreachable")
+
+    from provisa.audit.gap_files import GapFiles
+
+    writer = AuditWriter(retry_s=0.05, insert=insert, gap_files=GapFiles(tmp_path)).start()
+    for record in (_record(0, db=db), denied, served):
+        writer.enqueue(record)
+    _until(lambda: at_try)
+    assert writer.close(5.0) == 0
+    assert [2] in at_try and not list(tmp_path.glob("*.json"))
+
+
+def test_a_folder_that_fails_stops_no_record(tmp_path, store, monkeypatch):
+    from provisa.audit.gap_files import GapFiles
+    from provisa.audit.gaps import Gap
+    from provisa.core.host_lock import FileLock
+
+    at = _record(0).logged_at
+    GapFiles(tmp_path).save([Gap(_Db(), "default", "default", 4, at, at, 0.0, 0.0)])
+
+    def fails(_lock: Any) -> bool:
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(FileLock, "try_acquire", fails)
+    writer = _kept_writer(tmp_path, store, _Gaps(), {"org_default": _Db()})
+    try:
+        _until(lambda: "read-only" in (writer.last_error or ""))
+        writer.enqueue(_record(1))
+        assert writer.flush(2.0)
+    finally:
+        writer.close(5.0)
+    assert len(store.rows()) == 1
+
+
+def test_a_kept_gap_finds_the_store_of_its_org_as_the_server_serves_it(
+    control_plane, monkeypatch, tmp_path
+):
+    """The application's own lookup, on the audit store itself."""
+    from sqlalchemy import select
+
+    from provisa.api.app import AppState
+    from provisa.api.org_runtime import OrgRuntime
+    from provisa.audit.gap_files import GapFiles
+    from provisa.audit.gaps import Gap
+    from provisa.core.schema_org import query_audit_gap
+
+    db = control_plane.org()
+    at = _record(0).logged_at
+    GapFiles(tmp_path).save([Gap(db, "default", "default", 6, at, at, 0.0, 0.0)])
+    served = AppState()
+    monkeypatch.setattr("provisa.api.app.state", served)
+    writer = AuditWriter(interval_s=0.01, retry_s=0.01, gap_files=GapFiles(tmp_path)).start()
+    try:
+        time.sleep(0.1)
+        assert list(tmp_path.glob("*.json"))
+        runtime = OrgRuntime(org_id="default")
+        runtime.record_db = db
+        served.org_registry.set("default", runtime)
+        _until(lambda: not list(tmp_path.glob("*.json")))
+    finally:
+        writer.close(5.0)
+    with db.engine.connect() as conn:
+        assert conn.execute(select(query_audit_gap.c.missing)).scalar_one() == 6
+
+
 def test_a_statement_dropped_while_an_entry_is_written_begins_its_own_gap():
     from provisa.audit.gaps import Drops
 
@@ -780,6 +859,31 @@ async def test_a_streamed_search_is_recorded_as_it_ended(
     (row,) = store.rows()
     assert (row["id"], row["row_count"]) == (100, 2)
     assert row["status_code"] == {"failed": 500, "denied": 403}.get(ends, 200)
+
+
+async def test_a_streamed_search_that_fails_before_it_answers_is_not_recorded_as_served(
+    state, monkeypatch, small, store
+):
+    from provisa.api.data import action_exec
+    from provisa.vector import text_runtime
+
+    monkeypatch.setattr(writer_mod, "_writer", small)
+    state.tracked_functions = {text_runtime.SEARCH_TEXT: {"arguments": []}}
+
+    async def approved(_name: str, _fn: dict, args: dict, _state: Any, _role: Any) -> dict:
+        return args
+
+    async def fails(*_a: Any, **_k: Any) -> None:
+        raise ConnectionError("the engine went away")
+
+    monkeypatch.setattr(action_exec, "_approved", approved)
+    monkeypatch.setattr(action_exec, "bind_named_args", lambda _n, given, _s, _r: given)
+    monkeypatch.setattr(text_runtime, "_asked", fails)
+    given = {"question": "q", "domains": "", "tables": "", "k": 5}
+    with audit_identity_scope("alice", "rest"), pytest.raises(ConnectionError):
+        await anext(text_runtime.search_text_stream(state, "analyst", given))
+    assert small.flush(2.0), small.status()
+    assert [row["status_code"] for row in store.rows()] == [500]
 
 
 async def test_a_grpc_stream_its_client_closes_is_recorded_with_the_rows_read(monkeypatch):
