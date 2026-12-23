@@ -18,7 +18,9 @@ import { test, expect } from "./coverage";
 
 test.describe.configure({ timeout: 240_000 });
 
-const HEADER_PAGES: string[] = ["/tables", "/sources", "/metrics", "/context/glossary"];
+// The glossary with the filter line and its status pills is the curation view (GlossaryTab), at
+// /context/ontology; /context/glossary is the read-only book, its filter alone.
+const HEADER_PAGES: string[] = ["/tables", "/sources", "/metrics", "/context/ontology"];
 
 for (const width of [1280, 1900]) {
   test(`the filter line stands on the header's centre at ${width}px`, async ({
