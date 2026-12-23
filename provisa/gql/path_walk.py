@@ -203,9 +203,9 @@ def _node_object(walk: SessionWalk, nm: NodeMapping) -> exp.Expression:  # pyrig
 
     props: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     for prop in sorted(nm.properties):
-        # As a node union's arm reads it (translator_union): its physical column, null with none.
-        phys = nm.physical_properties.get(prop)
-        props += [exp.Literal.string(prop), _col(phys) if phys else exp.null()]
+        # As a node union's arm reads it (translator_union): its column, null with none.
+        held = nm.physical_properties.get(prop)
+        props += [exp.Literal.string(prop), _col(nm.properties[prop]) if held else exp.null()]
     return exp.Anonymous(
         this="JSON_OBJECT",
         expressions=[

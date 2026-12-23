@@ -328,7 +328,6 @@ def _term_edges(
         if label not in classes_of:
             continue
         nm = lm.nodes[label]
-        columns = {nm.properties.get(prop), nm.physical_properties.get(prop)} - {None}
         for rel in rels:
             if (
                 rel.source_label == label
@@ -339,7 +338,7 @@ def _term_edges(
                 and rel.source_expr is None
                 and rel.target_expr is None
                 and rel.source_constant is None
-                and rel.join_source_column in columns
+                and rel.source_read == nm.properties.get(prop)
             ):
                 ep = EdgePredicate(rel.rel_type, label, rel.target_label, rel.join, None)
                 out.append((term_iri(base, term), ep))
@@ -367,19 +366,16 @@ def _lookup_labels(
         if rel.source_label not in classes_of or rel.target_label not in classes_of:
             continue
         if rel.many:
-            referencing, lookup, key = rel.target_label, rel.source_label, rel.join_source_column
+            referencing, lookup, key = rel.target_label, rel.source_label, rel.source_read
         else:
-            referencing, lookup, key = rel.source_label, rel.target_label, rel.join_target_column
+            referencing, lookup, key = rel.source_label, rel.target_label, rel.target_read
         ref_nm, lookup_nm = lm.nodes[referencing], lm.nodes[lookup]
         assert ref_nm.domain_id is not None  # a class: a node with no domain has none
         seen: set[str] = set()
         for referenced, cp in columns_of.get(lookup, []):
             if cp.prop in seen or cp.datatype != f"{XSD}string":
                 continue
-            if key in (
-                lookup_nm.properties.get(cp.prop),
-                lookup_nm.physical_properties.get(cp.prop),
-            ):
+            if key == lookup_nm.properties.get(cp.prop):
                 continue
             seen.add(cp.prop)
             name = f"{lookup_nm.model_name}.{lookup_nm.property_model_name(cp.prop)}"

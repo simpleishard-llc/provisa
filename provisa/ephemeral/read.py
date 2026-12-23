@@ -297,18 +297,17 @@ def _read_columns(side: exp.Expr | None) -> set[str]:
 
 def _join_columns(key: str, nm: Any, model: Any, sql: exp.Expression, alias: str) -> list[str]:
     """The model columns ``sql`` joins the label ``key``'s relation (read as ``alias``) on that
-    its overlay mapping ``nm`` publishes under another name or not at all: a relationship of the
-    model names its key columns as the table does, which the model's relation keeps beside its
-    published names (translator_helpers._node_table_expr)."""
+    its overlay mapping ``nm`` does not hold: a relationship of the model joins on its key columns,
+    one the role is not served among them."""
     if key not in model.nodes:
         return []
     keys: set[str] = set()
     for rm in model.relationships.values():
         if rm.source_label == key:
-            keys.update(key_list(rm.join_source_column))
+            keys.update(key_list(rm.source_read))
             keys.update(_read_columns(rm.source_expr))
         if rm.target_label == key:
-            keys.update(key_list(rm.join_target_column))
+            keys.update(key_list(rm.target_read))
             keys.update(_read_columns(rm.target_expr))
     keys -= {*nm.properties.values(), NODE_ID, GRAPH_ID}
     if not keys:

@@ -372,6 +372,9 @@ class CompilationContext:
     exposed_to_physical: dict[tuple[int, str], str] = field(default_factory=dict)
     # (table_id, physical_column_name) → sql_exposed_name (alias direct, or apply_sql_name(phys))
     physical_to_sql: dict[tuple[int, str], str] = field(default_factory=dict)
+    # (table_id, physical_column_name) → the name a column the role is not served is published
+    # under: what a statement reads it by where it may (a relationship's join key, REQ-603).
+    withheld_to_sql: dict[tuple[int, str], str] = field(default_factory=dict)
     # (table_id, physical_column_name) → the GraphQL field name the row type gives it (alias, or
     # the naming convention applied): the name an aggregate's result fields use too.
     physical_to_gql: dict[tuple[int, str], str] = field(default_factory=dict)
@@ -442,6 +445,27 @@ class CompilationContext:
         if self._exact is None:
             self._exact = replace(self, exact_decimals=True)
         return self._exact
+
+    def written(self, table_id: int, stored: str) -> str:  # REQ-039, REQ-040
+        """The name a compiled read writes the column ``stored`` of table ``table_id`` by: the one
+        it is published under, which is what its governed relation exposes it as and is never
+        another column's; a virtual column, which is published under none, by its own."""
+        key = (table_id, stored)
+        if key in self.physical_to_sql:
+            return self.physical_to_sql[key]
+        return self.withheld_to_sql.get(key, stored)
+
+    def written_side(self, table_id: int, side: exp.Expr) -> exp.Expr:  # REQ-1586
+        """``side``, a relationship's registered expression over table ``table_id``, with each
+        column it names as :meth:`written`."""
+
+        def put(node: exp.Expr) -> exp.Expr:
+            if isinstance(node, exp.Column) and self.written(table_id, node.name) != node.name:
+                named = exp.to_identifier(self.written(table_id, node.name), quoted=True)
+                return exp.Column(this=named, table=node.args.get("table"))
+            return node
+
+        return side.copy().transform(put)
 
 
 # --- Compiled query result ---

@@ -164,6 +164,7 @@ async def describe_table(state: Any, role: str, schema: str, table: str) -> dict
     plain, masked, faked or hidden. Only the columns the role is served are listed, so a listed
     column is hidden only where its governance refuses it."""
     from provisa.api.mcp.column_state import column_state
+    from provisa.compiler.stage2 import read_name
 
     tools.require_role(role, state)
     tables = await tools._catalog(state, role)
@@ -186,7 +187,7 @@ async def describe_table(state: Any, role: str, schema: str, table: str) -> dict
                 "name": c.name,
                 "type": c.data_type,
                 "description": c.description,
-                "state": column_state(gov, meta.table_id, c.name),
+                "state": column_state(gov, meta.table_id, read_name(gov, meta.table_id, c.name)),
             }
             for c in match.columns
         ],

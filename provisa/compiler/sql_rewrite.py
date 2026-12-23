@@ -928,14 +928,14 @@ def _published_columns(ctx: CompilationContext) -> dict[int, dict[str, str]]:
     """Per table id, each published column name that is not the column's physical name,
     lowercased, to that physical name -- an ``alias``, or a SQL naming convention's rename
     (``CompilationContext.physical_to_sql``). A published name that is another physical column of
-    the same physical table is left out: it names that column. The one record of what a published
-    name reads: lowering renames by it (``_column_renames``) and governance decides by it
-    (``stage2.GovernanceContext.published``)."""
+    the same physical table, served to the role or not, is left out: it names that column. The
+    one record of what a published name reads: lowering renames by it (``_column_renames``) and
+    governance decides by it (``stage2.GovernanceContext.published``)."""
     by_id: dict[int, tuple[str, str]] = {
         m.table_id: (m.schema_name.lower(), m.table_name.lower()) for m in _all_table_metas(ctx)
     }
     physical: dict[tuple[str, str], set[str]] = {}
-    for (table_id, phys), _ in ctx.physical_to_sql.items():
+    for table_id, phys in (*ctx.physical_to_sql, *ctx.withheld_to_sql):
         if table_id in by_id:
             physical.setdefault(by_id[table_id], set()).add(phys.lower())
     out: dict[int, dict[str, str]] = {}

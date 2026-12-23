@@ -122,14 +122,14 @@ def path_to_recursive_sql(  # REQ-345, REQ-346, REQ-348, REQ-351
 
     src_full = _table(src_meta.catalog_name, src_meta.schema_name, src_meta.sql_table_name, "src")
     tgt_full = _table(tgt_meta.catalog_name, tgt_meta.schema_name, tgt_meta.sql_table_name, "tgt")
-    tgt_id_col = rel_mapping.join_target_column
+    tgt_id_col = rel_mapping.target_read
     src_pk = src_meta.id_column
     tgt_pk = tgt_meta.id_column
 
     src_join_expr: exp.Expression = (
         exp.Literal.string(str(rel_mapping.source_constant))
         if rel_mapping.source_constant is not None
-        else _col("src", rel_mapping.join_source_column)
+        else _col("src", rel_mapping.source_read)
     )
     end_id = _col("p", "_end_id", quoted=False)
 
@@ -147,16 +147,17 @@ def path_to_recursive_sql(  # REQ-345, REQ-346, REQ-348, REQ-351
                 f"variable-length path over {rel_mapping.rel_type!r} is not supported: its "
                 "junction maps a composite key, which a path step has no end id to pair with"
             )
-        via_src = _col("_via", via.source_columns[0])
+        via_src = _col("_via", via.read_as(via.source_columns[0]))
         via_tgt_on = exp.EQ(
-            this=_col("_via", via.target_columns[0]), expression=_col("tgt", tgt_id_col)
+            this=_col("_via", via.read_as(via.target_columns[0])),
+            expression=_col("tgt", tgt_id_col),
         )
 
         def _via_on(cond: exp.Expression) -> exp.Expression:
             if not via.type_column:
                 return cond
             disc = exp.EQ(
-                this=_col("_via", via.type_column),
+                this=_col("_via", via.read_as(via.type_column)),
                 expression=exp.Literal.string(str(via.type_value)),
             )
             return exp.And(this=cond, expression=disc)

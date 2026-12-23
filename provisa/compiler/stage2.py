@@ -12,6 +12,7 @@ using SQLGlot. Input: plain SQL string. Output: governed SQL string.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 import dataclasses
@@ -58,6 +59,7 @@ from provisa.compiler.rls import (
     row_names,
     written_as_said,
 )
+from provisa.compiler.name_binding import NameNotBound
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
@@ -159,6 +161,8 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # (table id, physical name) -> the alias a column the role's compilation does not hold is
     # published under: the name is that column's for every role (REQ-040).
     withheld_name: dict[tuple[int, str], str] = field(default_factory=dict)
+    # table id -> the names its columns are exposed under, made once (:func:`_names`).
+    names_memo: NamesMemo = field(default_factory=lambda: NamesMemo(), compare=False, repr=False)
     # The joins the registered relationships approve, (table, table, column, column) by physical
     # name (sql_validator.approved_joins): a join key the role cannot select is still read by the
     # engine in such a join, never returned (REQ-603).
@@ -202,20 +206,98 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
         super().__setattr__(name, value)
 
 
+class NamesMemo:
+    """The :class:`_Names` made of a governance context's tables, shared by its copies."""
+
+    def __init__(self) -> None:
+        self.made: dict[int, _Names] = {}
+
+
 def registered_name(gov_ctx: GovernanceContext, table_id: int, name: str) -> str:  # REQ-040
     """The registered (physical) name of the column of ``table_id`` a statement reads as
     ``name``: its published name resolved as lowering resolves it; a physical name as it is."""
     return gov_ctx.published.get(table_id, {}).get(name.lower(), name)
 
 
-def _published_as(gov_ctx: GovernanceContext, tid: int, physical: str) -> str:  # REQ-040
-    """The name the column ``physical`` of table ``tid`` is published under, for whichever role."""
-    from provisa.compiler.naming import apply_sql_name
+@dataclass(frozen=True)
+class _Names:  # REQ-039, REQ-040
+    """The names of one table's columns, as every relation governance puts in its place exposes
+    them: no two alike in any letter case, a column the role is served keeping the name it asks
+    for before one it is not."""
 
-    key = (tid, physical)
-    if key in gov_ctx.published_name:
-        return gov_ctx.published_name[key]
-    return gov_ctx.withheld_name.get(key, apply_sql_name(physical))
+    #: The lists they were made from, by identity: another in their place makes them anew.
+    made_from: tuple[Any, ...]
+    #: Each column's physical name -> the name it is exposed under.
+    exposed: dict[str, str]
+    #: Each exposed name (lowercased) that is not its column's physical name -> that name.
+    reads: dict[str, str]
+
+
+def _names(gov_ctx: GovernanceContext, tid: int) -> _Names:
+    from provisa.compiler.naming import apply_sql_name, unique_names
+
+    columns = gov_ctx.all_columns.get(tid, [])
+    computed = gov_ctx.computed_columns.get(tid, [])
+    made_from = (
+        columns,
+        computed,
+        gov_ctx.visible_columns.get(tid),
+        gov_ctx.published_name,
+        gov_ctx.withheld_name,
+    )
+    held = gov_ctx.names_memo.made.get(tid)
+    if held is not None and all(a is b for a, b in zip(held.made_from, made_from, strict=True)):
+        return held
+
+    def wanted(physical: str) -> str:
+        key = (tid, physical)
+        if key in gov_ctx.published_name:
+            return gov_ctx.published_name[key]
+        return gov_ctx.withheld_name.get(key, apply_sql_name(physical))
+
+    served: dict[str, str] = {}
+    hidden: dict[str, str] = {}
+    for physical, _dtype in columns:
+        (served if _served(gov_ctx, tid, physical) else hidden)[physical] = wanted(physical)
+    for name, expression in computed:
+        shown = all(c.name not in hidden for c in expression.find_all(exp.Column))
+        (served if shown else hidden)[name] = name
+    exposed = unique_names(served)
+    parameters = [name for name, _dtype in gov_ctx.parameter_columns.get(tid, [])]
+    exposed |= unique_names(hidden, [*exposed.values(), *parameters])
+    made = _Names(
+        made_from,
+        exposed,
+        {name.lower(): physical for physical, name in exposed.items() if name != physical},
+    )
+    gov_ctx.names_memo.made[tid] = made
+    return made
+
+
+def _published_as(gov_ctx: GovernanceContext, tid: int, physical: str) -> str:  # REQ-040
+    """The name the column ``physical`` of table ``tid`` is exposed under; a parameter column, which
+    is published under none, by its own."""
+    return _names(gov_ctx, tid).exposed.get(physical, physical)
+
+
+def exposed_names(gov_ctx: GovernanceContext, tid: int) -> Mapping[str, str]:  # REQ-040
+    """Each column of table ``tid``, by its physical name, to the name a read of it is exposed
+    under: a computed column's, and one the role is not served, among them."""
+    return _names(gov_ctx, tid).exposed
+
+
+def names_read(gov_ctx: GovernanceContext, tid: int) -> set[str]:  # REQ-040
+    """Every name a read of table ``tid`` may name one of its columns by."""
+    stored = {column for column, _dtype in gov_ctx.all_columns.get(tid, [])}
+    return stored | set(exposed_names(gov_ctx, tid).values())
+
+
+def read_name(gov_ctx: GovernanceContext, tid: int, name: str) -> str:  # REQ-039, REQ-040
+    """The physical name of the column of ``tid`` a read written ``name`` answers: the one its
+    governed relation exposes under that name, else the one stored under it. What a write's
+    target names is :func:`registered_name`'s, which lowering resolves."""
+    found = _names(gov_ctx, tid).reads.get(name.lower())
+    return registered_name(gov_ctx, tid, name) if found is None else found
 
 
 # --------------------------------------------------------------------------- #
@@ -955,7 +1037,11 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             gov.embedding_columns[table_id] = embeddings
         for c in cols:
             key = (table_id, c["column_name"])
-            if c.get("alias") and key not in gov.published_name:
+            if key in gov.published_name:
+                continue
+            if key in ctx.withheld_to_sql:
+                gov.withheld_name[key] = ctx.withheld_to_sql[key]
+            elif c.get("alias"):  # a table the role's compilation does not hold
                 gov.withheld_name[key] = c["alias"]
         # A capability opening a system domain brings no write: its write grants, if any are
         # stored, are not the role's here (admit_write reads this and no domain).
@@ -1564,6 +1650,12 @@ class _Relation:  # REQ-039
     #: each is that column's, never one the relation exposes with it for a physical name.
     withheld: frozenset[str] = frozenset()
 
+    @cached_property
+    def repeated(self) -> frozenset[str]:
+        """The names, in lower case, the statement's own column list gives two of its columns."""
+        times = Counter(out.lower() for out, _ in self.columns)
+        return frozenset(name for name, n in times.items() if n > 1)
+
     def withholds(self, name: str, quoted: bool) -> bool:
         """Whether a reference written ``name`` names a column the relation does not expose."""
         if quoted:
@@ -1600,8 +1692,10 @@ class _Relation:  # REQ-039
         is that column's alone, never another's physical name. None when the relation exposes no
         such column."""
         folded = name if quoted else name.lower()
-        physical = registered_name(gov_ctx, self.tid, name)
+        physical = read_name(gov_ctx, self.tid, name)
         outs, outs_folded, physicals, sql_names, sql_folded = self._places
+        if name.lower() in self.repeated:
+            raise NameNotBound(f'[V006] column reference "{name}" is ambiguous')
         found = (outs if quoted else outs_folded).get(folded)
         if found is None and self.withholds(name, quoted):
             return None
@@ -1708,8 +1802,7 @@ def _columns_read(
     named = names_read_of(tbl, alias, [out for out, _ in columns], reads)
     if named is None:
         return None
-    published = gov_ctx.published.get(tid, {})
-    named |= {published[name].lower() for name in named if name in published}
+    named |= {read_name(gov_ctx, tid, name).lower() for name in named}
     return {
         physical
         for out, physical in columns
@@ -1810,32 +1903,36 @@ def _governed_relation(
         columns.append((out, physical))
         if not served:
             hidden.add(physical)
-    # REQ-2403: only the columns the statement reads are built. The first is always: a relation
-    # nothing of which is read (``count(*)``) keeps it (governed_relation.keep_read).
-    read = None if reads is None else _columns_read(tbl, alias, tid, columns, reads, gov_ctx)
-    for i, (out, physical) in enumerate(columns):
-        if read is None or i == 0 or physical in read:
-            value = read_as(physical)
-            assert value is not None  # each of ``columns`` is exposed
-            projections.append(exp.alias_(value, out, quoted=True, copy=False))
+    plain = len(columns)
+    computed_values: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     for name, expression in _computed_named(tbl, alias, tid, gov_ctx):
         computed = _computed_value(expression, read_as, hidden, tid, name, view_body)
         if computed is None:
             continue
         value, unserved = computed
         as_named = next(names, None)
-        out = (
-            name
-            if as_named is None
-            else as_named.name
-            if as_named.quoted
-            else as_named.name.lower()
-        )
-        projections.append(exp.alias_(value, out, quoted=True, copy=False))
+        out = _published_as(gov_ctx, tid, name)
+        if as_named is not None:
+            out = as_named.name if as_named.quoted else as_named.name.lower()
+        computed_values.append(value)
         columns.append((out, name))
         computed_as[name] = value
         if unserved:
             hidden.add(name)
+    if renamed:
+        _displace_hidden(columns, hidden)
+    # REQ-2403: only the columns the statement reads are built. The first is always: a relation
+    # nothing of which is read (``count(*)``) keeps it (governed_relation.keep_read).
+    read = (
+        None if reads is None else _columns_read(tbl, alias, tid, columns[:plain], reads, gov_ctx)
+    )
+    for i, (out, physical) in enumerate(columns[:plain]):
+        if read is None or i == 0 or physical in read:
+            value = read_as(physical)
+            assert value is not None  # each of ``columns`` is exposed
+            projections.append(exp.alias_(value, out, quoted=True, copy=False))
+    for value, (out, _name) in zip(computed_values, columns[plain:], strict=True):
+        projections.append(exp.alias_(value, out, quoted=True, copy=False))
     extra = list(names)
     if extra:
         raise ValueError(
@@ -1846,7 +1943,10 @@ def _governed_relation(
         # Nothing of the table is served to the role: refused as a named hidden column is (V003),
         # never a relation with no columns.
         raise PermissionError(f"no column of {alias} is visible to this role")
+    taken = {out.lower() for out, _ in columns}
     for name in _parameters_named(tbl, alias, tid, gov_ctx):
+        if name.lower() in taken:
+            continue  # a name a column is read by stays that column's (ctx.parameter_names)
         projections.append(
             exp.alias_(
                 exp.column(name, table=SOURCE_NAME, quoted=True), name, quoted=True, copy=False
@@ -1890,12 +1990,27 @@ def _governed_relation(
         frozenset(hidden),
         carried_keys,
         types,
-        frozenset(withheld - {out for out, _ in columns}),
+        frozenset(w for w in withheld if w.lower() not in taken),
     )
     if tid in gov_ctx.stored_paths:
         _read_stored(relation.this, tbl, tid, gov_ctx)
     tbl.replace(relation)
     return relation
+
+
+def _displace_hidden(columns: list[tuple[str, str]], hidden: set[str]) -> None:  # REQ-039
+    """Name each hidden column anew, IN PLACE, that a view body's own column list leaves under the
+    name of another: what reads the name reads the served one."""
+    taken = {out.lower() for out, physical in columns if physical not in hidden}
+    for i, (out, physical) in enumerate(columns):
+        if physical not in hidden:
+            continue
+        name, n = out, 1
+        while name.lower() in taken:
+            name = f"{physical}_{n}"
+            n += 1
+        taken.add(name.lower())
+        columns[i] = (name, physical)
 
 
 def _computed_named(
@@ -2115,7 +2230,7 @@ def _approved_keys(
         if found is None:
             continue
         tbl, tid = found
-        physical = registered_name(gov_ctx, tid, col.name)
+        physical = read_name(gov_ctx, tid, col.name)
         members = _differing_members(tid, gov_ctx) or []
         if (
             _served(gov_ctx, tid, physical)
@@ -2458,7 +2573,7 @@ def _hides(relation: _Relation, col: exp.Column, gov_ctx: GovernanceContext) -> 
     """Whether ``col`` names a registered column of ``relation``'s table the reader is not served."""
     if relation.withholds(col.name, bool(col.this.quoted)):
         return True
-    physical = registered_name(gov_ctx, relation.tid, col.name)
+    physical = read_name(gov_ctx, relation.tid, col.name)
     registered = {c for c, _ in gov_ctx.all_columns.get(relation.tid, [])}
     return physical in registered and not _served(gov_ctx, relation.tid, physical)
 
@@ -2467,7 +2582,7 @@ def _holds_served(relation: _Relation, col: exp.Column, gov_ctx: GovernanceConte
     """Whether ``col`` names a registered column of ``relation``'s table the reader is served."""
     if relation.withholds(col.name, bool(col.this.quoted)):
         return False
-    physical = registered_name(gov_ctx, relation.tid, col.name)
+    physical = read_name(gov_ctx, relation.tid, col.name)
     registered = {c for c, _ in gov_ctx.all_columns.get(relation.tid, [])}
     return physical in registered and _served(gov_ctx, relation.tid, physical)
 
@@ -2481,7 +2596,7 @@ def _unserved(relation: _Relation, col: exp.Column, gov_ctx: GovernanceContext) 
         return False
     if relation.withholds(col.name, bool(col.this.quoted)):
         return True
-    return registered_name(gov_ctx, relation.tid, col.name) not in vis
+    return read_name(gov_ctx, relation.tid, col.name) not in vis
 
 
 def _may_supply(item: exp.Expr, name: str) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -2590,7 +2705,7 @@ def _scalar_column(tid: int, name: str, gov_ctx: GovernanceContext) -> bool:
     """Whether ``name`` is a column of table ``tid`` registered with a type that has no fields."""
     from provisa.core.catalog_types import is_json_type
 
-    physical = registered_name(gov_ctx, tid, name)
+    physical = read_name(gov_ctx, tid, name)
     return any(
         column.lower() == physical.lower() and bool(dtype) and not is_json_type(dtype)
         for column, dtype in gov_ctx.all_columns.get(tid, [])
@@ -3621,8 +3736,8 @@ def approved_join_key(
             and (
                 tid,
                 other_tid,
-                registered_name(gov_ctx, tid, col.name),
-                registered_name(gov_ctx, other_tid, other.name),
+                read_name(gov_ctx, tid, col.name),
+                read_name(gov_ctx, other_tid, other.name),
             )
             in gov_ctx.join_keys
         )
@@ -3647,8 +3762,8 @@ def approved_join_key(
             and (
                 tid,
                 other_tid,
-                registered_name(gov_ctx, tid, col.name),
-                registered_name(gov_ctx, other_tid, other.name),
+                read_name(gov_ctx, tid, col.name),
+                read_name(gov_ctx, other_tid, other.name),
             )
             in gov_ctx.join_keys
         )
@@ -3666,8 +3781,8 @@ def approved_join_key(
     return (
         tid,
         other_tid,
-        registered_name(gov_ctx, tid, col.name),
-        registered_name(gov_ctx, other_tid, other.name),
+        read_name(gov_ctx, tid, col.name),
+        read_name(gov_ctx, other_tid, other.name),
     ) in gov_ctx.join_keys
 
 
@@ -3675,8 +3790,10 @@ def _is_column_visible(
     col: exp.Column,
     alias_to_tid: dict[str, int],
     gov_ctx: GovernanceContext,
+    column_of: Callable[[GovernanceContext, int, str], str] = registered_name,
 ) -> bool:
-    """Return True if column passes visibility check."""
+    """Return True if column passes visibility check. ``column_of``: what its name names -- a
+    write's target's column, or, of a read, :func:`read_name`'s."""
     tbl_ref = col.table
     col_name = col.name
     if col_name in SERVED_WITH_EVERY_TABLE:
@@ -3685,14 +3802,14 @@ def _is_column_visible(
         # Unqualified — check all tables
         for tid in alias_to_tid.values():
             vis = gov_ctx.visible_columns.get(tid)
-            if vis is not None and registered_name(gov_ctx, tid, col_name) not in vis:
+            if vis is not None and column_of(gov_ctx, tid, col_name) not in vis:
                 return False
         return True
     tid = alias_to_tid.get(tbl_ref)
     if tid is None:
         return True
     vis = gov_ctx.visible_columns.get(tid)
-    return vis is None or registered_name(gov_ctx, tid, col_name) in vis
+    return vis is None or column_of(gov_ctx, tid, col_name) in vis
 
 
 def _maybe_mask_column(
@@ -3898,7 +4015,7 @@ def _govern_selects(
                 alias_to_tid,
                 gov_ctx.embedding_columns,
                 gov_ctx.embedding_dims,
-                lambda col, a=alias_to_tid: _is_column_visible(col, a, gov_ctx),
+                lambda col, a=alias_to_tid: _is_column_visible(col, a, gov_ctx, read_name),
                 gov_ctx.role_id,
             )
     # A read is the whole statement, and is pruned to what it reads once governed (:func:`govern`).
