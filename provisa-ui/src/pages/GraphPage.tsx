@@ -12,7 +12,7 @@ import { hasNoStatement } from "../lib/noStatement";
 import { NoQueryMessage } from "../components/NoQueryMessage";
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useNavPayload } from "../hooks/useNavPayload";
-import { useBringDomains } from "../hooks/useQueryDomains";
+import { useBringDomains, useSelectionNarrows } from "../hooks/useQueryDomains";
 import { cypherNames } from "../lib/queryNames/cypher";
 import { sparqlNames } from "../lib/queryNames/sparql";
 import { useTranslation } from "react-i18next";
@@ -132,6 +132,8 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
   const ranSeqRef = useRef<number | null>(null);
   // The last query handed over, run or held, whose domains are brought into the selection.
   const [handedQuery, setHandedQuery] = useState<{ query: string; seq: number } | null>(forwarded);
+  // The hand-offs taken so far: one count for those run and those held.
+  const handOffsRef = useRef(0);
   // The frame the last forwarded query runs in.
   const [handoffFrameId, setHandoffFrameId] = useState<string | null>(null);
   const [frames, setFrames] = useState<FrameData[]>(graphState.frames);
@@ -149,12 +151,13 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
       Object.keys(frameView).length > 0 ? { ...frameView, seq: ++viewSeqRef.current } : undefined;
     if (payload.query) {
       const query = payload.query;
-      setHandedQuery((prev) => ({ query, seq: (prev?.seq ?? 0) + 1 }));
+      const seq = ++handOffsRef.current;
+      setHandedQuery({ query, seq });
       // REQ-1159: a handed query runs, once per navigation, unless it is held (a command that
       // writes, or parameter placeholders to fill): then it fills the editor, waiting for Run.
       if (payload.hold) setHistoryQuery(query);
       else {
-        setForwarded((prev) => ({ query, seq: (prev?.seq ?? 0) + 1, view }));
+        setForwarded({ query, seq, view });
         // REQ-2010: the frame the last hand-off ran in is no longer the one waited on. Cleared
         // with the hand-off, so the page reports it taken without the step before's status,
         // before the run effect switches to the new frame.
@@ -321,8 +324,11 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
           : sparqlNames(query, vocabulary, framePrefixes, schemaNodeLabels),
     [sparql, schemaNodeLabels, schemaRels, vocabulary, framePrefixes],
   );
-  const namesRead = !schemaLoading && (!sparql || vocabulary !== null);
-  useBringDomains(
+  const narrows = useSelectionNarrows();
+  // A vocabulary that could not be read is said in the sidebar; the query then runs as it stands.
+  const namesRead =
+    !narrows || (!schemaLoading && (!sparql || vocabulary !== null || vocabularyError !== null));
+  const broughtSeq = useBringDomains(
     useMemo(
       () =>
         handedQuery && {
@@ -539,13 +545,15 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
     // (wrong/empty result) and again when role loads (a duplicate frame). Wait until auth
     // has resolved, then run exactly once with the correct role.
     if (authLoading || !forwarded || ranSeqRef.current === forwarded.seq) return;
+    // REQ-2376: its wildcards reach only the selection, so it runs once its domains are in it.
+    if (broughtSeq === null || broughtSeq < forwarded.seq) return;
     ranSeqRef.current = forwarded.seq;
     removeStored(settingKey(language, "pending_query"));
     setHistoryQuery(forwarded.query);
     const frameId = uuid();
     setHandoffFrameId(frameId);
     runQuery(forwarded.query, forwarded.view, frameId);
-  }, [runQuery, authLoading, forwarded, language]);
+  }, [runQuery, authLoading, forwarded, broughtSeq, language]);
 
   const closeFrame = useCallback(
     (id: string) => {

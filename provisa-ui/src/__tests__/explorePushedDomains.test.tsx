@@ -106,6 +106,24 @@ const MODEL = {
   ],
 };
 
+const VOCABULARY = {
+  prefixes: {},
+  classes: [
+    ["Orders", "Sales:Orders"],
+    ["Terms", "Ontology:Terms"],
+  ].map(([name, of]) => ({
+    iri: `https://p/${name}`,
+    kind: "table",
+    labels: [of],
+    parameterized: false,
+    parameterized_labels: [],
+    superclasses: [],
+  })),
+  predicates: [],
+  edges: [],
+  concepts: [],
+};
+
 beforeEach(() => {
   localStorage.clear();
   filter.bringDomains.mockClear();
@@ -119,6 +137,7 @@ beforeEach(() => {
           headers: { "content-type": "application/json" },
         });
       if (url === "/data/graph-schema") return answer(MODEL);
+      if (url === "/data/sparql/vocabulary") return answer(VOCABULARY);
       if (url.startsWith("/data/cypher")) return answer({ results: [], labels: [], types: [] });
       if (url.startsWith("/data/proto/")) return new Response('syntax = "proto3";');
       return answer([]);
@@ -157,6 +176,13 @@ const PAGES: [string, string, ReactNode, (inside: boolean) => unknown, string][]
     "/graph",
     <GraphPage key="graph" />,
     (inside) => ({ query: `MATCH (n:${inside ? "Orders" : "Terms"}) RETURN n` }),
+    "ontology",
+  ],
+  [
+    "SPARQL",
+    "/sparql",
+    <GraphPage key="sparql" language="sparql" />,
+    (inside) => ({ query: `SELECT * { ?x a <https://p/${inside ? "Orders" : "Terms"}> }` }),
     "ontology",
   ],
   [
