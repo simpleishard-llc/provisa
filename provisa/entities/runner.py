@@ -220,6 +220,7 @@ class EntityStore(Protocol):
     def schema(self, schema_name: str) -> exp.Table: ...
     async def prepare(self) -> None: ...
     async def run(self, statement: exp.Expr) -> None: ...
+    async def publish(self, statements: Sequence[exp.Expr]) -> None: ...
     async def read(self, statement: exp.Expr) -> list[tuple]: ...
     @property
     def takes_arrow(self) -> bool: ...
@@ -311,6 +312,13 @@ class EngineStore(_Addressed):
         event loop: one may hold a batch of rows (REQ-2404)."""
         physical = await asyncio.to_thread(self._runtime.engine_physical, statement)
         await run_as_system(self._runtime, physical, self._reason)
+
+    async def publish(self, statements: Sequence[exp.Expr]) -> None:
+        """Run ``statements``, which replace rows a reader is served, each as :meth:`run` does:
+        the engine writes its store a statement at a time, as a materialized view's refresh on it
+        does (``mv.refresh``)."""
+        for statement in statements:
+            await self.run(statement)
 
     @property
     def takes_arrow(self) -> bool:
@@ -416,6 +424,15 @@ class BrokerStore(_Addressed):
         """``statement``, a PostgreSQL-dialect tree, written as DuckDB SQL with no text read, off
         the event loop."""
         await asyncio.to_thread(lambda: self._broker.execute(self._duckdb(statement)))
+
+    async def publish(self, statements: Sequence[exp.Expr]) -> None:
+        """Run ``statements``, which replace rows a reader is served, under one lock hold of the
+        broker, as a materialized view's refresh writes its rows there (``write_mv``): a reader
+        is served the rows before them or those after, never the entity with its rows deleted and
+        the new ones not yet written."""
+        await asyncio.to_thread(
+            lambda: self._broker.execute_all([self._duckdb(s) for s in statements])
+        )
 
     #: DuckDB reads an Arrow batch itself (REQ-990).
     takes_arrow = True
@@ -601,7 +618,7 @@ async def _resolve(resolution: Resolution, store: EntityStore) -> None:
         else:
             raise resolution.not_converged()
         statements = resolution.next_stage()
-    await _run(store, resolution.finish())
+    await store.publish(resolution.finish())
 
 
 async def refresh_observations(
@@ -710,8 +727,8 @@ async def map_broader(
                 continue
             existing = [d for d in sorted(plan.domains) if await store.exists(link_table(d))]
             theirs = [d for d in sorted(other.domains) if await store.exists(link_table(d))]
-            await _run(
-                store, broader_statements(plan.entity, other.entity, existing, theirs, targets)
+            await store.publish(
+                broader_statements(plan.entity, other.entity, existing, theirs, targets)
             )
 
 
@@ -795,7 +812,7 @@ async def refresh_edges(
                 book.edge_tokens.pop(domain_id, None)
             else:
                 book.edge_tokens[domain_id] = token
-            for statement in edge_statements(
+            stated = edge_statements(
                 plan.sources,
                 domain_id,
                 edge_table=_node(store, edge_table(domain_id)),
@@ -803,10 +820,9 @@ async def refresh_edges(
                 link_tables=link_tables,
                 exclusions=plan.exclusions,
                 hub_exclusions=plan.hub_exclusions,
-            ):
-                await store.run(statement)
+            )
             scanned = mentions_table(domain_id)
-            for statement in mention_statements(
+            mentioned = mention_statements(
                 plan.mentions,
                 domain_id,
                 edge_table=_node(store, edge_table(domain_id)),
@@ -815,8 +831,8 @@ async def refresh_edges(
                 link_tables=link_tables,
                 exclusions=plan.exclusions,
                 hub_exclusions=plan.hub_exclusions,
-            ):
-                await store.run(statement)
+            )
+            await store.publish([*stated, *mentioned])
         gone = book.edge_fed - plan.domains if only is None else set()
         for domain_id in sorted(gone):
             table = edge_table(domain_id)
