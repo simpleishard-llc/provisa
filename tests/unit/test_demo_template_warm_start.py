@@ -292,6 +292,7 @@ _NOT_ORG_SCHEMA_DDL = {
     "api/_ontology_quality_views.py": "built-in views every runtime build makes again (startup_seed._seed_view)",
     "api/_pg_catalog_views.py": "built-in views every runtime build makes again (startup_seed._seed_view)",
     "api/startup_seed.py": "built-in views every runtime build makes again (startup_seed._seed_view)",
+    "api/view_commands.py": "names the provisa.create_view system command; a model edit, no DDL",
     "core/schema_create.py": "creates the schema its caller names, under a lock; no table",
     "core/schema_admin.py": "the platform plane, never an org's schema",
     "core/boot_lock.py": "the platform plane's boot lock",

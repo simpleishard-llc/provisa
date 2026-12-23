@@ -7,6 +7,52 @@ use pyo3::prelude::*;
 #[cfg(unix)]
 pub use here::PyAdapter;
 
+/// Where this worker counts each role's requests a second (REQ-369, REQ-2404): Python's middleware
+/// and the adapter in one count. Saved to the shared store by Python in the background.
+#[pyclass(name = "Rates", module = "provisa._encoders.http_graphql", frozen)]
+pub struct PyRates(pub std::sync::Arc<crate::rate::Rates>);
+
+#[pymethods]
+impl PyRates {
+    #[new]
+    fn new() -> Self {
+        Self(std::sync::Arc::default())
+    }
+
+    /// Admits one request of `key` when fewer than `limit` were within `window_s`: whether it was,
+    /// and when it was not the seconds until there is room.
+    fn allow(&self, key: &str, limit: u32, window_s: f64) -> PyResult<(bool, f64)> {
+        Ok(match self.0.allow(key, limit, window_s, clock()?) {
+            Ok(_) => (true, 0.0),
+            Err(wait) => (false, wait),
+        })
+    }
+
+    /// The time it was taken at, and each bucket asked of lately: its key, its window, the
+    /// requests admitted here that the shared store has not confirmed, and those it is to let go,
+    /// each as its time and its number.
+    #[allow(clippy::type_complexity)]
+    fn take(&self) -> PyResult<(f64, Vec<(String, f64, Vec<(f64, u64)>, Vec<(f64, u64)>)>)> {
+        let at = clock()?;
+        let pairs = |stamps: Vec<crate::rate::Stamp>| stamps.into_iter().map(|s| (s.at, s.id)).collect();
+        let taken = self.0.take(at).into_iter();
+        Ok((at, taken.map(|u| (u.key, u.window, pairs(u.stamps), pairs(u.withdrawn))).collect()))
+    }
+
+    /// The shared store was given the requests numbered `saved`, let go those numbered `removed`,
+    /// and then held `total` requests of `key` within its window, the oldest at `oldest`.
+    #[pyo3(signature = (key, saved, removed, total, oldest))]
+    fn settle(&self, key: &str, saved: Vec<u64>, removed: Vec<u64>, total: usize, oldest: Option<f64>) -> PyResult<()> {
+        self.0.settle(key, &saved, &removed, total, oldest, clock()?);
+        Ok(())
+    }
+}
+
+/// The time requests are counted at; a system clock before 1970 is raised by name.
+fn clock() -> PyResult<f64> {
+    crate::rate::now().map_err(|error| pyo3::exceptions::PyRuntimeError::new_err(error.to_string()))
+}
+
 /// Windows has no listener for an adapter to answer on.
 #[cfg(not(unix))]
 #[pyclass(name = "Adapter", module = "provisa._encoders.http_graphql", frozen)]
@@ -38,9 +84,10 @@ mod here {
     use pyo3::types::{PyBytes, PyList};
     use tokio::sync::mpsc;
 
+    use super::PyRates;
     use crate::{
         json, Adapter, Ask, Cached, Cancel, Connection, Connections, Encoder, Fault, Field, Front, HitHeaders, Org,
-        Part, Pending, Reads, Recorder, Run, Said, Secured, Seen, Served, Started, Statements, Tracer,
+        Part, Pending, Rate, Reads, Recorder, Run, Said, Secured, Seen, Served, Started, Statements, Tracer,
         Unwritten, Writing,
     };
 
@@ -113,7 +160,7 @@ mod here {
             self.lender.get().0.closed()
         }
 
-        fn lend(self: Arc<Self>) -> crate::front::Lending {
+        fn lend(self: Arc<Self>) -> crate::core::Lending {
             Box::pin(async move {
                 let lender = &self.lender.get().0;
                 let grant = match lender.line_up().ok()? {
@@ -545,6 +592,10 @@ mod here {
                 (false, _) => b"null",
             }
         }
+
+        fn is_list(&self) -> bool {
+            self.field.is_list()
+        }
     }
 
     impl Writing for Writer {
@@ -697,6 +748,11 @@ mod here {
         }
     }
 
+    /// The role's requests a second: the bucket it is counted in, and its limit.
+    fn rated(rate: Option<(String, u32)>) -> Option<Rate> {
+        rate.map(|(bucket, limit)| Rate { bucket: bucket.into(), limit })
+    }
+
     /// One org's kept reads.
     #[pyclass(name = "Org", module = "provisa._encoders.http_graphql", frozen)]
     pub struct PyOrg(Arc<Org>);
@@ -719,12 +775,12 @@ mod here {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
             json::body(body)
                 .and_then(|body| Ask::of(&headers, body))
-                .is_some_and(|ask| self.0.holds(&ask, role.or(ask.roles).unwrap_or_default()))
+                .is_some_and(|ask| self.0.holds(&ask, role.or(ask.headers.roles).unwrap_or_default()))
         }
 
         /// `valid_until`: seconds since the epoch at which the plan is not served any more (the
         /// first replica it reads that its age makes stale for the reader); None: never.
-        #[pyo3(signature = (adapter, headers, body, role, bound, fields, *, epochs, source_id, pool, valid_until, role_limit_ms, record, queue, trace))]
+        #[pyo3(signature = (adapter, headers, body, role, bound, fields, *, epochs, source_id, pool, valid_until, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep(
             &self,
@@ -740,6 +796,7 @@ mod here {
             pool: &str,
             valid_until: Option<f64>,
             role_limit_ms: Option<u64>,
+            rate: Option<(String, u32)>,
             record: Option<Py<PyAny>>,
             queue: &PyQueue,
             trace: Option<Py<PyAny>>,
@@ -780,19 +837,20 @@ mod here {
                 role_limit_ms,
                 served: Served {
                     reads: Reads::Fields(fields),
+                    rate: rated(rate),
                     recorder: recorder(py, queue, record)?,
                     tracer: tracer(adapter, trace),
                 },
                 bytes,
             };
             // An unsecured caller's role is the header it sent; a resolved one's is its principal's.
-            let role = role.or(ask.roles).unwrap_or_default();
+            let role = role.or(ask.headers.roles).unwrap_or_default();
             Ok(self.0.keep(&ask, role, bound.into_iter().map(Into::into).collect(), plan))
         }
 
         /// Keeps a read the response cache answers: from `answers`, under the key `entry`. `names`
         /// and `records` are its root fields'.
-        #[pyo3(signature = (adapter, headers, body, role, answers, entry, names, records, *, epochs, role_limit_ms, record, queue, trace))]
+        #[pyo3(signature = (adapter, headers, body, role, answers, entry, names, records, *, epochs, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep_cached(
             &self,
@@ -807,6 +865,7 @@ mod here {
             records: Vec<Option<Py<PyAny>>>,
             epochs: &PyEpochs,
             role_limit_ms: Option<u64>,
+            rate: Option<(String, u32)>,
             record: Option<Py<PyAny>>,
             queue: &PyQueue,
             trace: Option<Py<PyAny>>,
@@ -830,12 +889,13 @@ mod here {
                             .map(|record| recorder(py, queue, record))
                             .collect::<PyResult<_>>()?,
                     }),
+                    rate: rated(rate),
                     recorder: recorder(py, queue, record)?,
                     tracer: tracer(adapter, trace),
                 },
                 bytes: CACHED_BYTES + body.len(),
             };
-            let role = role.or(ask.roles).unwrap_or_default();
+            let role = role.or(ask.headers.roles).unwrap_or_default();
             Ok(self.0.keep(&ask, role, Vec::new(), plan))
         }
 
@@ -862,12 +922,13 @@ mod here {
         origin_headers: (Vec<u8>, Vec<u8>),
         hit_headers: HitParts,
         access_log: bool,
+        rates: Arc<crate::rate::Rates>,
     }
 
     #[pymethods]
     impl PyFront {
         #[new]
-        #[pyo3(signature = (orgs, *, home, secured, anonymous, timeout_s, batch_rows, dated, headers, origin_headers, hit_headers, access_log))]
+        #[pyo3(signature = (orgs, *, home, secured, anonymous, timeout_s, batch_rows, dated, headers, origin_headers, hit_headers, access_log, rates))]
         #[allow(clippy::too_many_arguments)]
         fn new(
             orgs: Vec<(Py<PyOrg>, u64)>,
@@ -881,6 +942,7 @@ mod here {
             origin_headers: (Vec<u8>, Vec<u8>),
             hit_headers: HitParts,
             access_log: bool,
+            rates: &PyRates,
         ) -> PyResult<Self> {
             let timeout = seconds("timeout_s", timeout_s)?;
             let (home, anonymous) = (home.into(), anonymous.into());
@@ -896,6 +958,7 @@ mod here {
                 origin_headers,
                 hit_headers,
                 access_log,
+                rates: rates.0.clone(),
             })
         }
     }
@@ -960,6 +1023,7 @@ mod here {
                     HitHeaders { own: [a.into(), b.into()], to_origin: [c.into(), d.into(), e.into()] }
                 },
                 access_log: front.access_log,
+                rates: front.rates.clone(),
             }));
         }
 
@@ -1050,6 +1114,10 @@ mod here {
 
         fn take_egress(&self) -> HashMap<String, u64> {
             self.0.take_egress().into_iter().map(|(org, bytes)| (org.to_string(), bytes)).collect()
+        }
+
+        fn take_answered(&self) -> Vec<(String, String)> {
+            self.0.take_answered().into_iter().map(|(org, source)| (org.to_string(), source.to_string())).collect()
         }
 
         #[getter]
@@ -1146,12 +1214,14 @@ mod here {
                 let lined = Lined { line: line.clone(), reader: Arc::new(py.None()) };
                 let started = lined.start(Vec::new(), Instant::now() + Duration::from_secs(30)).expect("the line is open");
                 let (run, mut parts) = (started.run, started.parts);
-                // Told on the listener's thread while Python holds the GIL here, and never lets it go.
+                // Told on the listener's thread (here one of the module's pool) while Python holds
+                // the GIL here, and never lets it go.
                 let (sent, got) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
+                ops_runtime::submit(move || {
                     let told = run.untaken();
                     sent.send((told, run)).expect("sent");
-                });
+                })
+                .expect("the shared pool takes it");
                 let (told, run) = got.recv_timeout(Duration::from_secs(5)).expect("untaken waited for the GIL");
                 assert!(told, "never taken");
                 assert!(PyLine(line.clone()).take(py, 0.0).expect("take").is_none(), "left in its line");
@@ -1257,6 +1327,7 @@ mod here {
 pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>> {
     let m = PyModule::new(py, name)?;
     m.add_class::<PyAdapter>()?;
+    m.add_class::<PyRates>()?;
     #[cfg(unix)]
     {
         m.add_class::<here::PyField>()?;

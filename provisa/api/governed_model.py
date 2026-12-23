@@ -31,13 +31,14 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
 
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart
 from provisa.core import config_stamp
 from provisa.federation.replica_address import ReplicaRoutes
+from provisa.pgwire.governed_plan import acting_runtime, refused_role
 
 if TYPE_CHECKING:
     from provisa.api.org_runtime import OrgRuntime
@@ -79,6 +80,9 @@ class GovernedModel:
     surfaces: dict[str, RoleSurface | LazySurface] = field(default_factory=dict)
     # REQ-1677: role id → [role, parent, grandparent, …], the chain folded into the build.
     role_chains: dict[str, list[str]] = field(default_factory=dict)
+    # REQ-2077 (amended 2026-12-21): a role of this build sets inactivity_days, the one reader of a
+    # grant's use. With the query audit log off, a grant's use is recorded only while one does.
+    inactivity_rule: bool = False
     # meta-role id → the held roles it acts as (security/meta_role.py), this generation.
     meta_roles: dict = field(default_factory=dict)
     # meta-role id -> the derived roles it was named with (REQ-2057), which enter its grants only.
@@ -325,8 +329,6 @@ def on_model_read_now(state: Any) -> Iterator[None]:
     """Do this work on the model it reads now, to its end: every part it reads from ``state``, and
     sets on it, is that model's, whatever is put in force meanwhile. A state that routes nothing
     (one made for one org) holds its model itself."""
-    from provisa.pgwire.governed_plan import acting_runtime
-
     runtime = acting_runtime(state)
     if runtime is state:
         yield
@@ -335,29 +337,57 @@ def on_model_read_now(state: Any) -> Iterator[None]:
         yield
 
 
-@contextmanager
 def governed_on(
     state: Any, surface: RoleSurface, role_id: str, statement: str = "", runtime: Any = None
-) -> Iterator[None]:
+) -> AbstractContextManager[None]:
     """Do this work on the model ``surface`` was built for: every part read from ``state`` in it
     is that model's, whatever is in force by then, and so is the key of everything it keeps
     (``AppState.schema_boot_id``). A role the model in force no longer has is refused, and the
     refusal recorded for ``statement``, the request's text (REQ-1386). A surface no build made
     (``RoleSurface.model``) is governed by the state it is read with. ``runtime``: the bound org's,
-    where the caller has resolved it (REQ-2403); None: it is resolved here."""
-    from provisa.pgwire.governed_plan import acting_runtime, refused_role
+    where the caller has resolved it (REQ-2403); None: it is resolved here.
 
-    if runtime is None:
-        runtime = acting_runtime(state)
-    if surface.model is None or runtime is state:
-        if role_id not in runtime.roles:
-            raise refused_role(state, role_id, statement)
-        yield
-        return
-    with runtime.reading(surface.model):
+    Work already bound to that model (a later stage of the same request) is not bound again: the
+    role is checked against the model in force on every entry all the same (REQ-2396)."""
+    return _GovernedOn(state, surface, role_id, statement, runtime)
+
+
+class _GovernedOn:
+    """:func:`governed_on`, entered once. A class, not a generator: it is entered by every stage
+    of every read (REQ-2396)."""
+
+    __slots__ = ("_state", "_surface", "_role_id", "_statement", "_runtime", "_bound")
+
+    def __init__(
+        self, state: Any, surface: RoleSurface, role_id: str, statement: str, runtime: Any
+    ) -> None:
+        self._state = state
+        self._surface = surface
+        self._role_id = role_id
+        self._statement = statement
+        self._runtime = runtime
+        self._bound: AbstractContextManager[None] | None = None
+
+    def __enter__(self) -> None:
+        state, model, role_id = self._state, self._surface.model, self._role_id
+        runtime = acting_runtime(state) if self._runtime is None else self._runtime
+        if model is None or runtime is state:
+            if role_id not in runtime.roles:
+                raise refused_role(state, role_id, self._statement)
+            return
+        held = runtime._bound_here()
+        if held is None or held.builds or held.model is not model:
+            bound = runtime.reading(model)
+            bound.__enter__()
+            self._bound = bound
         if role_id not in runtime.roles_in_force:
-            raise refused_role(state, role_id, statement)
-        yield
+            self.__exit__(None, None, None)
+            raise refused_role(state, role_id, self._statement)
+
+    def __exit__(self, *exc: Any) -> None:
+        bound, self._bound = self._bound, None
+        if bound is not None:
+            bound.__exit__(*exc)
 
 
 _T = TypeVar("_T")

@@ -1,7 +1,6 @@
 {
   "relationshipsPage": {
     "loading": "正在載入關係…",
-    "title": "關係",
     "filterPlaceholder": "按來源或目標篩選…",
     "closeForm": "關閉表單",
     "addRelationship": "關係",

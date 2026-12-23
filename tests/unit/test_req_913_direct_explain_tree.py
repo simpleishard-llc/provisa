@@ -35,6 +35,7 @@ class _Pools:
 
 def _plan(sql: str, *, analyze: bool | None) -> _Plan:
     return _Plan(
+        approval_asked=False,
         read_table_ids=(),
         route=Route.DIRECT,
         sql=sql,

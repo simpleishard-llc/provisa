@@ -58,7 +58,7 @@
     "relationshipsPairRolledUp": "{{from}} – {{to}}, with narrower terms",
     "relationshipsUnstated": "Term edges no table relationship states",
     "relationshipsNoEntityEdges": "Term edges between entities with no entity edges",
-    "relationshipsWaiting": "Table relationships waiting on term approval",
+    "relationshipsWaiting": "Table relationships whose tables' terms are still drafts",
     "relationshipsProposed": "Proposed term edges to confirm",
     "relationshipsKeyed": "Keyed entities, never suspicious",
     "relationshipsScheduled": "Findings at the scheduled run of {{when}}",
@@ -89,6 +89,15 @@
     "bulkAcceptUndo": "Undo",
     "bulkAcceptTitle": "Accept suggested term edges",
     "bulkAcceptEdge": "Term edge",
-    "bulkAcceptCovers": "Relationships"
+    "bulkAcceptCovers": "Relationships",
+    "crosswalkTitle": "Refused cross-reference rows",
+    "crosswalkCount": "Rows not linked",
+    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, system {{system}}, key {{key}}",
+    "crosswalkReason": {
+      "no_golden_id": "No golden id",
+      "unmapped_system": "No mapping names its source system (golden id {{golden}})",
+      "undecodable_key": "Its key text does not decode into the table's key (golden id {{golden}})",
+      "no_source_row": "No row of the mapped table has this key (golden id {{golden}})"
+    }
   }
 }

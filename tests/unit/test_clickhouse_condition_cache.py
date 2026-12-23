@@ -24,7 +24,7 @@ import pytest
 from clickhouse_connect.driver.models import SettingDef
 
 from provisa.executor.drivers.clickhouse import ClickHouseDriver
-from provisa.executor.drivers.clickhouse_condition_cache import (
+from provisa.federation.clickhouse_condition_cache import (
     SETTING,
     ClickHouseConditionCacheForced,
 )

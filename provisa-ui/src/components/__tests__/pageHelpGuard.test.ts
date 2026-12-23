@@ -15,7 +15,8 @@
 // - a docs link to no page of docs/ that mkdocs.yml publishes, or to no section of that page;
 // - an entry whose placement no header of the page draws: "title" needs a PageTitle in the page,
 //   "list" a page of a navigation group, whose list carries it, with no PageTitle, "own" a RoutePageHelp in
-//   the page's own header.
+//   the page's own header. A component shared with Admin may draw its PageTitle only when given a
+//   title (`{title !== undefined && <PageTitle`); a "list" page drawing it passes none.
 
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
@@ -26,6 +27,12 @@ import { docsTargetProblem } from "./docsSite";
 import { PAGE_ROUTES, appComponentFile, drawnFiles } from "./appRoutes";
 
 const ROUTES = PAGE_ROUTES;
+
+/** A PageTitle drawn only when the component is given a title: the Admin tabs that a Context page
+ *  shares without one (maintainer 2026-12-15). */
+const OPTIONAL_TITLE = /\{title !== undefined && <PageTitle[\s>]/g;
+const ANY_TITLE = /<PageTitle[\s>]/g;
+const count = (src: string, re: RegExp) => src.match(re)?.length ?? 0;
 
 describe("page help registry (REQ-2277 rule 8)", () => {
   it("reads the route table", () => {
@@ -64,7 +71,16 @@ describe("page help registry (REQ-2277 rule 8)", () => {
       const titled = has(/<PageTitle[\s>]/);
       if (entry.placement === "title") expect(titled, `${path}: no PageTitle`).toBe(true);
       if (entry.placement === "list") {
-        expect(titled, `${path} has a PageTitle: place its help there`).toBe(false);
+        const sources = files.map((f) => readFileSync(f, "utf8"));
+        const always = sources.some((src) => count(src, ANY_TITLE) > count(src, OPTIONAL_TITLE));
+        expect(always, `${path} has a PageTitle: place its help there`).toBe(false);
+        // A shared tab with an optional title is given none by this page.
+        if (sources.some((src) => count(src, OPTIONAL_TITLE) > 0)) {
+          const page = readFileSync(appComponentFile(component), "utf8");
+          expect(page, `${path} gives its shared tab a title`).not.toMatch(
+            /<[A-Z]\w*Tab\b[^>]*\btitle=/,
+          );
+        }
         const group = activeGroupId(path);
         expect(group, `${path} is in no navigation group with a list`).not.toBeNull();
         expect(group).not.toBe("admin");

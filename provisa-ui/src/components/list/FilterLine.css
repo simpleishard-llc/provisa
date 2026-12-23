@@ -1,0 +1,32 @@
+/* REQ-2277 (amended 2026-12-22): the filter box and its count strip on one line (FilterLine). */
+.filter-line {
+  align-items: center;
+  gap: 0.5rem;
+}
+.search-wrap.filter-line > .search-wrap {
+  flex: 1 1 auto;
+  min-width: var(--page-filter-min, 8rem);
+}
+/* The strip keeps its full width where the line has room; in a narrow column (a list's own filter,
+ * StewardshipSummary) its pills wrap within it, beside the box, rather than overflow. */
+.search-wrap.filter-line > .count-strip {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* In a page header the line takes the filter's middle track. The box keeps the width the header
+ * gives a filter alone (App.css .page-header) and the strip is added after it, so the track is the
+ * line's own width (auto) between two equal side tracks: the line stays centred. The header is the
+ * size container the box's width is read against, as the track's percentages were. */
+.page-header:has(> .filter-line) {
+  container-type: inline-size;
+  /* Side tracks floor at 0 (App.css .page-header): the actions yield, the line does not move. */
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+.page-header > .search-wrap.filter-line {
+  width: auto;
+}
+.page-header > .search-wrap.filter-line > .search-wrap {
+  flex: 0 1 auto;
+  width: clamp(23.5cqw, 100cqw - 49.5rem, (100cqw - 1.5rem) / 3);
+}

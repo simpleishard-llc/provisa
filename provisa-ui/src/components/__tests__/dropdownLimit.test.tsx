@@ -121,3 +121,39 @@ describe("a dropdown of 5,000 options", () => {
     expect(shown[DROPDOWN_LIMIT]).toBe("4900 more options match. Type to narrow the list.");
   });
 });
+
+describe("a dropdown fed more options than it shows", () => {
+  // r520-512789-4: a relationship picker over 333 tables, rendered without `searchable`, showed the
+  // first 100 and gave no way to reach the rest.
+  it("a single select past the limit takes typing even without searchable", async () => {
+    render(<Select label="Pick" data={names} searchable={false} />);
+    const input = screen.getByRole("textbox", { name: "Pick" });
+    expect(input).not.toHaveAttribute("readonly");
+    await userEvent.click(input);
+    await userEvent.type(input, "opt-123");
+    expect(await listed()).toEqual(names.filter((n) => n.includes("opt-123")));
+  });
+
+  it("a multi-select past the limit takes typing even without searchable", async () => {
+    render(<DataMultiSelect label="Many" data={names} onChange={vi.fn()} />);
+    const input = screen.getByRole("textbox", { name: "Many" });
+    expect(input).not.toHaveAttribute("readonly");
+    await userEvent.click(input);
+    await userEvent.type(input, "opt-123");
+    expect(await listed()).toEqual(names.filter((n) => n.includes("opt-123")));
+  });
+
+  it("grouped options are counted across their groups", async () => {
+    const data = [
+      { group: "A", items: names.slice(0, 60) },
+      { group: "B", items: names.slice(60, 120) },
+    ];
+    render(<Select label="Pick" data={data} />);
+    expect(screen.getByRole("textbox", { name: "Pick" })).not.toHaveAttribute("readonly");
+  });
+
+  it("a short list keeps the caller's choice", () => {
+    render(<Select label="Pick" data={names.slice(0, DROPDOWN_LIMIT)} />);
+    expect(screen.getByRole("textbox", { name: "Pick" })).toHaveAttribute("readonly");
+  });
+});

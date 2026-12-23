@@ -35,6 +35,7 @@ from provisa.gql.mistakes import (
     projection_scope_misuse,
     type_name_label,
     undefined_variable,
+    unknown_function,
     variable_misuse,
     yield_rebinding,
 )
@@ -1584,6 +1585,7 @@ def parse_cypher(  # REQ-345, REQ-346, REQ-571
     # and a label that is a table's internal type name is refused naming its served label.
     mistakes = (
         type_name_label(ast, label_map) if label_map is not None else None,
+        unknown_function(ast),
         undefined_variable(ast, label_map),
         variable_misuse(ast),
         yield_rebinding(ast),
@@ -1598,11 +1600,42 @@ def parse_cypher(  # REQ-345, REQ-346, REQ-571
     return ast
 
 
-def writes_in(query: str) -> bool:
+def _names_write_clause(tokens: list[Token]) -> bool:
+    return any(t.type == "IDENT" and t.value.upper() in _WRITE_KEYWORDS for t in tokens)
+
+
+def _calls_write_mode(tokens: list[Token]) -> bool:
+    """Whether a CALL among ``tokens`` names a graph algorithm in its write mode
+    (``gds.<algorithm>.write``, REQ-2448), which sets its result on the graph session's nodes."""
+    for i, token in enumerate(tokens):
+        if token.type != "IDENT" or token.value.upper() != "CALL":
+            continue
+        name = ""
+        for part in tokens[i + 1 :]:
+            # A procedure's name alternates names and dots; anything else ends it.
+            if part.type != "IDENT" and part.value != ".":
+                break
+            if part.type == "IDENT" and name and not name.endswith("."):
+                break
+            name += part.value
+        parts = name.split(".")
+        if len(parts) > 2 and parts[0] == "gds" and parts[-1] == "write":
+            return True
+    return False
+
+
+def has_write_clause(query: str) -> bool:
     """Whether the statement holds a write clause's keyword outside a string (REQ-2176): a read
     holds none, and is then never parsed as a write."""
     tokens, _ = _tokenize(_normalize_legacy_params(query))
-    return any(t.type == "IDENT" and t.value.upper() in _WRITE_KEYWORDS for t in tokens)
+    return _names_write_clause(tokens)
+
+
+def writes_in(query: str) -> bool:
+    """Whether the statement writes, so its graph session is bound for it alone (REQ-2176): it
+    holds a write clause, or calls a graph algorithm in its write mode (REQ-2448)."""
+    tokens, _ = _tokenize(_normalize_legacy_params(query))
+    return _names_write_clause(tokens) or _calls_write_mode(tokens)
 
 
 def parse_cypher_statement(  # REQ-2176, REQ-2135
@@ -1612,14 +1645,18 @@ def parse_cypher_statement(  # REQ-2176, REQ-2135
     MERGE, SET, REMOVE, DELETE) steps of its pipeline. A read parses as parse_cypher parses it."""
     query = _normalize_legacy_params(query)
     tokens, comments = _tokenize(query)
-    if not any(t.type == "IDENT" and t.value.upper() in _WRITE_KEYWORDS for t in tokens):
+    if not _names_write_clause(tokens):
         return parse_cypher(query, label_map)
     refuse_multiple_statements(query)
     refuse_cypher_definition(query)
     try:
-        return _Parser(tokens, query, comments, writes=True).parse()
+        ast = _Parser(tokens, query, comments, writes=True).parse()
     except CypherExprParseError as exc:
         raise CypherParseError(str(exc)) from exc
+    mistake = unknown_function(ast)
+    if mistake is not None:
+        raise CypherParseMistake(mistake.code, str(mistake), **mistake.params)
+    return ast
 
 
 def _parse_statement(query: str) -> CypherAST:

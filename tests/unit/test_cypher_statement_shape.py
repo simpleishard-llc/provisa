@@ -17,6 +17,7 @@ governed statement below is the one kept for that translation."""
 from __future__ import annotations
 
 import asyncio
+import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -25,13 +26,22 @@ import pytest
 from provisa.compiler import sql_rewrite
 from tests.unit import test_cypher_kept_plan as kept
 from tests.unit.test_cypher_kept_plan import _graph_sessions, _no_rebuild  # noqa: F401
+from tests.unit.test_statement_shape import ENGINE
 
 _QUERY = "MATCH (o:Orders) WHERE o.id = {} RETURN o.amount AS amount"
 
 
 def _state():
     state = kept._state()
-    columns = [("id", "integer"), ("amount", "numeric(10,2)"), ("region", "text")]
+    columns = [
+        ("id", "integer"),
+        ("amount", "numeric(10,2)"),
+        ("region", "text"),
+        ("placed", "date"),
+        ("stamp", "timestamp"),
+        ("instant", "timestamptz"),
+        ("ref", "uuid"),
+    ]
     state.schema_build_cache["column_types"] = {
         1: [
             SimpleNamespace(column_name=name, data_type=kind, subtype=None, native_type=None)
@@ -40,6 +50,9 @@ def _state():
     }
     for ctx in (state.contexts["analyst"], state.contexts["admin"]):
         ctx.aggregate_columns = {1: columns}
+    # The table's source, whose kind says how it reads a date or a timestamp (REQ-1877).
+    state.tables = [{"id": 1, "source_id": "pg"}]
+    state.source_types = {"pg": "postgresql"}
     return state
 
 
@@ -47,7 +60,8 @@ def _state():
 def pipe(monkeypatch):
     real = sql_rewrite.make_semantic_sql
     state = _state()
-    state.federation_engine = SimpleNamespace()
+    # An engine that compares a bound moment as its source does (REQ-1877).
+    state.federation_engine = ENGINE
     made = kept._Pipeline(monkeypatch, state)
     monkeypatch.setattr(sql_rewrite, "make_semantic_sql", real)
     monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", MagicMock(return_value=[]))
@@ -251,3 +265,113 @@ async def test_a_translation_made_with_a_replaced_context_answers_no_later_reque
     assert done and pipe.translate.call_count == 2
     await _bolt(pipe, _QUERY.format(1), {})
     assert pipe.translate.call_count == 2
+
+
+# -- a date or a timestamp is a value too (REQ-1877, amended 2026-12-14) -------------------------
+
+_ID = "550e8400-e29b-41d4-a716-44665544000{}"
+
+
+@SURFACES
+@pytest.mark.parametrize(
+    ("where", "values", "bound"),
+    [
+        (
+            "o.placed = '{}'",
+            ["2024-01-01", "2024-01-02", "2024-01-03"],
+            [datetime.date(2024, 1, 2), datetime.date(2024, 1, 3)],
+        ),
+        # A date against a timestamp: its midnight. A date and time with no offset the translator
+        # writes as a TIMESTAMP cast (REQ-409) and a parameter as none: its proof keeps it per text.
+        (
+            "o.stamp > '{}'",
+            ["2024-01-01", "2024-01-02", "2024-01-03"],
+            [datetime.datetime(2024, 1, 2), datetime.datetime(2024, 1, 3)],
+        ),
+    ],
+)
+async def test_a_date_is_bound_as_its_column_s_type(pipe, send, where, values, bound):
+    """Bound as its column's own type, never as its text."""
+    for value in values:
+        await send(pipe, f"MATCH (o:Orders) WHERE {where.format(value)} RETURN o.id", {})
+    assert pipe.translate.call_count == 2
+    params = [list(params or ()) for _sql, params in pipe.governed[1:]]
+    assert params == [[value] for value in bound]
+    assert all(type(p[0]) is type(value) for p, value in zip(params, bound))
+
+
+@SURFACES
+@pytest.mark.parametrize(
+    ("where", "values"),
+    [
+        (
+            "o.instant >= '{}'",
+            ["2024-01-01 10:00:00+05", "2024-01-01T01:00:00Z", "2024-01-01 02:00:00+00:00"],
+        ),
+        ("o.ref = '{}'", [_ID.format(1), _ID.format(2), _ID.format(3)]),
+        # A date and time with no offset: the translator writes it as a TIMESTAMP cast (REQ-409)
+        # and a parameter as none, so its proof keeps it per text.
+        (
+            "o.stamp > '{}'",
+            ["2024-01-01 10:00:00", "2024-01-02 10:00:00", "2024-01-03 10:00:00"],
+        ),
+    ],
+)
+async def test_an_instant_or_a_uuid_stays_in_the_text(pipe, send, where, values):
+    """Not every engine's driver binds a uuid or an aware datetime yet: each statement is
+    translated on its own text, and none binds the value it writes. One more translation, with
+    the values lifted, finds no column they decide nothing in, and keeps the shape per text."""
+    for value in values:
+        await send(pipe, f"MATCH (o:Orders) WHERE {where.format(value)} RETURN o.id", {})
+    assert pipe.translate.call_count == len(values) + 1
+    assert [list(params or ()) for _sql, params in pipe.governed] == [[] for _ in values]
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "o.placed = '2024-01-0{}'",
+        "o.placed <= '2024-01-0{} 10:00:00'",
+        "o.stamp > '2024-01-01 1{}:00:00'",
+        "o.stamp < '2024-01-01 1{}:00:00+05'",
+        "o.instant >= '2024-01-01 0{}:00:00+05'",
+        "o.instant >= '2024-01-01 0{}:00:00'",
+        "o.ref = '550e8400-e29b-41d4-a716-44665544000{}'",
+        "o.placed IN ['2024-01-0{}', '2024-01-03']",
+    ],
+)
+async def test_a_moment_s_rows_are_its_text_s(pipe, where):
+    """Each statement the pipeline is handed, run on DuckDB in a session not on UTC, answers as
+    the statement of its own text does."""
+    from tests.unit.test_statement_shape import _duck
+
+    db = _duck()
+
+    def answered(sql, params):
+        try:
+            return sorted(map(str, db.execute(sql, list(params or ())).fetchall()))
+        except Exception as refused:  # noqa: BLE001 -- compared: a refusal is the text's own too
+            return type(refused).__name__
+
+    texts = [f"MATCH (o:Orders) WHERE {where.format(v)} RETURN o.id" for v in (1, 2, 3, 4, 1)]
+    for text in texts:
+        await _bolt(pipe, text, {})
+    by_shape = [answered(sql, params) for sql, params in pipe.governed]
+    for text, rows in zip(texts, by_shape):
+        pipe.state.schema_version += 1  # nothing kept: translated on its own text
+        await _bolt(pipe, text, {})
+        assert answered(*pipe.governed[-1]) == rows, text
+
+
+@SURFACES
+async def test_a_table_of_an_untyped_source_fails_the_request(pipe, send):
+    """REQ-1877: a published table whose source has no known kind breaks the guarantee the build
+    gives every reader; the request that reads the statement's values fails, naming it, as it does
+    on every surface, and is never planned on its own text in silence."""
+    from provisa.pgwire.statement_shape import UntypedSource
+
+    pipe.state.tables.append({"id": 99, "source_id": "gone"})
+    await send(pipe, _QUERY.format(1), {})  # the first is planned on its own text, unread
+    for value in (2, 3):
+        with pytest.raises(UntypedSource, match=r"99 \(source 'gone'\)"):
+            await send(pipe, _QUERY.format(value), {})

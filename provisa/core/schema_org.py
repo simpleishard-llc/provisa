@@ -1191,6 +1191,9 @@ entities = Table(
     # REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): the entity's alias lists,
     # each [{table_id, canonical_column, alias_column, score_column, cutoff}] of one table.
     Column("alias_lists", JSON, nullable=False, server_default="[]"),
+    # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the entity's
+    # cross-reference adapters (provisa.entities.crosswalk_store).
+    Column("crosswalks", JSON, nullable=False, server_default="[]"),
     CheckConstraint("kind IN ('resolved', 'keyed')", name="entities_kind_check"),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(
@@ -3800,6 +3803,21 @@ access_review_rows = Table(
         "source IN ('provisa', 'identity_provider')", name="access_review_rows_source_check"
     ),
     UniqueConstraint("review_id", "user_id", "role_id", "domain_id"),
+)
+
+# REQ-2425: pins, each person's favorites. See the matching block in schema.sql.
+pins = Table(
+    "pins",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=True),
+    Column("user_id", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("label", Text, nullable=False),
+    Column("language", Text),
+    Column("text", Text),
+    Column("object_id", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Index("pins_user", "user_id"),
 )
 
 # REQ-2411: shared channels, their members, invitations and posts. See the matching block in

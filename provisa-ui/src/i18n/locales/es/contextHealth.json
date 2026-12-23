@@ -63,7 +63,7 @@
     "relationshipsPairRolledUp": "{{from}} – {{to}}, con términos más específicos",
     "relationshipsUnstated": "Aristas de término que ninguna relación de tabla establece",
     "relationshipsNoEntityEdges": "Aristas de término entre entidades sin aristas de entidad",
-    "relationshipsWaiting": "Relaciones de tabla en espera de aprobación del término",
+    "relationshipsWaiting": "Relaciones de tabla cuyos términos de tabla siguen siendo borradores",
     "relationshipsProposed": "Aristas de término propuestas por confirmar",
     "relationshipsKeyed": "Entidades por clave, nunca sospechosas",
     "relationshipsScheduled": "Hallazgos en la ejecución programada del {{when}}",
@@ -94,6 +94,15 @@
     "bulkAcceptUndo": "Deshacer",
     "bulkAcceptTitle": "Aceptar aristas de término sugeridas",
     "bulkAcceptEdge": "Arista de término",
-    "bulkAcceptCovers": "Relaciones"
+    "bulkAcceptCovers": "Relaciones",
+    "crosswalkTitle": "Filas de referencias cruzadas rechazadas",
+    "crosswalkCount": "Filas no vinculadas",
+    "crosswalkRow": "{{entity}} en {{domain}}: {{table}}, sistema {{system}}, clave {{key}}",
+    "crosswalkReason": {
+      "no_golden_id": "Sin ID dorado",
+      "unmapped_system": "Ninguna asignación indica su sistema de origen (ID dorado {{golden}})",
+      "undecodable_key": "Su texto de clave no se decodifica en la clave de la tabla (ID dorado {{golden}})",
+      "no_source_row": "Ninguna fila de la tabla asignada tiene esta clave (ID dorado {{golden}})"
+    }
   }
 }

@@ -203,11 +203,11 @@ def _paths(steps: list[Any]) -> set[str]:
 def split_of(statement: str) -> Split | None:
     """The statement as its first write and the rest after it; None when it writes nothing or
     its first write ends it."""
-    from provisa.cypher.parser import parse_cypher_statement, writes_in
+    from provisa.cypher.parser import parse_cypher_statement, has_write_clause
     from provisa.ephemeral.props import prop_items
     from provisa.gql.ir import CreateClause, DeleteClause, MergeClause, RemoveClause, SetClause
 
-    if not writes_in(statement):
+    if not has_write_clause(statement):
         return None
     ast = parse_cypher_statement(statement)
     pipeline: list[Any] = list(ast.pipeline)  # its write clauses among its steps
@@ -542,7 +542,7 @@ async def write_then_read(
     """Do ``statement`` when a write in it is followed by more: the head by ``head``, the rest
     over its rows through ``again`` (the seam: a later write), else ``run_read``. None when no
     write is followed by more, or the head is the governed path's."""
-    from provisa.cypher.parser import writes_in
+    from provisa.cypher.parser import has_write_clause
 
     split = split_of(statement)
     if split is None:
@@ -557,7 +557,7 @@ async def write_then_read(
     session.extensions[_FLAG] = True
     try:
         later = await again(tail, values)
-        if later is None and writes_in(tail):
+        if later is None and has_write_clause(tail):
             await run_write(tail, values)
             answer = Answered([], [], {})
         elif later is None:

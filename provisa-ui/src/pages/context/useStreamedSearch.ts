@@ -9,21 +9,26 @@
 // permission from the copyright holder.
 
 // REQ-2282 (SEARCH STREAMS BY DATABASE): a search as the Search page shows it while its sources
-// answer. Each source's results join one list ranked by score; once results are shown, those that
-// arrive later wait until the reader shows them, so no row being read moves. Cancel keeps what is
-// shown and names the sources that had not answered as not searched, and closing the request stops
-// their statements.
+// answer. Each source's results are added to the end of the one list as they arrive, all of them, so
+// no row shown moves (SCORE IS A COLUMN); those that arrive while the reader is using the page are
+// added once the reader is quiet (ADDED ONLY WHEN THE READER IS QUIET). Cancel keeps what has
+// arrived and names the sources that had not answered as not searched, and closing the request
+// stops their statements.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ranked,
   SearchCut,
   streamSearch,
+  type Correction,
   type NotSearched,
   type SearchAsk,
   type SearchHit,
   type SearchSource,
 } from "../../api/searchText";
+
+/** REQ-2282 (ADDED ONLY WHEN THE READER IS QUIET): how long the reader must have left the page
+ *  alone before results are added to a list already shown. */
+const QUIET_MS = 1000;
 
 /** Why a source was not searched: the reader cancelled, or the answer ended before it did. */
 export type UnfinishedReason = "cancelled" | "ended";
@@ -34,14 +39,16 @@ export interface UnfinishedSource {
 }
 
 export interface StreamedSearch {
-  /** The results shown, best first. */
+  /** The results shown, in the order they were added. */
   hits: SearchHit[];
-  /** How many results the waiting ones would add to the list. */
-  waiting: number;
-  /** Ranks the waiting results into the list. */
-  showWaiting: () => void;
+  /** Results have arrived that are added once the reader is quiet. */
+  adding: boolean;
+  /** To be told of everything the reader does on the page: scrolls, clicks, types, hovers, selects. */
+  onActivity: () => void;
   /** The columns not searched, with the server's reasons. */
   notSearched: NotSearched[];
+  /** The words of the question searched for as names close to them as well (REQ-2282). */
+  corrected: Correction[];
   /** The sources that never answered. */
   unfinished: UnfinishedSource[];
   /** The sources still searching; null before the search has said which it searches. */
@@ -55,8 +62,10 @@ export interface StreamedSearch {
 interface Held {
   of: string;
   hits: SearchHit[];
-  held: SearchHit[];
+  /** Arrived, and added to `hits` once the reader is quiet. */
+  arrived: SearchHit[];
   notSearched: NotSearched[];
+  corrected: Correction[];
   unfinished: UnfinishedSource[];
   running: SearchSource[] | null;
   state: StreamedSearch["state"];
@@ -66,14 +75,13 @@ interface Held {
 const fresh = (of: string): Held => ({
   of,
   hits: [],
-  held: [],
+  arrived: [],
   notSearched: [],
+  corrected: [],
   unfinished: [],
   running: null,
   state: "searching",
 });
-
-const ids = (hits: readonly SearchHit[]) => new Set(hits.map((h) => h.id));
 
 /** `h` with the sources still running named as not searched, for `reason`. */
 const unanswered = (h: Held, reason: UnfinishedReason): Held => ({
@@ -108,16 +116,18 @@ export function useStreamedSearch(
             ...h,
             running: message.sources,
             notSearched: [...h.notSearched, ...message.answer.notSearched],
+            // The server says which words it corrected before any source answers.
+            corrected: message.answer.corrected,
           }));
           return;
         case "source":
           update((h) => {
-            const shown = h.hits.length === 0 && h.held.length === 0;
+            // Nothing shown yet: there is no list the reader could be using.
+            const first = h.hits.length === 0;
             return {
               ...h,
-              // Nothing shown yet: nothing being read moves.
-              hits: shown ? ranked([], message.answer.hits) : h.hits,
-              held: shown ? h.held : [...h.held, ...message.answer.hits],
+              hits: first ? message.answer.hits : h.hits,
+              arrived: first ? h.arrived : [...h.arrived, ...message.answer.hits],
               notSearched: [...h.notSearched, ...message.answer.notSearched],
               running: message.remaining,
             };
@@ -155,21 +165,41 @@ export function useStreamedSearch(
     controller.abort();
   }, [of]);
 
-  const showWaiting = useCallback(
-    () => setHeld((h) => (h === null ? h : { ...h, hits: ranked(h.hits, h.held), held: [] })),
-    [],
-  );
+  const lastActivity = useRef(-Infinity);
+  const onActivity = useCallback(() => {
+    lastActivity.current = performance.now();
+  }, []);
+  const adding = held !== null && held.arrived.length > 0;
+  // Whatever has become of the search: what arrived before it was cancelled or failed is added too.
+  useEffect(() => {
+    if (!adding) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const wait = () => {
+      const left = lastActivity.current + QUIET_MS - performance.now();
+      timer = setTimeout(
+        () => {
+          if (performance.now() - lastActivity.current < QUIET_MS) wait();
+          else
+            setHeld((h) =>
+              h === null ? h : { ...h, hits: [...h.hits, ...h.arrived], arrived: [] },
+            );
+        },
+        Math.max(0, left),
+      );
+    };
+    wait();
+    return () => clearTimeout(timer);
+  }, [adding]);
 
   if (of === null) return null;
   // Asked, and not answered at all yet.
   const now = held === null || held.of !== of ? fresh(of) : held;
-  const shown = ids(now.hits);
-  const waiting = ranked(now.hits, now.held).filter((h) => !shown.has(h.id)).length;
   return {
     hits: now.hits,
-    waiting,
-    showWaiting,
+    adding: now.arrived.length > 0,
+    onActivity,
     notSearched: now.notSearched,
+    corrected: now.corrected,
     unfinished: now.unfinished,
     running: now.running,
     state: now.state,

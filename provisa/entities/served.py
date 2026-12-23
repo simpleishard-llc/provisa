@@ -32,7 +32,7 @@ grounded tables and the hubs, through each domain's link table as the junction
 ``hub_key``, by the ids the registered views hold in that build.
 """
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-1375
 
 from __future__ import annotations
 
@@ -217,6 +217,35 @@ def entity_view(kind: str, key: str) -> ServedTable:
     return _MAKERS[kind](key)
 
 
+def technical_columns(view: ServedTable) -> Any:
+    """REQ-2281 (amended 2026-12-21, ENTITY MACHINERY IS TECHNICAL): the tags the entity build
+    supplies for ``view``: technical on each of its columns, so none reaches or seeds a term. The
+    view itself keeps no tag: its entity's Class term labels the hub."""
+    from provisa.core.ontology_exclusion import EXCLUDING_TAG
+    from provisa.core.registration_tags import SuppliedTags
+
+    return SuppliedTags(columns={name: (EXCLUDING_TAG,) for name, _ in view.columns})
+
+
+def supplied_tags(table: Any, manifest: Any) -> Any:  # a Table being registered; no code: None
+    """The derived source's ``supplied_tags`` hook (REQ-1375, SOURCE-SUPPLIED TAGS): an entity
+    view's (:func:`technical_columns`), applied at its first registration before its columns'
+    glossary refs, so they derive no term from the moment they are registered. Any other table of
+    the derived source (a person's view) is supplied none."""
+    from provisa.core.registration_tags import SuppliedTags
+
+    view = view_of(
+        {
+            "source_id": table.source_id,
+            "schema_name": table.schema_name,
+            "table_name": table.table_name,
+            "domain_id": table.domain_id,
+            "alias": table.alias,
+        }
+    )
+    return SuppliedTags() if view is None else technical_columns(view)
+
+
 def is_entity_view(row: Mapping[str, Any]) -> bool:
     """Whether the registered table ``row`` is an entity view."""
     return row.get("source_id") == DERIVED_SOURCE_ID and row.get("schema_name") == VIEW_SCHEMA
@@ -240,6 +269,23 @@ def view_of(row: Mapping[str, Any]) -> ServedTable | None:
         view = entity_view(kind, key)
         return view if view.table_name == name else None
     return None
+
+
+#: The name a generated relationship's junction is known to a client by, per junction kind.
+_JUNCTION_NAMES = {LINKS: LINK_TABLE, EDGES: EDGE_TABLE}
+
+
+def junction_name(schema_name: str, registered_name: str) -> str:
+    """The name a client knows a relationship's junction by (REQ-1586, REQ-2281): a domain's link
+    or edge view by its kind's model name (``entity_links``, ``entity_edges``), the same for every
+    domain, never the stored name it is registered under; any other junction by its registered
+    name. The Entities page tells an entity edge from any other relationship by it
+    (provisa-ui/src/api/entityInstances.ts)."""
+    if schema_name == VIEW_SCHEMA:
+        for kind, name in _JUNCTION_NAMES.items():
+            if registered_name.startswith(f"entity_{kind}__"):
+                return name
+    return registered_name
 
 
 def served_ids(tables: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], int]:

@@ -55,6 +55,20 @@ def reading_s() -> int:
     return math.ceil(request_timeout_for("graphql"))
 
 
+#: What each of an entry's reads says (``audit.provenance.read_from``): an entry whose reads lack
+#: one was written before its record said it, and is a MISS (REQ-1920).
+_READ_PARTS = frozenset({"region", "replicas", "views", "in_memory"})
+
+
+def _said_whole(reads: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``reads``, each saying every part a record of it names; a KeyError for one that does not."""
+    for read in reads:
+        missing = _READ_PARTS - read.keys()
+        if missing:
+            raise KeyError(f"a kept read without {sorted(missing)}")
+    return reads
+
+
 @dataclass(frozen=True)
 class CachedResult:  # REQ-544
     """A cached query result with metadata."""
@@ -63,9 +77,11 @@ class CachedResult:  # REQ-544
     cached_at: float  # unix timestamp
     ttl: int  # seconds
     # For each statement the entry answers (a GraphQL answer's root fields in order; one for every
-    # other entry), what its rows were read from -- the region whose data it was, the replicas and
-    # the stored views with when each one's build completed -- as it was when the entry was stored
-    # (``audit.provenance.read_from``, REQ-1920). Empty for an entry that is no statement's answer.
+    # other entry), what its rows were read from -- the region whose data it was, the
+    # replicas and the stored views with when each one's build completed, the tables and views
+    # read from their rows held in memory with when those were read -- as it was when the entry
+    # was stored (``audit.provenance.read_from``, REQ-1920). Empty for an entry that is no
+    # statement's answer.
     reads: Sequence[dict[str, Any]] = ()
     # The key and tenant it was read under (``cache.middleware.check_cache`` sets them on every
     # hit): what its encoded responses are kept beside (REQ-1867, ENCODED RESPONSES).
@@ -254,7 +270,7 @@ class RedisCacheStore(CacheStore):  # REQ-230, REQ-231
                     data=data,
                     cached_at=meta_dict["cached_at"],
                     ttl=meta_dict["ttl"],
-                    reads=meta_dict["reads"],
+                    reads=_said_whole(meta_dict["reads"]),
                 )
             except (RedisError, OSError, ValueError, KeyError):
                 # ValueError/KeyError cover corrupt cached meta (bad JSON / missing field);

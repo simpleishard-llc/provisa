@@ -40,6 +40,9 @@ const PARTY = {
   block_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-12-09T10:00:00Z",
+  // Its class term's domains, as GET /admin/entities lists them (entities_router.py): a whole-org
+  // term, so the navbar's narrowing of the e2e org's domains never hides it (EntitiesPage.tsx).
+  domains: ["*"],
   sources: [],
   hidden_sources: 0,
   scan: SCAN,
@@ -55,6 +58,7 @@ const DETAIL = {
   // A typed alias opens the Aliases fold, where the alias table pickers sit.
   aliases: [{ alias: "bob@old.com", canonical: "bob@new.com", negative: false, reason: null }],
   alias_lists: [],
+  crosswalks: [],
   exclusions: [],
 };
 
@@ -107,7 +111,8 @@ for (const width of [1280, 1900]) {
     });
     await page.route(
       (url) => url.pathname === "/admin/entities",
-      (route) => route.fulfill({ json: { can_create: true, entities: [PARTY] } }),
+      (route) =>
+        route.fulfill({ json: { can_create: true, entities: [{ ...PARTY, domains: [] }] } }),
     );
     await page.route(
       (url) => url.pathname === "/admin/entities/party",

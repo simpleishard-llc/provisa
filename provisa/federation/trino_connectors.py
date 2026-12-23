@@ -288,7 +288,6 @@ _TRINO_JDBC_TYPES: dict[str, str] = {
     "yugabytedb": "postgresql",
     "greenplum": "postgresql",
     "tidb": "mysql",
-    "clickhouse": "clickhouse",
     "redshift": "redshift",
     "databricks": "delta_lake",
     "exasol": "exasol",
@@ -301,6 +300,80 @@ _TRINO_JDBC_TYPES: dict[str, str] = {
 _TRINO_JDBC_EXTRA: dict[str, dict[str, str]] = {
     "clickhouse": {"clickhouse.map-string-as-varchar": "true"},
 }
+
+
+def _condition_cache_off(conn, catalog_name: str) -> dict[str, str]:
+    """The settings that turn ClickHouse's query condition cache off for the catalog
+    ``catalog_name`` (REQ-986): asked of the server through the catalog's own connection, so of the
+    server and user Trino reaches. The server runs a ClickHouse view's filter, which can hold a
+    lambda, on that connection (``clickhouse_condition_cache``)."""
+    import sqlglot.expressions as exp
+
+    from provisa.federation.clickhouse_condition_cache import held, to_send
+
+    asked = held("value").select("readonly", exp.Anonymous(this="version"))
+    passthrough = exp.Dot.build(
+        [
+            exp.to_identifier(catalog_name, quoted=True),
+            exp.to_identifier("system"),
+            exp.Anonymous(
+                this="query",
+                expressions=[
+                    exp.Kwarg(
+                        this=exp.var("query"),
+                        expression=exp.Literal.string(asked.sql("clickhouse")),
+                    )
+                ],
+            ),
+        ]
+    )
+    probe = exp.select("*").from_(
+        exp.Table(this=exp.Anonymous(this="TABLE", expressions=[passthrough]))
+    )
+    cur = conn.cursor()
+    cur.execute(probe.sql("trino"))
+    rows = cur.fetchall()
+    if not rows:  # a server before 25.3: no such cache, and no such setting
+        return {}
+    ((value, readonly, version),) = rows
+    return to_send(value, readonly=bool(int(readonly)), version=version)
+
+
+class TrinoClickHouseConnector(_TrinoJdbcConnector):
+    """A ClickHouse source's catalog, read through the JDBC driver Trino bundles (clickhouse-jdbc
+    0.9 v1) over the HTTP port. The driver sends ``custom_settings`` with every query, so the query
+    condition cache is turned off there (REQ-986); a server that has no such setting refuses its
+    name, so the catalog is made first and asked, and made again with the setting where it holds
+    it."""
+
+    source_type = "clickhouse"
+    trino_connector = "clickhouse"
+    extra_properties = _TRINO_JDBC_EXTRA["clickhouse"]
+
+    def post_create(self, conn, source: Source, catalog_name: str) -> None:
+        from provisa.core.catalog import _escape_sql_string, _validate_identifier, drop_catalog
+        from provisa.federation.clickhouse_condition_cache import ClickHouseConditionCacheForced
+
+        try:
+            sent = _condition_cache_off(conn, catalog_name)
+        except ClickHouseConditionCacheForced:
+            # The catalog just made would read with the cache on: it is not left standing.
+            drop_catalog(conn, source.id, catalog_name=catalog_name)
+            raise
+        if not sent:
+            return
+        props = self.catalog_details(source, catalog_name)
+        custom = ",".join(f"{name}={value}" for name, value in sent.items())
+        props["connection-url"] += f"&custom_settings={custom}"
+        name = _validate_identifier(catalog_name)
+        said = ", ".join(f"\"{k}\" = '{_escape_sql_string(v)}'" for k, v in props.items())
+        drop_catalog(conn, source.id, catalog_name=catalog_name)
+        # REQ-913: writer, SQLGlot reads CREATE CATALOG only as a command; the name is validated
+        # and each property a quoted Trino literal, as create_catalog writes them.
+        statement = f"CREATE CATALOG {name} USING {self.trino_connector} WITH ({said})"
+        cur = conn.cursor()
+        cur.execute(statement)
+        cur.fetchall()
 
 
 class TrinoPgBackedConnector(_TrinoConnector):
@@ -1322,6 +1395,8 @@ def build_trino_connectors() -> list[_TrinoConnector]:
     connectors.extend(
         cls() for cls in (_jdbc_trino(st, tc) for st, tc in _TRINO_JDBC_TYPES.items())
     )
+    # REQ-986: ClickHouse's catalog is the JDBC one, its query condition cache turned off.
+    connectors.append(TrinoClickHouseConnector())
     return connectors
 
 

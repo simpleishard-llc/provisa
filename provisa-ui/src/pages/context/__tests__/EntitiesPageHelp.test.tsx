@@ -145,6 +145,7 @@ const PARTY: EntityDetail = {
   kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [],
   alias_lists: [],
+  crosswalks: [],
   exclusions: [],
 };
 
@@ -158,6 +159,14 @@ beforeEach(() => {
 });
 
 describe("Entities page help", () => {
+  it("draws no page title: its help is at the foot of the section's list", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    render(<EntitiesPage />);
+    expect(await screen.findByTestId("entities-filter")).toBeInTheDocument();
+    expect(screen.queryByTestId("page-title")).toBeNull();
+    expect(PAGE_HELP["/context/entities"].placement).toBe("list");
+  });
+
   it("keeps every explanation behind a (?), none inline (maintainer 2026-12-09, REQ-2281)", async () => {
     const party = { ...PARTY, can_edit: true };
     api.fetchEntities.mockResolvedValue({ can_create: true, entities: [party] });

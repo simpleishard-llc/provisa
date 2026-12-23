@@ -580,7 +580,9 @@ functions:
   description: 'Passages of the reference documents the caller may read that answer question: the
     k nearest, their neighbours, and passages cited by glossary terms the question reaches. Each:
     document, source, section or page, path (its headings from the document down), quote, score,
-    ordinal, parent (the ordinal of the section above it), and how it was reached.'
+    ordinal, parent (the ordinal of the section above it), and how it was reached. Then one row per
+    domain left out of the answer, its name in domain and why in not_searched (its embeddings are not
+    set up yet); both are empty on a passage.'
   domain_id: meta
   kind: query
   impl_kind: builtin
@@ -636,7 +638,9 @@ functions:
   description: 'Prose searched by meaning and by keyword: every natural_language column the caller
     reads (each domain''s library sections included), narrowed to domains and tables (comma-separated
     names, empty for all). One row per hit (domain, table, column, row_key, snippet, score, ranked_by,
-    mentions as JSON), then one per column not searched with its reason in not_searched.'
+    mentions as JSON), then one per column not searched with its reason in not_searched, then one
+    per word of the question also searched as a name close to it, the word in typed and the name in
+    searched_as.'
   domain_id: meta
   kind: query
   impl_kind: builtin
@@ -1290,5 +1294,117 @@ functions:
       name: provisa_remove_relationship
     mcp:
       name: provisa_remove_relationship
+    sparql:
+      exclude: true
+# Views created, changed and removed as the caller, who needs create_view, through the admin
+# mutation the Views page's save sends (api/view_commands.py): registerTable, updateTable,
+# deleteTable (REQ-2447). Granted to developer and sandbox, the standard roles whose own rights name
+# create_view.
+#
+# A view is named by name, registered as the page registers it (source __derived__, schema views,
+# alias name) in the domain domain. sql is its SELECT over the semantic tables; columns, optional,
+# a JSON list of the admin ColumnInput objects by their GraphQL names (name, visibleTo,
+# description, alias, masks, ...): none given, they are read from the SQL. No materialized-view
+# option: a view a command makes is computed on read.
+- name: provisa.create_view
+  description: 'Creates the view name in the domain domain over the SELECT sql, as the caller, who
+    needs create_view, with the checks the Views page''s save runs: a view the build would refuse
+    (a write in its SQL, a table read outside the caller''s domains, a column whose type cannot be
+    settled, a name another table holds) is refused by name before anything is stored. description
+    is optional; columns, optional, a JSON list of column objects ([{"name": "id", "visibleTo":
+    ["analyst"]}]). One row: name, domain, status, and the build''s message and code.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: create_view
+  returns: ''
+  binding:
+    callable: provisa.create_view
+  arguments:
+  - name: name
+    type: text
+  - name: domain
+    type: text
+  - name: sql
+    type: text
+  - name: description
+    type: text
+    default: null
+  - name: columns
+    type: text
+    default: null
+  visible_to:
+  - developer
+  - sandbox
+  language_bindings:
+    graphql:
+      name: provisa_create_view
+    mcp:
+      name: provisa_create_view
+    sparql:
+      exclude: true
+- name: provisa.update_view
+  description: 'Changes the view name, as the caller, who needs create_view: the view as stored
+    with what the call names changed. domain moves it, sql replaces its SELECT, description its
+    description, and each object of columns changes the registered column it names. Checked as the
+    Views page''s edit is and refused by name before anything is stored. One row: name, domain,
+    status, and the build''s message and code.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: update_view
+  returns: ''
+  binding:
+    callable: provisa.update_view
+  arguments:
+  - name: name
+    type: text
+  - name: domain
+    type: text
+    default: null
+  - name: sql
+    type: text
+    default: null
+  - name: description
+    type: text
+    default: null
+  - name: columns
+    type: text
+    default: null
+  visible_to:
+  - developer
+  - sandbox
+  language_bindings:
+    graphql:
+      name: provisa_update_view
+    mcp:
+      name: provisa_update_view
+    sparql:
+      exclude: true
+- name: provisa.remove_view
+  description: 'Removes the view name, as the caller, who needs create_view; one other objects
+    rely on is refused by name, as on the Views page. One row: name, domain, status, and the
+    message and code.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: remove_view
+  returns: ''
+  binding:
+    callable: provisa.remove_view
+  arguments:
+  - name: name
+    type: text
+  visible_to:
+  - developer
+  - sandbox
+  language_bindings:
+    graphql:
+      name: provisa_remove_view
+    mcp:
+      name: provisa_remove_view
     sparql:
       exclude: true

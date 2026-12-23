@@ -48,6 +48,9 @@ const COMPANY = {
   block_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
+  // Its class term's domains, as GET /admin/entities lists them (entities_router.py): a whole-org
+  // term, so the navbar's narrowing of the e2e org's domains never hides it (EntitiesPage.tsx).
+  domains: ["*"],
   sources: [source("tax_id", "identifier", "tax_id"), source("legal_name", "name", null)],
   hidden_sources: 0,
   scan: SCAN,
@@ -85,6 +88,7 @@ const DETAIL = {
   kinds: [{ id: "tax_id", label: "tax_id", numeric: false }],
   aliases: [],
   alias_lists: [],
+  crosswalks: [],
   exclusions: [],
 };
 
@@ -122,7 +126,8 @@ function lastResult(body: string): { success: boolean; message: string } {
 async function entityRoutes(page: Page, saved: object[]) {
   await page.route(
     (url) => url.pathname === "/admin/entities",
-    (route) => route.fulfill({ json: { can_create: true, entities: [COMPANY] } }),
+    (route) =>
+      route.fulfill({ json: { can_create: true, entities: [{ ...COMPANY, domains: [] }] } }),
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company",

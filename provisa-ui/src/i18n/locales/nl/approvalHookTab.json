@@ -7,7 +7,6 @@
     "rememberWarning": "Als dit aan staat, ziet de goedkeuringsdienst niet meer elke query: dezelfde query van dezelfde persoon krijgt {{seconds}} seconden lang het laatste antwoord, en een wijziging bij de dienst kan tot {{seconds}} seconden duren voordat die geldt. Opdrachten en schrijfacties worden nog steeds elke keer gevraagd, en een antwoord dat werd gegeven terwijl de dienst onbereikbaar was, wordt nooit onthouden.",
     "loading": "Laden...",
     "saved": "Opgeslagen.",
-    "savedRestartRequired": "Opgeslagen. Herstart Provisa om de wijziging door te voeren.",
     "secondsRequired": "Voer het aantal seconden in om te onthouden, van 1 tot {{max}}."
   }
 }

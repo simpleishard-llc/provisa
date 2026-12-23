@@ -42,7 +42,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Collection
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
 from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
@@ -192,7 +192,8 @@ class Library:
     ``model_id``, and the caller's governed read. A section several domains hold is one passage:
     its rows carry the same id and the same text, and so the same embedding. A table whose
     companion does not stand yet (it is declared in the background once the domain has sections)
-    is answered without, as a text search is (REQ-2282)."""
+    is answered without, as a text search is (REQ-2282), and its domain is named in
+    :attr:`not_ready`, so an answer can say what it left out."""
 
     def __init__(
         self, tables: Sequence[SectionTable], store: Store, model_id: str, read: ReadAsCaller
@@ -202,6 +203,13 @@ class Library:
         self._model_id = model_id
         self._read = read
         self._vectors: dict[str, list[float]] | None = None
+        self._not_ready: set[str] = set()
+
+    @property
+    def not_ready(self) -> list[str]:
+        """The domains, as the caller names them, whose sections were left out of what this
+        library answered so far: their embeddings are not set up yet."""
+        return sorted(self._not_ready)
 
     async def vectors(self) -> dict[str, list[float]]:
         """Every section's embedding in the companions of the tables searched, by section key."""
@@ -213,6 +221,7 @@ class Library:
                 try:
                     held.update(await of_companion(self._store, companion, reading))
                 except NotReady as exc:
+                    self._not_ready.add(table.column.domain)
                     log.info("reference library: answered without a domain's sections: %s", exc)
             self._vectors = held
         return self._vectors
@@ -234,6 +243,12 @@ class Library:
             model_id=self._model_id,
             question_vector=query,
             read=self._read,
+            # REQ-2282 KEYWORD SEARCH corrects a question of search_text, the Search page's
+            # search; the library's retrieval cites passages by the question as asked.
+            corrected={},
+        )
+        self._not_ready.update(
+            n["domain"] for n in found["not_searched"] if n["reason"] == NOT_READY
         )
         failed = [n["reason"] for n in found["not_searched"] if n["reason"] != NOT_READY]
         if failed:
@@ -619,10 +634,38 @@ async def caller_library(state: Any, role: str, model_id: str) -> Library:
     return Library(tables, companion_store(state), model_id, caller_read(state, role))
 
 
+#: The columns a library answer's row adds to a passage's (:class:`Citation`): a passage leaves
+#: both None; a domain left out of the answer fills ``domain`` (its name as the caller reads it)
+#: and ``not_searched`` (why), every passage column None.
+LEFT_OUT_COLUMNS = ("domain", "not_searched")
+
+
+def as_rows(found: Sequence[Citation], not_ready: Sequence[str]) -> list[dict]:
+    """A library answer as ``provisa.search_reference_library``'s rows: each passage, then each
+    domain whose embeddings are not set up yet, so an assistant can tell the person what the
+    answer left out."""
+    passages = [{**c.as_dict(), **dict.fromkeys(LEFT_OUT_COLUMNS)} for c in found]
+    empty = dict.fromkeys(f.name for f in fields(Citation))
+    left_out = [{**empty, "domain": d, "not_searched": NOT_READY} for d in not_ready]
+    return passages + left_out
+
+
+def from_rows(rows: Sequence[Mapping[str, Any]]) -> dict[str, list[dict]]:
+    """``provisa.search_reference_library``'s rows back as an assistant's tool answers them: the
+    ``passages``, and the domains ``not_searched`` with why."""
+    passages, left_out = [], []
+    for r in rows:
+        if r["not_searched"] is None:
+            passages.append({k: v for k, v in r.items() if k not in LEFT_OUT_COLUMNS})
+        else:
+            left_out.append({"domain": r["domain"], "reason": r["not_searched"]})
+    return {"passages": passages, "not_searched": left_out}
+
+
 async def search_for_role(state: Any, role: str, question: str, k: int = 5) -> list[dict]:
     """:func:`retrieve_with_neighbours` for ``role`` in the bound org, as an assistant's tool
     answers: the ``k`` passages nearest the question, and up to as many again of the glossary
-    walk's candidates and neighbours."""
+    walk's candidates and neighbours, then the domains left out (:func:`as_rows`)."""
     from provisa.security.selected_domains import narrowed, wildcard_narrowed
 
     embedder = await org_embedder(state)
@@ -635,4 +678,4 @@ async def search_for_role(state: Any, role: str, question: str, k: int = 5) -> l
         # walk reaches only the domain filter's selection (searchable narrows the sections too).
         reach = wildcard_narrowed(narrowed(role_domains(state, role)))
         found = await retrieve_with_neighbours(conn, question, library, reach, embedder, k=k)
-    return [c.as_dict() for c in found]
+    return as_rows(found, library.not_ready)

@@ -39,6 +39,7 @@ const api = vi.hoisted(() => ({
   fetchEntityVetoes: vi.fn(),
   fetchUnresolvableTables: vi.fn(),
   fetchEntityBlocks: vi.fn(),
+  fetchCrosswalkRefusals: vi.fn(),
   fetchSuspiciousRelationships: vi.fn(),
   fetchRelationshipConsistency: vi.fn(),
   fetchColumnCoverage: vi.fn(),
@@ -65,6 +66,7 @@ vi.mock("../../../api/entities", async (importOriginal) => ({
   fetchEntityVetoes: api.fetchEntityVetoes,
   fetchUnresolvableTables: api.fetchUnresolvableTables,
   fetchEntityBlocks: api.fetchEntityBlocks,
+  fetchCrosswalkRefusals: api.fetchCrosswalkRefusals,
 }));
 vi.mock("../../../api/referenceLibrary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/referenceLibrary")>()),
@@ -287,7 +289,7 @@ beforeEach(() => {
         rel_type: "RELATED_TO",
       },
     ],
-    waiting: { count: 2, relationships: ["o-d"] },
+    waiting: { count: 2, relationships: [{ id: "o-d", terms: [{ id: 6, name: "Shipment" }] }] },
     proposed: [
       {
         from_term_id: 4,
@@ -360,6 +362,7 @@ beforeEach(() => {
     ],
     hidden_count: 1,
   });
+  api.fetchCrosswalkRefusals.mockResolvedValue({ refusals: [], hidden_count: 0 });
   api.fetchReview.mockImplementation(async (id: string) => {
     if (id === "purview") throw new Error("reading 'purview' failed: timed out");
     return { id, total: 5 };
@@ -830,6 +833,8 @@ describe("Context Health's oversized blocks (REQ-2374)", () => {
     await count("health-terms-agent-visible");
     expect(screen.queryByTestId("health-blocks")).not.toBeInTheDocument();
     expect(api.fetchEntityBlocks).not.toHaveBeenCalled();
+    // REQ-2281 (amended 2026-12-20): nor are refused cross-reference rows.
+    expect(screen.queryByTestId("health-crosswalk")).not.toBeInTheDocument();
   });
 });
 
@@ -978,6 +983,7 @@ describe("Context Health under the navbar Domains filter", () => {
     "fetchEntityVetoes",
     "fetchUnresolvableTables",
     "fetchEntityBlocks",
+    "fetchCrosswalkRefusals",
     "fetchSuspiciousRelationships",
     "fetchRelationshipConsistency",
     "fetchColumnCoverage",

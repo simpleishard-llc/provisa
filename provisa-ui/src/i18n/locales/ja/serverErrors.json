@@ -1122,7 +1122,24 @@
     },
     "entity": {
       "library_table_source": "テーブル {{table}} はライブラリテーブルのため、列 {{column}} はエンティティのソースにできません。この用語のレコードを含んでいません。",
-      "library_grounding_only": "用語 {{term}} はライブラリテーブル ({{tables}}) にのみ関連付けられています。これらにはこの用語のレコードがないため、エンティティにできません。先にレコードを含むテーブルに関連付けてください。"
+      "library_grounding_only": "用語 {{term}} はライブラリテーブル ({{tables}}) にのみ関連付けられています。これらにはこの用語のレコードがないため、エンティティにできません。先にレコードを含むテーブルに関連付けてください。",
+      "bad_crosswalks": "相互参照アダプターは、そのテーブル、ゴールデン ID 列・ソースシステム列・ソースキー列、および少なくとも 1 つのマッピングを指定します。",
+      "crosswalk_table_not_found": "読み取れるテーブル {{address}} はありません。相互参照アダプターはテーブルを domain.table の形式で指定します。",
+      "crosswalk_requires_parameters": "テーブル {{table}} はパラメーター化されている ({{parameters}}) ため、相互参照アダプターは全体を読み取れません。",
+      "crosswalk_column_not_found": "テーブル {{table}} に列 {{column}} はありません。",
+      "crosswalk_source_table_value": "マッピングがソーステーブル値を指定するのは、アダプターにソーステーブル列がある場合に限ります (システム {{system}})。",
+      "crosswalk_table_without_key": "テーブル {{table}} には宣言済みまたは推定されたキーがないため、キーテキストでその行を特定できません。",
+      "crosswalk_key_columns": "テーブル {{table}} のキーは {{key}} です。マッピングは各キー列を 1 回ずつ、キーテキスト内でその部分が現れる順に列挙します。",
+      "crosswalk_bad_separator": "区切り文字は空でないテキストです。",
+      "crosswalk_separator_needed": "テーブル {{table}} のキーは複数列です。そのキーテキストには区切り文字が必要です。",
+      "crosswalk_key_type_unsupported": "{{table}} のキー列 {{column}} は {{dataType}} です。キーテキストは整数列またはテキスト列にのみデコードできます。",
+      "crosswalk_columns_repeat": "{{table}} のゴールデン ID 列・ソースシステム列・ソーステーブル列・ソースキー列は別々の列である必要があります。",
+      "crosswalk_mapping_repeated": "ソースシステム {{system}} が 2 回マッピングされています。",
+      "crosswalk_not_held": "エンティティ {{entity}} にそのような相互参照アダプターはありません。新しいものはテーブルで指定してください。",
+      "crosswalk_repeated": "エンティティ {{entity}} に同じ相互参照テーブルが 2 回指定されています。",
+      "crosswalk_unreadable": "エンティティ {{entity}} の相互参照アダプターは、ビルドが読み取れないテーブル {{tableId}} を読み取ります (登録解除、取り下げ、またはパラメーター化)。削除してください。",
+      "crosswalk_table_not_a_source": "エンティティ {{entity}} はソースシステムをテーブル {{table}} にマッピングしていますが、それはこのエンティティのソースではありません。先にその行の名前または識別子をグラウンディングしてください。",
+      "crosswalk_key_changed": "エンティティ {{entity}} がソースシステムをマッピングした後、テーブル {{table}} のキーが変更されました。もう一度マッピングしてください。"
     },
     "channel": {
       "already_invited": "{{invitee}} はすでに #{{channel}} への招待を受けています",
@@ -1149,6 +1166,14 @@
       "scan_running": "{{title}} は現在スキャン中です。そのスキャンが終わってから再スキャンしてください",
       "read_only": "このドキュメントはここでは編集できません: {{reason}}",
       "source_changed": "{{address}} は編集のために開いた後にソース側で変更されました。上書きはされていません。現在の内容を編集するには、もう一度開いてください"
+    },
+    "pin": {
+      "database_unavailable": "ピンの保存先を利用できません",
+      "label_required": "ピンにはラベルが必要です",
+      "not_found": "そのピンはありません",
+      "sign_in_required": "ピンを保存するにはサインインしてください",
+      "target_invalid": "クエリのピンは言語とそのテキストを保持し、ビュー、メトリック、レポートのピンは対象を指定します",
+      "target_not_found": "読み取れる該当の {{kind}} はありません"
     }
   }
 }

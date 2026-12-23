@@ -87,8 +87,11 @@ def _get(inst: Instance, path: str, role: str = _ADMIN) -> dict[str, Any]:
 
 
 def _search(inst: Instance, question: str, role: str = _ADMIN) -> list[dict]:
-    """The Search page's own statement, as ``role``: its hits."""
-    return [h for h in _answer(inst, question, role) if h["not_searched"] is None]
+    """The Search page's own statement, as ``role``: its hits (not a column not searched, nor a
+    word corrected)."""
+    return [
+        h for h in _answer(inst, question, role) if h["not_searched"] is None and h["typed"] is None
+    ]
 
 
 def _answer(inst: Instance, question: str, role: str) -> list[dict]:
@@ -102,8 +105,13 @@ def _answer(inst: Instance, question: str, role: str) -> list[dict]:
 
 
 def _log(inst: Instance) -> str:
-    """The backend's log without its access lines."""
-    lines = [line for line in inst.backend_log().splitlines() if '" 200 OK' not in line]
+    """The backend's log without its access lines and its waits on the materialize store's lock,
+    which fill the tail a failure shows."""
+    lines = [
+        line
+        for line in inst.backend_log().splitlines()
+        if '" 200 OK' not in line and "materialize store lock" not in line
+    ]
     return "\n".join(lines)[-8000:]
 
 
@@ -233,7 +241,7 @@ def test_a_restart_adds_no_second_copy(instance: Instance):
     _until(
         instance,
         "entities after a restart",
-        lambda: {e["scan"]["state"] for e in _entities(instance).values()},
-        lambda s: s == {"built"},
+        lambda: {n: e["scan"] for n, e in _entities(instance).items()},
+        lambda s: {scan["state"] for scan in s.values()} == {"built"},
     )
     assert {t: d["id"] for t, d in _documents(instance).items()} == before

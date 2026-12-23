@@ -216,13 +216,15 @@ async def test_the_rows_read_are_merged_on_the_target(model, routed, monkeypatch
     two = _pipeline._two_step_write(governed, _BOX, model)
     assert two is not None
     # Routed read plan: the fields _step_rows reads.
-    two.read = SimpleNamespace(replicas_read={}, views_read={})
+    two.read = SimpleNamespace(replicas_read={}, views_read={}, held_read={})
     answered = QueryResult(rows=[(1,)], column_names=["id"])
     monkeypatch.setattr(_pipeline, "_execute_plan_bound", AsyncMock(return_value=answered))
     typed = AsyncMock(return_value=[exp.DataType.build("int")])
     monkeypatch.setattr(_pipeline, "_merge_types", typed)
     with pytest.raises(_Routed):
-        plan = SimpleNamespace(two_step=two, replicas_read={}, views_read={})  # the fields it reads
+        plan = SimpleNamespace(
+            two_step=two, replicas_read={}, views_read={}, held_read={}, approval_asked=False
+        )  # the fields it reads
         await _pipeline._run_two_step(plan, model)  # pyright: ignore[reportArgumentType]
     assert isinstance(routed[0], exp.Merge)
 
@@ -236,11 +238,13 @@ async def test_the_rows_read_are_inserted_without_the_statements_ctes(model, rou
     two = _pipeline._two_step_write(governed, _BOX, model)
     assert two is not None
     # Routed read plan: the fields _step_rows reads.
-    two.read = SimpleNamespace(replicas_read={}, views_read={})
+    two.read = SimpleNamespace(replicas_read={}, views_read={}, held_read={})
     answered = QueryResult(rows=[(7, "own")], column_names=["id", "ssn"])
     monkeypatch.setattr(_pipeline, "_execute_plan_bound", AsyncMock(return_value=answered))
     with pytest.raises(_Routed):
-        plan = SimpleNamespace(two_step=two, replicas_read={}, views_read={})  # the fields it reads
+        plan = SimpleNamespace(
+            two_step=two, replicas_read={}, views_read={}, held_read={}, approval_asked=False
+        )  # the fields it reads
         await _pipeline._run_two_step(plan, model)  # pyright: ignore[reportArgumentType]
     assert isinstance(routed[0], exp.Insert) and routed[0].args.get("with_") is None
 
@@ -303,7 +307,7 @@ async def test_a_write_by_key_keeps_a_rule_that_reads_another_table(model, route
     ((statement, values),) = keyed_writes.writes(keyed_writes.split(governed.tree.copy()), [(1,)])
     step = _pipeline._step(governed, statement, comment_params=None, memo={})
     with pytest.raises(_Routed):
-        await _pipeline.route_governed(step, params=values)
+        await _pipeline.route_governed(step, params=values, approval_asked=False)
     assert isinstance(routed[0], exp.Delete)
     assert "zones" in {t.name for t in routed[0].find_all(exp.Table)}
 
@@ -793,7 +797,7 @@ async def test_a_compiled_write_by_key_is_routed(model, routed, monkeypatch):
         # The key read is answered above; the statement and its write by key are routed.
         tree = kwargs["compiled_tree"]
         return (
-            SimpleNamespace(sources=(), replicas_read={}, views_read={})
+            SimpleNamespace(sources=(), replicas_read={}, views_read={}, held_read={})
             if isinstance(tree, exp.Select)
             else await real(*args, **kwargs)
         )

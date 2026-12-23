@@ -39,6 +39,8 @@ const SHARED_CONTROLS: Readonly<Record<string, string>> = {
     "one reusable input: its selected values are chips with a remove button",
   "components/CreateButton.tsx":
     "the one create button; in a dialog it adds a row or section to the content",
+  "components/list/EmptyState.tsx":
+    "the one empty state, whose button belongs in it, under what it says to do next (rule 16)",
 };
 
 /**
@@ -73,6 +75,9 @@ const BUTTON_EXCEPTIONS: Readonly<Record<string, { marker: string; reason: strin
       marker: "neo4j-download-script-btn",
       reason: "the first of the dialog's two ways, set above the server fields it is the other to",
     },
+  ],
+  "components/MyPinsModal.tsx": [
+    { marker: "my-pin-open-", reason: "each pin is a row whose name opens it" },
   ],
   "components/OrgSelectionPrompt.tsx": [
     {

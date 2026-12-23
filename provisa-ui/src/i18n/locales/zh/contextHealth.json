@@ -58,7 +58,7 @@
     "relationshipsPairRolledUp": "{{from}} – {{to}}（含更具体的术语）",
     "relationshipsUnstated": "没有表关系陈述的术语边",
     "relationshipsNoEntityEdges": "实体之间没有实体边的术语边",
-    "relationshipsWaiting": "等待术语批准的表关系",
+    "relationshipsWaiting": "表的术语仍为草稿的表关系",
     "relationshipsProposed": "待确认的已提议术语边",
     "relationshipsKeyed": "按键识别的实体，从不视为可疑",
     "relationshipsScheduled": "{{when}} 计划运行的发现",
@@ -89,6 +89,15 @@
     "bulkAcceptUndo": "撤消",
     "bulkAcceptTitle": "接受建议的术语边",
     "bulkAcceptEdge": "术语边",
-    "bulkAcceptCovers": "关系"
+    "bulkAcceptCovers": "关系",
+    "crosswalkTitle": "被拒绝的交叉引用行",
+    "crosswalkCount": "未链接的行",
+    "crosswalkRow": "{{domain}} 中的 {{entity}}：{{table}}，系统 {{system}}，键 {{key}}",
+    "crosswalkReason": {
+      "no_golden_id": "没有黄金 ID",
+      "unmapped_system": "没有映射指定其源系统（黄金 ID {{golden}}）",
+      "undecodable_key": "其键文本无法解码为该表的键（黄金 ID {{golden}}）",
+      "no_source_row": "映射表中没有行具有此键（黄金 ID {{golden}}）"
+    }
   }
 }

@@ -66,6 +66,13 @@ def rule_input(alias: str, column: str) -> str:
     return _RULE_INPUT.format(alias=alias, column=column)
 
 
+class RowRuleUnheld(PermissionError):
+    """A row rule on an input of a bitemporal view that no output of its kept history holds the
+    column of: the history cannot be read under it (REQ-2131, amended 2026-12-13). Raised under
+    the approval hook's filter, it is the hook's filter that cannot be applied to the stored rows
+    the view is read from (REQ-203)."""
+
+
 class ViewAwaitsRuleRebuild(ReadRefused):
     """A stored view read by a role whose row rule on one of its inputs reads an input column its
     stored rows do not hold yet: the rule changed since the view was built, and the build that
@@ -524,12 +531,15 @@ def _reader_filter(
     pred: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     alias: str,
     held: str,
+    kept_as: Mapping[str, str] | None = None,
 ) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """The reader's row rule ``pred`` (:func:`_row_rule`) on the input read as ``alias``, read
-    over the stored table (under ``held``)'s kept columns of it."""
+    over the stored table (under ``held``)'s kept columns of it: each the kept input column
+    (:func:`rule_input`), or the stored column ``kept_as`` names for it."""
     for column in list(pred.find_all(exp.Column)):
         if column.table == _INPUT_ROW:
-            column.replace(exp.column(rule_input(alias, column.name), table=held, quoted=True))
+            stored = rule_input(alias, column.name) if kept_as is None else kept_as[column.name]
+            column.replace(exp.column(stored, table=held, quoted=True))
     return pred
 
 
@@ -637,6 +647,8 @@ def reader_rows(
     commands: Mapping[str, dict],
     stored: frozenset[str] | None,
     taken: set[str],
+    *,
+    history: bool = False,
 ) -> exp.Select:  # pyright: ignore[reportPrivateImportUsage]
     """The reader's read of stored view ``view``'s rows, through ``reference`` (the view's
     reference in the governed statement, which optimization answers from its stored table): the
@@ -661,13 +673,19 @@ def reader_rows(
     registered relationship to the view (:func:`view_keys`). Any other row rule on a table the
     stored rows carry no input values of -- one read inside a derived table or another view, given
     to a code command with no relationship to the view, or read by a view whose rows fold its
-    inputs together -- is refused naming the table: those rows cannot be filtered by it."""
+    inputs together -- is refused naming the table: those rows cannot be filtered by it.
+
+    ``history``: the stored rows are a bitemporal view's kept history (REQ-2131, amended
+    2026-12-13), written with no input column beside the view's own. A row rule on an input is
+    read over the view's output that holds its column (:func:`stored_beside`), and refused by
+    name where no output does; ``stored`` is not read."""
     from provisa.compiler.naming import apply_sql_name  # noqa: PLC0415
     from provisa.compiler.stage2 import registered_name, view_table_ids  # noqa: PLC0415
     from provisa.security.masking import MaskType, mask_expression  # noqa: PLC0415
 
     held = reference.alias_or_name
-    kept = kept_inputs(definition, gov.table_map, roles_rules(state))
+    # A history keeps no input column beside the view's own (``history``).
+    kept = [] if history else kept_inputs(definition, gov.table_map, roles_rules(state))
     kept_set = {(alias, column) for alias, _, column in kept}
     filters: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     filtered: set[int] = set()
@@ -676,6 +694,20 @@ def reader_rows(
         if rule is None:
             continue
         pred, columns = _row_rule(rule, table_id, gov, taken)
+        if history:
+            beside = {
+                c: stored_beside(definition, table_id, c, gov, views, commands) for c in columns
+            }
+            lacking = [c for c, output in beside.items() if output is None]
+            if lacking:
+                raise RowRuleUnheld(
+                    f"[V003] View {view!r} keeps no history of input {', '.join(lacking)} that "
+                    f"this role's row rule on its input {alias!r} reads"
+                )
+            kept_as = {c: output for c, output in beside.items() if output is not None}
+            filters.append(_reader_filter(pred, alias, held, kept_as))
+            filtered.add(table_id)
+            continue
         missing = [c for c in columns if (alias, c) not in kept_set]
         if missing:
             raise PermissionError(

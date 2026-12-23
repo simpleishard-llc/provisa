@@ -19,7 +19,6 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Alert, Button, Code, Group, Text, TextInput } from "@mantine/core";
-import { Search } from "lucide-react";
 import {
   fetchSearchScope,
   readHitRow,
@@ -32,7 +31,6 @@ import {
 import { CopyButton } from "../../components/CopyButton";
 import { EntityPageLink } from "../../components/EntityLink";
 import { MultiSelect } from "../../components/MultiSelect";
-import { PageTitle } from "../../components/PageTitle";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { PanelBody } from "../../components/list/PanelBody";
 import { SplitPane } from "../../components/list/SplitPane";
@@ -143,11 +141,12 @@ export function SearchPage() {
   const shownIds = found === null ? [] : found.hits.map((h) => h.id);
   const detail = useRememberedDetail("search", {
     // No question, no results; null while they are read, and while the result the address names
-    // may still come from a source not yet answered.
+    // may still come from a source not yet answered, or has arrived and is not added yet.
     shown:
       settling ||
       (sql !== null && found === null) ||
-      (found?.state === "searching" && (named === null || !shownIds.includes(named)))
+      ((found?.state === "searching" || found?.adding) &&
+        (named === null || !shownIds.includes(named)))
         ? null
         : shownIds,
     // The page holds no result it does not list.
@@ -214,10 +213,15 @@ export function SearchPage() {
   ].sort();
 
   return (
-    <div className="page page-sticky-head" data-testid="search-page">
-      <div className="page-header">
-        <PageTitle icon={Search}>{t("searchPage.title")}</PageTitle>
-      </div>
+    <div
+      className="page page-sticky-head"
+      data-testid="search-page"
+      onScrollCapture={found?.onActivity}
+      onWheelCapture={found?.onActivity}
+      onPointerDownCapture={found?.onActivity}
+      onPointerMoveCapture={found?.onActivity}
+      onKeyDownCapture={found?.onActivity}
+    >
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -336,6 +340,7 @@ export function SearchPage() {
               <SearchResults
                 hits={found.hits}
                 question={question}
+                corrected={found.corrected}
                 columnOf={columnOf}
                 openId={detail.id}
                 onOpen={(hit) => void openHit(hit)}

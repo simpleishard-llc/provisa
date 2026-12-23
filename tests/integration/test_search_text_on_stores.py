@@ -280,7 +280,7 @@ def built(request, tmp_path_factory):
     from provisa.entities.text import scope
     from provisa.federation.materialize_broker import get_broker
     from provisa.pgwire import _pipeline
-    from provisa.vector import providers, text_runs, text_runtime
+    from provisa.vector import name_vocabulary, providers, text_runs, text_runtime
 
     engine = Engine(request.param)
     if engine.kind == "duckdb":
@@ -312,6 +312,8 @@ def built(request, tmp_path_factory):
     runtime = Runtime(engine)
     state = SimpleNamespace(
         model_db=_Pool(),
+        # The build's registered tables: no entity link view among them (REQ-2281).
+        tables=[],
         federation_engine=runtime,
         contexts={role: _context() for role in ("analyst", "restricted")},
     )
@@ -322,6 +324,15 @@ def built(request, tmp_path_factory):
 
     async def declared_keys(_conn, _ids):
         return {TABLE_ID: ["id"]}
+
+    # The domains' library tables registered (REQ-2282, amended 2026-12-17): none here, so only the
+    # tagged columns are searched.
+    async def no_library(_conn):
+        return {}
+
+    # The table's source, in service (REQ-2248: a search leaves a deleted source out).
+    async def kinds(_conn, ids):
+        return {source: ("postgresql", {}) for source in ids}
 
     async def reads(_state, _conn, _targets):
         return {TABLE_ID: TABLE_READ}
@@ -371,12 +382,24 @@ def built(request, tmp_path_factory):
         mp.setattr(text_runs, name, unrecorded)
     mp.setattr(scope, "load_targets", load_targets)
     mp.setattr(text_runtime, "declared_keys", declared_keys)
+    mp.setattr(text_runtime, "library_tables", no_library)
+    mp.setattr(text_runtime, "source_kinds", kinds)
     mp.setattr(text_runtime, "_reads", reads)
     mp.setattr(column_state_mod, "column_state", state_of)
     mp.setattr(catalog_commands, "_role_governance", lambda _state, role: role)
     mp.setattr(tools, "enabled_embedding_model", model)
     mp.setattr(providers, "get_provider", lambda name: Provider())
     mp.setattr(_pipeline, "execute_sql_batch", execute_sql_batch)
+
+    # The names a word may be corrected to (REQ-2282 KEYWORD SEARCH): none here, so the words
+    # are searched as typed.
+    async def no_names(_state, _role):
+        from provisa.entities.text import patterns as pl
+        from provisa.vector.name_vocabulary import HeldNames, ReaderNames
+
+        return ReaderNames(HeldNames.of(pl.build([], [], []), {}), frozenset(), frozenset())
+
+    mp.setattr(name_vocabulary, "names_for", no_names)
     try:
         _seed(engine)
         counts = asyncio.run(text_runtime.refresh_all(state))
@@ -529,7 +552,7 @@ async def test_a_restricted_role_reads_neither_the_hidden_rows_nor_the_masked_co
     rows = await search_text_command(
         {"question": QUESTION, "k": 10, "domains": "", "tables": ""}, built.state, "restricted"
     )
-    hits = [r for r in rows if r["not_searched"] is None]
+    hits = [r for r in rows if r["not_searched"] is None and r["typed"] is None]
     assert [r["row_key"] for r in hits] == ["1", "2"]
     assert {r["column"] for r in hits} == {"body"}
     assert "board member" not in json.dumps(rows) and "internal" not in json.dumps(rows)

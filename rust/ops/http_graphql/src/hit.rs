@@ -1,14 +1,15 @@
 // A read that opted into the response cache, answered by the answer kept there: the document Python
 // kept (provisa/cache/parts.py), its lists put in their places as the store gives them.
 
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ops_redis::{Lent, Link};
 
-use crate::answer::{pending, record, Caller, Read, Short};
-use crate::front::{Adapter, Cached, CachedTimes, Pending, Recorder, Served};
+use crate::answer::{timings, Caller, Read};
+use crate::core::{pending, record, Pending, Recorder, Short};
+use crate::front::{Adapter, Cached, CachedTimes, Served};
 use crate::json::{self, Segment};
-use crate::run::{Client, Limits};
+use crate::core::{Client, Limits};
 use crate::sending::Sending;
 
 /// What is written of a long answer before it is sent on.
@@ -41,14 +42,17 @@ async fn within<C: Client, T>(
     }
 }
 
-/// The records a request owes, handed over once: before any of its answer is sent.
-struct Owed<'a>(Vec<(&'a dyn Recorder, Pending)>);
+/// The records a request owes, handed over once: before any of its answer is sent; and how long
+/// handing them over took (REQ-2441).
+struct Owed<'a>(Vec<(&'a dyn Recorder, Pending)>, Duration);
 
 impl Owed<'_> {
     async fn settle(&mut self, until: Instant) -> Result<(), Short> {
+        let begun = Instant::now();
         for (recorder, pending) in self.0.drain(..) {
             record(recorder, pending, until).await?;
         }
+        self.1 += begun.elapsed();
         Ok(())
     }
 }
@@ -77,6 +81,10 @@ impl Adapter {
         if outer.roots != cached.names.len() || kept.reads.len() != outer.roots {
             return Err(Short::Python);
         }
+        // REQ-2441: the document's time is written before its closing brace, which its last text holds.
+        if !matches!(outer.segments.last(), Some(Segment::Text(text)) if text.ends_with('}')) {
+            return Err(Short::Python);
+        }
         let lists: Vec<(&str, u64)> = outer
             .segments
             .iter()
@@ -96,7 +104,7 @@ impl Adapter {
         let (read, writing) = (begun.elapsed(), Instant::now());
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
         let age = (now - kept.at) as u64; // whole seconds; 0 for one kept by a clock ahead of this one
-        sending.cache_age = Some(age);
+        sending.frame.cache_age = Some(age);
 
         // Each field's record says what its own rows were read from; the request's, what they all were.
         let owing = |reads: Box<str>, rows| Pending {
@@ -110,6 +118,7 @@ impl Adapter {
         let request = (&served.recorder, owing(kept.all.into(), Some(outer.rows)));
         let mut owed = Owed(
             fields.chain([request]).filter_map(|(recorder, pending)| Some((recorder.as_deref()?, pending))).collect(),
+            Duration::ZERO,
         );
 
         let answered = |whole: bool, sending: &Sending<'_>| Read {
@@ -145,6 +154,13 @@ impl Adapter {
         let answer = answered(true, sending);
         owed.settle(limits.until).await?;
         lent.give_back();
+        // REQ-2441: the kept document's closing brace, its last text's and not yet sent, follows its
+        // time, as Python writes it after the answer the store gave it (StreamedDocument).
+        let closing = sending.text.pop();
+        debug_assert_eq!(closing, Some(b'}'));
+        let (audit, read) = (owed.1, begun.elapsed());
+        let timings = timings(started, read.saturating_sub(audit), audit, sending.took);
+        sending.text.extend_from_slice(&[b",\"extensions\":{", timings.as_bytes(), b"}}"].concat());
         Ok(answer)
     }
 }

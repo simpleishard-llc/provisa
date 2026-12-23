@@ -29,6 +29,10 @@ LANGUAGES = ("sql", "cypher", "graphql", "rest", "mcp", "sparql")
 # Neo4j's own procedures live under these namespaces; Provisa answers some of them itself
 # (db.labels, dbms.components, provisa.metric), so a command bound under one would be shadowed.
 _CYPHER_RESERVED_NAMESPACES = ("db.", "dbms.", "provisa.")
+# REQ-2167 (amended 2026-12-22): Neo4j's own procedures under those namespaces that Provisa ships
+# as system commands (the full-text index queries), lowercased: a system command is bound to its
+# Neo4j name, and called as any command is.
+NEO4J_COMMANDS = frozenset({"db.index.fulltext.querynodes", "db.index.fulltext.queryrelationships"})
 
 # The openCypher built-in functions.
 _CYPHER_FUNCTIONS = frozenset(
@@ -184,6 +188,8 @@ def _builtin(language: str, name: str, *, function: bool, system: bool = False) 
     if low.startswith(SYSTEM_NAMESPACE):
         return None if system else "system command namespace provisa"
     if language == "cypher":
+        if system and low in NEO4J_COMMANDS:
+            return None
         if any(low.startswith(ns) for ns in _CYPHER_RESERVED_NAMESPACES):
             return f"procedure namespace {low.split('.')[0]}"
         if function and low in _CYPHER_FUNCTIONS:

@@ -28,7 +28,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Checkbox, Group, Table, Text } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
-import { Library, TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import {
   fetchCollections,
   fetchLibrary,
@@ -62,9 +62,9 @@ import { useViewDomains } from "../../lib/viewDomains";
 import { useUrlFilter } from "../../components/list/useUrlFilter";
 import { useListSortGroup, type ListColumn } from "../../components/list/useListSortGroup";
 import { CountStrip } from "../../components/list/CountStrip";
+import { FilterLine } from "../../components/list/FilterLine";
 import { statusNarrowing, useStatusFilter } from "../../components/list/statusFilter";
 import { PageLoading } from "../../components/PageLoading";
-import { PageTitle } from "../../components/PageTitle";
 import { useCapability } from "../../hooks/useCapability";
 import { documentMark } from "../../lib/documentMark";
 import { DocumentStatusBadge, IndexBadge, ReaderBadges } from "./LibraryBadges";
@@ -341,13 +341,36 @@ export function LibraryPage() {
   return (
     <div className="page page-sticky-head" data-tour="reference-library">
       <div className="page-header">
-        <PageTitle icon={Library}>{t("referenceLibrary.title")}</PageTitle>
-        <FilterInput
-          value={search}
-          onChange={setSearch}
-          placeholder={t("referenceLibrary.filterPlaceholder")}
-          testId="reflib-filter"
-          remember="library"
+        {/* REQ-2277 (amended 2026-12-22): the status pills on the filter's line. */}
+        <FilterLine
+          filter={
+            <FilterInput
+              value={search}
+              onChange={setSearch}
+              placeholder={t("referenceLibrary.filterPlaceholder")}
+              testId="reflib-filter"
+              remember="library"
+            />
+          }
+          counts={
+            <CountStrip
+              items={counted}
+              status={{
+                of: documentStatusOf,
+                values: [
+                  { value: "kept", label: t("referenceLibrary.statusKept"), color: "green" },
+                  {
+                    value: "proposed",
+                    label: t("referenceLibrary.statusProposed"),
+                    color: "yellow",
+                  },
+                ],
+                active: documentStatus,
+                onSelect: setDocumentStatus,
+              }}
+              testId="reflib-counts"
+            />
+          }
         />
         <PageActions>
           <PageCommand
@@ -456,23 +479,6 @@ export function LibraryPage() {
                   setOpenCollection(openCollection === id ? null : id);
                 })
               }
-            />
-            <CountStrip
-              items={counted}
-              status={{
-                of: documentStatusOf,
-                values: [
-                  { value: "kept", label: t("referenceLibrary.statusKept"), color: "green" },
-                  {
-                    value: "proposed",
-                    label: t("referenceLibrary.statusProposed"),
-                    color: "yellow",
-                  },
-                ],
-                active: documentStatus,
-                onSelect: setDocumentStatus,
-              }}
-              testId="reflib-counts"
             />
             <ListTable testId="reflib-table">
               <ListHead

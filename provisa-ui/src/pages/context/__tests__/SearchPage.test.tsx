@@ -13,12 +13,14 @@
 // searched, and a link naming domains ticks them there; a
 // result opens its row, a document's its section, a mention its entity; what could not be searched
 // is said in words, and so is what is not set up. SEARCH STREAMS BY DATABASE: each source's
-// results are shown as it answers, later ones wait behind a count, and Cancel keeps what is shown.
+// results are shown as it answers, and Cancel keeps what is shown. SCORE IS A COLUMN and ADDED ONLY
+// WHEN THE READER IS QUIET: later results are added to the end of the list, or into the reader's
+// sort, once the reader has left the page alone for a second.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { useLocation } from "react-router-dom";
-import { act, render, screen, waitFor, within } from "../../../test-utils/render";
+import { act, fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 
 const auth = vi.hoisted(() => ({
   capabilities: ["catalog_read", "glossary_read", "org_settings", "table_registration"],
@@ -97,6 +99,8 @@ const hit = (over: Record<string, unknown>) => ({
   ranked_by: "meaning+keyword",
   mentions: "[]",
   not_searched: null,
+  typed: null,
+  searched_as: null,
   ...over,
 });
 const ROWS = [
@@ -155,16 +159,32 @@ let searches: Search[];
 let streamed: (search: Search) => void;
 let refusal: { status: number; body: Record<string, unknown> } | null;
 const lastSearch = () => searches.at(-1)!;
+/** A row saying a word was corrected to a name (REQ-2282, KEYWORD SEARCH). */
+const corrected = (typed: string, name: string) =>
+  hit({
+    domain: null,
+    table: null,
+    column: null,
+    row_key: null,
+    snippet: null,
+    score: null,
+    ranked_by: null,
+    mentions: null,
+    typed,
+    searched_as: name,
+  });
+const isHit = (r: Record<string, unknown>) => r.not_searched === null && r.typed === null;
 const ATONCE = (search: Search) => {
+  // What is not a hit is told at the start: the columns not searched, the words corrected.
   search.send({
     type: "start",
     sources: ["pg1"],
-    rows: answers.filter((r) => r.not_searched !== null),
+    rows: answers.filter((r) => !isHit(r)),
   });
   search.send({
     type: "source",
     source: "pg1",
-    rows: answers.filter((r) => r.not_searched === null),
+    rows: answers.filter(isHit),
     remaining: [],
   });
   search.send({ type: "done" });
@@ -244,6 +264,12 @@ beforeEach(() => {
 });
 
 describe("the Search page (REQ-2282)", () => {
+  it("draws no page title: its help is at the foot of the section's list", () => {
+    open("/context/search");
+    expect(screen.queryByTestId("page-title")).toBeNull();
+    expect(screen.getByTestId("search-form")).toBeInTheDocument();
+  });
+
   it("asks the question through provisa.search_text and keeps its rows' order", async () => {
     const user = userEvent.setup();
     open("/context/search");
@@ -510,6 +536,39 @@ describe("the Search page (REQ-2282)", () => {
     expect(await screen.findAllByTestId("search-hit")).toHaveLength(3);
   });
 
+  it("says which words it also searched for as a name, and marks the name", async () => {
+    answers = [
+      hit({ snippet: "Renewed the Microsoft licence", ranked_by: "keyword" }),
+      corrected("mircosoft", "microsoft"),
+      corrected("licnse", "license"),
+      corrected("licnse", "licence"),
+    ];
+    open("/context/search?q=mircosoft%20licnse");
+    const [first] = await screen.findAllByTestId("search-hit");
+    expect(screen.getAllByTestId("search-corrected").map((l) => l.textContent)).toEqual([
+      "Also searched for microsoft, the closest known name to “mircosoft”.",
+      "Also searched for license, licence, the closest known name to “licnse”.",
+    ]);
+    // The names are marked in the text as the words they stand for.
+    expect([...first.querySelectorAll("mark")].map((m) => m.textContent)).toEqual([
+      "Microsoft",
+      "licence",
+    ]);
+    expect(
+      within(first)
+        .getAllByTestId("search-found-by")
+        .map((b) => b.textContent),
+    ).toEqual(["Keyword"]);
+    // A row saying so is no result.
+    expect(screen.getAllByTestId("search-hit")).toHaveLength(1);
+  });
+
+  it("says nothing of corrections where no word was corrected", async () => {
+    open("/context/search?q=late");
+    await screen.findAllByTestId("search-hit");
+    expect(screen.queryByTestId("search-corrected")).toBeNull();
+  });
+
   it("shows the server's refusal of a search", async () => {
     refusal = { status: 403, body: { detail: "refused" } };
     open("/context/search?q=late");
@@ -580,19 +639,104 @@ describe("the Search page while its databases answer (REQ-2282)", () => {
     await waitFor(() => expect(screen.queryByTestId("search-running")).toBeNull());
   });
 
-  it("holds later results behind a count, never moving the rows shown, and ranks them in on demand", async () => {
-    const user = userEvent.setup();
-    open("/context/search?q=late");
+  const FIRST = [ROWS[0].snippet, ROWS[1].snippet];
+  const LATER = PG2.map((r) => r.snippet);
+  /** Past the second the reader must have been quiet for, with room for a slow machine. */
+  const SOON = { timeout: 4000 };
+  const pause = (ms: number) =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, ms));
+    });
+  const firstAnswer = async () => {
     await screen.findByTestId("search-running");
     await answer("pg1", [ROWS[0], ROWS[1]], ["pg2", null]);
-    await waitFor(() => expect(snippets()).toEqual([ROWS[0].snippet, ROWS[1].snippet]));
+    await waitFor(() => expect(snippets()).toEqual(FIRST));
+  };
+
+  it("adds a later database's results to the end of the list with no click, the rows shown keeping their place", async () => {
+    open("/context/search?q=late");
+    await firstAnswer();
+    // The best score of all: it does not go above the rows already shown.
     await answer("pg2", PG2, [null]);
-    expect(await screen.findByTestId("search-new-results")).toHaveTextContent("2 new results");
-    expect(snippets()).toEqual([ROWS[0].snippet, ROWS[1].snippet]);
-    await user.click(screen.getByTestId("search-new-results"));
-    // One ranked list: by score, best first.
-    expect(snippets()).toEqual(["Best of all", ROWS[0].snippet, "In between", ROWS[1].snippet]);
+    await waitFor(() => expect(snippets()).toEqual([...FIRST, ...LATER]), SOON);
     expect(screen.queryByTestId("search-new-results")).toBeNull();
+  });
+
+  it("adds every later result, however many are shown and however low it scores", async () => {
+    const many = Array.from({ length: 20 }, (_, i) =>
+      hit({ row_key: String(i), snippet: `Shown ${i}`, score: 0.9 }),
+    );
+    open("/context/search?q=late");
+    await screen.findByTestId("search-running");
+    await answer("pg1", many, ["pg2", null]);
+    await answer("pg2", [{ ...PG2[1], score: 0.01 }], [null]);
+    await waitFor(() => expect(snippets()).toHaveLength(21), SOON);
+    expect(snippets().at(-1)).toBe("In between");
+  });
+
+  it("shows each result's score, sorts by it, and adds later results into that sort", async () => {
+    const user = userEvent.setup();
+    open("/context/search?q=late");
+    await firstAnswer();
+    const scores = () => screen.getAllByTestId("search-score").map((s) => s.textContent);
+    expect(scores()).toEqual(["0.90", "0.40"]);
+    await user.click(screen.getByTestId("search-sort-score"));
+    expect(scores()).toEqual(["0.40", "0.90"]);
+    await user.click(screen.getByTestId("search-sort-score"));
+    expect(scores()).toEqual(["0.90", "0.40"]);
+    await answer("pg2", PG2, [null]);
+    await waitFor(() => expect(scores()).toEqual(["0.95", "0.90", "0.50", "0.40"]), SOON);
+  });
+
+  it.each([
+    ["scrolls", () => fireEvent.scroll(screen.getByTestId("search-results").parentElement!)],
+    ["clicks", () => fireEvent.pointerDown(screen.getAllByTestId("search-hit")[0])],
+    ["types", () => fireEvent.keyDown(screen.getByTestId("search-question"), { key: "a" })],
+    ["hovers or selects", () => fireEvent.pointerMove(screen.getAllByTestId("search-hit")[0])],
+  ])("adds nothing while the reader %s, and adds it once they are quiet", async (_, interact) => {
+    open("/context/search?q=late");
+    await firstAnswer();
+    interact();
+    await answer("pg2", PG2, [null]);
+    await pause(600);
+    expect(snippets()).toEqual(FIRST);
+    // Still at it: the wait starts over.
+    interact();
+    await pause(600);
+    expect(snippets()).toEqual(FIRST);
+    await waitFor(() => expect(snippets()).toEqual([...FIRST, ...LATER]), SOON);
+  });
+
+  it("adds the results that had arrived when the search is cancelled", async () => {
+    const user = userEvent.setup();
+    open("/context/search?q=late");
+    await firstAnswer();
+    fireEvent.pointerMove(screen.getAllByTestId("search-hit")[0]);
+    await answer("pg2", PG2, [null]);
+    await user.click(screen.getByTestId("search-cancel"));
+    expect(snippets()).toEqual(FIRST);
+    await waitFor(() => expect(snippets()).toEqual([...FIRST, ...LATER]), SOON);
+    expect(screen.getAllByTestId("search-skipped-row").map((r) => r.textContent)).toEqual([
+      "Document libraryThe search was cancelled before this database answered.",
+    ]);
+  });
+
+  it("opens the result a link names when it is added after the search has ended", async () => {
+    const id = JSON.stringify(["crm", "lines", "remark", '["1", "1"]']);
+    open(`/context/search?q=late&hit=${encodeURIComponent(id)}`);
+    await firstAnswer();
+    fireEvent.pointerMove(screen.getAllByTestId("search-hit")[0]);
+    await streaming(() => {
+      open_.send({ type: "source", source: "pg2", rows: PG2, remaining: [] });
+      open_.send({ type: "done" });
+      open_.end();
+    });
+    await waitFor(() => expect(screen.queryByTestId("search-running")).toBeNull());
+    expect(snippets()).toEqual(FIRST);
+    expect(address().searchParams.get("hit")).toBe(id);
+    await waitFor(() => expect(snippets()).toEqual([...FIRST, ...LATER]), SOON);
+    expect(await screen.findByTestId("search-row")).toBeInTheDocument();
+    expect(address().searchParams.get("hit")).toBe(id);
   });
 
   it("cancels: keeps the results shown, lists the unfinished databases as not searched, and stops their queries", async () => {

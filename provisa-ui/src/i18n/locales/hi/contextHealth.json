@@ -58,7 +58,7 @@
     "relationshipsPairRolledUp": "{{from}} – {{to}}, संकीर्ण शब्दों सहित",
     "relationshipsUnstated": "शब्द किनारे जिन्हें कोई तालिका संबंध नहीं बताता",
     "relationshipsNoEntityEdges": "एंटिटी किनारों के बिना एंटिटी के बीच शब्द किनारे",
-    "relationshipsWaiting": "शब्द अनुमोदन की प्रतीक्षा में तालिका संबंध",
+    "relationshipsWaiting": "तालिका संबंध जिनकी तालिकाओं के शब्द अभी भी ड्राफ़्ट हैं",
     "relationshipsProposed": "पुष्टि के लिए प्रस्तावित शब्द किनारे",
     "relationshipsKeyed": "कुंजी-आधारित एंटिटी, कभी संदिग्ध नहीं",
     "relationshipsScheduled": "{{when}} की निर्धारित जाँच में मिले निष्कर्ष",
@@ -89,6 +89,15 @@
     "bulkAcceptUndo": "पूर्ववत करें",
     "bulkAcceptTitle": "सुझाए गए शब्द किनारे स्वीकार करें",
     "bulkAcceptEdge": "शब्द किनारा",
-    "bulkAcceptCovers": "संबंध"
+    "bulkAcceptCovers": "संबंध",
+    "crosswalkTitle": "अस्वीकृत क्रॉस-रेफ़रेंस पंक्तियाँ",
+    "crosswalkCount": "न जुड़ी पंक्तियाँ",
+    "crosswalkRow": "{{domain}} में {{entity}}: {{table}}, सिस्टम {{system}}, कुंजी {{key}}",
+    "crosswalkReason": {
+      "no_golden_id": "कोई गोल्डन आईडी नहीं",
+      "unmapped_system": "कोई मैपिंग इसके स्रोत सिस्टम का नाम नहीं लेती (गोल्डन आईडी {{golden}})",
+      "undecodable_key": "इसका कुंजी टेक्स्ट तालिका की कुंजी में डिकोड नहीं होता (गोल्डन आईडी {{golden}})",
+      "no_source_row": "मैप की गई तालिका की किसी पंक्ति में यह कुंजी नहीं है (गोल्डन आईडी {{golden}})"
+    }
   }
 }

@@ -1,12 +1,11 @@
 {
   "searchPage": {
-    "title": "Recherche",
     "question": "Question",
     "questionPlaceholder": "Posez une question à tous les textes que vous pouvez lire",
     "search": "Rechercher",
     "tables": "Tables",
     "all": "Tous",
-    "helpFound": "Un résultat est trouvé par le sens, par mot-clé ou par les deux. Les résultats et leur ordre sont ceux de provisa.search_text, que Polly, les clients MCP et SQL utilisent aussi.",
+    "helpFound": "Un résultat est trouvé par le sens, par mot-clé ou par les deux. Les résultats de chaque base de données sont ajoutés à la fin de la liste dès qu'elle répond ; triez par Score pour voir les meilleurs en premier. Polly, les clients MCP et SQL font la même recherche avec provisa.search_text.",
     "helpTag": "Les colonnes portant l'étiquette natural_language et les documents de la bibliothèque que vous pouvez lire sont recherchés, et seulement tels que votre rôle les lit.",
     "prompt": "Saisissez une question et appuyez sur Entrée.",
     "searching": "Recherche en cours…",
@@ -14,16 +13,16 @@
     "cancelled": "Recherche annulée. Les résultats affichés sont conservés.",
     "ended": "La réponse de la recherche s'est terminée avant que toutes les bases de données aient répondu.",
     "library": "Bibliothèque de documents",
-    "newResults_one": "{{count}} nouveau résultat",
-    "newResults_other": "{{count}} nouveaux résultats",
     "nothingFound": "Rien de ce que vous pouvez lire ne correspond à cette question.",
     "columnPlace": "Trouvé dans",
     "page": "Page {{page}}",
     "columnText": "Texte",
+    "columnScore": "Score",
     "columnFoundBy": "Trouvé par",
     "columnEntities": "Mentions",
     "meaning": "Sens",
     "keyword": "Mot-clé",
+    "corrected": "Recherche également de {{names}}, le nom connu le plus proche de « {{typed}} ».",
     "nothingTagged": "Aucune colonne que vous pouvez lire ne porte l'étiquette natural_language et vous ne pouvez lire aucun document de la bibliothèque : il n'y a rien à rechercher. Étiquetez une colonne de texte dans les colonnes de sa table.",
     "openTables": "Ouvrir Tables",
     "nothingInDomains": "Les domaines cochés dans le sélecteur Domaines de la barre de navigation ne contiennent aucun texte que vous pouvez rechercher.",
@@ -48,7 +47,6 @@
     },
     "panelLabel": "Résultat",
     "rowLoading": "Lecture de la ligne…",
-    "rowGone": "Vous ne lisez plus cette ligne : elle a été supprimée, ou votre rôle ne peut pas la lire.",
-    "newResults_many": "{{count}} nouveaux résultats"
+    "rowGone": "Vous ne lisez plus cette ligne : elle a été supprimée, ou votre rôle ne peut pas la lire."
   }
 }

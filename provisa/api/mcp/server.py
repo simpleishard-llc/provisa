@@ -819,20 +819,22 @@ def build_mcp_server(state: Any):
         )
 
     @_tool
-    async def search_reference_library(
-        question: str, role: str | None = None, k: int = 5
-    ) -> list[dict]:
+    async def search_reference_library(question: str, role: str | None = None, k: int = 5) -> dict:
         """Search the org's reference documents (policies, contracts, standards) for passages
         answering a question: the k nearest, their neighbours, and those cited by glossary terms it
         reaches, each with title, source, path or page, and quote. Cite the passages an answer
-        uses by path."""
+        uses by path. not_searched names domains left out and why: tell the user."""
         # REQ-2185: only documents the caller's role may read are searched. Neighbours are up to
         # k more: the passages just after and before each in its document, the one above it, and
         # those nearest it. ``path`` is its headings from the document down (REQ-2389).
         # ``reached`` says how a passage was found, ``ordinal`` is its number in its document; a
         # term-cited passage carries the path, ``term`` and ``term_definition``.
-        return await tool_commands.call(
-            state, _role(role), "search_reference_library", {"question": question, "k": k}
+        from provisa.reference_library.retrieve import from_rows as library_from_rows
+
+        return library_from_rows(
+            await tool_commands.call(
+                state, _role(role), "search_reference_library", {"question": question, "k": k}
+            )
         )
 
     @_tool
@@ -1021,7 +1023,8 @@ def build_mcp_server(state: Any):
         cypher: str, params: dict | None = None, limit: int | None = None, role: str | None = None
     ) -> dict:
         """Run Cypher under your role; returns rows and the graph's elements (input to
-        render_graph). Get labels and properties from cypher_field_names first."""
+        render_graph). Get labels and properties from cypher_field_names first. Runs in your
+        graph session: labels a CREATE made there match too."""
         # Elements: nodes [{data: {id, label, tableLabel, properties}}], edges [{data: {id, source,
         # target, label, properties}}], properties as the role sees them.
         return await tools.run_cypher(

@@ -73,6 +73,7 @@ from provisa.entities.sql_tree import (
     select,
 )
 from provisa.entities.attribute_checks import CheckState
+from provisa.entities.crosswalk_store import CrosswalkTable
 from provisa.entities.plans import (
     DeclaredEdges,
     DocumentTexts,
@@ -109,7 +110,8 @@ if TYPE_CHECKING:
 Signals = Callable[
     [
         str,
-        "list[GroundedColumn | ListedTable | LookedUpTable] | list[DeclaredEdges | DocumentTexts]",
+        list[GroundedColumn | ListedTable | LookedUpTable | CrosswalkTable]
+        | list[DeclaredEdges | DocumentTexts],
     ],
     Awaitable["str | None"],
 ]
@@ -545,6 +547,9 @@ def _fingerprint(plan: EntityPlan, domain_id: str) -> str:
         sorted(entity.negative_aliases),
         sorted(repr(g) for g in plan.grounded if g.domain_id == domain_id),
         sorted(repr(a) for a in plan.listed if a.domain_id == domain_id),
+        # REQ-2281 (amended 2026-12-20): a cross-reference adapter writes to the domain of its
+        # table and of each table it maps.
+        sorted(repr(w) for w in plan.crosswalks),
     )
     return hashlib.sha256(repr(parts).encode()).hexdigest()
 
@@ -621,7 +626,7 @@ async def refresh_observations(
     await store.write(
         obs,
         lambda fresh, node=_node(store, obs): observation_store_statements(entity, node, fresh),
-        observation_select(entity, plan.groundings, domain_id, plan.alias_lists),
+        observation_select(entity, plan.groundings, domain_id, plan.alias_lists, plan.crosswalks),
     )
     if token is None:
         book.tokens.pop(key, None)
@@ -1071,6 +1076,54 @@ async def read_blocks(store: EntityStore, entity_name: str, domains: list[str]) 
                 "size_limit": int(limit),
             }
             for key, value, size, limit in rows
+        )
+    return out
+
+
+async def read_crosswalk_refusals(
+    store: EntityStore, entity_name: str, domains: list[str]
+) -> list[dict]:
+    """REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): ``entity_name``'s
+    cross-reference rows its adapters refused, in the observation tables of ``domains`` (each a
+    cross-reference table's domain) that stand in the store: each with its table, why
+    (``crosswalk.REFUSALS``), its source system, its source table where the hub has one, its key
+    text and its golden id. Read as the system; the caller names only the domains its reader
+    reaches."""
+    from provisa.entities.crosswalk import REFUSED_ROLE
+
+    out: list[dict] = []
+    for domain_id in domains:
+        table = obs_table(domain_id)
+        if not await store.exists(table):
+            continue
+        rows = await store.read(
+            _store_read(
+                store,
+                table,
+                (
+                    "source_table",
+                    "key_space",
+                    "norm_value",
+                    "source_column",
+                    "raw_value",
+                    "canonical",
+                ),
+                and_all([_of_entity(entity_name), eq(col("role"), lit(REFUSED_ROLE))]),
+                ("source_table", "key_space", "norm_value", "raw_value", "canonical"),
+            )
+        )
+        out.extend(
+            {
+                "entity": entity_name,
+                "domain_id": domain_id,
+                "table_name": table_name,
+                "reason": reason,
+                "system": system,
+                "source_table": source_table,
+                "key_text": key_text,
+                "golden_id": golden_id,
+            }
+            for table_name, reason, system, source_table, key_text, golden_id in rows
         )
     return out
 

@@ -1,12 +1,11 @@
 {
   "searchPage": {
-    "title": "Ricerca",
     "question": "Domanda",
     "questionPlaceholder": "Poni una domanda a tutti i testi che puoi leggere",
     "search": "Cerca",
     "tables": "Tabelle",
     "all": "Tutti",
-    "helpFound": "Un risultato viene trovato per significato, per parola chiave o per entrambi. I risultati e il loro ordine sono quelli di provisa.search_text, usato anche da Polly, dai client MCP e da SQL.",
+    "helpFound": "Un risultato viene trovato per significato, per parola chiave o per entrambi. I risultati di ogni database vengono aggiunti in fondo all'elenco quando risponde; ordina per Punteggio per vedere prima i migliori. Polly, i client MCP e SQL eseguono la stessa ricerca con provisa.search_text.",
     "helpTag": "Vengono cercate le colonne con il tag natural_language e i documenti della libreria che puoi leggere, e solo come li legge il tuo ruolo.",
     "prompt": "Scrivi una domanda e premi Invio.",
     "searching": "Ricerca in corso…",
@@ -14,16 +13,16 @@
     "cancelled": "Ricerca annullata. I risultati mostrati vengono mantenuti.",
     "ended": "La risposta della ricerca è terminata prima che tutti i database rispondessero.",
     "library": "Libreria documenti",
-    "newResults_one": "{{count}} nuovo risultato",
-    "newResults_other": "{{count}} nuovi risultati",
     "nothingFound": "Nulla di ciò che puoi leggere corrisponde a questa domanda.",
     "columnPlace": "Trovato in",
     "page": "Pagina {{page}}",
     "columnText": "Testo",
+    "columnScore": "Punteggio",
     "columnFoundBy": "Trovato per",
     "columnEntities": "Menzioni",
     "meaning": "Significato",
     "keyword": "Parola chiave",
+    "corrected": "Cercato anche {{names}}, il nome noto più vicino a «{{typed}}».",
     "nothingTagged": "Nessuna colonna che puoi leggere ha il tag natural_language e non puoi leggere alcun documento della libreria, quindi non c'è nulla da cercare. Assegna il tag a una colonna di testo nelle colonne della sua tabella.",
     "openTables": "Apri Tabelle",
     "nothingInDomains": "I domini selezionati nel selettore Domini della barra di navigazione non contengono testo in cui puoi cercare.",
@@ -48,7 +47,6 @@
     },
     "panelLabel": "Risultato",
     "rowLoading": "Lettura della riga…",
-    "rowGone": "Non leggi più questa riga: è stata eliminata, oppure il tuo ruolo non può leggerla.",
-    "newResults_many": "{{count}} nuovi risultati"
+    "rowGone": "Non leggi più questa riga: è stata eliminata, oppure il tuo ruolo non può leggerla."
   }
 }

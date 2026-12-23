@@ -1,0 +1,22 @@
+# REQ-2442, REQ-2445: the span recorder, a crate of the one extension module. A request's span is
+# handed in with one call and queued without a lock; the batches are taken off the request path and
+# turned into the trace store's rows (Arrow) here. It starts no thread of its own.
+# The core names no pyo3, so it cannot take the GIL; the `python` feature (rust/encoders turns it
+# on) adds the module provisa._encoders.trace serves. Member of rust/encoders' workspace: one lock.
+[package]
+name = "ops_trace"
+version = "0.1.0"
+edition = "2021"
+publish = false
+workspace = "../../encoders"
+
+[lib]
+name = "ops_trace"
+crate-type = ["rlib"]
+
+[features]
+python = ["dep:pyo3", "arrow/pyarrow"]
+
+[dependencies]
+arrow = { version = "56", default-features = false }
+pyo3 = { version = "0.25", optional = true }

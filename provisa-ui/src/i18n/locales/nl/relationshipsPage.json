@@ -1,7 +1,6 @@
 {
   "relationshipsPage": {
     "loading": "Relaties laden...",
-    "title": "Relaties",
     "filterPlaceholder": "Filteren op bron of doel…",
     "closeForm": "Formulier sluiten",
     "addRelationship": "Relatie",

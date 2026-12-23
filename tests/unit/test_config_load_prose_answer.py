@@ -21,6 +21,7 @@ after an apply, and a second source's server, which is gone.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import types
 from typing import Any
@@ -35,6 +36,7 @@ from provisa.api import app_loaders, startup_seed
 from provisa.api.admin import import_router, schema_query
 from provisa.core import config_loader, domain_policy
 from provisa.core.config_loader import parse_config_dict, seed_config
+from provisa.core.models import Table
 from provisa.core.schema_org import registered_tables, sources, tag_assignments
 from provisa.discovery import text_sample
 
@@ -222,3 +224,67 @@ async def test_a_first_start_reads_no_sample(org):
     async with org.db.acquire() as conn:
         assert await seed_config(parse_config_dict(_file(org, _table("tickets"))), conn)
     assert org.sampled == []
+
+
+async def _upload(monkeypatch, tmp_path, raw: dict) -> dict:
+    """PUT /admin/config with ``raw``, the deployment's reload stood in for."""
+    from provisa.api.admin import capabilities, settings_router
+
+    monkeypatch.setenv("PROVISA_CONFIG", str(tmp_path / "config.yaml"))
+    monkeypatch.setattr(settings_router, "require_deployment_settings", lambda _request: None)
+    monkeypatch.setattr(capabilities, "has_capability_request", lambda *_a: True)
+    monkeypatch.setattr(appmod, "_load_and_build", _nothing)
+    body = yaml.safe_dump(raw).encode()
+
+    async def _body() -> bytes:
+        return body
+
+    request: Any = types.SimpleNamespace(
+        body=_body,
+        state=types.SimpleNamespace(identity=types.SimpleNamespace(user_id="ada", roles=[])),
+    )
+    return await settings_router.upload_config(request)
+
+
+async def test_a_config_upload_is_answered_the_proposals_as_an_import_is(
+    org, monkeypatch, tmp_path
+):
+    answer = await _upload(monkeypatch, tmp_path, _file(org, _table("tickets")))
+    assert answer["success"] is True, answer
+    (got,) = answer["text_proposals"]
+    assert (got["source_id"], got["schema_name"], got["table_name"]) == ("src", "main", "tickets")
+    assert {c["name"]: c["ticked"] for c in got["proposal"]["columns"]} == {
+        "notes": True,
+        "status": False,
+    }
+    assert await _prose_tags(org.db) == set()
+
+    again = await _upload(monkeypatch, tmp_path, _file(org, _table("tickets"), _table("calls")))
+    assert [p["table_name"] for p in again["text_proposals"]] == ["calls"]
+    assert org.sampled == ["tickets", "calls"]
+
+
+async def test_the_samples_of_one_apply_run_together_within_the_bound(monkeypatch):
+    """A large import is answered after its slowest few samples, not after the sum of them all."""
+    from provisa.api.admin import _text_proposal
+    from provisa.api.admin.types import TextProposalType
+
+    running = 0
+    most = 0
+
+    async def proposal(input: Any) -> TextProposalType:
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        for _ in range(3):
+            await asyncio.sleep(0)
+        running -= 1
+        return TextProposalType(status="sampled", key=[input.table_name])
+
+    monkeypatch.setattr(_text_proposal, "registered_proposal", proposal)
+    bound = import_router.SAMPLES_AT_ONCE
+    tables = [Table.model_validate(_table(f"t{n}")) for n in range(bound * 2 + 1)]
+    answered = await import_router.text_proposals_of(tables)
+    assert most == bound
+    assert [p.table_name for p in answered] == [t.table_name for t in tables]
+    assert [p.proposal["key"] for p in answered] == [[t.table_name] for t in tables]

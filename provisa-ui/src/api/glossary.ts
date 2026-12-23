@@ -91,6 +91,9 @@ export interface GlossaryRef {
   table_name: string;
   alias: string | null;
   domain_id: string;
+  /** REQ-2145 (amended 2026-12-21): the column's type is text, the only kind natural_language on
+   * the term reaches. */
+  text: boolean;
 }
 
 export interface GlossaryEdge {

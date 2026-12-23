@@ -8,7 +8,6 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { PageTitle } from "../components/PageTitle";
 import { ttlText } from "../components/form/cacheTtl";
 import { useSetSourceRegion, useRegionChoices } from "../hooks/useRegionQueries";
 import { useRegionSelection } from "../hooks/useRegionSelection";
@@ -29,7 +28,7 @@ import { ActionIcon, Alert, Badge, Button, Group, Table, TextInput } from "@mant
 import { Select } from "../components/Select";
 import { FilterInput } from "../components/admin/FilterInput";
 import { TipSurface } from "../components/Tip";
-import { RefreshCw, Database } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { fetchSettings, fetchSourceReach } from "../api/admin";
 import type { PlatformSettings, SourceReach } from "../api/admin";
 import {
@@ -157,6 +156,7 @@ import { PanelActions, SplitPane } from "../components/list/SplitPane";
 import { useRememberedDetail } from "../components/list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../components/list/leftOut";
 import { CountStrip } from "../components/list/CountStrip";
+import { FilterLine } from "../components/list/FilterLine";
 import { statusNarrowing, useStatusFilter } from "../components/list/statusFilter";
 import { PageLoading } from "../components/PageLoading";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
@@ -1942,12 +1942,8 @@ export function SourcesPage() {
   return (
     <div className="page page-sticky-head">
       <div className="page-header">
-        <PageTitle icon={Database}>{t("sourcesPage.title")}</PageTitle>
-        <FilterInput
-          value={sourceSearch}
-          onChange={updateSearch}
-          placeholder={t("sourcesPage.filterPlaceholder")}
-        />
+        {/* With no page title, the region choice takes the header's left track, before the
+            filter in the middle and the actions at the right. */}
         <RegionSelector
           regions={regions}
           connected={connected}
@@ -1955,6 +1951,31 @@ export function SourcesPage() {
           onChange={setRegionSel}
           hidden={regionHidden}
           error={regionError}
+        />
+        {/* REQ-2277 (amended 2026-12-22): the status pills on the filter's line. */}
+        <FilterLine
+          filter={
+            <FilterInput
+              value={sourceSearch}
+              onChange={updateSearch}
+              placeholder={t("sourcesPage.filterPlaceholder")}
+            />
+          }
+          counts={
+            <CountStrip
+              items={countedSources}
+              status={{
+                of: sourceStatusOf,
+                values: [
+                  { value: "active", label: t("sourcesPage.active") },
+                  { value: "withdrawn", label: t("sourcesPage.withdrawn"), color: "gray" },
+                ],
+                active: sourceStatus,
+                onSelect: setSourceStatus,
+              }}
+              testId="sources-counts"
+            />
+          }
         />
         <PageActions>
           {/* Not shown while its form is open: the panel has its own close. */}
@@ -2010,19 +2031,6 @@ export function SourcesPage() {
         }}
         list={
           <>
-            <CountStrip
-              items={countedSources}
-              status={{
-                of: sourceStatusOf,
-                values: [
-                  { value: "active", label: t("sourcesPage.active") },
-                  { value: "withdrawn", label: t("sourcesPage.withdrawn"), color: "gray" },
-                ],
-                active: sourceStatus,
-                onSelect: setSourceStatus,
-              }}
-              testId="sources-counts"
-            />
             {/* REQ-1587: the page owns the vertical scroll, so the table's own scroller is the plain
                 horizontal one — a Table.ScrollContainer would become the scrollport the header sticks to
                 and, growing to its content, would never scroll vertically. */}

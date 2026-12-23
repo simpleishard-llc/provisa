@@ -139,6 +139,12 @@ from typing import ParamSpec, TypeVar
 from sqlglot import exp
 
 from provisa.compiler.naming import entity_stage_name
+from provisa.entities.crosswalk import (
+    REFUSED_ROLE,
+    Crosswalk,
+    crosswalk_observations,
+    refused_observations,
+)
 from provisa.entities.blocking import effective_keys
 from provisa.entities.model import (
     KEY_ROLE,
@@ -844,10 +850,14 @@ def observation_select(
     groundings: list[Grounding],
     domain_id: str,
     alias_lists: Iterable[AliasList] = (),
+    crosswalks: Iterable[Crosswalk] = (),
 ) -> exp.Select | None:
     """The SELECT computing domain ``domain_id``'s observations of ``entity`` from its sources
     and (REQ-2281 amended 2026-12-08) its alias lists in the domain; None when the domain holds
-    neither. It reads the sources and the lists' tables only."""
+    neither. It reads the sources and the lists' tables only. REQ-2281 (amended 2026-12-20, THE
+    MDM ADAPTER IS BACK IN SCOPE): each cross-reference adapter's row locators of the domain's
+    mapped tables, and the refusals of its cross-reference tables in the domain
+    (:mod:`provisa.entities.crosswalk`)."""
     by_table: dict[tuple[str, exp.Table], list[Grounding]] = {}
     for g in groundings:
         if g.domain_id == domain_id:
@@ -856,13 +866,19 @@ def observation_select(
         (a for a in alias_lists if a.domain_id == domain_id),
         key=lambda a: (a.table_name, a.alias_column, a.canonical_column),
     )
-    if not by_table and not lists:
+    walks = list(crosswalks)
+    crossed = [
+        *crosswalk_observations(entity, walks, domain_id),
+        *refused_observations(entity, walks, domain_id),
+    ]
+    if not by_table and not lists and not crossed:
         return None
     ordered = sorted(by_table.items(), key=lambda item: (item[0][0], _table_order(item[0][1])))
     union = union_all(
         [
             *(_table_observations(entity, gs) for _, gs in ordered),
             *(_list_observations(entity, a) for a in lists),
+            *crossed,
         ]
     )
     return select(names(OBS_COLUMNS), derived(union, "x"))
@@ -1228,6 +1244,9 @@ class Resolution:
                 )
             )
             obs = query([c("o.*")], derived(obs, "o"), where=neq(c("o.role"), lit(SUGGESTED_ROLE)))
+        # REQ-2281 (amended 2026-12-20): a refused cross-reference row is no row of the entity;
+        # Context Health reads it from the observation table (provisa.entities.crosswalk).
+        obs = query([c("o.*")], derived(obs, "o"), where=neq(c("o.role"), lit(REFUSED_ROLE)))
         rank = _canon_rank(self.entity, c("o.source_table"))
         out.append(
             create_as(self._t("raw"), query([c("o.*"), _as(rank, "canon_rank")], derived(obs, "o")))

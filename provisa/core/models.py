@@ -1126,6 +1126,37 @@ class EntityAliasListConfig(BaseModel):  # REQ-2281 (amended 2026-12-08, ALIAS L
     cutoff: float | None = None
 
 
+class EntityCrosswalkMappingConfig(BaseModel):  # REQ-2281 (amended 2026-12-20)
+    """One source-system (and source-table) value of a cross-reference table mapped to a
+    registered table (``domain.table``), with the key columns its key text decodes into, in the
+    order their pieces appear (left out: the table's one key column), and the separator a
+    composite key's text is split on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    system: str
+    source_table: str | None = None
+    table: str
+    separator: str | None = None
+    columns: list[str] | None = None
+
+
+class EntityCrosswalkConfig(BaseModel):  # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER)
+    """A cross-reference adapter: an MDM hub's cross-reference table (``domain.table``), its
+    golden-id, source-system, optional source-table and source-key columns, and its mappings.
+    Checked by :func:`provisa.entities.crosswalk_store.check_crosswalks`, as the admin API's
+    are."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    table: str
+    golden_column: str
+    system_column: str
+    source_table_column: str | None = None
+    key_column: str
+    mappings: list[EntityCrosswalkMappingConfig]
+
+
 class EntityBlockConfig(
     BaseModel
 ):  # REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM)
@@ -1161,6 +1192,9 @@ class EntityBlockConfig(
     # REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS; AN ALIAS LIST MAY CARRY A
     # SCORE): the entity's alias lists, in order.
     alias_lists: list[EntityAliasListConfig] = Field(default_factory=list)
+    # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the entity's
+    # cross-reference adapters, in order.
+    crosswalks: list[EntityCrosswalkConfig] = Field(default_factory=list)
 
 
 class GlossaryTermConfig(BaseModel):  # REQ-1641
@@ -1453,7 +1487,9 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
     # natural_language:<name>[,<name>...] narrows the scan to the entities and terms named. Its
     # parameter is optional: the bare form has its own reading (every entity), so nothing is
     # guessed. Each domain's library sections table carries it on its body column, applied by
-    # the system (reference_library.domain_tables.sync).
+    # the system (reference_library.domain_tables.sync). (Amended 2026-12-21, REQ-2145) It also
+    # goes on a Property term, as pii does, and reaches the term's text columns
+    # (provisa.core.term_tags.TEXT_ONLY_TAGS).
     Tag(
         id="natural_language",
         description=(
@@ -1462,7 +1498,7 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
             "for entities, glossary terms and table and column names; "
             "natural_language:<name>,... narrows the scan to the entities and terms named"
         ),
-        applies_to=["column"],
+        applies_to=["column", "term"],
         is_system=True,
         reason_policy="hidden",  # the tag states its own purpose
         expires_policy="hidden",  # a declaration about the column, not a countdown
@@ -3062,7 +3098,9 @@ class RoleRateLimit(BaseModel):
     (provisa.compiler.complexity); the org's ``limits.max_query_complexity`` is the ceiling a
     role may tighten. ``max_query_time_ms`` caps execution wall-time per request for the role."""
 
-    requests_per_second: int | None = None
+    # REQ-369, REQ-2404: counted by the adapter's count, which takes 1 to 2**32 - 1 requests a
+    # second; a value outside that is refused here, by name, when the role is loaded.
+    requests_per_second: int | None = Field(default=None, ge=1, le=2**32 - 1)
     max_sse_subscriptions: int | None = None
     max_flight_streams: int | None = None
     max_query_complexity: int | None = None

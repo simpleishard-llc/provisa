@@ -27,6 +27,7 @@ import pytest
 import redis
 
 from tests.integration.test_graphql_response_cache_hit import _with_provisa_directives
+from tests.timed_answers import untimed
 
 _ORG = "graphql_cache_itest"
 
@@ -170,7 +171,7 @@ async def test_a_query_past_the_line_is_answered_uncached_under_its_role_s_limit
     from provisa.api.admin.schema_query import Query
     from provisa.api.data.endpoint import router as data_router
     from provisa.api.middleware.rate_limit_middleware import RateLimitMiddleware
-    from provisa.api.rate_limit import RedisRateLimiter
+    from provisa.api.rate_limit import RequestRates
     from provisa.cache.store import RedisCacheStore
     from provisa.core.redis_factory import make_redis
     from tests.integration.test_client_access_integration import _make_app_state_with_orders
@@ -180,10 +181,8 @@ async def test_a_query_past_the_line_is_answered_uncached_under_its_role_s_limit
     store = RedisCacheStore(_url())
     state.response_cache_store = store
     state.roles["admin"]["rate_limit"] = {"requests_per_second": 2}
-    # One instant for every request, so the window never passes between them.
-    state.rate_limiter = RedisRateLimiter(
-        make_redis(_url(), decode_responses=True), now=lambda: 1e9
-    )
+    # REQ-2404: counted in the worker's memory, saved to this Redis in the background.
+    state.request_rates = RequestRates(make_redis(_url(), decode_responses=True), tag="headroom")
 
     app = FastAPI()
     app.include_router(data_router)
@@ -213,7 +212,7 @@ async def test_a_query_past_the_line_is_answered_uncached_under_its_role_s_limit
         assert [a.status_code for a in answers] == [200, 200, 429]
         for answer in answers[:2]:
             assert answer.headers["X-Provisa-Cache"] == "MISS"
-            assert answer.json() == {
+            assert untimed(answer.json()) == {
                 "data": {"orders": [{"id": 1, "region": "us-east", "amount": 9.99}]}
             }
         assert state.source_pools.execute.await_count == 2  # neither was kept

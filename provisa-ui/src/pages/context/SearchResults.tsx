@@ -9,15 +9,15 @@
 // permission from the copyright holder.
 
 // REQ-2282 (A SEARCH PAGE): a search's results and the columns it could not search, as the Search
-// page lists them; while it runs, the sources still searching, and the results that arrived after
-// those shown (SEARCH STREAMS BY DATABASE).
+// page lists them; while it runs, the sources still searching (SEARCH STREAMS BY DATABASE).
 
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
-import { Badge, Button, Group, Highlight, Loader, Table, Text } from "@mantine/core";
+import { Badge, Group, Highlight, Loader, Table, Text } from "@mantine/core";
 import {
   NOT_SEARCHED_REASONS,
   keywordsOf,
+  type Correction,
   type HitDocument,
   type NotSearched,
   type SearchColumn,
@@ -39,13 +39,13 @@ function useSourceName() {
   return (source: SearchSource) => source ?? t("searchPage.library");
 }
 
-/** While a search runs, the sources still searching and Cancel; then that it was cancelled. Above
- *  the list, the results that arrived after those shown, to show when the reader chooses. */
+/** While a search runs, the sources still searching and Cancel; then that it was cancelled. */
 export function SearchProgress({ search }: { search: StreamedSearch }) {
   const { t } = useTranslation();
   const name = useSourceName();
   return (
     <>
+      <Corrections corrected={search.corrected} />
       {search.state === "searching" && (
         <Group gap="xs" mb="xs" data-testid="search-running">
           <Loader size="xs" />
@@ -62,17 +62,23 @@ export function SearchProgress({ search }: { search: StreamedSearch }) {
           {t("searchPage.cancelled")}
         </Text>
       )}
-      {search.waiting > 0 && (
-        <Button
-          size="xs"
-          variant="light"
-          mb="xs"
-          onClick={search.showWaiting}
-          data-testid="search-new-results"
-        >
-          {t("searchPage.newResults", { count: search.waiting })}
-        </Button>
-      )}
+    </>
+  );
+}
+
+/** Each word of the question that was searched for as a name close to it as well (REQ-2282,
+ *  KEYWORD SEARCH), with those names. */
+function Corrections({ corrected }: { corrected: readonly Correction[] }) {
+  const { t } = useTranslation();
+  const byWord = new Map<string, string[]>();
+  for (const c of corrected) byWord.set(c.typed, [...(byWord.get(c.typed) ?? []), c.name]);
+  return (
+    <>
+      {[...byWord].map(([typed, names]) => (
+        <Text key={typed} size="sm" c="dimmed" mb="xs" data-testid="search-corrected">
+          {t("searchPage.corrected", { typed, names: names.join(", ") })}
+        </Text>
+      ))}
     </>
   );
 }
@@ -157,22 +163,30 @@ function HitMentions({ mentions }: { mentions: readonly SearchMention[] }) {
   );
 }
 
-/** The results, in the order search_text gives them until a column is sorted. */
+/** The results, in the order they were added until a column is sorted; the score is a column like
+ *  any other (REQ-2282, SCORE IS A COLUMN). */
 export function SearchResults({
   hits,
   question,
+  corrected,
   columnOf,
   openId,
   onOpen,
 }: {
   hits: SearchHit[];
   question: string;
+  /** The names words of the question were corrected to, looked for as those words. */
+  corrected: readonly Correction[];
   columnOf: (place: { domain: string; table: string; column: string }) => SearchColumn | undefined;
   openId: string | null;
   onOpen: (hit: SearchHit) => void;
 }) {
-  const { t } = useTranslation();
-  const words = keywordsOf(question);
+  const { t, i18n } = useTranslation();
+  const score = new Intl.NumberFormat(i18n.language, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const words = keywordsOf(question, corrected);
   const byKeyword = (hit: SearchHit) => {
     // With no meaning to it, a result was found by its words; one found by meaning was found by
     // keyword too where its text holds one of them (the snippet is cut around the first).
@@ -198,6 +212,7 @@ export function SearchResults({
               : documentText(h.document, (page) => t("searchPage.page", { page })),
         },
         { key: "text", label: t("searchPage.columnText"), sortValue: (h) => h.snippet },
+        { key: "score", label: t("searchPage.columnScore"), sortValue: (h) => h.score },
         {
           key: "foundBy",
           label: t("searchPage.columnFoundBy"),
@@ -215,10 +230,11 @@ export function SearchResults({
       headers={[
         { col: "text" },
         { col: "place" },
+        { col: "score", hide: 3 },
         { col: "foundBy", hide: 1 },
         { col: "entities", hide: 2 },
       ]}
-      colSpan={4}
+      colSpan={5}
       rowKey={(h) => h.id}
       empty={t("searchPage.nothingFound")}
       emptyTestId="search-empty"
@@ -239,6 +255,7 @@ export function SearchResults({
           <Table.Td>
             <HitPlace hit={hit} column={columnOf(hit)} />
           </Table.Td>
+          <Table.Td data-testid="search-score">{score.format(hit.score)}</Table.Td>
           <Table.Td>
             <Group gap={4} wrap="nowrap">
               {foundBy(hit).map((label) => (

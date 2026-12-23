@@ -66,6 +66,7 @@ from provisa.api.rest.registered_call import (
     intercept_precompile,
 )
 from provisa.compiler.naming import apply_cql_property as _cql_prop
+from provisa.entities.served import junction_name
 
 
 from provisa.executor import stats as _qs_mod
@@ -772,6 +773,10 @@ async def _session_write(
             503, "data.no_schema_for_role", f"No schema for role '{role_id}'", role_id=role_id
         )
 
+    #: The answer of each read made for the statement, in order: a write followed by reads
+    #: answers with its rest's, the last read made (ephemeral.then).
+    reads: list[dict] = []
+
     async def run(statement: str, values: dict) -> dict:
         answer = await _answer(
             CypherRequest(query=statement, params=values),
@@ -789,6 +794,7 @@ async def _session_write(
 
     async def run_read(statement: str, values: dict) -> list[dict]:
         content = await run(statement, values)
+        reads.append(content)
         return [
             dict(zip(content["columns"], r)) if not isinstance(r, dict) else r
             for r in content["rows"]
@@ -822,16 +828,34 @@ async def _session_write(
         held = graph_session.bound()
         assert held is not None, "an ephemeral write is made in the principal's graph session"
         held.wrote = True
-    # A write followed by reads answers with the rest's rows (REQ-2176).
+    # A write followed by reads answers with the rest's rows (REQ-2176), as a read answers them:
+    # each row keyed by the names returned, and the columns drawn as the rest's read draws them.
     columns, rows = seam.rows_of(made, temp)
     return JSONResponse(
         content={
             "type": "cypher",
             "columns": columns,
-            "rows": rows,
+            "rows": [dict(zip(columns, row, strict=True)) for row in rows],
+            **_drawn_of(columns, reads),
             **_counters(counted, body.query),
         }
     )
+
+
+def _drawn_of(columns: list[str], reads: list[dict]) -> dict[str, Any]:
+    """The ``graph_columns`` of a session write's answer of ``columns``: none drawn for a write
+    that answers no columns; else its rest's, the last read the write made (ephemeral.then), as
+    that read answers them -- a read whose answer names none (a CALL's) draws nothing, and the
+    write's answer names none either."""
+    if not columns:
+        return {"graph_columns": {}}
+    assert reads, "a session write answering columns answers its rest's read"
+    rest = reads[-1]
+    if "graph_columns" not in rest:
+        return {}
+    drawn = rest["graph_columns"]
+    assert set(drawn) <= set(columns), (drawn, columns)
+    return {"graph_columns": drawn}
 
 
 def _counters(counted: Any, statement: str) -> dict[str, Any]:
@@ -1508,8 +1532,11 @@ def _graph_schema(request: Request, include_withdrawn: bool) -> JSONResponse:
                     # REQ-1586: the associative table a junction-backed edge traverses, by the
                     # name it is registered under, and the columns of it that read as
                     # relationship properties. Both are absent on an
-                    # FK/PK-backed edge, which is how a client tells the two apart.
-                    "junction_table_name": r.via.registered_name if r.via else None,
+                    # FK/PK-backed edge, which is how a client tells the two apart. REQ-2281: a
+                    # domain's entity link or edge view by its kind's name, never its stored name.
+                    "junction_table_name": (
+                        junction_name(r.via.schema_name, r.via.registered_name) if r.via else None
+                    ),
                     "properties": sorted(r.properties.keys()),
                     # REQ-2135: what it joins, the same for a join declared from both ends.
                     "join": r.join,

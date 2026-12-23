@@ -15,7 +15,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { render, screen } from "../../test-utils/render";
 
-const auth = vi.hoisted(() => ({ capabilities: [] as string[] }));
+const auth = vi.hoisted(() => ({ capabilities: [] as string[], authEnabled: true }));
 vi.mock("../../lib/releaseNotes", () => ({
   RELEASE_NOTES: {
     version: "v0.1.0",
@@ -30,7 +30,7 @@ vi.mock("../../context/AuthContext", () => ({
     displayName: "Ada",
     email: "ada@example.com",
     devMode: false,
-    authEnabled: true,
+    authEnabled: auth.authEnabled,
     capabilities: auth.capabilities,
     demonstrated: [],
     loading: false,
@@ -61,6 +61,23 @@ vi.mock("../../tour/useTour", () => ({
 vi.mock("../OrgSwitcher", () => ({ OrgSwitcher: () => null }));
 vi.mock("../EnvSwitcher", () => ({ EnvSwitcher: () => null }));
 vi.mock("../RoleSelector", () => ({ RoleSelector: () => null }));
+vi.mock("../../api/pins", () => ({
+  fetchPins: vi.fn(async () => ({
+    pins: [
+      {
+        id: 1,
+        kind: "query",
+        label: "Orders",
+        language: "sql",
+        text: "SELECT 1",
+        objectId: null,
+        createdAt: "2026-12-20T00:00:00Z",
+        available: true,
+        target: null,
+      },
+    ],
+  })),
+}));
 
 import { NavBar } from "../NavBar";
 
@@ -80,6 +97,7 @@ function topNavLabels(): string[] {
 
 describe("Admin and Docs in the user menu", () => {
   beforeEach(() => {
+    auth.authEnabled = true;
     auth.capabilities = ["org_settings", "observability", "query_development"];
   });
 
@@ -96,7 +114,7 @@ describe("Admin and Docs in the user menu", () => {
   it("are in the user menu below a divider after What's new", async () => {
     render(<NavBar />);
     await openUserMenu();
-    expect(menuLabels()).toEqual(["Profile", "What's new", "Admin", "Docs", "Logout"]);
+    expect(menuLabels()).toEqual(["Profile", "My pins", "What's new", "Admin", "Docs", "Logout"]);
     // REQ-1327: Admin is the one way into administration, so there is no Settings entry.
     expect(menuLabels()).not.toContain("Settings");
     const divider = document.querySelector('[data-testid="navbar-menu-divider"]');
@@ -123,6 +141,31 @@ describe("Admin and Docs in the user menu", () => {
     auth.capabilities = ["query_development"];
     render(<NavBar />);
     await openUserMenu();
-    expect(menuLabels()).toEqual(["Profile", "What's new", "Admin", "Docs", "Logout"]);
+    expect(menuLabels()).toEqual(["Profile", "My pins", "What's new", "Admin", "Docs", "Logout"]);
+  });
+});
+
+// REQ-2425: My pins sits after Profile and opens the person's pins, read from the server.
+describe("My pins in the user menu", () => {
+  beforeEach(() => {
+    auth.authEnabled = true;
+    auth.capabilities = ["query_development"];
+  });
+
+  it("is offered with sign-in off and opens the dev's pins", async () => {
+    // REQ-2425 amended 2026-12-21: a deployment that signs nobody in has one person, the dev.
+    auth.authEnabled = false;
+    render(<NavBar />);
+    await openUserMenu();
+    expect(menuLabels()).toEqual(["Profile", "My pins", "What's new", "Admin", "Docs"]);
+    await userEvent.click(screen.getByTestId("navbar-my-pins"));
+    expect(await screen.findByTestId("my-pin-1")).toHaveTextContent("Orders");
+  });
+
+  it("opens My pins with the person's pins", async () => {
+    render(<NavBar />);
+    await openUserMenu();
+    await userEvent.click(screen.getByTestId("navbar-my-pins"));
+    expect(await screen.findByTestId("my-pin-1")).toHaveTextContent("Orders");
   });
 });

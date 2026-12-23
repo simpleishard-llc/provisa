@@ -382,13 +382,13 @@ def test_the_rate_limiter_and_the_security_record_are_given_the_clients_own_addr
         def __init__(self) -> None:
             self.counted: list[str] = []
 
-        async def allow(self, key, limit, window_s):
+        def allow(self, key, limit, window_s):
             self.counted.append(key)
             return len(self.counted) <= limit, 1.0
 
     limiter = TwoPerRole()
     roles = {"analyst": {"rate_limit": {"requests_per_second": 2}}}
-    monkeypatch.setattr(app_module, "state", SimpleNamespace(rate_limiter=limiter, roles=roles))
+    monkeypatch.setattr(app_module, "state", SimpleNamespace(request_rates=limiter, roles=roles))
     limited: list[tuple[str, int]] = []
     recorded: list[str | None] = []
 

@@ -49,6 +49,7 @@ from provisa.core import request_deadline
 from provisa.node.reader import ensure_typescript, read_bundle
 from provisa.node.worker import HOST, host_command
 from provisa.runtime_deps.code_runtimes import CodeRuntimeResolver
+from tests.helpers import engine_state
 
 pytestmark = [pytest.mark.integration]
 
@@ -291,7 +292,7 @@ def _accounts_table() -> dict:
 
 async def test_a_loader_answers_a_joins_keys_in_batches_of_its_declared_size(prepared):
     sets = [{"account_id": str(i)} for i in range(5)]
-    read = await code_table.read_each(None, _accounts_table(), sets, joined=True)
+    read = await code_table.read_each(engine_state(), _accounts_table(), sets, joined=True)
     rows = read.rows
     assert sorted(r["account_id"] for r in rows) == ["0", "1", "2", "3", "4"]
     assert sorted(r["batch"] for r in rows) == [1, 2, 2, 2, 2]

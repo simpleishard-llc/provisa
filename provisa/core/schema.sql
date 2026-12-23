@@ -1513,6 +1513,12 @@ ALTER TABLE entities ADD COLUMN IF NOT EXISTS attribute_survivorship JSONB NOT N
 -- each two columns of one table (a canonical column and an alias column) with an optional score
 -- column and cutoff: [{table_id, canonical_column, alias_column, score_column, cutoff}].
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS alias_lists JSONB NOT NULL DEFAULT '[]';
+-- REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the entity's cross-reference
+-- adapters, each an MDM hub's cross-reference table with its golden-id, source-system, optional
+-- source-table and source-key columns and its map of source-system values to registered tables:
+-- [{table_id, golden_column, system_column, source_table_column, key_column,
+--   mappings: [{system, source_table, table_id, separator, columns}]}].
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS crosswalks JSONB NOT NULL DEFAULT '[]';
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is
@@ -3989,6 +3995,24 @@ CREATE TABLE IF NOT EXISTS channel_posts (
     model_version  BIGINT NOT NULL,         -- the model config stamp when posted
     posted_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- REQ-2425: pins, each person's favorites. A pin is a query (its language and text) or a reference
+-- to a view, metric or report (object_id: a view's or report's registered table id, a metric's
+-- name). object_id is no foreign key: a target withdrawn or deleted leaves its pin, shown as
+-- unavailable. A pin grants nothing; it is read, renamed and removed only by its own user_id.
+-- Kind and target are checked by repositories/pin.py, not here: the kinds grow with REQ-2425's
+-- later pieces, and a table created before them keeps its constraints. Mirrors schema_org.pins.
+CREATE TABLE IF NOT EXISTS pins (
+    id          BIGSERIAL PRIMARY KEY,
+    user_id     TEXT NOT NULL,
+    kind        TEXT NOT NULL,          -- query, view, metric, report (repositories/pin.py)
+    label       TEXT NOT NULL,
+    language    TEXT,                   -- a query's
+    text        TEXT,                   -- a query's
+    object_id   TEXT,                   -- a view's, metric's or report's
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS pins_user ON pins (user_id);
 
 -- REQ-2281: entity_exclusions.entity FK must be DEFERRABLE so a deploy can clear then re-insert
 -- entities within one transaction without violating the constraint on the intermediate state.

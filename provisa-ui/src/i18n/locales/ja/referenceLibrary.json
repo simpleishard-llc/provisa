@@ -1,6 +1,5 @@
 {
   "referenceLibrary": {
-    "title": "ドキュメント",
     "why": "目的:データに意味を与えるドキュメント",
     "filterPlaceholder": "ドキュメントを絞り込む",
     "colIndex": "インデックスの状態",

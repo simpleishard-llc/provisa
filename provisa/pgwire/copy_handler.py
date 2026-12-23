@@ -594,21 +594,38 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         target_schema = tm.schema_name
         target_table = tm.original_table_name or tm.table_name
 
-        inserted = run_on_connection_loop(
-            _insert_rows(tm.source_id, target_schema, target_table, use_cols, rows, versions),
-            timeout=request_timeout_for("pgwire"),
-        )
-        # What follows a write on every surface: the table's cached responses dropped, the views
-        # over it marked stale, its change event and sinks, its replica build, its hot copy.
+        from provisa.executor.drivers.row_load import RowsMayRemain
+
+        try:
+            inserted = run_on_connection_loop(
+                _insert_rows(tm.source_id, target_schema, target_table, use_cols, rows, versions),
+                timeout=request_timeout_for("pgwire"),
+            )
+        except RowsMayRemain:
+            # REQ-586: the source could not roll the load back, so rows it wrote may be there:
+            # what follows a write runs as it does after a load that succeeded. The client is told
+            # the load's own error, that rows may remain; a failure of what follows is logged
+            # beside it, never told in its place.
+            try:
+                self._written(_state, tm)
+            except Exception:
+                log.error("what follows the failed load of %r failed", table, exc_info=True)
+            raise
+        self._written(_state, tm)
+        return inserted
+
+    @staticmethod
+    def _written(state: Any, tm: TableMeta) -> None:
+        """What follows a write on every surface: the table's cached responses dropped, the views
+        over it marked stale, its change event and sinks, its replica build, its hot copy."""
         from provisa.api.data.table_written import after_table_written
 
         run_on_connection_loop(
             after_table_written(
-                _state, table_id=tm.table_id, table_name=tm.table_name, source_id=tm.source_id
+                state, table_id=tm.table_id, table_name=tm.table_name, source_id=tm.source_id
             ),
             timeout=request_timeout_for("pgwire"),
         )
-        return inserted
 
     def _approved(
         self,

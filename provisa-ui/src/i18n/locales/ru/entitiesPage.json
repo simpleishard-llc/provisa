@@ -1,6 +1,5 @@
 {
   "entitiesPage": {
-    "title": "Сущности",
     "filterPlaceholder": "Фильтр сущностей",
     "loading": "Загрузка сущностей...",
     "intro": "Сущность указывает, какие записи из разных источников означают одно и то же. Её источники — привязки её термина, у каждой своя роль; Provisa строит её хаб и связи.",
@@ -208,6 +207,27 @@
         "mention": "Просканированный текст"
       }
     },
-    "definedTitle": "Определено в"
+    "definedTitle": "Определено в",
+    "crosswalksTitle": "Таблицы перекрёстных ссылок",
+    "crosswalksHelp": "Таблица перекрёстных ссылок MDM-хаба связывает каждую исходную запись с её золотым ID. Укажите таблицу, её столбцы золотого ID, исходной системы и исходного ключа и сопоставьте каждую исходную систему с зарегистрированной таблицей; строки с общим золотым ID — одна запись.",
+    "noCrosswalks": "Нет таблиц перекрёстных ссылок.",
+    "crosswalkHidden": "Таблица перекрёстных ссылок в домене, который вы не можете читать",
+    "crosswalkColumns": "золотой ID {{golden}}, система {{system}}, ключ {{key}}:",
+    "crosswalkMapping": "{{system}} в {{table}}",
+    "removeCrosswalk": "Удалить таблицу перекрёстных ссылок",
+    "crosswalkTableLabel": "Таблица перекрёстных ссылок",
+    "crosswalkGoldenLabel": "Столбец золотого ID",
+    "crosswalkSystemLabel": "Столбец исходной системы",
+    "crosswalkSourceTableLabel": "Столбец исходной таблицы",
+    "crosswalkKeyLabel": "Столбец исходного ключа",
+    "crosswalkMappingSystemLabel": "Исходная система",
+    "crosswalkMappingSourceTableLabel": "Исходная таблица",
+    "crosswalkMappingTableLabel": "Сопоставлена с таблицей",
+    "crosswalkMappingColumnsLabel": "Столбцы ключа по порядку",
+    "crosswalkMappingColumnsDefault": "Единственный столбец ключа таблицы",
+    "crosswalkMappingSeparatorLabel": "Разделитель",
+    "addCrosswalkMapping": "Добавить сопоставление",
+    "removeCrosswalkMapping": "Удалить сопоставление",
+    "addCrosswalk": "Добавить таблицу перекрёстных ссылок"
   }
 }

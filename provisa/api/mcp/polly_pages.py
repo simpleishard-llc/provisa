@@ -319,6 +319,11 @@ PAGES: dict[str, PollyPage] = {
         "one list entity-aliases: each typed entry entity-alias-<alias>, then each alias table "
         "entity-alias-list-<n>, a domain.table.column address with its cutoff, or hidden where "
         "the reader cannot read its domain; "
+        "entity-crosswalks-section, the MDM hubs' cross-reference tables whose golden ids link "
+        "the entity's records, read only (edited in its edit form), in one list "
+        "entity-crosswalks: each entity-crosswalk-<n> a table with its golden id, system and key "
+        "columns and the source tables each system maps to, or hidden where the reader cannot "
+        "read its domain; "
         "entity-matching-<name> (fuzzy threshold, common-name threshold, blocking keys, block size "
         "limit); entity-exclusions-section (entity-exclusions, entity-reverse-<id> opening "
         "entity-reverse-form, whose reason is required, and entity-reverse-submit). References "
@@ -501,7 +506,8 @@ TECHNICAL_TAGS = (
 # 4 and 5).
 EVERY_PAGE = (
     "On every page, query parameters open the dialogs the shell draws: account=open (the user's "
-    "own profile: name, tokens, account) and telemetry=trace:<id> or telemetry=span:<id> (a "
+    "own profile: name, tokens, account), pins=open (My pins: the user's own pins by kind, "
+    "each opened, renamed or removed) and telemetry=trace:<id> or telemetry=span:<id> (a "
     "trace's or a span's details, as a results grid opens them from an id)."
 )
 

@@ -75,7 +75,7 @@ export interface SearchHit {
   column: string;
   rowKey: string;
   snippet: string;
-  /** search_text's score, which ranks the results of every source in one list. */
+  /** search_text's score, comparable between sources: the list's Score column. */
   score: number;
   byMeaning: boolean;
   mentions: SearchMention[];
@@ -97,12 +97,20 @@ export interface NotSearched {
   reason: string;
 }
 
+/** A word of the question close to a name the reader may see (an entity's name or alias, a
+ *  glossary term), which was searched for as that name too (REQ-2282, KEYWORD SEARCH). */
+export interface Correction {
+  typed: string;
+  name: string;
+}
+
 export interface SearchAnswer {
   hits: SearchHit[];
   notSearched: NotSearched[];
+  corrected: Correction[];
 }
 
-/** The results a search asks for. */
+/** The results a search asks for: of each source, where they are answered source by source. */
 export const SEARCH_RESULTS = 20;
 
 /** The search's statement: `domains` and `tables` (`domain.table`) by SQL name, none being every. */
@@ -121,10 +129,14 @@ export function searchTextSql(
 }
 
 /** search_text's rows (provisa/vector/text_runtime.py ROW_COLUMNS) as results, in their order,
- *  and the columns not searched. */
+ *  the columns not searched, and the words corrected. */
 export function answerOf(rows: readonly Record<string, unknown>[]): SearchAnswer {
-  const answer: SearchAnswer = { hits: [], notSearched: [] };
+  const answer: SearchAnswer = { hits: [], notSearched: [], corrected: [] };
   for (const r of rows) {
+    if (r.typed !== null) {
+      answer.corrected.push({ typed: String(r.typed), name: String(r.searched_as) });
+      continue;
+    }
     const place = { domain: String(r.domain), table: String(r.table), column: String(r.column) };
     if (r.not_searched !== null) {
       answer.notSearched.push({ ...place, reason: String(r.not_searched) });
@@ -264,16 +276,6 @@ export class SearchCut extends Error {
   }
 }
 
-/** `incoming` ranked into `current` by score, best first, the first `k` kept: of equal scores,
- *  those already listed first, and each source's own order. */
-export function ranked(
-  current: readonly SearchHit[],
-  incoming: readonly SearchHit[],
-  k: number = SEARCH_RESULTS,
-): SearchHit[] {
-  return [...current, ...incoming].sort((a, b) => b.score - a.score).slice(0, k);
-}
-
 /** The statement reading `columns` (all of them for none) of the row a result is of, by its key. */
 function rowSql(column: SearchColumn, rowKey: string, columns: readonly string[]): string {
   // The server's row_key: one key column's text, or several columns' texts as a JSON array.
@@ -316,10 +318,12 @@ export async function readHitSection(
 }
 
 /** The words of `question` a keyword search looks for: those of three letters and more, as
- *  provisa/vector/text_search.py reads them. */
-export function keywordsOf(question: string): string[] {
+ *  provisa/vector/text_search.py reads them, and the names `corrected` searched for as well. */
+export function keywordsOf(question: string, corrected: readonly Correction[]): string[] {
   const words = question.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [];
-  return [...new Set(words.filter((w) => [...w].length >= 3))];
+  // A name a word was corrected to is looked for as that word (REQ-2282, KEYWORD SEARCH).
+  const names = corrected.map((c) => c.name);
+  return [...new Set([...words.filter((w) => [...w].length >= 3), ...names])];
 }
 
 /** The server's reasons a column is not searched (provisa/vector/text_runtime.py), as the page's

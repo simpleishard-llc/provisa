@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from provisa.compiler.ontology_classes import action_table_id
-from provisa.compiler.rls import rule_text
+from provisa.compiler.rls import action_relation_names, rule_text
 from provisa.core.models import queried_name
 
 from provisa.api.errors import ApiError
@@ -121,7 +121,8 @@ def contract_columns(action: dict) -> list[dict] | None:
 
 
 def relation_name(action_name: str) -> str:
-    return f"_action_{action_name}"
+    """The relation governance binds ``action_name``'s response rows as."""
+    return action_relation_names(action_name)[0]
 
 
 def synthetic_table_id(action_name: str) -> int:
@@ -153,14 +154,16 @@ def _governance_context(
 
     name = action["name"]
     tid = synthetic_table_id(name)
-    rel = relation_name(name)
     model = model_in_force(state)
     role = model.roles.get(role_id) or {}
     chains = getattr(model, "role_chains", None) or {}
     enforcement = ActionEnforcement(role_used=role_id)
 
     gov = GovernanceContext()
-    gov.table_map[rel] = tid
+    # REQ-1676: the relation, and the action's name a rule reads its rows by, as the save takes
+    # them (rls_validate.validate_action_rls_predicate).
+    for said in action_relation_names(name):
+        gov.table_map[said] = tid
     gov.all_columns[tid] = [(c["name"], c.get("type") or "varchar") for c in cols]
 
     # REQ-2152: a contract column is served by the one column rule (rights.column_served), read

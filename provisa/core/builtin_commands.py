@@ -51,6 +51,22 @@ _REGISTRY: dict[str, str] = {
     "provisa.shortest_path": "provisa.api.path_commands:shortest_path",
     "provisa.neighbors": "provisa.api.path_commands:neighbors",
     "provisa.paths": "provisa.api.path_commands:paths",
+    # REQ-2448: the Graph Data Science catalog and algorithms, each read as the caller in its
+    # graph session.
+    "gds.graph.project": "provisa.graph_analytics.procedures:graph_project",
+    "gds.graph.project.cypher": "provisa.graph_analytics.procedures:graph_project_cypher",
+    "gds.graph.list": "provisa.graph_analytics.procedures:graph_list",
+    "gds.graph.drop": "provisa.graph_analytics.procedures:graph_drop",
+    "gds.pageRank.stream": "provisa.graph_analytics.procedures:page_rank_stream",
+    "gds.pageRank.stats": "provisa.graph_analytics.procedures:page_rank_stats",
+    "gds.pageRank.mutate": "provisa.graph_analytics.procedures:page_rank_mutate",
+    "gds.wcc.stream": "provisa.graph_analytics.procedures:wcc_stream",
+    "gds.wcc.stats": "provisa.graph_analytics.procedures:wcc_stats",
+    "gds.wcc.mutate": "provisa.graph_analytics.procedures:wcc_mutate",
+    # REQ-2167 (amended 2026-12-22): Neo4j's full-text index queries, answered by the text search
+    # (provisa.search_text) over the columns the model indexes for text, as the caller.
+    "db.index.fulltext.queryNodes": "provisa.bolt.fulltext:query_nodes",
+    "db.index.fulltext.queryRelationships": "provisa.bolt.fulltext:query_relationships",
     # REQ-2090: statistics over a SQL result, its reads run as the caller.
     "provisa.describe": "provisa.api.stats_commands:describe",
     "provisa.correlate": "provisa.api.stats_commands:correlate",
@@ -95,6 +111,10 @@ _REGISTRY: dict[str, str] = {
     "provisa.create_relationship": "provisa.api.relationship_commands:create_relationship",
     "provisa.update_relationship": "provisa.api.relationship_commands:update_relationship",
     "provisa.remove_relationship": "provisa.api.relationship_commands:remove_relationship",
+    # REQ-2447: views, each the admin mutation the Views page's save sends, run as the caller.
+    "provisa.create_view": "provisa.api.view_commands:create_view",
+    "provisa.update_view": "provisa.api.view_commands:update_view",
+    "provisa.remove_view": "provisa.api.view_commands:remove_view",
 }
 
 # The files the shipped commands are declared in, beside this module.

@@ -126,7 +126,7 @@ async def test_a_source_with_no_schemas_reads_the_filters_table(
 
     async def _to_sqlite(exec_sql, *_args, **_named):
         decision = RouteDecision(route=Route.DIRECT, source_id="pg", dialect="sqlite", reason="t")
-        return exec_sql, decision, False, {"pg"}, ()
+        return exec_sql, decision, False, {"pg"}, (), {}
 
     two.mod._optimize_and_route.side_effect = _to_sqlite
     two.state.source_types = {**two.state.source_types, "pg": "sqlite"}
