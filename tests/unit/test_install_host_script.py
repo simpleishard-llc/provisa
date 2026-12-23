@@ -921,8 +921,16 @@ def test_the_zaychik_image_is_the_releases_own():
     for machine in ("x86_64", "aarch64"):
         local = _ok(f"zaychik_image v0.1.0-alpha.513 /assets {machine}").strip()
         assert local == "provisa/zaychik:local"
+    builds = {
+        s["with"]["platforms"]: s["with"]
+        for job in yaml.safe_load(prebuilt)["jobs"].values()
+        for s in job.get("steps") or []
+        if s.get("name") == "Build the zaychik image"
+    }
     for platform in ("linux/amd64", "linux/arm64"):
-        assert f"docker build --platform {platform} -t {local} ./zaychik" in prebuilt
+        assert builds[platform]["context"] == "./zaychik"
+        assert builds[platform]["tags"] == local
+        assert builds[platform]["load"] is True
         assert (
             f"docker save --platform {platform} {local} | gzip -9 > images/zaychik-local.tar.gz"
             in prebuilt
