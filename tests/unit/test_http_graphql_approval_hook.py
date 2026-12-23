@@ -262,6 +262,18 @@ def test_a_read_the_hook_covers_is_asked_for_on_every_request(server, policy, re
     assert _denied(_ask(server, query))
 
 
+def test_what_a_save_leaves_to_run_after_its_answer_ends_no_kept_read(server, policy):
+    """REQ-2404: a save that changes nothing ends the kept reads while it builds the model, and
+    not once more when the work left after its answer runs, however late that is."""
+    _save_source(server, None)
+    now: dict[str, Any]
+    deadline = time.monotonic() + 60
+    while (now := _state(server))["passes"]:
+        assert time.monotonic() < deadline, json.dumps(now, indent=1)
+        time.sleep(0.05)
+    assert "_rebuild_schemas" in now["ended"][-1], json.dumps(now["ended"], indent=1)
+
+
 def _closed_port() -> int:
     with socket.socket() as held:
         held.bind(("127.0.0.1", 0))
@@ -291,7 +303,8 @@ def test_a_covered_read_is_answered_as_the_hook_says_and_the_rest_stay_kept(serv
             assert _denied(answer), answer
         served = _state(server)["served"]
         assert _ids(_ask(server, _TRIPS, _TWO), "trips") == [1, 2]
-        assert _state(server)["served"] == served + 1
+        now = _state(server)  # what ended the kept read, when one did
+        assert now["served"] == served + 1, json.dumps(now, indent=1)
     assert len(policy.asked) == (0 if hook == "is down" else 3)
 
 

@@ -14,8 +14,11 @@ the orgs' plan set, and the process's GIL held for a while."""
 
 from __future__ import annotations
 
+import collections
 import ctypes
 import logging
+import time
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -25,13 +28,30 @@ from starlette.routing import Route, Router
 
 import main
 from provisa import otel_compat
-from provisa.api import http_graphql, otel_setup
+from provisa.api import build_after_answer, http_graphql, otel_setup
 from provisa.core import model_epochs
 
 # Why a read was not kept, in the server's log.
 _why = logging.getLogger("provisa.api.http_graphql")
 _why.setLevel(logging.DEBUG)
 _why.addHandler(logging.StreamHandler())
+
+#: What ended the kept reads last: each move of the number they are kept under, and who made it.
+_ended: collections.deque[tuple[int, float, list[str]]] = collections.deque(maxlen=12)
+_epoch_moved = model_epochs.moved
+
+
+def _moved() -> None:
+    _epoch_moved()
+    frames = [
+        f"{Path(f.filename).name}:{f.lineno} {f.name}"
+        for f in traceback.extract_stack()[:-1]
+        if "/provisa/" in f.filename and "site-packages" not in f.filename
+    ]
+    _ended.append((model_epochs.current(), time.monotonic(), frames[-12:]))
+
+
+model_epochs.moved = _moved
 
 # PyDLL keeps the GIL through the call, as no Python code can.
 _usleep = ctypes.PyDLL(None).usleep
@@ -46,6 +66,11 @@ async def _state(_request: Request) -> JSONResponse:
             "generation": model_epochs.current(),
             "kept": sum(len(org) for org in serving._orgs.values()),
             "refused": len(serving._refused),
+            "passes": build_after_answer.pending(),
+            "ended": [
+                f"{number}, {time.monotonic() - at:.2f} s ago: {' > '.join(by)}"
+                for number, at, by in list(_ended)
+            ],
         }
     )
 
