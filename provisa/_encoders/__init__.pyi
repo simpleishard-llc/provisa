@@ -11,7 +11,7 @@
 # directory holds type stubs alone and is no package: Python loads the compiled module beside it
 # (provisa/_encoders.<suffix>.so). The encoders (pgwire, grpc, json) are untyped; each compiled
 # operation (rust/ops, docs/arch/compiled-operations.md) has its classes written out, and so has
-# runtime, the module's threads (rust/ops/runtime).
+# runtime, the module's threads (rust/ops/runtime), and trace, the span recorder (rust/ops/trace).
 
 from . import audit as audit
 from . import bind as bind
@@ -26,3 +26,4 @@ from . import plans as plans
 from . import redis as redis
 from . import runtime as runtime
 from . import token as token
+from . import trace as trace
