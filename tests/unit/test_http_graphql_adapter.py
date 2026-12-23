@@ -1237,6 +1237,25 @@ def test_each_caller_reads_as_the_role_they_hold(secured):
     ids=["grant", "account"],
 )
 @pytest.mark.parametrize("watcher_reads", [True, False], ids=["", "the watcher stalled"])
+def test_a_decimal_that_is_no_number_is_the_adapters_to_answer(server):
+    """REQ-2404, REQ-2171: written as its text, by the statement's one run."""
+    query = "{ trips(order_by: {id: asc}) { id fare } }"
+    engine = sa.create_engine(server.url, isolation_level="AUTOCOMMIT")
+    with engine.connect() as conn:
+        (held,) = conn.execute(sa.text("SELECT fare FROM public.trips WHERE id = 1")).one()
+        conn.execute(sa.text("UPDATE public.trips SET fare = 'NaN' WHERE id = 1"))
+        try:
+            _kept(server, query)
+            served = _state(server)["served"]
+            answer = _ask(server, query)
+            assert _state(server)["served"] == served + 1
+            assert json.loads(answer.body)["data"]["trips"][0] == {"id": 1, "fare": "NaN"}
+            assert answer == _ask(server, query, **_PYTHONS)
+        finally:
+            conn.execute(sa.text("UPDATE public.trips SET fare = :f WHERE id = 1"), {"f": held})
+    engine.dispose()
+
+
 def test_a_revocation_holds_within_five_seconds(secured, gone, watcher_reads):
     """A kept read is the caller's only while the access stamps stand (REQ-2404). With the watcher
     stalled they lapse, and Python reads them."""
