@@ -327,7 +327,9 @@ def test_a_cached_answers_span_and_metrics_are_pythons(postgres, store):  # noqa
             return seen["spans"][0], len(seen["counted"]), seen["counted"][-1]
 
         _ask(boot, sql)
-        _ask(boot, sql, **_PYTHONS)
+        # The first finds the answer and encodes it; the next is given that, as the adapter is.
+        for _ in range(2):
+            _ask(boot, sql, **_PYTHONS)
         pythons, _, pythons_counted = signals()
         _hit(boot, sql)
         _, before, _ = signals()
@@ -338,6 +340,7 @@ def test_a_cached_answers_span_and_metrics_are_pythons(postgres, store):  # noqa
         assert counted["route"] == "cache"
         assert ours["org"] == pythons["org"] == "default"
         facts, expected = ours["attrs"], pythons["attrs"]
+        assert facts["cache.hit"] is expected["cache.hit"] is True
         differ = {k for k in facts.keys() | expected.keys() if facts.get(k) != expected.get(k)}
         differ.discard("net.peer.port")
         assert all(k.startswith("stage.") for k in differ), differ
