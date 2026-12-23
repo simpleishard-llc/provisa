@@ -27,6 +27,8 @@ pub struct Pending {
     pub cache_age: Option<u64>,
     /// With it, what each statement of that answer was read from: a list, as the JSON its entry keeps.
     pub cache_reads: Option<Box<str>>,
+    /// The replicas the rows were read from.
+    pub replicas: Vec<ops_audit::Replica>,
 }
 
 /// Takes the records of one plan, each already complete but for its `Pending`.
@@ -45,6 +47,7 @@ pub fn pending<S>(caller: &Caller<S>, begun: Instant, status: u16, rows: Option<
         rows,
         cache_age: None,
         cache_reads: None,
+        replicas: Vec::new(),
     }
 }
 

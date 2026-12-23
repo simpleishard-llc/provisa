@@ -109,12 +109,15 @@ class ReplicaStateView:
         self._tables: dict[_Scope, Any] = {}
         self._locks: dict[_Scoped, CrossLoopLock] = {}
         self._awaited: dict[_Scoped, str] = {}
-        #: The generation (:func:`_generation`) of each replica a read last answered from or
-        #: re-read: a read's move from one to the next ends the reads kept under the one before.
-        self._used: dict[_Scoped, tuple[Any, ...]] = {}
         #: Org environments whose re-read failed: when to try again (``time.monotonic()``), how
         #: long it waited last, and the cause last said.
         self._down: dict[_Scope, tuple[float, float, str]] = {}
+
+    def facts(self, org_id: str | None) -> Any:
+        """The table a read kept for the compiled adapter is judged by on each request
+        (``http_graphql.Field``, REQ-2404): that of ``org_id`` in the environment bound to this
+        context. Retired when it is dropped (:meth:`_drop`), which has Python keep the read again."""
+        return self._table(org_id)
 
     def _table(self, org_id: str | None) -> Any:
         """The table of ``org_id`` in the environment bound to this context."""
@@ -186,17 +189,17 @@ class ReplicaStateView:
         background reader listed it; a record published since by a read is newer than the
         reader's, and stays (None: whatever is held).
 
-        A read's publish of a new generation (a build completed, or its probe found the source
-        unchanged) ends the reads kept under the one before (:meth:`answered_from`). The
-        background reader's does not: the facts follow it, and the first read that answers
-        from it ends them. A replica rebuilt while nothing reads it ends no kept read."""
-        self._table(org_id).publish(
+        A new generation (a build completed, or its probe found the source unchanged) ends no kept
+        read: the compiled adapter judges each request by these facts, and records what they say
+        the copy was built (REQ-2404, amended 2026-12-14)."""
+        table, fits = self._table(org_id), self.serves(org_id, key, record)
+        table.publish(
             key,
             record,
             completed_at=_at(record.completed_at) if record is not None else None,
             current_at=_at(record.current_at) if record is not None else None,
             built_store=record.built_store if record is not None else None,
-            fits=self.serves(org_id, key, record),
+            fits=fits,
             failed=record is not None and record.build_state == FAILED,
             read_at=time.monotonic() if read_at is None else read_at,
             judged_at=time.time() if by_read else None,
@@ -205,22 +208,11 @@ class ReplicaStateView:
             old_state=None if old is None else old[2],
             if_seq=if_seq,
         )
-        if by_read:
-            self.answered_from(org_id, key, record)
-
-    def answered_from(
-        self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None
-    ) -> None:
-        """A read answers from, or has re-read, the generation of ``key`` that ``record``
-        describes. When it is not the one a read last did (REQ-2404), the reads kept under that
-        one end: their records say when it was built, and their freshness is reckoned from then.
-        The first generation a read meets ends nothing: nothing was kept under another."""
-        generation = _generation(record)
-        with self._guard:
-            before = self._used.get((org_id, key))
-            self._used[(org_id, key)] = generation
-        if before is not None and before != generation:
-            model_epochs.moved()
+        if fits and not self.serves(org_id, key, record):
+            # Convergence may have found so since it was judged above, and forgotten the
+            # entry before this one took its place (:meth:`await_definition`): the adapter, which
+            # reads ``fits`` alone, is never left one that says otherwise.
+            table.forget(key)
 
     def grant_old_on(
         self,
@@ -279,7 +271,7 @@ class ReplicaStateView:
             # next read of the replica reads its record again.
             for table in tables:
                 table.forget(key)
-            model_epochs.moved()  # REQ-2404: a kept read of the replica decided it serves
+            model_epochs.moved()  # REQ-2404: a kept read is of the model the replica answered
 
     def serves(self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None) -> bool:
         """Whether the replica ``record`` describes can answer the model this process has
@@ -296,9 +288,6 @@ class ReplicaStateView:
         for (org, _env), table in self.scopes():
             if org == org_id:
                 table.clear()
-        with self._guard:
-            for scoped in [s for s in self._used if s[0] == org_id]:
-                del self._used[scoped]
 
     def lock(self, org_id: str | None, key: ReplicaKey) -> CrossLoopLock:
         """The lock one replica's re-read and build request are made under, across the request
@@ -377,10 +366,12 @@ class ReplicaStateView:
             )
 
     def _drop(self, scope: _Scope, table: Any) -> None:
-        """Drop the table of ``scope`` if it is still the one held for it."""
+        """Drop the table of ``scope`` if it is still the one held for it. Nobody re-reads its
+        records from now on, so a kept read that holds it is Python's (``Table.retire``)."""
         with self._guard:
             if self._tables.get(scope) is table:
                 del self._tables[scope]
+                table.retire()
             self._down.pop(scope, None)
 
     async def _reread(self, state: Any, org_id: str | None, table: Any, keys: list) -> None:

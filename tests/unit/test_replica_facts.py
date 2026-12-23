@@ -374,7 +374,12 @@ async def test_a_burst_at_expiry_asks_once_and_the_rest_are_answered_from_the_fa
     assert state.tenant_db.acquires == 1  # one record read; the request was made on it
     for residency in burst:
         assert abs((residency.replicas_read[_key(pets)] - at).total_seconds()) <= 1e-3
-        assert residency.past_freshness == {} and residency.aged is False
+        assert residency.past_freshness == {}
+        # REQ-2404: the facts alone judge the next one, as this one: its read is kept.
+        [asks] = residency.by_facts
+        assert asks.facts is view.facts(current_org.get(None))
+        assert (asks.key, asks.rule) == (_key(pets), freshness.Rule.timed(60.0))
+        assert (asks.protected, asks.store) == (False, STORE)
     # Every read but the first is answered from the facts: at its first look, or at its look
     # under the lock it waited for while the first read the record.
     assert verdicts.count(freshness.OLD) == 15 and freshness.FRESH not in verdicts
@@ -399,6 +404,7 @@ async def test_a_failed_refresh_is_answered_from_the_facts_with_its_warning(
     acquires = state.tenant_db.acquires
     again = await _residency(state, {"pets-db"})
     assert again.past_freshness == first.past_freshness != {}
+    assert len(first.by_facts) == len(again.by_facts) == 1  # kept, its warning with it
     assert state.tenant_db.acquires == acquires
     org = current_org.get(None)  # the org the test binds, if any
     assert (
@@ -898,3 +904,82 @@ async def test_each_cause_of_a_failed_re_read_is_said_once_and_a_busy_pool_as_bu
     for _ in range(3):
         await view.reread(state, everything=True)
     assert len(said("control plane unreachable")) == 1
+
+
+# --- what a kept read is judged by without Python (REQ-2404) ------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_read_more_than_the_facts_decides_names_none_to_judge_it_by(wiring, plane):
+    """A source gated on freshness is asked its own predicate on every read (REQ-860)."""
+    pets = _table("pets-db", "pets")
+    state = _state([_source("pets-db", freshness_gate=True)], [pets], _Backend(), plane)
+    await _built(plane, pets)
+    residency = await _residency(state, {"pets-db"})
+    assert residency.replicas_read and residency.by_facts is None
+
+
+@pytest.mark.asyncio
+async def test_a_read_answered_live_while_its_replica_is_built_is_judged_by_no_facts(
+    wiring, plane, monkeypatch
+):
+    monkeypatch.setattr(
+        "provisa.federation.replica_routing.live_while_building", lambda *_args: True
+    )
+    wiring.hold = True
+    pets = _table("pets-db", "pets", cache_ttl=60)
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    await _expired(plane, pets)
+    residency = await _residency(state, {"pets-db"})
+    assert residency.replicas_read == {} and residency.by_facts is None
+
+
+@pytest.mark.asyncio
+async def test_the_facts_of_an_org_environment_nobody_rereads_are_retired(monkeypatch):
+    """A kept read that holds them is Python's then, however fresh they said its replica was, and
+    is kept again with the table the next read makes."""
+    view = ReplicaStateView()
+    key = ("src", "public", "t")
+    view.read(ORG, key, _landed(key, age=1.0))
+    held = view.facts(ORG)
+    assert not held.retired
+    monkeypatch.setattr(replica_state_view, "RECENT_S", -1.0)  # nothing read since
+    await view.reread(None, everything=True)
+    assert held.retired and view.scopes() == []
+    assert view.facts(ORG) is not held and not view.facts(ORG).retired
+
+
+def test_a_copy_found_not_to_fit_as_its_record_was_published_leaves_no_entry(monkeypatch):
+    """Convergence finds so between the judging of the record and its publish: the entry says the
+    copy fits, and the adapter reads nothing else, so it is dropped again."""
+    view = ReplicaStateView()
+    key = ("src", "public", "t")
+    real = view.serves
+
+    def overtaken(*asked):
+        fits = real(*asked)
+        monkeypatch.setattr(view, "serves", real)
+        view.await_definition(ORG, key, "d2")
+        return fits
+
+    monkeypatch.setattr(view, "serves", overtaken)
+    view.read(ORG, key, _landed(key, age=1.0, definition="d1"))
+    assert view.known(ORG, key) == (False, None)
+    # One known not to fit is held, saying so: the reads that wait for its rebuild read it once.
+    view.read(ORG, key, _landed(key, age=1.0, definition="d1"))
+    assert view.known(ORG, key)[0]
+    rule = freshness.Rule.standing()
+    verdict = view.facts(ORG).judge(key, rule, protected=False, store=STORE, now=NOW)[0]
+    assert verdict == freshness.PYTHON
+
+
+def test_the_old_copys_warning_is_cut_where_it_says_the_time():
+    from provisa.api.json_response import dumps
+    from provisa.federation.query_residency import old_copy_warning, old_copy_warning_around
+
+    key = ("src", 'pub"lic', "caf\u00e9")
+    at = datetime(2026, 12, 14, 9, 30, tzinfo=UTC)
+    around = old_copy_warning_around(key)
+    assert len(around) == 3  # in its params and in its text
+    said = dumps(old_copy_warning(key, at).as_dict()).decode()
+    assert at.isoformat().join(around) == said

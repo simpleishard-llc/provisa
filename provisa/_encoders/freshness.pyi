@@ -77,6 +77,11 @@ class Table:
         """Drop ``key``'s entry."""
     def clear(self) -> None:
         """Drop every entry."""
+    def retire(self) -> None:
+        """Nobody re-reads this table's records from now on: a read kept without Python that
+        holds it is Python's, whatever is published here later."""
+    @property
+    def retired(self) -> bool: ...
     def recent(self, since: float) -> list[list[str]]:
         """The keys a read asked about at or after ``since``."""
     def served_old(self, since: float, now: float) -> list[list[str]]:
