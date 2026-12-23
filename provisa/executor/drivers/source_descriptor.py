@@ -118,6 +118,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         "snowflake",
         "snowflake",
         driver="provisa.executor.drivers.snowflake:SnowflakeDriver",
+        own_time_travel=True,
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
     ),

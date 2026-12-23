@@ -18,8 +18,10 @@ SQL already has for a relation in ``FROM`` (docs/commands.md)::
 ``as_of`` is valid time and ``as_recorded`` recorded time (REQ-2109), validated as
 :func:`provisa.mv.bitemporal.parse_as_of` / :func:`parse_as_recorded` validate them. An Iceberg
 or Delta table travels through its snapshots (REQ-372): a snapshot is a commit time, so
-``as_recorded`` selects it, and ``as_of`` is refused on it. Any other relation refuses both, by
-name. A reference without arguments reads as the request's default (a pgwire session's ``SET
+``as_recorded`` selects it, and ``as_of`` is refused on it. A table of a warehouse that keeps
+versions (REQ-372 as amended 2026-12-15) and a view stored on one (REQ-844)
+travel the same way, in the warehouse's own form (``provisa.mv.warehouse_travel``). Any other
+relation refuses both, by name. A reference without arguments reads as the request's default (a pgwire session's ``SET
 provisa.as_of``, a Flight ticket's options), else current state.
 
 :func:`lift` runs on the statement as read, before governance or any view stage reads it, in
@@ -152,7 +154,8 @@ def lift(
         if kind == "plain":
             raise ValueError(
                 f"{relation} keeps no versions: as_of and as_recorded apply to bitemporal "
-                "tables and views, and as_recorded to Iceberg and Delta tables"
+                "tables and views, and as_recorded to Iceberg, Delta and Snowflake tables and to "
+                "views materialized on Snowflake"
             )
         as_of = _literal("as_of", relation, named["as_of"]) if "as_of" in named else None
         as_recorded = (
@@ -210,6 +213,14 @@ def _history_arguments(
         raise ValueError(f"{relation}: as_of is one instant here, not a range")
 
 
+def _snapshot_types() -> frozenset[str]:
+    """The source types whose tables travel by as_recorded: through the engine's snapshot read, or
+    through the source's own."""
+    from provisa.core.source_type_descriptor import types_with  # noqa: PLC0415
+
+    return frozenset(types_with("time_travel") | types_with("own_time_travel"))
+
+
 def as_travel(travel: Travel | str | None) -> Travel:
     """``travel`` as a :class:`Travel`: one time (``AsOf.key``) or none reads every reference at
     it."""
@@ -219,11 +230,11 @@ def as_travel(travel: Travel | str | None) -> Travel:
 def relation_kind(table: Any, state: Any, gov: Any, ctx: Any) -> str | None:
     """How the relation ``table`` (a sqlglot ``Table``) travels in time: ``"bitemporal"`` (a
     bitemporal view, or a table mapping business key, valid time and recorded time, REQ-2109),
-    ``"snapshot"`` (an Iceberg or Delta table, REQ-372), ``"history"`` (an ontology table read
+    ``"snapshot"`` (an Iceberg, Delta or Snowflake table, REQ-372, or a view stored on a
+    warehouse that keeps versions, REQ-844), ``"history"`` (an ontology table read
     from the model's commits, REQ-2401), ``"plain"`` (any other relation the
     model has), or None (none it has)."""
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
-    from provisa.core.source_type_descriptor import types_with  # noqa: PLC0415
     from provisa.mv.bitemporal_capture import captured_table_rows  # noqa: PLC0415
     from provisa.mv.bitemporal_tables import versioned_table_rows  # noqa: PLC0415
 
@@ -233,6 +244,15 @@ def relation_kind(table: Any, state: Any, gov: Any, ctx: Any) -> str | None:
     bitemporal = getattr(state, "bitemporal_view_reads", None) or {}
     if view_of(table, bitemporal, view_names(bitemporal, gov.table_map)) is not None:
         return "bitemporal"
+    from provisa.mv.warehouse_travel import versioned_views  # noqa: PLC0415
+
+    versioned = versioned_views(state)
+    if (
+        versioned
+        and view_of(table, versioned, view_names(dict.fromkeys(versioned, ""), gov.table_map))
+        is not None
+    ):
+        return "snapshot"
     tid = table_id_of(table, gov.table_map)
     if tid is None:
         views = getattr(state, "view_sql_map", None) or {}
@@ -247,7 +267,7 @@ def relation_kind(table: Any, state: Any, gov: Any, ctx: Any) -> str | None:
     if any(row["id"] == tid and is_history_table(row) for row in rows):
         return "history"
     meta = next((m for m in ctx.tables.values() if m.table_id == tid), None)
-    if meta is not None and meta.source_type in types_with("time_travel"):
+    if meta is not None and meta.source_type in _snapshot_types():
         return "snapshot"
     return "plain"
 
@@ -283,35 +303,43 @@ def lift_statement(
 def read_snapshots(tree: "exp.Expr", ctx: Any, travel: Any) -> "exp.Expr":  # REQ-372, REQ-913
     """The statement ``tree`` (governed, catalog-physical) with each reference to an Iceberg or
     Delta table that is read at a recorded time read from the snapshot current then (REQ-372: a
-    snapshot is a commit time), with the engine's ``FOR TIMESTAMP AS OF``, in place; the statement
-    returned is ``tree``. Unchanged when nothing travels."""
+    snapshot is a commit time), with the engine's ``FOR TIMESTAMP AS OF``, and each to a table of
+    a warehouse that keeps versions in the warehouse's own form (``warehouse_travel.read_at``), in
+    place; the statement returned is ``tree``. Unchanged when nothing travels."""
     travel = as_travel(travel)
     if not travel.travels():
         return tree
     from provisa.core.source_type_descriptor import types_with  # noqa: PLC0415
 
-    lake = {
-        (m.catalog_name.lower(), m.schema_name.lower(), m.table_name.lower())
+    snapshots = {
+        (m.catalog_name.lower(), m.schema_name.lower(), m.table_name.lower()): m.source_type
         for m in ctx.tables.values()
-        if m.source_type in types_with("time_travel")
+        if m.source_type in _snapshot_types()
     }
-    if not lake:
+    if not snapshots:
         return tree
     from sqlglot import exp  # noqa: PLC0415
 
     from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf  # noqa: PLC0415
+    from provisa.mv.warehouse_travel import read_at  # noqa: PLC0415
 
+    engine_read = types_with("time_travel")
     for node in tree.find_all(exp.Table):
-        if (node.catalog.lower(), node.db.lower(), node.name.lower()) not in lake:
+        source_type = snapshots.get((node.catalog.lower(), node.db.lower(), node.name.lower()))
+        if source_type is None:
             continue
         at = travel.at(read_name(node))
         if at is None:
             continue
-        recorded = AsOf.from_key(at).recorded_node
-        if recorded is None:
+        as_of = AsOf.from_key(at)
+        if as_of.recorded is None:
             continue  # a request's valid time alone: no snapshot is chosen by it
-        node.set("version", exp.Version(this="TIMESTAMP", kind="AS OF", expression=recorded))
+        if source_type in engine_read:
+            recorded = as_of.recorded_node
+            node.set("version", exp.Version(this="TIMESTAMP", kind="AS OF", expression=recorded))
+        else:
+            read_at(node, source_type, as_of.recorded)
     return tree
 
 
@@ -444,10 +472,12 @@ def kind_reader(state: Any) -> Callable[[dict], str | None]:
     """:func:`relation_kinds` of one registered table at a time, None for one that keeps no
     versions: what every table is judged by is read from ``state`` once, here."""
     from provisa.compiler.view_expand import view_key  # noqa: PLC0415
-    from provisa.core.source_type_descriptor import types_with  # noqa: PLC0415
     from provisa.mv.bitemporal_capture import captured_table_rows  # noqa: PLC0415
     from provisa.mv.bitemporal_tables import versioned_table_rows  # noqa: PLC0415
+    from provisa.mv.warehouse_travel import versioned_views  # noqa: PLC0415
 
+    versioned = versioned_views(state)
+    snapshot_types = _snapshot_types()
     views = getattr(state, "bitemporal_view_reads", None) or {}
     rows = getattr(state, "tables", None) or []
     keeps = set(versioned_table_rows(rows)) | set(captured_table_rows(rows))
@@ -461,7 +491,10 @@ def kind_reader(state: Any) -> Callable[[dict], str | None]:
             return "bitemporal"
         if is_history_table(table):
             return "history"
-        if source_types.get(table["source_id"]) in types_with("time_travel"):
+        if source_types.get(table["source_id"]) in snapshot_types or (
+            table.get("view_sql")
+            and view_key(table["schema_name"], table["table_name"]) in versioned
+        ):
             return "snapshot"
         return None
 

@@ -3241,7 +3241,7 @@ async def _govern_anew(
         if _name_views_as_registered(_parsed_input, _view_map, gov_ctx):
             normalized_sql = _parsed_input.sql(dialect="postgres")
         # REQ-039: governance reads each view body as marked; every other use reads it unmarked.
-        _trees = semantic_trees(_parsed_input, _view_map, state, gov_ctx)
+        _trees = semantic_trees(_parsed_input, _view_map, state, gov_ctx, _travel)
         if _trees is not None:
             _marked, _validated = _trees
     _expanded = _marked is not None
@@ -3424,7 +3424,7 @@ async def _govern_anew(
     # governed statement as a row rule is (mv/view_read.py).
     from provisa.mv.view_read import read_stored_view_tree
 
-    if await read_stored_view_tree(governed_statement, state, gov_ctx):
+    if await read_stored_view_tree(governed_statement, state, gov_ctx, _travel):
         _read_on_tree = True
     if _read_on_tree:
         governed_semantic = governed_statement.sql(dialect="postgres")
@@ -4853,6 +4853,23 @@ async def route_governed(
     _physical, _read_args = _bound.tree, _bound.reads
     exec_params = _bound.params if _bound.params != (embedded_params or []) else embedded_params
     _nf_args = _bound.nf_args or None
+    # REQ-372, REQ-844: a table or view read from its warehouse's versions is marked with its time
+    # before the statement is routed, as on the compiled path, so no rows of now answer it.
+    from provisa.mv.time_travel import as_travel, read_snapshots
+    from provisa.mv.warehouse_travel import (
+        read_view_versions,
+        refuse_engine_read,
+        require_view_history,
+        settle_sources,
+        source_reads,
+    )
+
+    _timed_sources: list = []
+    if as_travel(_travel).travels():
+        if _physical is _kept:
+            _physical = _physical.copy()
+        _physical = read_snapshots(read_view_versions(_physical, state, _travel), ctx, _travel)
+        _timed_sources = [(m, t.copy()) for m, t in source_reads(_physical, ctx)]
 
     # Taken before routing: what a lowering of a statement rows held hot were put into is kept
     # under (_hot_lowered).
@@ -5013,6 +5030,7 @@ async def route_governed(
         from provisa.api.data.materialization import _lookup_gql_remote_table as _lookup_gql
         import sqlglot.expressions as _exp
 
+        refuse_engine_read(_tree, ctx, decision.reason)  # REQ-372
         try:
             for _tbl in _tree.find_all(_exp.Table):
                 if _tbl.catalog and _tbl.catalog not in _known_cats_pgwire:
@@ -5106,6 +5124,10 @@ async def route_governed(
         return state.federation_engine.physical_tree(_tree, generated=False)
 
     await _await_source_servers(decision, _sources, state)
+    # REQ-372: a warehouse table read at a time is in the routed tree alone, so a direct route
+    # sends that tree; one the source does not answer itself is refused by name.
+    if await settle_sources(_timed_sources, _qualified, decision, state, ctx):
+        _optimized = True
     if decision.route == Route.ENGINE:
         from provisa.api.data.materialization import land_direct_reads, tables_landed_direct
 
@@ -5142,7 +5164,6 @@ async def route_governed(
             refuse_brought_in(_qualified, ctx)  # REQ-039: the tables the views' SQL reads
         # REQ-2109: a table updated in place is read from its version log under as_of.
         from provisa.mv.bitemporal_capture import read_logs
-        from provisa.mv.time_travel import as_travel, read_snapshots
 
         # Both change a statement only for a request that reads other than current state.
         if as_travel(_travel).travels():
@@ -5151,6 +5172,7 @@ async def route_governed(
             _qualified = read_logs(_qualified, state, ctx, _travel)
             # REQ-372: an Iceberg or Delta table read at a recorded time reads that snapshot.
             _qualified = read_snapshots(_qualified, ctx, _travel)
+            await require_view_history(_qualified, state)  # REQ-844
 
         # The routed statement written once: the key its physical tree is kept under, and the
         # stage EXPLAIN reports -- the kept lowering's kept text when no stage changed it. The
@@ -8901,7 +8923,7 @@ async def _govern_compiled(
             sql = _compiled_tree.sql(dialect="postgres")
         _views = views_read(_compiled_tree, _view_map, view_names(_view_map, gov_ctx.table_map))
         # REQ-039: governance reads each view body as marked; every other use reads it unmarked.
-        _trees = semantic_trees(_compiled_tree, _view_map, state, gov_ctx)
+        _trees = semantic_trees(_compiled_tree, _view_map, state, gov_ctx, _travel)
         if _trees is not None:
             from provisa.compiler.stage2 import unmarked_tree
             from provisa.mv.view_read import expanded_views
@@ -8994,7 +9016,7 @@ async def _govern_compiled(
     # stage.
     from provisa.mv.view_read import read_stored_view_tree
 
-    await read_stored_view_tree(governed_statement, state, gov_ctx)
+    await read_stored_view_tree(governed_statement, state, gov_ctx, _travel)
     governed_sql = governed_statement.sql(dialect="postgres")
     return _GovernedCompiled(
         sql,
@@ -9206,6 +9228,7 @@ async def _route_compiled(
     if _view_map and _kept_refs_view(memo, governed_tree, _view_map, gov_ctx):
         from provisa.compiler.sql_rewrite import refuse_brought_in
         from provisa.mv.view_read import answered_views, read_views_at
+        from provisa.mv.warehouse_travel import read_view_versions
 
         _exec_tree = _exec_tree.copy()
 
@@ -9213,20 +9236,30 @@ async def _route_compiled(
         # answered here (REQ-1163: a bitemporal view is read at its reference's time, else the
         # request's).
         _exec_tree = read_views_at(_exec_tree, state, travel)
+        _exec_tree = read_view_versions(_exec_tree, state, travel)  # REQ-844
         _exec_tree = answered_views(_exec_tree, _view_map, state, as_of=travel.default)
         refuse_brought_in(_exec_tree, ctx)  # REQ-039: the tables the views' SQL reads
     # REQ-2109: a table updated in place is read from its version log at its reference's time.
     from provisa.mv.bitemporal_capture import read_logs
     from provisa.mv.time_travel import as_travel, read_history, read_snapshots
+    from provisa.mv.warehouse_travel import (
+        refuse_engine_read,
+        require_view_history,
+        settle_sources,
+        source_reads,
+    )
 
     # Each changes a statement only for a request that reads other than current state.
     _history_read = False
+    _timed_sources: list = []
     if as_travel(travel).travels():
         if _exec_tree is _kept:
             _exec_tree = _exec_tree.copy()
         _exec_tree = read_logs(_exec_tree, state, ctx, travel)
         # REQ-372: an Iceberg or Delta table read at a recorded time reads that snapshot.
         _exec_tree = read_snapshots(_exec_tree, ctx, travel)
+        _timed_sources = [(m, t.copy()) for m, t in source_reads(_exec_tree, ctx)]
+        await require_view_history(_exec_tree, state)  # REQ-844
         # REQ-2401: an ontology table read at an instant reads the model's commit then.
         _history_read = await read_history(_exec_tree, state, ctx, travel)
     from provisa.vector import similarity as _similarity
@@ -9382,6 +9415,7 @@ async def _route_compiled(
         import sqlglot.expressions as _exp2
         from provisa.api.data.materialization import _lookup_gql_remote_table as _lookup_gql2
 
+        refuse_engine_read(_tree2, ctx, decision.reason)  # REQ-372
         try:
             for _tbl2 in _tree2.find_all(_exp2.Table):
                 if _tbl2.catalog and _tbl2.catalog not in _known_cats:
@@ -9463,6 +9497,9 @@ async def _route_compiled(
     # Row-level materialization (REQ-1865) is the sanctioned mechanism for neo4j read performance
     # instead. A single-source neo4j query now always falls through to Route.ENGINE.
     await _await_source_servers(decision, sources, state)
+    # REQ-372: as on the raw-SQL stage (route_governed).
+    if await settle_sources(_timed_sources, _exec_tree, decision, state, ctx):
+        _optimized = True
     if decision.route == Route.ENGINE:
         from provisa.api.data.materialization import land_direct_reads, tables_landed_direct
 

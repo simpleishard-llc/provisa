@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -338,10 +339,10 @@ def land_snowflake_native(
     shape: str,
     pk_columns: list[str] | None = None,
 ) -> str:
-    """Land ``rows`` into the replica at ``parts``: REPLACE deletes then inserts (a full refresh of
-    the CONTENTS, never of the table -- its DDL, keys and grants are the reconcile's), APPEND only
-    inserts. CDC is not a landing shape this store implements: refusing loudly here beats a replica
-    that silently drifts from its source."""
+    """Land ``rows`` into the replica at ``parts``: REPLACE is one statement (a full refresh of the
+    CONTENTS, never of the table -- its DDL, keys and grants are the reconcile's), so the table
+    keeps one version of it (REQ-844); APPEND only inserts. CDC is not a landing shape this store
+    implements: refusing loudly here beats a replica that silently drifts from its source."""
     if shape == "cdc":
         raise NotImplementedError(
             "Snowflake native landing has no CDC shape; use replace or append"
@@ -358,10 +359,11 @@ def land_snowflake_native(
         # only an ``INSERT ... VALUES`` and refuses this ``INSERT ... SELECT`` ("Failed to rewrite
         # multi-row insert", confirmed live), while a VALUES clause cannot hold PARSE_JSON -- so the
         # rows go through ``SELECT ... FROM VALUES``, which takes both. Chunked under the bind cap.
-        # A REPLACE is one atomic ``INSERT OVERWRITE`` for its first chunk rather than a DELETE
-        # followed by an INSERT: two writers replacing the same replica at once (the event loop's
-        # boot land and a first query's residency land) interleaved DELETE, INSERT, DELETE, INSERT
-        # and left every row twice, confirmed live.
+        # A REPLACE is one atomic ``INSERT OVERWRITE`` rather than a DELETE followed by an INSERT:
+        # two writers replacing the same replica at once (the event loop's boot land and a first
+        # query's residency land) interleaved DELETE, INSERT, DELETE, INSERT and left every row
+        # twice, confirmed live. Rows past the bind cap are gathered in a temporary table first
+        # and replace the content from it, so a read at any time finds a whole refresh (REQ-844).
         projection: list[exp.Expr] = [
             exp.ParseJSON(this=exp.column(f"column{i}"))
             if name in json_cols
@@ -369,20 +371,35 @@ def land_snowflake_native(
             for i, name in enumerate(names, start=1)
         ]
         per_chunk = max(1, _BIND_CAP // len(names))
-        for start in range(0, len(rows), per_chunk):
-            chunk = rows[start : start + per_chunk]
-            params = [_bind_value(r.get(n)) for r in chunk for n in names]
-            values = exp.Values(
-                expressions=[
-                    exp.Tuple(expressions=[exp.Placeholder() for _ in names]) for _ in chunk
-                ]
-            )
-            insert = exp.Insert(
-                this=schema_node(table_node(*parts), names),
-                expression=exp.select(*(p.copy() for p in projection)).from_(values),
-                overwrite=shape == "replace" and start == 0,
-            )
-            cur.execute(_sf(insert), params)
+        staged = shape == "replace" and len(rows) > per_chunk
+        target = table_node(*parts)
+        if staged:
+            target = table_node(*parts[:2], f"{parts[2]}__stage_{uuid.uuid4().hex}")
+            like = exp.LikeProperty(this=table_node(*parts))
+            kind = exp.Properties(expressions=[exp.TemporaryProperty(), like])
+            cur.execute(_sf(exp.Create(this=target.copy(), kind="TABLE", properties=kind)))
+        try:
+            for start in range(0, len(rows), per_chunk):
+                chunk = rows[start : start + per_chunk]
+                params = [_bind_value(r.get(n)) for r in chunk for n in names]
+                values = exp.Values(
+                    expressions=[
+                        exp.Tuple(expressions=[exp.Placeholder() for _ in names]) for _ in chunk
+                    ]
+                )
+                insert = exp.Insert(
+                    this=schema_node(target.copy(), names),
+                    expression=exp.select(*(p.copy() for p in projection)).from_(values),
+                    overwrite=shape == "replace" and not staged,
+                )
+                cur.execute(_sf(insert), params)
+            if staged:
+                gathered = exp.select(*column_nodes(names)).from_(target.copy())
+                whole = schema_node(table_node(*parts), names)
+                cur.execute(_sf(exp.Insert(this=whole, expression=gathered, overwrite=True)))
+        finally:
+            if staged:
+                cur.execute(_sf(drop_table(target)))
     del pk_columns  # identity is the reconcile's; a batch land needs none
     return fq
 

@@ -52,6 +52,9 @@ class SourceDescriptor:
     lake: bool = False
     #: The engine reads it as of a time or version (``FOR TIMESTAMP/VERSION AS OF``).
     time_travel: bool = False
+    #: Its own SQL reads a table as it stood at a time, within the table's retention, so only a
+    #: read sent straight to it travels (REQ-372, amended 2026-12-15).
+    own_time_travel: bool = False
     #: Its defining query capability cannot be reproduced over a replica: no replica, no keyed
     #: fetch (REQ-2000).
     live_only: bool = False

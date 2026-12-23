@@ -48,11 +48,13 @@ from provisa.mv.store_sql import (
     delete_all,
     drop_table,
     insert_select,
+    overwrite_select,
     select_all,
 )
 from provisa.mv.bitemporal_inherit import InheritedBuild, inherited_build
 from provisa.mv.models import Definition, MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
+from provisa.mv.warehouse_travel import versioned_store
 from provisa.observability.ops_schema import MV_REFRESH_LINEAGE_SPAN
 from provisa.otel_compat import detached_trace_context
 from provisa.otel_compat import get_tracer as _get_tracer
@@ -790,7 +792,8 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
     no window on.
 
     First refresh: CREATE TABLE AS SELECT.
-    Subsequent: DELETE FROM target; INSERT INTO target SELECT.
+    Subsequent: DELETE FROM target; INSERT INTO target SELECT -- or, where the store keeps
+    versions (REQ-844), one INSERT OVERWRITE, so a refresh is one version.
     Skips materialization if source row count exceeds max_rows.
 
     Each statement is authorized as the system's own work, pinned to its text (REQ-2302), not a
@@ -1244,7 +1247,14 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                     # A CREATE TABLE AS built it with no key, which that reconcile took for drift:
                     # it dropped and re-created the table empty while the view read as fresh.
                     table_exists = await _create_keyed(engine, mv, select, reason)
-                if table_exists:
+                if table_exists and versioned_store(engine) is not None:
+                    # REQ-844: a warehouse that keeps versions keeps one per refresh.
+                    await run_as_system(
+                        engine,
+                        overwrite_select(mv.stored_table(), select),
+                        reason,
+                    )
+                elif table_exists:
                     await run_as_system(
                         engine,
                         delete_all(mv.stored_table()),

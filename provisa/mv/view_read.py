@@ -385,15 +385,21 @@ def lands_stored_read(
 
 
 def _answered_after_governance(
-    view: str, view_sql_map: dict[str, str], state: Any, gov: "GovernanceContext"
+    view: str,
+    view_sql_map: dict[str, str],
+    state: Any,
+    gov: "GovernanceContext",
+    travelled: Collection[str],
 ) -> bool:
     """Whether ``view`` keeps its reference through governance, its body put in at optimization:
     its region's copy; a bitemporal view, current or as of a time -- its rows are what its own
-    append log reconstructs, never a reading of its inputs; or a materialized view whose build is
-    fresh and which the reader sees whole (for that reader, governing its SQL changes nothing)."""
+    append log reconstructs, never a reading of its inputs; a view read at a recorded time
+    (``travelled``, REQ-844) -- its rows then are its stored table's alone; or a materialized view
+    whose build is fresh and which the reader sees whole (for that reader, governing its SQL
+    changes nothing)."""
     if _home_copy(view, state) is not None:
         return True
-    if view in _bitemporal_reads(state):
+    if view in _bitemporal_reads(state) or view in travelled:
         return True
     if view in _stored_reads(state):
         return True  # REQ-2131: its outputs are its stored table's alone
@@ -475,6 +481,7 @@ def semantic_trees(
     view_sql_map: dict[str, str],
     state: Any,
     gov: "GovernanceContext",
+    travel: Any = None,
 ) -> "tuple[exp.Expr, exp.Expr] | None":  # REQ-913
     """The statement ``tree`` -- read as the validator reads it (``sql_validator.READ``), read
     and never changed here -- as ONE semantic statement for governance: ``(governed,
@@ -487,8 +494,11 @@ def semantic_trees(
     definition there, the tables and joins it reads: its entry in the view map is a reading of its
     own log, which is no relation a reader could name. A view another region keeps is not: it is
     read from its copy there, its inputs are not read here, and its own rules are what a reader
-    is held to (REQ-1921) -- it stays the registered table it is in both."""
+    is held to (REQ-1921) -- it stays the registered table it is in both. ``travel``: when the
+    statement reads each relation (``time_travel.Travel``); a view read at a recorded time from the
+    versions its warehouse keeps (REQ-844) is answered after governance, its definition judged."""
     from provisa.compiler.view_expand import expanded_statement  # noqa: PLC0415
+    from provisa.mv.warehouse_travel import travelled_views  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
     commands = view_commands(state)
@@ -501,13 +511,14 @@ def semantic_trees(
         # REQ-2403: a statement that reads no view is governed and judged as it is: neither
         # expansion below would read one, so no copy of it is made only to be dropped.
         return None
+    travelled = travelled_views(tree, state, gov, travel, read)
     owned = _owned_reads(state)
     home_copies = {view for view in read if _home_copy(view, state) or view in owned}
     bodies: dict[str, str | exp.Expr] = {}
     for view, view_sql in _views_read_here(tree, definitions, home_copies, names).items():
         require_inputs_in_service(view_sql, state)
         require_inputs_registered(view_sql, commands, gov)
-        if not _answered_after_governance(view, view_sql_map, state, gov):
+        if not _answered_after_governance(view, view_sql_map, state, gov, travelled):
             require_inputs_reached(view_sql, gov)
             bodies[view] = _with_own_rules(view, view_sql, gov)
     # Every view marked where it is expanded, in the statement governed and the one validated:
@@ -866,11 +877,16 @@ def unnarrowed_view_bodies(
     refresh builds a view whole) every view."""
     from provisa.compiler.view_expand import parsed_view, read_views  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
+    from provisa.mv.warehouse_travel import stored_at, versioned_views  # noqa: PLC0415
 
     # A bitemporal view is read from its log, as a tree: as of the request's time, else its
     # current state. Never its stored rows, which are the log itself.
     bitemporal = _bitemporal_reads(state)
     point = AsOf.from_key(as_of) if as_of else None
+    # REQ-844: under a request's recorded time, a view its warehouse keeps versions of is read
+    # from its stored rows then, whether or not its build is fresh now.
+    recorded = None if point is None else point.recorded
+    versioned = {} if recorded is None else versioned_views(state)
     catalog = lowered_view_catalog(state)
     bodies: dict[str, str | exp.Expr] = {}
     pending = [statement]
@@ -883,6 +899,9 @@ def unnarrowed_view_bodies(
             if view in bitemporal:
                 log, spec = bitemporal[view]
                 bodies[view] = view_read(log, spec, point)
+                continue
+            if recorded is not None and view in versioned:
+                bodies[view] = stored_at(versioned[view], state, recorded)
                 continue
             if view in _stored_reads(state):
                 bodies[view] = view_sql  # REQ-2131: a reading of its stored table
@@ -993,7 +1012,7 @@ def _narrows_history(
 
 
 async def read_stored_view_tree(
-    tree: "exp.Expr", state: Any, gov: "GovernanceContext"
+    tree: "exp.Expr", state: Any, gov: "GovernanceContext", travel: Any = None
 ) -> bool:  # REQ-913
     """REQ-2131 (amended 2026-11-16), REQ-2249: the governed statement ``tree``, changed in
     place, with each reference to a stored view -- applying a column transform or calling a code command -- read under the
@@ -1011,8 +1030,16 @@ async def read_stored_view_tree(
     (optimization answers the reference from its log at that time): its history was written
     before any reader's rules on its inputs applied. A row rule is read over the output column
     that holds its input column, and refused by name where none does (``reader_rows``'s
-    ``history``); a reader nothing narrows reads the history as before."""
+    ``history``); a reader nothing narrows reads the history as before. So is a view read at a
+    recorded time from the versions its warehouse keeps (REQ-844), every reference to it in the
+    statement: governance kept it as its reference (:func:`semantic_trees`), so its inputs' rules
+    are applied here. ``travel``: when the statement reads each relation."""
+    from provisa.mv.warehouse_travel import travelled_views  # noqa: PLC0415
+
     views = _stored_views(state)
+    travelled = travelled_views(tree, state, gov, travel, state.view_sql_map)
+    if travelled:
+        views = _built_definitions(state.view_sql_map, state).of(views.keys() | travelled)
     if not views:
         return False
     from sqlglot import exp  # noqa: PLC0415
@@ -1028,7 +1055,7 @@ async def read_stored_view_tree(
 
     commands = view_commands(state)
     definitions = _definitions(state.view_sql_map, state)
-    histories = _bitemporal_reads(state)
+    histories = _bitemporal_reads(state).keys() | travelled
     for column in tree.find_all(exp.Column):
         if column.name.startswith(RULE_INPUT_PREFIX):
             # The input columns a build keeps for row rules are no column of any view.

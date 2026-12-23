@@ -58,6 +58,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import relation_named
 from provisa.mv.exactness import ColumnsHeld, Relation
+from provisa.mv.warehouse_travel import reads_at_a_time
 
 if TYPE_CHECKING:
     from provisa.compiler.sql_types import CompilationContext
@@ -433,6 +434,8 @@ def reinject(
         return None
     if not isinstance(statement, exp.Select):
         return None
+    if reads_at_a_time(statement):
+        return None  # REQ-372, REQ-844: a view's rows are of now, not of the time it reads
     # The rewrite below changes the statement it reads: a copy, so a statement no view answers
     # is the caller's as it was.
     tree = statement.copy()

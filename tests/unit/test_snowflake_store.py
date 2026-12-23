@@ -444,3 +444,19 @@ def test_model_tag_statements_set_a_columns_grounded_term_and_unset_one_it_lost(
     ) in stmts
     # a column that lost its term has the tag unset
     assert f'{view} ALTER COLUMN "owner" UNSET TAG {term}' in stmts
+
+
+def test_a_replace_past_the_bind_cap_is_still_one_version(monkeypatch):
+    """REQ-844: rows past one statement's bind cap are gathered in a temporary table and replace
+    the content in one statement, so no reader at any time finds part of a refresh."""
+    monkeypatch.setattr(store, "_BIND_CAP", 6)
+    cur = _Cursor()
+    rows = [{"id": i, "name": f"n{i}", "meta": None} for i in range(5)]
+    store.land_snowflake_native(cur, parts=_PETS, columns=_COLS, rows=rows, shape="replace")
+    replica = '"_landing"."mat"."pet-store-sqlite__pet_store__pets"'
+    create, *gather, replace, drop = cur.sql
+    assert create.startswith("CREATE TEMPORARY TABLE") and create.endswith(f"LIKE {replica}")
+    assert len(gather) == 3
+    assert all(s.startswith("INSERT INTO ") and f"INTO {replica}" not in s for s in gather)
+    assert replace.startswith(f"INSERT OVERWRITE INTO {replica} ")
+    assert drop.startswith("DROP TABLE")

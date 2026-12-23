@@ -1,0 +1,481 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 7e1d5b92-0c46-4a3f-9d78-b25f61c3ea80
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-372, REQ-844 (amended 2026-12-15): a Snowflake source table, and a view stored on Snowflake,
+read as_recorded in Snowflake's own time-travel form.
+
+The view's rows come from DuckDB through the one pipeline, under each reader's rules on the view's
+input: a stand-in engine answers a reference carrying Snowflake's ``AT`` clause from the rows the
+view's table held then, and one without it from its rows now."""
+
+# Requirements: REQ-372, REQ-844
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+import sqlglot
+from sqlglot import exp
+
+from provisa.executor.result import QueryResult
+from provisa.mv.models import MVDefinition, MVStatus
+from provisa.mv.registry import MVRegistry
+from provisa.transpiler.router import Route, RouteDecision
+from tests.helpers import build_through_a_stand_in_pipeline
+from tests.unit.test_history_view_rights import _CUSTOMER_SQL, model  # noqa: F401
+from tests.unit.test_time_travel import _read, _snapshot_ctx
+
+pytestmark = pytest.mark.unit
+
+_AT = "AT (TIMESTAMP => CAST('2024-01-15 12:00:00.000000+00:00' AS TIMESTAMPTZ))"
+_THEN = "2024-01-15T12:00:00"
+
+
+def _ms(*when: int) -> int:
+    return int(datetime(*when, tzinfo=timezone.utc).timestamp() * 1000)  # type: ignore[misc]
+
+
+#: What information_schema.tables answers: 30 days of retention, created 2023, asked 20 Jan 2024.
+_KEPT = [(30, _ms(2023, 1, 1), _ms(2024, 1, 20))]
+
+
+# -- the compiled statement ------------------------------------------------------------------
+
+
+def test_a_snowflake_table_is_read_in_snowflakes_own_form():
+    sql = _read("snowflake", '{ events(as_recorded: "2024-01-15T12:00:00") { id ts } }')
+    assert _AT in sql
+    assert "AS OF" not in sql
+
+
+def test_a_snowflake_table_read_at_no_time_is_read_now():
+    assert "AT (" not in _read("snowflake", "{ events { id } }")
+
+
+def test_a_snowflake_table_maps_no_valid_time():
+    with pytest.raises(ValueError, match="as_of"):
+        _read("snowflake", '{ events(as_of: "2024-01-15T12:00:00") { id } }')
+
+
+# -- a source table's route ------------------------------------------------------------------
+
+
+class _Pools:
+    def __init__(self, rows: list[tuple]) -> None:
+        self.rows, self.asked = rows, []
+
+    def bound(self, _source_id: str, tree: exp.Expr, _values: Any) -> str:
+        return tree.sql(dialect="snowflake")
+
+    async def execute(self, _source_id: str, statement: str) -> QueryResult:
+        self.asked.append(statement)
+        return QueryResult(rows=self.rows, column_names=["r", "c", "n"])
+
+
+def _travelled(relation: str = "events") -> tuple[exp.Expr, Any, list]:
+    from provisa.mv.bitemporal import request_as_of
+    from provisa.mv.time_travel import read_snapshots
+    from provisa.mv.warehouse_travel import source_reads
+
+    _, ctx = _snapshot_ctx("snowflake")
+    meta = ctx.tables["events"]
+    tree = exp.select("*").from_(
+        exp.table_(meta.table_name, db=meta.schema_name, catalog=meta.catalog_name, quoted=True)
+    )
+    read_snapshots(tree, ctx, request_as_of(None, _THEN))
+    before = [(m, t.copy()) for m, t in source_reads(tree, ctx)]
+    assert len(before) == 1, relation
+    return tree, ctx, before
+
+
+async def _settle(decision: RouteDecision, rows: list[tuple], tree: exp.Expr | None = None):
+    from provisa.mv.warehouse_travel import settle_sources
+
+    routed, ctx, before = _travelled()
+    pools = _Pools(rows)
+    state = SimpleNamespace(source_pools=pools)
+    return await settle_sources(before, tree or routed, decision, state, ctx), pools
+
+
+_DIRECT = RouteDecision(route=Route.DIRECT, source_id="lake-src", dialect="snowflake", reason="t")
+_ENGINE = RouteDecision(
+    route=Route.ENGINE, source_id=None, dialect=None, reason="reads two sources"
+)
+
+
+async def test_a_direct_read_within_the_retention_is_sent():
+    sent, pools = await _settle(_DIRECT, _KEPT)
+    assert sent
+    [asked] = pools.asked
+    assert '"INFORMATION_SCHEMA"."TABLES"' in asked and "'events'" in asked
+
+
+async def test_a_read_the_engine_runs_is_refused_by_name():
+    with pytest.raises(ValueError, match=r"db\.events.*reads two sources"):
+        await _settle(_ENGINE, _KEPT)
+
+
+async def test_a_reference_answered_from_rows_held_is_refused_by_name():
+    with pytest.raises(ValueError, match=r"db\.events.*rows held"):
+        await _settle(_DIRECT, _KEPT, sqlglot.parse_one("SELECT 1"))
+
+
+async def test_a_time_before_the_retention_is_refused_naming_the_table_and_its_retention():
+    with pytest.raises(ValueError, match=r"db\.events keeps its history for 1 day, back to 2024"):
+        await _settle(_DIRECT, [(1, _ms(2023, 1, 1), _ms(2024, 1, 20))])
+
+
+async def test_a_time_before_the_table_was_created_is_refused_by_name():
+    with pytest.raises(ValueError, match=r"db\.events.*created"):
+        await _settle(_DIRECT, [(30, _ms(2024, 1, 16), _ms(2024, 1, 20))])
+
+
+def test_an_over_threshold_landing_of_a_travelled_read_is_refused_by_name():
+    from provisa.mv.warehouse_travel import refuse_engine_read
+
+    tree, ctx, _ = _travelled()
+    with pytest.raises(ValueError, match=r"db\.events"):
+        refuse_engine_read(tree, ctx, "t")
+
+
+def test_no_view_of_now_answers_a_statement_read_at_a_time():
+    from provisa.mv.warehouse_travel import reads_at_a_time
+
+    tree, _, _ = _travelled()
+    assert reads_at_a_time(tree)
+    assert not reads_at_a_time(sqlglot.parse_one("SELECT * FROM a.b.events"))
+
+
+def test_rows_held_hot_answer_no_table_read_at_a_time(monkeypatch):
+    from provisa.api.data import materialization
+
+    tree, _, _ = _travelled()
+    reads = [
+        SimpleNamespace(row={"id": 10}, key="events"),
+        SimpleNamespace(row={"id": 11}, key="other"),
+    ]
+    monkeypatch.setattr(materialization, "statement_reads", lambda *_a: reads)
+    keys = materialization_keys(tree)
+    reads[0].key = keys[0]
+    assert materialization._read_now(None, tree, (10, 11)) == (11,)
+    assert materialization._read_now(None, sqlglot.parse_one("SELECT 1"), (10, 11)) == (10, 11)
+
+
+def materialization_keys(tree: exp.Expr) -> list:
+    from provisa.compiler.cte_utils import read_tables
+
+    return list(read_tables(tree))
+
+
+# -- a stored view, under its readers' rules -------------------------------------------------
+
+_NOW_ROWS = [(7, "Ada"), (8, "Bo")]
+_THEN_ROWS = [(7, "Ada v1"), (8, "Bo v1")]
+
+
+@pytest.fixture
+def stored(model, monkeypatch):  # noqa: F811
+    """``sales.customer`` materialized on a Snowflake engine: refreshed since 15 Jan 2024."""
+    state, engine = model.state, model.engine
+    con = engine.con
+    for table, suffix in (("customer_rows", ""), ("customer_rows_then", " v1")):
+        con.execute(f"CREATE TABLE pg.mv.{table} (id INT, customer_name VARCHAR)")
+        con.execute(f"INSERT INTO pg.mv.{table} VALUES (7, 'Ada{suffix}'), (8, 'Bo{suffix}')")
+    mv = MVDefinition(
+        id="view-sales.customer",
+        source_tables=[],
+        target_catalog="pg",
+        target_schema="mv",
+        target_table="customer_rows",
+        sql=_CUSTOMER_SQL,
+        semantic_sql=_CUSTOMER_SQL,
+        view_schema="sales",
+        view_table="customer",
+    )
+    state.mv_registry.register(mv)
+    mv.status = MVStatus.FRESH
+    mv.settled = mv.definition
+    engine.engine.native_store = "snowflake"
+    engine.history = _KEPT
+    engine.ran_sql = []
+
+    def bound(tree, _values=()):
+        return SimpleNamespace(text=tree.sql(dialect="snowflake"))
+
+    async def execute_engine(statement, **_kwargs):
+        assert "INFORMATION_SCHEMA" in statement.text and "'customer_rows'" in statement.text
+        return QueryResult(rows=engine.history, column_names=["r", "c", "n"])
+
+    async def read(plan, _state=None):
+        engine.ran_sql.append(plan.physical_tree.sql(dialect="snowflake"))
+        tree = plan.physical_tree.copy()
+        for node in tree.find_all(exp.Table):
+            if node.args.get("when"):
+                node.set("when", None)
+                node.set("this", exp.to_identifier(f"{node.name}_then", quoted=True))
+        cur = con.execute(tree.sql(dialect="duckdb"))
+        return QueryResult(rows=cur.fetchall(), column_names=[d[0] for d in cur.description])
+
+    monkeypatch.setattr(engine, "bound", bound, raising=False)
+    monkeypatch.setattr(engine, "execute_engine", execute_engine, raising=False)
+    monkeypatch.setattr(engine, "read", read)
+    return model
+
+
+_READ_NOW = "SELECT id, customer_name FROM sales.customer"
+_READ_THEN = f"SELECT id, customer_name FROM sales.customer(as_recorded => '{_THEN}')"
+
+
+def _default() -> str:
+    from provisa.mv.bitemporal import request_as_of
+
+    key = request_as_of(None, _THEN)
+    assert key is not None
+    return key
+
+
+async def _then(stored, role: str, how: str) -> list[tuple]:
+    if how == "reference":
+        return await stored.sql(role, _READ_THEN)
+    return await stored.sql(role, _READ_NOW, _default())
+
+
+each_way = pytest.mark.parametrize("how", ["reference", "request"])
+
+
+@each_way
+async def test_a_view_is_read_from_its_stored_rows_at_the_time(stored, how):
+    assert await _then(stored, "analyst", how) == _THEN_ROWS
+    [sql] = stored.engine.ran_sql
+    assert f'"mv"."customer_rows" {_AT}' in sql
+
+
+async def test_a_view_read_at_no_time_reads_its_rows_now(stored):
+    assert await stored.sql("analyst", _READ_NOW) == _NOW_ROWS
+    assert "AT (" not in stored.engine.ran_sql[0]
+
+
+async def test_one_statement_reads_a_view_then_and_now(stored):
+    sql = (
+        "SELECT n.id, n.customer_name FROM sales.customer AS n UNION ALL "
+        f"SELECT t.id, t.customer_name FROM sales.customer(as_recorded => '{_THEN}') AS t"
+    )
+    assert await stored.sql("analyst", sql) == sorted(_NOW_ROWS + _THEN_ROWS)
+
+
+@each_way
+async def test_a_view_whose_build_is_stale_is_still_read_at_the_time(stored, how):
+    [mv] = [m for m in stored.state.mv_registry.all() if m.view == "sales.customer"]
+    mv.status = MVStatus.STALE
+    assert await _then(stored, "analyst", how) == _THEN_ROWS
+
+
+@each_way
+async def test_a_row_rule_on_the_input_filters_the_rows_then(stored, how):
+    assert await _then(stored, "ruled", how) == [(7, "Ada v1")]
+
+
+@each_way
+async def test_a_row_rule_the_stored_rows_cannot_hold_is_refused_by_name(stored, how):
+    with pytest.raises(PermissionError, match="region"):
+        await _then(stored, "region_ruled", how)
+
+
+@each_way
+async def test_a_masked_input_is_masked_in_the_rows_then(stored, how):
+    assert await _then(stored, "masked", how) == [(7, "XXX"), (8, "XXX")]
+
+
+@each_way
+async def test_a_hidden_input_is_not_read_from_the_rows_then(stored, how):
+    with pytest.raises(PermissionError, match="name"):
+        await _then(stored, "hidden", how)
+
+
+@each_way
+async def test_a_time_before_the_views_retention_is_refused_naming_both(stored, how):
+    stored.engine.history = [(1, _ms(2023, 1, 1), _ms(2024, 1, 20))]
+    with pytest.raises(ValueError, match="customer keeps its history for 1 day"):
+        await _then(stored, "analyst", how)
+    assert stored.engine.ran_sql == []
+
+
+@each_way
+async def test_a_view_on_an_engine_that_keeps_no_versions_is_refused(stored, how):
+    stored.engine.engine.native_store = "duckdb"
+    if how == "reference":
+        with pytest.raises(ValueError, match="keeps no versions"):
+            await _then(stored, "analyst", how)
+    else:  # a request's time reaches only what keeps versions, as before
+        assert await _then(stored, "analyst", how) == _NOW_ROWS
+
+
+async def test_the_compiled_entry_reads_the_view_at_the_time(stored):
+    from provisa.compiler.directives import NO_CACHE_HINT
+    from provisa.pgwire import _pipeline
+    from tests.sql_text import entry_statement
+
+    plan = await _pipeline._govern_and_route_compiled(
+        entry_statement(_READ_THEN),
+        "ruled",
+        state=stored.state,
+        cache_hint=NO_CACHE_HINT,
+        sdl_joins=False,
+    )
+    assert (await stored.engine.read(plan)).rows == [(7, "Ada v1")]
+
+
+# -- a source table, through both entries ----------------------------------------------------
+
+_PEOPLE_THEN = f"SELECT id, name FROM sales.people(as_recorded => '{_THEN}')"
+
+
+@pytest.fixture
+def sourced(model, monkeypatch):  # noqa: F811
+    """``sales.people`` a table of a Snowflake source, its statements routed as ``decide`` says."""
+    from dataclasses import replace
+
+    from provisa.pgwire import _pipeline
+
+    state = model.state
+    monkeypatch.setattr(state, "source_types", {**state.source_types, "pg": "snowflake"})
+    for ctx in (*(state.contexts[r] for r in state.roles), state.view_context):
+        for name, meta in list(ctx.tables.items()):
+            if meta.source_id == "pg":
+                ctx.tables[name] = replace(meta, source_type="snowflake")
+    pools = _Pools(_KEPT)
+    pools.vector_capability = lambda _sid: None
+    monkeypatch.setattr(state, "source_pools", pools, raising=False)
+    routed: list[RouteDecision] = [
+        RouteDecision(route=Route.DIRECT, source_id="pg", dialect="snowflake", reason="t")
+    ]
+
+    async def _route(exec_tree, *_args, **_kwargs):
+        return exec_tree, routed[0], False, {"pg"}, (), {}
+
+    monkeypatch.setattr(_pipeline, "_optimize_and_route", _route)
+    return SimpleNamespace(state=state, routed=routed, pools=pools)
+
+
+async def _plan(sourced, entry: str, sql: str, role: str = "analyst", as_of: str | None = None):
+    from provisa.compiler.directives import NO_CACHE_HINT
+    from provisa.pgwire import _pipeline
+    from tests.sql_text import entry_statement
+
+    if entry == "raw":
+        return await _pipeline._govern_and_route(sql, role, as_of=as_of)
+    return await _pipeline._govern_and_route_compiled(
+        entry_statement(sql),
+        role,
+        state=sourced.state,
+        cache_hint=NO_CACHE_HINT,
+        sdl_joins=False,
+        as_of=as_of,
+    )
+
+
+each_entry = pytest.mark.parametrize("entry", ["raw", "compiled"])
+
+
+@each_entry
+async def test_the_source_is_sent_the_read_in_its_own_form(sourced, entry):
+    plan = await _plan(sourced, entry, _PEOPLE_THEN)
+    assert plan.route == Route.DIRECT
+    assert f'"public"."people" {_AT}' in plan.sql
+    now = await _plan(sourced, entry, "SELECT id, name FROM sales.people")
+    assert "AT (" not in now.sql
+
+
+@each_entry
+async def test_a_requests_time_reaches_the_source(sourced, entry):
+    plan = await _plan(sourced, entry, "SELECT id, name FROM sales.people", as_of=_default())
+    assert f'"public"."people" {_AT}' in plan.sql
+
+
+@each_entry
+async def test_a_reader_rule_still_filters_the_source_read_then(sourced, entry):
+    plan = await _plan(sourced, entry, _PEOPLE_THEN, role="ruled")
+    assert _AT in plan.sql and "= 7" in plan.sql
+
+
+@each_entry
+async def test_a_source_read_then_that_the_engine_runs_is_refused(sourced, entry):
+    sourced.routed[0] = _ENGINE
+    with pytest.raises(ValueError, match=r"people.*reads two sources"):
+        await _plan(sourced, entry, _PEOPLE_THEN)
+
+
+@each_entry
+async def test_a_source_read_before_its_retention_is_refused(sourced, entry):
+    sourced.pools.rows = [(1, _ms(2023, 1, 1), _ms(2024, 1, 20))]
+    with pytest.raises(ValueError, match="people keeps its history for 1 day"):
+        await _plan(sourced, entry, _PEOPLE_THEN)
+
+
+# -- the refresh -----------------------------------------------------------------------------
+
+
+async def test_a_refresh_on_snowflake_replaces_the_content_in_one_statement(monkeypatch):
+    import duckdb
+
+    from provisa.mv.refresh import refresh_mv
+    from tests.helpers import hold_registered_tables
+    from tests.unit.test_bitemporal_refresh_e2e import DuckEngine
+
+    build_through_a_stand_in_pipeline(monkeypatch)
+    hold_registered_tables(monkeypatch, "base")
+    written: list[str] = []
+
+    class _Snowflake(DuckEngine):
+        engine = SimpleNamespace(catalog_qualified=True, native_store="snowflake")
+
+        async def execute_engine(self, statement, *args, **kwargs):
+            sql = self.ran(statement)
+            if sql.startswith(("INSERT", "DELETE", "DROP", "CREATE TABLE")):
+                written.append(sql)
+            if sql.startswith("INSERT OVERWRITE"):
+                # DuckDB has no such statement: its two halves stand in for the one.
+                target, select = sql.split(" ", 3)[3].split(" ", 1)
+                self.con.execute(f"DELETE FROM {target}")
+                self.con.execute(f"INSERT INTO {target} {select}")
+                return QueryResult(rows=[], column_names=[])
+            return await super().execute_engine(statement, *args, **kwargs)
+
+    con = duckdb.connect()
+    con.execute("CREATE TABLE base AS SELECT 1 AS id, 'west' AS region, 10 AS amount")
+    engine, registry = _Snowflake(con), MVRegistry()
+    mv = MVDefinition(
+        id="orders",
+        source_tables=[],
+        target_catalog="memory",
+        target_schema="mvs",
+        sql="SELECT id, region, amount FROM base",
+    )
+    registry.register(mv)
+    await refresh_mv(engine, mv, registry)
+    assert mv.status == MVStatus.FRESH, mv.last_error
+    written.clear()
+    await refresh_mv(engine, mv, registry)
+    assert mv.status == MVStatus.FRESH, mv.last_error
+    [statement] = written
+    assert statement.startswith("INSERT OVERWRITE ")
+
+
+def test_the_overwrite_is_snowflakes():
+    from provisa.mv.store_sql import overwrite_select
+    from provisa.transpiler.transpile import written
+
+    insert = overwrite_select(
+        exp.table_("orders", db="mvs", quoted=True), exp.select("id").from_("base")
+    )
+    assert written(insert, "snowflake").startswith('INSERT OVERWRITE INTO "mvs"."orders" SELECT')

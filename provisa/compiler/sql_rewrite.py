@@ -776,6 +776,9 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
             # REQ-1934: a TABLESAMPLE on the ref is part of what it reads; rebuilt without it, a
             # block-sampled profile statement became a whole-table read.
             sample=node.args.get("sample"),
+            # REQ-372, REQ-844: so is the time it reads its table at; without it the read is of now.
+            when=node.args.get("when"),
+            version=node.args.get("version"),
         )
         if isinstance(node.parent, exp.Join):
             # The JOINs written on a joined ref: ``a JOIN b JOIN c ON .. ON ..`` hangs ``c`` on

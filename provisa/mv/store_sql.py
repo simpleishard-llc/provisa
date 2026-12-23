@@ -76,6 +76,12 @@ def insert_select(
     return exp.Insert(this=into, expression=query.copy())
 
 
+def overwrite_select(table: exp.Table, query: exp.Expr) -> exp.Insert:
+    """``INSERT OVERWRITE INTO table query``: the table's whole content replaced in one statement,
+    so a warehouse that keeps versions keeps one of it (REQ-844)."""
+    return exp.Insert(this=table.copy(), expression=query.copy(), overwrite=True)
+
+
 def beneath_head(physical: exp.Expr, wrap: Callable[[exp.Expr], exp.Expr]) -> exp.Expr:
     """``wrap`` of a copy of the physical statement ``physical`` (``EngineRuntime.physical_tree``):
     where its root is a routines head (a Trino statement written after the routine definitions it

@@ -302,6 +302,21 @@ def statement_reads(
     return reads
 
 
+def _read_now(state, tree: exp.Expr, table_ids: tuple[int, ...]) -> tuple[int, ...]:
+    """``table_ids`` without the tables the statement ``tree`` reads at a time (REQ-372): the rows
+    held hot are of now, and answer no reference to one."""
+    from provisa.compiler.cte_utils import read_tables
+    from provisa.mv.warehouse_travel import reads_at_a_time
+
+    if not reads_at_a_time(tree):
+        return table_ids
+    timed = {key for key, nodes in read_tables(tree).items() if any(map(reads_at_a_time, nodes))}
+    then = {
+        r.row["id"] for r in statement_reads(state, tree, table_ids) if r.row and r.key in timed
+    }
+    return tuple(i for i in table_ids if i not in then)
+
+
 # The indexes of the lists recently published, by the list's id: one per runtime serving reads
 # (an org each), the oldest dropped past the bound.
 _TABLE_INDEXES: dict[int, _TableIndex] = identity_caches.registered({})
@@ -2196,9 +2211,11 @@ def _materialize_reach(
         # can stand in for a read's.
         if hot_manager is None or not hot_manager.entries_for(table_ids):
             return None
+    # A kept statement is read as of now: one that reads at a time is its request's own.
+    now = table_ids if kept else _read_now(state, exec_tree, table_ids)
     hot = {
         name
-        for entry in _StatementHot(hot_manager, state, table_ids).entries.values()
+        for entry in _StatementHot(hot_manager, state, now).entries.values()
         for name in (entry.table_name, _sql_name(entry.table_name))
     }
     # One table at a time: two of them may have one name (statement_reads).
@@ -2332,7 +2349,7 @@ async def _materialize_api_to_engine_cache(
         table_ids=table_ids,
         ctx=ctx,
         role_id=role_id,
-        hot=_StatementHot(hot_mgr, state, table_ids),
+        hot=_StatementHot(hot_mgr, state, _read_now(state, exec_tree, table_ids)),
         hot_threshold=hot_mgr.auto_threshold if hot_mgr is not None else 500,
         attached=_unlanded_code_tables(state, table_ids, exec_tree),
         extra_selections=gql_remote_extra_selections or {},
