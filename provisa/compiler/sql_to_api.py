@@ -501,7 +501,7 @@ def qualify_tables(
     tree: exp.Expr, ctx: CompilationContext, path_map: Mapping[str, Mapping[str, Any]]
 ) -> None:
     """Each table ``tree`` names by its bare registered name -- as a metric's expansion writes
-    them (compiler/metric_expand.py expand_metric_query) -- renamed, in place, to its SQL name
+    them (compiler/metric_expand.py expand_metric_query) -- selected, in place, to its SQL name
     (``domain.table``); a column qualified by the bare name still binds to it, by alias. A bare
     name that is not exactly one served table's is left as written, and refused when read."""
     served = [
@@ -866,8 +866,9 @@ class _JoinReader:
         return table, _condition(cond, lambda node: self._column(node)[1])
 
     def _read_columns(self) -> dict[str, tuple[int, str]]:
-        """Each column selected, added to its table; answers those the statement renames."""
-        renamed: dict[str, tuple[int, str]] = {}
+        """Each column selected, added to its table; answers what each name the statement gives
+        one denotes, as a bare ORDER BY key reads it. A name given to two denotes neither."""
+        given: dict[str, set[tuple[int, str]]] = {}
         for item in self.select.expressions:
             node, alias = (item.this, item.alias) if isinstance(item, exp.Alias) else (item, "")
             if isinstance(node, exp.Star):
@@ -882,16 +883,16 @@ class _JoinReader:
                 continue
             i, phys = self._column(node)
             self.tables[i].columns.append((phys, alias or None))
-            if alias:
-                renamed[_ident(item.args["alias"]) or alias] = (i, phys)
-        return renamed
+            name = _ident(item.args["alias"] if alias else node.this)
+            given.setdefault(name or "", set()).add((i, phys))
+        return {name: next(iter(of)) for name, of in given.items() if len(of) == 1}
 
     def _add_star(self, table: _JoinedTable, without: set[str]) -> None:
         table.columns.extend(
             (phys, None) for phys in _table_columns(self.ctx, table.meta) if phys not in without
         )
 
-    def _read_order(self, renamed: dict[str, tuple[int, str]]) -> list[tuple[int, OrderKey]]:
+    def _read_order(self, selected: dict[str, tuple[int, str]]) -> list[tuple[int, OrderKey]]:
         """The ORDER BY keys, each with the table its column is of."""
         order = self.select.args.get("order")
         keys: list[tuple[int, OrderKey]] = []
@@ -900,7 +901,7 @@ class _JoinReader:
             if isinstance(key, exp.Literal):
                 raise NoEquivalent(_text(ordered), "a key is named by its column, not its position")
             bare = isinstance(key, exp.Column) and key.args.get("table") is None
-            named = renamed.get(_ident(key.this) or "") if bare else None
+            named = selected.get(_ident(key.this) or "") if bare else None
             i, phys = named if named is not None else self._column(key)
             meta = self.tables[i].meta
             keys.append((i, OrderKey(_direction(ordered), phys, None, _text(ordered), (), meta)))
@@ -914,12 +915,12 @@ class _JoinReader:
         aggregate = select.find(exp.AggFunc) or grouped
         if aggregate is not None:
             raise NoEquivalent(_text(aggregate), "an aggregate over joined rows has no root field")
-        renamed = self._read_columns()
+        selected = self._read_columns()
         where = select.args.get("where")
         for cond in _anded(where.this) if where is not None else []:
             i, condition = self._condition(cond)
             self.tables[i].where.append(condition)
-        order = self._read_order(renamed)
+        order = self._read_order(selected)
         for i, key in order:
             self.tables[i].order.append(key)
         refused: NoEquivalent | None = None
@@ -1016,21 +1017,22 @@ class _Nesting:
         limit = _int_literal(select.args.get("limit"), "LIMIT")
         offset = _int_literal(select.args.get("offset"), "OFFSET")
         if any(meta.cardinality == "one-to-many" for _, _, meta in self.above.values()):
-            page = [f"LIMIT {limit}"] if limit is not None else []
-            page += [f"OFFSET {offset}"] if offset else []
-            if page:
-                raise NoEquivalent(
-                    page[0], "counts the joined rows; a root field's counts the rows of its table"
-                )
+            counts = "counts the joined rows; a root field's counts the rows of its table"
+            if limit is not None:
+                raise NoEquivalent(f"LIMIT {limit}", counts)
+            if offset:
+                raise NoEquivalent(f"OFFSET {offset}", counts)
         order_node = select.args.get("order")
-        conditions = tuple(table.where)
-        where = (
-            conditions[0]
-            if len(conditions) == 1
-            else Junction("and", conditions, " AND ".join(c.sql for c in conditions))
-            if conditions
-            else None
-        )
+        where_node = select.args.get("where")
+        where: Condition | None = None
+        if table.where:
+            # An inner join's ON states a condition of the root's with no WHERE.
+            said = _text(where_node.this) if where_node is not None else self.joins[0].sql
+            where = (
+                table.where[0]
+                if len(table.where) == 1
+                else Junction("and", tuple(table.where), said)
+            )
         return SqlRead(
             meta=table.meta,
             domain_id=str(path["domain_id"]),
@@ -1041,7 +1043,7 @@ class _Nesting:
             limit=limit,
             offset=offset,
             joins=self._nested(root, keys),
-            where_sql=f"WHERE {where.sql}" if where is not None else "",
+            where_sql=_text(where_node) if where_node is not None else "",
             order_sql=_text(order_node) if order_node is not None else "",
         )
 

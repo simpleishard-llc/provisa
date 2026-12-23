@@ -132,9 +132,20 @@ _STATEMENTS = {
         "JOIN pet_store.vets v ON s.vet_id = v.id",
         False,
     ),
+    # Rows alike in every column selected of the root table: each is a row still.
+    "no_root_column": (
+        "SELECT b.species FROM pet_store.pets p "
+        "JOIN shelter.animal_breeds b ON p.breed_name = b.name",
+        False,
+    ),
+    "repeated_root_value": (
+        "SELECT p.species, b.name AS breed FROM pet_store.pets p "
+        "JOIN shelter.animal_breeds b ON p.breed_name = b.name",
+        False,
+    ),
     "with_no_match": (
         "SELECT b.name AS breed FROM shelter.animal_breeds b "
-        "LEFT JOIN pet_store.pets p ON b.name = p.breed_name WHERE p.id IS NULL",
+        "LEFT JOIN pet_store.pets p ON b.name = p.breed_name AND p.id > 3 WHERE p.id IS NULL",
         False,
     ),
 }
@@ -148,6 +159,8 @@ def test_a_joins_graphql_equivalent_answers_its_rows(instance, name):
     stated = _values(_post(instance, "/data/sql", {"sql": sql})["data"]["sql"])
     # The demo's default limit of 100 rows cuts neither answer.
     assert 0 < len(stated) < 100
+    if name in ("no_root_column", "repeated_root_value"):
+        assert len({tuple(row) for row in stated}) < len(stated), stated
     answered = _values(_graphql_rows(instance, converted["query"]))
     if not ordered:
         stated, answered = sorted(stated), sorted(answered)
@@ -174,7 +187,7 @@ def test_a_left_joins_rest_and_jsonapi_equivalents_read_the_related_row(instance
     assert rest is not None, converted["rest"]
     resp = httpx.get(f"{instance.url}{rest.removeprefix('GET ')}", headers=_ADMIN, timeout=_TIMEOUT)
     assert resp.status_code == 200, resp.text
-    ((_, rows),) = resp.json()["data"].items()
+    rows = resp.json()["data"]
     assert [(r["id"], r["name"], (r[related] or {}).get("species")) for r in rows] == [
         (r["id"], r["name"], r["species"]) for r in stated
     ]

@@ -525,11 +525,10 @@ def _relationship(name: str, source: str, target: str, to_many: bool = False, **
     }
 
 
-@pytest.fixture(scope="module")
-def joined():
+def _joined_model(*more: dict):
     """The demo's shapes: an assignment's employee (a field of the assignment alone), a breed's
     assignments and an assignment's breed, a breed's pets, a pet's parent, and the vets who saw a
-    pet, through its visits."""
+    pet, through its visits; and the relationships ``more``."""
     _naming.configure(gql="snake")
     tables = [
         {
@@ -560,6 +559,7 @@ def joined():
                 via_label_source="fixed",
                 alias="CHECKED_BY",
             ),
+            *more,
         ],
         column_types={
             table_id: [_col(c, t, nullable=c != "id") for c, t in columns.items()]
@@ -576,6 +576,11 @@ def joined():
     return SimpleNamespace(
         schema=generate_schema(si), ctx=ctx, path_map=build_table_path_map(si), lm=None
     )
+
+
+@pytest.fixture(scope="module")
+def joined():
+    return _joined_model()
 
 
 @pytest.fixture(scope="module")
@@ -821,8 +826,40 @@ def test_a_joins_order_and_page(joined, store, sql, graphql):
     assert rows == [sorted(map(repr, r)) for r in store.execute(sql).fetchall()]
 
 
-def test_using_joins_on_the_column_named(joined):
-    """No relationship of the model joins two columns of one name, so none approves it."""
+@pytest.mark.parametrize(
+    ("join", "graphql"),
+    [
+        (
+            "join",
+            "{ assignments(where: {same_breed: {}}) { breed_name same_breed { name } } }",
+        ),
+        ("left join", "{ assignments { breed_name same_breed { name } } }"),
+    ],
+)
+def test_using_joins_on_the_column_named(store, join, graphql):
+    """The column named is one, the first table's: unqualified, it is no column of two tables."""
+    model = _joined_model(
+        _relationship("same_breed", "assignments.breed_name", "pets.breed_name", True)
+    )
+    sql = f"select breed_name, p.name from shelter.assignments a {join} pet_store.pets p using (breed_name)"
+    assert _graphql(model, sql) == graphql
+    answered = [tuple(r.values()) for r in _graphql_rows(model, store, graphql)]
+    assert sorted(map(repr, answered)) == sorted(map(repr, store.execute(sql).fetchall()))
+
+
+def test_a_bare_order_key_is_the_column_selected_under_its_name(joined):
+    sql = (
+        "select a.id, e.name from shelter.assignments a "
+        "join shelter.employees e on a.employee_id = e.id order by id"
+    )
+    assert _graphql(joined, sql) == (
+        "{ assignments(where: {employee: {}}, order_by: [{id: asc}]) { id employee { name } } }"
+    )
+    both = _refused(joined, sql.replace("e.name", "e.id"))
+    assert (both.clause, both.reason) == ("id", "is a column of more than one of the tables")
+
+
+def test_using_a_column_no_relationship_joins_is_refused(joined):
     refused = _refused(
         joined, "select a.id from shelter.assignments a join pet_store.pets p using (breed_name)"
     )
