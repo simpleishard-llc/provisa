@@ -281,6 +281,9 @@ async def rebuild_redefined(state: Any) -> list[str]:
     A view never built is built as ever, by its save or the event loop."""
     from provisa.core.connection_loop import spawn_background  # noqa: PLC0415
     from provisa.federation.replica_converge import builds_here  # noqa: PLC0415
+    from provisa.mv.warehouse_travel import end_redefined_histories  # noqa: PLC0415
+
+    await end_redefined_histories(state)  # REQ-844: before a build records its own
 
     here = [mv for mv in _awaiting(state) if mv.enabled and builds_here(mv.region)]
     if not here:
