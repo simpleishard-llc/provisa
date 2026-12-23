@@ -134,3 +134,20 @@ async def test_every_other_views_build_is_registered_and_run(
     assert [r[0] for r in org.rows("sales.customer")] == [r[0] for r in EVERY_ROW]
     assert org.mv("sales.aside").status != MVStatus.FRESH
     assert any("aside" in r.getMessage() for r in caplog.records)
+
+
+async def test_the_other_stored_views_are_built_again_for_a_changed_rule(
+    readers, monkeypatch
+) -> None:
+    from provisa.mv import transform_view_rules
+
+    async def built_with_another(_mv, _state):
+        return frozenset({"another"})
+
+    _store_alone(readers, monkeypatch, "sales.customer", UNBOUND, "stored")
+    _store_alone(readers, monkeypatch, "sales.top", ALL_PEOPLE, "stored")
+    monkeypatch.setattr(readers.state, "stored_view_reads", {"sales.customer", "sales.top"})
+    monkeypatch.setattr(transform_view_rules, "stored_rule_inputs", built_with_another)
+    _model_built(readers)
+    found = await transform_view_rules.views_to_rebuild(readers.state)
+    assert [mv.view for mv in found] == ["sales.top"]
