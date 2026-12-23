@@ -554,9 +554,11 @@ describe("the Search page (REQ-2282)", () => {
       "Microsoft",
       "licence",
     ]);
-    expect(within(first).getAllByTestId("search-found-by").map((b) => b.textContent)).toEqual([
-      "Keyword",
-    ]);
+    expect(
+      within(first)
+        .getAllByTestId("search-found-by")
+        .map((b) => b.textContent),
+    ).toEqual(["Keyword"]);
     // A row saying so is no result.
     expect(screen.getAllByTestId("search-hit")).toHaveLength(1);
   });

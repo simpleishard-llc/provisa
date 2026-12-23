@@ -5,7 +5,7 @@
     "search": "Pesquisar",
     "tables": "Tabelas",
     "all": "Todos",
-    "helpFound": "Um resultado é encontrado por significado, por palavra-chave ou por ambos. Os resultados e sua ordem são os de provisa.search_text, que o Polly, os clientes MCP e o SQL também usam.",
+    "helpFound": "Um resultado é encontrado por significado, por palavra-chave ou por ambos. Os resultados de cada banco de dados são adicionados ao fim da lista quando ele responde; ordene por Pontuação para ver os melhores primeiro. O Polly, os clientes MCP e o SQL fazem a mesma busca com provisa.search_text.",
     "helpTag": "As colunas marcadas com natural_language e os documentos da biblioteca que você pode ler são pesquisados, e somente como sua função os lê.",
     "prompt": "Digite uma pergunta e pressione Enter.",
     "searching": "Pesquisando…",
@@ -13,12 +13,11 @@
     "cancelled": "Pesquisa cancelada. Os resultados exibidos são mantidos.",
     "ended": "A resposta da pesquisa terminou antes que todos os bancos de dados respondessem.",
     "library": "Biblioteca de documentos",
-    "newResults_one": "{{count}} resultado novo",
-    "newResults_other": "{{count}} resultados novos",
     "nothingFound": "Nada do que você pode ler corresponde a esta pergunta.",
     "columnPlace": "Encontrado em",
     "page": "Página {{page}}",
     "columnText": "Texto",
+    "columnScore": "Pontuação",
     "columnFoundBy": "Encontrado por",
     "columnEntities": "Menções",
     "meaning": "Significado",
@@ -48,7 +47,6 @@
     },
     "panelLabel": "Resultado",
     "rowLoading": "Lendo a linha…",
-    "rowGone": "Você não lê mais esta linha: ela foi excluída ou sua função não pode lê-la.",
-    "newResults_many": "{{count}} resultados novos"
+    "rowGone": "Você não lê mais esta linha: ela foi excluída ou sua função não pode lê-la."
   }
 }
