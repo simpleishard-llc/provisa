@@ -99,6 +99,9 @@ _ADDED_AFTER_THE_SPLIT = frozenset(
         "relation_kind",  # REQ-2371: the declaring relationship's kind, read by SPARQL's reasoner
         "source_types",  # REQ-1586: a junction pair's types, cast where not coercible
         "target_types",  # REQ-1586
+        "published",  # REQ-040: the name each stored column is published under, which a read writes
+        "source_published",  # REQ-040
+        "target_published",  # REQ-040
         "memo",  # REQ-2403: what requests keep with the map once built; empty as it is built
     }
 ) | frozenset(
