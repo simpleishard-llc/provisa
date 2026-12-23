@@ -120,6 +120,29 @@ pub fn write_f32(out: &mut Vec<u8>, f: f32) {
     json_digits(out, neg, &d, e10);
 }
 
+/// A finite float as `json_response._float` spells it, which is what `/data/sql` and the other data
+/// routes answer with (REQ-1867): the same digits in Python's layout, fixed with a fraction for a
+/// decimal exponent in [-5, 16) (`5.0`), else `d[.ddd]e±x`. None for NaN and the infinities, which
+/// that response writes as null.
+pub fn response_float(f: f64, real: bool) -> Option<Vec<u8>> {
+    if !f.is_finite() {
+        return None;
+    }
+    let (neg, d, e10) = if real { shortest32(f as f32) } else { shortest(f) };
+    let mut out = Vec::with_capacity(24);
+    if neg {
+        out.push(b'-');
+    }
+    if d == b"0" {
+        out.extend_from_slice(b"0.0");
+    } else if (-5..16).contains(&(e10 - 1)) {
+        fixed(&mut out, &d, e10);
+    } else {
+        scientific(&mut out, &d, e10 - 1);
+    }
+    Some(out)
+}
+
 /// NaN and the infinities as their JSON strings; false for a finite float.
 fn special(out: &mut Vec<u8>, f: f64) -> bool {
     if f.is_nan() {
@@ -158,6 +181,11 @@ fn json_digits(out: &mut Vec<u8>, neg: bool, d: &[u8], e10: i32) {
         }
         return;
     }
+    scientific(out, d, sci);
+}
+
+/// `d[.ddd]e±x`, the exponent without padding.
+fn scientific(out: &mut Vec<u8>, d: &[u8], sci: i32) {
     out.push(d[0]);
     if d.len() > 1 {
         out.push(b'.');
@@ -268,6 +296,29 @@ mod tests {
         let mut out = Vec::new();
         write_f32(&mut out, f);
         String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn a_data_routes_float_is_as_python_writes_it() {
+        for (f, t) in [
+            (0.0, "0.0"),
+            (-0.0, "-0.0"),
+            (5.0, "5.0"),
+            (-1.5, "-1.5"),
+            (0.0001, "0.0001"),
+            (0.000015, "0.000015"),
+            (0.0000015, "1.5e-6"),
+            (1e15, "1000000000000000.0"),
+            (1.2345678901234568e15, "1234567890123456.8"),
+            (1e16, "1e+16"),
+            (1.2345678901234567e19, "1.2345678901234567e+19"),
+            (1e300, "1e+300"),
+        ] {
+            assert_eq!(response_float(f, false).unwrap(), t.as_bytes(), "{f}");
+        }
+        assert_eq!(response_float(0.1f32 as f64, true).unwrap(), b"0.1");
+        assert_eq!(response_float(f64::NAN, false), None);
+        assert_eq!(response_float(f64::NEG_INFINITY, false), None);
     }
 
     #[test]

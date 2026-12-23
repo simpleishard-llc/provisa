@@ -101,6 +101,11 @@ _HOT_ROUTE = plans.Key("decision", "", "route with hot rows")
 _HOT_INLINE = "hot-table inline: "
 
 
+#: What the ``meta`` of a literal :func:`resolve_settings` wrote says: the variable it is of. A copy
+#: of the node has it too, so a kept read finds where each caller's own value stands (REQ-2404).
+SESSION_VALUE = "provisa_session_value"
+
+
 def resolve_settings(tree: sqlglot.exp.Expr, session_vars: Mapping[str, str]) -> sqlglot.exp.Expr:
     """``tree`` with each ``current_setting('provisa.<var>')`` the request's value as a literal,
     NULL where it carries none (REQ-1682). The literal is a node, written in whatever dialect the
@@ -115,7 +120,9 @@ def resolve_settings(tree: sqlglot.exp.Expr, session_vars: Mapping[str, str]) ->
         named = setting_name(node)
         if named is None:
             return node
-        return literal_expr(session_vars.get(named))
+        value = literal_expr(session_vars.get(named))
+        value.meta[SESSION_VALUE] = named
+        return value
 
     return tree.transform(_resolved)
 
@@ -448,6 +455,9 @@ class _Plan:
     # REQ-2404: whether governance wrote the caller's own session values into the statement, so
     # it is this caller's alone and no read kept for the role.
     reads_session: bool = field(default=False)
+    # REQ-2404: the session variables the governed statement names, whose values -- this caller's --
+    # are written in it (_bound_to_session).
+    session_read: frozenset[str] = field(default=frozenset())
     # REQ-1914: the sources as the model this plan is governed by was read with them
     # (``org_runtime.SourcesRead``). None for a plan minted under no model.
     sources_read: "SourcesRead | None" = field(default_factory=_sources_read, repr=False)
@@ -3560,6 +3570,7 @@ async def _route_bounded(governed: "_Governed", *, approved: bool = False, **how
     if how.get("explain") is None:
         plan.row_limit = governed.gov_ctx.row_limit
         plan.list_limit = governed.gov_ctx.list_limit
+    plan.session_read = governed.settings_read  # REQ-2404
     plan.embedded = governed.memo.get("embed")  # REQ-2002
     plan.columns = governed.memo.get("columns")  # REQ-2131
     return plan
@@ -7459,6 +7470,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
 
         from provisa.executor.redirect import Delivery, deliver
 
+        handed_failure.raise_for_read()  # REQ-2404
         deliv = cast(Delivery, plan.auto_deliver)
         result = await engine.execute_native(
             plan.handles(state),
@@ -7627,6 +7639,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         reported = (
             {"reports_generated": True} if key is not None and key.by == LAST_INSERT_ID else {}
         )
+        handed_failure.raise_for_read()  # REQ-2404
         result = await engine.execute_native(
             plan.handles(state),
             plan.source_id,
@@ -7660,6 +7673,7 @@ async def execute_sql_batch(
     deliver: Delivery | None = None,
     buffered: bool = False,
     params: list | None = None,
+    answered: Callable[[_Plan, QueryResult], None] | None = None,
 ) -> QueryResult:
     """Govern + execute a (possibly multi-statement) SQL batch through the ONE pipeline, returning the
     LAST statement's result (psql/JDBC batch semantics).
@@ -7675,7 +7689,10 @@ async def execute_sql_batch(
     never silently reduced to its first statement (the ``parse_one`` trap that dropped the tail on
     every non-pgwire surface). A single statement behaves exactly like _govern_and_route + _execute_plan.
     Per statement, a standalone registered-command call is invoked through the shared function hook,
-    matching the single-statement surface behaviour."""
+    matching the single-statement surface behaviour.
+
+    ``answered`` (REQ-2404): told each statement's plan and result once it has run; a registered
+    command's, which no plan answers, never."""
     outcomes = await _run_batch(
         sql,
         role_id,
@@ -7686,6 +7703,7 @@ async def execute_sql_batch(
         buffered=buffered,
         params=params,
         each=False,
+        answered=answered,
     )
     if not outcomes:
         return QueryResult(rows=[], column_names=[])
@@ -7732,6 +7750,7 @@ async def _run_batch(
     buffered: bool,
     params: list | None,
     each: bool,
+    answered: Callable[[_Plan, QueryResult], None] | None = None,
 ) -> list[StatementOutcome]:
     from provisa.compiler.sql_rewrite import split_sql_statements
 
@@ -7762,6 +7781,7 @@ async def _run_batch(
         buffered=buffered,
         params=params,
         each=each,
+        told=answered,
     )
     if temp_tables.current() is not None:
         return await run()
@@ -7789,6 +7809,7 @@ async def _run_statements(
     buffered: bool,
     params: list | None,
     each: bool,
+    told: Callable[[_Plan, QueryResult], None] | None,
 ) -> list[StatementOutcome]:
     from provisa.core.statement_warnings import collecting_apart
     from provisa.pgwire.function_call import maybe_invoke_registered_function
@@ -7820,6 +7841,8 @@ async def _run_statements(
         # REQ-1961: the caller writes the rows without the plan; it types each registered
         # column by the statement's result shape, derived only when it is asked for.
         result.result_shape = plan.result_shape
+        if told is not None:
+            told(plan, result)
         return result
 
     outcomes: list[StatementOutcome] = []

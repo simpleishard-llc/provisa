@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: a2306e10-dbc9-4e6a-927f-53d2a6f021c7
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -52,12 +53,12 @@ from tests.unit.test_http_graphql_adapter import (
 _KINDS_TABLE = """
 CREATE TABLE public.kinds (
     id integer PRIMARY KEY, small smallint, ratio real, whole double precision, price numeric,
-    tags text[], counts integer[], costs numeric(10, 2)[], held interval, seen timestamptz,
+    tags text[], counts integer[], costs numeric(10, 2)[], parts double precision[], fare numeric(10, 2), held interval, seen timestamptz,
     code character(4), owner text, team integer);
 INSERT INTO public.kinds VALUES
-    (1, 7, 0.1, 1e300, 12345678901234567890.10, '{a,"b c",NULL}', '{1,2}', '{1.50}', '1 mon 2 days', '2024-01-01 00:00:00.5+00', 'ab', 'alice', 7),
-    (2, NULL, NULL, -0.0, NULL, NULL, NULL, NULL, NULL, 'infinity', NULL, 'bob', 8),
-    (3, -1, 'NaN', 5, 0, '{}', '{}', '{}', '-3 days', '0044-03-15 12:00:00+00 BC', '', 'alice', 8)
+    (1, 7, 0.1, 1e300, 12345678901234567890.10, '{a,"b c",NULL}', '{1,2}', '{1.50}', '{5,NaN,1e-7,0.00001}', 5.00, '1 mon 2 days', '2024-01-01 00:00:00.5+00', 'ab', 'alice', 7),
+    (2, NULL, NULL, '-0', NULL, NULL, NULL, NULL, '{Infinity}', 'NaN', NULL, 'infinity', NULL, 'bob', 8),
+    (3, -1, 'NaN', 5, 0, '{}', '{}', '{}', '{}', -0.10, '-3 days', '0044-03-15 12:00:00+00 BC', '', 'alice', 8)
 """
 _KINDS_COLUMNS = {
     "id": "integer",
@@ -68,6 +69,8 @@ _KINDS_COLUMNS = {
     "tags": "text[]",
     "counts": "integer[]",
     "costs": "numeric(10,2)[]",
+    "parts": "double[]",
+    "fare": "numeric(10,2)",
     "held": "interval",
     "seen": "timestamp with time zone",
     "code": "char(4)",
@@ -210,7 +213,7 @@ READS: dict[str, tuple[str, list[Any] | None]] = {
         None,
     ),
     "arrays, floats and moments": (
-        f"SELECT {', '.join(c for c in _KINDS_COLUMNS if c not in ('costs', 'ratio'))} "
+        f"SELECT {', '.join(c for c in _KINDS_COLUMNS if c != 'costs')} "
         "FROM sales.kinds ORDER BY id",
         None,
     ),
@@ -395,7 +398,7 @@ def test_a_write_is_pythons_and_the_next_read_sees_it(server):
 def test_an_answer_over_the_role_s_row_limit_is_pythons(server):
     """What the limit cut is said in the answer, once Python has looked for another row."""
     sql = "SELECT t.id FROM sales.trips t WHERE t.id > $1 ORDER BY t.id"
-    _set(server, query__default_row_limit=2)
+    _set(server, limits__default_row_limit=2)
     try:
         assert _kept(server, sql, [1]) == _ask(server, sql, [1], **_PYTHONS)
         cut, served = _ask(server, sql, [0]), _state(server)["served"]
@@ -404,7 +407,7 @@ def test_an_answer_over_the_role_s_row_limit_is_pythons(server):
         assert cut == pythons
         assert "warnings" in json.loads(cut.body)["extensions"]
     finally:
-        _set(server, query__default_row_limit=None)
+        _set(server, limits__default_row_limit=None)
 
 
 def test_the_sources_failure_is_answered_as_python_answers_it(server):
@@ -487,12 +490,16 @@ def test_one_callers_session_is_never_anothers(secured):
     bob = _signed_in(secured, "bob", "owner")
     _stays_kept(secured, sql, role="owner", **alice)
     assert _ids(_ask(secured, sql, role="owner", **alice)) == [1, 3]
-    _ask(secured, sql, role="owner", **bob, **_PYTHONS)  # who he is is known from now on
-    served = _state(secured)["served"]
-    his = _ask(secured, sql, role="owner", **bob)
+    his = _ask(secured, sql, role="owner", **bob, **_PYTHONS)
     assert _ids(his) == [2]
-    assert his == _ask(secured, sql, role="owner", **bob, **_PYTHONS)
-    assert _state(secured)["served"] == served + 1, "his was not answered from the read kept"
+    kept, answered = _state(secured)["kept"], 0
+    deadline = time.monotonic() + 30
+    while answered < 10:  # the first are Python's: it has yet to say who he is
+        served = _state(secured)["served"]
+        assert _ask(secured, sql, role="owner", **bob) == his
+        answered += _state(secured)["served"] - served
+        assert time.monotonic() < deadline, "his is not answered by the adapter"
+    assert _state(secured)["kept"] == kept, "his is not answered from the read alice's kept"
     assert _ids(_ask(secured, sql, role="owner", **alice)) == [1, 3]
 
 
