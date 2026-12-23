@@ -184,7 +184,12 @@ def can_do(state: Any, roles: Iterable[str], owned: frozenset[str]) -> dict[str,
     roles are not served, and no action they lack."""
     held = list(roles)
     rights = rights_of(state, held) | owned
-    everywhere, groups = grouped(reach(state, held, rights))
+    return said(rights, reach(state, held, rights))
+
+
+def said(rights: frozenset[str], reach: dict[str, frozenset[str] | None]) -> dict[str, Any]:
+    """:func:`can_do` of ``rights`` and where each held by domain reaches."""
+    everywhere, groups = grouped(reach)
     return {
         "across_the_org": [words(r) for r in across_org(rights)],
         "in_every_domain": [words(r) for r in everywhere],

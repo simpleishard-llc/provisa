@@ -83,6 +83,7 @@ from provisa.core.org_secrets import (
 )
 from provisa.core.secrets_providers import many_organisations
 from provisa.api.engine_error_names import client_text, client_value
+from provisa.security import can_do
 
 # Tool schemas mirror the MCP tools, minus `role` — the role is pinned by the endpoint from the
 # caller's identity and injected at execution, so the model can never select or escalate it.
@@ -2379,9 +2380,14 @@ async def _dispatch_tool(
             )
         )
     if name == "describe_role":  # REQ-2082
-        return catalog_commands.role_from_rows(
+        described = catalog_commands.role_from_rows(
             await tool_commands.call(state, role, "describe_role", {})
         )
+        # REQ-2246: the command's caller is a role; what the person behind this chat can do is read
+        # from their request, as their profile is, so the two agree (an environment they own, a
+        # deployment with no sign-in).
+        person = await asyncio.to_thread(person_of, state, role, request)
+        return {**described, "can_do": can_do.said(person.rights, dict(person.reach))}
     if name == "graphql_field_names":
         return catalog_commands.graphql_from_rows(
             await tool_commands.call(

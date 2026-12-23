@@ -397,3 +397,91 @@ async def test_polly_reads_what_the_person_can_do_as_it_stands(app):
         "create views and metrics (create_view)" in (await described())["can_do"]["in_every_domain"]
     )
     assert admin_api.root_fields("query")
+
+
+_META = "meta:data_steward+viewer"
+
+
+def _who(app, case: str):
+    """A state, the role acted as and the request, for each way a person comes to hold rights."""
+    from provisa.auth.models import AuthIdentity
+
+    roles, acting, role, owned, attrs = [standard_role("viewer")], ["viewer"], "viewer", (), {}
+    user = "ada"
+    if case == "meta-role":
+        roles += [standard_role("data_steward", domain_access=["sales"])]
+        roles += [{"id": _META, "description": "both"}]
+        role, acting = _META, ["data_steward", "viewer"]
+        attrs = {"meta_roles": {_META: ("data_steward", "viewer")}}
+    elif case == "environment owner":
+        owned = ("create_view", "environment_data")
+    elif case == "platform role":
+        attrs = {"platform_roles": {"viewer": {"capabilities": ["platform_settings", "cross_org"]}}}
+    elif case == "no sign-in":
+        user = "anonymous"
+    identity = AuthIdentity(
+        user_id=user,
+        email=None,
+        display_name=None,
+        roles=acting,
+        acting_roles=acting,
+        env_capabilities=frozenset(owned),
+    )
+    request = SimpleNamespace(
+        app=app, state=SimpleNamespace(identity=identity, role=role, active_org_id="acme")
+    )
+    return _state(*roles, **attrs), role, request
+
+
+@pytest.mark.parametrize(
+    "case", ["one role", "meta-role", "environment owner", "platform role", "no sign-in"]
+)
+async def test_the_profile_describe_role_and_the_gates_agree(monkeypatch, app, case):
+    """What she is told, what describe_role answers her and what a check lets through are one."""
+    from provisa.api.admin._platform_guard import platform_rights
+    from provisa.api.admin.capabilities import has_capability_request
+    from provisa.api.app import state as served
+    from provisa.security import can_do
+
+    state, role, request = _who(app, case)
+    for name in ("roles", "platform_roles"):
+        monkeypatch.setattr(
+            type(served), name, property(lambda _self, held=getattr(state, name): held)
+        )
+    person = person_of(state, role, request)
+    passed = {c.value for c in Capability if has_capability_request(request, c.value)}
+    # The deployment's rights are checked by a gate of their own (REQ-1327).
+    passed |= platform_rights(request.state.identity)
+    assert passed == person.rights
+
+    answer = await chat._dispatch_tool(
+        state, role, "describe_role", {}, scope=None, request=request
+    )
+    said = answer["can_do"]
+    listed = {*said["across_the_org"], *said["in_every_domain"]}
+    listed |= {action for group in said["in_domains"] for action in group["actions"]}
+    assert listed == {can_do.words(r) for r in person.rights & can_do.SAID.keys()}
+
+
+async def test_what_a_page_says_of_an_action_goes_with_the_right_to_it(monkeypatch, tmp_path, app):
+    from provisa.api.mcp import polly_pages
+
+    action = {
+        "opens the picker of every source type": {"org_admin"},
+        "provisa.register_source": {"org_admin"},
+        "provisa.register_table": {"org_admin"},
+        "provisa.create_relationship": {"data_steward", "org_admin"},
+        "tables-model-toggle": {"org_admin"},
+        "term-make-entity": {"org_admin"},
+        "glossary-find-terms-btn": {"data_steward", "org_admin"},
+        "opens entity-edit-form": {"org_admin"},
+        "tags-create-button": {"data_steward", "org_admin"},
+    }
+    for role in _ROLES:
+        _, prompt = await _sent(
+            monkeypatch, tmp_path, "openai", _state(standard_role(role)), role, _request(app, role)
+        )
+        for words, roles in action.items():
+            assert (words in prompt) is (role in roles), (role, words)
+        for route in polly_pages.PAGES:
+            assert f"\n- {route}: " in prompt
