@@ -75,12 +75,14 @@ const [url, role] = process.argv.slice(2);
       console.error(JSON.stringify({ indexes: out.indexes, search: searched.records.map((r) => r.toObject()) }));
       process.exit(2);
     }
-    const found = await session.run(
+    const result = session.run(
       "CALL db.index.fulltext.queryNodes($index, $query, {limit: 2}) YIELD node, score " +
         "RETURN node, score",
       { index: out.index, query: "graph AND NOT pasta" }
     );
-    out.keys = found.keys;
+    // The columns the server's SUCCESS to RUN names, as the driver reads them.
+    out.keys = await result.keys();
+    const found = await result;
     out.hits = found.records.map((r) => {
       const node = r.get("node");
       const score = r.get("score");
