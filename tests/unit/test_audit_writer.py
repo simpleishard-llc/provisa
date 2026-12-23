@@ -39,6 +39,7 @@ import pytest
 from provisa.audit.writer import AuditQueueFull, AuditRecord, AuditWriter
 from provisa.core import request_deadline
 from provisa.encryption import NullEncryption
+from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
 
 _DB = object()
 
@@ -128,28 +129,9 @@ def writer(store):
     w.close(5.0)
 
 
-@pytest.fixture
-def full_collection_due():
-    """RED RUN ONLY: a heap like a unit worker's, with a full collection of it due."""
-    import gc
-    import random
-
-    old = gc.get_threshold()
-    gc.collect()
-    gc.disable()
-    held = [{"a": [i], "b": {"c": (i, [i])}} for i in range(1_500_000)]
-    random.Random(1).shuffle(held)
-    gc.collect(1)
-    gc.set_threshold(50, 1, 1)
-    gc.enable()
-    yield
-    gc.set_threshold(*old)
-    del held
-
-
 def test_the_request_does_not_wait_for_the_insert(writer, store):
     store.gate.clear()  # the INSERT cannot complete
-    if True:
+    with heap_frozen_as_a_ready_worker_freezes_it():
         started = time.monotonic()
         writer.enqueue(_record(1))
         returned_in = time.monotonic() - started
@@ -170,8 +152,8 @@ def test_the_insert_runs_on_the_writer_thread_with_no_request_context(writer, st
     assert store.deadlines == [None]  # the first caller's deadline did not follow it there
 
 
-def test_records_land_in_a_batch_within_the_interval(writer, store, full_collection_due):
-    if True:
+def test_records_land_in_a_batch_within_the_interval(writer, store):
+    with heap_frozen_as_a_ready_worker_freezes_it():
         started = time.monotonic()
         for n in range(40):
             writer.enqueue(_record(n))
