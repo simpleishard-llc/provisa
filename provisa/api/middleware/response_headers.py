@@ -36,6 +36,8 @@ from provisa.core.statement_warnings import ServerWarning, collecting, header_va
 from provisa.licensing import emit as _lic_emit
 
 _ADMIN_GRAPHQL = "/admin/graphql"
+#: What a request's answers say about themselves (REQ-1350), after every other header of its own.
+WARNINGS_HEADER = b"x-provisa-warnings"
 _CLIENT_CLOSED_REQUEST = 499
 
 
@@ -63,7 +65,7 @@ def with_headers(
     if warnings:
         # REQ-1350: what this request's answers say about themselves, on every HTTP surface;
         # ASCII-escaped JSON, since a header value outside ASCII fails the response it rides on.
-        extra = [*extra, (b"x-provisa-warnings", header_value(warnings).encode("ascii"))]
+        extra = [*extra, (WARNINGS_HEADER, header_value(warnings).encode("ascii"))]
     if not extra:
         return start
     return {**start, "headers": [*start.get("headers", ()), *extra]}

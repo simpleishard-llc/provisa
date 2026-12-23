@@ -70,7 +70,7 @@ def test_a_read_planned_under_an_orgs_plan_limits_stays_pythons():
     plan = SimpleNamespace(
         **{
             **dict.fromkeys(kept_reads.MORE_THAN_A_READ, ()),
-            "replicas_aged": True,
+            "replicas_by_facts": (),
             "tier_caps": PLANS["pro"],
         }
     )

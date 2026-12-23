@@ -26,6 +26,17 @@ pub struct Limits {
     pub no_deadline_wait: Duration,
 }
 
+/// A replica a statement was answered from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replica {
+    /// Its table: `(source, schema, table)`.
+    pub key: Arc<Vec<String>>,
+    /// When the build it was read from completed, in microseconds since 1970.
+    pub built_us: i64,
+    /// It was past its freshness, and its refresh failed (REQ-860).
+    pub past: bool,
+}
+
 /// What one request adds to its plan's constant part.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
@@ -43,6 +54,8 @@ pub struct Event {
     pub cache_age: Option<u64>,
     /// With it, what each statement of that answer was read from: a list, as the JSON its entry keeps.
     pub cache_reads: Option<Box<str>>,
+    /// The replicas it was answered from, in place of the constant part's; empty: it reads none.
+    pub replicas: Vec<Replica>,
 }
 
 /// One record. `C` is what the writer's side defines: the Python objects a record names (the

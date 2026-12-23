@@ -67,10 +67,18 @@ class _FakeConn:
         result.fetchall.return_value = []
         result.fetchone.return_value = None
         result.first.return_value = None  # the table holds no Class term
-        # the table is no view: it has no definition, so it projects no key of another table
-        # (class_identifiers.projected_keys)
-        result.one.return_value = SimpleNamespace(view_sql=None, domain_id="sales")
         text = str(stmt)
+        if text.startswith(
+            (
+                "SELECT registered_tables.id, registered_tables.unique_constraints",
+                "SELECT registered_tables.id, registered_tables.view_sql, registered_tables.domain_id \nFROM",
+            )
+        ):
+            # the saved table's identifiers (class_identifiers.table_identifiers_of): it declares
+            # no unique constraint, and is no view, so it projects no key of another table
+            result.fetchall.return_value = [
+                SimpleNamespace(id=7, unique_constraints=[], view_sql=None, domain_id="sales")
+            ]
         if text.startswith("SELECT sources.type"):
             # REQ-1375: the first registration asks its source's type for the tags it supplies; a
             # postgresql source supplies none.

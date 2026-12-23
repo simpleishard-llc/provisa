@@ -65,6 +65,7 @@ if TYPE_CHECKING:
 
     from provisa.audit.writer import AuditRecord
     from provisa.core.connection_loop import LongLived
+    from provisa.core.statement_warnings import ServerWarning
 
 log = logging.getLogger(__name__)
 _access = logging.getLogger("uvicorn.access")
@@ -104,6 +105,8 @@ _BY_PK = ("_by_pk", "ByPk")
 _ORIGIN = "https://origin.invalid"
 #: Stands for how old the response cache's answer is.
 _AGE = b"{age}"
+#: Stands for what an answer says of itself.
+_WARNED = b"{warned}"
 
 
 @dataclass(frozen=True)
@@ -119,11 +122,17 @@ class _ServerFacts:
 class _Headers:
     """An answer's headers as they are written after its Date; for a page of another origin,
     before and after that origin; and of an answer the response cache gave, both the same way
-    around its age as well."""
+    around its age as well, and of one that says something of itself, around that."""
 
     own: bytes
     to_origin: tuple[bytes, bytes]
-    hit: tuple[tuple[bytes, bytes], tuple[bytes, bytes, bytes]]
+    hit: _Valued
+    warned: _Valued
+
+
+#: An answer's headers around a value of its own; for a page of another origin, around that value
+#: and then around the origin.
+_Valued = tuple[tuple[bytes, bytes], tuple[bytes, bytes, bytes]]
 
 
 @dataclass
@@ -287,22 +296,25 @@ class _Serving:
     def _answer_headers(self, state: Any) -> _Headers:
         """What is written after an answer's Date."""
         own, to_origin = self._headers_of(state, _ANSWER_HEADERS)
-        hit, hit_to_origin = self._headers_of(state, _hit_headers(_AGE))
-        before, _, after = hit.partition(_AGE)
-        first, _, rest = hit_to_origin.partition(_AGE)
         return _Headers(
             own,
             _around(to_origin, _ORIGIN.encode()),
-            ((before, after), (first, *_around(rest, _ORIGIN.encode()))),
+            _valued(self._headers_of(state, _hit_headers(_AGE)), _AGE),
+            _valued(self._headers_of(state, _ANSWER_HEADERS, warned=_WARNED), _WARNED),
         )
 
-    def _headers_of(self, state: Any, answer: list[tuple[bytes, bytes]]) -> tuple[bytes, bytes]:
+    def _headers_of(
+        self, state: Any, answer: list[tuple[bytes, bytes]], warned: bytes | None = None
+    ) -> tuple[bytes, bytes]:
         """An answer's headers, and those of one to a page of another origin: the server's, the
-        route's, the response middleware's, then the CORS policy's."""
+        route's, the response middleware's (``warned`` its warnings, when it has any), then the
+        CORS policy's."""
         from provisa.api.middleware.cors import headers_to
-        from provisa.api.middleware.response_headers import request_headers
+        from provisa.api.middleware.response_headers import WARNINGS_HEADER, request_headers
 
         own = [*self.facts.headers, *answer, *request_headers(state, "/data/graphql")]
+        if warned is not None:
+            own.append((WARNINGS_HEADER, warned))
         return _written(own), _written(headers_to(_ORIGIN, own))
 
     def _built(self, state: Any, front: _Front, headers: _Headers) -> http_graphql.Front | None:
@@ -339,6 +351,7 @@ class _Serving:
             headers=headers.own,
             origin_headers=headers.to_origin,
             hit_headers=headers.hit,
+            warned_headers=headers.warned,
             access_log=self.facts.access_log,
             rates=state.request_rates.rates,
         )
@@ -436,8 +449,15 @@ def _written(headers: list[tuple[bytes, bytes]]) -> bytes:
 
 def _around(text: bytes, value: bytes) -> tuple[bytes, bytes]:
     before, found, after = text.partition(value)
-    assert found  # the CORS policy allows credentials, so it names the origin
+    assert found  # written there; the CORS policy allows credentials, so it names the origin
     return before, after
+
+
+def _valued(headers: tuple[bytes, bytes], value: bytes) -> _Valued:
+    """``_headers_of``'s two around ``value``."""
+    own, to_origin = headers
+    first, rest = _around(to_origin, value)
+    return _around(own, value), (first, *_around(rest, _ORIGIN.encode()))
 
 
 _serving: _Serving | None = None
@@ -542,7 +562,7 @@ class Observed:
     hit: Any = None  # cache.store.CachedResult, when the response cache answered
     limit_s: float | None = None
     decided: _Decided | None = None
-    warned: bool = False
+    warnings: list[ServerWarning] = field(default_factory=list)  # what the answer says of itself
 
     def decide(
         self, role: dict[str, Any], role_id: str, schema: Any, ctx: Any, directives: Any
@@ -571,7 +591,7 @@ class Observed:
             raise kept_reads.Pythons("the application is stopping")
         if decided is None or self.limit_s is None or not self.fields:
             raise kept_reads.Pythons("it was not answered as a streamed read")
-        if response.status_code != 200 or self.warned:
+        if response.status_code != 200 or not kept_reads.only_old_copies(self.warnings):
             raise kept_reads.Pythons("it was refused, or answered with a warning")
         if self.secured and kept_principals.opened() is None:
             raise kept_reads.Pythons("no principal is kept here")
@@ -636,15 +656,12 @@ class Observed:
             pool = plan.handles(state).get(source_id).pool_name
         from provisa.mv.load_window import until_a_window_opens
 
-        until = [u.timestamp() for f in self.fields if (u := f.plan.replicas_fresh_until)]
         # REQ-2066: once a stored view's window opens, it may answer the read in its tables'
         # place (mv.load_window.readable_now), and no epoch moves to say so.
-        opens = until_a_window_opens(state)
-        valid_until = min([*until, *([opens] if opens is not None else [])], default=None)
         return (binding.names, fields), {
             "source_id": source_id,
             "pool": pool,
-            "valid_until": valid_until,
+            "valid_until": until_a_window_opens(state),
         }
 
     def _cached(self, serving: _Serving, state: Any) -> tuple[Any, ...]:
@@ -1053,6 +1070,7 @@ def _kept_field(
     kind = "aggregate" if compiled.is_aggregate else "one" if compiled.single_row else "rows"
     to_one = {path: dumps(to_one_truncated(path).as_dict()).decode() for path in nested}
     cut_at = None if plan.row_limit is None else plan.row_limit.limit
+    replicas = kept_reads.judged_replicas(plan)
     handles = None if plan.route == Route.ENGINE else plan.handles(state)  # REQ-1914
     driver = None if handles is None else handles.get(plan.source_id)
     if handles is not None and kept_reads.run_by_python(driver):
@@ -1074,6 +1092,7 @@ def _kept_field(
             read,
             list=kind == "rows",
             cut_at=cut_at,
+            replicas=replicas,
             record=kept_reads.owed(record),
         )
     # A PostgreSQL connection the adapter drives itself: lent by the engine's read pool, or by the
@@ -1090,6 +1109,7 @@ def _kept_field(
         alias=compiled.agg_alias if compiled.is_aggregate else None,
         to_one=to_one,
         cut_at=cut_at,
+        replicas=replicas,
         record=kept_reads.owed(record),
     )
 

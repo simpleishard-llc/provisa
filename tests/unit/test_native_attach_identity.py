@@ -18,6 +18,7 @@ skipped as already attached — never queryable on the engine."""
 
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 from provisa.federation.native_backend import NativeEngineBackend
@@ -142,7 +143,7 @@ def test_each_environments_connection_to_a_source_has_its_own_attach():
     already made (the ATTACH is the same); one whose own binding points elsewhere -- a dev lane
     repointed, a synthetic lane bound to its store -- gets an attach named for its catalog; a
     changed binding lets the old connection go."""
-    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime, _CatalogGate
 
     ran: list[str] = []
     runtime = SimpleNamespace(
@@ -152,6 +153,11 @@ def test_each_environments_connection_to_a_source_has_its_own_attach():
         # The runtime's statements on the instance (each on a cursor of its own), recorded here.
         _on_instance=lambda sql, params=None: ran.append(sql),
         _raw_attached=set(),
+        _raw_attach_lock=threading.Lock(),
+        _catalog_gate=_CatalogGate(),
+        _phys_catalogs=set(),
+        _served_code={},
+        _released=set(),
         _raw_attach_ddl={},
         _unreachable={},
         _attach_source={},
@@ -167,6 +173,7 @@ def test_each_environments_connection_to_a_source_has_its_own_attach():
     )
     runtime._hold_file = lambda src, alias: DuckDBFederationRuntime._hold_file(runtime, src, alias)
     runtime._let_file_go = lambda alias: DuckDBFederationRuntime._let_file_go(runtime, alias)
+    runtime._detach = lambda alias: DuckDBFederationRuntime._detach(runtime, alias)
 
     def source(catalog: str):
         return SimpleNamespace(

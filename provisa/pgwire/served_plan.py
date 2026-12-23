@@ -173,7 +173,7 @@ def _keeps(plan: Any, state: Any) -> bool:
 
     if not isinstance(plan, _Plan) or plan.route != Route.DIRECT or not plan.source_id:
         return False
-    if plan.audit_again is None or plan.direct is None or not plan.replicas_aged:
+    if plan.audit_again is None or plan.direct is None or plan.replicas_by_facts is None:
         return False
     if any(getattr(plan, name) for name in _NOT_KEPT):
         return False

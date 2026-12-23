@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, select, union_all
 
 from provisa.dq.contract import CHECKERS, contract_dataset
 from provisa.dq.results import DQ_WATERMARK_COLUMN, results_sa_table
@@ -31,24 +31,44 @@ def scan_outcome(outcomes: list[str]) -> str:
     return min(outcomes, key=_SEVERITY.index)
 
 
-async def last_scan(conn: Any, relation: str) -> tuple[str, datetime] | None:
-    """The outcome and time of the last scan in a checker table's result relation; None before
-    its first scan (the relation is created empty when the table is registered)."""
-    results = results_sa_table(relation)
-    stamp = results.c[DQ_WATERMARK_COLUMN]
-    latest = select(func.max(stamp)).scalar_subquery()
-    rows = (
-        await conn.execute_core(select(results.c.outcome, stamp).where(stamp == latest))
-    ).fetchall()
-    if not rows:
-        return None
-    return scan_outcome([r[0] for r in rows]), rows[0][1]
+async def last_scans(
+    conn: Any, relations: dict[int, str]
+) -> dict[int, tuple[str, datetime]]:  # REQ-1443
+    """The outcome and time of the last scan in each checker table's result relation
+    (``relations``, by table id), read in one statement; a checker is absent before its first
+    scan (the relation is created empty when the table is registered)."""
+    if not relations:
+        return {}
+    latest = []
+    for table_id, relation in relations.items():
+        results = results_sa_table(relation)
+        stamp = results.c[DQ_WATERMARK_COLUMN]
+        latest.append(
+            select(
+                literal(table_id).label("table_id"),
+                results.c.outcome.label("outcome"),
+                stamp.label("scan_time"),
+            ).where(stamp == select(func.max(stamp)).scalar_subquery())
+        )
+    outcomes: dict[int, list[str]] = {}
+    times: dict[int, datetime] = {}
+    for r in (await conn.execute_core(union_all(*latest))).fetchall():
+        outcomes.setdefault(r.table_id, []).append(r.outcome)
+        times[r.table_id] = r.scan_time
+    return {
+        table_id: (scan_outcome(found), times[table_id]) for table_id, found in outcomes.items()
+    }
 
 
 async def checkers_of(conn: Any, dataset: str) -> list[dict[str, Any]]:
-    """``[{table_id, table_name, source_id, domain_id, outcome, scan_time}]`` of every checker
-    table whose contract scans ``dataset``, in table order; outcome and scan time are None before
-    a checker's first scan."""
+    """The checkers scanning one ``dataset`` (:func:`checkers_by_dataset`)."""
+    return (await checkers_by_dataset(conn, [dataset]))[dataset]
+
+
+async def checkers_by_dataset(conn: Any, datasets: list[str]) -> dict[str, list[dict[str, Any]]]:
+    """Per dataset of ``datasets``, ``[{table_id, table_name, source_id, domain_id, outcome,
+    scan_time}]`` of every checker table whose contract scans it, in table order; outcome and scan
+    time are None before a checker's first scan. Two statements, however many datasets."""
     from provisa.core.schema_org import registered_tables as rt
     from provisa.core.schema_org import sources
 
@@ -68,12 +88,12 @@ async def checkers_of(conn: Any, dataset: str) -> list[dict[str, Any]]:
             .order_by(rt.c.id)
         )
     ).fetchall()
-    out: list[dict[str, Any]] = []
-    for table_id, relation, alias, source_id, domain_id, contract, checker in found:
-        if contract_dataset(contract, checker) != dataset:
-            continue
-        scan = await last_scan(conn, relation)
-        out.append(
+    out: dict[str, list[dict[str, Any]]] = {dataset: [] for dataset in datasets}
+    scanning = [(r, scanned) for r in found if (scanned := contract_dataset(r[5], r[6])) in out]
+    scans = await last_scans(conn, {r[0]: r[1] for r, _ in scanning})
+    for (table_id, _relation, alias, source_id, domain_id, *_), dataset in scanning:
+        scan = scans.get(table_id)
+        out[dataset].append(
             {
                 "table_id": table_id,
                 # The steward's name: registration keeps it as the alias of a checker table, whose

@@ -63,7 +63,7 @@ async def test_a_kept_insert_led_by_with_reads_its_rows_over_the_statements_ctes
     governed = await _pipeline.govern_statement(sql, "analyst")
     reads: list[exp.Expr] = []
 
-    async def _govern(tree, role_id, *, params=None, approved=False):
+    async def _govern(tree, role_id, **_given):
         reads.append(tree.copy())
         return SimpleNamespace()
 

@@ -281,6 +281,7 @@ mod tests {
             region: None,
             cache_age: None,
             cache_reads: None,
+            replicas: Vec::new(),
         }
     }
 

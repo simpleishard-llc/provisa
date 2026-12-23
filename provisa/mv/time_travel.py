@@ -33,7 +33,7 @@ when to read.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -436,6 +436,13 @@ def relation_kinds(state: Any, tables: list[dict]) -> dict[int, str]:
     ``"snapshot"`` (as :func:`relation_kind` decides for a statement's reference); a relation that
     keeps no versions is absent; an ontology table read from the model's commits is
     ``"history"`` (REQ-2401). A GraphQL field takes the arguments its relation's kind does."""
+    kind_of = kind_reader(state)
+    return {table["id"]: kind for table in tables if (kind := kind_of(table)) is not None}
+
+
+def kind_reader(state: Any) -> Callable[[dict], str | None]:
+    """:func:`relation_kinds` of one registered table at a time, None for one that keeps no
+    versions: what every table is judged by is read from ``state`` once, here."""
     from provisa.compiler.view_expand import view_key  # noqa: PLC0415
     from provisa.core.source_type_descriptor import types_with  # noqa: PLC0415
     from provisa.mv.bitemporal_capture import captured_table_rows  # noqa: PLC0415
@@ -447,17 +454,18 @@ def relation_kinds(state: Any, tables: list[dict]) -> dict[int, str]:
     source_types = getattr(state, "source_types", None) or {}
     from provisa.core.term_history import is_history_table  # noqa: PLC0415
 
-    kinds: dict[int, str] = {}
-    for table in tables:
+    def _kind(table: dict) -> str | None:
         if table["id"] in keeps or (
             table.get("view_sql") and view_key(table["schema_name"], table["table_name"]) in views
         ):
-            kinds[table["id"]] = "bitemporal"
-        elif is_history_table(table):
-            kinds[table["id"]] = "history"
-        elif source_types.get(table["source_id"]) in types_with("time_travel"):
-            kinds[table["id"]] = "snapshot"
-    return kinds
+            return "bitemporal"
+        if is_history_table(table):
+            return "history"
+        if source_types.get(table["source_id"]) in types_with("time_travel"):
+            return "snapshot"
+        return None
+
+    return _kind
 
 
 def bind_travel_params(tree: "exp.Expr", params: list | None) -> list | None:

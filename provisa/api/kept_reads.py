@@ -36,6 +36,7 @@ from provisa.transpiler.router import Route
 if TYPE_CHECKING:
     from provisa.api.otel_setup import ServedTemplate
     from provisa.audit.writer import AuditRecord
+    from provisa.core.statement_warnings import ServerWarning
 
 log = logging.getLogger(__name__)
 
@@ -179,15 +180,19 @@ OF_THE_RUN = frozenset(
 def check_answer(plan: Any, *, cached: bool) -> None:
     """Whether the field's answer is one statement's and nothing more, or one the response cache
     keeps (``cached``), and the role's."""
-    if not cached and not plan.replicas_aged:
-        raise Pythons("more than their age says the replicas it reads are fresh")
+    if not cached:
+        if plan.replicas_by_facts is None:
+            raise Pythons("more than the replica facts decides whether its replicas answer it")
+        # Each replica it reads is judged on every request, or it would be served at any age.
+        if {judged.key for judged in plan.replicas_by_facts} != set(plan.replicas_read):
+            raise Pythons("it reads a replica the replica facts were not asked of")
     for name in MORE_THAN_A_READ:
         if not getattr(plan, name) or (cached and name in OF_THE_RUN):
             continue
         if name == "replicas_read" and not cached:
-            # REQ-2404: fresh for its reader by their age alone, the read is kept until the first
-            # is not (Observed._compiled), and a new generation of any ends it (replica_state_view).
-            continue
+            continue  # REQ-2404: judged by the replica facts on each request (judged_replicas)
+        if name == "warnings" and not cached and only_old_copies(plan.warnings):
+            continue  # what the adapter says itself, while it is so (core/replicas.rs)
         raise Pythons(f"its plan has {name}")
     # A view is read in its tables' place until its refresh time passes, which moves no epoch:
     # from then on the record of a cached answer names the tables' sources, not the view's.
@@ -197,6 +202,26 @@ def check_answer(plan: Any, *, cached: bool) -> None:
 
     if temp_tables.slot_key():
         raise Pythons("its session holds temporary tables")
+
+
+def only_old_copies(warnings: Collection[ServerWarning]) -> bool:
+    """Whether ``warnings`` say only that a replica's old copy answered after its refresh failed
+    (REQ-860): the adapter warns of it on each request it is so for. Any other is of the answer
+    just given, and its read is not kept."""
+    from provisa.federation.query_residency import OLD_COPY_CODE
+
+    return all(warning.code == OLD_COPY_CODE for warning in warnings)
+
+
+def judged_replicas(plan: Any) -> list[tuple[Any, ...]]:
+    """The replicas ``plan``'s statement reads, as a kept field is given them: what each request of
+    it asks the replica facts, and the warning of an old copy whose refresh failed (REQ-2404)."""
+    from provisa.federation.query_residency import old_copy_warning_around
+
+    return [
+        (r.facts, list(r.key), r.rule, r.protected, r.store, old_copy_warning_around(r.key))
+        for r in plan.replicas_by_facts
+    ]
 
 
 def check_route(plan: Any, libpq_columns: Any, state: Any) -> None:

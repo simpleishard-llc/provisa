@@ -10,12 +10,12 @@ use ops_bind::{Inputs, Value};
 use ops_plans::Kept;
 use ops_token::{Moment, Principal, PrincipalKey, Serving};
 
-use crate::core::{bind, pending, record, Client, Limits, Ready, Short, Source};
+use crate::core::{bind, judged, pending, record, Client, Judged, Limits, Pending, Ready, Short, Source};
 use crate::front::{Adapter, CachedTimes, Front, LogLine, Reads, Seen, Served, Tracer, RATE_WINDOW_S};
 use crate::http::{Ask, Headers};
 use crate::json;
 use crate::rate;
-use crate::sending::{Http, Sending};
+use crate::sending::{warned, Http, Sending};
 
 const BEARER: &str = "bearer ";
 
@@ -44,11 +44,11 @@ pub enum Outcome {
     Failed(String),
 }
 
-/// Adds to `warnings` each of `said` it does not hold yet.
-fn heed(warnings: &mut Vec<Arc<str>>, said: Vec<Arc<str>>) {
-    for warning in said {
-        if !warnings.contains(&warning) {
-            warnings.push(warning);
+/// Adds to `held` each of `said` it does not hold yet.
+fn heed<T: PartialEq>(held: &mut Vec<T>, said: impl IntoIterator<Item = T>) {
+    for one in said {
+        if !held.contains(&one) {
+            held.push(one);
         }
     }
 }
@@ -125,6 +125,15 @@ impl Adapter {
         if plan.served.tracer.as_ref().is_some_and(|t| !t.ready()) {
             return Err(Short::Python);
         }
+        // Every root field's replicas, before anything of the request is counted, run or sent.
+        let judged = match &plan.served.reads {
+            Reads::Fields(fields) => {
+                let at = SystemTime::now();
+                let fields = fields.iter().map(|field| judged(&field.replicas, at));
+                fields.collect::<Option<Vec<_>>>().ok_or(Short::Python)?
+            }
+            Reads::Cached(_) => Vec::new(),
+        };
         // REQ-369, REQ-2404: counted where Python's middleware counts its own requests. One over the
         // limit is Python's, which refuses it as it refuses its own; one not served here after all
         // is given back, for the path that serves it counts it. With the clock before 1970 nothing
@@ -137,7 +146,7 @@ impl Adapter {
             }
             None => None,
         };
-        let read = self.serve(front, ask, started, limits, sending, caller, &plan).await;
+        let read = self.serve(front, ask, started, limits, sending, caller, &plan, judged).await;
         if let (Err(_), Some((rate, at))) = (&read, admitted) {
             front.rates.refund(&rate.bucket, at);
         }
@@ -154,6 +163,7 @@ impl Adapter {
         sending: &mut Sending<'_>,
         caller: Caller,
         plan: &Kept<Served>,
+        mut judged: Vec<Judged>,
     ) -> Result<Read, Short> {
         // The role's own, in place of the transport's (REQ-1980).
         if let Some(ms) = plan.role_limit_ms {
@@ -186,10 +196,18 @@ impl Adapter {
         let mut owed = Vec::with_capacity(fields.len() + 1);
         let (mut rows, mut errors, mut whole) = (0, Vec::new(), true);
         let mut warnings: Vec<Arc<str>> = Vec::new();
+        // What the replicas say is known before the first row: a head sent before the last says it.
+        let mut said_first = Vec::new();
+        heed(&mut said_first, judged.iter().flat_map(|field| field.warnings.iter().cloned()));
+        sending.frame.warned = warned(&said_first);
+        let mut replicas = Vec::new();
         let mut number = 0;
         let holds = source.hold(true);
         for (at, field) in fields.iter().enumerate().filter(|(_, field)| !field.run.is_list()) {
             let begun = Instant::now();
+            let Judged { read: from, warnings: old } = mem::take(&mut judged[at]);
+            heed(&mut warnings, old);
+            heed(&mut replicas, from.iter().cloned());
             let ready = ready[at].take().expect("each field is read once");
             let (said, read) = source
                 .statement(&field.run, ready, field.cut_at, limits, sending)
@@ -199,7 +217,7 @@ impl Adapter {
             rows += said.rows;
             heed(&mut warnings, said.warnings);
             values[at] = Some(mem::take(&mut sending.text));
-            let read = pending(&caller, begun, 200, Some(read));
+            let read = Pending { replicas: from, ..pending(&caller, begun, 200, Some(read)) };
             reads[at] = Some(read.duration);
             owed.push((field.recorder.as_deref(), read));
         }
@@ -215,7 +233,10 @@ impl Adapter {
                 continue;
             }
             let begun = Instant::now();
-            let from = sending.document();
+            let Judged { read: from, warnings: old } = mem::take(&mut judged[at]);
+            heed(&mut warnings, old);
+            heed(&mut replicas, from.iter().cloned());
+            let start = sending.document();
             let ready = ready[at].take().expect("each field is read once");
             let answered = source.statement(&field.run, ready, field.cut_at, limits, sending).await;
             let (status, read) = match answered {
@@ -232,7 +253,7 @@ impl Adapter {
                     match stopped.said() {
                         Some(said) => {
                             // As Python ends a root whose rows fail part way (cache/parts.py).
-                            sending.text.extend_from_slice(field.run.cut_short(sending.document() > from));
+                            sending.text.extend_from_slice(field.run.cut_short(sending.document() > start));
                             let name = &field.open[..field.open.len() - 1];
                             let quoted = json::quoted(&said);
                             errors.push([br#"{"message":"#, quoted.as_bytes(), br#","path":["#, name, b"]}"].concat());
@@ -244,7 +265,7 @@ impl Adapter {
                 }
             };
             number += 1;
-            let read = pending(&caller, begun, status, read);
+            let read = Pending { replicas: from, ..pending(&caller, begun, status, read) };
             reads[at] = Some(read.duration);
             owed.push((field.recorder.as_deref(), read));
             if !whole {
@@ -255,7 +276,8 @@ impl Adapter {
         // first field not read, so each stays beside its own statement.
         let reads: Vec<Duration> = reads.into_iter().map_while(|read| read).collect();
         source.done();
-        owed.push((plan.served.recorder.as_deref(), pending(&caller, started, 200, Some(rows))));
+        let request = Pending { replicas, ..pending(&caller, started, 200, Some(rows)) };
+        owed.push((plan.served.recorder.as_deref(), request));
         let recording = Instant::now();
         for (recorder, pending) in owed {
             if let Some(recorder) = recorder {
@@ -270,6 +292,9 @@ impl Adapter {
         sending.text.push(b'}');
         if !errors.is_empty() {
             sending.text.extend_from_slice(&[b",\"errors\":[", &*errors.join(&b","[..]), b"]"].concat());
+        }
+        if !sending.begun {
+            sending.frame.warned = warned(&warnings);
         }
         sending.text.extend_from_slice(b",\"extensions\":{");
         if !warnings.is_empty() {

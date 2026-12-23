@@ -39,7 +39,7 @@ import threading
 import time
 import weakref
 from collections.abc import Callable, Generator, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 import duckdb
@@ -102,6 +102,7 @@ if TYPE_CHECKING:
 
     import pyarrow as pa
 
+    from provisa.federation.codehost_connectors import ServedCode
     from provisa.transpiler.bind_style import BoundStatement
 
 log = logging.getLogger(__name__)
@@ -186,10 +187,19 @@ class _CatalogGate(ReadersWriterGate):
     the first reader in to the last reader out: a folder of files the connection's views list,
     which another party removes files from only while no hold is engaged (the landed traces,
     ``native_traces.ReadLease``). A query opens the files it listed at any moment of its run, so
-    the hold spans the whole of it, a stream's drain included."""
+    the hold spans the whole of it, a stream's drain included.
+
+    An attach whose source's connection changed is replaced between statements
+    (:meth:`between_statements`): once every statement being prepared, bound or run to its end is
+    done, and before the next begins. DuckDB resolves an attached database by name several times
+    as it binds and starts one statement, and one that meets two databases of the name fails
+    ("already used by a different database in this transaction"). A result already open
+    (:meth:`opened`) has what it reads and is not waited for: the request replacing the attach may
+    itself hold it."""
 
     def __init__(self) -> None:
         super().__init__()
+        self._open_results = 0  # of the readers, those whose result is open and being drained
         self._holds: dict[str, _ReadHold] = {}
 
     def hold_reads(self, key: str, hold: _ReadHold) -> None:
@@ -229,6 +239,30 @@ class _CatalogGate(ReadersWriterGate):
                         hold.disengage()
                 finally:
                     self._cond.notify_all()
+
+    def opened(self, hold: ReadHold) -> None:
+        """``hold``'s statement has its result open, which keeps the read until it ends
+        (:meth:`release_opened`)."""
+        with self._cond:
+            hold.kept = True
+            self._open_results += 1
+            self._cond.notify_all()
+
+    def release_opened(self) -> None:
+        """Give back the read of a result that has ended."""
+        with self._cond:
+            self._open_results -= 1
+            self.release_read()
+
+    def _begin_between(self) -> None:
+        with self._cond:
+            while self._writing or self._readers > self._open_results:
+                request_deadline.wait_turn(self._cond)
+            self._writing = True
+
+    def between_statements(self) -> AbstractContextManager[None]:
+        """No statement is being prepared, bound or run, and none begins, while this is held."""
+        return request_deadline.holding(self._begin_between, self._end_write)
 
 
 class _ReadHold(Protocol):
@@ -556,6 +590,13 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         # Raw attaches set aside because their server stopped answering (_set_aside_unreachable):
         # alias -> its ATTACH, run again by the next statement that reads the source.
         self._unreachable: dict[str, str] = {}
+        # One ATTACH of an alias at a time: the attach walk and the statements that read a source
+        # set aside (_bring_back) each make it once.
+        self._raw_attach_lock = threading.Lock()
+        # REQ-2267: what each attach of a dev-mode code source's sidecar was made of, by alias.
+        self._served_code: dict[str, ServedCode] = {}
+        # Those of them left standing by a release (release_source), until attached again.
+        self._released: set[str] = set()
         self._ext_loaded: set[str] = (
             set()
         )  # community/extension connectors LOADed on this connection
@@ -752,15 +793,24 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         """REQ-1914: let go of what this connection attached for ``source_id`` under ``catalog``,
         whose connection has changed: the catalog its views stand in, and each remote database no
         other catalog's view reads (an environment on the same connection shares it, REQ-1529).
-        Not under the catalogue gate, which waits for every reader: a statement waits for this,
-        and its own request may hold a result open. DuckDB keeps a detached database for the
-        results still reading it."""
-        if catalog in self._attach_source:
-            self._detach(catalog)
-        read = {alias for alias, _schema, _table in list(self._remote_tables.values())}
-        for alias in [a for a, sid in list(self._attach_source.items()) if sid == source_id]:
-            if alias in self._raw_attach_ddl and alias not in read:
-                self._detach(alias)
+        Between statements (``_CatalogGate.between_statements``), not as a writer, which waits for
+        every open result too: a statement waits for this, and its own request may hold a result
+        open. DuckDB keeps a detached database for the results still reading it.
+
+        REQ-2267: the attach of a dev-mode code source's sidecar is made of its code and schemas
+        alone (``ServedCode``). While those are what they were, a change of the source's row
+        changes nothing attached: it stands, and is taken again at the source's next attach."""
+        raw = {a for view, (a, _s, _t) in list(self._remote_tables.items()) if view[0] == catalog}
+        if raw and all(a in self._served_code and self._served_code[a].stands() for a in raw):
+            self._released |= raw
+            return
+        with self._catalog_gate.between_statements():
+            if catalog in self._attach_source:
+                self._detach(catalog)
+            read = {alias for alias, _schema, _table in list(self._remote_tables.values())}
+            for alias in [a for a, sid in list(self._attach_source.items()) if sid == source_id]:
+                if alias in self._raw_attach_ddl and alias not in read:
+                    self._detach(alias)
 
     def _detach(self, alias: str) -> None:
         """Detach one database attached for a source -- a remote one, or the catalog its views
@@ -771,6 +821,8 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         del self._attach_source[alias]
         self._raw_attached.discard(alias)
         self._raw_attach_ddl.pop(alias, None)
+        self._served_code.pop(alias, None)
+        self._released.discard(alias)
         self._let_file_go(alias)
         if alias not in self._phys_catalogs:
             return
@@ -788,13 +840,16 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         """``run`` -- a catalog listing on this connection -- with any raw attach whose server
         has stopped answering set aside first. DuckDB reads every attached database for any
         catalog listing, even one filtered to another database, so one unreachable server fails
-        them all (#256). Not to be called holding the catalogue gate."""
+        them all (#256). Read as a statement is, under the catalogue gate, so no attach is
+        replaced under it. Not to be called holding the gate."""
         try:
-            return run()
+            with self._catalog_gate.read():
+                return run()
         except duckdb.IOException:
             if not self._set_aside_unreachable():
                 raise
-        return run()
+        with self._catalog_gate.read():
+            return run()
 
     def _set_aside_unreachable(self) -> list[str]:
         """DETACH each raw attach whose server does not answer, keeping its ATTACH to run again
@@ -829,18 +884,19 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         if not self._unreachable:
             return
         read = _catalogs_read(tree)
-        for alias, statement in list(self._unreachable.items()):
-            source_id = self._attach_source[alias]
-            catalogs = [c for c, sid in self._attach_source.items() if sid == source_id]
-            if not any(c.lower() in read for c in catalogs):
-                continue
-            try:
-                self._on_instance(statement)
-            except duckdb.IOException as exc:
-                log.warning("source %s is still unreachable: %s", source_id, exc)
-                raise SourceUnreachable(source_id) from exc
-            self._raw_attached.add(alias)
-            del self._unreachable[alias]
+        with self._raw_attach_lock:  # two statements reading one source attach it once
+            for alias, statement in list(self._unreachable.items()):
+                source_id = self._attach_source[alias]
+                catalogs = [c for c, sid in self._attach_source.items() if sid == source_id]
+                if not any(c.lower() in read for c in catalogs):
+                    continue
+                try:
+                    self._on_instance(statement)
+                except duckdb.IOException as exc:
+                    log.warning("source %s is still unreachable: %s", source_id, exc)
+                    raise SourceUnreachable(source_id) from exc
+                self._raw_attached.add(alias)
+                del self._unreachable[alias]
 
     def _attach_databricks(self, source: Any, scan_args: dict[str, Any]) -> None:
         """REQ-1867: register a Databricks table read in place, and point its view at the table's
@@ -1122,6 +1178,14 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             self._sign_in_motherduck(source)  # REQ-1998: before its ATTACH
         raw_alias = details.get("raw_alias", source.id)
         attach = details["attach"]
+        served: ServedCode | None = details.get("served_code")
+        if raw_alias in self._released:
+            # REQ-2267: left standing by the source's release; it is replaced only when the code
+            # or the schemas it was made of have changed since.
+            if self._raw_attach_ddl[raw_alias] != attach or self._served_code[raw_alias] != served:
+                with self._catalog_gate.between_statements():
+                    self._detach(raw_alias)
+            self._released.discard(raw_alias)
         if raw_alias in self._raw_attached and self._raw_attach_ddl[raw_alias] != attach:
             # REQ-1529, REQ-1942: one source id reached through another connection -- an
             # environment that binds the source to a database of its own (a dev lane repointed,
@@ -1135,11 +1199,12 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 and self._raw_attach_ddl[catalog_alias] != attach
             ):
                 # The environment's binding changed: its old connection is let go.
-                self._on_instance(f"DETACH {ident(catalog_alias)}")
-                self._raw_attached.discard(catalog_alias)
-                self._let_file_go(catalog_alias)
+                with self._catalog_gate.between_statements():
+                    self._detach(catalog_alias)
             raw_alias = catalog_alias
-        if raw_alias not in self._raw_attached:
+        with self._raw_attach_lock:
+            if raw_alias in self._raw_attached:
+                return raw_alias
             self._on_instance(attach)
             pool = details.get("pool_max_connections")
             if pool is not None:  # REQ-1909: a postgres source's pool (DuckDBPostgresConnector)
@@ -1150,6 +1215,8 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             self._unreachable.pop(raw_alias, None)
             self._raw_attach_ddl[raw_alias] = attach
             self._attach_source[raw_alias] = source.id
+            if served is not None:
+                self._served_code[raw_alias] = served
             self._hold_file(source, raw_alias)
         return raw_alias
 
@@ -1963,23 +2030,25 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         target = read if live_http else self._phys_table(source)
         # PRIVATE cursor: introspection runs on request threads concurrently with queries, and the
         # shared connection holds only one pending result (see run()).
-        cur = self._open_cursor(live_http=live_http)
-        try:
-            res = cur.execute(_duck_sql(exp.Describe(this=target)))
-            # DESCRIBE rows: (column_name, column_type, null, key, default, extra)
-            return columns_from_describe(res.fetchall())
-        finally:
-            self._close_cursor(cur)
+        with self._catalog_gate.read():
+            cur = self._open_cursor(live_http=live_http)
+            try:
+                res = cur.execute(_duck_sql(exp.Describe(this=target)))
+                # DESCRIBE rows: (column_name, column_type, null, key, default, extra)
+                return columns_from_describe(res.fetchall())
+            finally:
+                self._close_cursor(cur)
 
     def sample(self, source: Any, read: Callable[[exp.Table], exp.Select]) -> list[tuple]:
         """REQ-2282: the rows ``read`` takes of the source's table, attached for the read."""
         self.attach_source(source)
         self._phys_name(source)  # the catalog and schema the physical table is named in
-        cur = self._open_cursor(live_http=False)
-        try:
-            return cur.execute(_duck_sql(read(self._phys_table(source)))).fetchall()
-        finally:
-            self._close_cursor(cur)
+        with self._catalog_gate.read():
+            cur = self._open_cursor(live_http=False)
+            try:
+                return cur.execute(_duck_sql(read(self._phys_table(source)))).fetchall()
+            finally:
+                self._close_cursor(cur)
 
     # -- execution -------------------------------------------------------------
 
@@ -2227,7 +2296,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         """Hold ``cur`` and ``reader`` as a stream the runtime's close ends (REQ-1316). A runtime
         already closed (a statement that raced its shutdown) ends it at once and refuses."""
         stream = _OpenStream(self, cur, reader)
-        hold.kept = True  # the stream gives the read back as it ends (_stream_ended)
+        self._catalog_gate.opened(hold)  # the stream gives the read back (_stream_ended)
         with self._streams_lock:
             closed = self._closed
             if not closed:
@@ -2240,7 +2309,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
     def _stream_ended(self, stream: _OpenStream) -> None:
         with self._streams_lock:
             self._streams.discard(stream)
-        self._catalog_gate.release_read()
+        self._catalog_gate.release_opened()
 
     def close(self) -> None:
         """Close the runtime and release its database instance (REQ-1316): every result still

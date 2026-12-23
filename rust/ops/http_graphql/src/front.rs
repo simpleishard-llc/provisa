@@ -15,7 +15,7 @@ use ops_token::{Principals, Watch};
 use tokio::sync::Notify;
 
 use crate::core::org::locked;
-use crate::core::{Fault, Meter, Named, Recorder, Run, Servable};
+use crate::core::{Fault, Meter, Named, Recorder, Replica, Run, Servable};
 use crate::http::{Ask, Headers, FAILURE_HEADER};
 use crate::json::bindable;
 use crate::rate::Rates;
@@ -33,6 +33,8 @@ pub struct Field {
     /// The row limit that bounds it, when the statement's own LIMIT does not: a read that fills
     /// it has Python look for the row after.
     pub cut_at: Option<u64>,
+    /// The replicas its statement reads, judged for each request.
+    pub replicas: Vec<Replica>,
     /// None when its record would be read by nobody.
     pub recorder: Option<Arc<dyn Recorder>>,
 }
@@ -116,7 +118,9 @@ impl Servable for Served {
 
     fn closed(&self) -> bool {
         match &self.reads {
-            Reads::Fields(fields) => fields.iter().any(|field| field.run.closed()),
+            Reads::Fields(fields) => fields.iter().any(|field| {
+                field.run.closed() || field.replicas.iter().any(|replica| replica.facts.retired())
+            }),
             Reads::Cached(_) => false,
         }
     }
@@ -174,11 +178,11 @@ pub struct Secured {
     pub rules: u64,
 }
 
-/// The headers, after its Date, of an answer that says how old it is.
-pub struct HitHeaders {
-    /// Before its age and after it.
+/// The headers, after its Date, of an answer one of whose headers has a value of its own.
+pub struct ValuedHeaders {
+    /// Before that value and after it.
     pub own: [Box<[u8]>; 2],
-    /// For a page of another origin: before its age, between the two, and after the origin.
+    /// For a page of another origin: before the value, between the two, and after the origin.
     pub to_origin: [Box<[u8]>; 3],
 }
 
@@ -200,8 +204,10 @@ pub struct Front {
     pub headers: Box<[u8]>,
     /// Those for a page of another origin, before and after the origin itself.
     pub origin_headers: (Box<[u8]>, Box<[u8]>),
-    /// Those of an answer the response cache gave.
-    pub hit_headers: HitHeaders,
+    /// Those of an answer the response cache gave, which says how old it is.
+    pub hit_headers: ValuedHeaders,
+    /// Those of an answer that says something of itself (`X-Provisa-Warnings`).
+    pub warned_headers: ValuedHeaders,
     pub access_log: bool,
     /// Where this worker counts each role's requests, Python's own path's too.
     pub rates: Arc<Rates>,
@@ -389,6 +395,64 @@ mod tests {
 
     fn by_id(value: &str) -> String {
         BY_ID.replace("VALUE", value)
+    }
+
+    /// Replica facts that say nothing, until nobody re-reads them.
+    struct Unread(AtomicU64);
+
+    impl crate::core::Judges for Unread {
+        fn answers(
+            &self,
+            _key: &[String],
+            _ask: ops_freshness::Read<'_>,
+        ) -> (ops_freshness::Verdict, Option<ops_freshness::Copied>) {
+            (ops_freshness::Verdict::Python, None)
+        }
+
+        fn retired(&self) -> bool {
+            self.0.load(Ordering::Relaxed) > 0
+        }
+    }
+
+    /// Runs nothing.
+    struct Idle;
+
+    impl crate::core::Statements for Idle {
+        fn start(&self, _values: Vec<ops_bind::Value>, _until: std::time::Instant) -> Option<crate::core::Started> {
+            None
+        }
+
+        fn closed(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_read_whose_replica_facts_are_retired_is_python_s_to_keep_again() {
+        let (org, facts) = (org(), Arc::new(Unread(AtomicU64::new(0))));
+        let written = ops_bind::Written::new(&["SELECT 1"], &[], ops_bind::Style::Dollar, 0, None, None).unwrap();
+        let replica = Replica {
+            facts: facts.clone(),
+            key: Arc::new(vec!["s".into(), "public".into(), "t".into()]),
+            rule: ops_freshness::Rule::Standing,
+            protected: false,
+            store: "here".into(),
+            warning: Arc::new([]),
+        };
+        let field = Field {
+            open: (*b"\"a\":").into(),
+            template: Template::new(Arc::new(written), Arc::new([])).unwrap(),
+            run: Run::Python { statements: Arc::new(Idle), list: true },
+            cut_at: None,
+            replicas: vec![replica],
+            recorder: None,
+        };
+        let mut kept = plan();
+        kept.served.reads = Reads::Fields(vec![field]);
+        assert!(with("{ a { id } }", |ask| org.keep(ask, "r", vec![], kept)));
+        assert!(with("{ a { id } }", |ask| org.holds(ask, "r")));
+        facts.0.store(1, Ordering::Relaxed);
+        assert!(!with("{ a { id } }", |ask| org.holds(ask, "r")));
     }
 
     #[test]

@@ -72,6 +72,8 @@ mod here {
     use ops_audit::{Bounded, Event, Haste, Queue};
     use ops_bind::python::{given_back, PyTemplate};
     use ops_bind::Value;
+    use ops_freshness::python::{PyRule, PyTable};
+    use ops_freshness::{Copied, Read as FactsRead, Verdict};
     use ops_pgexec::lender::{Grant, Place};
     use ops_pgexec::python::{Owner, PyLender};
     use ops_pgexec::{After, Cancelled, Failure, Lent, RawResult};
@@ -86,9 +88,9 @@ mod here {
 
     use super::PyRates;
     use crate::{
-        json, Adapter, Ask, Cached, Cancel, Connection, Connections, Encoder, Fault, Field, Front, HitHeaders, Org,
-        Part, Pending, Rate, Reads, Recorder, Run, Said, Secured, Seen, Served, Started, Statements, Tracer,
-        Unwritten, Writing,
+        json, Adapter, Ask, Cached, Cancel, Connection, Connections, Encoder, Fault, Field, Front, Judges, Org,
+        Part, Pending, Rate, Reads, Recorder, Replica, Run, Said, Secured, Seen, Served, Started, Statements, Tracer,
+        Unwritten, ValuedHeaders, Writing,
     };
 
     /// What a kept plan costs beside its texts: its slots, its encoder's plan, its records.
@@ -647,6 +649,7 @@ mod here {
                 region: None,
                 cache_age: record.cache_age,
                 cache_reads: record.cache_reads,
+                replicas: record.replicas,
             };
             self.queue.accept_or_drop(&self.constant, event, self.haste).is_ok()
         }
@@ -693,6 +696,37 @@ mod here {
         Python { line: Arc<Runs>, reader: Arc<Py<PyAny>>, list: bool },
     }
 
+    /// The replica facts of the org environment a read was kept in.
+    struct Facts(Py<PyTable>);
+
+    impl Judges for Facts {
+        fn answers(&self, key: &[String], ask: FactsRead<'_>) -> (Verdict, Option<Copied>) {
+            self.0.get().0.answers(key, ask)
+        }
+
+        fn retired(&self) -> bool {
+            self.0.get().0.is_retired()
+        }
+    }
+
+    /// A replica a root field reads: the facts that judge it, its key, its reader's rule, whether
+    /// it is load-protected, the store read, and its warning around the time it is current as of.
+    type ReplicaParts = (Py<PyTable>, Vec<String>, Py<PyRule>, bool, String, Vec<String>);
+
+    fn replicas(parts: Vec<ReplicaParts>) -> Vec<Replica> {
+        let parts = parts.into_iter();
+        parts
+            .map(|(facts, key, rule, protected, store, warning)| Replica {
+                facts: Arc::new(Facts(facts)),
+                key: Arc::new(key),
+                rule: rule.get().0,
+                protected,
+                store: store.into(),
+                warning: warning.into_iter().map(Into::into).collect(),
+            })
+            .collect()
+    }
+
     /// One root field of a kept read.
     #[pyclass(name = "Field", module = "provisa._encoders.http_graphql", frozen)]
     pub struct PyField {
@@ -700,13 +734,14 @@ mod here {
         template: Py<PyTemplate>,
         runs: Runner,
         cut_at: Option<u64>,
+        replicas: Vec<Replica>,
         record: Option<Py<PyAny>>,
     }
 
     #[pymethods]
     impl PyField {
         #[new]
-        #[pyo3(signature = (open, template, lender, columns, read, *, kind, limit, alias, to_one, cut_at, record))]
+        #[pyo3(signature = (open, template, lender, columns, read, *, kind, limit, alias, to_one, cut_at, replicas, record))]
         #[allow(clippy::too_many_arguments)]
         fn new(
             open: Vec<u8>,
@@ -719,18 +754,19 @@ mod here {
             alias: Option<String>,
             to_one: HashMap<String, String>,
             cut_at: Option<u64>,
+            replicas: Vec<ReplicaParts>,
             record: Option<Py<PyAny>>,
         ) -> PyResult<Self> {
             let field = Arc::new(KeptField::new(columns, kind, limit, alias, read)?);
             let to_one = Arc::new(to_one.into_iter().map(|(path, warning)| (path, warning.into())).collect());
             let encoder = Arc::new(Written { field, to_one });
-            Ok(Self { open, template, runs: Runner::Pg { lender, encoder }, cut_at, record })
+            Ok(Self { open, template, runs: Runner::Pg { lender, encoder }, cut_at, replicas: self::replicas(replicas), record })
         }
 
         /// A root field whose statement the source's Python driver runs, taken from `line`
         /// (REQ-2404). `list`: its answer is a list of rows.
         #[staticmethod]
-        #[pyo3(signature = (open, template, line, reader, *, list, cut_at, record))]
+        #[pyo3(signature = (open, template, line, reader, *, list, cut_at, replicas, record))]
         fn by_python(
             open: Vec<u8>,
             template: Py<PyTemplate>,
@@ -738,10 +774,11 @@ mod here {
             reader: Py<PyAny>,
             list: bool,
             cut_at: Option<u64>,
+            replicas: Vec<ReplicaParts>,
             record: Option<Py<PyAny>>,
         ) -> Self {
             let runs = Runner::Python { line: line.0.clone(), reader: Arc::new(reader), list };
-            Self { open, template, runs, cut_at, record }
+            Self { open, template, runs, cut_at, replicas: self::replicas(replicas), record }
         }
     }
 
@@ -775,8 +812,8 @@ mod here {
                 .is_some_and(|ask| self.0.holds(&ask, role.or(ask.headers.roles).unwrap_or_default()))
         }
 
-        /// `valid_until`: seconds since the epoch at which the plan is not served any more (the
-        /// first replica it reads that its age makes stale for the reader); None: never.
+        /// `valid_until`: seconds since the epoch at which the plan is not served any more (a
+        /// stored view's window opens, REQ-2066); None: never.
         #[pyo3(signature = (adapter, headers, body, role, bound, fields, *, epochs, source_id, pool, valid_until, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep(
@@ -820,6 +857,7 @@ mod here {
                         template: field.template.get().0.clone(),
                         run,
                         cut_at: field.cut_at,
+                        replicas: field.replicas.clone(),
                         recorder: recorder(py, queue, field.record.as_ref().map(|r| r.clone_ref(py)))?,
                     })
                 })
@@ -902,8 +940,13 @@ mod here {
         }
     }
 
-    /// `HitHeaders`' two.
-    type HitParts = ((Vec<u8>, Vec<u8>), (Vec<u8>, Vec<u8>, Vec<u8>));
+    /// `ValuedHeaders`' two.
+    type ValuedParts = ((Vec<u8>, Vec<u8>), (Vec<u8>, Vec<u8>, Vec<u8>));
+
+    fn valued(parts: &ValuedParts) -> ValuedHeaders {
+        let ((a, b), (c, d, e)) = parts.clone();
+        ValuedHeaders { own: [a.into(), b.into()], to_origin: [c.into(), d.into(), e.into()] }
+    }
 
     /// Everything a request is served with.
     #[pyclass(name = "Front", module = "provisa._encoders.http_graphql", frozen)]
@@ -917,7 +960,8 @@ mod here {
         dated: bool,
         headers: Vec<u8>,
         origin_headers: (Vec<u8>, Vec<u8>),
-        hit_headers: HitParts,
+        hit_headers: ValuedParts,
+        warned_headers: ValuedParts,
         access_log: bool,
         rates: Arc<crate::rate::Rates>,
     }
@@ -925,7 +969,7 @@ mod here {
     #[pymethods]
     impl PyFront {
         #[new]
-        #[pyo3(signature = (orgs, *, home, secured, anonymous, timeout_s, batch_rows, dated, headers, origin_headers, hit_headers, access_log, rates))]
+        #[pyo3(signature = (orgs, *, home, secured, anonymous, timeout_s, batch_rows, dated, headers, origin_headers, hit_headers, warned_headers, access_log, rates))]
         #[allow(clippy::too_many_arguments)]
         fn new(
             orgs: Vec<(Py<PyOrg>, u64)>,
@@ -937,7 +981,8 @@ mod here {
             dated: bool,
             headers: Vec<u8>,
             origin_headers: (Vec<u8>, Vec<u8>),
-            hit_headers: HitParts,
+            hit_headers: ValuedParts,
+            warned_headers: ValuedParts,
             access_log: bool,
             rates: &PyRates,
         ) -> PyResult<Self> {
@@ -954,6 +999,7 @@ mod here {
                 headers,
                 origin_headers,
                 hit_headers,
+                warned_headers,
                 access_log,
                 rates: rates.0.clone(),
             })
@@ -1015,10 +1061,8 @@ mod here {
                     let (before, after) = &front.origin_headers;
                     (before.clone().into(), after.clone().into())
                 },
-                hit_headers: {
-                    let ((a, b), (c, d, e)) = front.hit_headers.clone();
-                    HitHeaders { own: [a.into(), b.into()], to_origin: [c.into(), d.into(), e.into()] }
-                },
+                hit_headers: valued(&front.hit_headers),
+                warned_headers: valued(&front.warned_headers),
                 access_log: front.access_log,
                 rates: front.rates.clone(),
             }));
