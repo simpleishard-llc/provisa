@@ -17,6 +17,7 @@ from __future__ import annotations
 import collections
 import ctypes
 import logging
+import os
 import time
 import traceback
 from pathlib import Path
@@ -29,7 +30,7 @@ from starlette.routing import Route, Router
 import main
 from provisa import otel_compat
 from provisa.api import build_after_answer, http_graphql, otel_setup
-from provisa.core import model_epochs
+from provisa.core import model_epochs, source_indexes
 
 # Why a read was not kept, in the server's log.
 _why = logging.getLogger("provisa.api.http_graphql")
@@ -52,6 +53,12 @@ def _moved() -> None:
 
 
 model_epochs.moved = _moved
+
+# The scheduled read of the sources' indexes drops the facts of a source no query has asked since
+# the last (REQ-2404), which ends every kept read, at an instant no test chooses: a server whose
+# test counts each request the adapter answers says how far apart they are.
+if "PROVISA_TEST_INDEX_MINUTES" in os.environ:
+    source_indexes.MINUTES = int(os.environ["PROVISA_TEST_INDEX_MINUTES"])
 
 # PyDLL keeps the GIL through the call, as no Python code can.
 _usleep = ctypes.PyDLL(None).usleep

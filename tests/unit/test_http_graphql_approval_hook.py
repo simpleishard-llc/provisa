@@ -156,7 +156,13 @@ def store():
 
 @pytest.fixture(scope="module")
 def server(postgres, store, served_policy):  # noqa: F811
-    env = {"PROVISA_REDIS_EMBEDDED": "0", "REDIS_URL": store.url()}
+    # No scheduled read of the sources' indexes while these tests run: ``sales-pg``, which none of
+    # them asks, would be dropped by it, and every kept read with it (tests.kept_reads_main).
+    env = {
+        "PROVISA_REDIS_EMBEDDED": "0",
+        "REDIS_URL": store.url(),
+        "PROVISA_TEST_INDEX_MINUTES": "1440",
+    }
     with _launched(
         postgres,
         "provisa_hook_asks_flagged",
