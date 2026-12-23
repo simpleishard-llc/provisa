@@ -223,7 +223,7 @@ async def test_the_rows_read_are_merged_on_the_target(model, routed, monkeypatch
     monkeypatch.setattr(_pipeline, "_merge_types", typed)
     with pytest.raises(_Routed):
         plan = SimpleNamespace(
-            two_step=two, replicas_read={}, views_read={}, held_read={}
+            two_step=two, replicas_read={}, views_read={}, held_read={}, approval_asked=False
         )  # the fields it reads
         await _pipeline._run_two_step(plan, model)  # pyright: ignore[reportArgumentType]
     assert isinstance(routed[0], exp.Merge)
@@ -243,7 +243,7 @@ async def test_the_rows_read_are_inserted_without_the_statements_ctes(model, rou
     monkeypatch.setattr(_pipeline, "_execute_plan_bound", AsyncMock(return_value=answered))
     with pytest.raises(_Routed):
         plan = SimpleNamespace(
-            two_step=two, replicas_read={}, views_read={}, held_read={}
+            two_step=two, replicas_read={}, views_read={}, held_read={}, approval_asked=False
         )  # the fields it reads
         await _pipeline._run_two_step(plan, model)  # pyright: ignore[reportArgumentType]
     assert isinstance(routed[0], exp.Insert) and routed[0].args.get("with_") is None
