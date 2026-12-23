@@ -1071,6 +1071,7 @@ export function RelationshipsPage() {
       {refusal.dialog}
       {tagLoss && (
         <ModalLayout
+          confirmation
           opened
           onClose={() => setTagLoss(null)}
           title={tagLossTitle(t, tagLoss.columns, null)}

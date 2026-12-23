@@ -61,6 +61,7 @@ export function DependentsDialog({ subject, dependents, onClose, itemAction }: D
   const kinds = Array.from(new Set(dependents.map((d) => d.kind)));
   return (
     <ModalLayout
+      confirmation
       opened
       onClose={onClose}
       title={t("dependentsDialog.title", { name: subject })}

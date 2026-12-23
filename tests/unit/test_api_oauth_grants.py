@@ -291,7 +291,7 @@ class TestReplacedRefreshTokenOnAPlainCall:
             patch.object(oauth_grants.httpx.Client, "post", return_value=answer),
             pytest.raises(ReplacementNotKept),
         ):
-            _apply_auth(_refresh(), {}, {})
+            _apply_auth(_refresh(), {}, {}, to="https://api.example")
 
 
 class TestServiceAccount:
@@ -385,7 +385,7 @@ class TestApplied:
             headers: dict = {}
             params: dict = {}
             with patch.object(oauth_grants.httpx.Client, "post", return_value=_granted()):
-                _apply_auth(auth, headers, params)
+                _apply_auth(auth, headers, params, to="https://api.example")
             assert headers == {"Authorization": "Bearer access-1"}
             assert params == {}
 
@@ -401,7 +401,7 @@ def _client_credentials(**changed) -> ApiAuthOAuth2ClientCredentials:
 
 def _client_credentials_token(auth: ApiAuthOAuth2ClientCredentials) -> str:
     headers: dict = {}
-    _apply_auth(auth, headers, {})
+    _apply_auth(auth, headers, {}, to="https://api.example")
     return headers["Authorization"].removeprefix("Bearer ")
 
 

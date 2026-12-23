@@ -52,6 +52,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from provisa.core.secret_hosts import require_sendable, sending_to
 from provisa.codesource.bundle import BundleRefused
 from provisa.codesource.languages import BUILTIN_KIND, BUILTIN_RECORDED, BUILTIN_TYPES
 
@@ -229,6 +230,7 @@ def _openapi_code(
     from provisa.openapi.code_source import write_code
     from provisa.openapi.exclusions import load_source_spec
     from provisa.openapi.loader import spec_server_url
+    from provisa.openapi.mapper import operation_servers, parse_spec
 
     auth = mapping.get("auth")
     module_of("openapi").declared_secrets(source_id, auth)  # a literal refused before any read
@@ -240,11 +242,14 @@ def _openapi_code(
     # as the spec's path is: the code runs in a host given PATH only (worker.private_environment),
     # where an ``${env:...}`` would read nothing of the server's.
     declared = resolve_secrets(base_url.strip()) if base_url else ""
+    called_at = declared or spec_server_url(spec, spec_path)
+    # REQ-2457: a spec may name a server its credential was not saved for.
+    require_sendable("openapi", auth, url=operation_servers(*parse_spec(spec), called_at))
     return write_code(
         directory,
         source_id=source_id,
         spec=spec,
-        base_url=declared or spec_server_url(spec, spec_path),
+        base_url=called_at,
         auth=auth,
         # REQ-1874: every brand header reaches the code's calls -- the brand's beside the
         # mapping's, the brand's version prevailing, so an answer has the spec's shape.
@@ -308,7 +313,8 @@ async def _graphql_config(source_id: str, path: str, mapping: dict, limits: Any)
     called = auth
     field = None if not auth else AUTH_CREDENTIAL.get(auth.get("type", "none"))
     if auth and field is not None:
-        called = {**auth, field: await resolved_credential(auth[field])}
+        with sending_to("graphql_remote", url=path):  # REQ-2457
+            called = {**auth, field: await resolved_credential(auth[field])}
     config["schema"] = await introspect_schema(url, called)
     return config
 
@@ -331,7 +337,8 @@ async def _odata_config(source_id: str, path: str, mapping: dict) -> dict:
     called = auth
     field = None if not auth else AUTH_CREDENTIAL.get(auth["type"])
     if auth and field is not None:
-        called = {**auth, field: await resolved_credential(auth[field])}
+        with sending_to("odata", url=path):  # REQ-2457
+            called = {**auth, field: await resolved_credential(auth[field])}
     interpreted = await interpret(await resolved_credential(path), called, params)
     # A source saved for the first time keeps no capability or write settings yet: each is seeded.
     return configuration(

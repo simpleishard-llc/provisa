@@ -251,6 +251,7 @@ class Resolved:
 
 
 async def _resolved_default(admin_db: "Database", org_id: str) -> Resolved:
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets
 
     kept = await read(admin_db, org_id)
@@ -269,7 +270,8 @@ async def _resolved_default(admin_db: "Database", org_id: str) -> Resolved:
         return Resolved(kept.address, ORIGIN_ORG)
     async with secrets_store.bound(admin_db, org_id):
         try:
-            token = resolve_secrets(kept.credential, credential=True)
+            with sending_to("spark", cluster=kept.address):  # REQ-2457
+                token = resolve_secrets(kept.credential, credential=True)
         except (KeyError, ValueError) as unresolved:
             reason = unresolved.args[0] if unresolved.args else type(unresolved).__name__
             raise SparkClusterRefused(
@@ -283,6 +285,7 @@ async def _resolved_default(admin_db: "Database", org_id: str) -> Resolved:
 async def _own_resolved(admin_db: "Database", org_id: str, address: str) -> str:
     """A source's own cluster with the secret reference its token is kept as resolved in
     ``org_id``'s vault; as kept when it carries no token."""
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets
 
     reference = parse(address).token
@@ -290,7 +293,8 @@ async def _own_resolved(admin_db: "Database", org_id: str, address: str) -> str:
         return address
     async with secrets_store.bound(admin_db, org_id):
         try:
-            token = resolve_secrets(reference, credential=True)
+            with sending_to("spark", cluster=address):  # REQ-2457
+                token = resolve_secrets(reference, credential=True)
         except (KeyError, ValueError) as unresolved:
             reason = unresolved.args[0] if unresolved.args else type(unresolved).__name__
             raise SparkClusterRefused(

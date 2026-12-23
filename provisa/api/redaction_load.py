@@ -38,12 +38,14 @@ async def load_deployment_rules() -> None:
     """The deployment's rules, their references resolved with the deployment org's vault bound."""
     from provisa.api.app import state
     from provisa.core import deployment_settings, secrets_store
+    from provisa.core.secret_hosts import sending_nowhere
     from provisa.core.secrets import resolve_secrets
 
     rules = _rules_of(deployment_settings.get(redaction.DEPLOYMENT_KEY), "deployment")
     assert state.admin_db is not None  # the platform plane is brought up before this runs
     async with secrets_store.bound(state.admin_db, state.org_id):
-        redaction.set_deployment_rules(rules, resolve_secrets)
+        with sending_nowhere():  # REQ-2457: what redaction looks for is sent to nobody
+            redaction.set_deployment_rules(rules, resolve_secrets)
 
 
 #: Orgs whose rules are being loaded: building the org's runtime for the load re-enters
@@ -71,6 +73,7 @@ async def refresh_org(org_id: str, *, every_environment: bool = False) -> None:
     from provisa.core import secret_references, secrets_store
     from provisa.core.env_store import list_envs
     from provisa.core.org_settings import read_org_overrides
+    from provisa.core.secret_hosts import sending_nowhere
     from provisa.core.secrets import resolve_secrets
     from provisa.core.secrets_runtime import secrets_backend, secrets_backend_spec
     from provisa.security.sandbox_egress import held
@@ -100,9 +103,11 @@ async def refresh_org(org_id: str, *, every_environment: bool = False) -> None:
         backend = secrets_backend()
         for name in sorted(names - set(secrets)):
             try:
-                secrets[name] = backend.resolve(name)
+                with sending_nowhere():  # REQ-2457
+                    secrets[name] = backend.resolve(name)
             except (KeyError, ValueError) as exc:
                 _log.error("redaction: secret %r of org %s does not resolve: %s", name, org_id, exc)
-        redaction.set_org(
-            org_id, rules, secrets, resolve_secrets, server_references=not held(org_id)
-        )
+        with sending_nowhere():
+            redaction.set_org(
+                org_id, rules, secrets, resolve_secrets, server_references=not held(org_id)
+            )

@@ -81,7 +81,7 @@ def gdrive_sign_in(source: Any) -> dict[str, str]:
     if mapping["gdrive_auth"] == GDRIVE_SERVICE_ACCOUNT:
         key = _required(source, "password", "the service account key, JSON", GDRIVE)
         if subject:
-            return {"serviceAccountKey": key, "subject": resolve_secrets(str(subject))}
+            return {"serviceAccountKey": key, "subject": resolve_secrets(subject)}
         return {"serviceAccountKey": key}
     if subject:
         raise DriveCredentialsMissing(
@@ -97,7 +97,7 @@ def gdrive_sign_in(source: Any) -> dict[str, str]:
     return {
         "clientId": _required(source, "username", "the OAuth client id", GDRIVE),
         "clientSecret": _required(source, "password", "the OAuth client secret", GDRIVE),
-        "refreshToken": resolve_secrets(str(refresh_token), credential=True),
+        "refreshToken": resolve_secrets(refresh_token, credential=True),
     }
 
 

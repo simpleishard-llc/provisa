@@ -41,15 +41,15 @@ import re
 from collections.abc import Callable
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete as sql_delete
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from provisa.core.schema_admin import deployment_encryption_key, secrets_store
-from provisa.core.secret_hosts import kept, read_kept
+from provisa.core.secret_hosts import kept, read_kept, require_held_to
 from provisa.core.secrets import SecretsProvider
 
 if TYPE_CHECKING:
@@ -82,6 +82,8 @@ class _Binding:
     org_values: dict[str, str]
     user_id: str | None
     user_values: dict[str, str]
+    #: REQ-2457: the hosts each org secret entered for some is held to, by its name.
+    org_hosts: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 #: The org whose secrets ``${secret:...}`` resolves against, and the maps it resolves from. Bound
@@ -381,6 +383,30 @@ async def put(
     return found
 
 
+async def also_for(  # REQ-2457
+    admin_db: "Database", org_id: str, name: str, hosts: "Sequence[str]"
+) -> None:
+    """Hold the org secret ``name`` to ``hosts`` as well: the person agreed to send it there."""
+    of_it = (
+        secrets_store.c.org_id == org_id,
+        secrets_store.c.owner_id == ORG_OWNER,
+        secrets_store.c.name == name,
+    )
+    async with admin_db.acquire() as conn, conn.transaction():
+        row = (
+            await conn.execute_core(select(secrets_store.c.host).where(*of_it).with_for_update())
+        ).fetchone()
+        if row is None or row[0] is None:
+            return  # deleted, or held to no host, since it was asked about
+        await conn.execute_core(
+            update(secrets_store).where(*of_it).values(host=kept([*read_kept(row[0]), *hosts]))
+        )
+    held = _bound.get()
+    if held is not None and held.org_id == org_id and name in held.org_hosts:
+        # The request that carries the yes goes on to connect inside the vault it has bound.
+        held.org_hosts[name] = tuple({*held.org_hosts[name], *hosts})
+
+
 async def describe(
     admin_db: "Database", org_id: str, name: str, *, owner_id: str
 ) -> SecretInfo | None:
@@ -474,9 +500,16 @@ async def remove(
 
 async def _decrypted(admin_db: "Database", org_id: str, owner_id: str) -> dict[str, str]:
     """One vault's secrets as a name -> value map. Internal to the binding below."""
+    return (await _held(admin_db, org_id, owner_id))[0]
+
+
+async def _held(
+    admin_db: "Database", org_id: str, owner_id: str
+) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+    """One vault's secrets, name -> value, and the hosts each that has some is held to."""
     async with admin_db.acquire() as conn:
         result = await conn.execute_core(
-            select(secrets_store.c.name, secrets_store.c.value).where(
+            select(secrets_store.c.name, secrets_store.c.value, secrets_store.c.host).where(
                 secrets_store.c.org_id == org_id, secrets_store.c.owner_id == owner_id
             )
         )
@@ -490,12 +523,13 @@ async def _decrypted(admin_db: "Database", org_id: str, owner_id: str) -> dict[s
         # read to authorize. Demanding one here would make binding the vault -- which every source
         # mutation and every introspection of a source now does (REQ-1695) -- fail outright on an
         # install that has never stored a secret and has no keychain to mint a key in.
-        return {}
+        return {}, {}
     from cryptography.exceptions import InvalidTag
 
     cipher = _cipher(mint=False)
     try:
-        return {name: cipher.decrypt(blob).decode() for name, blob in rows}
+        values = {name: cipher.decrypt(blob).decode() for name, blob, _ in rows}
+        return values, {name: tuple(read_kept(host)) for name, _, host in rows if host is not None}
     except InvalidTag as exc:
         # The authentication failure of a wrapped key opened with the wrong master key. Its own
         # message is empty, which is what a client was shown.
@@ -538,9 +572,8 @@ async def bound(admin_db: "Database", org_id: str, *, user_id: str | None = None
     inside it raises rather than resolving to somebody's credential by accident.
     """
     personal = await _decrypted(admin_db, org_id, user_id) if user_id is not None else {}
-    token = _bound.set(
-        _Binding(org_id, await _decrypted(admin_db, org_id, ORG_OWNER), user_id, personal)
-    )
+    values, hosts = await _held(admin_db, org_id, ORG_OWNER)
+    token = _bound.set(_Binding(org_id, values, user_id, personal, hosts))
     try:
         yield
     finally:
@@ -650,6 +683,8 @@ class StoredSecretsProvider(SecretsProvider):
             )
         if reference not in held.org_values:
             raise KeyError(f"Organization {held.org_id!r} has no secret named {reference!r}")
+        if reference in held.org_hosts:
+            require_held_to(reference, held.org_hosts[reference])  # REQ-2457 rule 4
         return held.org_values[reference]
 
     def resolve_user(self, reference: str) -> str:

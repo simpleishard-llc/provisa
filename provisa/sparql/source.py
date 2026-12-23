@@ -138,13 +138,13 @@ def require_credential(source_id: str, endpoint_url: str, auth: ApiAuth | None) 
         raise OwnEndpointNeedsCredential(source_id)
 
 
-def credential_headers(auth: ApiAuth | None) -> dict[str, str]:  # REQ-2138
+def credential_headers(auth: ApiAuth | None, endpoint_url: str) -> dict[str, str]:  # REQ-2138
     """The headers that carry ``auth`` (its references resolved now): the source's service
-    identity, sent on every call to its endpoint."""
+    identity, sent on every call to its endpoint, ``endpoint_url``."""
     from provisa.api_source.caller import _apply_auth
 
     headers: dict[str, str] = {}
-    _apply_auth(auth, headers, {})
+    _apply_auth(auth, headers, {}, to=endpoint_url)
     return headers
 
 
@@ -380,7 +380,7 @@ async def probe_endpoint(
 
     headers = {
         **sparql_headers(),
-        **credential_headers(cfg.auth),  # REQ-2138: the source's service identity
+        **credential_headers(cfg.auth, cfg.endpoint_url),  # REQ-2138: the source's service identity
         "Content-Type": "application/x-www-form-urlencoded",
     }
 

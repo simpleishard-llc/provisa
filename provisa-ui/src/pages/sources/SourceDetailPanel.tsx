@@ -199,6 +199,7 @@ export function SourceDetailPanel({
       </PanelActions>
       {kaggleOrigin && (
         <ModalLayout
+          confirmation
           opened={refreshModalOpen}
           onClose={() => setRefreshModalOpen(false)}
           title={t("sourceDetailPanel.refreshKaggleTitle")}

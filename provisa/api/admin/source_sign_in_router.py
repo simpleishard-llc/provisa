@@ -191,13 +191,15 @@ async def status(
     }
 
 
-async def _resolved(entered: str) -> str:
+async def _resolved(kind_id: str, entered: str) -> str:
     """A value of a source's settings, resolved in the vault of the caller's organisation."""
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets
     from provisa.core.secrets_store import bound_to_request_org
 
     async with bound_to_request_org():
-        return resolve_secrets(entered)
+        with sending_to(kind_id):  # REQ-2457
+            return resolve_secrets(entered)
 
 
 async def _client(org_id: str, body: StartRequest) -> tuple[str, str | None, dict[str, str]]:
@@ -212,7 +214,7 @@ async def _client(org_id: str, body: StartRequest) -> tuple[str, str | None, dic
             )
         # The id is sent to the issuer, so it is resolved now; the secret is resolved only
         # when the code is exchanged.
-        client_id = await _resolved(given.client_id.strip())
+        client_id = await _resolved(kind.id, given.client_id.strip())
         return client_id, given.client_secret.strip(), {}
     if body.client is not None:
         raise SignInRefused(

@@ -145,6 +145,7 @@ export function RelatedToReviewModal({
   const { t } = useTranslation();
   return (
     <ModalLayout
+      confirmation
       opened={review.length > 0}
       onClose={onClose}
       title={t("glossaryTab.reviewTitle")}

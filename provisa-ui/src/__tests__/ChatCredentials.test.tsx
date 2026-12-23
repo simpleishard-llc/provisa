@@ -67,9 +67,13 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 /** Open the form as Polly's call does; `secrets` are the secrets endpoint's answers in order. */
-async function open(form: CredentialsForm, secrets: Response[]) {
+async function open(form: CredentialsForm, secrets: Response[], ...more: CredentialsForm[]) {
   answers = secrets;
-  const call = { id: "c1", name: "request_credentials", input: form };
+  const calls = [form, ...more].map((input, i) => ({
+    id: `c${i + 1}`,
+    name: "request_credentials",
+    input,
+  }));
   let turns = 0;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     requests.push({
@@ -83,9 +87,9 @@ async function open(form: CredentialsForm, secrets: Response[]) {
       ? sse([
           {
             type: "awaiting_client_tools",
-            assistant_content: [{ type: "tool_use", ...call }],
+            assistant_content: calls.map((call) => ({ type: "tool_use", ...call })),
             server_tool_results: [],
-            pending: [call],
+            pending: calls,
           },
           { type: "done" },
         ])
@@ -260,5 +264,30 @@ describe("the credentials form", () => {
       client_secret: "${secret:SALES_PG_PASSWORD}",
     });
     expectOnlyInTheVaultRequest(1);
+  });
+
+  it("asks for each source of one turn in a form of its own", async () => {
+    const two = {
+      ...FORM,
+      source_id: "two",
+      hosts: ["two.example"],
+      fields: [{ name: "password", secret_name: "TWO_PASSWORD" }],
+    };
+    await open(FORM, [saved("SALES_PG_PASSWORD"), saved("TWO_PASSWORD")], two);
+    type("password", MARKER);
+    press("save");
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-credentials-hosts")).toHaveTextContent("two.example"),
+    );
+    expect(screen.getByTestId("chat-credentials-value-password")).toHaveValue("");
+    expect(screen.getByTestId("chat-credentials-name-password")).toHaveValue("TWO_PASSWORD");
+    type("password", "second");
+    press("save");
+    await screen.findByText("Understood.");
+    const told = JSON.parse(requests.filter((r) => !r.url.includes("secrets")).at(-1)!.body);
+    const results = told.messages.at(-1).content.map((c: { content: string }) => c.content);
+    expect(results[0]).toContain("${secret:SALES_PG_PASSWORD}");
+    expect(results[1]).toContain("${secret:TWO_PASSWORD}");
+    expect(results[1]).not.toContain("SALES_PG");
   });
 });

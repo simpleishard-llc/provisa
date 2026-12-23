@@ -22,7 +22,7 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { dialogNames } from "../dialogIds";
+import { dialogNames, dialogsOf } from "../dialogIds";
 import { DIALOGS, isSignificant } from "../dialogInventory";
 import { PAGE_ROUTES } from "../../__tests__/appRoutes";
 
@@ -91,6 +91,19 @@ describe("the dialog inventory (REQ-2277 rule 4)", () => {
   it("names only dialogs the source draws", () => {
     const found = new Set(FOUND);
     expect(Object.keys(DIALOGS).filter((name) => !found.has(name))).toEqual([]);
+  });
+
+  // REQ-2457: Polly's steps read the mark (confirmation.ts), so one without it is hers to answer.
+  it("draws every confirmation, and nothing else, as one", () => {
+    const drawn = componentFiles(SRC)
+      .filter((f) => f !== THE_LAYOUT)
+      .flatMap((f) =>
+        dialogsOf(readFileSync(join(SRC, f), "utf8"))
+          .filter((d) => d.confirmation)
+          .map((d) => `${f}::${d.name}`),
+      );
+    const asks = Object.keys(DIALOGS).filter((name) => DIALOGS[name].kind === "confirm");
+    expect([...new Set(drawn)].sort()).toEqual(asks.sort());
   });
 
   it.each(SIGNIFICANT.map((s) => [s.name, s.link]))(

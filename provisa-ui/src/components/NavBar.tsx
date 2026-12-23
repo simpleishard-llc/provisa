@@ -469,6 +469,7 @@ export function NavBar() {
         />
       )}
       <ModalLayout
+        confirmation
         opened={showUpgradeModal}
         onClose={() => setShowUpgradeModal(false)}
         title={t("navBar.sandboxExitTitle")}

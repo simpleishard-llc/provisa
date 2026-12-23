@@ -438,6 +438,7 @@ export function OrgsTab({ title }: { title: string }) {
     const idField = deleteRequired.field("id");
     return (
       <ModalLayout
+        confirmation
         opened={form === "delete"}
         onClose={closeForm}
         title={t("orgsTab.deleteOrg", { name: org.name })}

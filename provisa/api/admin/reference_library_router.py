@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Query, Request
 
+from provisa.core.secret_hosts import sending_to
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
     acting_role_of_request,
@@ -1192,7 +1193,8 @@ async def _reader(
         return
     from provisa.core.secrets import resolve_secrets
 
-    token = None if held.token is None else resolve_secrets(held.token)
+    with sending_to("github", url=held.root):  # REQ-2457
+        token = None if held.token is None else resolve_secrets(held.token)
     async with readers.github_client(token, org_id) as client:
         yield readers.Repository(
             readers.repository_address(held.root),

@@ -249,6 +249,7 @@ export function BulkAcceptTermEdges({
         </Alert>
       )}
       <ModalLayout
+        confirmation
         opened={opened}
         onClose={() => setOpened(false)}
         title={t("contextHealth.bulkAcceptTitle")}

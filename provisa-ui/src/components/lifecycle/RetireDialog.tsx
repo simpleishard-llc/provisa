@@ -111,7 +111,13 @@ export function RetireDialog<R = undefined>({
         ) ?? null);
 
   return (
-    <ModalLayout opened onClose={onClose} title={shown ? shown.title : text.title} size="lg">
+    <ModalLayout
+      confirmation
+      opened
+      onClose={onClose}
+      title={shown ? shown.title : text.title}
+      size="lg"
+    >
       {shown ? (
         shown.body
       ) : (

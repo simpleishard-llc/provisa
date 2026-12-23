@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
+from urllib.parse import urljoin
 
 from jsonschema_path import SchemaPath
 from referencing.exceptions import Unresolvable
@@ -478,6 +479,13 @@ def _own_server(path_item: SchemaPath, operation: SchemaPath) -> str | None:
         if servers:
             return servers[0]["url"]
     return None
+
+
+def operation_servers(queries: list, mutations: list, base_url: str) -> list[str]:
+    """Every address a source's calls go to: ``base_url``, and each its operations declare for
+    themselves, a relative one read against it."""
+    own = {op.server for op in (*queries, *mutations) if op.server}
+    return [base_url, *sorted(urljoin(base_url, address) for address in own)]
 
 
 def _slugify(text: str) -> str:

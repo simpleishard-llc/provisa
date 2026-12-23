@@ -422,10 +422,18 @@ async def _paginate(
     ]
 
 
-def _apply_auth(auth, headers: dict, query_params: dict) -> None:  # REQ-320
-    """Apply typed auth config to request headers/params, resolving secrets."""
+def _apply_auth(auth, headers: dict, query_params: dict, *, to: str) -> None:  # REQ-320
+    """Apply typed auth config to request headers/params, resolving secrets. ``to``: the address
+    the call is made to, which is where a secret in it is sent (REQ-2457)."""
     if auth is None:
         return
+    from provisa.core.secret_hosts import sending_to
+
+    with sending_to("", url=to):
+        _put_auth(auth, headers, query_params)
+
+
+def _put_auth(auth, headers: dict, query_params: dict) -> None:
 
     from provisa.core.auth_models import (
         ApiAuthBearer,
@@ -485,11 +493,13 @@ def _fetch_oauth2_token(oauth: ApiAuthOAuth2ClientCredentials) -> str:  # REQ-32
         held_token,
         hold_token,
     )
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets
     from provisa.security.redaction import note_token_answer, stated_life
 
-    client_id = resolve_secrets(oauth.client_id)
-    client_secret = resolve_secrets(oauth.client_secret, credential=True)
+    with sending_to("", token_url=oauth.token_url):  # REQ-2457
+        client_id = resolve_secrets(oauth.client_id)
+        client_secret = resolve_secrets(oauth.client_secret, credential=True)
     # REQ-1874: a grant with other parameters (another audience) is another token.
     extra = [part for item in sorted(oauth.token_params.items()) for part in item]
     key = held_key(oauth.type, oauth.token_url, client_id, client_secret, oauth.scope or "", *extra)
@@ -556,7 +566,7 @@ def prepare_call(
         url = base_url.rstrip("/") + "/" + url.lstrip("/")
 
     headers.update(source_headers or {})
-    _apply_auth(auth, headers, query_params)
+    _apply_auth(auth, headers, query_params, to=url)
 
     # GraphQL: wrap query in proper body
     json_body: Any = None

@@ -23,7 +23,13 @@ interface ConflictModalProps {
 export function ConflictModal({ rel, onClose }: ConflictModalProps) {
   const { t } = useTranslation();
   return (
-    <ModalLayout opened onClose={onClose} title={t("relationshipModals.conflictTitle")} centered>
+    <ModalLayout
+      confirmation
+      opened
+      onClose={onClose}
+      title={t("relationshipModals.conflictTitle")}
+      centered
+    >
       <Stack gap="sm">
         <Text size="sm" c="dimmed">
           {t("relationshipModals.conflictIntro")}

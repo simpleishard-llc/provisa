@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete as _delete, insert, select, update
 
+from provisa.core.secret_hosts import of_row
 from provisa.core.engine_shard import EngineShardRefused, bound_org_shard
 from provisa.core.host_code import refuse_producer_command
 from provisa.core.models import BUILT_IN_SOURCE_IDS, Source, SourceSetupOutcomes
@@ -254,13 +255,13 @@ async def get(conn: "Connection", source_id: str) -> dict | None:  # REQ-012
     :func:`provisa.core.repositories.retirement.retired_key`), so a live id never finds one."""
     result = await conn.execute_core(select(sources).where(sources.c.id == source_id))
     row = result.fetchone()
-    return dict(row._mapping) if row is not None else None
+    return of_row(row._mapping) if row is not None else None
 
 
 async def get_many(conn: "Connection", source_ids: list[str]) -> dict[str, dict]:
     """The sources at ``source_ids``, by id (:func:`get`); one that is not there is absent."""
     result = await conn.execute_core(select(sources).where(sources.c.id.in_(source_ids)))
-    return {r._mapping["id"]: dict(r._mapping) for r in result.fetchall()}
+    return {r._mapping["id"]: of_row(r._mapping) for r in result.fetchall()}
 
 
 async def list_all(conn: "Connection", *, retired: bool = False) -> list[dict]:  # REQ-012
@@ -269,7 +270,7 @@ async def list_all(conn: "Connection", *, retired: bool = False) -> list[dict]: 
     result = await conn.execute_core(
         select(sources).where(sources.c.retired.is_(retired)).order_by(sources.c.id)
     )
-    return [dict(r._mapping) for r in result.fetchall()]
+    return [of_row(r._mapping) for r in result.fetchall()]
 
 
 async def list_in_production(conn: "Connection") -> list[dict]:  # REQ-1921
@@ -281,7 +282,7 @@ async def list_in_production(conn: "Connection") -> list[dict]:  # REQ-1921
         .where(sources.c.retired.is_(False), sources.c.withdrawn.is_(False))
         .order_by(sources.c.id)
     )
-    return [dict(r._mapping) for r in result.fetchall()]
+    return [of_row(r._mapping) for r in result.fetchall()]
 
 
 async def withdrawn_ids(conn: "Connection") -> frozenset[str]:  # REQ-1921

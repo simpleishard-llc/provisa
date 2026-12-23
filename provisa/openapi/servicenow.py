@@ -30,6 +30,7 @@ from typing import Any
 
 import httpx
 
+from provisa.core.secret_hosts import sending_to
 from provisa.core.secrets import resolve_secrets
 
 #: How long one read of the instance's API list or of one API's document may take.
@@ -53,9 +54,11 @@ class InstanceApiError(Exception):
 
 
 def _client(instance_url: str, username: str, password: str) -> httpx.Client:
+    with sending_to("servicenow", url=instance_url):  # REQ-2457
+        auth = (resolve_secrets(username), resolve_secrets(password, credential=True))
     return httpx.Client(
         base_url=resolve_secrets(instance_url).rstrip("/"),
-        auth=(resolve_secrets(username), resolve_secrets(password, credential=True)),
+        auth=auth,
         headers={"Accept": "application/json"},
         timeout=_TIMEOUT,
     )

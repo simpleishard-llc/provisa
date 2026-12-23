@@ -886,6 +886,7 @@ export function TeamPage() {
 
       {multitenancy && isOrgAdmin && (
         <ModalLayout
+          confirmation
           opened={deleteOpen}
           onClose={() => setDeleteOpen(false)}
           title={t("teamPage.deleteModalTitle")}

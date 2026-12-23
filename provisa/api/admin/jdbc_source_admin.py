@@ -97,6 +97,7 @@ def setup(engine: Any) -> JdbcSourceSetupType:
 async def detect(input: JdbcSourceDetectInput, engine: Any) -> JdbcSourceDetectionType:
     """The checks against the connection input describes, on the active engine. Its
     settings are refused by name as a save of them would be, before anything is connected to."""
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets
     from provisa.core.secrets_store import bound_to_request_org
     from provisa.jdbc_source import detect as checks
@@ -113,12 +114,9 @@ async def detect(input: JdbcSourceDetectInput, engine: Any) -> JdbcSourceDetecti
     settings = parse(hints)
     async with bound_to_request_org():
         check(settings.url)
-        found = await checks.detect(
-            hints,
-            input.username,
-            str(resolve_secrets(input.password, credential=True)) if input.password else "",
-            engine,
-        )
+        with sending_to("jdbc", url=input.url):  # REQ-2457
+            password = resolve_secrets(input.password or "", credential=True)
+        found = await checks.detect(hints, input.username, password, engine)
     return JdbcSourceDetectionType(
         engine=engine.name,
         checks=[

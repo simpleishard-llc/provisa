@@ -940,7 +940,9 @@ def make_connect(state: Any) -> Connect:
             # vault, and kept in the state store from then on.
             if settings.refresh_token is None:
                 return None
-            return await mail_platforms.resolved(state.admin_db, org_id, settings.refresh_token)
+            return await mail_platforms.resolved(
+                state.admin_db, org_id, SOURCE_TYPE, settings.refresh_token
+            )
 
         # The owner's approval, kept for this source and mailbox in the organisation's state
         # store; refused by name when its owner has not signed in. Google does not replace an

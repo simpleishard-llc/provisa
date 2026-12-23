@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from provisa.core.secret_hosts import sent_with
+
 if TYPE_CHECKING:
     from provisa.api.admin.types import MutationResult
     from provisa.core.database import Database
@@ -83,7 +85,9 @@ async def record_code(
     # REQ-2098: a built source's code runs on its remote host and is not read here; it keeps the
     # hash it is pinned to, which only a re-pin (or going back to dev) changes.
     try:
-        ready = await prepare(source_id, source_type, mapping, await context_for(state))
+        # REQ-2457: the source kept prepared knows where its secrets go.
+        said = sent_with(source_type, {"path": path, "base_url": base_url, "mapping": mapping})
+        ready = await prepare(source_id, source_type, said["mapping"], await context_for(state))
     except BundleRefused as refused:
         return MutationResult(
             success=False, message=str(refused), code=refused.code, params=refused.params
@@ -128,7 +132,8 @@ async def _record_builtin(
             state.config.graphql_remote,
             base_url=base_url,
         )
-        await prepare(source_id, source_type, mapping, ctx)
+        said = sent_with(source_type, {"path": path, "base_url": base_url, "mapping": mapping})
+        await prepare(source_id, source_type, said["mapping"], ctx)
     except BundleRefused as refused:
         return MutationResult(
             success=False, message=str(refused), code=refused.code, params=refused.params

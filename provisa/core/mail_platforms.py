@@ -131,7 +131,7 @@ CLIENT_SECRET = "client_secret"
 ORGANISATION_KEY = "organisation_key"
 
 
-async def resolved(admin_db: "Database", org_id: str, value: str) -> str:
+async def resolved(admin_db: "Database", org_id: str, platform_id: str, value: str) -> str:
     """``value`` as entered for ``org_id`` -- a value, or a ``${secret:NAME}`` / ``${env:NAME}``
     reference its operator typed -- resolved by the product's one resolver
     (``core.secrets.resolve_secrets``) IN THAT ORGANISATION'S vault. A value that is no
@@ -142,10 +142,12 @@ async def resolved(admin_db: "Database", org_id: str, value: str) -> str:
     bind a vault only for a source whose own fields name a secret -- a source of the
     organisation's mailboxes names none. A caller's own binding, whoever's it is, is put back
     when the read ends, so nothing is resolved in another organisation's vault."""
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets
 
     async with secrets_store.bound(admin_db, org_id):
-        return resolve_secrets(value)
+        with sending_to(platform_id):  # REQ-2457: the platform's own address, which nobody enters
+            return resolve_secrets(value)
 
 
 async def credential(
@@ -158,7 +160,7 @@ async def credential(
     if not value:
         raise _not_configured(platform_id)
     try:
-        return await resolved(admin_db, org_id, value)
+        return await resolved(admin_db, org_id, platform_id, value)
     except (KeyError, ValueError) as unresolved:
         reason = unresolved.args[0] if unresolved.args else type(unresolved).__name__
         raise MailPlatformRefused(

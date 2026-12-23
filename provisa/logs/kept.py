@@ -62,19 +62,23 @@ async def _reader(state: Any, source: Any, settings: LogsSettings) -> AsyncItera
             lambda bound: handles.open_stream(source.id, bound),
         )
         return
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secret_fields, resolve_secrets
     from provisa.core.source_type_descriptor import dialects
     from provisa.executor.pool import close_connected, connected
 
     own, kind = settings.credential, _type_of(source)
+    with sending_to(kind, host=source.host):  # REQ-2457: the log's own login, at the source's
+        username = resolve_secrets(own.username)
+        password = resolve_secrets(own.password, credential=True)
     driver = await connected(
         source.id,
         kind,
         resolve_secrets(source.host) if source.host else "",
         source.port,
         source.database,
-        resolve_secrets(own.username),
-        resolve_secrets(own.password, credential=True),
+        username,
+        password,
         1,
         1,
         # The log's own warehouse and role, over the source's address. A role of the source's is

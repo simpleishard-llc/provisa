@@ -36,7 +36,7 @@ import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { notifications } from "@mantine/notifications";
-import { BadgeCheck, BookOpen, ClipboardList, Sparkles } from "lucide-react";
+import { BookOpen, ClipboardList, Sparkles } from "lucide-react";
 import { useScreenInputs } from "../../mcp/screenState";
 import { OntologyToggle, OntologyView } from "../graph3d/OntologyGraph";
 import { FilterInput } from "./FilterInput";
@@ -49,7 +49,7 @@ import { TermListBadges } from "./TermRoleBadge";
 import { TermStatusStrip } from "./TermStatusStrip";
 import { FilterLine } from "../list/FilterLine";
 import { TermToReview, type FindingFix } from "./TermToReview";
-import { TermImpactPreview } from "./TermImpactPreview";
+import { TermApproveDialog } from "./TermApproveDialog";
 import { defaultFindDomains, unlinkedTablesFixes, valueFindingFix } from "./termFindings";
 import { RelatedToFilter, RelatedToHint, RelatedToReviewModal } from "./relTypeGuide";
 import {
@@ -1113,32 +1113,14 @@ export function GlossaryTab() {
         />
       )}
       {detail && approveOpen && (
-        <ModalLayout
-          opened
+        <TermApproveDialog
+          term={detail}
           onClose={() => setApproveOpen(false)}
-          title={t("glossaryTab.impactTitle_approve", { term: detail.name })}
-          data-testid="glossary-approve-dialog"
-        >
-          <Stack gap="sm">
-            <TermImpactPreview termId={detail.id} action="approve" />
-            <FormFooter
-              onCancel={() => setApproveOpen(false)}
-              action={
-                <Button
-                  color="teal"
-                  leftSection={<BadgeCheck size={14} />}
-                  onClick={() => {
-                    setApproveOpen(false);
-                    void act(() => approveGlossaryTerm(detail.id), t("glossaryTab.approveDone"));
-                  }}
-                  data-testid="glossary-approve-confirm"
-                >
-                  {t("glossaryTab.approve")}
-                </Button>
-              }
-            />
-          </Stack>
-        </ModalLayout>
+          onApprove={() => {
+            setApproveOpen(false);
+            void act(() => approveGlossaryTerm(detail.id), t("glossaryTab.approveDone"));
+          }}
+        />
       )}
       <RelatedToReviewModal
         review={review}

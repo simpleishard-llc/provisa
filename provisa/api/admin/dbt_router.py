@@ -28,6 +28,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from provisa.core.secret_hosts import sending_to
 from provisa.api.admin._connection_failure import told
 from provisa.core.connection_failure import carries_credential
 from provisa.api.admin.capabilities import (
@@ -107,7 +108,8 @@ async def _read_spec(body: DbtSpec, *, token: str = "") -> DbtManifest:
         if body.spec == SPEC_UPLOAD:
             return parse_manifest(body.content)
         if body.spec == SPEC_CLOUD:
-            credential = await resolved_credential(body.token or token)
+            with sending_to("dbt", url=body.host):  # REQ-2457
+                credential = await resolved_credential(body.token or token)
             return parse_manifest(
                 await latest_manifest(body.host, body.account_id, body.job_id, credential)
             )
@@ -130,7 +132,8 @@ async def _read_run_results(body: DbtSpec, *, token: str = "") -> RunResults | N
         if body.run_results:
             return parse_run_results(body.run_results)
         if body.spec == SPEC_CLOUD:
-            credential = await resolved_credential(body.token or token)
+            with sending_to("dbt", url=body.host):  # REQ-2457
+                credential = await resolved_credential(body.token or token)
             return parse_run_results(
                 await latest_run_results(body.host, body.account_id, body.job_id, credential)
             )

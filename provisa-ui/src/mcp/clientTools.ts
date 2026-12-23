@@ -13,7 +13,8 @@ import { awaitRun } from "../dataScience/runReports";
 import { fetchConfirmingHosts } from "../lib/secretHostConfirm";
 import { readBack } from "./readBack";
 import { readScreen } from "./screenState";
-import { parseUiActions, runUiActions } from "./uiActions";
+import { personIsAsked } from "../components/modal/confirmation";
+import { parseUiActions, PERSONS_ANSWER, runUiActions } from "./uiActions";
 
 /** REQ-2115: how long each of Polly's steps on a screen lets itself be seen, and how long a step
  * waits for its element while the screen mounts. */
@@ -230,6 +231,10 @@ export async function executeClientTool(
   if (name === "navigate") {
     const route = String(input.route ?? "");
     if (!route) return { success: false, message: "navigate: 'route' is required" };
+    // REQ-2457: leaving the page would answer, for the user, what it is asking them.
+    if (personIsAsked()) {
+      return { success: false, message: `navigate: ${PERSONS_ANSWER}` };
+    }
     // REQ-1846: an optional react-router location.state payload — the SAME mechanism in-app
     // hyperlinks already use to deep-link a prepared value into a destination page (e.g.
     // QueryPage.tsx's AutoRunFromNav reads location.state.query/autoRun to populate and run a

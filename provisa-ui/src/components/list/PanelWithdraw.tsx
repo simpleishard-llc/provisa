@@ -148,6 +148,7 @@ export function PanelWithdraw({
       )}
       {putBackRegions !== null && (
         <ModalLayout
+          confirmation
           opened={choosing}
           onClose={() => setChoosing(false)}
           title={t("list.putBackTitle", { name })}

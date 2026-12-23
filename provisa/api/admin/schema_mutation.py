@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
+from provisa.core.secret_hosts import KAGGLE, sending_to
 from provisa.api.engine_error_names import client_text, client_value
 from provisa.api.rebuild_trace import passes_on
 from provisa.codesource.languages import CODE_SOURCE_TYPES
@@ -4142,7 +4143,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
         # The token as typed: a value, or a reference resolved in the org's vault.
         async with bound_to_request_org():
-            resolved = resolve_secrets(token, credential=True)
+            with sending_to(KAGGLE):  # REQ-2457
+                resolved = resolve_secrets(token, credential=True)
         try:
             staged_root = await stage_dataset(resolved, owner, ref)
         except UnsupportedKaggleDataset as exc:
@@ -4221,7 +4223,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 params={"owner": owner, "ref": ref},
             )
         async with bound_to_request_org():
-            token = resolve_secrets(row["password_ref"], credential=True)
+            with sending_to(KAGGLE):  # REQ-2457
+                token = resolve_secrets(row["password_ref"], credential=True)
         # REQ-1787: skip the re-download (and the pgwire endpoint teardown it would otherwise
         # force) when Kaggle has nothing newer than what's already on disk -- the staged files'
         # own mtime IS the "last refreshed at" record; no separate timestamp needs to be stored.
@@ -4316,7 +4319,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             from provisa.api.admin._secret_hosts import source_refusal
 
             # REQ-2457: before anything is connected to with a secret saved for another host.
-            _host_refusal = await source_refusal(info, input, stored=existing)
+            _host_refusal = await source_refusal(info, input, stored=existing, conn=_conn)
             if _host_refusal is not None:
                 return _host_refusal
             _ttl_refusal = await landing_ttl_refusal(  # REQ-1907

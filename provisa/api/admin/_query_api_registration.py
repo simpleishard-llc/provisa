@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from provisa.core.secret_hosts import of_row
 from provisa.api.admin._connection_failure import query_failure, told
 from provisa.core.connection_failure import carries_credential
 from provisa.core.http_failure import describe_http_failure
@@ -52,7 +53,7 @@ async def source_row(conn: "Connection", source_id: str) -> dict[str, Any] | Non
         ).where(sources.c.id == source_id)
     )
     row = res.fetchone()
-    return dict(row._mapping) if row is not None else None
+    return of_row(row._mapping) if row is not None else None
 
 
 def sparql_source_refusal(
@@ -189,7 +190,7 @@ async def _preview_inferred(
             row["id"],
             reasoner[1],
             resolve_secrets(row["host"]),
-            {**sparql_headers(), **credential_headers(auth)},
+            {**sparql_headers(), **credential_headers(auth, row["host"])},
             ttl=0,
         )
     except (reasoning.ReasonerFailed, httpx.HTTPError) as exc:

@@ -543,6 +543,13 @@ def drive_storage_options(source: Any) -> dict[str, Any]:
     """The fsspec storage options a files source's drive path (or a library crawl's, REQ-2389) is
     opened with: its sign-in and an HTTP client whose requests the organization's egress rules
     check (REQ-2006). Empty for a path in no drive, which needs none here."""
+    from provisa.core.secret_hosts import sending_to
+
+    with sending_to("files", path=_field(source, "path") or ""):  # REQ-2457
+        return _drive_options(source)
+
+
+def _drive_options(source: Any) -> dict[str, Any]:
     from provisa.core.secrets import resolve_secrets
     from provisa.security import sandbox_egress
 

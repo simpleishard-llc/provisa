@@ -1085,6 +1085,7 @@ export function EnvironmentsTab({ title }: { title: string }) {
           />
         )}
         <ModalLayout
+          confirmation
           opened={deleteTarget !== null}
           onClose={() => setDeleteTarget(null)}
           title={t("environmentsTab.deleteTitle", { env: deleteTarget?.name })}

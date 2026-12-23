@@ -669,33 +669,38 @@ class TestApplyAuth:
     def test_none_auth_noop(self):
         headers: dict = {}
         params: dict = {}
-        _apply_auth(None, headers, params)
+        _apply_auth(None, headers, params, to="https://api.example")
         assert headers == {}
         assert params == {}
 
     def test_legacy_dict_bearer(self):
         headers: dict = {}
-        _apply_auth({"bearer": "tok123"}, headers, {})
+        _apply_auth({"bearer": "tok123"}, headers, {}, to="https://api.example")
         assert headers["Authorization"] == "Bearer tok123"
 
     def test_legacy_dict_api_key_header(self):
         headers: dict = {}
-        _apply_auth({"api_key_header": "X-Api-Key", "api_key": "secret"}, headers, {})
+        _apply_auth(
+            {"api_key_header": "X-Api-Key", "api_key": "secret"},
+            headers,
+            {},
+            to="https://api.example",
+        )
         assert headers["X-Api-Key"] == "secret"
 
     def test_legacy_dict_headers(self):
         headers: dict = {}
-        _apply_auth({"headers": {"X-A": "1", "X-B": "2"}}, headers, {})
+        _apply_auth({"headers": {"X-A": "1", "X-B": "2"}}, headers, {}, to="https://api.example")
         assert headers == {"X-A": "1", "X-B": "2"}
 
     def test_typed_bearer(self):
         headers: dict = {}
-        _apply_auth(ApiAuthBearer(token="tok"), headers, {})
+        _apply_auth(ApiAuthBearer(token="tok"), headers, {}, to="https://api.example")
         assert headers["Authorization"] == "Bearer tok"
 
     def test_typed_basic(self):
         headers: dict = {}
-        _apply_auth(ApiAuthBasic(username="u", password="p"), headers, {})
+        _apply_auth(ApiAuthBasic(username="u", password="p"), headers, {}, to="https://api.example")
         assert headers["Authorization"].startswith("Basic ")
 
     def test_typed_api_key_header_location(self):
@@ -705,6 +710,7 @@ class TestApplyAuth:
             ApiAuthApiKey(key="k", name="X-Key", location=ApiKeyLocation.header),
             headers,
             params,
+            to="https://api.example",
         )
         assert headers["X-Key"] == "k"
         assert params == {}
@@ -716,13 +722,16 @@ class TestApplyAuth:
             ApiAuthApiKey(key="k", name="api_key", location=ApiKeyLocation.query),
             headers,
             params,
+            to="https://api.example",
         )
         assert params["api_key"] == "k"
         assert headers == {}
 
     def test_typed_custom_headers(self):
         headers: dict = {}
-        _apply_auth(ApiAuthCustomHeaders(headers={"X-A": "1"}), headers, {})
+        _apply_auth(
+            ApiAuthCustomHeaders(headers={"X-A": "1"}), headers, {}, to="https://api.example"
+        )
         assert headers["X-A"] == "1"
 
     def test_typed_oauth2(self):
@@ -736,6 +745,7 @@ class TestApplyAuth:
                 ),
                 headers,
                 {},
+                to="https://api.example",
             )
         fetch_mock.assert_called_once()
         assert headers["Authorization"] == "Bearer oauth-tok"

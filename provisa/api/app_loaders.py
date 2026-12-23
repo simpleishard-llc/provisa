@@ -1282,17 +1282,19 @@ async def _graphql_remote_auth(state, src: dict) -> dict | None:
     credential its ``password_ref`` names, read from the org's vault (REQ-1695). None for a
     source registered with no auth."""
     from provisa.core import secrets_store
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets
 
     auth_type = (src["federation_hints"] or {}).get("auth_type")
     if not auth_type:
         return None
     ref = src["password_ref"] or ""
-    if "${secret:" in ref and secrets_store.bound_org_id() != state.active_org_id:
-        async with secrets_store.bound(state.admin_db, state.active_org_id):
+    with sending_to("graphql_remote", url=src["path"]):  # REQ-2457
+        if "${secret:" in ref and secrets_store.bound_org_id() != state.active_org_id:
+            async with secrets_store.bound(state.admin_db, state.active_org_id):
+                secret = resolve_secrets(ref)
+        else:
             secret = resolve_secrets(ref)
-    else:
-        secret = resolve_secrets(ref)
     if auth_type == "bearer":
         return {"type": "bearer", "token": secret}
     if auth_type == "basic":

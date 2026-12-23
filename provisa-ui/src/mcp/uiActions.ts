@@ -19,10 +19,12 @@
  * An element is named by its test id or by its accessible role and name, never guessed: one the
  * screen does not have, or has more than one of, is answered back by name. A press that changes
  * something (a form's Save or action, a submit, a step she marks `changes`) waits for the user's
- * yes in the conversation.
+ * yes in the conversation. A question the screen puts to the person is answered by the person: no
+ * step acts on a confirmation, or on anything else while one is open (REQ-2457).
  */
 
 import "./uiActions.css";
+import { isPersonsOwn, personIsAsked } from "../components/modal/confirmation";
 import { codeFieldOf, readCodeField, replaceCodeFieldText } from "./codeFields";
 import { pickerOf, selectedLabels, type PickerState } from "./pickers";
 
@@ -196,6 +198,20 @@ async function located(
     if ("el" in found || Date.now() >= deadline || signal?.aborted) return found;
     await sleep(100);
   }
+}
+
+export const PERSONS_ANSWER =
+  "The screen is asking the user a question that only the user answers. Tell them it is waiting.";
+
+/** Whether the screen is still asking the person something after the wait: a confirmation they have
+ * just answered takes a moment to leave the screen. */
+async function stillAsked(waitMs: number, signal: AbortSignal | undefined): Promise<boolean> {
+  const deadline = Date.now() + waitMs;
+  while (personIsAsked()) {
+    if (Date.now() >= deadline || signal?.aborted) return true;
+    await sleep(50);
+  }
+  return false;
 }
 
 async function highlighted(el: HTMLElement, paceMs: number): Promise<void> {
@@ -492,6 +508,16 @@ export async function runUiActions(
       return { success: false, steps };
     }
     const el = found.el;
+    if (action.do !== "show") {
+      if (await stillAsked(ctx.waitMs, ctx.signal)) {
+        steps.push(PERSONS_ANSWER);
+        return { success: false, steps };
+      }
+      if (isPersonsOwn(el)) {
+        steps.push(`Only the user answers ${describeTarget(action.target)}.`);
+        return { success: false, steps };
+      }
+    }
     await highlighted(el, ctx.paceMs);
     try {
       if (action.do === "fill") {
@@ -501,7 +527,12 @@ export async function runUiActions(
           return { success: false, steps };
         }
       } else if (action.do === "choose") {
-        const chosen = await chooseIn(pickerWithin(el) ?? el, action.option, ctx);
+        const picker = pickerWithin(el);
+        if (picker === null) {
+          steps.push(`Could not choose in ${describeTarget(action.target)}: it is no picker.`);
+          return { success: false, steps };
+        }
+        const chosen = await chooseIn(picker, action.option, ctx);
         if ("why" in chosen) {
           steps.push(`Could not choose in ${describeTarget(action.target)}: ${chosen.why}.`);
           return { success: false, steps };

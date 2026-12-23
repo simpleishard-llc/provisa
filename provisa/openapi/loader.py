@@ -48,7 +48,10 @@ def _fetch(spec_path: str, auth: Any) -> str:  # REQ-2265
     headers: dict[str, str] = {}
     params: dict[str, str] = {}
     _apply_auth(
-        None if auth is None else TypeAdapter(ApiAuth).validate_python(auth), headers, params
+        None if auth is None else TypeAdapter(ApiAuth).validate_python(auth),
+        headers,
+        params,
+        to=spec_path,
     )
     r = sandbox_egress.checked_get(spec_path, timeout=30, headers=headers, params=params)
     if r.is_success:

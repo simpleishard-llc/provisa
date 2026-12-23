@@ -74,6 +74,7 @@ export function ConfirmDialog({
     <>
       {children?.(() => setOwn(true))}
       <ModalLayout
+        confirmation
         opened={open}
         onClose={() => setOpen(false)}
         title={title}

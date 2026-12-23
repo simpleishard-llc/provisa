@@ -472,10 +472,12 @@ def vault_key_reader(admin_db: Any, org_id: str, loop: Any) -> Callable[[str], s
 
     async def read(reference: str) -> str:
         from provisa.core import secrets_store
+        from provisa.core.secret_hosts import sending_nowhere
         from provisa.core.secrets import resolve_secrets
 
         async with secrets_store.bound(admin_db, org_id):
-            return resolve_secrets(reference)
+            with sending_nowhere():  # REQ-2457: it encrypts the org's folder, here
+                return resolve_secrets(reference)
 
     def key_of(reference: str) -> str:
         try:

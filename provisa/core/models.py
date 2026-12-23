@@ -15,6 +15,7 @@
 # REQ-250, REQ-251, REQ-281, REQ-369, REQ-370, REQ-393, REQ-399, REQ-400, REQ-415, REQ-419, REQ-421
 
 import re
+from collections.abc import Mapping
 from datetime import date, datetime
 from enum import Enum
 from typing import Any, Callable, Literal, Self, TypeVar
@@ -399,6 +400,21 @@ class SourceSetupOutcomes(BaseModel):  # REQ-2262
         return None not in (self.tables, self.relationships, self.query)
 
 
+#: The settings of a source that may name a secret, or say where it is sent (REQ-2457).
+SECRET_SETTINGS = (
+    "host",
+    "base_url",
+    "database",
+    "username",
+    "password",
+    "path",
+    "download_from",
+    "sentinel_path",
+    "mapping",
+    "federation_hints",
+)
+
+
 class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250, REQ-251, REQ-281
     model_config = ConfigDict(populate_by_name=True)
 
@@ -533,6 +549,32 @@ class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250
     # REQ-824: source-level CDC transport (Debezium/Kafka), entered once per source.
     # Only meaningful for CDC-capable RDBMS sources; None for everything else.
     cdc: SourceCdcConfig | None = None
+
+    @model_validator(mode="after")
+    def _secrets_know_where_they_go(self) -> "Source":  # REQ-2457
+        self._mark_secrets()
+        return self
+
+    def _mark_secrets(self) -> None:
+        """Each setting that names a secret knows where this source sends it, which is what the
+        vault asks before it gives the value (provisa.core.secret_hosts)."""
+        from provisa.core.secret_hosts import names_in, sent_with, service_of
+
+        settings = {name: getattr(self, name) for name in SECRET_SETTINGS}
+        if self.cdc is not None:
+            settings["cdc"] = self.cdc.model_dump()
+        if names_in(settings):
+            marked = sent_with(service_of(self.type.value, self.federation_hints), settings)
+            for name in SECRET_SETTINGS:
+                object.__setattr__(self, name, marked[name])
+
+    def model_copy(
+        self, *, update: Mapping[str, Any] | None = None, deep: bool = False
+    ) -> "Source":
+        """A copy's secrets go where the copy connects, not where this one does (REQ-2457)."""
+        copy = super().model_copy(update=update, deep=deep)
+        copy._mark_secrets()
+        return copy
 
     @model_validator(mode="after")
     def _validate_replicate(self) -> "Source":  # REQ-826

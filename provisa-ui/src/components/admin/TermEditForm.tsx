@@ -921,6 +921,7 @@ export function TermEditForm({
       </FormLayout>
       {loss && (
         <ModalLayout
+          confirmation
           opened
           onClose={() => setLoss(null)}
           title={tagLossTitle(t, loss.columns, loss.into)}

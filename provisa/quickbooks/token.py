@@ -28,12 +28,14 @@ from __future__ import annotations
 
 import httpx
 
+from provisa.quickbooks import SOURCE_TYPE
 from provisa.api_source.oauth_grants import CredentialRefused
 from provisa.api_source.oauth_store import Grant
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from provisa.core.auth_models import ApiAuthOAuth2RefreshToken
+from provisa.core.secret_hosts import sending_to
 from provisa.core.secrets import resolve_secrets
 from provisa.quickbooks.settings import ACCOUNTING_SCOPE
 from provisa.security.redaction import note_token_answer, stated_life
@@ -59,11 +61,13 @@ def _refusal(resp: httpx.Response) -> str:
 def exchange(auth: ApiAuthOAuth2RefreshToken, refresh_token: str) -> Grant:
     """One exchange of ``refresh_token`` at Intuit for the app ``auth`` names. Blocking: run off
     the event loop. What Intuit answers is the caller's to keep."""
-    client_id = resolve_secrets(auth.client_id)
+    with sending_to(SOURCE_TYPE):  # REQ-2457: Intuit's own address, which no setting names
+        client_id = resolve_secrets(auth.client_id)
+        client_secret = resolve_secrets(auth.client_secret or "", credential=True)
     resp = httpx.post(
         auth.token_url,
         data={"grant_type": "refresh_token", "refresh_token": refresh_token},
-        auth=(client_id, resolve_secrets(auth.client_secret or "", credential=True)),
+        auth=(client_id, client_secret),
         headers={"Accept": "application/json"},
         timeout=_TIMEOUT,
     )
@@ -101,7 +105,8 @@ async def access_token(source_id: str, realm_id: str, auth: ApiAuthOAuth2Refresh
     from provisa.api_source import oauth_store
 
     async def entered() -> str | None:
-        return resolve_secrets(auth.refresh_token, credential=True) if auth.refresh_token else None
+        with sending_to(SOURCE_TYPE):
+            return resolve_secrets(auth.refresh_token or "", credential=True) or None
 
     return await oauth_store.stored_access_token(
         *_store(),
@@ -156,7 +161,8 @@ async def _resolved(value: str) -> str:
     from provisa.core.secrets_store import bound_to_request_org
 
     async with bound_to_request_org():
-        return resolve_secrets(value)
+        with sending_to(SOURCE_TYPE):
+            return resolve_secrets(value)
 
 
 async def entered_on_save(

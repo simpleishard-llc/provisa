@@ -76,7 +76,7 @@ ORG_SECRET_KEYS: frozenset[str] = frozenset(
 ) | frozenset({JEV_SECRET_KEY})
 
 
-async def _resolved(value: str) -> str:
+async def _resolved(key: str, value: str) -> str:
     """The stored value with any ``${secret:NAME}`` resolved against the org's vault (REQ-1580).
 
     A stored credential contains no ``${``, so the common case never touches the vault at all;
@@ -87,11 +87,13 @@ async def _resolved(value: str) -> str:
     """
     if "${" not in value:
         return value
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets
     from provisa.core.secrets_store import bound_to_request_org
 
     async with bound_to_request_org():
-        return resolve_secrets(value, credential=True)
+        with sending_to(key.removesuffix("_api_key")):  # REQ-2457: to the vendor the key is of
+            return resolve_secrets(value, credential=True)
 
 
 async def read_org_secret(model_db: Database, key: str) -> str | None:
@@ -108,7 +110,7 @@ async def read_org_secret(model_db: Database, key: str) -> str | None:
         row = result.fetchone()
     if row is None:
         return None
-    return await _resolved(encryption_service().decrypt(bytes(row[0])).decode("utf-8"))
+    return await _resolved(key, encryption_service().decrypt(bytes(row[0])).decode("utf-8"))
 
 
 async def read_org_api_keys(model_db: Database) -> dict[str, str]:
@@ -134,7 +136,7 @@ async def read_org_api_keys(model_db: Database) -> dict[str, str]:
         **await vendor_keys(current_org.get()),
         **{
             row[0].removesuffix("_api_key"): await _resolved(
-                service.decrypt(bytes(row[1])).decode("utf-8")
+                row[0], service.decrypt(bytes(row[1])).decode("utf-8")
             )
             for row in rows
         },
@@ -390,9 +392,11 @@ async def endpoint_key(stored: Mapping[str, str], endpoint: Mapping[str, object]
     field = _endpoint_key_field(endpoint)
     if field is None:
         return None
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_api_key_field
 
-    key = await resolve_api_key_field(field)
+    with sending_to(str(endpoint["id"]), base_url=endpoint["base_url"]):  # REQ-2457
+        key = await resolve_api_key_field(field)
     if not key:
         raise _endpoint_key_unset(endpoint, field)
     return key
@@ -422,9 +426,11 @@ def endpoint_key_now(
     if field is None or not resolve:
         return None
     if "${" in field:
+        from provisa.core.secret_hosts import sending_to
         from provisa.core.secrets import resolve_secrets
 
-        key: str | None = resolve_secrets(field)
+        with sending_to(str(endpoint["id"]), base_url=endpoint["base_url"]):  # REQ-2457
+            key: str | None = resolve_secrets(field)
     else:
         # REQ-1790: an endpoint's api_key_env names a variable; on a server of many organizations
         # it is refused above, so this read is an install of one organization's own (REQ-1395).
@@ -506,9 +512,11 @@ async def vector_model_key(model: Any) -> str | None:
             f"an organization on this server does not use. Give it a key of your own under "
             f"{WHERE_TO_ADD_AI_KEY}.",
         )
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_api_key_field
 
-    key = await resolve_api_key_field(field)
+    with sending_to(model.provider, base_url=model.base_url):  # REQ-2457
+        key = await resolve_api_key_field(field)
     if not key:
         raise AiKeyRequired(
             model.id,

@@ -428,12 +428,12 @@ def parse_config_dict(data: dict, *, stored: bool = False) -> ProvisaConfig:  # 
     ``stored``: ``data`` is the model the store holds (:func:`parse_store_raw`), parsed with the
     ``STORED_MODEL`` validation context.
     """
-    from provisa.core.secrets import resolve_secrets_in_dict
+    from provisa.core.secret_hosts import config_sent
 
     config = ProvisaConfig.model_validate(
         kafka_topics_as_tables(
             commit_time_columns(
-                views_as_tables(_code_secrets_as_written(data, resolve_secrets_in_dict))
+                views_as_tables(_code_secrets_as_written(config_sent(data), _resolved_config))
             )
         ),
         context={STORED_MODEL: stored},
@@ -476,6 +476,20 @@ def invalid_text(refusal: ValueError, data: dict) -> str:  # REQ-1557
         if value:
             text = text.replace(value, f"(the value of {name})")
     return text
+
+
+def _resolved_config(data: dict) -> dict:
+    """``data`` resolved. A source's reference to a secret that is held to another host stays the
+    reference (REQ-2457): that source is refused by name where it is used, and the rest of the
+    organization's model loads."""
+    from provisa.core.secrets import resolve_secrets_in_dict
+
+    out = resolve_secrets_in_dict({k: v for k, v in data.items() if k != "sources"})
+    if "sources" in data:
+        out["sources"] = resolve_secrets_in_dict({"sources": data["sources"]}, leave_held=True)[
+            "sources"
+        ]
+    return out
 
 
 def _code_secrets_as_written(data: dict, resolve: Any) -> dict:

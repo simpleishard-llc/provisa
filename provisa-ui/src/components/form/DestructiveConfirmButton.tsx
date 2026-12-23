@@ -18,6 +18,7 @@
 
 import type { ReactNode } from "react";
 import { Button } from "@mantine/core";
+import { CONFIRMATION_ATTR } from "../modal/confirmation";
 
 export function DestructiveConfirmButton({
   onClick,
@@ -45,8 +46,8 @@ export function DestructiveConfirmButton({
       disabled={disabled}
       data-testid={testId}
       data-tone="destructive"
-      // REQ-2115: what Polly presses here destroys something; she asks the user first.
-      data-changes="true"
+      // REQ-2457: it answers a confirmation, which only the person does.
+      {...{ [CONFIRMATION_ATTR]: "control" }}
     >
       {children}
     </Button>

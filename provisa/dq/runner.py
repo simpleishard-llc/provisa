@@ -117,12 +117,15 @@ async def run_contract(
         )
     # The store holds a source's mapping as written (REQ-1919), so a field may still be a
     # ``${env:...}``/``${secret:...}`` reference; it is resolved here, where it is used (REQ-251).
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets_in_dict
 
+    with sending_to("pgwire", host=connection["host"]):  # REQ-2457
+        resolved = resolve_secrets_in_dict(connection)
     payload = {
         "checker": checker,
         "contract_text": contract_text,
-        "connection": resolve_secrets_in_dict(connection),
+        "connection": resolved,
         "data_source_name": data_source_name,
         "sampler_limit": sampler_limit,
     }

@@ -102,16 +102,18 @@ async def endpoint_key(endpoint: dict[str, Any], org_id: str | None) -> str | No
     vault (``key_org``), any other from the acting org's, as provisa.core.secrets resolves every
     credential field."""
     from provisa.core.request_context import current_org
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_api_key_field
 
     owner = key_org(endpoint, org_id)
-    if owner is None:
-        return await resolve_api_key_field(endpoint.get("api_key_env"))
-    token = current_org.set(owner)
-    try:
-        return await resolve_api_key_field(endpoint["api_key_env"])
-    finally:
-        current_org.reset(token)
+    with sending_to(str(endpoint["id"]), base_url=endpoint["base_url"]):  # REQ-2457
+        if owner is None:
+            return await resolve_api_key_field(endpoint.get("api_key_env"))
+        token = current_org.set(owner)
+        try:
+            return await resolve_api_key_field(endpoint["api_key_env"])
+        finally:
+            current_org.reset(token)
 
 
 async def vendor_keys(org_id: str | None) -> dict[str, str]:

@@ -420,7 +420,8 @@ async def _resolve(grant: ServiceGrant, name: str, reference: str | None) -> str
 
     async with secrets_store.bound(grant.admin_db, grant.org_id):
         if reference is None:
-            return resolve_secret_name(name)
+            # As the source declares it: it knows where the source connects (REQ-2457).
+            return resolve_secret_name(next(n for n in grant.secrets if n == name))
         return resolve_secrets(reference, providers=("env", "secret"))
 
 

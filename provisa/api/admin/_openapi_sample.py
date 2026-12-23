@@ -87,8 +87,8 @@ async def sample_columns(
         path = path.replace("{" + p["name"] + "}", str(given.pop(p["name"])))
     source = state.api_sources[source_id]
     headers: dict[str, str] = dict(source.headers)
-    _apply_auth(source.auth, headers, given)
     address = query.server or resolve_secrets(source.base_url)
+    _apply_auth(source.auth, headers, given, to=address)
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         resp = await client.get(address.rstrip("/") + path, params=given or None, headers=headers)
     if resp.is_error:

@@ -739,6 +739,7 @@ export function CatalogCard({
         </CollapsibleItem>
       </Collapsibles>
       <ModalLayout
+        confirmation
         opened={pending !== null}
         onClose={() => setPending(null)}
         title={t("adminPage.setting.confirmTitle")}

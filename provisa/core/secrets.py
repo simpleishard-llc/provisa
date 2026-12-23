@@ -225,7 +225,13 @@ def resolve_secrets(  # REQ-125, REQ-251, REQ-320, REQ-1557
             note_secret_value(reference, value)
         return value
 
-    resolved = _SECRET_PATTERN.sub(_replace, value)
+    from provisa.core.secret_hosts import resolving
+
+    if _SECRET_PATTERN.search(value) is None:
+        resolved = value
+    else:
+        with resolving(value):  # REQ-2457: where a secret in it is sent
+            resolved = _SECRET_PATTERN.sub(_replace, value)
     if credential:
         _note_credential(value, resolved)
     else:
@@ -256,11 +262,18 @@ def resolve_secret_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _resolve_field(name: object, written: str) -> str:
+def _resolve_field(name: object, written: str, *, leave_held: bool = False) -> str:
     """One named text value, resolved. A reference under a credential's field name
     (:func:`is_credential_field`) is resolved as one, and so is a value written there whose name
-    says it is a secret (:func:`holds_secret`)."""
-    resolved = resolve_secrets(written)
+    says it is a secret (:func:`holds_secret`). ``leave_held``: as :func:`resolve_secrets_in_dict`'s."""
+    from provisa.core.secret_hosts import HeldElsewhere, UnreadableAddress
+
+    try:
+        resolved = resolve_secrets(written)
+    except (HeldElsewhere, UnreadableAddress):
+        if leave_held:
+            return written
+        raise
     if isinstance(name, str):
         is_reference = _SECRET_PATTERN.search(written) is not None
         if holds_secret(name) or (is_reference and is_credential_field(name)):
@@ -371,25 +384,32 @@ def resolve_secret_name(name: str) -> str:  # REQ-2104
     source's declared secrets, listed by name). Matched by central redaction from its first use."""
     from provisa.security.redaction import note_secret_value
 
-    value = _provider_for("secret").resolve(name)
+    from provisa.core.secret_hosts import resolving
+
+    with resolving(name):
+        value = _provider_for("secret").resolve(name)
     note_secret_value(name, value)
     return value
 
 
-def resolve_secrets_in_dict(data: dict) -> dict:  # REQ-251, REQ-320
+def resolve_secrets_in_dict(  # REQ-251, REQ-320
+    data: dict, *, leave_held: bool = False
+) -> dict:
     """Recursively resolve secret references in a dict. A value under a credential's field name
-    (:func:`is_credential_field`) is resolved as one (``resolve_secrets``'s ``credential``)."""
+    (:func:`is_credential_field`) is resolved as one (``resolve_secrets``'s ``credential``).
+    ``leave_held``: a reference to a secret held to another host (REQ-2457) stays the reference,
+    for its own use to refuse; else it is refused here."""
     result = {}
     for key, value in data.items():
         if isinstance(value, str):
-            result[key] = _resolve_field(key, value)
+            result[key] = _resolve_field(key, value, leave_held=leave_held)
         elif isinstance(value, dict):
-            result[key] = resolve_secrets_in_dict(value)
+            result[key] = resolve_secrets_in_dict(value, leave_held=leave_held)
         elif isinstance(value, list):
             result[key] = [
-                resolve_secrets_in_dict(item)
+                resolve_secrets_in_dict(item, leave_held=leave_held)
                 if isinstance(item, dict)
-                else _resolve_field(key, item)
+                else _resolve_field(key, item, leave_held=leave_held)
                 if isinstance(item, str)
                 else item
                 for item in value

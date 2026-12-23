@@ -19,6 +19,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Optional, TypeVar, cast
 
+from provisa.core.secret_hosts import KAGGLE, sending_to
 from provisa.codesource.languages import CODE_SOURCE_TYPES
 from provisa.api.admin.catalog_scope import CatalogScope, catalog_scope
 from provisa.api.admin.jdbc_source_admin import JdbcSourceSetupType
@@ -1831,7 +1832,8 @@ class Query:  # REQ-021, REQ-042
 
         # The token as typed: a value, or a reference resolved in the org's vault.
         async with _bound_to_request_org():
-            resolved = resolve_secrets(token, credential=True)
+            with sending_to(KAGGLE):  # REQ-2457
+                resolved = resolve_secrets(token, credential=True)
         return await validate_token(resolved)
 
     @strawberry.field
@@ -1847,7 +1849,8 @@ class Query:  # REQ-021, REQ-042
         from provisa.kaggle.client import search_datasets
 
         async with _bound_to_request_org():
-            resolved = resolve_secrets(token, credential=True)
+            with sending_to(KAGGLE):  # REQ-2457
+                resolved = resolve_secrets(token, credential=True)
         results = await search_datasets(resolved, query=query, page=page)
         return [
             KaggleDatasetType(

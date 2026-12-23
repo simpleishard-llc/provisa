@@ -316,11 +316,16 @@ export function ChatPanel() {
   // REQ-2457: the form for a source's credentials. Its values stay in it: this holds what the
   // server drew up and what comes back, the references. The conversation records the names alone.
   const pendingCredentialsRef = useRef<((answer: CredentialsAnswer) => void) | null>(null);
-  const [credentials, setCredentials] = useState<CredentialsForm | null>(null);
+  // Each call's form is a form of its own: `call` keys it, so nothing of the one before is in it.
+  const credentialsCall = useRef(0);
+  const [credentials, setCredentials] = useState<{ call: number; form: CredentialsForm } | null>(
+    null,
+  );
   const requestCredentials = (form: CredentialsForm): Promise<CredentialsAnswer> =>
     new Promise((resolve) => {
       pendingCredentialsRef.current = resolve;
-      setCredentials(form);
+      credentialsCall.current += 1;
+      setCredentials({ call: credentialsCall.current, form });
     });
   const resolveCredentials = (answer: CredentialsAnswer) => {
     setCredentials(null);
@@ -1099,10 +1104,17 @@ export function ChatPanel() {
         )}
         {/* Inside the panel, like the choice above: what is on the panel is not read back to Polly
             (screenState.ts). */}
-        {credentials && <ChatCredentials form={credentials} onAnswer={resolveCredentials} />}
+        {credentials && (
+          <ChatCredentials
+            key={credentials.call}
+            form={credentials.form}
+            onAnswer={resolveCredentials}
+          />
+        )}
       </Box>
 
       <ModalLayout
+        confirmation
         opened={confirmState !== null}
         onClose={() => resolveConfirm(false)}
         title={confirmState?.title}

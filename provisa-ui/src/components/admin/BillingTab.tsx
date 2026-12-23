@@ -230,6 +230,7 @@ function PlanCards({ orgId, onChanged }: { orgId: string; onChanged: () => void 
       </Stack>
 
       <ModalLayout
+        confirmation
         opened={target !== null}
         onClose={() => (changing ? undefined : setTarget(null))}
         title={target ? t("billingTab.changeTo", { plan: planName(target.plan) }) : ""}

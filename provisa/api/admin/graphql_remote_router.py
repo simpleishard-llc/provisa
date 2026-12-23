@@ -21,6 +21,7 @@ Endpoints:
 
 from __future__ import annotations
 
+from provisa.core.secret_hosts import sending_to
 from provisa.security import sandbox_egress  # REQ-2006
 import logging
 import re
@@ -117,12 +118,14 @@ def _credential_field(auth: dict | None) -> str | None:
     return None if not auth else AUTH_CREDENTIAL.get(auth.get("type", "none"))
 
 
-async def _auth_resolved(auth: dict | None) -> dict | None:
-    """``auth`` as a call is made with it: its credential what its reference names, read now."""
+async def _auth_resolved(auth: dict | None, url: str) -> dict | None:
+    """``auth`` as a call to ``url`` is made with it: its credential what its reference names, read
+    now."""
     field = _credential_field(auth)
     if auth is None or field is None or not auth.get(field):
         return auth
-    return {**auth, field: await _resolved_credential(auth[field])}
+    with sending_to("graphql_remote", url=url):  # REQ-2457
+        return {**auth, field: await _resolved_credential(auth[field])}
 
 
 def _vault_name(source_id: str) -> str:
@@ -313,7 +316,8 @@ async def _register_branded_source(request: Request, body: "GraphQLRemoteSourceR
     from provisa.api.admin._secret_hosts import require_saved_for
 
     await require_saved_for(request, brand.id, {"url": url, "token": token})  # REQ-2457
-    auth = brand.auth(await _resolved_credential(token))
+    with sending_to(brand.id, url=url):  # REQ-2457
+        auth = brand.auth(await _resolved_credential(token))
     try:
         await _verify_live_auth(url, auth, brand.verify_query)
     except Exception as exc:
@@ -722,7 +726,7 @@ async def register_graphql_remote_source(
     # as boot resolves a config-declared path (app_loaders).
     url = await _resolved_credential(body.url)
     # Introspected with the credential as entered: its value, or what its reference names.
-    called = await _auth_resolved(body.auth)
+    called = await _auth_resolved(body.auth, body.url)
     try:
         schema = await introspect_schema(url, called)
         offered, _, _ = map_schema(

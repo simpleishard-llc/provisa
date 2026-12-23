@@ -67,7 +67,7 @@ export function DeprecateDialog({
   };
 
   return (
-    <ModalLayout opened onClose={onClose} title={text.title}>
+    <ModalLayout confirmation opened onClose={onClose} title={text.title}>
       <FormLayout>
         <FormField size="full">
           <Textarea

@@ -244,4 +244,8 @@ def declared_settings(kafka_source: Mapping[str, Any]) -> dict[str, Any]:
 
 def of_declared(kafka_source: Mapping[str, Any]) -> KafkaSecurity:
     """The settings of a ``kafka_sources[]`` entry, resolved."""
-    return KafkaSecurity.of_settings(**declared_settings(kafka_source))
+    from provisa.core.secret_hosts import sending_to
+
+    # REQ-2457: to the brokers it names.
+    with sending_to("kafka", bootstrap_servers=kafka_source["bootstrap_servers"]):
+        return KafkaSecurity.of_settings(**declared_settings(kafka_source))

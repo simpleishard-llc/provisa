@@ -407,6 +407,7 @@ export function LocalUsersTab({ allRoles, allDomains }: LocalUsersTabProps) {
       />
 
       <ModalLayout
+        confirmation
         opened={removing !== null}
         onClose={() => setRemoving(null)}
         title={t(

@@ -50,20 +50,25 @@ export async function confirmHosts(uses: OtherHostUse[]): Promise<Record<string,
   return { [HOSTS_CONFIRMED_HEADER]: encodeURIComponent(JSON.stringify(pairs)) };
 }
 
-/** `fetch` for a route that registers a source: asked and sent again when its secrets were saved for
- *  other hosts. A no returns the refusal. */
+/** `fetch` for a route that saves something a secret is sent with: asked and sent again when the
+ *  secret was saved for other hosts, once for each question the server puts (a spec it reads on the
+ *  way may name a further host). A no returns the refusal. */
 export async function fetchConfirmingHosts(path: string, init: RequestInit): Promise<Response> {
-  const res = await fetch(path, init);
-  if (res.status !== 409) return res;
-  const uses = refusedUses(
-    await res
-      .clone()
-      .json()
-      .catch(() => null),
-  );
-  const agreed = uses && (await confirmHosts(uses));
-  if (!agreed) return res;
-  return fetch(path, { ...init, headers: { ...(init.headers as object), ...agreed } });
+  let res = await fetch(path, init);
+  while (res.status === 409) {
+    const uses = refusedUses(
+      await res
+        .clone()
+        .json()
+        .catch(() => null),
+    );
+    const agreed = uses && (await confirmHosts(uses));
+    if (!agreed) return res;
+    const headers = new Headers(init.headers);
+    for (const [name, value] of Object.entries(agreed)) headers.set(name, value);
+    res = await fetch(path, { ...init, headers });
+  }
+  return res;
 }
 
 /** `query` asking its source save for the refusal's code and hosts, which a mutation Polly wrote may

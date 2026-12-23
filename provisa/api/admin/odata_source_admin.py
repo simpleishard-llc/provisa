@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from provisa.core.secret_hosts import sending_to
+
 import strawberry
 
 
@@ -92,15 +94,17 @@ def auth_of(input: Any) -> dict | None:
     return {"type": input.auth_type, **{f: getattr(input, f) for f in fields}}
 
 
-async def read_auth(auth: dict | None) -> dict | None:
-    """``auth`` with its credential read now (a value, or the reference the form holds)."""
+async def read_auth(auth: dict | None, uri: str) -> dict | None:
+    """``auth`` with its credential read now (a value, or the reference the form holds), for a call
+    to ``uri``."""
     from provisa.core.secrets_store import resolved_credential
     from provisa.odata_source.auth import AUTH_CREDENTIAL
 
     if auth is None:
         return None
     field = AUTH_CREDENTIAL[auth["type"]]
-    return {**auth, field: await resolved_credential(auth[field])}
+    with sending_to("odata", url=uri):  # REQ-2457
+        return {**auth, field: await resolved_credential(auth[field])}
 
 
 def params_of(brand: str, sap_client: str) -> tuple[tuple[str, str], ...]:
@@ -124,7 +128,9 @@ async def detect(input: ODataSourceDetectInput) -> ODataSourceDetectionType:
 
     given = auth_of(input)
     # A brand's form sends the auth its brand takes (SAP's API key goes in its header).
-    auth = await read_auth(branded_auth(brand_named(input.brand), given) if input.brand else given)
+    auth = await read_auth(
+        branded_auth(brand_named(input.brand), given) if input.brand else given, input.uri
+    )
     params = params_of(input.brand, input.sap_client)
     version, found = await detect_uri(await resolved_credential(input.uri), auth, params)
     return ODataSourceDetectionType(

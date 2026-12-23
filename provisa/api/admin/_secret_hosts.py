@@ -8,12 +8,17 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A source is not saved with a secret that was entered for another host, until the user confirms
-it (REQ-2457 rule 4, ``provisa.core.secret_hosts``).
+"""Nothing is saved with a secret that was entered for another host, until the user confirms it
+(REQ-2457 rule 4, ``provisa.core.secret_hosts``).
 
-The refusal carries the secret's name and both hosts. The browser draws the question from them and
-sends the save again with what the user agreed to in :data:`CONFIRMED_HEADER`. The header is the
-browser's to set: no tool of Polly's sends one, so the model cannot give the confirmation.
+Every save whose settings are later sent a secret asks here first, with the settings as they will
+stand once it is saved: what the request says and what is stored beside it. The refusal carries the
+secret's name and both hosts. The browser draws the question from them and sends the save again
+with what the user agreed to in :data:`CONFIRMED_HEADER`; the host is then one of the secret's own.
+The header is the browser's to set: no tool of Polly's sends one, so the model cannot give the
+confirmation, and a caller with nobody to ask is refused.
+
+A save that does not ask sends nothing either: the vault refuses the value where it is used.
 """
 
 # Requirements: REQ-2457
@@ -21,7 +26,7 @@ browser's to set: no tool of Polly's sends one, so the model cannot give the con
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
@@ -30,14 +35,15 @@ from provisa.api.admin.types import MutationResult
 from provisa.api.errors import ApiError
 from provisa.core.secret_hosts import (
     OtherHost,
-    destinations,
+    UnreadableAddress,
+    Use,
     names_in,
     service_of,
     used_elsewhere,
 )
 
 if TYPE_CHECKING:
-    from provisa.core.database import Database
+    from provisa.core.database import Connection, Database
 
 #: What the user agreed to: a percent-encoded JSON list of [secret name, host] pairs.
 CONFIRMED_HEADER = "x-provisa-secret-hosts-confirmed"
@@ -59,36 +65,49 @@ def _confirmed(request: Any) -> set[tuple[str, str]]:
 
 
 def _said(uses: list[OtherHost]) -> str:
-    return " ".join(
-        f"{u.reference} was saved for {', '.join(u.saved_for)}; this source would send it "
-        f"to {', '.join(u.used_for)}."
-        for u in uses
-    ) + (
-        " Nothing was saved, because the user has not confirmed it. Saving the source with "
-        "createSource, updateSource or its own admin route asks them in the browser."
+    return " ".join(u.said() for u in uses) + (
+        " Nothing was saved, because the user has not confirmed it. Saving it in the browser asks "
+        "them."
     )
 
 
-async def _uses(
-    request: Any,
-    service: str,
-    settings: Mapping[str, Any],
-    stored: set[tuple[str, str]],
-    vault: "tuple[Database, str] | None" = None,
+async def _unconfirmed(
+    request: Any, uses: Iterable[Use], vault: "tuple[Database, str] | None" = None
 ) -> list[OtherHost]:
-    """``vault``: the control plane and the organization whose secrets these are, for a route that
-    names its organization; the request's own when it is None."""
-    if not names_in(settings):
-        return []
-    from provisa.core.secrets_store import request_org
-
-    admin_db, org_id = request_org() if vault is None else vault
-    uses = await used_elsewhere(admin_db, org_id, service, settings, agreed=stored)
+    """The uses the user has not agreed to; when there are none, each agreed one is a host its
+    secret is held to from here on. ``vault``: the control plane and the organization whose secrets
+    these are, for a route that names its organization; the request's own when it is None."""
+    uses = [use for use in uses if names_in(use[1])]
     if not uses:
         return []
-    return await used_elsewhere(
-        admin_db, org_id, service, settings, agreed=_confirmed(request) | stored
-    )
+    from provisa.core import secrets_store
+
+    admin_db, org_id = secrets_store.request_org() if vault is None else vault
+    found = await used_elsewhere(admin_db, org_id, uses)
+    agreed = _confirmed(request)
+    if any(not use.pairs() <= agreed for use in found):
+        return found
+    for use in found:
+        await secrets_store.also_for(admin_db, org_id, use.name, use.used_for)
+    return []
+
+
+async def api_settings(conn: "Connection", source_id: str) -> dict[str, Any]:
+    """What is stored beside a source's row and stays when the row is saved: where its API's calls
+    go, and the credential they carry. Nothing for a source whose API has no credential of its
+    own."""
+    from sqlalchemy import select
+
+    from provisa.api_source.openapi_endpoint import stored_openapi_auth
+    from provisa.core.schema_org import api_sources
+
+    auth = await stored_openapi_auth(conn, source_id)
+    if auth is None:
+        return {}
+    row = (
+        await conn.execute_core(select(api_sources.c.base_url).where(api_sources.c.id == source_id))
+    ).one()
+    return {"api": {"base_url": row.base_url, "auth": auth}}
 
 
 def _input_settings(input: Any) -> dict[str, Any]:
@@ -108,30 +127,6 @@ def _input_settings(input: Any) -> dict[str, Any]:
     }
 
 
-def _row_uses(row: Mapping[str, Any]) -> set[tuple[str, str]]:
-    """The (secret, host) uses a stored source has: saving it again is no new use of them."""
-    settings = {
-        "password": row["password_ref"],
-        **{
-            name: row[name]
-            for name in (
-                "host",
-                "base_url",
-                "database",
-                "username",
-                "path",
-                "download_from",
-                "mapping",
-                "federation_hints",
-                "brand_setup",
-                "cdc",
-            )
-        },
-    }
-    going_to = destinations(service_of(row["type"], row["federation_hints"]), settings)
-    return {(name, host) for name in names_in(settings) for host in going_to}
-
-
 def input_carries_credential(input: Any) -> bool:
     """Whether a source as given holds a credential, or a reference to one, anywhere."""
     settings = _input_settings(input)
@@ -141,19 +136,31 @@ def input_carries_credential(input: Any) -> bool:
 
 
 async def source_refusal(
-    info: Any, input: Any, *, stored: Mapping[str, Any] | None = None
+    info: Any,
+    input: Any,
+    *,
+    stored: Mapping[str, Any] | None = None,
+    conn: "Connection | None" = None,
 ) -> MutationResult | None:
     """The refusal of a createSource or updateSource whose secrets were saved for other hosts, or
-    None. Asked before anything connects with them. ``stored``: the row an update replaces."""
+    None. Asked before anything connects with them. ``stored``: the row an update replaces, read
+    on ``conn``."""
     settings = _input_settings(input)
-    if not names_in(settings):
-        return None
-    uses = await _uses(
-        info.context["request"],
-        service_of(input.type, settings["federation_hints"]),
-        settings,
-        set() if stored is None else _row_uses(stored),
-    )
+    if stored is not None and conn is not None:
+        # REQ-1919: the save keeps the row's base URL, which the form does not send.
+        settings |= {"base_url": stored["base_url"], **await api_settings(conn, input.id)}
+    try:
+        uses = await _unconfirmed(
+            info.context["request"],
+            [(service_of(input.type, settings["federation_hints"]), settings)],
+        )
+    except UnreadableAddress as unread:
+        return MutationResult(
+            success=False,
+            message=str(unread),
+            code=unread.code,
+            params={"source": input.id, **unread.params},
+        )
     if not uses:
         return None
     return MutationResult(
@@ -193,6 +200,17 @@ async def require_saved_for(
 ) -> None:
     """The same refusal for a REST route that registers a source or connects with its settings, as
     a 409."""
-    uses = await _uses(request, service, body, set(), vault)
-    if uses:
-        raise ApiError(409, CODE, _said(uses), None, uses=[u.as_dict() for u in uses])
+    await require_each_saved_for(request, [(service, body)], vault)
+
+
+async def require_each_saved_for(
+    request: Any, uses: Iterable[Use], vault: "tuple[Database, str] | None" = None
+) -> None:
+    """:func:`require_saved_for` for a save that carries several things, each with its own
+    addresses: they are asked about in one question."""
+    try:
+        found = await _unconfirmed(request, uses, vault)
+    except UnreadableAddress as unread:
+        raise ApiError(422, unread.code, str(unread), None, **unread.params) from unread
+    if found:
+        raise ApiError(409, CODE, _said(found), None, uses=[u.as_dict() for u in found])

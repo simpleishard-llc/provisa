@@ -313,6 +313,7 @@ export function StewardshipSummary({
       </SimpleGrid>
       {approvable !== null && (
         <ModalLayout
+          confirmation
           opened
           onClose={() => setApprovable(null)}
           title={t("glossaryTab.bulkApproveTitle")}

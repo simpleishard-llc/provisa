@@ -43,6 +43,7 @@ export function SecretHostConfirm() {
   );
   return (
     <ModalLayout
+      confirmation
       opened={uses !== null}
       onClose={() => settle(false)}
       title={t("chatCredentials.otherHostTitle")}

@@ -502,7 +502,10 @@ async def _call_openapi(state, source_id: str, operation: str, args: dict) -> li
     path = _PATH_PARAM.sub(lambda m: str(given.pop(m.group(1))), mutation.path)
     body = given.pop(BODY_ARGUMENT, None)
     headers: dict[str, str] = source.headers_for(mutation.method, mutation.path)
-    _apply_auth(source.auth, headers, given)
+    # An operation that declares an address of its own is called there, with the source's
+    # credential; every other at the source's.
+    address = mutation.server or resolve_secrets(source.base_url)
+    _apply_auth(source.auth, headers, given, to=address)
     if mutation.multipart:
         sent: dict[str, Any] = _multipart(mutation, body or {})
     elif mutation.form:
@@ -511,9 +514,6 @@ async def _call_openapi(state, source_id: str, operation: str, args: dict) -> li
     else:
         headers["Content-Type"] = "application/json"
         sent = {"json": body}
-    # An operation that declares an address of its own is called there, with the source's
-    # credential; every other at the source's.
-    address = mutation.server or resolve_secrets(source.base_url)
     async with httpx.AsyncClient(timeout=30.0) as client:
         resp = await client.request(
             mutation.method.upper(),

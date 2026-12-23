@@ -31,7 +31,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from provisa.core.secret_hosts import destinations, is_readable, names_in, read_kept
+from provisa.core.secret_hosts import UnreadableAddress, destinations, names_in, read_kept
 from provisa.core.secrets import holds_secret
 
 REQUEST_CREDENTIALS = "request_credentials"
@@ -172,17 +172,18 @@ def _hosts(d: Any, call_input: Mapping[str, Any]) -> list[str]:
     setup = {n: str(v) for n, v in settings.items() if known[n].at == "setup"}
     others = {n: v for n, v in settings.items() if known[n].at != "setup"}
     remote = d.brand is not None and d.create.via == "admin_request"
-    going_to = destinations(
-        d.brand or d.backend_type,
-        {**fixed, **others, **(_brand_addresses(d, setup) if remote else {})},
-    )
+    try:
+        going_to = destinations(
+            d.brand or d.backend_type,
+            {**fixed, **others, **(_brand_addresses(d, setup) if remote else {})},
+        )
+    except UnreadableAddress as unread:
+        raise Refused(
+            f"'settings' holds an address the form cannot show as a host, in {unread.field!r}: "
+            "write the host itself"
+        ) from unread
     if len(going_to) > _MAX_HOSTS:
         raise Refused(f"'settings' names {len(going_to)} hosts; a source connects to a few")
-    unreadable = [h for h in going_to if not is_readable(h)]
-    if unreadable:
-        raise Refused(
-            "'settings' holds an address the form cannot show as a host: write the host itself"
-        )
     return going_to
 
 

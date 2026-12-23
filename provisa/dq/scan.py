@@ -46,9 +46,11 @@ def checker_job_id(table_id: int, org_id: str) -> str:
 def checker_connection(mapping: dict) -> dict:
     """The pgwire endpoint a checker connects back through, from its source's ``mapping``
     (REQ-251), every reference it holds resolved here, at use."""
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets_in_dict
 
-    resolved = resolve_secrets_in_dict(dict(mapping))
+    with sending_to("pgwire", host=mapping["host"]):  # REQ-2457
+        resolved = resolve_secrets_in_dict(dict(mapping))
     return {k: resolved[k] for k in ("host", "port", "database", "user", "password")}
 
 

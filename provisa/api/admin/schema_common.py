@@ -32,6 +32,7 @@ from provisa.core.schema_org import (
 if TYPE_CHECKING:
     from provisa.core.database import Connection
 
+from provisa.core.secret_hosts import KAGGLE, sending_to, service_of
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.types import (
     MutationResult,
@@ -303,7 +304,8 @@ async def _stage_kaggle_if_needed(input: SourceInput) -> Optional[MutationResult
             code="schema.kaggle_token_missing",
             params={"owner": owner, "ref": ref},
         )
-    token = resolve_secrets(input.password, credential=True)
+    with sending_to(KAGGLE):  # REQ-2457
+        token = resolve_secrets(input.password, credential=True)
     try:
         staged_root = await stage_dataset(token, owner, ref)
     except UnsupportedKaggleDataset as exc:
@@ -871,6 +873,15 @@ async def _add_source_pool(state, input: SourceInput) -> None:
     # never set for a source type that already carries host/database, so branching on it changes
     # nothing for them.
     file_path = getattr(input, "path", None)
+    with sending_to(  # REQ-2457
+        service_of(input.type, hints),
+        host=input.host,
+        path=file_path,
+        database=input.database,
+        federation_hints=hints,
+    ):
+        password = resolve_secrets(input.password, credential=True)
+        extra = resolve_secret_fields(hints)
     await state.source_pools.add(
         source_id=input.id,
         source_type=input.type,
@@ -878,8 +889,8 @@ async def _add_source_pool(state, input: SourceInput) -> None:
         port=input.port,
         database=file_path or input.database,
         user=input.username,
-        password=resolve_secrets(input.password, credential=True),
-        extra=resolve_secret_fields(hints),
+        password=password,
+        extra=extra,
         made_at=0,  # REQ-1914: not stored yet; it serves no statement until it is (``stored``)
     )
 

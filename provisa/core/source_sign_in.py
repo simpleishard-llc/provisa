@@ -198,13 +198,15 @@ def _addressing(settings: Mapping[str, str]) -> dict[str, str]:
     return {k: v for k, v in settings.items() if k != _SEALED_SECRET}
 
 
-async def _source_client_secret(entered: str) -> str:
+async def _source_client_secret(kind_id: str, entered: str) -> str:
     """A source's own client secret as its settings hold it, resolved in the vault of the
     organisation completing the sign-in."""
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets
 
     async with secrets_store.bound_to_request_org():
-        return resolve_secrets(entered)
+        with sending_to(kind_id):  # REQ-2457: the issuer's own address, which nobody enters
+            return resolve_secrets(entered)
 
 
 def _kind(kind_id: str) -> SignInKind:
@@ -346,7 +348,7 @@ async def _client_secret(admin_db: "Database", kind: SignInKind, pending: dict) 
     if kind.client_of_source:
         # The source's own, as the form held it when the sign-in started.
         entered = secrets_store.unseal(base64.b64decode(settings[_SEALED_SECRET]))
-        return await _source_client_secret(entered)
+        return await _source_client_secret(kind.id, entered)
     from provisa.core import mail_platforms
 
     # The organisation's entry as it stands now: its client secret as its administrator entered

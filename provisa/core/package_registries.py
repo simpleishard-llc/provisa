@@ -287,6 +287,7 @@ async def resolved(admin_db: "Database", org_id: str) -> list[Resolved]:
     alone. Refused by the entry's address and the field's name when a field cannot be resolved;
     the reason is the resolver's, which names only a reference the administrator typed. A
     certificate authority that resolves to no PEM certificate is refused by the entry's address."""
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets
 
     kept = await entries(admin_db, org_id)
@@ -300,7 +301,8 @@ async def resolved(admin_db: "Database", org_id: str) -> list[Resolved]:
                     fields[name] = None
                     continue
                 try:
-                    fields[name] = resolve_secrets(value)
+                    with sending_to("registry", url=entry.address):  # REQ-2457
+                        fields[name] = resolve_secrets(value)
                 except (KeyError, ValueError) as unresolved:
                     reason = unresolved.args[0] if unresolved.args else type(unresolved).__name__
                     raise PackageRegistryRefused(

@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Any
 
+from provisa.core.secret_hosts import sending_to
 from provisa.core.http_failure import describe_http_failure
 from provisa.security import sandbox_egress  # REQ-2006
 from provisa.core.url_redaction import shown_address  # REQ-1575
@@ -193,6 +194,10 @@ class SchemaRegistry:
     def client_options(self) -> dict[str, Any]:
         """What the HTTP client is built with for this registry's method: the credentials each
         request carries, the certificate the client presents, and the authorities it trusts."""
+        with sending_to("schema registry", url=self._settings.url):  # REQ-2457
+            return self._options()
+
+    def _options(self) -> dict[str, Any]:
         s = self._settings
         options: dict[str, Any] = {"headers": {"Accept": "application/vnd.schemaregistry.v1+json"}}
         if s.auth == AUTH_BASIC:

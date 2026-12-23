@@ -34,6 +34,7 @@ from typing import Any
 
 import httpx
 
+from provisa.core.secret_hosts import sending_to
 from provisa.core import canonical_mail as cm
 from provisa.microsoft365 import calendar, directory, mail
 from provisa.microsoft365 import settings as m365_settings
@@ -873,7 +874,8 @@ def make_connect(state: Any) -> Connect:
             if settings.refresh_token is None:
                 return None
             async with secrets_store.bound(state.admin_db, org_id):
-                return resolve_secrets(settings.refresh_token, credential=True)
+                with sending_to(SOURCE_TYPE):  # REQ-2457
+                    return resolve_secrets(settings.refresh_token, credential=True)
 
         def signed_in() -> str:
             # Called from the thread that reads Graph; the store is the loop's.

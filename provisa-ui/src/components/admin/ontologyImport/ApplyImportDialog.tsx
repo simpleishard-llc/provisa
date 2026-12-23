@@ -65,6 +65,7 @@ export function ApplyImportDialog({
 
   return (
     <ModalLayout
+      confirmation
       opened
       onClose={onClose}
       title={t("ontologyImport.applyTitle", { title: review.import.title })}

@@ -223,6 +223,7 @@ async def resolved(admin_db: "Database", org_id: str, registry_id: str | None) -
     """The entry ``registry_id`` of ``org_id`` -- the default when it is None -- with each field
     resolved in THAT organisation's vault, bound here for this read alone. Refused by name when
     there is no such entry (or no default) or a field cannot be resolved."""
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets
 
     kept = await entries(admin_db, org_id)
@@ -244,7 +245,8 @@ async def resolved(admin_db: "Database", org_id: str, registry_id: str | None) -
                 fields[name] = None
                 continue
             try:
-                fields[name] = resolve_secrets(value)
+                with sending_to("registry", url=entry.address):  # REQ-2457
+                    fields[name] = resolve_secrets(value)
             except (KeyError, ValueError) as unresolved:
                 reason = unresolved.args[0] if unresolved.args else type(unresolved).__name__
                 raise ContainerRegistryRefused(

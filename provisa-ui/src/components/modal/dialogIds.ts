@@ -48,8 +48,14 @@ function literal(a: ts.JsxAttribute | undefined): string | null {
 
 /** The names of the dialogs a component's source draws, in order. */
 export function dialogNames(source: string): string[] {
+  return dialogsOf(source).map((d) => d.name);
+}
+
+/** The dialogs a component's source draws, in order, and whether each is drawn as a confirmation
+ *  (ModalLayout's `confirmation`). */
+export function dialogsOf(source: string): { name: string; confirmation: boolean }[] {
   const sf = ts.createSourceFile("x.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const names: string[] = [];
+  const found: { name: string; confirmation: boolean }[] = [];
   const visit = (n: ts.Node): void => {
     if (
       (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) &&
@@ -58,10 +64,13 @@ export function dialogNames(source: string): string[] {
       const title = attr(n, "title")?.initializer;
       const key = title === undefined ? null : firstKey(title);
       const id = literal(attr(n, "data-testid")) ?? literal(attr(n, "testId"));
-      names.push(key ?? id ?? `#${names.length + 1}`);
+      found.push({
+        name: key ?? id ?? `#${found.length + 1}`,
+        confirmation: attr(n, "confirmation") !== undefined,
+      });
     }
     n.forEachChild(visit);
   };
   visit(sf);
-  return names;
+  return found;
 }

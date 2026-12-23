@@ -194,9 +194,11 @@ def _s3_body(address: str, hints: dict[str, Any], org_id: str | None) -> tuple[A
     import boto3
     from botocore.config import Config
 
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets_in_dict
 
-    hints = resolve_secrets_in_dict(dict(hints))
+    with sending_to("s3", download_from=address, federation_hints=hints):  # REQ-2457
+        hints = resolve_secrets_in_dict(dict(hints))
     parsed = urlparse(address)
     endpoint = hints.get("endpoint") or None
     # The host the bytes come from: an S3-compatible store's endpoint, else AWS's own.

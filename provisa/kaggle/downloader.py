@@ -48,6 +48,7 @@ def api_token() -> str:
     Kaggle source holds its own). A reference into an organisation's vault needs that vault bound
     by the caller (``secrets_store.bound_to_request_org``)."""
     from provisa.core import settings_registry
+    from provisa.core.secret_hosts import KAGGLE, sending_to
     from provisa.core.secrets import resolve_secrets
 
     held = settings_registry.value(KAGGLE_TOKEN_SETTING)
@@ -55,7 +56,8 @@ def api_token() -> str:
         raise KaggleTokenUnset(
             f"no Kaggle API token is set: set {KAGGLE_TOKEN_SETTING} under Security"
         )
-    return resolve_secrets(str(held))
+    with sending_to(KAGGLE):  # REQ-2457
+        return resolve_secrets(str(held))
 
 
 class UnsupportedKaggleDataset(Exception):

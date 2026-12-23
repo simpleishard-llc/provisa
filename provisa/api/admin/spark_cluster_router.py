@@ -122,6 +122,7 @@ async def delete_cluster(request: Request, org_id: str) -> dict:
 
 
 async def _address_to_test(org_id: str, body: ClusterBody | None) -> str:
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets import resolve_secrets
 
     if body is None or not body.address.strip():
@@ -133,7 +134,8 @@ async def _address_to_test(org_id: str, body: ClusterBody | None) -> str:
         return address
     async with secrets_store.bound(_admin_pool(), org_id):
         try:
-            token = resolve_secrets(credential, credential=True)
+            with sending_to("spark", cluster=address):  # REQ-2457
+                token = resolve_secrets(credential, credential=True)
         except (KeyError, ValueError) as unresolved:
             reason = unresolved.args[0] if unresolved.args else type(unresolved).__name__
             raise SparkClusterRefused(

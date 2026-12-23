@@ -1763,6 +1763,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
         {panelBody}
       </SplitPane>
       <ModalLayout
+        confirmation
         opened={regenTable !== null}
         onClose={() => setRegenTable(null)}
         title={translate("tablesPage.runNowModalTitle", {
@@ -1804,6 +1805,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       {/* REQ-1484: advisory — the estate's dependents are listed, the administrator decides.
           REQ-1969: or what the save itself would do, saved only once confirmed. */}
       <ModalLayout
+        confirmation
         opened={pendingDependents !== null}
         onClose={() => setPendingDependents(null)}
         title={translate("tablesPage.dependentsTitle")}

@@ -47,6 +47,7 @@ import jwt
 from provisa.api_source.caller import ApiCallError
 from provisa.core.auth_models import ApiAuthGoogleServiceAccount, ApiAuthOAuth2RefreshToken
 from provisa.core.request_context import require_current_org
+from provisa.core.secret_hosts import sending_to
 from provisa.core.secrets import resolve_secrets
 from provisa.security.redaction import note_live_credential, note_token_answer, stated_life
 
@@ -102,6 +103,11 @@ def access_token(auth: ApiAuthOAuth2RefreshToken | ApiAuthGoogleServiceAccount) 
     has one that has not lapsed, else from the issuer."""
     if isinstance(auth, ApiAuthGoogleServiceAccount):
         return _service_account_grant(auth)
+    with sending_to("", token_url=auth.token_url):  # REQ-2457
+        return _refresh_token_grant(auth)
+
+
+def _refresh_token_grant(auth: ApiAuthOAuth2RefreshToken) -> str:
     key = held_key(
         auth.type,
         auth.token_url,

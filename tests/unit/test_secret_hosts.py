@@ -167,9 +167,12 @@ class TestAnotherHost:
 
     async def test_the_users_confirmation_is_for_that_secret_and_host_alone(self, admin):
         await _put(admin, hosts=[A], replace=False)
-        assert await sh.source_refusal(_info(("PG", B)), _input(B)) is None
         assert await sh.source_refusal(_info(("PG", "third.example")), _input(B)) is not None
         assert await sh.source_refusal(_info(("OTHER", B)), _input(B)) is not None
+        assert await sh.source_refusal(_info(("PG", B)), _input(B)) is None
+        # The host is one of the secret's own from here on: no later save of it asks again.
+        assert await sh.source_refusal(_info(), _input(B)) is None
+        assert await sh.source_refusal(_info(), _input("third.example")) is not None
 
     async def test_a_secret_saved_on_the_secrets_page_is_held_to_no_host(self, admin):
         await _put(admin)

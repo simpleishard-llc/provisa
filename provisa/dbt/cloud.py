@@ -24,6 +24,7 @@ import httpx
 from sqlalchemy import select
 
 from provisa.core.schema_org import sources
+from provisa.core.secret_hosts import sending_to
 from provisa.core.secrets_store import resolved_credential
 from provisa.security import sandbox_egress
 
@@ -46,11 +47,14 @@ async def authorization(state: Any, source_id: str, scheme: str) -> dict[str, st
     """The header a command of ``source_id`` calls dbt Cloud with: its credential, resolved now."""
     async with state.model_db.acquire() as conn:
         row = (
-            await conn.execute_core(select(sources.c.password_ref).where(sources.c.id == source_id))
+            await conn.execute_core(
+                select(sources.c.password_ref, sources.c.mapping).where(sources.c.id == source_id)
+            )
         ).fetchone()
     if row is None or not row.password_ref:
         raise LookupError(f"dbt source {source_id!r} holds no dbt Cloud token")
-    return token_headers(await resolved_credential(row.password_ref), scheme)
+    with sending_to("dbt", url=((row.mapping or {}).get("cloud") or {}).get("host")):  # REQ-2457
+        return token_headers(await resolved_credential(row.password_ref), scheme)
 
 
 async def latest_manifest(host: str, account_id: str, job_id: str, token: str) -> bytes:

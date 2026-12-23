@@ -18,6 +18,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Modal, type ModalProps } from "@mantine/core";
 import { PanelActionsContext, PanelNoticeContext } from "../list/panelActions";
 import { ModalEscapeContext, ModalFooterContext } from "./modalFooter";
+import { CONFIRMATION_ATTR } from "./confirmation";
 import { isFormContent } from "./formDialog";
 import { dialogOpened } from "./openedDialogs";
 import { inPolly, POLLY_ATTR, POLLY_DIALOG_Z, POLLY_PANEL_SHARD } from "./pollyLayer";
@@ -42,6 +43,10 @@ export interface ModalLayoutProps extends ModalProps {
   /** A dialog Polly opens (her approval prompt): drawn above her panel, and part of her, so the
    *  dialog beneath ignores clicks and keys in it (REQ-2277, amended 2026-12-16). */
   polly?: boolean;
+  /** A confirmation: it asks the person something, and only the person answers it. Polly's steps
+   *  act on nothing while it is open (confirmation.ts, REQ-2457). dialogGuard.test.ts requires it
+   *  of every dialog the inventory calls a confirmation. */
+  confirmation?: boolean;
 }
 
 function join(...names: (string | undefined | false)[]): string {
@@ -72,6 +77,7 @@ export function ModalLayout({
   // Mantine Modal's own default, read here when the overlay is clicked.
   closeOnClickOutside = true,
   polly = false,
+  confirmation = false,
   overlayProps,
   removeScrollProps,
   ...rest
@@ -110,6 +116,7 @@ export function ModalLayout({
       {...rest}
       ref={root}
       {...(polly ? { [POLLY_ATTR]: "dialog", zIndex: rest.zIndex ?? POLLY_DIALOG_Z } : {})}
+      {...(confirmation ? { [CONFIRMATION_ATTR]: opened ? "dialog" : "closed" } : {})}
       closeOnEscape={false}
       closeOnClickOutside={false}
       overlayProps={{

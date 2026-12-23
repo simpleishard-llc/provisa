@@ -23,8 +23,10 @@ Endpoints:
 
 from __future__ import annotations
 
+from provisa.core.secret_hosts import sending_to
 from provisa.security import sandbox_egress  # REQ-2006
 import logging
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, cast
 
 from fastapi import APIRouter, HTTPException, Request
@@ -323,13 +325,14 @@ async def _verify_live_auth(url: str, auth: dict, headers: dict[str, str]) -> No
         resp.raise_for_status()
 
 
-async def _resolved_auth(auth: dict) -> dict:
+async def _resolved_auth(auth: dict, addresses: Mapping[str, str]) -> dict:
     """A brand's ``auth_config`` with its credential parts resolved, for the one call that
-    checks it; the stored auth keeps them as entered."""
+    checks it, at ``addresses``; the stored auth keeps them as entered."""
     from provisa.api.admin.graphql_remote_router import _resolved_credential
 
     secret = {"token", "client_id", "client_secret"}
-    return {k: (await _resolved_credential(v) if k in secret else v) for k, v in auth.items()}
+    with sending_to("", **addresses):  # REQ-2457
+        return {k: (await _resolved_credential(v) if k in secret else v) for k, v in auth.items()}
 
 
 async def _branded(
@@ -408,7 +411,7 @@ async def _branded(
     try:
         await _verify_live_auth(
             brand.verify_url(setup, base_url),
-            await _resolved_auth(auth),
+            await _resolved_auth(auth, {**addresses, "base_url": base_url}),
             brand.call_headers("GET", brand.verify_path),
         )
     except Exception as exc:
