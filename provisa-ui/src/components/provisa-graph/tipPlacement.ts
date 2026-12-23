@@ -113,6 +113,18 @@ function placeBox(
   return { left, top, right: left + size.width, bottom: top + size.height };
 }
 
+/** ``place`` as the tooltip is asked for it in a page read ``dir``: right to left it mirrors a side
+ * of left or right, and the start and end of one above or below. */
+export function askedPlace(place: FloatingPosition, dir: "ltr" | "rtl"): FloatingPosition {
+  if (dir === "ltr") return place;
+  const [side, align] = place.split("-");
+  if (side === "left" || side === "right")
+    return [side === "left" ? "right" : "left", align]
+      .filter(Boolean)
+      .join("-") as FloatingPosition;
+  return (align ? `${side}-${align === "start" ? "end" : "start"}` : side) as FloatingPosition;
+}
+
 /** How much of the drawn graph ``r`` covers. */
 function covered(r: Box, drawn: DrawnGraph): number {
   let sum = 0;

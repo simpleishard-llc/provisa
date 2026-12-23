@@ -12,7 +12,7 @@
 // the line the pointer is.
 
 import { describe, expect, it } from "vitest";
-import { lineTipPlacement, type At, type Box } from "../tipPlacement";
+import { askedPlace, lineTipPlacement, type At, type Box } from "../tipPlacement";
 
 const CANVAS: Box = { left: 200, top: 100, right: 1000, bottom: 700 };
 const SIZE = { width: 340, height: 220 };
@@ -106,5 +106,15 @@ describe("a line's card", () => {
   it("has no place in a canvas smaller than itself", () => {
     const small = { left: 200, top: 100, right: 400, bottom: 300 };
     expect(lineTipPlacement({ x: 300, y: 200 }, LINES.horizontal, SIZE, NOTHING, small)).toBeNull();
+  });
+});
+
+describe("a place in a page read right to left", () => {
+  it("is asked for mirrored, as the tooltip mirrors it back", () => {
+    expect(askedPlace("right-start", "rtl")).toBe("left-start");
+    expect(askedPlace("left", "rtl")).toBe("right");
+    expect(askedPlace("bottom-start", "rtl")).toBe("bottom-end");
+    expect(askedPlace("top", "rtl")).toBe("top");
+    expect(askedPlace("bottom-start", "ltr")).toBe("bottom-start");
   });
 });

@@ -30,6 +30,7 @@ import {
   Stack,
   Text,
   useComputedColorScheme,
+  useDirection,
   type FloatingPosition,
 } from "@mantine/core";
 import type { CyInstance } from "../graph/cytoscape-types";
@@ -65,7 +66,13 @@ import { graphStylesheet } from "./stylesheet";
 import { bendPairs } from "./pairs";
 import { applyTaxiLanes, clearTaxiLanes } from "./taxi";
 import { linePath } from "./linePath";
-import { lineTipPlacement, tipPlacement, type At, type DrawnGraph } from "./tipPlacement";
+import {
+  askedPlace,
+  lineTipPlacement,
+  tipPlacement,
+  type At,
+  type DrawnGraph,
+} from "./tipPlacement";
 import { graphTokens, type NodeType } from "./tokens";
 import {
   FIT_PADDING,
@@ -357,6 +364,7 @@ function GraphCanvas({
   const [tip, setTip] = useState<TipAt | null>(null);
   const [tipEl, setTipEl] = useState<HTMLDivElement | null>(null);
   const [tipSide, setTipSide] = useState<FloatingPosition>("right-start");
+  const { dir } = useDirection();
   /** Where on its line a line's card is attached, on the stage; null, where it was hovered. */
   const [tipOn, setTipOn] = useState<At | null>(null);
   const linger = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -994,7 +1002,7 @@ function GraphCanvas({
           <TipSurface
             opened
             card
-            position={tipSide}
+            position={askedPlace(tipSide, dir)}
             content={
               <div
                 ref={setTipEl}
