@@ -98231,7 +98231,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
 
     '
 - id: REQ-2246
-  status: complete
+  status: in-progress
   since: 2026-11
   target: 2026-Q4
   group: 10. UI & Admin Surfaces
@@ -98260,7 +98260,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     A call to a tool the list does not offer is refused by name, as before. (Amended 2026-11-16, COMMAND
     TOOLS ARE LISTED IN FULL MODE ONLY:) Maintainer 2026-11-16. A session in sip mode keeps its short list:
     commands are not listed as their own tools there and stay reachable through list_commands and run_sql.
-    A session in full mode lists each command visible to its role as its own tool. (Amended 2026-12-12, SIP IS THE DEFAULT MODE:) Maintainer 2026-12-12. The operator setting''s default is sip: a client that names no mode, on a server whose operator set none, is listed the core tools and the tool that names and adds the other groups. Full mode is chosen by the client''s address parameter or by the operator setting. (Amended 2026-12-13, ON EVERY WORKER.) What a session has added or set holds on whichever worker answers its next request (REQ-1900, sessions of the deployment).'
+    A session in full mode lists each command visible to its role as its own tool. (Amended 2026-12-12, SIP IS THE DEFAULT MODE:) Maintainer 2026-12-12. The operator setting''s default is sip: a client that names no mode, on a server whose operator set none, is listed the core tools and the tool that names and adds the other groups. Full mode is chosen by the client''s address parameter or by the operator setting. (Amended 2026-12-13, ON EVERY WORKER.) What a session has added or set holds on whichever worker answers its next request (REQ-1900, sessions of the deployment). (Amended 2026-12-23, maintainer) POLLY IS GIVEN ONLY THE TOOLS THE PERSON MAY USE. On every surface that runs her, a turn offers the model the tools the rights of the roles the turn acts as allow, read from the same table of rights the MCP list is, so the two cannot differ; a tool with no entry there fails the build. A tool that covers many actions (admin_mutation, admin_request, admin_query) is offered when the person may do at least one of them, and names only those. One short line tells her which kinds of action the person may not do and the right each needs, so she says who can do it and does not say Provisa cannot. A right held in one domain and not in another cannot show in a list: the check when a tool runs stays as it is.'
   scenario: 'Given an MCP client that connects in sip mode
 
     When it lists the tools
