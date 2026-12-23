@@ -431,8 +431,10 @@ def test_the_demo_image_carries_the_prepared_templates_in_a_second_stage_verifie
 def test_ci_stages_and_builds_the_demo_image_from_the_app_image_it_built():
     workflow = yaml.safe_load((_REPO / ".github" / "workflows" / "docker-image.yml").read_text())
     steps = workflow["jobs"]["image"]["steps"]
-    assert steps[0]["uses"] == "actions/checkout@v4"
-    assert steps[0]["with"]["fetch-depth"] == 0, "staging places each bundle's commit in history"
+    # Before the checkout, only the refusal of a dispatch that publishes and names demos.
+    assert steps[0]["if"] == "inputs.publish && inputs.demos != ''"
+    assert steps[1]["uses"] == "actions/checkout@v4"
+    assert steps[1]["with"]["fetch-depth"] == 0, "staging places each bundle's commit in history"
     runs = [str(step.get("run", "")) for step in steps]
     app = next(i for i, run in enumerate(runs) if "-t provisa/provisa:ci ." in run)
     stage = next(i for i, run in enumerate(runs) if "scripts/demo_image.py stage" in run)
