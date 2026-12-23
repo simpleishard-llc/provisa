@@ -217,6 +217,10 @@ async def _warm_data_query(_log: logging.Logger) -> None:  # REQ-2403
     )
     from provisa.core.request_thread import RequestThreadMiddleware
     from provisa.entitlements.runtime import bound_request_scope
+
+    # A person's query writes its span attributes with it; this read has no person, so it would
+    # leave the module for the first client's request to load (run 51395549043).
+    from provisa.observability import span_attrs  # noqa: F401
     from provisa.security.rights import ORG_ADMIN_ROLE
 
     org_token = set_current_org(state.org_id)

@@ -106,9 +106,8 @@ async def test_a_failed_registration_still_ends_the_wait(warmup, ready_after):
 async def test_the_worker_is_not_ready_until_the_boots_after_answer_pass_has_ended(
     warmup, ready_after, monkeypatch
 ):
-    """REQ-2403: the pass's last phase builds every role's surface. It ran from 2.5 s before
-    /ready to 3.6 s after it (run 51381828668), beside the first requests, and one of them took
-    84.8 ms where a later one took 19.6."""
+    """REQ-2403: the pass's last phase builds every role's surface. In run 51381828668 it ran from
+    2.5 s before /ready to 3.6 s after it, beside the first requests."""
     from provisa.api import build_after_answer
 
     boot_pass: concurrent.futures.Future[None] = concurrent.futures.Future()
