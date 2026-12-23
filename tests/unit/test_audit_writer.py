@@ -40,6 +40,7 @@ import pytest
 from provisa.audit.writer import AuditQueueFull, AuditRecord, AuditWriter
 from provisa.core import request_deadline
 from provisa.encryption import NullEncryption
+from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
 
 _DB = object()
 
@@ -142,9 +143,10 @@ def test_the_request_does_not_wait_for_the_insert(writer, store):
     store.calls.clear()
     store.entered.clear()
     store.gate.clear()  # the INSERT cannot complete
-    started = time.monotonic()
-    writer.enqueue(_record(1))
-    returned_in = time.monotonic() - started
+    with heap_frozen_as_a_ready_worker_freezes_it():
+        started = time.monotonic()
+        writer.enqueue(_record(1))
+        returned_in = time.monotonic() - started
     assert store.entered.wait(2), "the writer never attempted the insert"
     assert returned_in < 0.02
     assert writer.pending() == 1  # accepted, not yet written
@@ -164,11 +166,12 @@ def test_the_insert_runs_on_the_writer_thread_with_no_request_context(writer, st
 
 
 def test_records_land_in_a_batch_within_the_interval(writer, store):
-    started = time.monotonic()
-    for n in range(40):
-        writer.enqueue(_record(n))
-    assert writer.flush(2.0)
-    elapsed = time.monotonic() - started
+    with heap_frozen_as_a_ready_worker_freezes_it():
+        started = time.monotonic()
+        for n in range(40):
+            writer.enqueue(_record(n))
+        assert writer.flush(2.0)
+        elapsed = time.monotonic() - started
     assert [r["duration_ms"] for r in store.rows()] == list(range(40))  # each once, in order
     assert len(store.calls) <= 2  # one INSERT (two if the first record's window closed early)
     assert elapsed < 0.5
