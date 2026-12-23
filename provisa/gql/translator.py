@@ -2204,13 +2204,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if node.label_alternation and len(node.labels) > 1:
             ad_hoc = f"__alt_{node.variable}__"
             if ad_hoc not in self._lm.domains:
-                from provisa.gql.label_map import CypherLabelMap
-
-                self._lm = CypherLabelMap(
-                    nodes=self._lm.nodes,
-                    relationships=self._lm.relationships,
-                    domains={**self._lm.domains, ad_hoc: node.labels},
-                )
+                self._lm = self._lm.with_domain(ad_hoc, node.labels)
             self._domain_nodes[node.variable] = ad_hoc
             self._var_table[node.variable] = (node.variable, None)
         elif node.labels:
@@ -2879,14 +2873,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             # Ambiguous table label across domains — treat as ad-hoc domain union
             ad_hoc = f"__tbl_{table_hits[0]}__"
             if ad_hoc not in self._lm.domains:
-                from provisa.gql.label_map import CypherLabelMap
-
-                self._lm = CypherLabelMap(
-                    nodes=self._lm.nodes,
-                    relationships=self._lm.relationships,
-                    domains={**self._lm.domains, ad_hoc: candidates},
-                    nodes_by_table=self._lm.nodes_by_table,
-                )
+                self._lm = self._lm.with_domain(ad_hoc, candidates)
             return None, ad_hoc
 
         # Domain only

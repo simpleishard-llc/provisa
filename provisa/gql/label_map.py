@@ -15,6 +15,7 @@ No separate config. TableMeta.type_name → node label; JoinMeta → relationshi
 
 from __future__ import annotations
 
+import copy
 import functools
 import json
 import re
@@ -334,6 +335,31 @@ class SessionWalk:
     table_name: str
 
 
+#: The columns a part of a graph session's label (:class:`NodesApart`) names a model node's key
+#: by, one per key column: the model's own, as its table holds them.
+PART_KEY = "__key"
+#: The column it names a model node's key by where the session reads the node's own type too: the
+#: key as that type's relation has it, its text.
+OWN_KEY = "__own_key"
+
+
+@dataclass(frozen=True)
+class NodesApart:
+    """The rows of one part of a graph session's label (REQ-2176), read as nodes of the type
+    ``read_as``: those of ``read_as``'s own table (``model``), those the session created under it
+    (``created``) and those of the other types a tag gives it to (``tagged``); of them, the nodes
+    that have ``label`` (None: any) and none of the labels ``without``. ``as_label``: read as
+    ``label``'s own relation reads them, column for column, beside the key of ``read_as``."""
+
+    read_as: str
+    label: str | None
+    model: bool = False
+    created: bool = False
+    tagged: bool = False
+    without: tuple[str, ...] = ()
+    as_label: bool = False
+
+
 def _used_key(rel: "RelationshipMapping", direction: str) -> tuple:
     """What find_paths records of a relationship it has walked: the mapping itself (its labels,
     type and join) and the direction taken, so two mappings of one type name are two edges."""
@@ -387,6 +413,15 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
     #: A graph session's node relations of several labels (node_of_all): each one's table name ->
     #: the labels its nodes all have, and its type name -> the same (REQ-2176).
     label_sets: dict[str, tuple[str, ...]] = {}
+    #: A label a session write gave to nodes that have relationships of another type or label
+    #: (``SET p:Star`` on a Person) -> its nodes in parts, each read as the type whose
+    #: relationships they have; no node is in two (REQ-2176).
+    read_as: dict[str, tuple[NodeMapping, ...]] = {}
+    #: Each such part's table name -> the part and its mapping (ephemeral.read.expand gives its
+    #: rows).
+    parts: dict[str, tuple[NodesApart, NodeMapping]] = {}
+    #: A session label -> the other labels its nodes may have too (REQ-2176).
+    shared_labels: dict[str, frozenset[str]] = {}
     #: The session's counts, on a map the read overlay made (REQ-2176); a model's map has none.
     selectivity: Selectivity | None = None
 
@@ -429,6 +464,67 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         # REQ-2403: what is built from this map and kept as long as it is
         # (sparql_plan.kept_vocabulary).
         self.memo: dict[str, Any] = {}
+
+    def with_domain(self, name: str, labels: list[str]) -> "CypherLabelMap":
+        """This map with the ad-hoc domain ``name`` of the types ``labels``; everything else it
+        holds, a graph session's relations among it, is this map's own."""
+        out = copy.copy(self)
+        out.domains = {**self.domains, name: labels}
+        out.memo = {}
+        return out
+
+    def ends_read(self, type_name: str, named: str | None) -> list[NodeMapping]:
+        """The mappings a relationship's end of the type ``type_name`` is read by, where the
+        pattern's end names the type ``named`` (None: none): its own, or the parts of a session's
+        label whose nodes are of it (``read_as``, REQ-2176), or the one part ``named`` is the
+        table of; none where the pattern's end is another type's."""
+        parts = self.read_as.get(named) if named is not None else None
+        if named in self.parts:
+            parts = (self.parts[named][1],)
+        if parts is not None:
+            return [nm for nm in parts if nm.type_name == type_name]
+        nm = self.nodes.get(type_name)
+        return [nm] if nm is not None and named in (None, type_name) else []
+
+    def types_of(self, type_name: str) -> list[str]:
+        """The types a node a pattern names by ``type_name`` is read as: itself, or those of a
+        session label's parts (``read_as``, REQ-2176)."""
+        parts = self.read_as.get(type_name)
+        if parts is None:
+            return [type_name]
+        return list(dict.fromkeys(nm.type_name for nm in parts))
+
+    def held_part(self, label: str, part: NodeMapping) -> NodeMapping:
+        """``part`` (``read_as``) of the session's ``label`` read as ``label``'s own relation
+        reads it: what a statement holds of a node it matched by ``label``, once the node is known
+        to be of the part."""
+        spec, _ = self.parts[part.table_name]
+        table = f"held__{part.table_name}"
+        by_key = part.id_column.startswith(PART_KEY)
+        held = replace(
+            self.nodes[label],
+            type_name=part.type_name,
+            table_name=table,
+            id_column=OWN_KEY if spec.model and not by_key else part.id_column,
+            pk_columns=part.pk_columns,
+            key_columns=part.key_columns,
+        )
+        self.parts[table] = (replace(spec, label=label, as_label=True), held)
+        return held
+
+    def apart_from(self, nm: NodeMapping, earlier: list[NodeMapping]) -> NodeMapping:
+        """``nm``'s relation without the nodes ``earlier``'s also hold, so a statement read once
+        per label reads a graph session's node of several labels once (REQ-2176)."""
+        shared = self.shared_labels.get(nm.type_name, frozenset())
+        without = [e for e in earlier if e.type_name in shared]
+        if not without:
+            return nm
+        names = tuple(sorted({n for e in without for n in (e.type_name, e.label)}))
+        table = f"nodes_apart__{nm.type_name}__{'&'.join(names)}"
+        apart = replace(nm, table_name=table)
+        spec = NodesApart(nm.type_name, None, model=True, created=True, tagged=True, without=names)
+        self.parts[table] = (spec, apart)
+        return apart
 
     def with_sql_only(self) -> "CypherLabelMap":
         """This map with the SQL-only tables' nodes in it, for SPARQL's lowering of its

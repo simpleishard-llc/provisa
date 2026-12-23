@@ -197,3 +197,62 @@ def test_a_node_has_the_same_properties_alone_and_at_the_end_of_a_relationship(s
     finally:
         for label in ("gizmo", "cog", "sprocket", "widget"):
             nodes(server, f"MATCH (n:{label}) DETACH DELETE n")
+
+
+def _http_values(boot, statement: str) -> list[dict]:
+    status, read = _cypher(boot, statement)
+    assert status == 200, read
+    return read["rows"]
+
+
+def _bolt_values(boot, statement: str) -> list[dict]:
+    from neo4j import GraphDatabase
+
+    with GraphDatabase.driver(f"bolt://127.0.0.1:{boot.ports['bolt']}", auth=(_ROLE, "")) as driver:
+        with driver.session() as session:
+            return [dict(record) for record in session.run(statement)]
+
+
+_STAR = [("MATCH (z:Star)-[x]->(g)", "ann"), ("MATCH (z:Star)-[x]-(g)", "ann")]
+_STAR += [("MATCH (g)<-[x]-(z:Star)", "ann"), ("MATCH (z:Star)-[x:BOSS]->(g)", "ann")]
+_STAR += [("MATCH (z:Star) OPTIONAL MATCH (z)-[x]->(g)", "ann")]
+_STAR += [("MATCH (z:Star) OPTIONAL MATCH (z)-[x:BOSS]->(g)", "ann")]
+_STAR += [("MATCH (z:Star)-[:BOSS*1..2]->(g:People)", "ann")]
+
+
+@pytest.mark.parametrize("values", [_http_values, _bolt_values], ids=["http", "bolt"])
+def test_a_node_hops_from_a_label_the_session_adds_as_from_its_own(server, values):
+    """A node has the relationships it has whichever of its labels names it (REQ-2176)."""
+    try:
+        values(server, "MATCH (p:People {id: 2}) SET p:Star")
+        for walk, name in _STAR:
+            read = f"{walk} RETURN z.name AS z, g.name AS g"
+            assert values(server, read) == [{"z": "bo", "g": name}], walk
+        # From the relationship's other end.
+        values(server, "MATCH (p:Star) REMOVE p:Star")
+        values(server, "MATCH (p:People {id: 1}) SET p:Star")
+        for walk in (
+            "MATCH (g)-[x]->(z:Star)",
+            "MATCH (z:Star)<-[x:BOSS]-(g)",
+            "MATCH (z:Star)-[x]-(g)",
+            "MATCH (g:People)-[:BOSS*1..2]->(z:Star)",
+        ):
+            read = f"{walk} RETURN z.name AS z, g.name AS g"
+            assert values(server, read) == [{"z": "ann", "g": "bo"}], walk
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
+
+
+@pytest.mark.parametrize("values", [_http_values, _bolt_values], ids=["http", "bolt"])
+def test_the_id_of_an_untyped_hops_end_is_the_nodes(server, values):
+    try:
+        values(server, "MATCH (p:People {id: 2}) SET p:Star")
+        ids = {
+            r["n"]: r["i"]
+            for r in values(server, "MATCH (p:People) RETURN p.name AS n, id(p) AS i")
+        }
+        for walk in ("(a:Star)-[x]-(b)", "(a:People {id: 2})-[x]->(b)", "(a)-[x]->(b)"):
+            read = f"MATCH {walk} RETURN id(a) AS a, id(b) AS b"
+            assert values(server, read) == [{"a": ids["bo"], "b": ids["ann"]}], walk
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session")[0] == 200

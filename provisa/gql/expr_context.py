@@ -1101,6 +1101,10 @@ class TranslatorExprContext:
         if name == "id":
             if nm is not None:
                 return _col(nm.id_column, var)
+            if var in t._all_rels_node_vars:
+                # An end of a read of every relationship: the id its value holds, the one id() of
+                # a node of any label is.
+                return graph_identity(t, var)
             return _col("__id", var) if var in t._domain_nodes else None
         if name == "labels":
             # REQ-2176: a graph session's node carries every label the session holds for it
