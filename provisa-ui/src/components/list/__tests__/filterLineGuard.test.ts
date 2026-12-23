@@ -13,7 +13,7 @@
 // there is the shared FilterLine (list/FilterLine.tsx): its `filter` is the FilterInput and its
 // `counts` the strip. Every <CountStrip> a file draws is in the `counts` of a FilterLine whose
 // `filter` is a FilterInput. A strip component (one that draws the strip and no list or filter of
-// its own, as TermStatusStrip) is held to the same rule where it is drawn. No file is exempt.
+// its own) is held to the same rule where it is drawn. No file is exempt.
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -135,9 +135,13 @@ describe("REQ-2277: every count strip sits on its filter box's line", () => {
 
   it("finds the pages that draw the strip", () => {
     const drawing = files.filter((f) => STRIP.test(read(f))).map((f) => relative(SRC, f));
-    for (const file of ["pages/TablesPage.tsx", "pages/SourcesPage.tsx", "pages/MetricsPage.tsx"])
+    for (const file of [
+      "pages/TablesPage.tsx",
+      "pages/SourcesPage.tsx",
+      "pages/MetricsPage.tsx",
+      "components/admin/GlossaryTab.tsx",
+    ])
       expect(drawing).toContain(file);
-    expect(strips.get("components/admin/TermStatusStrip.tsx")).toEqual(["TermStatusStrip"]);
   });
 
   const draws = (file: string) => {

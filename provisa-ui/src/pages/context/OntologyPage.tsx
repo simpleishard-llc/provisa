@@ -8,18 +8,15 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { Stack } from "@mantine/core";
 import { GlossaryTab } from "../../components/admin/GlossaryTab";
 
-/** REQ-2259: the Ontology page of the Context group -- the ontology editor and graph. Its detail
- * panel fills to the bottom of the viewport, so the page joins the flex-height chain `main`
- * provides (`page-sticky-head`). */
+/** REQ-2259: the Ontology page of the Context group -- the ontology editor and graph. It is laid out
+ * as the list pages are (`page-sticky-head`): the head and filters hold their place and the term
+ * list, its panel, the graph or the imports fill to the bottom of the viewport. */
 export function OntologyPage() {
   return (
     <div className="page page-sticky-head">
-      <Stack gap="lg" style={{ flex: 1, minHeight: 0 }}>
-        <GlossaryTab />
-      </Stack>
+      <GlossaryTab />
     </div>
   );
 }

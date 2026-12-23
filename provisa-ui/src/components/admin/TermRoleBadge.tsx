@@ -177,19 +177,32 @@ export function TermRoleBadge({
   );
 }
 
-/** A term's badges in the term list: its role, then its status when deprecated or retired (approved
- * is the ordinary case and draft is shown only where sought), its grounding (a Concept only), then
- * its column count. */
-export function TermListBadges({ term }: { term: GlossaryTermSummary }) {
+/** The icon of a term's kind (Class, Property, Concept) before its name in the term list. */
+export function TermKindIcon({ term }: { term: GlossaryTermSummary }) {
+  return (
+    <TermRoleBadge
+      term={term}
+      dangling={termRole(term) === "concept" && term.grounding === "not_grounded"}
+      iconOnly
+      testId={`glossary-role-${term.id}`}
+    />
+  );
+}
+
+/** A term's marks after its name in the term list: To review, then, where the list has narrowed to
+ * the names beside an open term (REQ-2277, amended 2026-12-23), what its columns say otherwise --
+ * its status when deprecated or retired and its grounding (a Concept only). */
+export function TermListBadges({
+  term,
+  columns = false,
+}: {
+  term: GlossaryTermSummary;
+  /** The list shows its status and grounding columns, so the row's marks do not repeat them. */
+  columns?: boolean;
+}) {
   const { t } = useTranslation();
   return (
     <Group gap={4} wrap="nowrap">
-      <TermRoleBadge
-        term={term}
-        dangling={termRole(term) === "concept" && term.grounding === "not_grounded"}
-        iconOnly
-        testId={`glossary-role-${term.id}`}
-      />
       {/* What it needs looked at is in its panel's To review section; the list marks it only. */}
       {toReview(term) && (
         <IconChip
@@ -200,25 +213,20 @@ export function TermListBadges({ term }: { term: GlossaryTermSummary }) {
         />
       )}
       {/* REQ-1387 (amended 2026-12-07, COVERAGE STATES): draft status is shown only where it is
-          sought -- the counts, the To review filter and the term's own Status line -- so a list
-          row carries no Draft badge; a deprecated or retired term keeps its word. */}
-      {(term.status === "deprecated" || term.status === "retired") && (
+          sought -- the counts, the To review filter, the Status column and the term's own Status
+          line -- so the marks carry no Draft; a deprecated or retired term keeps its word. */}
+      {!columns && (term.status === "deprecated" || term.status === "retired") && (
         <TermStatusBadge status={term.status} testId={`glossary-status-${term.id}`} />
       )}
       {/* A Class or Property is bound to a table or column, so it is always grounded and the symbol
           would repeat its role: only a Concept shows it. */}
-      {termRole(term) === "concept" && (
+      {!columns && termRole(term) === "concept" && (
         <TermGroundingChip
           grounding={term.grounding}
           columns={term.ref_count}
           tables={term.table_count}
           testId={`glossary-grounding-${term.id}`}
         />
-      )}
-      {termRole(term) === "property" && (
-        <Badge size="xs" variant="default">
-          {term.ref_count}
-        </Badge>
       )}
     </Group>
   );

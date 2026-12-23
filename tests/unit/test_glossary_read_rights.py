@@ -27,7 +27,7 @@ import types
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import insert, update
 
 from provisa.api.admin import glossary_router
 from provisa.api.admin.read_rights import DependentsReader
@@ -35,7 +35,12 @@ from provisa.api.errors import ApiError
 from provisa.core.models import Column, Table
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import table as table_repo
-from provisa.core.schema_org import domains, sources
+from provisa.core.schema_org import (
+    domains,
+    glossary_term_edges,
+    registered_tables,
+    sources,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -104,6 +109,68 @@ async def test_the_term_list_counts_only_the_refs_its_caller_is_served(model):
         )
     }
     assert listed[ids["term"]]["ref_count"] == 1
+
+
+async def _listed(term_id: int) -> dict:
+    terms = await glossary_router.list_terms(
+        _REQUEST, q=None, include_deprecated=True, domains=None
+    )
+    return next(t for t in terms if t["id"] == term_id)
+
+
+async def test_the_term_list_names_only_a_grounding_its_caller_is_served(model):
+    """REQ-2277 (amended 2026-12-23): the list says what each term is grounded to."""
+    db, ids = model
+    async with db.acquire() as conn:
+        hidden = await glossary_repo.create_abstract_term(conn, "Pay", domains=set())
+        await glossary_repo.move_ref(conn, ids["payroll"], "salary", hidden)
+        loose = await glossary_repo.create_abstract_term(conn, "Loose", domains=set())
+    assert (await _listed(ids["term"]))["grounded_to"] == {
+        "table_id": ids["orders"],
+        "table_name": "orders",
+        "alias": None,
+        "domain_id": "sales",
+        "column_name": "id",
+        "column_alias": None,
+    }
+    assert (await _listed(hidden))["grounded_to"] is None
+    assert (await _listed(loose))["grounded_to"] is None
+
+
+async def test_the_term_list_names_a_class_by_its_table(model):
+    db, ids = model
+    async with db.acquire() as conn:
+        order = await glossary_repo.create_abstract_term(conn, "Order thing", domains=set())
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == ids["orders"])
+            .values(class_term_id=order)
+        )
+    grounded_to = (await _listed(order))["grounded_to"]
+    assert (grounded_to["table_name"], grounded_to["column_name"]) == ("orders", None)
+
+
+async def test_the_term_list_counts_every_relationship_but_a_rejected_one(model):
+    """REQ-2277 (amended 2026-12-23): either end, any type, as the term's detail lists them."""
+    db, ids = model
+    async with db.acquire() as conn:
+        others = [
+            await glossary_repo.create_abstract_term(conn, name, domains=set())
+            for name in ("A", "B", "C")
+        ]
+        await glossary_repo.add_edge(conn, ids["term"], others[0], "KIND_OF")
+        await glossary_repo.add_edge(conn, others[1], ids["term"], "RELATED_TO")
+        await conn.execute_core(
+            insert(glossary_term_edges).values(
+                from_term_id=ids["term"],
+                to_term_id=others[2],
+                rel_type="PART_OF",
+                status="rejected",
+            )
+        )
+    assert (await _listed(ids["term"]))["relationships"] == 2
+    assert (await _listed(others[0]))["relationships"] == 1
+    assert (await _listed(others[2]))["relationships"] == 0
 
 
 async def test_a_ref_the_caller_is_not_served_is_answered_as_missing(model):

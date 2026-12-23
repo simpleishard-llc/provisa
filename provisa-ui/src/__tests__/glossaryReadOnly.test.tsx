@@ -18,7 +18,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, within } from "../test-utils/render";
 import i18n from "../i18n";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import type { GlossaryTermDetail, GlossaryTermSummary } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
 const t = i18n.getFixedT("en");
 
@@ -54,7 +54,7 @@ import { fetchGlossaryTerm, listGlossaryTerms } from "../api/glossary";
 const mockList = vi.mocked(listGlossaryTerms);
 const mockFetchTerm = vi.mocked(fetchGlossaryTerm);
 
-const REVENUE: GlossaryTermSummary = {
+const REVENUE: ListedGlossaryTerm = {
   id: 1,
   name: "Revenue",
   definition: "Money in.",
@@ -65,6 +65,8 @@ const REVENUE: GlossaryTermSummary = {
   table_count: 0,
   identity_gap: false,
   related_to: 0,
+  grounded_to: null,
+  relationships: 0,
   findings: 0,
   status: "approved",
   status_reason: null,
@@ -76,7 +78,7 @@ const REVENUE: GlossaryTermSummary = {
   agent_visible: true,
   domains: [],
 };
-const CHURN: GlossaryTermSummary = {
+const CHURN: ListedGlossaryTerm = {
   ...REVENUE,
   id: 2,
   name: "Churn",

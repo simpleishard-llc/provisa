@@ -16,7 +16,7 @@
 // a list and a detail panel that does not, fails here.
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const SRC = join(__dirname, "..", "..", "..");
@@ -38,7 +38,7 @@ function code(path: string): string {
     .replace(/(^|[^:])\/\/.*$/gm, "$1");
 }
 
-// A hook that opens the page's detail for another file, which renders the notice.
+// A hook that opens the page's detail for another file, which lays the page out and renders the notice.
 const NOTICE_IN: Record<string, string> = {
   [join("components", "admin", "useGlossaryPanel.ts")]: join(
     "components",
@@ -108,6 +108,14 @@ describe("every list beside a detail shows only an item the list shows (REQ-2277
       expect(body).not.toMatch(/useDetailParam\(|useUrlFilter\(|matchesQuery\(|<FilterInput/);
       return;
     }
+    // A page whose hook opens its detail is held through that hook, which is a case of its own.
+    const hook = Object.keys(NOTICE_IN).find((file) => NOTICE_IN[file] === rel);
+    if (hook !== undefined) {
+      expect(withDetail).toContain(hook);
+      expect(body).toContain(`${basename(hook, ".ts")}(`);
+      expect(body).toMatch(/outOfList=\{/);
+      return;
+    }
     // Its detail is gated by the list shown.
     expect(body).toContain("useRememberedDetail(");
     // And the item a link names that the list leaves out is said above the list.
@@ -115,7 +123,7 @@ describe("every list beside a detail shows only an item the list shows (REQ-2277
     expect(notice).toMatch(/outOfList=\{/);
     if (NOTICE_IN[rel] !== undefined) {
       expect(body).toContain("outOfList");
-      expect(notice).toContain("<DetailOutOfList");
+      expect(notice).toMatch(/<(DetailOutOfList|SplitPane)\b/);
     }
   });
 
