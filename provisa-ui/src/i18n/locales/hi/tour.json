@@ -2144,7 +2144,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "GLEIF के अनुसार मूल कंपनियाँ",
-        "description": "<strong>CONSOLIDATED_BY</strong> हर GLEIF संस्था को उस संस्था से जोड़ता है जो उसे सीधे समेकित करती है, सहायक के LEI से मूल के LEI तक। इसका प्रकार पदानुक्रम है: HSBC Bank USA, HSBC USA Inc. और दो होल्डिंग कंपनियों से होते हुए HSBC Holdings plc तक जाता है।"
+        "description": "<strong>CHILD_OF</strong> हर GLEIF संस्था को उस संस्था से जोड़ता है जो उसे सीधे समेकित करती है, सहायक के LEI से मूल के LEI तक। इसका प्रकार पदानुक्रम है: HSBC Bank USA, HSBC USA Inc. और दो होल्डिंग कंपनियों से होते हुए HSBC Holdings plc तक जाता है।"
       },
       "realcustomersGlobalId": {
         "title": "LEI, एक वैश्विक पहचानकर्ता",

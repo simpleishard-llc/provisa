@@ -15,10 +15,9 @@ over a GLEIF-shaped reference domain registered as ordinary tables.
   entity's term as an identifier (kind ``lei``) and a name (amended 2026-12-01);
 * level 2: a table of relationship records (child, parent, kind) whose ``child`` is grounded as an
   identifier too, and whose registered relationship ``parent`` -> level 1's ``lei`` is
-  hierarchical (REQ-2371). REQ-2281 rules 2 and 3 (amended 2026-12-03): a steward confirms the
-  PART_OF term edge from level 2's class term to level 1's (the parent is the one side) with the
-  alias ``CHILD_OF``; both class terms are kinds of lei, so the edge rolls up to the lei entity
-  and every row states ``CHILD_OF`` from child to parent.
+  hierarchical (REQ-2371). REQ-2281 (amended 2026-12-23): both its ends resolve to the lei entity,
+  so it is an entity edge by itself, under its own name, and every row states ``CHILD_OF`` from
+  child to parent. No term edge is confirmed.
 
 When the edges are built:
 
@@ -263,8 +262,7 @@ def _confirm(boot, sources: list[tuple[int, str, str, str | None]]) -> None:
 @pytest.fixture(scope="module")
 def graph(server):
     """Entity lei, fed by level 1's LEI and name and level 2's child; level 2's parent
-    relationship, hierarchical, under the confirmed PART_OF term edge level 2 -> level 1 aliased
-    CHILD_OF; hubs and edges built."""
+    relationship, hierarchical, CHILD_OF; hubs and edges built."""
     term = _steward(
         server,
         "POST",
@@ -294,14 +292,6 @@ def graph(server):
             (tables["level1"], "legal_name", "name", None),
             (tables["level2"], "child", "identifier", "lei"),
         ],
-    )
-    # REQ-2281 rules 2 and 3: the term edge the hierarchical relationship's kind gives, confirmed
-    # by the steward stating it with its alias.
-    _steward(
-        server,
-        "POST",
-        f"/admin/glossary/terms/{class_term_ids['level2']}/edges",
-        {"to_term_id": class_term_ids["level1"], "rel_type": "PART_OF", "alias": "CHILD_OF"},
     )
     assert _steward(server, "POST", "/admin/entities", {"term_id": term["id"]}) == {"name": "lei"}
     assert _steward(server, "POST", "/admin/entities/lei/refresh")["scan"]["state"] == "built"

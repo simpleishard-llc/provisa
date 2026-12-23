@@ -2144,7 +2144,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "GLEIF 中的母公司",
-        "description": "<strong>CONSOLIDATED_BY</strong> 将每个 GLEIF 实体连接到直接合并它的实体，从子公司的 LEI 到母公司的 LEI。其类型为层级：HSBC Bank USA 经由 HSBC USA Inc. 和两家控股公司上溯至 HSBC Holdings plc。"
+        "description": "<strong>CHILD_OF</strong> 将每个 GLEIF 实体连接到直接合并它的实体，从子公司的 LEI 到母公司的 LEI。其类型为层级：HSBC Bank USA 经由 HSBC USA Inc. 和两家控股公司上溯至 HSBC Holdings plc。"
       },
       "realcustomersGlobalId": {
         "title": "LEI，全球标识符",

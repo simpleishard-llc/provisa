@@ -17,11 +17,11 @@ resolves to one: its own table holds a grounding that does (``edge_derivation.RO
 is a domain's library sections table and the domain's library documents table holds one, each
 section naming its document by ``document_id``.
 
-TYPES. MENTIONS is reserved: it comes from no term edge, and no term edge takes it as its alias. It
+TYPES. MENTIONS is reserved: a text scan states it, never a table relationship. It
 relates each document entity to each entity its texts were found to mention
 (``entity_text_edges``, the model's record of a scan), so a pair of entities is served once a
 mention between them is found. The edges themselves are built with the declared ones
-(``graph.mention_statements``). Nothing here proposes a term edge.
+(``graph.mention_statements``).
 """
 
 # Requirements: REQ-2281, REQ-2282
@@ -163,7 +163,7 @@ async def stating_mentions(conn: "Connection") -> list[dict]:
 
 @once
 async def stating(conn: "Connection") -> list[dict]:
-    """Everything that states entity edges: the relationships under a confirmed term edge
+    """Everything that states entity edges: the table relationships
     (``edge_derivation.stating_relationships``) and the document texts."""
     from provisa.entities import edge_derivation
 
@@ -171,7 +171,7 @@ async def stating(conn: "Connection") -> list[dict]:
 
 
 async def in_force(conn: "Connection") -> list[EdgeType]:
-    """Every type entity edges are served under: the term edges' (``edge_derivation.in_force``)
+    """Every type entity edges are served under: the relationships' (``edge_derivation.in_force``)
     and MENTIONS, by its pairs of entities."""
     from provisa.entities import edge_derivation
 

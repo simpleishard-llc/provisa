@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -203,7 +204,7 @@ def edge_table(domain_id: str) -> ServedTable:
         primary=None,
         description=(
             f"Domain {domain_id}'s entity edges: each relationship its tables state between two "
-            "hub rows, typed by its confirmed term edge, with a score and its source row, and each "
+            "hub rows, typed by that relationship, with a score and its source row, and each "
             "mention its documents' texts make of a hub row, with its span and spelling"
         ),
     )
@@ -304,16 +305,20 @@ def edge_relationship_id(type_name: str, domain_id: str, from_entity: str, to_en
     return f"entity-edge:{type_name}:{from_entity}:{to_entity}:{domain_id}"
 
 
-def edge_field_name(type_name: str, domain_id: str, to_entity: str) -> str:
+def edge_field_name(
+    type_name: str, domain_id: str, to_entity: str, *, several: bool = False
+) -> str:
     """The GraphQL (and gRPC) field a domain's edges of one type are served under on their from
     hub: the type's field qualified by the domain, as the domain's edge table is
     (``<domain>_entity_edges``, REQ-2281 amended 2026-12-01), so two domains stating one type
     between the same entities are two fields of the hub, never one name taken twice. Cypher walks
     both under the type's one name (REQ-2281 rule 3). A document entity mentions any number of
-    entities (rule 13), so a MENTIONS field also names the entity it reaches."""
+    entities (rule 13), so a MENTIONS field also names the entity it reaches, as does the field of a
+    type reaching ``several`` entities from one hub (a relationship whose end resolves to an entity
+    and to the broader one it is a kind of)."""
     from provisa.entities.graph import MENTIONS
 
-    named = f"{type_name}_{to_entity}" if type_name == MENTIONS else type_name
+    named = f"{type_name}_{to_entity}" if several or type_name == MENTIONS else type_name
     return junction_field_name(
         "column",
         "one-to-many",
@@ -331,8 +336,8 @@ def edge_relationships(
     """The relationships each domain's edge table yields (REQ-2281, amended 2026-11-30): per
     domain and type it states (``mention_edges.stating`` rows: a name and its from and to
     entities), a relationship from the type's from hub to its to hub through the domain's edge
-    table, discriminated by ``type`` and served under the type's name (REQ-2281 rule 3: a term
-    edge's alias, else its type). Cypher walks it either way under that one name. A reader walks
+    table, discriminated by ``type`` and served under the type's name (REQ-2281 rule 3: its table
+    relationship's). Cypher walks it either way under that one name. A reader walks
     an edge only by reading that domain's edge table. ``ids`` are the registered views' ids
     (:func:`served_ids`); a view not registered yields nothing."""
     from provisa.entities.relationships import GeneratedRelationship
@@ -349,6 +354,7 @@ def edge_relationships(
         edge_id = ids.get((EDGES, domain_id))
         if edge_id is None:
             continue
+        reached = Counter((name, from_entity) for name, from_entity, _ in stated[domain_id])
         for name, from_entity, to_entity in sorted(stated[domain_id]):
             if from_entity not in named or to_entity not in named:
                 continue
@@ -369,7 +375,9 @@ def edge_relationships(
                 alias=name,
                 cardinality="one-to-many",
                 via_label_source="column",
-                graphql_alias=edge_field_name(name, domain_id, to_entity),
+                graphql_alias=edge_field_name(
+                    name, domain_id, to_entity, several=reached[(name, from_entity)] > 1
+                ),
             )
             rels.append(
                 rel.as_row(

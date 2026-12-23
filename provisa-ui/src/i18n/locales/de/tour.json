@@ -2144,7 +2144,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "Die Muttergesellschaften laut GLEIF",
-        "description": "<strong>CONSOLIDATED_BY</strong> verbindet jede GLEIF-Einheit mit der Einheit, die sie direkt konsolidiert, vom LEI des Kindes zum LEI der Mutter. Die Art ist Hierarchie: HSBC Bank USA führt über HSBC USA Inc. und zwei Holdinggesellschaften zu HSBC Holdings plc."
+        "description": "<strong>CHILD_OF</strong> verbindet jede GLEIF-Einheit mit der Einheit, die sie direkt konsolidiert, vom LEI des Kindes zum LEI der Mutter. Die Art ist Hierarchie: HSBC Bank USA führt über HSBC USA Inc. und zwei Holdinggesellschaften zu HSBC Holdings plc."
       },
       "realcustomersGlobalId": {
         "title": "Der LEI, ein globaler Identifikator",

@@ -2146,7 +2146,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "Материнские компании по GLEIF",
-        "description": "<strong>CONSOLIDATED_BY</strong> связывает каждое юрлицо GLEIF с юрлицом, которое его напрямую консолидирует, от LEI дочерней компании к LEI материнской. Вид связи — иерархия: HSBC Bank USA поднимается через HSBC USA Inc. и две холдинговые компании к HSBC Holdings plc."
+        "description": "<strong>CHILD_OF</strong> связывает каждое юрлицо GLEIF с юрлицом, которое его напрямую консолидирует, от LEI дочерней компании к LEI материнской. Вид связи — иерархия: HSBC Bank USA поднимается через HSBC USA Inc. и две холдинговые компании к HSBC Holdings plc."
       },
       "realcustomersGlobalId": {
         "title": "LEI — глобальный идентификатор",

@@ -12246,7 +12246,7 @@
   "it/tour.json::tour.steps.realcustomersEntity.title": "The entity: customer",
   "it/tour.json::tour.steps.realcustomersEntityGraph.description": "Each CRM record and the customer it resolves to, as a graph: each record meets its own customer node, the one it shares with its billing account.",
   "it/tour.json::tour.steps.realcustomersEntityGraph.title": "Records to customers",
-  "it/tour.json::tour.steps.realcustomersGleifHierarchy.description": "<strong>CONSOLIDATED_BY</strong> joins each GLEIF entity to the entity that directly consolidates it, child LEI to parent LEI. Its kind is hierarchy: HSBC Bank USA rolls up through HSBC USA Inc. and two holding companies to HSBC Holdings plc.",
+  "it/tour.json::tour.steps.realcustomersGleifHierarchy.description": "<strong>CHILD_OF</strong> joins each GLEIF entity to the entity that directly consolidates it, child LEI to parent LEI. Its kind is hierarchy: HSBC Bank USA rolls up through HSBC USA Inc. and two holding companies to HSBC Holdings plc.",
   "it/tour.json::tour.steps.realcustomersGleifHierarchy.title": "GLEIF's parents",
   "it/tour.json::tour.steps.realcustomersGlobalId.description": "The CRM's <strong>lei</strong> and GLEIF's are one identifier: a record carrying an LEI joins GLEIF's record of the company exactly, before any name is compared. GLEIF's legal name is the authoritative name, and GLEIF's parents give the customers a hierarchy, <strong>CHILD_OF</strong>.",
   "it/tour.json::tour.steps.realcustomersGlobalId.title": "The LEI, a global identifier",
