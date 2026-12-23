@@ -190,7 +190,7 @@ def _result_of(stmt, empty):
     if str(stmt).startswith(
         (
             "SELECT registered_tables.id, registered_tables.unique_constraints",
-            "SELECT registered_tables.id, registered_tables.view_sql",
+            "SELECT registered_tables.id, registered_tables.view_sql, registered_tables.domain_id \nFROM",
         )
     ):
         # class_identifiers.table_identifiers_of: it declares no unique constraint either

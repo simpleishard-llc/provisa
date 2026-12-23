@@ -112,7 +112,7 @@ class _Conn:
         identified = str(stmt).startswith(
             (
                 "SELECT registered_tables.id, registered_tables.unique_constraints",
-                "SELECT registered_tables.id, registered_tables.view_sql",
+                "SELECT registered_tables.id, registered_tables.view_sql, registered_tables.domain_id \nFROM",
             )
         )
         own = [

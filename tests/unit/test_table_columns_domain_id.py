@@ -71,7 +71,7 @@ class _FakeConn:
         if text.startswith(
             (
                 "SELECT registered_tables.id, registered_tables.unique_constraints",
-                "SELECT registered_tables.id, registered_tables.view_sql",
+                "SELECT registered_tables.id, registered_tables.view_sql, registered_tables.domain_id \nFROM",
             )
         ):
             # the saved table's identifiers (class_identifiers.table_identifiers_of): it declares
