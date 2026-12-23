@@ -387,6 +387,21 @@ class SourceDeleteRefused(Exception):
         super().__init__(message)
 
 
+async def _retire_held_logs(
+    conn: "Connection", source_id: str, reason: str | None
+) -> None:  # REQ-2451
+    """Retire the tables of the logs ``source_id`` holds: a source's own log goes with it, and is
+    read no more. One that other objects read stops the source's deletion, named by them."""
+    from provisa.core.repositories import table as table_repo
+    from provisa.logs.held import tables
+
+    for row in (await tables(conn, source_id)).values():
+        try:
+            await table_repo.delete(conn, row["id"], reason=reason)
+        except table_repo.TableDeleteRefused as refused:
+            raise SourceDeleteRefused(source_id, "dependents", refused.dependents) from refused
+
+
 async def delete(  # REQ-014, REQ-1918, REQ-2248
     conn: "Connection", source_id: str, *, reason: str | None = None
 ) -> bool:
@@ -409,6 +424,7 @@ async def delete(  # REQ-014, REQ-1918, REQ-2248
             return False
         if source_id in BUILT_IN_SOURCE_IDS:
             raise SourceDeleteRefused(source_id, "system")
+        await _retire_held_logs(conn, source_id, reason)
         await admit_delete(
             conn, ref, lambda blocking: SourceDeleteRefused(source_id, "dependents", blocking)
         )

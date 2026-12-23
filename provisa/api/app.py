@@ -3999,6 +3999,11 @@ async def _rebuild_schemas_impl(
         from provisa.reference_library.domain_tables import sync as _sync_library_tables
 
         await _sync_library_tables(cast("Connection", _names_conn))
+        # REQ-2451: the log a registered source holds is one more of its tables, registered here,
+        # so one switched on by a save, a configuration or another worker is served as it stands.
+        from provisa.logs.held import sync as _sync_held_logs
+
+        await _sync_held_logs(cast("Connection", _names_conn))
         # REQ-2281 (amended 2026-12-01): each entity's hub and values view, and each domain's link
         # and edge view, registered as the model now declares them. Before the stamp read for the
         # same reason: a registration advances it, and a build loaded at the stamp before its own

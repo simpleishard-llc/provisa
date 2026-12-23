@@ -88,6 +88,7 @@ import { sparqlCredentials, sparqlMappingJson } from "./sources/sparqlReasoner";
 import { GOOGLE_WORKSPACE, gwMapping } from "./sources/googleWorkspace";
 import { MICROSOFT_365, m365Mapping } from "./sources/microsoft365";
 import { LOGS, logsMapping } from "./sources/logs";
+import { holdsLog, mappingWithHeldLog } from "./sources/heldLog";
 import { COSMOSDB, cosmosHints } from "./sources/cosmosdb";
 import { JDBC_SOURCE, jdbcSourceHints } from "./sources/jdbcSource";
 import { ODATA_SOURCE, odataMappingJson } from "./sources/odataSource";
@@ -586,6 +587,7 @@ export function SourcesPage() {
       port: getDefaultPort(type),
       description: "",
       changeSignal,
+      log: undefined, // REQ-2451: another type's log is read by other settings
       ...(offered ? connectorFormValues(offered) : {}),
     };
     // REQ-1923: Wikidata fills its endpoint and scheduled replication.
@@ -834,6 +836,7 @@ export function SourcesPage() {
         cacheEnabled: _ce,
         replicate: _rep,
         region: _region, // REQ-1921: saved on its own (setSourceRegion)
+        log: heldLog, // REQ-2451: saved in the source's mapping
         ...coreForm
       } = heldForm;
       // Warehouse-specific extras that host/port/database/username/password can't carry
@@ -999,7 +1002,13 @@ export function SourcesPage() {
                                           ? JSON.stringify(
                                               hiveMapping(form.type, authType, authFields),
                                             )
-                                          : undefined;
+                                          : holdsLog(form.type) // REQ-2451
+                                            ? mappingWithHeldLog(
+                                                form.type,
+                                                editingSourceId ? editingSourceMappingJson : null,
+                                                heldLog,
+                                              )
+                                            : undefined;
       const sourcePayload = {
         ...coreForm,
         ...authCredentials,
@@ -1427,6 +1436,10 @@ export function SourcesPage() {
     // A source read is a registered source, as one being edited is.
     editingSourceId: editingSourceId ?? (showForm ? null : readSeeded),
     takenSourceIds: new Set(sources.map((s) => s.id)),
+    onLogAttached: () => {
+      handleCancelForm(); // the source is no longer as the form holds it
+      load();
+    },
     cdc,
     setCdc,
     domainsEnabled,

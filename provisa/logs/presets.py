@@ -24,6 +24,10 @@ class FilePreset:
     name: str
     version: str
     kind: LogKind
+    #: The type of the source whose server writes it.
+    source_type: str
+    #: How often the log is looked at for new records, where its table says nothing else.
+    every: timedelta
     #: (what a file name holds, the format): the first that is in the glob's last part.
     endings: tuple[tuple[str, str], ...]
     #: Per format, the common view's values by the format's columns; a value whose column the
@@ -54,6 +58,8 @@ class SourcePreset:
     kind: LogKind
     #: The type of the source that holds it.
     source_type: str
+    #: How often the log is looked at for new rows, where its table says nothing else.
+    every: timedelta
     catalog: str
     schema: str
     table: str
@@ -93,6 +99,8 @@ POSTGRESQL = FilePreset(
     name="postgresql",
     version="1",
     kind="query",
+    source_type="postgresql",
+    every=timedelta(minutes=5),
     endings=(
         (".csv", "postgresql_csvlog"),
         (".json", "postgresql_jsonlog"),
@@ -136,6 +144,8 @@ SNOWFLAKE = SourcePreset(
     version="1",
     kind="query",
     source_type="snowflake",
+    # Each look resumes a warehouse, and a row takes up to 45 minutes to arrive.
+    every=timedelta(hours=1),
     catalog="SNOWFLAKE",
     schema="ACCOUNT_USAGE",
     table="QUERY_HISTORY",
@@ -170,6 +180,11 @@ SNOWFLAKE = SourcePreset(
 PRESETS: dict[str, FilePreset | SourcePreset] = {p.name: p for p in (POSTGRESQL, SNOWFLAKE)}
 
 
+def held_presets(source_type: str) -> dict[str, FilePreset | SourcePreset]:
+    """The logs a source of ``source_type`` may hold, one of each kind it keeps, by kind."""
+    return {p.kind: p for p in PRESETS.values() if p.source_type == source_type}
+
+
 def preset_catalog() -> list[dict[str, Any]]:
     """The presets a log may name, for a form: what each reads, and what it asks for."""
     return [
@@ -178,7 +193,9 @@ def preset_catalog() -> list[dict[str, Any]]:
             "version": p.version,
             "kind": p.kind,
             "formats": list(p.formats) if isinstance(p, FilePreset) else [],
-            "source_type": p.source_type if isinstance(p, SourcePreset) else None,
+            "source_type": p.source_type,
+            #: Read from files, on its own source or as a Logs source, or over its source alone.
+            "files": isinstance(p, FilePreset),
             "credential": list(p.credential_settings) if isinstance(p, SourcePreset) else [],
         }
         for p in PRESETS.values()

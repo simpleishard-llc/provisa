@@ -26,6 +26,7 @@ import { sparqlCredentialFromSource, sparqlFieldsFromMapping } from "./sparqlRea
 import { GOOGLE_WORKSPACE, gwFieldsFromMapping } from "./googleWorkspace";
 import { MICROSOFT_365, m365FieldsFromMapping } from "./microsoft365";
 import { LOGS, logsFieldsFromMapping } from "./logs";
+import { heldLogFields, holdsLog } from "./heldLog";
 import { COSMOSDB, cosmosFieldsFromHints } from "./cosmosdb";
 import { JDBC_SOURCE, jdbcSourceHints } from "./jdbcSource";
 import { ODATA_SOURCE, odataSeed } from "./odataSource";
@@ -303,6 +304,7 @@ export function seedSource(s: Source, govdataCatalog: GovdataSubjectCatalog | nu
       path: s.type === "files" ? parseFilesPath(s.path ?? "").path : (s.path ?? ""),
       allowedDomains: (s.allowedDomains ?? []).join(", "),
       description: s.description ?? "",
+      ...(holdsLog(uiType(s.type)) && { log: heldLogFields(s.mappingJson) }), // REQ-2451
     },
     filesTransport: s.type === "files" ? parseFilesPath(s.path ?? "").transport : "file://",
     cdc: s.cdc

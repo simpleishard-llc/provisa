@@ -1782,6 +1782,13 @@ mutation StageKaggleDataset($token: String!, $owner: String!, $ref: String!, $id
   }
 }
 
+# REQ-2451: the log a Logs source reads becomes the log of the registered source it describes.
+mutation AttachLog($sourceId: String!, $logsSourceId: String!) {
+  attachLog(sourceId: $sourceId, logsSourceId: $logsSourceId) {
+    ...MutationResult
+  }
+}
+
 mutation RefreshKaggleSource($sourceId: String!) {
   refreshKaggleSource(sourceId: $sourceId) {
     ...MutationResult

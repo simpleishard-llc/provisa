@@ -149,7 +149,9 @@ async def _model_row(state: Any, key: ReplicaKey) -> tuple[Any, Any, list[Any]]:
     )
     if source is None or table is None:
         raise ReplicaTableGone(key)
-    return source, table, sources
+    from provisa.logs.held import reading
+
+    return reading(source, table), table, sources  # REQ-2451
 
 
 class _EngineReached:

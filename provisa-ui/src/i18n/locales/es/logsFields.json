@@ -85,17 +85,18 @@
       "snort_fast": "Snort alert (fast)"
     },
     "formatByName": "Según el nombre del archivo",
-    "name": "Nombre",
-    "nameHint": "El nombre de la tabla del registro.",
-    "newLog": "Registro nuevo",
-    "addLog": "Registro",
-    "removeLog": "Quitar este registro",
     "preset": "Registro",
     "presetHelp": "Un registro que Provisa conoce: su formato o tabla, y qué columnas indican qué se ejecutó, cuándo y quién lo hizo. Elija la primera opción para cualquier otro registro.",
-    "via": "Leer mediante",
-    "viaHelp": "El origen registrado que guarda este registro. Se lee por la conexión de ese origen y con su inicio de sesión.",
     "describes": "Describe",
-    "describesHelp": "El origen registrado cuya actividad recoge el registro. Las tablas que nombran sus sentencias son de ese origen.",
+    "describesHelp": "El id de la base de datos a la que pertenece el registro. Cuando se registre una fuente con este id, se le ofrecerá el registro con sus filas.",
+    "heldNote": "El registro de una fuente registrada se activa desde esa fuente:",
+    "heldLink": "Fuentes",
+    "ownLog": "Leer el registro de sentencias de esta fuente",
+    "ownLogHelp": "Qué se ejecutó en esta fuente, cuándo y quién lo hizo, como una tabla propia. Al desactivarlo, las filas ya leídas se conservan.",
+    "neverRead": "{{table}}: aún sin leer",
+    "lastRead": "{{table}}: {{rows}} filas, última lectura {{at}}",
+    "offer": "La fuente {{source}} lee el registro de esta base de datos. Adjunte el registro a esta fuente para conservar su tabla, sus filas y su posición de lectura.",
+    "attach": "Adjuntar el registro",
     "linePrefix": "Prefijo de línea",
     "linePrefixHelp": "El log_line_prefix del servidor, para sus archivos de registro sin formato; déjelo vacío para el valor predeterminado de PostgreSQL.",
     "ownLogin": "Usar un inicio de sesión propio para este registro",
@@ -107,8 +108,7 @@
     "role": "Rol",
     "presets": {
       "none": "Otro: elija su formato",
-      "postgresql": "Registro de sentencias de PostgreSQL",
-      "snowflake": "Historial de consultas de Snowflake"
+      "postgresql": "Registro de sentencias de PostgreSQL"
     }
   }
 }

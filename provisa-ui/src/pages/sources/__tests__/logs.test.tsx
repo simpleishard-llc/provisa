@@ -9,7 +9,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { fireEvent, renderInForm, screen, waitFor } from "../../../test-utils/render";
+import { fireEvent, renderInForm, screen, waitFor, within } from "../../../test-utils/render";
 import { LogsFields } from "../LogsFields";
 import { SOURCE_TYPES } from "../constants";
 import { logsFieldsFromMapping, logsMapping, logsMissing, type LogFieldsOf } from "../logs";
@@ -26,10 +26,17 @@ const PRESETS = [
   {
     name: "postgresql",
     formats: ["postgresql_stderr", "postgresql_csvlog"],
-    source_type: null,
+    source_type: "postgresql",
+    files: true,
     credential: [],
   },
-  { name: "snowflake", formats: [], source_type: "snowflake", credential: ["warehouse", "role"] },
+  {
+    name: "snowflake",
+    formats: [],
+    source_type: "snowflake",
+    files: false,
+    credential: ["warehouse", "role"],
+  },
 ];
 const CATALOG = { formats: FORMATS, presets: PRESETS };
 
@@ -143,11 +150,11 @@ describe("LogsFields", () => {
       vi.fn(() => answer(CATALOG)),
     );
     const { rerender } = renderInForm(
-      <LogsFields sourceId="usage" fields={{ logs_format: "jsonl" }} setFields={vi.fn()} />,
+      <LogsFields fields={{ logs_format: "jsonl" }} setFields={vi.fn()} />,
     );
     expect(screen.getByTestId("logs-glob")).toBeInTheDocument();
     expect(screen.queryByTestId("logs-pattern")).not.toBeInTheDocument();
-    rerender(<LogsFields sourceId="usage" fields={{ logs_format: "regex" }} setFields={vi.fn()} />);
+    rerender(<LogsFields fields={{ logs_format: "regex" }} setFields={vi.fn()} />);
     expect(screen.getByTestId("logs-pattern")).toBeInTheDocument();
     expect(screen.getByTestId("logs-record-start")).toBeInTheDocument();
   });
@@ -159,7 +166,6 @@ describe("LogsFields", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderInForm(
       <LogsFields
-        sourceId="usage"
         fields={{ logs_glob: "/var/log/system.log*", logs_format: "rfc3164" }}
         setFields={vi.fn()}
       />,
@@ -199,7 +205,6 @@ describe("LogsFields", () => {
     );
     renderInForm(
       <LogsFields
-        sourceId="usage"
         fields={{ logs_glob: "/etc/*.log", logs_format: "rfc3164" }}
         setFields={vi.fn()}
       />,
@@ -217,45 +222,24 @@ describe("LogsFields", () => {
       "fetch",
       vi.fn(() => answer(CATALOG)),
     );
-    renderInForm(
-      <LogsFields sourceId="usage" fields={{ logs_glob: "/var/log/x" }} setFields={vi.fn()} />,
-    );
+    renderInForm(<LogsFields fields={{ logs_glob: "/var/log/x" }} setFields={vi.fn()} />);
     expect(screen.getByTestId("logs-preview")).toBeDisabled();
   });
 });
 
-describe("a source of many logs (REQ-2451)", () => {
-  const MANY = {
-    logs: [
-      {
-        name: "orders_log",
-        preset: "postgresql",
-        glob: "/var/log/postgresql/*.log",
-        describes: "orders-pg",
-        line_prefix: "%m [%p] %u@%d ",
-      },
-      {
-        name: "warehouse_log",
-        preset: "snowflake",
-        via: "warehouse",
-        describes: "warehouse",
-        credential: { username: "LOG_READER", password: "${secret:SF_LOGS}", role: "AUDITOR" },
-      },
-      {
-        name: "app",
-        glob: "/var/log/app.log",
-        format: "jsonl",
-        kind: "usage",
-        mapping: { x: "y" },
-      },
-    ],
+describe("a Logs source's one log (REQ-2451)", () => {
+  const BILLING = {
+    preset: "postgresql",
+    glob: "/var/log/postgresql/*.log",
+    describes: "billing",
+    line_prefix: "%m [%p] %u@%d ",
   };
 
   let saved: LogFieldsOf;
   function Form({ mapping }: { mapping: object }) {
     const [fields, setFields] = useState(logsFieldsFromMapping(JSON.stringify(mapping)));
     saved = fields;
-    return <LogsFields sourceId="usage" fields={fields} setFields={setFields} />;
+    return <LogsFields fields={fields} setFields={setFields} />;
   }
   const open = async (mapping: object) => {
     vi.stubGlobal(
@@ -264,75 +248,60 @@ describe("a source of many logs (REQ-2451)", () => {
     );
     renderInForm(<Form mapping={mapping} />);
     await waitFor(() => expect(fetch).toHaveBeenCalled());
-    await screen.findAllByTestId(/^logs-(\d-)?preset$/);
+    await screen.findByTestId("logs-preset");
   };
 
   it("is saved as it was opened, with what the form has no field for", () => {
-    expect(logsMapping(logsFieldsFromMapping(JSON.stringify(MANY)))).toEqual(MANY);
-    const single = { glob: "/var/log/x", format: "jsonl" };
-    expect(logsMapping(logsFieldsFromMapping(JSON.stringify(single)))).toEqual(single);
+    for (const mapping of [
+      BILLING,
+      { glob: "/var/log/x", format: "jsonl" },
+      { glob: "/var/log/x", format: "jsonl", kind: "usage", mapping: { x: "y" } },
+    ])
+      expect(logsMapping(logsFieldsFromMapping(JSON.stringify(mapping)))).toEqual(mapping);
   });
 
-  it("gives the first log the source's name when a second is added", async () => {
+  it("offers no list and no other source to read through", async () => {
     await open({ glob: "/var/log/x", format: "jsonl" });
-    expect(screen.queryByTestId("logs-0-name")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("logs-add"));
-    fireEvent.change(screen.getByTestId("logs-1-name"), { target: { value: "web" } });
-    fireEvent.change(screen.getByTestId("logs-1-glob"), { target: { value: "/var/log/web" } });
-    expect(logsMapping(saved)).toEqual({
-      logs: [
-        { name: "usage", glob: "/var/log/x", format: "jsonl" },
-        { name: "web", glob: "/var/log/web", format: "" },
-      ],
-    });
-    fireEvent.click(screen.getByTestId("logs-0-remove"));
-    expect(screen.queryByTestId("logs-1-name")).not.toBeInTheDocument();
-    expect(screen.getByTestId("logs-0-name")).toHaveValue("web");
+    expect(screen.queryByTestId("logs-add")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("logs-name")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("logs-via")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("logs-preset"));
+    expect(await screen.findByText("PostgreSQL statement log")).toBeInTheDocument();
+    expect(screen.queryByText(/Snowflake/)).not.toBeInTheDocument();
   });
 
-  it("shows each log by what it is read from", async () => {
-    await open(MANY);
-    expect(screen.getByTestId("logs-0-glob")).toHaveValue("/var/log/postgresql/*.log");
-    expect(screen.getByTestId("logs-0-line-prefix")).toHaveValue("%m [%p] %u@%d ");
-    expect(screen.queryByTestId("logs-0-own-login")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("logs-1-glob")).not.toBeInTheDocument();
-    expect(screen.getByTestId("logs-1-via")).toHaveValue("warehouse");
-    expect(screen.getByTestId("logs-1-role")).toHaveValue("AUDITOR");
-    expect(screen.queryByTestId("logs-2-describes")).not.toBeInTheDocument();
+  it("says where the log of a registered source is switched on, and links there", async () => {
+    await open({ glob: "/var/log/x", format: "jsonl" });
+    const note = screen.getByTestId("logs-held-note");
+    expect(note).toHaveTextContent(
+      "The log of a registered source is switched on from that source",
+    );
+    const links = within(note).getAllByRole("link");
+    expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["orders-pg", "/sources?expanded=orders-pg&section=settings"],
+      ["warehouse", "/sources?expanded=warehouse&section=settings"],
+    ]);
   });
 
-  it("asks for no login until a separate one is wanted, and drops it when it is not", async () => {
-    await open({ preset: "snowflake", via: "warehouse", describes: "warehouse" });
-    expect(screen.queryByTestId("logs-username")).not.toBeInTheDocument();
-    expect(screen.getByTestId("logs-preview")).toBeEnabled();
-    fireEvent.click(screen.getByTestId("logs-own-login"));
+  it("describes a database that is not registered, by the id it will have", async () => {
+    await open(BILLING);
+    expect(screen.getByTestId("logs-describes")).toHaveValue("billing");
+    expect(screen.getByTestId("logs-line-prefix")).toHaveValue("%m [%p] %u@%d ");
+    fireEvent.change(screen.getByTestId("logs-describes"), { target: { value: "" } });
     expect(screen.getByTestId("logs-preview")).toBeDisabled();
-    fireEvent.change(screen.getByTestId("logs-username"), { target: { value: "LOG_READER" } });
-    fireEvent.change(screen.getByTestId("logs-password"), {
-      target: { value: "${secret:SF_LOGS}" },
-    });
-    expect(logsMapping(saved).credential).toEqual({
-      username: "LOG_READER",
-      password: "${secret:SF_LOGS}",
-    });
-    fireEvent.click(screen.getByTestId("logs-own-login"));
-    expect(logsMapping(saved)).toEqual({
-      preset: "snowflake",
-      via: "warehouse",
-      describes: "warehouse",
-    });
+    fireEvent.change(screen.getByTestId("logs-describes"), { target: { value: "ledger" } });
+    expect(logsMapping(saved)).toEqual({ ...BILLING, describes: "ledger" });
   });
 
   it("shows no log what another's preview found", async () => {
-    await open(MANY);
+    await open(BILLING);
     vi.stubGlobal(
       "fetch",
       vi.fn(() => answer(PREVIEW)),
     );
-    fireEvent.click(screen.getByTestId("logs-0-preview"));
-    await screen.findByTestId("logs-0-preview-result");
-    fireEvent.click(screen.getByTestId("logs-0-remove"));
-    expect(screen.getByTestId("logs-0-name")).toHaveValue("warehouse_log");
-    expect(screen.queryByTestId("logs-0-preview-result")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("logs-preview"));
+    await screen.findByTestId("logs-preview-result");
+    fireEvent.change(screen.getByTestId("logs-glob"), { target: { value: "/var/log/other" } });
+    expect(screen.queryByTestId("logs-preview-result")).not.toBeInTheDocument();
   });
 });

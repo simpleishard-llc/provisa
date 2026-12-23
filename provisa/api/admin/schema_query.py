@@ -3294,11 +3294,10 @@ async def _qdrant_columns(source_id: str, collection: str) -> list[AvailableColu
     ]
 
 
-async def _logs_columns(source_id: str, table_name: str) -> list[AvailableColumnType]:
-    """REQ-1996, REQ-2451: the columns of one log's table: the row's own (its file, offset, raw text and parse
-    error), its format's -- from the files' first lines for a format whose records name their
-    own fields -- and its landing stamp. The file and offset are its key. A log a
-    registered source keeps has its preset's columns and key."""
+async def _logs_columns(source_id: str) -> list[AvailableColumnType]:
+    """REQ-1996: the columns of a Logs source's table: the row's own (its file, offset, raw text and
+    parse error), its format's -- from the files' first lines for a format whose records name
+    their own fields -- and its landing stamp. The file and offset are its key."""
     import asyncio as _asyncio
 
     from provisa.api.app import state
@@ -3309,7 +3308,7 @@ async def _logs_columns(source_id: str, table_name: str) -> list[AvailableColumn
     source = next((s for s in await registered_sources(state) if s.id == source_id), None)
     if source is None:
         raise LookupError(f"no Logs source {source_id!r} is registered")
-    settings = source_settings(source, table_name)
+    settings = source_settings(source)
     found = await _asyncio.to_thread(columns, settings)
     key = key_columns(settings)
     return [
@@ -3698,7 +3697,7 @@ async def _introspect_available_columns(
             for name, ir_type in landing_columns(table_name)
         ]
     if source_type == "logs":
-        return await _logs_columns(source_id, table_name)
+        return await _logs_columns(source_id)
     if source_type == "jira":
         return await _jira_columns(source_id, schema_name, table_name)
     if source_type == "quickbooks":
