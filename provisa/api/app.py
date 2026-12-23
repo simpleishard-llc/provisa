@@ -276,6 +276,7 @@ class AppState:
     _hot_refresh_task: LongLived | None = None
     _replica_hot_task: LongLived | None = None  # REQ-826: the Hot promotion evaluation
     _temp_keeper_task: LongLived | None = None  # REQ-1926: the keeper of sessions' temp tables
+    _replica_facts_task: LongLived | None = None  # REQ-2404: re-reads replica records
     _graph_session_task: LongLived | None = None  # REQ-2176: the sweep of graph sessions
     _resume_watch_task: LongLived | None = None  # REQ-2006: reconnects after a VM resume
     _term_scan_task: LongLived | None = None  # REQ-2179: the watch over document scans
@@ -5470,6 +5471,8 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
         await _stop_long_lived(state._term_scan_task)
     if state._temp_keeper_task:
         await _stop_long_lived(state._temp_keeper_task)
+    if state._replica_facts_task:
+        await _stop_long_lived(state._replica_facts_task)
     if state._request_rates_task:
         await _stop_long_lived(state._request_rates_task)
     if state.hot_manager is not None:

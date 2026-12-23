@@ -42,28 +42,31 @@ from provisa.observability import redaction_otel
 
 REPO = Path(__file__).resolve().parents[2]
 
-#: Batches and requests a batch of each probe run.
-BATCHES, REQUESTS = 7, 1000
+#: Rounds of the probe, and requests a batch of each.
+ROUNDS, REQUESTS = 15, 1000
 
-#: What tracing may add to a point lookup's CPU, as a share of the untraced lookup's own CPU in the
-#: probe (the stages, the request span's bookkeeping and the annotations with no SDK). The bound is
-#: a ratio of two runs on the same host, so the host's speed cancels out. Before the span recorder
-#: the SDK's span and its processing off the request path added 3.6 to 3.9 times the untraced
-#: lookup's CPU (51 µs on 13.4 µs, 2026-12-22); with it, about half of it.
-ADDED_CPU_BOUND = 1.0
+#: What a point lookup's CPU with its span recorded may be, as a share of the same lookup's with the
+#: OpenTelemetry SDK's span, which the recorder replaced: each round's batches run one after the
+#: other in one process, and the median round is what is bounded.
+#:
+#: The share was first taken of the untraced lookup, run in a process of its own before the traced
+#: one, and it failed with nothing changed (runs 51251251924 and 51257108081, 2026-12-23). A shared
+#: runner's CPU per request went from 25 to 51 µs between one process and the next, on a loop with
+#: no tracing in it too; and the untraced lookup, three no-op spans, is no measure of a host: the
+#: same code added 71 to 92% of it on an EPYC 9V45 and 107 to 118% on an EPYC 7B13, where its share
+#: of the SDK's lookup was 0.35 to 0.37 and 0.28 to 0.33.
+#:
+#: The bound is the first one (a traced lookup of twice the untraced one's CPU) as a share of the
+#: SDK's lookup, where it held: 0.37 to 0.42, median 0.39, on the EPYC 9V45. The SDK's spans are
+#: handed on by Provisa's own code too (``otel_setup._SpanHandoff``), so a change there moves what
+#: the share is of: the untraced lookup's figure is printed beside it.
+RECORDED_SHARE_BOUND = 0.39
 
 
-def _probe(mode: str) -> dict:
+def _probe() -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("OTEL_", "PROVISA_"))}
     done = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "tests.unit.otel_span_cost_probe",
-            mode,
-            str(BATCHES),
-            str(REQUESTS),
-        ],
+        [sys.executable, "-m", "tests.unit.otel_span_cost_probe", str(ROUNDS), str(REQUESTS)],
         cwd=REPO,
         env=env,
         capture_output=True,
@@ -75,18 +78,20 @@ def _probe(mode: str) -> dict:
 
 
 def test_a_traced_point_lookup_adds_cpu_within_the_bound_and_lands_every_trace():
-    off = _probe("off")
-    on = _probe("on")
-    untraced = statistics.median(off["cpu_us"])
-    traced = statistics.median(on["cpu_us"])
-    added = traced - untraced
-    print(f"untraced {untraced:.1f} µs, traced {traced:.1f} µs, added {added:.1f} µs a lookup")
-    assert added <= ADDED_CPU_BOUND * untraced, (
-        f"tracing added {added:.1f} µs of CPU to a {untraced:.1f} µs lookup "
-        f"(bound {ADDED_CPU_BOUND:.0%}): off {off['cpu_us']}, on {on['cpu_us']}"
+    cpu = _probe()
+    shares = [recorded / sdk for recorded, sdk in zip(cpu["recorded"], cpu["sdk"], strict=True)]
+    share = statistics.median(shares)
+    figures = ", ".join(
+        f"{way} {statistics.median(cpu[way]):.1f} µs" for way in ("recorded", "sdk", "untraced")
     )
-    # Every request's span is in the trace store: none was dropped (REQ-2442).
-    assert on["landed"] == (BATCHES + 1) * REQUESTS
+    print(f"a lookup: {figures}; recorded/sdk {share:.3f} ({min(shares):.3f}-{max(shares):.3f})")
+    assert share <= RECORDED_SHARE_BOUND, (
+        f"a lookup with its span recorded takes {share:.3f} of the CPU it takes with the SDK's "
+        f"(bound {RECORDED_SHARE_BOUND}): {figures}; {cpu}"
+    )
+    # Every request's span is in the trace store, whichever way it was recorded: none was dropped
+    # (REQ-2442). The warm-up is a round of its own.
+    assert cpu["landed"] == 2 * (ROUNDS + 1) * REQUESTS
 
 
 # ── The recorded span, where it goes ────────────────────────────────────────────────────────────
