@@ -104,6 +104,7 @@ class _Deployment:
                 "PROVISA_AUDIT_FAILURE_LEVEL": level,
             },
         )
+        base["sources"][0]["database"] = self.boot.database  # the launch's own, named by the boot
         self.boot.create_database()
         self.engine = sa.create_engine(self.boot.url, isolation_level="AUTOCOMMIT")
         try:
