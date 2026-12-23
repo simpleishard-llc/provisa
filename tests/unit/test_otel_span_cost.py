@@ -284,3 +284,61 @@ def test_recording_a_span_is_one_call_that_wakes_no_thread(recorded):
     took_us = (time.thread_time() - started) * 1000
     assert recorded[0].handed_on(10)
     assert took_us < 25, f"{took_us:.1f} µs a span"
+
+
+#: A run that sets up OTel (so the drain runs), then finalizes long enough for the drain's wait to
+#: end after the interpreter started finalizing: before the drain was stopped at exit, this run
+#: aborted with "FATAL: exception not rethrown" (exit -6) after every test passed, on Linux.
+_DRAINING_RUN = (
+    "tests/unit/test_otel_one_log_pipeline.py",
+    "tests/unit/test_client_redaction_marker.py",
+)
+
+
+def test_a_process_with_the_drain_running_exits_cleanly():
+    """The drain thread waits for spans outside the interpreter lock; the process stops it before
+    the interpreter finalizes, so its exit is a clean one, not an abort with a core dump."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OTEL_", "PROVISA_"))}
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:randomly",
+            "-p",
+            "no:xdist",
+            *_DRAINING_RUN,
+        ],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert done.returncode == 0, (done.stdout[-1500:], done.stderr[-1500:])
+
+
+@pytest.fixture
+def recorder_left_on():
+    """The recorder in use, as setup_otel leaves it for every later test in the process."""
+    sample = otel_compat._recorded_sample
+    otel_compat.use_span_recorder(1.0)
+    yield
+    otel_compat._recorded_sample = sample
+
+
+def test_a_test_reading_its_own_providers_request_spans_reads_them_with_the_recorder_left_on(
+    recorder_left_on, sdk_request_spans
+):
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    with otel_compat.request_span(provider.get_tracer("t"), "pgwire.query", transport="pgwire"):
+        pass
+    provider.shutdown()
+    assert [s.name for s in exporter.get_finished_spans()] == ["pgwire.query"]

@@ -202,7 +202,10 @@ class _SpanRecords:  # REQ-2442
     collector or support channel, when one is configured, is handed each span as an SDK span.
 
     The thread is started with the first recording (``start``), and again in a process forked from
-    one that had it."""
+    one that had it. It is stopped at the process's exit, before the interpreter finalizes: a thread
+    still waiting outside the interpreter lock then would return to an interpreter it can no longer
+    run in, which ends the thread by unwinding it through the recorder, and that aborts the
+    process."""
 
     def __init__(self) -> None:
         self._exports: _SpanExports | None = None
@@ -211,6 +214,8 @@ class _SpanRecords:  # REQ-2442
         self._pid: int | None = None
         self._waiting: list[Any] = []
         self._resource: Any = None
+        self._thread: Any = None
+        self._stopped = False
 
     def start(self, resource: Any, exports: "_SpanExports", buffer: "SpanBuffer | None") -> None:
         """Take the recorded spans from now on and hand them to ``exports`` and ``buffer``;
@@ -230,7 +235,10 @@ class _SpanRecords:  # REQ-2442
 
         _recorder.set_batch(_RECORDS_BATCH)
         if self._pid is None:
+            import atexit
+
             os.register_at_fork(after_in_child=self._forked)
+            atexit.register(self._stop)
         self._run_here()
 
     def _forked(self) -> None:
@@ -240,6 +248,8 @@ class _SpanRecords:  # REQ-2442
         self._pid = None
         self._waiting = []
         self._lock = Lock()
+        self._thread = None
+        self._stopped = False
         if self._resource is not None:
             self._run_here()
 
@@ -248,8 +258,22 @@ class _SpanRecords:  # REQ-2442
 
         with self._lock:
             if self._pid != os.getpid():
-                threading.Thread(target=self._run, name="provisa-otel-records", daemon=True).start()
+                self._thread = threading.Thread(
+                    target=self._run, name="provisa-otel-records", daemon=True
+                )
+                self._thread.start()
                 self._pid = os.getpid()
+
+    def _stop(self) -> None:
+        """At exit: the drain hands on what is recorded and ends, before the interpreter
+        finalizes."""
+        if self._pid != os.getpid() or self._thread is None:
+            return  # no drain runs in this process
+        from provisa._encoders import trace as _recorder
+
+        self._stopped = True
+        _recorder.wake()
+        self._thread.join(_SHUTDOWN_FLUSH_S)
 
     def _run(self) -> None:
         from provisa._encoders import trace as _recorder
@@ -267,6 +291,8 @@ class _SpanRecords:  # REQ-2442
                 )
             for done in waiting:
                 done.set()
+            if self._stopped:
+                return
 
     def _hand_on(self, batch: Any) -> None:
         from provisa.observability.redaction_otel import _attribute
@@ -338,6 +364,8 @@ class _SpanRecords:  # REQ-2442
 
         if self._pid != os.getpid():
             return True  # nothing is recorded in this process
+        if self._stopped:
+            return True  # the drain handed on what was recorded when it stopped, at exit
         from provisa._encoders import trace as _recorder
 
         done = threading.Event()
