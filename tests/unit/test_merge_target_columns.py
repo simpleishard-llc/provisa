@@ -132,7 +132,15 @@ class _Duck:
 
 @pytest.fixture(scope="module")
 def pg(embedded_postgres):
-    return governed_database(embedded_postgres, "test_merge_target_columns")
+    import psycopg
+
+    database = governed_database(embedded_postgres, "test_merge_target_columns")
+    with psycopg.connect(database.dsn, autocommit=True) as conn:
+        conn.execute("CREATE SCHEMA fn")
+        conn.execute(
+            "CREATE FUNCTION fn.up(text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT upper($1)'"
+        )
+    return database
 
 
 @pytest.fixture(params=["postgres", "duckdb"])
@@ -479,22 +487,25 @@ def test_no_write_returns_a_faked_column(write, read, hidden):
         apply_governance(f"{write} RETURNING {read}", _gov(mask=_FAKED, hidden=hidden))
 
 
-@pytest.mark.parametrize("write", ["update", "delete", "insert"])
-@pytest.mark.parametrize("read", ["id, region", "(SELECT t.region) AS region, t.id"])
-def test_a_write_returns_the_other_columns_of_a_table_with_a_faked_one(engine, write, read):
-    sql = f"{_WRITES[write]} RETURNING {read}"
-    governed = apply_governance(sql, _gov(mask=_FAKED, dialect=_dialect(engine)))
-    if _dialect(engine) == "duckdb" and "SELECT" in read:
-        return  # DuckDB takes no write in a WITH, which this form is read through
-    [row] = engine.written(governed, _TABLES).returned
-    assert (
-        sorted(row, key=str)
-        == {
-            "update": [2, "z"],
-            "delete": [2, "w"],
-            "insert": [9, "q"],
-        }[write]
+_RETURNED = {"update": [(2, "z")], "delete": [(2, "w")], "insert": [(9, "q")]}
+
+
+@pytest.mark.parametrize("write", list(_RETURNED))
+def test_a_write_returns_the_other_columns_of_a_table_with_a_faked_one(engine, write):
+    governed = apply_governance(
+        f"{_WRITES[write]} RETURNING id, region", _gov(mask=_FAKED, dialect=_dialect(engine))
     )
+    assert engine.written(governed, _TABLES).returned == _RETURNED[write]
+
+
+@pytest.mark.parametrize("write", list(_RETURNED))
+def test_a_query_in_returning_reads_the_other_columns_of_a_table_with_a_faked_one(pg, write):
+    """On PostgreSQL: DuckDB takes no write in a WITH, which this form is read through."""
+    governed = apply_governance(
+        f"{_WRITES[write]} RETURNING t.id, (SELECT t.region)",
+        _gov(mask=_FAKED, dialect="postgres"),
+    )
+    assert pg.written(governed, _TABLES).returned == _RETURNED[write]
 
 
 def _with_secret(tables: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
@@ -617,8 +628,18 @@ _ANSWERED: dict[str, tuple[str, list[str] | None, list[str] | None]] = {
         ["w", "w", "z"],
     ),
     "function of a schema": (
-        f"WHEN MATCHED AND public.initcap(b.code) = 'B2' {_SETS}",
+        f"WHEN MATCHED AND fn.up(b.code) = 'B2' {_SETS}",
         ["w", "z", "w"],
+        None,
+    ),
+    "function of a schema in ON": (
+        f"AND fn.up(b.code) = 'B2' WHEN MATCHED {_SETS}",
+        ["w", "z", "w"],
+        None,
+    ),
+    "function of a schema in a value": (
+        "WHEN MATCHED THEN UPDATE SET region = fn.up(b.code)",
+        ["w", "B2", "B3"],
         None,
     ),
 }
@@ -630,7 +651,6 @@ def test_a_merge_reads_what_the_role_is_served(engine, merge, on_pg, on_duck, hi
     dialect = _dialect(engine)
     expected = on_pg if dialect == "postgres" else on_duck
     gov = _gov(hidden=hidden, dialect=dialect)
-    merge = merge.replace("public.initcap", "pg_catalog.initcap") if expected else merge
     if expected is None:
         with pytest.raises(PermissionError, match="V003"):
             apply_governance(_ON + merge, gov)
@@ -656,21 +676,13 @@ def test_a_lambdas_parameter_does_not_hide_the_target(merge, hidden):
     assert _seen(_Duck(), _ON + merge, gov(), _TABLES) == "refused"
 
 
-def test_a_schemas_function_is_called_where_postgresql_runs_the_write():
-    """On DuckDB ``name.f(x)`` may read a column ``name``; of a source no one names, too."""
-    for merge in (
-        "WHEN MATCHED AND fn.up(b.code) = 'B2' THEN DELETE",
-        "AND fn.up(b.code) = 'B2' WHEN MATCHED THEN DELETE",
-        "WHEN MATCHED THEN UPDATE SET region = fn.up(b.code)",
-    ):
-        assert "fn.UP(" in apply_governance(_ON + merge, _gov(dialect="postgres")).replace(
-            "fn.up(", "fn.UP("
-        )
-        for dialect in ("duckdb", None):
-            with pytest.raises(PermissionError, match="V003"):
-                apply_governance(_ON + merge, _gov(dialect=dialect))
-        with pytest.raises(PermissionError, match=_NOT_READ):
-            apply_governance(_ON + merge.replace("b.code", "t.ssn"), _gov(dialect="postgres"))
+def test_a_schemas_function_is_refused_where_nothing_names_the_dialect():
+    """Nor does calling one hide what it is called with."""
+    call = f"{_ON}WHEN MATCHED AND fn.up({{}}) = 'B2' THEN DELETE"
+    with pytest.raises(PermissionError, match="V003"):
+        apply_governance(call.format("b.code"), _gov())
+    with pytest.raises(PermissionError, match="V003"):
+        apply_governance(call.format("t.ssn"), _gov(dialect="postgres"))
 
 
 @pytest.mark.parametrize("column", ["name", "t.name"])
@@ -709,6 +721,32 @@ def test_a_whens_where_is_refused_where_a_later_when_would_take_its_row():
     sql = f"{_ON}WHEN MATCHED THEN UPDATE SET region = 'z' WHERE b.id = 2 WHEN MATCHED THEN DELETE"
     with pytest.raises(PermissionError, match=r"V006\] a MERGE's UPDATE or INSERT may not hold"):
         apply_governance(sql, _gov())
+
+
+@pytest.mark.parametrize(
+    "merge,written",
+    [
+        ("THEN UPDATE SET region = code", ["b2", "b3"]),
+        (
+            "THEN UPDATE SET region = CASE WHEN t.id = 2 THEN 'q' ELSE t.region END",
+            ["q", "w"],
+        ),
+        ("THEN UPDATE SET region = 'z' WHERE b.code = 'b2'", ["z"]),
+        ("AND b.id > 2 THEN UPDATE SET region = b.code WHERE t.region = 'w'", ["b3"]),
+    ],
+)
+def test_a_merge_kept_in_a_change_log_keeps_the_same_rows(merge, written):
+    """A Reversible environment reads the rows the admitted MERGE would write (REQ-1942)."""
+    from provisa.pgwire.kept_mutations import _merge_steps
+
+    gov = _gov(dialect="duckdb")
+    apply_governance(f"{_ON}WHEN MATCHED {merge}", gov)
+    assert gov.admitted_write is not None
+    [(read, op, given)] = _merge_steps(gov.admitted_write, [c for c, _ in _COLUMNS[1]], ["id"])
+    assert op == "upsert"
+    asked = apply_governance(read.sql(dialect="postgres"), _gov(hidden=False, dialect="duckdb"))
+    rows = _Duck().written(asked, _with_secret(_TABLES)).returned
+    assert sorted(dict(zip(given, row, strict=True))["region"] for row in rows) == written
 
 
 def test_a_context_names_the_dialect_of_each_tables_source():
