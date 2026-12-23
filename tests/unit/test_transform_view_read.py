@@ -85,6 +85,16 @@ class _Store(RendersTrees):
 _OUTPUTS = ["id", "street", "city", "country"]
 
 
+def registered_table(table_id: int, *columns: str) -> dict:
+    """A table of source and domain ``fx`` as the model's build inputs hold it."""
+    return {
+        "id": table_id,
+        "source_id": "fx",
+        "domain_id": "fx",
+        "columns": [{"column_name": column} for column in columns],
+    }
+
+
 def _state(
     status: MVStatus,
     rules: dict | None = None,
@@ -123,8 +133,8 @@ def _state(
                 for table_id, rule in (rules or {}).items()
             ],
             "tables": [
-                {"id": 1, "source_id": "fx", "domain_id": "fx"},
-                {"id": 2, "source_id": "fx", "domain_id": "fx"},
+                registered_table(1, "id", "raw_address", "region"),
+                registered_table(2, *_OUTPUTS),
             ],
         },
         tracked_functions={"rank_suppliers": RANK_SUPPLIERS},
@@ -589,8 +599,8 @@ def test_a_code_command_views_rows_are_filtered_through_its_relationship_to_the_
     state.relationships = [SUPPLIER_TO_VIEW]
     answered = _answered(RANKED_STATEMENT, state, _ranked_reader(row_rule=True))
     assert (
-        'WHERE EXISTS(SELECT 1 FROM fx.suppliers AS _provisa_rule_row_1 WHERE "_provisa_rule_row_1"."id" = '
-        '"clean_suppliers"."id" AND "_provisa_rule_row_1"."region" = \'east\')'
+        'WHERE EXISTS(SELECT 1 FROM fx.suppliers AS "_provisa_rule_0" WHERE "_provisa_rule_0"."id" = '
+        '"clean_suppliers"."id" AND "_provisa_rule_0"."region" = \'east\')'
     ) in answered
     assert "rank_suppliers" not in answered
     assert state.federation_engine.probes == []  # no kept column is read
@@ -625,8 +635,8 @@ def test_a_code_command_views_rows_are_filtered_through_a_junction_through_it():
     state.relationships = [SUPPLIERS_THROUGH_VIEW]
     answered = _answered(RANKED_STATEMENT, state, _ranked_reader(row_rule=True))
     assert (
-        'WHERE EXISTS(SELECT 1 FROM fx.suppliers AS _provisa_rule_row_1 WHERE "_provisa_rule_row_1"."id" = '
-        '"clean_suppliers"."id" AND "_provisa_rule_row_1"."region" = \'east\')'
+        'WHERE EXISTS(SELECT 1 FROM fx.suppliers AS "_provisa_rule_0" WHERE "_provisa_rule_0"."id" = '
+        '"clean_suppliers"."id" AND "_provisa_rule_0"."region" = \'east\')'
     ) in answered
 
 

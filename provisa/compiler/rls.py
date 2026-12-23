@@ -22,6 +22,7 @@ from collections.abc import Collection, Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 import functools
+import itertools
 from typing import Any
 
 import sqlglot
@@ -343,14 +344,27 @@ def name_tables_as_registered(
     return problems
 
 
-def own_relations_reserved(rule: Rule) -> Rule:  # REQ-039, REQ-266
+def reserved_relation_names(tree: exp.Expr) -> set[str]:  # REQ-039, REQ-266
+    """Each reserved name a relation of ``tree`` is read by (:func:`own_relations_reserved`)."""
+    names = {alias.name.lower() for alias in tree.find_all(exp.TableAlias)}
+    return {name for name in names if name.startswith(f"{RULE_RELATION}_")}
+
+
+def own_relations_reserved(rule: Rule, taken: set[str] | None = None) -> Rule:  # REQ-039, REQ-266
     """A copy of ``rule`` with every relation of its own -- each FROM and JOIN item of a query
     in it -- read under a reserved name of its own (:data:`RULE_RELATION`, numbered), and each
     column that names one requalified to it. Nothing the rule reads then answers to a name the
     statement it stands in gives a relation or a column: not the alias a client gives the row or
     another table, nor a column of the row (ClickHouse reads ``part.id`` of a struct column
     ``part`` of the row before the rule's own relation ``part``). Each relation keeps the name its
-    author read it by for a refusal (:data:`RELATION_SAID`)."""
+    author read it by for a refusal (:data:`RELATION_SAID`).
+
+    ``taken`` is the reserved names already read by in the statement the rule is put into, where
+    it may stand inside another rule's relation (a stored view a rule reads, filtered by the
+    reader's rule on its input): none of them is given again, and each name given is added to it.
+    A rule reserved before is reserved anew, its author's names kept."""
+    taken = set() if taken is None else taken
+    numbers = itertools.count()
     rule = rule.copy()
     columns = [(column, relation_named(column)) for column in rule.find_all(exp.Column)]
     reserved: dict[int, str] = {}
@@ -358,7 +372,8 @@ def own_relations_reserved(rule: Rule) -> Rule:  # REQ-039, REQ-266
         for item in relations_of(query):
             if id(item) in reserved:
                 continue
-            name = f"{RULE_RELATION}_{len(reserved)}"
+            name = next(n for i in numbers if (n := f"{RULE_RELATION}_{i}") not in taken)
+            taken.add(name)
             reserved[id(item)] = name
             item.meta[RELATION_SAID] = relation_said(item)
             alias = item.args.get("alias")
@@ -1032,6 +1047,15 @@ def _reads_own_table(column: exp.Column, names: frozenset[str]) -> bool:
     return column.table in names and relation_named(column) is None
 
 
+def row_column_name(column: exp.Column, registered: Collection[str]) -> str:  # REQ-263
+    """The name of the row's column a rule's ``column``, outside any subquery of it, reads: the
+    one of its table's ``registered`` columns it names (:func:`cte_utils.registered_spelling`),
+    else, a name the table does not register (a published one, lowered later without case),
+    PostgreSQL's reading of it. The one spelling of it, where the rule is applied and where a
+    stored view's build keeps the column for it (mv.transform_view_rules)."""
+    return registered_spelling(column.this, registered) or folded_identifier(column.this)
+
+
 def _qualified_predicate(
     rule: Rule,
     alias: str | None,
@@ -1065,16 +1089,12 @@ def _qualified_predicate(
                 col.set("catalog", None)
                 if isinstance(col.this, exp.Identifier) and col.find_ancestor(exp.Query) is None:
                     # Quoted below, the row's column keeps the name it reads: ``REGION`` unquoted
-                    # is ``region``, not ``"REGION"``. A name the table does not register (a
-                    # published one, lowered later without case) keeps PostgreSQL's reading.
+                    # is ``region``, not ``"REGION"`` (:func:`row_column_name`).
                     # Inside a subquery of the rule the row's column, qualified or bare, is read
                     # as written and quoted below, and is the row's only where that is a physical
                     # name of the row (REQ-263, ``_refuse_open_names``): the two forms never
                     # differ.
-                    col.this.set(
-                        "this",
-                        registered_spelling(col.this, registered) or folded_identifier(col.this),
-                    )
+                    col.this.set("this", row_column_name(col, registered))
             if isinstance(col.this, exp.Identifier):
                 # A refusal quotes the column as its author wrote it, not as quoted here (REQ-266).
                 col.meta.setdefault(SAID, _said(col))

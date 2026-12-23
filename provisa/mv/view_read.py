@@ -1028,6 +1028,7 @@ async def read_stored_view_tree(
         reader_rows,
         stored_rule_inputs,
     )
+    from provisa.compiler.rls import reserved_relation_names  # noqa: PLC0415
     from provisa.compiler.view_expand import view_of, view_table  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
@@ -1039,6 +1040,9 @@ async def read_stored_view_tree(
             raise PermissionError(f"[V003] Column {column.name!r} is not visible to this role")
     changed = False
     names = view_names(views, gov.table_map)
+    # A reference may stand inside a rule, whose relation it then is: no reader's rule put in here
+    # reads a relation by a name another rule of the statement reads one by.
+    taken = reserved_relation_names(tree)
     for node in list(tree.find_all(exp.Table)):
         view = view_of(node, views, names)
         if view is None:
@@ -1065,6 +1069,7 @@ async def read_stored_view_tree(
             definitions,
             commands,
             held,
+            taken,
         )
         alias = node.alias_or_name
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))

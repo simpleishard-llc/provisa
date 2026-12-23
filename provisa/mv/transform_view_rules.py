@@ -139,6 +139,21 @@ def rule_inputs(definition: str, table_map: Mapping[str, int]) -> list[tuple[str
     return found
 
 
+def _as_registered(rule: exp.Expr, registered: Collection[str]) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """A copy of ``rule`` with each column of its table it reads outside any subquery named as a
+    read of the rule names it (``rls.row_column_name``: ``REGION`` is the registered ``region``),
+    so the build keeps the column under the name the read asks for. One inside a subquery is the
+    row's only as it is written."""
+    from provisa.compiler.rls import row_column_name  # noqa: PLC0415
+
+    rule = rule.copy()
+    for column in rule.find_all(exp.Column):
+        if _top_scope(column) and isinstance(column.this, exp.Identifier):
+            name = row_column_name(column, registered)
+            column.set("this", exp.to_identifier(name, quoted=True))
+    return rule
+
+
 def roles_rules(state: Any) -> Callable[[int], list[exp.Expr]]:  # pyright: ignore[reportPrivateImportUsage]
     """Every role's row rule on a table, by its id: what a build keeps the inputs of.
 
@@ -146,7 +161,8 @@ def roles_rules(state: Any) -> Callable[[int], list[exp.Expr]]:  # pyright: igno
     rules model-wide, so no role's surface is built to collect them (REQ-1914). A stored role's
     rule on a table is its table rule (compiler.rls.build_rls_context); a meta-role's folds in a
     member's domain rule where the member has none on the table (security.meta_role._rls); every
-    role holds a signals table to the reading org (compiler.rls.org_scoped_signals)."""
+    role holds a signals table to the reading org (compiler.rls.org_scoped_signals). Each names
+    the columns of its table as they are registered (:func:`_as_registered`)."""
     from provisa.compiler.rls import (  # noqa: PLC0415
         ORG_SCOPED_SIGNALS_RULE,
         SIGNALS_SOURCE,
@@ -167,7 +183,10 @@ def roles_rules(state: Any) -> Callable[[int], list[exp.Expr]]:  # pyright: igno
         found += [ctx.domain_rules[domain] for ctx in contexts if domain in ctx.domain_rules]
         if table["source_id"] == SIGNALS_SOURCE:
             found.append(ORG_SCOPED_SIGNALS_RULE)
-        return found
+        # The columns a statement reads the table by, as governance registers them for a reader
+        # (stage2, ``GovernanceContext.all_columns``): an API parameter is none.
+        registered = [c["column_name"] for c in table["columns"] if not c.get("native_filter_type")]
+        return [_as_registered(rule, registered) for rule in found]
 
     return of
 
@@ -475,8 +494,9 @@ def stored_beside(
 
 
 #: The name a reader's row rule on a stored view's input reads the input's row by while it is
-#: qualified (:func:`_row_rule`): each column so named is then read of the stored row's kept
-#: input column (:func:`_reader_filter`). Statements may not name ``_provisa_*``.
+#: qualified: each column so named is then read of the stored row's kept input column
+#: (:func:`_row_rule`, :func:`_reader_filter`), or of the input's row the rule is held through
+#: (:func:`_related_filter`). Statements may not name ``_provisa_*``.
 _INPUT_ROW = "_provisa_input_row"
 
 
@@ -484,14 +504,18 @@ def _row_rule(
     rule: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     table_id: int,
     gov: "GovernanceContext",
+    taken: set[str],
 ) -> tuple[exp.Expr, list[str]]:  # pyright: ignore[reportPrivateImportUsage]
     """The reader's row ``rule`` on input ``table_id``, qualified as every row rule is where it
     stands in a statement (``stage2._own_rule``: its relations under governance's reserved names,
     each column of the row qualified to it), over the row read as :data:`_INPUT_ROW`; with the
-    columns of the row it reads."""
+    columns of the row it reads. The view may be read by another rule, under a reserved name the
+    row's columns are then qualified by: no relation of this one goes by a name ``taken`` in the
+    statement (``rls.own_relations_reserved``)."""
+    from provisa.compiler.rls import own_relations_reserved  # noqa: PLC0415
     from provisa.compiler.stage2 import _own_rule  # noqa: PLC0415
 
-    pred = _own_rule(gov, table_id, rule, _INPUT_ROW)
+    pred = own_relations_reserved(_own_rule(gov, table_id, rule, _INPUT_ROW), taken)
     columns = {c.name for c in pred.find_all(exp.Column) if c.table == _INPUT_ROW}
     return pred, sorted(columns)
 
@@ -571,28 +595,28 @@ def _related_filter(
     view_column: str,
     held: str,
     gov: "GovernanceContext",
+    taken: set[str],
 ) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """EXISTS a row of the table ``name`` under the reader's ``rule`` whose ``input_column`` is
     the stored row's ``view_column``: the reader's rule on that input, held through its
     relationship to the view."""
-    from provisa.compiler.rls import RULE_RELATION  # noqa: PLC0415
+    from provisa.compiler.rls import own_relations_reserved  # noqa: PLC0415
     from provisa.compiler.stage2 import _own_rule  # noqa: PLC0415
 
-    # The input's rows decide access, as a rule's own relations do: read under a reserved name,
-    # as they are now (``rls.rule_own_relation``); its own numbering never gives this one.
-    inner = f"{RULE_RELATION}_row_{table_id}"
-    # Qualified as every row rule is where it stands in a statement, over the row read as inner.
-    pred = _own_rule(gov, table_id, rule, inner)
+    # Qualified as every row rule is where it stands in a statement, over the input's row.
+    pred = _own_rule(gov, table_id, rule, _INPUT_ROW)
     joined = exp.EQ(
-        this=exp.column(input_column, table=inner, quoted=True),
+        this=exp.column(input_column, table=_INPUT_ROW, quoted=True),
         expression=exp.column(view_column, table=held, quoted=True),
     )
     read = (
         exp.select(exp.Literal.number(1))
-        .from_(exp.to_table(name, dialect="postgres").as_(inner))
+        .from_(exp.to_table(name, dialect="postgres").as_(_INPUT_ROW))
         .where(exp.and_(joined, pred))
     )
-    return exp.Exists(this=read)
+    # The input's rows decide access, as the relations the rule reads do: all are read under
+    # reserved names, none ``taken`` in the statement, as they are now (``rls.rule_own_relation``).
+    return own_relations_reserved(exp.Exists(this=read), taken)
 
 
 def _table_name(table_id: int, gov: "GovernanceContext") -> str:
@@ -612,6 +636,7 @@ def reader_rows(
     views: Mapping[str, str],
     commands: Mapping[str, dict],
     stored: frozenset[str] | None,
+    taken: set[str],
 ) -> exp.Select:  # pyright: ignore[reportPrivateImportUsage]
     """The reader's read of stored view ``view``'s rows, through ``reference`` (the view's
     reference in the governed statement, which optimization answers from its stored table): the
@@ -628,6 +653,9 @@ def reader_rows(
     rule on an input (:func:`filters_rows`). A rule reading a column the rules keep but the
     stored table does not hold yet is refused by name until the build that keeps it publishes
     (:class:`ViewAwaitsRuleRebuild`).
+
+    ``taken`` is the reserved names the rules of the statement ``reference`` stands in read their
+    relations by; those the reader's rules here are given are added to it.
 
     A row rule of the reader on a table a code command is given is held through that table's
     registered relationship to the view (:func:`view_keys`). Any other row rule on a table the
@@ -647,7 +675,7 @@ def reader_rows(
         rule = gov.rls_rules.get(table_id)
         if rule is None:
             continue
-        pred, columns = _row_rule(rule, table_id, gov)
+        pred, columns = _row_rule(rule, table_id, gov, taken)
         missing = [c for c in columns if (alias, c) not in kept_set]
         if missing:
             raise PermissionError(
@@ -666,7 +694,7 @@ def reader_rows(
         rule = gov.rls_rules.get(table_id)
         if rule is not None:
             filters.append(
-                _related_filter(rule, name, table_id, input_column, view_column, held, gov)
+                _related_filter(rule, name, table_id, input_column, view_column, held, gov, taken)
             )
             filtered.add(table_id)
     for table_id in sorted(tables_read(definition, gov.table_map, views, commands) - filtered):
