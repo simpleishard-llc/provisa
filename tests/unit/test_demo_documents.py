@@ -264,7 +264,7 @@ async def test_a_templates_documents_are_followed_by_its_library_tables_and_enti
     monkeypatch, tmp_path
 ):
     """REQ-2281, REQ-2282: once a template's documents load, its library's tables are built and
-    then its entities again, in its own org, so its record holds a build of the link view of each
+    then its entities, in its own org, so its record holds a build of the link view of each
     domain the documents reach (a text target the model declares only now). Built by nothing in
     the template, its sandbox was refused (hasuramigration: entity_links__store with no record,
     run 51095907360). Entities not built then leave the template not ready, by name."""
