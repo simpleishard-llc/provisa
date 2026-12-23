@@ -1655,10 +1655,15 @@ CREATE TABLE IF NOT EXISTS text_entity_names (
     decided_by    TEXT,
     decided_at    TIMESTAMPTZ,
     first_found   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    text_recorded BOOLEAN NOT NULL DEFAULT FALSE,
     tenant_id     UUID,
     PRIMARY KEY (entity, norm_value),
     CONSTRAINT text_entity_names_one_decision CHECK (NOT (approved AND rejected))
 );
+-- REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): whether the text the name was found in
+-- is among its entity's text_entity_sources. A name found before texts were recorded came from a text
+-- not known, so it is shown to nobody until a scan finds it again.
+ALTER TABLE text_entity_names ADD COLUMN IF NOT EXISTS text_recorded BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every text column a built-in text
 -- entity's found names were read from (each a scan found one in, and those scanned at each build),

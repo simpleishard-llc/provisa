@@ -235,7 +235,7 @@ def _kept(state: Any, gov: GovernanceContext | None, **lists: list[dict]) -> Kep
         {**_source(1, "crm", "name"), "column_name": "name"},
         {**_source(2, "crm", "identifier"), "column_name": "name"},
     ]
-    return KeptReads(state, "analyst", gov, sources, {"party": [], **lists})
+    return KeptReads(state, "analyst", gov, sources, {"party": [], **lists}, {"party": []})
 
 
 async def test_a_number_counted_over_a_domain_needs_every_column_counted(two):  # noqa: F811
@@ -353,6 +353,13 @@ async def steward(plane, monkeypatch):  # noqa: F811
         return [(ids["accounts"], "name")]
 
     monkeypatch.setattr("provisa.entities.text.found.found_texts", found_texts)
+
+    async def found_values(_conn, _entity=None):
+        # The name the evidence says was found in text, its text recorded.
+        at = {"entity": "text_person", "approved": True, "text_recorded": True}
+        return [{**at, "display_value": "A3"}]
+
+    monkeypatch.setattr("provisa.entities.text.found.found_values", found_values)
 
     def serve(whole: bool = True, **rules: Any) -> int:
         """``whole``: the steward reads every source of the hub's rows whole, so its rule on the
@@ -532,7 +539,7 @@ def _of_view(state: Any, **rules: Any) -> KeptReads:
     gov.visible_columns[3] = None
     gov.table_map = context_table_map(state.contexts["analyst"])
     sources = [{**_source(3, "crm", "name"), "column_name": "id"}]
-    return KeptReads(state, "analyst", gov, sources, {"party": []})
+    return KeptReads(state, "analyst", gov, sources, {"party": []}, {"party": []})
 
 
 async def test_kept_values_of_a_view_are_asked_for_with_the_tables_behind_it(viewed):  # noqa: F811
@@ -569,10 +576,14 @@ async def test_a_number_counted_over_an_entity_needs_every_domain_feeding_it(two
         {**_source(1, "crm", "name"), "column_name": "name"},
         {**_source(2, "billing", "name"), "column_name": "name"},
     ]
-    held = KeptReads(two.state, "analyst", _gov(**_NOT_AS_IT_IS["a mask"]), sources, {"party": []})
+    held = KeptReads(
+        two.state, "analyst", _gov(**_NOT_AS_IT_IS["a mask"]), sources, {"party": []}, {"party": []}
+    )
     assert held.domain("party", "billing", WEIGHED)
     assert not held.entity("party", WEIGHED)
-    assert KeptReads(two.state, "analyst", _gov(), sources, {"party": []}).entity("party", WEIGHED)
+    assert KeptReads(two.state, "analyst", _gov(), sources, {"party": []}, {"party": []}).entity(
+        "party", WEIGHED
+    )
 
 
 async def test_a_names_weight_needs_the_identifiers_it_is_counted_over(two):  # noqa: F811
@@ -582,10 +593,12 @@ async def test_a_names_weight_needs_the_identifiers_it_is_counted_over(two):  # 
         {**_source(1, "crm", "identifier"), "column_name": "name"},
     ]
     masked = _gov(**_NOT_AS_IT_IS["a mask"])
-    assert not KeptReads(two.state, "analyst", masked, sources, {"party": []}).entity(
+    assert not KeptReads(
+        two.state, "analyst", masked, sources, {"party": []}, {"party": []}
+    ).entity("party", WEIGHED)
+    assert KeptReads(two.state, "analyst", _gov(), sources, {"party": []}, {"party": []}).entity(
         "party", WEIGHED
     )
-    assert KeptReads(two.state, "analyst", _gov(), sources, {"party": []}).entity("party", WEIGHED)
 
 
 @pytest.fixture
@@ -738,6 +751,7 @@ _FOUND = {
     "approved": False,
     "rejected": False,
     "found_by": "model",
+    "text_recorded": True,
 }
 
 

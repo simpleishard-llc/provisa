@@ -921,6 +921,8 @@ async def get_entity(request: Request, name: str) -> dict:
         crosswalks = await _crosswalks(c, entity, allowed)
         reads = await kept_reads(c, request.state.role)
     excluded = [_exclusion_row(e, allowed, reads) for e in exclusions]
+    # REQ-2281 (amended 2026-12-14): an alias may be a value of any of the entity's sources.
+    named = aliases if reads.aliases(name) else []
     await reads.approved("ENTITY EXCLUSIONS")
     return {
         **_public(entity),
@@ -937,8 +939,9 @@ async def get_entity(request: Request, name: str) -> dict:
                 "negative": a["negative"],
                 "reason": a["reason"],
             }
-            for a in aliases
+            for a in named
         ],
+        "hidden_aliases": len(aliases) - len(named),
         "alias_lists": alias_lists,
         "crosswalks": crosswalks,
         "exclusions": excluded,

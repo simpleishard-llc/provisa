@@ -53,6 +53,7 @@ from provisa.core.env_classes import (
     SYNTHETIC,
     UNBOUND,
     IDENTITY_ONLY,
+    RUNTIME_COLUMNS,
     SEEDED_AT_CREATION,
     binding_columns,
 )
@@ -1199,7 +1200,18 @@ def _writable_columns(table: Table) -> set[str]:
     names = {c.name for c in table.columns}
     if table.name in IDENTITY_ONLY:
         return names - binding_columns(table.name)
+    if table.name in RUNTIME_COLUMNS:
+        return names - RUNTIME_COLUMNS[table.name]
     return names
+
+
+async def _own_record(conn: "Connection", table: Table, key: str) -> dict[Any, dict[str, Any]]:
+    """REQ-2281 (amended 2026-12-14): what this environment recorded in ``table``'s own columns
+    (``RUNTIME_COLUMNS``), by ``key``: read before the table is cleared and written back on the row
+    of the same key, as the tree has nothing to say about it."""
+    own = sorted(RUNTIME_COLUMNS[table.name])
+    read = await conn.execute_core(select(table.c[key], *(table.c[c] for c in own)))
+    return {r[0]: dict(zip(own, r[1:], strict=True)) for r in read.fetchall()}
 
 
 async def _apply(
@@ -1220,6 +1232,12 @@ async def _apply(
     the credential should be destroyed. The row simply goes unreferenced.
     """
     del delta  # the report is computed from the projection; the write is unconditional per table
+    keys = {t.name: next(iter(t.primary_key.columns)).name for t in ordered}
+    recorded = {
+        t.name: await _own_record(conn, _scoped(t, schema), keys[t.name])
+        for t in ordered
+        if t.name in RUNTIME_COLUMNS
+    }
     for table in reversed(ordered):
         if table.name in IDENTITY_ONLY:
             continue
@@ -1233,6 +1251,10 @@ async def _apply(
         if table.name in IDENTITY_ONLY:
             await _upsert_identity(conn, scoped, payload)
             continue
+        if table.name in recorded:
+            # A row this environment did not hold has no record yet: its columns' defaults.
+            held, key = recorded[table.name], keys[table.name]
+            payload = [{**r, **held[r[key]]} if r[key] in held else r for r in payload]
         # Grouped by which columns each row actually sets: a multi-row INSERT takes its column
         # list from the first row, so one file that omits an optional key would blank that column
         # for every file after it that set one. A key absent from a group takes the server default.

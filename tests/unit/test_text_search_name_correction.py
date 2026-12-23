@@ -245,7 +245,14 @@ def governed(monkeypatch):
     from provisa.api.mcp import column_state
     from provisa.entities.served import HUB, VALUES
 
-    gov = SimpleNamespace(rls_rules={61: object(), 73: object()})
+    ids = [*range(60, 66), *range(70, 74), 75]
+    gov = SimpleNamespace(
+        rls_rules={61: object(), 73: object()},
+        all_columns={i: [] for i in ids},
+        visible_columns={i: None for i in ids},  # none hidden by the governance itself
+        masking_rules={},
+        member_reads={},
+    )
     states = {(62, "display_name"): "masked", (75, "value"): "masked"}
     monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: gov)
     monkeypatch.setattr(
@@ -274,6 +281,9 @@ def governed(monkeypatch):
             },
             "no_glossary": {"id": "no_glossary", "capabilities": [], "domain_access": ["*"]},
         },
+        # The views whose every source the reader reads whole, no other row rule on them.
+        entity_held_whole=frozenset(("analyst", i) for i in ids if i not in gov.rls_rules),
+        meta_roles={},
     )
 
 

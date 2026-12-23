@@ -44,6 +44,7 @@ from sqlalchemy import table as sa_table
 from provisa.core.env_classes import (
     BINDING_COLUMN,
     BINDING_COLUMNS,
+    RUNTIME_COLUMNS,
     COPIED,
     SYNTHETIC,
     UNBOUND,
@@ -121,6 +122,8 @@ def _carried_columns(table: Table, strip_identities: bool) -> list[str]:
     if table.name in IDENTITY_ONLY and strip_identities:
         excluded = binding_columns(table.name)
         return [n for n in names if n not in excluded]
+    if table.name in RUNTIME_COLUMNS:
+        return [n for n in names if n not in RUNTIME_COLUMNS[table.name]]
     return names
 
 

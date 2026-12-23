@@ -26,7 +26,10 @@ finds it again. Each drills down to its rows in the link table.
 FOUND NAMES' TEXTS (``text_entity_sources``). REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S
 VALUES): a found name records no text it was found in, so every text column a scan found a name of
 a built-in text entity in, and every one scanned at a build of it, is recorded and kept once the
-column is no longer scanned; its found names are judged by every one of them.
+column is no longer scanned; its found names are judged by every one of them. A name says whether
+its text was recorded (``text_recorded``): one found before texts were came from a text not known,
+so it is shown to nobody, and nor is any other row the entity's hub holds of found names, which do
+not say which name is which. A scan finding it again records it anew from that text.
 """
 
 # Requirements: REQ-2282
@@ -100,11 +103,14 @@ async def record_proposals(
 
     proposals = list(proposals)
     named = {p.entity for p in proposals if normalized[(p.entity, p.surface)] is not None}
+    told = False
     if named:
         # REQ-2281 (amended 2026-12-14): a name whose text is not told may come from any text
         # scanned now, so all are recorded, which only withholds more. The scanner always tells it
         # (``_entity_text.EngineTextSource.settle``).
         read = await load_targets(conn) if target is None else [target]
+        # With no text scanned now either, the names' text is not known.
+        told = bool(read)
         for entity in sorted(named):
             await record_found_sources(conn, entity, [(t.table_id, t.column_name) for t in read])
     added: set[str] = set()
@@ -136,6 +142,7 @@ async def record_proposals(
                     decided_by=MODEL_FINDER if approved else None,
                     decided_at=_now() if approved else None,
                     first_found=_now(),
+                    text_recorded=told,
                 )
             )
             if approved:
@@ -143,14 +150,30 @@ async def record_proposals(
             continue
         if held.rejected:
             rejected.add((p.entity, norm))
+        at = (text_entity_names.c.entity == p.entity) & (text_entity_names.c.norm_value == norm)
+        if told and not held.text_recorded:
+            # What it held came from a text not known: it is this text's from now on, and the
+            # hub shows it as this text writes it.
+            await conn.execute_core(
+                update(text_entity_names)
+                .where(at)
+                .values(
+                    display_value=p.surface,
+                    confidence=p.confidence,
+                    mentions=1,
+                    examples=[p.surface],
+                    text_recorded=True,
+                )
+            )
+            if held.approved:
+                added.add(p.entity)
+            continue
         examples = list(held.examples or [])
         if p.surface not in examples and len(examples) < _EXAMPLES:
             examples.append(p.surface)
         await conn.execute_core(
             update(text_entity_names)
-            .where(
-                (text_entity_names.c.entity == p.entity) & (text_entity_names.c.norm_value == norm)
-            )
+            .where(at)
             .values(
                 mentions=held.mentions + 1,
                 confidence=max(held.confidence, p.confidence),
@@ -206,18 +229,31 @@ async def found_texts(conn: "Connection") -> list[tuple[int, str]]:
 
 async def builtin_held_rows(conn: "Connection") -> list[dict]:
     """Every built-in text entity as ``governance.held_inputs`` reads it: ``builtin.served_rows``
-    with the texts recorded as its found names' sources (``value_sources``)."""
+    with the texts recorded as its found names' sources (``value_sources``), and, while it holds a
+    name whose text was not, a source that is not known."""
     from provisa.entities.build import FOUND_SOURCE
     from provisa.entities.text.builtin import served_rows
 
     recorded = await found_sources(conn)
+    untold = {
+        r.entity
+        for r in (
+            await conn.execute_core(
+                select(text_entity_names.c.entity)
+                .where(text_entity_names.c.text_recorded.is_(False))
+                .distinct()
+            )
+        ).fetchall()
+    }
+    unknown = {"ref": FOUND_SOURCE, "table_id": None, "column_name": None}
     return [
         {
             **row,
             "value_sources": [
                 {"ref": FOUND_SOURCE, "table_id": table_id, "column_name": column}
                 for table_id, column in sorted(recorded.get(row["name"], ()))
-            ],
+            ]
+            + ([unknown] if row["name"] in untold else []),
         }
         for row in served_rows()
     ]

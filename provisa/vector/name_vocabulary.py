@@ -18,8 +18,8 @@ entity (by its name) or a term (by its id).
 
 They are read once per model build of an org environment (:func:`held`, keyed by the schema
 version a build moves) and kept, so a search reads nothing for them. A reader sees an entity's
-names where it reads that entity's hub and values views with their name columns plain and no row
-rule, and a term where it may read the glossary and the term is in its domains
+names where it reads every column that entity's names come from whole (its rule on the hub and
+values views withholds no row, ``entities.governance.names_shown``), and a term where it may read the glossary and the term is in its domains
 (``glossary.readable_term``): a correction is only ever to a name the reader may see, so it never
 reveals one (:class:`ReaderNames`).
 """
@@ -119,11 +119,13 @@ class ReaderNames:
 
 
 def readable_entities(state: Any, role: str) -> frozenset[str]:
-    """The entities whose names ``role`` sees: those whose hub and values views it reads whole,
-    their name columns plain and no row rule of the role on either (a row rule may hide a row whose
-    name a correction would tell). The names are held without which view holds each, so both."""
+    """The entities whose names ``role`` sees: those of whose hub and values views it may see every
+    name (``governance.names_shown``: it reads every source of the entity whole, and no other row
+    rule may hide a row whose name a correction would tell), their name columns plain. The names
+    are held without which view holds each, so both."""
     from provisa.api.catalog_commands import _role_governance
     from provisa.api.mcp.column_state import column_state
+    from provisa.entities.governance import names_shown
     from provisa.entities.served import HUB, VALUES, served_ids
 
     gov = _role_governance(state, role)
@@ -133,7 +135,7 @@ def readable_entities(state: Any, role: str) -> frozenset[str]:
         table_id = served.get((kind, entity))
         return (
             table_id is not None
-            and table_id not in gov.rls_rules
+            and names_shown(state, role, gov, table_id, columns)
             and all(column_state(gov, table_id, c) == "plain" for c in columns)
         )
 

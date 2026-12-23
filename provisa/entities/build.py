@@ -103,7 +103,10 @@ form on each engine is the polyfill grid's). Each is normalized by the name rule
 the role ``alias``, never a node. Before the rows resolve, every alias is mapped to the names of the
 rows holding it: an alias mapped to one name is matched as that name, as a steward's alias is, and
 one mapped to two different names resolves to neither and is listed, with each name, in its
-domain's column alias table. A steward's alias overrides a column alias of the same alias, and a
+domain's column alias table. The name an alias stands for only matches the row (amended 2026-12-14,
+WHO SEES AN ENTITY'S VALUES): the row's link, and its hub row's name, keep the row's own value, and
+the values table holds the other name under both columns it takes to know it (:func:`matched_ref`).
+A steward's alias overrides a column alias of the same alias, and a
 negative alias is never observed. The text scanner's vocabulary reads the column alias tables
 (:func:`vocabulary_aliases`).
 
@@ -981,6 +984,18 @@ def attribute_rules(groundings: Iterable[Grounding], entity_name: str) -> dict[s
 FOUND_SOURCE = "text:found"
 
 
+def matched_ref(own: str, alias: str) -> str:
+    """REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): the ``source_ref`` of a name the
+    values table holds because a value of ``own`` matched it through an alias of ``alias`` (a column
+    alias's or an alias list's alias column): that ``own`` holds the alias and what the alias stands
+    for are both told by it, so it is read from both (``governance.entity_value_sources``)."""
+    return f"{own}{_MATCHED}{alias}"
+
+
+#: What joins the two references of a :func:`matched_ref`.
+_MATCHED = " matched by "
+
+
 def vocabulary_aliases(entity: Entity, column: Iterable[dict]) -> dict[str, str]:
     """REQ-2281 (amended 2026-12-03): the aliases the text scanner's vocabulary holds for
     ``entity`` (REQ-2282): its column aliases (``column``: the rows of its domains' column alias
@@ -1144,6 +1159,7 @@ class Resolution:
     #: The stage tables a resolution writes, by part.
     STAGES: tuple[str, ...] = (
         "raw",
+        "alp",
         "als",
         "obs",
         "ids",
@@ -1487,11 +1503,14 @@ class Resolution:
     def _column_aliases(self) -> list[exp.Expr]:
         """REQ-2281 (amended 2026-12-03): each column alias mapped to the names of the rows holding
         it and (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS) each listed alias to its
-        canonical name (``als``: the alias, its least name, how many names it maps to and its
+        canonical name (``alp``: each alias, a name it stands for, the alias column saying so and
+        its score; ``als``: the alias, its least name, how many names it maps to and its
         best score -- a column alias scores 1), then the observations every later statement reads
         (``obs``): the column aliases' and the lists' rows dropped, and a name that is an alias
         mapped to one name matched as that name, carrying the alias's score (``score``) into the
-        link it makes. An alias mapped to two different names resolves to neither. A steward's
+        link it makes. The row's own name stays beside it (``own_norm``, amended 2026-12-14): it is
+        what is written as the row's value, as the name it matched is another column's. An alias
+        mapped to two different names resolves to neither. A steward's
         alias overrides a column or listed alias of the same alias: its names are folded already
         (:func:`provisa.entities.sql_tree.value_expr`)."""
 
@@ -1513,6 +1532,7 @@ class Resolution:
             [
                 _as(c("a.norm_value"), "alias"),
                 _as(c("n.norm_value"), "canonical"),
+                _as(c("a.source_ref"), "source_ref"),
                 _as(cast(num(1.0), "DOUBLE PRECISION"), "score"),
             ],
             self._t("raw", "a"),
@@ -1534,6 +1554,7 @@ class Resolution:
             [
                 _as(c("l.norm_value"), "alias"),
                 _as(c("l.canonical"), "canonical"),
+                _as(c("l.source_ref"), "source_ref"),
                 _as(c("l.score"), "score"),
             ],
             self._t("raw", "l"),
@@ -1546,16 +1567,20 @@ class Resolution:
                 _as(count(c("p.canonical"), distinct=True), "canonicals"),
                 _as(func("max", c("p.score")), "score"),
             ],
-            derived(union_all([from_columns, from_lists]), "p"),
+            self._t("alp", "p"),
             group=[c("p.alias")],
         )
         observed = query(
-            [*cols, c("r.domain_id"), c("r.canon_rank")],
+            [*cols, _as(c("r.norm_value"), "own_norm"), c("r.domain_id"), c("r.canon_rank")],
             self._t("raw", "r"),
             joins=[join(self._t("als", "m"), _by(("m.alias", "r.norm_value")), side="LEFT")],
             where=not_(in_values(c("r.role"), [lit("alias"), lit(LISTED_ROLE)])),
         )
-        return [create_as(self._t("als"), mapped), create_as(self._t("obs"), observed)]
+        return [
+            create_as(self._t("alp"), union_all([from_columns, from_lists])),
+            create_as(self._t("als"), mapped),
+            create_as(self._t("obs"), observed),
+        ]
 
     def _name_weights(self) -> list[exp.Expr]:
         """REQ-2372: each normalized name's frequency among the entity's name rows, the entity's
@@ -2093,6 +2118,7 @@ class Resolution:
                     "o.source_column",
                     "o.raw_value",
                     "o.norm_value",
+                    "o.own_norm",
                     "o.role",
                     "o.key_space",
                     "o.row_key",
@@ -2128,8 +2154,13 @@ class Resolution:
             # REQ-2281 (amended 2026-12-07): a link records only what resolved its row. An
             # attribute observation stays in the staged links, which survivorship and the values
             # table read, and is never written to a domain's link table.
+            # REQ-2281 (amended 2026-12-14): it records the row's own value, never the name an
+            # alias of another column matched it as.
             rows = query(
-                names(LINK_COLUMNS),
+                [
+                    _as(c("own_norm"), name) if name == "norm_value" else col(name)
+                    for name, _ in LINK_COLUMNS
+                ],
                 self._t("link"),
                 where=and_all([_is("domain_id", d), neq(c("role"), lit("attribute"))]),
             )
@@ -2372,7 +2403,10 @@ class Resolution:
                 "l.source_table",
                 "l.source_column",
                 "l.raw_value",
-                "l.norm_value",
+            ),
+            # The row's own value (REQ-2281 amended 2026-12-14), as its other links hold it.
+            _as(c("l.own_norm"), "norm_value"),
+            *_cs(
                 "l.role",
                 "l.key_space",
                 "l.row_key",
@@ -2500,15 +2534,17 @@ class Resolution:
         )
 
     def _in_service(self) -> exp.Select:
-        """The entity's hub rows in service that have a name."""
+        """The entity's hub rows in service that have a name, each by the name it is matched as
+        (the staged hub's ``match_name``: its own, or the one an alias of it stands for)."""
         return query(
-            _cs("hub_key", "norm_name"),
-            self.targets.hub_table(self.entity.name).copy(),
+            [c("t.hub_key"), _as(c("s.match_name"), "norm_name")],
+            table_as(self.targets.hub_table(self.entity.name).copy(), "t"),
+            joins=[join(self._t("hub", "s"), _by(("s.hub_key", "t.hub_key")))],
             where=and_all(
                 [
-                    eq(c("retired"), boolean(False)),
-                    eq(c("excluded"), boolean(False)),
-                    is_not_null(c("norm_name")),
+                    eq(c("t.retired"), boolean(False)),
+                    eq(c("t.excluded"), boolean(False)),
+                    is_not_null(c("s.match_name")),
                 ]
             ),
         )
@@ -2562,7 +2598,9 @@ class Resolution:
                     "u.source_table",
                     "u.source_column",
                     "u.raw_value",
-                    "u.norm_value",
+                ),
+                _as(c("u.own_norm"), "norm_value"),
+                *_cs(
                     "u.role",
                     "u.key_space",
                     "u.row_key",
@@ -2637,7 +2675,10 @@ class Resolution:
                 c("hub_key"),
                 _as(c("raw_value"), "display_name"),
                 _as(c("source_ref"), "display_source"),
-                _as(c("norm_value"), "norm_name"),
+                # REQ-2281 (amended 2026-12-14): the shown name normalized, of the column
+                # display_source names; what it is matched as is the stage's alone.
+                _as(c("own_norm"), "norm_name"),
+                _as(c("norm_value"), "match_name"),
                 _as(reason, "display_reason"),
                 _as(row_number([c("hub_key")], [*_canon_first(), *_ranking(e.survivorship)]), "rn"),
             ],
@@ -2648,7 +2689,7 @@ class Resolution:
             [
                 *_cs("k.hub_key", "n.display_name", "n.display_source"),
                 _as(func("coalesce", c("n.display_reason"), lit("no_name")), "display_reason"),
-                c("n.norm_name"),
+                *_cs("n.norm_name", "n.match_name"),
             ],
             derived(query([c("hub_key")], self._t("link"), distinct=True), "k"),
             joins=[
@@ -2710,6 +2751,13 @@ class Resolution:
                     ]
                 ),
             ),
+            # REQ-2281 (amended 2026-12-14): a retired row's name is its shown name normalized: one
+            # retired by a build that wrote the name an alias stood for holds another column's.
+            update(
+                hub.copy(),
+                [("norm_name", value_expr(e, "name", None, (), col("display_name")))],
+                eq(col("retired"), boolean(True)),
+            ),
             insert(hub.copy(), HUB_COLUMNS, added),
             update(hub.copy(), [("excluded", flag)]),
         ]
@@ -2763,7 +2811,7 @@ class Resolution:
                 c("hub_key"),
                 _as(lit("name"), "role"),
                 _as(null_of("TEXT"), "key_space"),
-                _as(c("norm_value"), "value"),
+                _as(c("own_norm"), "value"),
                 c("source_ref"),
                 _as(boolean(False), "reference"),
                 _as(null_of("TEXT"), "reason"),
@@ -2772,7 +2820,29 @@ class Resolution:
             where=_is("role", "name"),
             distinct=True,
         )
-        parts: list[exp.Query] = [identifiers, named]
+        # The name an alias stands for is the alias's source's, matched by the row's: held once per
+        # pair of them, under both (:func:`matched_ref`).
+        matched = query(
+            [
+                c("l.hub_key"),
+                _as(lit("name"), "role"),
+                _as(null_of("TEXT"), "key_space"),
+                _as(c("p.canonical"), "value"),
+                _as(concat([c("l.source_ref"), lit(_MATCHED), c("p.source_ref")]), "source_ref"),
+                _as(boolean(False), "reference"),
+                _as(null_of("TEXT"), "reason"),
+            ],
+            self._t("link", "l"),
+            joins=[
+                join(
+                    self._t("alp", "p"),
+                    _by(("p.alias", "l.own_norm"), ("p.canonical", "l.norm_value")),
+                )
+            ],
+            where=_is("l.role", "name"),
+            distinct=True,
+        )
+        parts: list[exp.Query] = [identifiers, named, matched]
         if e.keyed:
             # REQ-2281 (amended 2026-12-03): a keyed hub row's authoritative key, its identity.
             parts.append(

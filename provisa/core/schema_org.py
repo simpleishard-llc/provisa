@@ -1344,6 +1344,7 @@ text_entity_names = Table(
     Column("decided_by", Text),
     Column("decided_at", DateTime(timezone=True)),
     Column("first_found", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("text_recorded", Boolean, nullable=False, server_default=false()),
     Column("tenant_id", Uuid),
     CheckConstraint("NOT (approved AND rejected)", name="text_entity_names_one_decision"),
 )

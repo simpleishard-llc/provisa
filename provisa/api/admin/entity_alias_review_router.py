@@ -81,18 +81,19 @@ async def review(request: Request) -> dict:
     # REQ-2281 (amended 2026-12-14): a name found in text records no text it came from, so it is
     # shown only to a steward reading every text it may have come from (scanned now or at a build)
     # whole; judged, and its texts asked for, only where such a name would be shown.
-    texts_whole: list[bool] = []
+    by_surface: dict[str, list[dict]] = {}
+    for v in found:
+        by_surface.setdefault(str(v["display_value"]), []).append(v)
 
-    def reads_texts() -> bool:
-        if not texts_whole:
-            texts_whole.append(reads.texts(scanned))
-        return texts_whole[0]
+    def reads_found(surface: str) -> bool:
+        """Whether the name written ``surface`` may be shown: as found for each type it is."""
+        return all(reads.found_name(v, scanned) for v in by_surface[surface])
 
     def admits(e: alias_review.Evidence, entity: str) -> bool:
         """A conflicting column alias is its table's own two values; any other evidence names a hub
         row, beside the text it was found in or the name a table holds."""
         if e.domain_id is None:  # a name found in text, seen in no domain
-            return reads.hub_names(entity) and reads_texts()
+            return reads.hub_names(entity) and reads_found(e.alias)
         if allowed is not None and e.domain_id not in allowed:
             return False
         assert e.table_name is not None  # evidence seen in a domain names its table

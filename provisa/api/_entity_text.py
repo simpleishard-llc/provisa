@@ -401,8 +401,9 @@ class EngineTextSource:
                 # standard name rules (builtin.BuiltinType.name_rules).
                 rules = BY_ENTITY[p.entity].name_rules
                 normalized[(p.entity, p.surface)] = await normalize_value(conn, rules, p.surface)
+            # Before any is recorded: a recording that fails partway keeps what it wrote.
+            self.found_in.add((target.table_id, target.column_name))
             recorded = await record_proposals(conn, proposals, normalized, target)
-        self.found_in.add((target.table_id, target.column_name))
         self.added |= recorded.added
         return added_mentions(proposals, normalized, recorded.rejected)
 

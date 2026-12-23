@@ -38,6 +38,13 @@ source no one can tell (:class:`HeldInput`, :func:`with_held_rules`). A row nami
 own (a hub row with no name, a broader row) is shown only to a role reading at least one of the
 entity's sources whole. Every role gets the rule, one reading every source whole too.
 
+ONE DECISION. Whether a reader may see an entity value, name or found name is decided by
+:func:`shown` alone, from the columns the value came from: every one of them read whole, and none
+known is not shown. Where a value came from is told by :func:`entity_value_sources` for the rows
+of hubs and values tables, and by ``api._entity_admission`` for what is kept beside them. Whether a
+column is read whole is told by the role's grants, rules and masks at the schema build
+(:class:`_BuildReader`) and by its governance at a read (:func:`reads_whole`).
+
 The approval hook is asked for the tables an entity table's values came from, as for a view's
 (:func:`tables_copied`, REQ-203), and so is a person shown what Provisa keeps of them in a table it
 serves to nobody (``api._entity_admission``).
@@ -47,7 +54,7 @@ serves to nobody (``api._entity_admission``).
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -239,6 +246,18 @@ def _makes_a_call(sql: str) -> bool:
     return any(not isinstance(t.this, exp.Identifier) for t in parsed_view(sql).find_all(exp.Table))
 
 
+def shown(
+    columns: Collection[tuple[int, str]], whole: Callable[[int, Collection[str]], bool]
+) -> bool:
+    """REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): whether a reader may see a value
+    that came from ``columns`` (table id, column): it reads every one of them ``whole`` (a table's
+    id and the columns of it). A value no column is known for is shown to nobody."""
+    by_table: dict[int, set[str]] = {}
+    for table_id, column in columns:
+        by_table.setdefault(table_id, set()).add(column)
+    return bool(by_table) and all(whole(t, named) for t, named in by_table.items())
+
+
 def value_inputs(
     entities: Iterable[dict],
     declared: Iterable[dict],
@@ -281,7 +300,9 @@ def value_inputs(
         for table_id in registered((HUB, e["name"]), (VALUES, e["name"])):
             out.setdefault(table_id, set()).update(texts)
             # REQ-2281 (amended 2026-12-14): a text scanned no more, its names found still.
-            out[table_id].update(int(r["table_id"]) for r in e["value_sources"])
+            out[table_id].update(
+                int(r["table_id"]) for r in e["value_sources"] if r["table_id"] is not None
+            )
     return {table_id: frozenset(tables) for table_id, tables in out.items()}
 
 
@@ -302,9 +323,11 @@ def entity_value_sources(
     through a lookup, the lookup's column and the column referencing it), its alias lists (the
     alias column and its canonical column), its found names (of a built-in text entity: every
     text scanned now, ``texts``, and every one its scans and builds recorded; with none, no
-    column, so they are withheld), and every column its builds recorded (``value_sources``),
-    current or since ungrounded. A reference
-    names no domain, so two tables of one name are each a column it may be. ``entity`` is a
+    column, so they are withheld), a name one of its name columns matched through an alias of
+    another (``build.matched_ref``: the name column, and the alias's columns), and every column its
+    builds recorded (``value_sources``), current or since ungrounded. A reference names no domain,
+    so two tables of one name are each a column it may be; one that also names a value of a source
+    not known (a record with no table) has no column, as which of its rows that is can not be told. ``entity`` is a
     ``store.list_entities`` row (a built-in text entity's ``served_rows`` row holds no grounding,
     alias list or record), ``declared`` the ``groundings.entity_sources`` rows, ``tables`` the
     build's tables by id."""
@@ -313,9 +336,17 @@ def entity_value_sources(
     def add(ref: str, *columns: tuple[int, str]) -> None:
         out.setdefault(ref, set()).update(columns)
 
-    for c in declared:
-        if c["entity"] != entity["name"]:
-            continue
+    mine = [c for c in declared if c["entity"] == entity["name"]]
+    named = [c for c in mine if c["role"] == "name"]
+    #: The columns a name matched through each alias column is told by.
+    aliases: dict[str, set[tuple[int, str]]] = {}
+    for c in mine:
+        if c["role"] == "alias":
+            # The alias, and the names of the rows holding it, one of which it stands for.
+            of_table = [n for n in named if n["table_id"] == c["table_id"]]
+            aliases.setdefault(f"{c['table_name']}.{c['column_name']}", set()).update(
+                (n["table_id"], n["column_name"]) for n in (c, *of_table)
+            )
         lookup = c["lookup"]
         if lookup is None:
             add(f"{c['table_name']}.{c['column_name']}", (c["table_id"], c["column_name"]))
@@ -337,18 +368,30 @@ def entity_value_sources(
         for a in entity["alias_lists"]:
             table = tables.get(int(a["table_id"]))
             if table is not None:  # a list whose table is out of service names no column here
-                add(
-                    f"{table['table_name']}.{a['alias_column']}",
+                ref = f"{table['table_name']}.{a['alias_column']}"
+                pair = {
                     (table["id"], a["alias_column"]),
                     (table["id"], a["canonical_column"]),
-                )
+                }
+                add(ref, *pair)
+                aliases.setdefault(ref, set()).update(pair)
         recorded = entity["value_sources"]
+    from provisa.entities.build import matched_ref
+
+    for n in named:
+        own = f"{n['table_name']}.{n['column_name']}"
+        for ref, columns in aliases.items():
+            add(matched_ref(own, ref), (n["table_id"], n["column_name"]), *columns)
+    unknown: set[str] = set()
     for r in recorded:
         if r["table_id"] is None:  # a source its rows name that no column is known for
-            add(r["ref"])
+            unknown.add(r["ref"])
         else:
             add(r["ref"], (int(r["table_id"]), r["column_name"]))
-    return {ref: frozenset(columns) for ref, columns in out.items()}
+    return {
+        ref: frozenset() if ref in unknown else frozenset(out.get(ref, ()))
+        for ref in out.keys() | unknown
+    }
 
 
 @dataclass(frozen=True)
@@ -412,39 +455,41 @@ def held_inputs(
     return out
 
 
-def _held_whole(
-    tables: Mapping[int, dict],
-    columns: frozenset[tuple[int, str]],
-    role: dict,
-    rules: Mapping[Any, Any],
-    masks: Mapping[Any, Any],
-    behind: Mapping[int, Behind],
-) -> bool:
-    """Whether ``role`` reads each of ``columns`` whole: its table served in a domain it reaches,
-    the column served and unmasked, no row rule on the table, and of a view, nothing of any table
-    behind it narrowed (``_served_whole``). No column is no source that can be told."""
-    from provisa.security.rights import column_served, reaches_domain
+@dataclass(frozen=True)
+class _BuildReader:
+    """A role as the schema build knows it, before its governance is made."""
 
-    role_id = role["id"]
-    if not columns:
-        return False
-    for table_id, column in columns:
-        table = tables.get(table_id)
-        if table is None:
+    role: dict
+    tables: Mapping[int, dict]
+    rules: Mapping[Any, Any]
+    masks: Mapping[Any, Any]
+    behind: Mapping[int, Behind]
+
+    def whole(self, table_id: int, named: Collection[str]) -> bool:
+        """Whether the role reads the columns ``named`` of table ``table_id`` whole: the table
+        served in a domain it reaches, each column served and unmasked, no row rule on the table,
+        and of a view, nothing of any table behind it narrowed (``_served_whole``)."""
+        from provisa.security.rights import column_served, reaches_domain
+
+        role, role_id = self.role, self.role["id"]
+        table = self.tables.get(table_id)
+        if table is None or (role_id, table_id) in self.rules:
             return False
         domain = table["domain_id"]
         reaches = not domain or reaches_domain(role["domain_access"], domain)
-        found = next((c for c in table.get("columns") or [] if c["column_name"] == column), None)
-        if found is None or not column_served(role, domain, found, reaches=reaches):
+        held = {c["column_name"]: c for c in table.get("columns") or []}
+        masked = self.masks.get((table_id, role_id), {})
+        for column in named:
+            if column not in held or column in masked:
+                return False
+            if not column_served(role, domain, held[column], reaches=reaches):
+                return False
+        under = self.behind.get(table_id, frozenset())  # a table that is no view has none
+        if under is None or any(
+            (role_id, t) in self.rules or self.masks.get((t, role_id)) for t in under
+        ):
             return False
-        if (role_id, table_id) in rules or column in masks.get((table_id, role_id), {}):
-            return False
-        under = behind.get(table_id, frozenset())
-        if under is None or any((role_id, t) in rules or masks.get((t, role_id)) for t in under):
-            return False
-        if not _served_whole(tables, under, role):
-            return False
-    return True
+        return _served_whole(self.tables, under, role)
 
 
 def _read_rules(resolved: list[dict]) -> dict[tuple[str, int], Any]:
@@ -463,13 +508,9 @@ def _whole_refs(
     reads: Mapping[Any, Any],
     masks: Mapping[Any, Any],
 ) -> list[str]:
-    """The sources of ``inp``'s rows ``role`` reads whole (:func:`_held_whole`)."""
-    behind = dict(inp.behind)
-    return [
-        ref
-        for ref, columns in inp.sources
-        if _held_whole(served, columns, role, reads, masks, behind)
-    ]
+    """The sources of ``inp``'s rows whose values ``role`` may see (:func:`shown`)."""
+    reader = _BuildReader(role, served, reads, masks, dict(inp.behind))
+    return [ref for ref, columns in inp.sources if shown(columns, reader.whole)]
 
 
 def held_whole(
@@ -504,7 +545,7 @@ def with_held_rules(
     masks: Mapping[Any, Any],
 ) -> list[dict]:
     """``resolved`` with each hub and values table of ``inputs`` showing, for each role of
-    ``roles``, only its rows of a source the role reads whole (:func:`_held_whole`) -- never one
+    ``roles``, only its rows of a source the role reads whole (:func:`shown`) -- never one
     of a source that cannot be told, nor one naming none (a NULL ``source_ref``) -- and, where it
     reads at least one source whole, the rows naming no source of their own (``keeps``), beside
     any rule already resolved for it. Every role gets the rule, one reading every known source
@@ -519,11 +560,11 @@ def with_held_rules(
             whole = _whole_refs(inp, role, served, reads, masks)
             # The rows of a source the role reads whole, and those naming no source of their own
             # where it reads one: a row of a source no one can tell is never among them.
-            shown = exp.In(
+            admitted = exp.In(
                 this=exp.column(inp.source_column),
                 expressions=[exp.Literal.string(ref) for ref in whole],
             )
-            rule = any_of([inp.keeps(), shown]) if whole else exp.false()
+            rule = any_of([inp.keeps(), admitted]) if whole else exp.false()
             key = (role["id"], inp.table_id)
             if key in reads:
                 index = next(
@@ -560,6 +601,29 @@ def tables_copied(table_ids: Collection[int], state: Any) -> set[int]:  # REQ-20
     for table_id in read & state.entity_value_inputs.keys():
         copied |= state.entity_value_inputs[table_id]
     return copied
+
+
+def names_shown(
+    state: Any,
+    role_id: str,
+    gov: "GovernanceContext | None",
+    table_id: int,
+    columns: Collection[str],
+) -> bool:
+    """REQ-2281 (amended 2026-12-14): whether ``role_id`` may see every name a hub or values table
+    ``table_id`` holds in ``columns``, whichever row each is of: a keyword search's correction, an
+    alias suggestion. Its rule on the table withholds no row of a known source
+    (:func:`held_whole`), and it reads the columns as they are. A meta-role reads each row as the
+    members that admit it (REQ-1620), so each of them reads every source whole."""
+    from provisa.security.meta_role import acting_roles
+
+    if gov is None:
+        return False
+    if any((r, table_id) not in state.entity_held_whole for r in acting_roles(state, role_id)):
+        return False
+    return shown(
+        [(table_id, c) for c in columns], lambda t, named: reads_whole(t, named, gov, held=True)
+    )
 
 
 def reads_whole(
