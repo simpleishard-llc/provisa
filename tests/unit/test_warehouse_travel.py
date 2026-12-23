@@ -32,6 +32,7 @@ from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
 from provisa.transpiler.router import Route, RouteDecision
 from tests.helpers import build_through_a_stand_in_pipeline
+from tests.region_launch import EU_US
 from tests.unit.test_history_view_rights import _CUSTOMER_SQL, model  # noqa: F401
 from tests.unit.test_time_travel import _read, _snapshot_ctx
 
@@ -338,19 +339,63 @@ async def test_a_view_on_an_engine_that_keeps_no_versions_is_refused(stored, how
         assert await _then(stored, "analyst", how) == _NOW_ROWS
 
 
-async def test_the_compiled_entry_reads_the_view_at_the_time(stored):
+async def _compiled(stored, role: str) -> Any:
     from provisa.compiler.directives import NO_CACHE_HINT
     from provisa.pgwire import _pipeline
     from tests.sql_text import entry_statement
 
-    plan = await _pipeline._govern_and_route_compiled(
+    return await _pipeline._govern_and_route_compiled(
         entry_statement(_READ_THEN),
-        "ruled",
+        role,
         state=stored.state,
         cache_hint=NO_CACHE_HINT,
         sdl_joins=False,
     )
+
+
+async def test_the_compiled_entry_reads_the_view_at_the_time(stored):
+    plan = await _compiled(stored, "ruled")
     assert (await stored.engine.read(plan)).rows == [(7, "Ada v1")]
+
+
+@pytest.mark.parametrize("known", ["in this process", "by the region's record", "by nothing"])
+@pytest.mark.parametrize("how", ["reference", "request", "compiled"])
+async def test_rows_of_another_definition_are_read_at_no_time(
+    stored, control_plane, region_launch, how, known
+):
+    """The reader's masks are applied through the view as it is defined now: rows its rebuild has
+    not replaced yet are refused, never shown under them."""
+    from provisa.mv.coordination import record_build
+    from provisa.mv.view_rebuild import ViewBeingRebuilt
+
+    region_launch(EU_US, requested="eu")
+    stored.state.tenant_db = db = control_plane.org()
+    [mv] = [m for m in stored.state.mv_registry.all() if m.view == "sales.customer"]
+    mv.settled = None
+    if known == "in this process":
+        mv.built = mv.definition._replace(sql="SELECT id, ssn AS customer_name FROM people")
+    elif known == "by the region's record":
+        await record_build(db, mv.id, definition_version="another")
+    with pytest.raises(ViewBeingRebuilt, match="customer"):
+        if how == "compiled":
+            await _compiled(stored, "masked")
+        else:
+            await _then(stored, "masked", how)
+    assert stored.engine.ran_sql == []
+
+
+@each_way
+async def test_a_view_saved_or_restarted_unchanged_is_still_read_at_the_time(
+    stored, control_plane, region_launch, how
+):
+    from provisa.mv.coordination import record_build
+
+    region_launch(EU_US, requested="eu")
+    stored.state.tenant_db = db = control_plane.org()
+    [mv] = [m for m in stored.state.mv_registry.all() if m.view == "sales.customer"]
+    mv.settled = None
+    await record_build(db, mv.id, definition_version=mv.definition.version)
+    assert await _then(stored, "analyst", how) == _THEN_ROWS
 
 
 # -- a source table, through both entries ----------------------------------------------------
@@ -501,9 +546,9 @@ def refreshed(monkeypatch):
     )
     registry.register(mv)
 
-    async def refresh() -> list[str]:
+    async def refresh(ledger: Any = None) -> list[str]:
         written.clear()
-        await refresh_mv(engine, mv, registry)
+        await refresh_mv(engine, mv, registry, ledger=ledger)
         assert mv.status == MVStatus.FRESH, mv.last_error
         return list(written)
 
@@ -516,6 +561,20 @@ async def test_a_refresh_on_snowflake_replaces_the_content_in_one_statement(refr
     assert statement.startswith("INSERT OVERWRITE ")
 
 
+async def test_a_refresh_after_an_unchanged_save_or_restart_keeps_the_history(
+    refreshed, control_plane, region_launch
+):
+    from provisa.mv.coordination import record_build
+
+    region_launch(EU_US, requested="eu")
+    db, mv = control_plane.org(), refreshed.mv
+    await refreshed.refresh()
+    await record_build(db, mv.id, definition_version=mv.built.version)
+    mv.built = mv.settled = None  # as registered anew
+    [statement] = await refreshed.refresh(ledger=db)
+    assert statement.startswith("INSERT OVERWRITE ")
+
+
 async def test_a_redefined_views_table_is_made_anew(refreshed):
     """Rows of another definition are not read under the rules of this one: its history begins
     with its own first build."""
@@ -525,6 +584,37 @@ async def test_a_redefined_views_table_is_made_anew(refreshed):
     assert first.startswith("DROP TABLE IF EXISTS") and rest
     [statement] = await refreshed.refresh()
     assert statement.startswith("INSERT OVERWRITE ")
+
+
+@pytest.mark.parametrize(("sql", "anew"), [(None, False), ("SELECT ssn AS id FROM p", True)])
+async def test_the_event_loop_is_told_which_definition_the_rows_are_of(
+    control_plane, region_launch, monkeypatch, sql, anew
+):
+    """A save or a restart registers the view anew, and nothing in memory says what its rows are
+    of: the region's record does, and one naming this definition keeps the history."""
+    from provisa.events.app_wiring import RegistryMarking
+    from provisa.mv import refresh as refresh_mod
+    from provisa.mv.coordination import record_build
+
+    region_launch(EU_US, requested="eu")
+    monkeypatch.setattr(refresh_mod, "started_definition", lambda mv: mv.definition)
+    db, registry = control_plane.org(), MVRegistry()
+    mv = MVDefinition(
+        id="view-views.t",
+        source_tables=[],
+        target_catalog="c",
+        target_schema="s",
+        view_schema="views",
+        view_table="t",
+        sql="SELECT id FROM p",
+        semantic_sql="SELECT id FROM p",
+    )
+    registry.register(mv)
+    await record_build(db, mv.id, definition_version=mv.definition.version)
+    if sql is not None:
+        mv.sql = mv.semantic_sql = sql
+    engine = SimpleNamespace(engine=SimpleNamespace(native_store="snowflake"))
+    assert await RegistryMarking(registry, db, db, engine=engine).started(mv)() is anew
 
 
 @pytest.mark.parametrize("whole", [False, True])

@@ -227,9 +227,12 @@ def read_view_versions(tree: "exp.Expr", state: Any, travel: Any) -> "exp.Expr":
 
 async def require_view_history(tree: "exp.Expr", state: Any) -> None:
     """Refuse the lowered statement ``tree`` when it reads a versioned view's stored rows at a time
-    before their history begins."""
+    before their history begins, or while the rows are not known to be of the view as it is defined
+    now (``ViewBeingRebuilt``): a reader's masks and rules are applied through that definition, and
+    the table holds another's until its rebuild makes it anew (:func:`begins_anew`)."""
     from provisa.compiler.view_expand import view_table  # noqa: PLC0415
     from provisa.federation.execution_auth import run_as_system  # noqa: PLC0415
+    from provisa.mv.view_rebuild import ViewBeingRebuilt, settle  # noqa: PLC0415
 
     marked = _marked(tree)
     if not marked:
@@ -241,6 +244,8 @@ async def require_view_history(tree: "exp.Expr", state: Any) -> None:
         if mv is None:
             continue
         assert mv.view is not None  # versioned_views keys each by its view
+        if not mv.holds_its_own and await settle(state, [mv]):
+            raise ViewBeingRebuilt(view_table(mv.view))
         listing = await run_as_system(engine, _history(node), f"mv_history:{mv.id}")
         _refuse_before(view_table(mv.view), node, listing.rows)
 
