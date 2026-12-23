@@ -112,6 +112,14 @@ for (const width of [1280, 1900]) {
       expect(background, "Polly's panel is opaque").toMatch(/^rgb\(/);
       await shot(page, "picker-polly-open");
 
+      // Dragged to her widest, she still covers none of it, and it wraps to the space left.
+      const before = (await box(chat)).width;
+      await page.getByTestId("chat-panel-resize-handle").focus();
+      for (let i = 0; i < 20; i += 1) await page.keyboard.press("ArrowLeft");
+      await expect.poll(async () => (await box(chat)).width).toBeGreaterThan(before);
+      await expectBeside(dialog, chat);
+      await shot(page, "picker-polly-widest");
+
       await page.getByTestId("chat-panel-close").click();
       await expect(chat).toHaveCount(0);
       await shot(page, "picker-polly-closed");
