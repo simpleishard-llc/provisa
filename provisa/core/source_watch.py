@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from sqlalchemy import delete, func, insert, select, update
 
 from provisa.core import admitted_writes, config_stamp, source_version
+from provisa.core.org_forget import on_forget, schema_of_org
 from provisa.core.schema_org import config_stamp as stamps
 from provisa.core.schema_org import source_watchers
 
@@ -331,6 +332,16 @@ def watch(reader: Reader, db: "Database") -> SourceWatch:
     if new:
         found.check()
     return found
+
+
+@on_forget(size=lambda: len(_watches))
+def _forget_org(org_id: str) -> None:
+    """A deleted org's environments are watched no more. This worker's row of each went with the
+    schema that held it: left watched until what it knew stopped counting, each then had its row
+    removed from a table no longer there, an error logged for every demo sandbox reaped."""
+    with _lock:
+        for key in [key for key in _watches if schema_of_org(org_id, key[1])]:
+            del _watches[key]
 
 
 def _run(plane: int, stopping: threading.Event) -> None:
