@@ -113,7 +113,7 @@ def _name(row) -> str:
 
 async def _tagged(conn) -> dict[str, tuple[str, ...]]:
     return {
-        _name(r): derived_tags_for_table(r, "postgresql")
+        _name(r): derived_tags_for_table(r, "postgresql", r["columns"])
         for r in await table_repo.list_all(conn)
         if r["source_id"] == DERIVED_SOURCE_ID
     }
