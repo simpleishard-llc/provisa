@@ -25,6 +25,8 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 
+BENCH = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf" / "bench"
+sys.path.insert(0, str(BENCH))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import contract_model  # noqa: E402
