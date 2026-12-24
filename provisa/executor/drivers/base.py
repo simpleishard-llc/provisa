@@ -122,6 +122,17 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
     #: deadline, or None: it registers one.
     no_cancel: str | None = None
 
+    #: REQ-2404: whether the driver itself runs a kept read's statement for the compiled adapter
+    #: (``kept_reads.run_by_python``). Said by the class, so asking a driver imports no other: the
+    #: first read a worker kept paid for the client libraries of sources it does not have
+    #: (REQ-2403).
+    runs_kept_reads: bool = False
+
+    @property
+    def adapter_reads_file(self) -> bool:
+        """REQ-2444: whether the source is a SQLite file the compiled adapter reads itself."""
+        return False
+
     #: REQ-586: what one INSERT of a bulk load holds at most (:meth:`load`).
     load_limits = BatchLimits()
     #: REQ-586: the style a bulk load's values are bound in, where it is not :attr:`bind_style`.

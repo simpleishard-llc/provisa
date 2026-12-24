@@ -354,22 +354,19 @@ def run_by_python(driver: Any) -> bool:
     """Whether a kept read of ``driver``'s source has its statement run by the driver itself, for
     the adapter. REQ-2404 (amended 2026-12-14): a direct source that is not PostgreSQL, where its
     driver's call leaves room under the budget of a request; measured for MySQL, Oracle and SQL
-    Server, the drivers named here. Any other is Python's, request and all. The MySQL family's is
+    Server, the drivers that say so. Any other is Python's, request and all. The MySQL family's is
     the Rust driver (REQ-2415), whose statements Python calls as it called PyMySQL's."""
-    from provisa.executor.drivers.mysql import MySQLDriver
-    from provisa.executor.drivers.mysql_rust import MySQLRustDriver
-    from provisa.executor.drivers.oracle import OracleDriver
-    from provisa.executor.drivers.sqlserver import SQLServerDriver
+    from provisa.executor.drivers.base import DirectDriver
 
-    return type(driver) in (MySQLDriver, MySQLRustDriver, OracleDriver, SQLServerDriver)
+    return isinstance(driver, DirectDriver) and driver.runs_kept_reads
 
 
 def read_from_file(driver: Any) -> bool:
     """Whether ``driver``'s source is a SQLite file, which the adapter reads with a SQLite driver
     of its own (REQ-2444, rust/ops/sqliteexec)."""
-    from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
+    from provisa.executor.drivers.base import DirectDriver
 
-    return type(driver) is SQLAlchemyDriver and driver.reads_sqlite_file
+    return isinstance(driver, DirectDriver) and driver.adapter_reads_file
 
 
 def opened_file(driver: Any, sql: str, values: Collection[object]) -> sqliteexec.File:
