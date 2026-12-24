@@ -18,12 +18,16 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from types import SimpleNamespace
 
 import duckdb
 import pytest
 import sqlglot
 
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
+from provisa.core import source_indexes
+from provisa.core.source_indexes import SourceIndexes
+from provisa.pgwire import _pipeline
 from provisa.transpiler import sqlite_direct
 from provisa.transpiler.bind_style import NAMED
 from provisa.transpiler.transpile import lowered_statement, transpile, transpile_to_duckdb
@@ -170,6 +174,48 @@ KEPT = {
 def test_the_engine_keeps_what_the_file_would_answer_otherwise(declared, sql):
     why = sqlite_direct.engine_keeps(sqlglot.parse_one(sql, read="postgres"), declared)
     assert why is not None and KEPT[sql] in why, why
+
+
+def _state_with(declared):
+    return SimpleNamespace(
+        source_indexes=SourceIndexes(declared=declared),
+        source_types={"pets-file": "sqlite", "orders-pg": "postgresql"},
+        kafka_table_physical={},
+        tables=[],
+    )
+
+
+def test_a_remote_file_is_not_read_as_a_local_one(file, declared):
+    """REQ-1997: what a remote file declares is never read, so its reads stay the engine's."""
+    local, remote = _driver(file), _driver(file)
+    remote._shown = "s3://bucket/pets.sqlite"
+    try:
+        assert local.reads_local_file and not remote.reads_local_file
+        read = asyncio.run(
+            source_indexes._read_declared(
+                SimpleNamespace(source_pools=SimpleNamespace(has=lambda _: True)),
+                SimpleNamespace(source_types={"local": "sqlite", "remote": "sqlite"}),
+                {"local": local, "remote": remote},
+            )
+        )
+        assert read == ({"local": declared}, {"local"})
+    finally:
+        asyncio.run(local.close())
+        asyncio.run(remote.close())
+
+
+def test_a_file_whose_declarations_are_not_read_is_the_engines(declared):
+    tree = sqlglot.parse_one("SELECT id FROM pets", read="postgres")
+    assert _pipeline.file_keeps(tree, _state_with({"pets-file": declared}), "pets-file") is None
+    why = _pipeline.file_keeps(tree, _state_with({}), "pets-file")
+    assert why == "what the file of 'pets-file' declares is not read on this node"
+
+
+def test_only_a_file_is_judged_by_what_it_declares():
+    state = _state_with({})
+    assert _pipeline.answered_by_file({"pets-file"}, state)
+    assert not _pipeline.answered_by_file({"orders-pg"}, state)
+    assert not _pipeline.answered_by_file(set(), state)
 
 
 def test_a_column_registered_as_another_class_is_compared_by_the_engine(declared):
