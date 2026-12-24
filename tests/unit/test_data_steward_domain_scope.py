@@ -193,19 +193,12 @@ async def plane(request, monkeypatch, control_plane):
 
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
 
-    async def _pool():
-        return db
-
     async def _rebuild() -> None:
         return None
 
     async def _refresh() -> None:
         return None
 
-    from provisa.api.admin import schema_helpers
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
-    monkeypatch.setattr(schema_helpers, "_get_pool", _pool)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     monkeypatch.setattr(schema_mutation, "_refresh_config_tags", _refresh)
     monkeypatch.setattr(appmod, "_rebuild_schemas", _rebuild)

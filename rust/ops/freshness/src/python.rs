@@ -40,6 +40,12 @@ impl PyRule {
         Self(Rule::Standing)
     }
 
+    /// Whether a usable copy current as of `current_at` is within the reader's tolerance at `now`.
+    #[pyo3(signature = (current_at, *, now))]
+    fn allows(&self, current_at: Option<f64>, now: f64) -> bool {
+        self.0.allows(current_at, now)
+    }
+
     fn __repr__(&self) -> String {
         format!("{:?}", self.0)
     }
@@ -63,11 +69,12 @@ impl PyTable {
         Self(Table::new())
     }
 
-    /// Put `record` and its facts in place of what `key` held, with the permission
-    /// `old_until`/`old_warn`/`old_state` (none when `old_until` is None). `if_seq`: only in place
+    /// Put `record` and its facts in place of what `key` held, with the permission to answer from
+    /// it once it is past its freshness: `old` says whether with the warning that its last refresh
+    /// failed; None gives none. `if_seq`: only in place
     /// of the entry the publish of that number put in place (`known`; None: whatever is held).
     /// Returns the record replaced and when it was read, or None when it replaced none.
-    #[pyo3(signature = (key, record, *, completed_at, current_at, built_store, fits, failed, read_at, judged_at, old_until, old_warn, old_state, if_seq))]
+    #[pyo3(signature = (key, record, *, completed_at, current_at, built_store, fits, failed, read_at, judged_at, old, if_seq))]
     #[allow(clippy::too_many_arguments)]
     fn publish(
         &self,
@@ -81,11 +88,9 @@ impl PyTable {
         failed: bool,
         read_at: f64,
         judged_at: Option<f64>,
-        old_until: Option<f64>,
-        old_warn: bool,
-        old_state: Option<String>,
+        old: Option<bool>,
         if_seq: Option<u64>,
-    ) -> PyResult<Option<(PyObject, f64)>> {
+    ) -> Option<(PyObject, f64)> {
         let facts = Facts {
             completed_at,
             current_at,
@@ -93,23 +98,10 @@ impl PyTable {
             fits,
             failed,
         };
-        let old = match (old_until, old_state) {
-            (None, None) => None,
-            (Some(until), Some(state)) => Some(Old {
-                until,
-                warn: old_warn,
-                state,
-            }),
-            _ => {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "a permission is published with both its end and its build state, or neither",
-                ))
-            }
-        };
-        Ok(self
-            .0
+        let old = old.map(|warn| Old { warn });
+        self.0
             .publish(key, Entry { facts, read_at, record }, old, judged_at, if_seq)
-            .map(|before| held(py, &before)))
+            .map(|before| held(py, &before))
     }
 
     /// The verdict on a read of `key` at `now`, under `rule`, by an engine reading the store
@@ -150,18 +142,15 @@ impl PyTable {
         })
     }
 
-    /// Let reads of `key` answer from its old copy until `until`, with the warning when `warn`,
-    /// given on a record of the build state `state`: only when the entry held is the one the
-    /// publish numbered `seq` put in place. False when it is not, and nothing is granted.
-    #[pyo3(signature = (key, *, seq, until, warn, state))]
-    fn grant_old(&self, key: Key, seq: u64, until: f64, warn: bool, state: String) -> bool {
-        self.0.grant_old(&key, seq, Old { until, warn, state })
+    /// The permission held for `key`, as `publish` takes it.
+    fn old(&self, key: Key) -> Option<bool> {
+        self.0.old(&key).map(|old| old.warn)
     }
 
-    /// The permission held for `key` as (until, warn, state), lapsed or not; None when there is
-    /// none.
-    fn old(&self, key: Key) -> Option<(f64, bool, String)> {
-        self.0.old(&key).map(|old| (old.until, old.warn, old.state))
+    /// The replicas a read was answered the old copy of since this was last asked, each with the
+    /// tightest rule among those reads.
+    fn take_past(&self) -> Vec<(Key, PyRule)> {
+        self.0.take_past().into_iter().map(|(key, rule)| (key, PyRule(rule))).collect()
     }
 
     /// Drop the entry of `key`. True when one was held.
@@ -187,11 +176,6 @@ impl PyTable {
     /// The keys a read asked about at or after `since`.
     fn recent(&self, since: f64) -> Vec<Key> {
         self.0.recent(since)
-    }
-
-    /// Of those, the ones holding a permission to serve the old copy that has not lapsed at `now`.
-    fn served_old(&self, since: f64, now: f64) -> Vec<Key> {
-        self.0.served_old(since, now)
     }
 
     fn __len__(&self) -> usize {
