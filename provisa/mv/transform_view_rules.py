@@ -42,11 +42,12 @@ from __future__ import annotations
 import itertools
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
+from provisa.compiler.cte_utils import is_a_group
 from provisa.compiler.sql_types import key_list
 from provisa.compiler.view_expand import parsed_view, view_of
 from provisa.core.read_refusal import ReadRefused
@@ -328,13 +329,14 @@ class _Scope:
     """What the names in a SELECT may read: the relations of its FROM, each with the key it is
     read by, and those of the statement around it. ``sure``: every engine reads a name here before
     it looks around the statement. ``merges``: a join makes one column of two. ``named``: the keys
-    its own select items are named by, which some engines read too."""
+    its own select items are named by, which some engines read too, each with what the items of that
+    name derive from; None for one no item before the one being read has."""
 
     items: tuple[tuple[str, _Relation], ...]
     outer: _Scope | None = None
     sure: bool = True
     merges: bool = False
-    named: frozenset[str] = frozenset()
+    named: Mapping[str, Lineage | None] = field(default_factory=dict)
 
     def around(self) -> Iterator[_Scope]:
         scope: _Scope | None = self
@@ -397,8 +399,10 @@ class _Lineage:
         outer: _Scope | None = None,
     ) -> _Relation:
         ctes = self._with(query, ctes, outer)
-        if isinstance(query, exp.Subquery) and isinstance(query.this, exp.Query):
-            return self.of_query(query.this, ctes, outer)
+        if isinstance(query, exp.Subquery):
+            if not is_a_group(query.this):
+                return self.of_query(query.this, ctes, outer)
+            return self._grouped([query.this], [], ctes, outer)[0]
         if isinstance(query, exp.SetOperation):
             return self._set_operation(query, ctes, outer)
         if isinstance(query, exp.Values):
@@ -409,6 +413,7 @@ class _Lineage:
             ordered = True
             for item in query.expressions:
                 found = self._item(item, query, scope, ctes)
+                scope = replace(scope, named=_named_too(scope.named, found))
                 outputs += found.outputs
                 ordered = ordered and found.told
             return _Relation(tuple(outputs), ordered)
@@ -527,7 +532,7 @@ class _Lineage:
     ) -> _Scope:
         items: list[tuple[str, _Relation]] = []
         merges = self._items(_relations(select) + _laterals(select), items, ctes, outer)
-        named = frozenset(_key(e.alias) for e in select.expressions if e.alias)
+        named = {_key(e.alias): None for e in select.expressions if e.alias}
         return _Scope(tuple(items), outer, merges=merges, named=named)
 
     def _items(
@@ -544,23 +549,34 @@ class _Lineage:
             if isinstance(join := relation.parent, exp.Join):
                 method = (join.args.get("method") or "").upper()
                 merges = merges or bool(join.args.get("using")) or bool(method)
-            joined = [j.this for j in relation.args.get("joins") or []]
-            if isinstance(relation, exp.Subquery) and not isinstance(relation.this, exp.Query):
-                # A join in parentheses: its relations, or, named, one relation of them all.
+            if isinstance(relation, exp.Subquery) and is_a_group(relation.this):
+                # Its relations, or, named, one relation of them all.
                 inside: list[tuple[str, _Relation]] = []
                 beside = _Scope(tuple(items), outer, sure=False)
-                merges = self._items([relation.this, *joined], inside, ctes, beside) or merges
-                if not relation.alias and not relation.args.get("pivots"):
-                    items += inside
-                    continue
-                outputs = tuple(o for _, r in inside for o in r.outputs)
-                group = self._shaped(_Relation(outputs, ordered=False), relation)
-                items.append((_key(relation.alias), group))
-                continue
-            found = self._relation(relation, _Scope(tuple(items), outer), ctes)
-            items.append((_key(relation.alias_or_name), self._shaped(found, relation)))
+                group, merged = self._grouped([relation.this], inside, ctes, beside)
+                merges = merges or merged
+                if relation.alias or relation.args.get("pivots"):
+                    inside = [(_key(relation.alias), self._shaped(group, relation))]
+                items += inside
+            else:
+                found = self._relation(relation, _Scope(tuple(items), outer), ctes)
+                items.append((_key(relation.alias_or_name), self._shaped(found, relation)))
+            joined = [j.this for j in relation.args.get("joins") or []]
             merges = self._items(joined, items, ctes, outer) or merges
         return merges
+
+    def _grouped(
+        self,
+        relations: Iterable[exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
+        inside: list[tuple[str, _Relation]],
+        ctes: Mapping[str, _Relation],
+        outer: _Scope | None,
+    ) -> tuple[_Relation, bool]:
+        """Add each of ``relations``, with those joined to it, to ``inside``: the one relation of
+        every column there, and whether a join among them merges columns."""
+        merges = self._items(relations, inside, ctes, outer)
+        ordered = all(r.told for _, r in inside) and not merges
+        return _Relation(tuple(o for _, r in inside for o in r.outputs), ordered), merges
 
     def _shaped(self, found: _Relation, relation: exp.Expr) -> _Relation:  # pyright: ignore[reportPrivateImportUsage]
         """``found`` as the FROM item ``relation`` gives it: pivoted, and its columns named."""
@@ -662,6 +678,9 @@ class _Lineage:
         """What a thing not placed derives from: everything in its sight, and where nothing is,
         what no table is known to have given."""
         every = _NOTHING.union(*(r.everything for s in scope.around() for _, r in s.items))
+        every = every.union(
+            *(held or _NOTHING for s in scope.around() for held in s.named.values())
+        )
         return every if every or self.computing else frozenset({UNPLACED})
 
     def _find(self, relation: _Relation, column: exp.Column) -> tuple[Lineage | None, bool]:
@@ -728,7 +747,11 @@ class _Lineage:
                 return frozenset(found)
             rows = [] if here else [r for name, r in around.items if name == key]
             found = found.union(*(r.everything for r in rows))
-            placed = placed or here or (bool(rows) and key not in around.named)
+            # An item before it by that name, which some engines read before they look around.
+            item = None if here else around.named.get(key)
+            found |= item or _NOTHING
+            read = item is not None or (bool(rows) and key not in around.named)
+            placed = placed or here or read
         return frozenset(found) if placed else frozenset(found) | self._unplaced(scope)
 
     # --- expressions ---
@@ -741,10 +764,10 @@ class _Lineage:
     ) -> Lineage:
         if isinstance(node, exp.Column):
             return self._column(node, scope)
-        if isinstance(node, (exp.Query, exp.Values)):
+        if isinstance(node, (exp.Table, exp.Subquery, exp.Values)):  # with those joined to it
+            return self._grouped([node], [], ctes, scope)[0].everything
+        if isinstance(node, exp.Query):
             return self.of_query(node, ctes, scope).everything
-        if isinstance(node, exp.Table):
-            return self._relation(node, scope, ctes).everything
         found: set[tuple[int, str]] = set()
         if isinstance(node, exp.Star):
             if isinstance(node.parent, exp.Count):
@@ -822,6 +845,17 @@ class _Lineage:
 _ROUNDS = 50
 #: The expressions one select item of which may be several columns, of names not known.
 _MANY_COLUMNS = (exp.Columns, exp.Explode, exp.Unnest, exp.Aliases)
+
+
+def _named_too(
+    named: Mapping[str, Lineage | None], item: _Relation
+) -> Mapping[str, Lineage | None]:
+    """``named`` with the columns the select item ``item`` gives, for the items after it."""
+    more = dict(named)
+    for o in item.outputs:
+        if o.certain and not o.any_name:
+            more[_key(o.name)] = o.lineage | (more.get(_key(o.name)) or _NOTHING)
+    return more
 
 
 def _laterals(select: exp.Select) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
@@ -954,7 +988,8 @@ def stored_beside(
             other = (
                 table_id_of(relation, gov.table_map) if isinstance(relation, exp.Table) else None
             )
-            if other is None or starred is None or other in view_ids or _named_columns(relation):
+            renamed_or_more = _named_columns(relation) or relation.args.get("joins")
+            if other is None or starred is None or other in view_ids or renamed_or_more:
                 starred = None
                 continue
             names = stored_view_names(gov, other).items()

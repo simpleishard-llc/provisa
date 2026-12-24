@@ -30,6 +30,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext, as_rule
 from provisa.compiler.schema_gen import SchemaInput
 from provisa.compiler.sql_rewrite import lowered_to_physical
+from provisa.compiler.view_expand import parsed_view
 from provisa.core import region_admin
 from provisa.mv import governed_build, transform_view_rules
 from provisa.mv.models import MVDefinition, MVStatus
@@ -563,6 +564,66 @@ async def test_an_output_is_masked_as_what_it_is_computed_from(engine, monkeypat
     assert ids == [(1,), (2,)]
 
 
+_Q = "(SELECT key AS id, note FROM s.other) q"
+_D = "s.dept d ON d.id = q.id"
+#: Joins in parentheses: whatever stands first in them, each relation in them is read.
+_IN_PARENTHESES = [
+    f"SELECT q.id, p.t AS a FROM ({_Q} JOIN (SELECT id, title AS t FROM s.dept) p ON p.id = q.id)",
+    f"SELECT q.id, t AS a FROM ({_Q} JOIN (SELECT id AS i, title AS t FROM s.dept) p ON p.i = q.id)",
+    f"SELECT q.id, d.title AS a FROM ({_Q} JOIN {_D})",
+    f"SELECT q.id, upper(d.title) || q.note AS a FROM ({_Q} LEFT JOIN {_D})",
+    f"SELECT o.key AS id, d.title AS a FROM s.other o JOIN ({_Q} JOIN {_D}) ON o.key = q.id",
+    f"SELECT o.key AS id, d.title AS a FROM s.other o LEFT JOIN ({_Q} JOIN {_D}) ON o.key = q.id",
+    f"SELECT q.id, clean(d.title) FROM ({_Q} JOIN {_D})",
+    f"SELECT z.id, z.title AS a FROM (SELECT q.id, d.title FROM ({_Q} JOIN {_D})) z",
+    "SELECT j.i AS id, title AS a FROM ((SELECT key AS i FROM s.other) q "
+    "JOIN s.dept d ON d.id = q.i) j",
+    f"SELECT q.id, d.title AS a FROM (({_Q} JOIN {_D}))",
+    f"SELECT q.id, d.title AS a FROM ((({_Q} JOIN {_D})))",
+    f"SELECT q.id, d.title AS a FROM (({_Q} JOIN {_D}) JOIN s.other o ON o.key = q.id)",
+    f"SELECT q.id, d.title AS a FROM ({_Q} CROSS JOIN LATERAL "
+    "(SELECT x.title FROM s.dept x WHERE x.id = q.id) d)",
+    f"SELECT o.key AS id, (SELECT d.title FROM ({_Q} JOIN {_D}) WHERE q.id = o.key) AS a "
+    "FROM s.other o",
+    f"SELECT q.id, z.title AS a FROM ({_Q} JOIN (SELECT * FROM s.dept) z ON z.id = q.id)",
+    f"WITH w AS (SELECT * FROM s.dept) SELECT q.id, w.title AS a FROM ({_Q} JOIN w ON w.id = q.id)",
+    "SELECT o.key AS id, d.title AS a FROM ((s.other o JOIN s.dept d ON d.id = o.key) "
+    "JOIN s.other z ON z.key = o.key)",
+    "SELECT z.k AS id, z.b AS a FROM ((SELECT id, title, region FROM s.dept)) z(k, b, c)",
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("definition", _IN_PARENTHESES)
+async def test_a_join_in_parentheses_is_read_as_each_relation_in_it(
+    engine, monkeypatch, definition
+):
+    ids = await _derives_from_title(engine, monkeypatch, "no alias", definition)
+    assert ids == [(1,), (2,)]
+
+
+_D_OF_O = "FROM s.dept d WHERE d.id = o.key"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize(
+    "definition",
+    [
+        f"SELECT o.key AS id, q.k AS a FROM s.other o, LATERAL (SELECT d.title AS note, note AS k {_D_OF_O}) q",
+        f"SELECT o.key AS id, q.k AS a FROM s.other o, LATERAL (SELECT d.title AS note, (SELECT note) AS k {_D_OF_O}) q",
+        f"SELECT o.key AS id, (SELECT max(q.k) FROM (SELECT d.title AS note, upper(note) AS k {_D_OF_O}) q) AS a FROM s.other o",
+        "SELECT o.key AS id, q.k AS a FROM s.other o, LATERAL (SELECT d.title AS note, note AS k "
+        "FROM (SELECT * FROM s.dept) d WHERE d.id = o.key) q",
+    ],
+)  # fmt: skip
+async def test_a_name_an_item_before_it_has_is_read_as_that_item_too(
+    engine, monkeypatch, definition
+):
+    ids = await _derives_from_title(engine, monkeypatch, "no alias", definition)
+    assert ids == [(1,), (2,)]
+
+
 #: Forms the lineage has no case for: a star that renames or leaves out, a table turned on its
 #: side, a function and a reuse of an output's name known to one engine.
 _NOT_KNOWN = [
@@ -608,6 +669,50 @@ _ALL_OF_DEPT = {(1, "id"), (1, "title")}
 )
 def test_what_is_not_placed_derives_from_everything_in_sight(said):
     assert _lineage(f"SELECT id, {said} AS a FROM s.dept x").of("a") == _ALL_OF_DEPT
+
+
+@pytest.mark.parametrize(
+    "definition, derived",
+    [
+        ("SELECT (SELECT max(title) FROM s.dept) AS b, b AS a FROM s.other", {(1, "title")}),
+        ("SELECT o.key, q.a FROM s.other o, LATERAL (SELECT (SELECT max(title) FROM s.dept) "
+         "AS note, note AS a) q", {(1, "title"), (2, "note")}),
+        ("SELECT upper(note) AS note, note AS a FROM s.other", {(2, "note")}),
+        ("SELECT q.a FROM s.other o, LATERAL (SELECT note AS a, title AS note FROM s.dept) q",
+         {(2, "note")}),
+    ],
+)  # fmt: skip
+def test_the_name_of_an_item_derives_from_what_that_item_does(definition, derived):
+    assert _lineage(definition).of("a") == derived
+
+
+@pytest.mark.parametrize(
+    "definition, derived",
+    [
+        # joined to a named group, it is read by its own name, not the one around the statement
+        ("SELECT (SELECT d.title FROM ((s.other o JOIN s.other e ON true) j JOIN s.dept d ON true)) "
+         "AS a FROM (SELECT note AS title FROM s.other) d", {(1, "title")}),
+        ("SELECT z.b AS a FROM ((SELECT id, title FROM s.dept) q) z(k, b)", {(1, "title")}),
+        ("SELECT z.c AS a FROM ((SELECT id, title FROM s.dept) q JOIN s.other o ON true) z(k, b, c)",
+         {(2, "key")}),
+        ("SELECT z.k AS a FROM ((SELECT * FROM s.dept) PIVOT (max(title) FOR id IN (1))) z(k)",
+         {(1, "id"), (1, "title")}),
+    ],
+)  # fmt: skip
+def test_a_group_in_parentheses_gives_the_columns_of_all_it_holds(definition, derived):
+    assert _lineage(definition).of("a") == derived
+
+
+@pytest.mark.parametrize(
+    "relation",
+    ["((s.dept d JOIN s.other o ON o.key = d.id))", "((SELECT 1 AS n) q JOIN s.dept d ON true)"],
+)
+def test_a_join_wherever_an_expression_holds_one_is_read_whole(monkeypatch, relation):
+    group = parsed_view(f"SELECT * FROM {relation}").args["from_"].this
+    for held in (group, group.this):
+        tree = exp.select(exp.alias_(_NewForm(this=held.copy()), "a")).from_("s.other")
+        monkeypatch.setattr(transform_view_rules, "parsed_view", lambda _definition, t=tree: t)
+        assert _lineage("").of("a") >= _ALL_OF_DEPT
 
 
 def test_an_expression_of_a_new_class_derives_from_everything_in_sight(monkeypatch):
