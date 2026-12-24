@@ -66,6 +66,8 @@ def test_the_dispatch_has_the_arms_the_usage_names():
         "release",
         "release-rollback",
         "release-finish",
+        # Its read-only check of a commit not published yet.
+        "release-check",
     }
 
 

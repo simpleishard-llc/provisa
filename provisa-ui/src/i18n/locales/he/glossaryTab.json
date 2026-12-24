@@ -215,7 +215,6 @@
     "impactTablesLost_other": "סוכנים מאבדים את הנתיב ל-{{count}} טבלאות.",
     "impactNone": "העיגון של אף מונח אינו משתנה, וסוכנים מגיעים לאותן טבלאות.",
     "impactLoading": "מחשב מה זה משנה…",
-    "stewardshipOnHealth": "סיכום ה-stewardship נמצא בתקינות ההקשר",
     "stewardshipTitle": "סיכום stewardship",
     "agentVisibleTitle": "מונחים שסוכנים רואים",
     "waitingTitle": "אישור אחד מהגעה לנתונים",

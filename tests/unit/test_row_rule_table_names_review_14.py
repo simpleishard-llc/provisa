@@ -69,7 +69,7 @@ async def test_a_rule_tables_replica_is_made_resident_before_the_read(ruled, pat
     plan = await _PLANS[path](ruled)
     asked: list[frozenset[int]] = []
 
-    async def _ensure_resident(state, source_ids, *, reader_role, table_ids):
+    async def _ensure_resident(state, source_ids, *, reader_role, table_ids, from_source):
         asked.append(frozenset(table_ids))
         return query_residency.Residency()
 

@@ -642,8 +642,8 @@ async def test_independent_call_blocks_refuse_a_number_json_cannot_carry(monkeyp
 
     label_map, _types = _typed_map()
     blocks = [
-        ([{"a": Decimal("1.5")}], {}, NumberTexts()),
-        ([{"b": ["1.5", "NaN"]}], {}, NumberTexts(columns=frozenset({"b"}))),
+        ([{"a": Decimal("1.5")}], {}, NumberTexts(), frozenset()),
+        ([{"b": ["1.5", "NaN"]}], {}, NumberTexts(columns=frozenset({"b"})), frozenset()),
     ]
 
     async def block(body, *_args):
@@ -656,12 +656,13 @@ async def test_independent_call_blocks_refuse_a_number_json_cannot_carry(monkeyp
             [SimpleNamespace(body=b) for b in bodies],
             label_map,
             SimpleNamespace(params={}),  # type: ignore[arg-type]
-            SimpleNamespace(),  # type: ignore[arg-type]
+            SimpleNamespace(model_db=None),  # type: ignore[arg-type]
             "analyst",
             SimpleNamespace(context=SimpleNamespace(number_columns=frozenset())),
             assemble_rows,
             to_serializable,
             SimpleNamespace(),  # type: ignore[arg-type]
+            None,
         )
 
     assert (await _answer(0)).status_code == 200

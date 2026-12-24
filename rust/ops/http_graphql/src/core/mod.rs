@@ -138,7 +138,8 @@ mod tests {
             let Some(Value::Int(id)) = values.first() else { return None };
             let text = format!("[[{id}]]");
             self.asked.lock().unwrap().push(values);
-            give.try_send(Part::Done { text: text.into_bytes(), read: 1, rows: 1, warnings: Vec::new() }).unwrap();
+            let (warnings, joined) = (Vec::new(), Vec::new());
+            give.try_send(Part::Done { text: text.into_bytes(), read: 1, rows: 1, warnings, joined }).unwrap();
             Some(Started { parts, run: Box::new(Ended), taken_by: until })
         }
 

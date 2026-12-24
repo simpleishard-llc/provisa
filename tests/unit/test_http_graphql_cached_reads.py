@@ -49,6 +49,7 @@ from tests.served_redis import ServedRedis
 from tests.unit.test_http_graphql_adapter import (
     _AUTH,
     _PYTHONS,
+    _STATS,
     _TRIPS_COLUMNS,
     _TRIPS_TABLE,
     READS,
@@ -63,6 +64,7 @@ from tests.unit.test_http_graphql_adapter import (
     _set,
     _signed_in,
     _state,
+    _with_stats,
     _write,
     postgres,  # noqa: F401 -- a fixture
 )
@@ -182,6 +184,30 @@ def _answered_as_python_does(
 def test_a_cached_answer_is_given_and_recorded_as_python_does(server, records, name, role):
     query, variables, fields = READS[name]
     _answered_as_python_does(server, records, _cached(query), variables, fields, role)
+
+
+@pytest.mark.parametrize("name", ["rows", "two roots", "an aggregate"])
+def test_a_cached_answer_is_the_adapters_with_query_stats_on(server, name):
+    """REQ-2441 (amended 2026-12-22): as an uncached read's is. No statement ran, so the stats
+    name none, as Python's do."""
+    query, variables, _ = READS[name]
+    query = _cached(query)
+    _hit(server, query, variables)
+    (_, pythons), stats = _with_stats(server, query, variables, **_PYTHONS)
+    assert stats == {"total_elapsed_ms": None, "sources": []}
+    served = _state(server)["served"]
+    (headers, ours), said = _with_stats(server, query, variables)
+    assert ("x-provisa-cache", "HIT") in headers
+    assert (ours, said) == (pythons, stats)
+    assert _state(server)["served"] == served + 1
+
+
+def test_a_cached_answers_stats_are_refused_a_role_that_may_not_be_shown_them(server):
+    query = _cached("{ s__orders(order_by: {id: asc}) { id } }")
+    _hit(server, query, role="reader")
+    served = _state(server)["served"]
+    assert _ask(server, query, role="reader", **_STATS).status == 403
+    assert _state(server)["served"] == served
 
 
 def test_a_cached_answer_names_the_replicas_its_entry_was_built_from(server, records, store):

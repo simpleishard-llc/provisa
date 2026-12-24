@@ -47,7 +47,11 @@ from provisa.discovery.run import (
 from provisa.discovery.windows import NoRoomError
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import stage as _stage
-from provisa.api.admin.capabilities import require_capability_request, selected_domains_request
+from provisa.api.admin.capabilities import (
+    require_capability_request,
+    require_person,
+    selected_domains_request,
+)
 from provisa.api.engine_error_names import client_text
 
 if TYPE_CHECKING:
@@ -741,11 +745,10 @@ async def list_proposals(request: Request, run_id: int):  # REQ-413
 
 
 def _person(request: Request) -> str:
-    """The signed-in person whose threshold is read and kept."""
-    caller = _caller(request)
-    if caller is None:
-        raise ApiError(401, "auth.required", "Authentication required")
-    return caller
+    """The person whose settings are read and kept; with sign-in off, its one caller."""
+    return require_person(
+        request, "auth.required", "Authentication required", unsecured="anonymous"
+    )
 
 
 class ThresholdBody(BaseModel):  # REQ-413
