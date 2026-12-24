@@ -108,6 +108,8 @@ def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
         for r in rows:
             if r[0] == "bg" and r[4] > t0 - 1.5 and r[2] < t0 + 1:
                 print("DIAG bg", diag, r[1], *(round(x - t0, 3) for x in r[2:]))
+            if r[0] == "ev" and r[2] > t0 - 4:
+                print("DIAG ev", diag, r[1], round((r[2] - t0) * 1000), round(r[3] * 1000), r[4])
             if r[0] == "gc" and r[3] > t0 - 1.5:
                 print("DIAG gc", diag, r[1], *(round(x - t0, 3) for x in r[2:]))
         if first - statistics.median(later) > 0.015:
