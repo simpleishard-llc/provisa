@@ -70,7 +70,8 @@ interface ReadTerm {
 
 /** The nodes a GraphQL read of the ontology answers: each one's id, by its type and the label the
  * graph draws it under. */
-function readNodes(terms: ReadTerm[], into = new Map<string, string>()): Map<string, string> {
+function readNodes(terms: ReadTerm[]): Map<string, string> {
+  const into = new Map<string, string>();
   const add = (type: string, label: string, id: string) => {
     const key = `${type} ${label}`;
     const seen = into.get(key);
@@ -151,11 +152,11 @@ const isOntologyRead = (r: Response) => {
 /** The Ontology View searched for SEARCH, a hop around it, drawn in 3D with the terms, their
  * columns, tables and data products, by ``set``: the ids of the nodes drawn. */
 async function drawnNodes(page: Page, set: Settings): Promise<string[]> {
-  // What the view reads names every node it can draw: the read leaves nothing out, whatever the
+  // The search's last read names every node the view can draw: it leaves nothing out, whatever the
   // options.
-  const reads: Promise<unknown>[] = [];
+  let searched: Response | null = null;
   const read = (r: Response) => {
-    if (isOntologyRead(r)) reads.push(r.json());
+    if (isOntologyRead(r) && (r.request().postData() ?? "").includes("ilike")) searched = r;
   };
   page.on("response", read);
   await page.goto("/context/ontology");
@@ -210,9 +211,9 @@ async function drawnNodes(page: Page, set: Settings): Promise<string[]> {
   }).toPass({ timeout: 60_000, intervals: [1_000] });
   page.off("response", read);
 
-  const named = new Map<string, string>();
-  for (const body of await Promise.all(reads))
-    readNodes((body as { data: { _terms?: ReadTerm[] } }).data._terms ?? [], named);
+  if (searched === null) throw new Error("the view read no search");
+  const body = (await (searched as Response).json()) as { data: { _terms: ReadTerm[] } };
+  const named = readNodes(body.data._terms);
   return last
     .split("\n")
     .map((label) => {
