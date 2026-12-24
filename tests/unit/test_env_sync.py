@@ -241,7 +241,7 @@ class TestAPullLandsOnTheCommitItApplied:
             def as_dict(self):
                 return {}
 
-        async def deploy_tree(db, org_id, name, tree, *, ref, base_sha):
+        async def deploy_tree(db, org_id, name, tree, *, ref, base_sha, agent_right=None):
             return _Report()
 
         async def set_position(*args, **kwargs):
