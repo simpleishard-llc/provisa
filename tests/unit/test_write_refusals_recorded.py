@@ -19,6 +19,7 @@ import asyncio
 import io
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -112,10 +113,11 @@ async def test_a_write_its_route_refuses(governed, recorded, monkeypatch, path):
     monkeypatch.setattr(stage2, "govern", lambda tree, *_args, **_named: tree)
     runtime = SimpleNamespace(unbound_sources=frozenset(), env="prod", mutation_handling="direct")
     governed.state._active_runtime = lambda: runtime
-    monkeypatch.setattr(governed.mod, "_optimize_and_route", _refuse_later)
     monkeypatch.setattr(governed.mod, "_keyed_write_plan", _refuse_later)
-    with pytest.raises(PermissionError, match="said so"):
-        await _PATHS[path](governed, _WRITE)
+    # Undone before the fixture undoes its own stand-in for the routing, which would outlive it.
+    with patch.object(governed.mod, "_optimize_and_route", _refuse_later):
+        with pytest.raises(PermissionError, match="said so"):
+            await _PATHS[path](governed, _WRITE)
     _one_denial(recorded)
 
 

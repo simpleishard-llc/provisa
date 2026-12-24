@@ -219,9 +219,8 @@ def audit_graphql_request(
     identity = current_audit_identity()
     if identity is None:
         return
-    if (
-        start is None and outcome is not None and outcome.statements_audited and status_code != 403  # noqa: PLR2004 - HTTP Forbidden
-    ):
+    refused = status_code == 403  # noqa: PLR2004 - HTTP Forbidden
+    if start is None and outcome is not None and outcome.statements_audited and not refused:
         # The rows its statements wrote are of what they answered; a refusal is in none of them.
         return
     ctx = surface.context
