@@ -99,8 +99,8 @@ function typeName(type: string): string {
 
 /** A session relationship type's pill (REQ-2176): its relationships with both ends, whatever the
  * ends are -- the session's nodes, which may carry no label a pattern could name, or model rows.
- * The type is the user's own session's, so the open ends reach the same relationships under any
- * domain filter. A type the model holds too (``rels``: the model's, of every domain) is read as
+ * A session's relationships are reached under any domain filter; the model's rows of a type both
+ * hold are those of the selected domains, as the sidebar draws them. A type the model holds too (``rels``: the model's, of every domain) is read as
  * two branches, the model's relationships and the session's, so neither fills the other's rows.
  * Both branches leave the ends open: a union's branches answer the same columns. */
 export function sessionRelTypeQuery(type: string, rels: readonly SchemaRel[]): string {

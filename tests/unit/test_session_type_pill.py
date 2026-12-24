@@ -109,14 +109,21 @@ def test_a_session_type_returns_its_relationship_with_both_ends(session, stateme
     assert [(a, b) for a, _, b in drawn] == [ends]
 
 
-def test_a_type_the_model_holds_too_returns_both(session):
+@pytest.mark.parametrize(
+    ("selected", "of_model"),
+    [(None, 25), (frozenset({"sales"}), 25), (frozenset({"elsewhere"}), 0)],
+    ids=["all", "selected", "elsewhere"],
+)
+def test_a_type_the_model_holds_too_returns_both(session, selected, of_model):
+    """The model's relationships of the selected domains, more of them than their branch reads,
+    and the session's, whatever is selected."""
     session.run("CREATE (:P {name: 'x'})-[:LIVES]->(:P {name: 'y'})")
     session.run("CREATE ({name: 'x'})-[:LIVES]->({name: 'y'})")
-    drawn = _drawn(session.answer(LIVES))
+    with wildcards_within(selected):
+        drawn = _drawn(session.answer(LIVES))
     of_session = [(a, b) for a, r, b in drawn if r.startswith("r:")]
     assert sorted(of_session) == [("e:1", "e:2"), ("e:4", "e:5")]
-    # The model's own fill their branch, more of them than it reads.
-    assert len(drawn) - len(of_session) == 25
+    assert len(drawn) - len(of_session) == of_model
 
 
 @pytest.mark.parametrize(
