@@ -940,10 +940,9 @@ class PlannedRead:
     #: REQ-778: the role's registered columns' types (CompilationContext.column_types), by which a
     #: number JSON cannot carry is told from a text inside a returned node.
     column_types: Mapping[tuple[int, str], str] = field(kw_only=True)
-    role_id: str = field(kw_only=True)
-    translation: CypherTranslation = field(kw_only=True)
-    #: REQ-2404: whether the translation is one every request like it is given.
-    shared: bool = field(kw_only=True)
+    #: REQ-2404: the translation, when every request like it is given the same one; None for one
+    #: made for this request alone, whose read the compiled adapter is not given.
+    shared: CypherTranslation | None = None
 
 
 async def planned_read(  # REQ-345, REQ-2222
@@ -1198,9 +1197,7 @@ async def planned_read(  # REQ-345, REQ-2222
         translation.left_out,
         translation.node_ids,
         column_types=ctx.column_types,
-        role_id=role_id,
-        translation=translation,
-        shared=shared and not involved,
+        shared=translation if shared else None,
     )
 
 

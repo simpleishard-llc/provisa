@@ -47,6 +47,7 @@ from provisa.gql.translator_types import CUT_COLUMN, GraphVarKind
 if TYPE_CHECKING:
     from starlette.requests import Request
 
+    from provisa.api.rest.cypher_plan import CypherTranslation
     from provisa.api.rest.cypher_router import CypherRequest, PlannedRead
     from provisa.core.database import Database
 
@@ -108,18 +109,21 @@ class ObservedCypher(ObservedStatement):
                 raise kept_reads.Pythons("it was not answered with the rows of one read")
             if planned.involved:
                 raise kept_reads.Pythons("it reads its caller's graph session")
-            if not planned.shared:
+            translation, role_id = planned.shared, planned.plan.role_id
+            if translation is None or role_id is None:
                 raise kept_reads.Pythons("its translation is made for each request")
             tail = b',"type":"cypher","graph_columns":' + dumps(planned.drawn)
             around = [b'{"columns":', b',"rows":', tail + b"}"]
 
             async def read(role: dict[str, Any]) -> Read:
-                return await self._read(state, role, planned, body.params, tail)
+                return await self._read(
+                    state, role, role_id, planned, translation, body.params, tail
+                )
 
             await self.keep_answered(
                 raw_request,
                 state,
-                planned.role_id,
+                role_id,
                 extract_directives_from_cypher_comments(body.query),
                 response,
                 encoded_as=None if self.encoded_as is None else (self.encoded_as, around),
@@ -139,7 +143,9 @@ class ObservedCypher(ObservedStatement):
         self,
         state: Any,
         role: dict[str, Any],
+        role_id: str,
         planned: PlannedRead,
+        translation: CypherTranslation,
         params: dict[str, Any],
         tail: bytes,
     ) -> Read:
@@ -147,9 +153,8 @@ class ObservedCypher(ObservedStatement):
         from provisa.gql.assembler import answered_columns
 
         plan, result = self.ran[0]
-        translation = planned.translation
         given = translation.bind(params)
-        names = _operands(state, planned, given, params)
+        names = _operands(state, role_id, translation, given, params)
         statement, slots, constants = self.slots(plan, role, given, names)
         columns = dumps(answered_columns(list(result.column_names)))
         kept = http_graphql.Field.of_cypher(
@@ -194,15 +199,18 @@ def _numbers_of(state: Any) -> http_graphql.Numbers:
 
 
 def _operands(
-    state: Any, planned: PlannedRead, given: list[Any], params: dict[str, Any]
+    state: Any,
+    role_id: str,
+    translation: CypherTranslation,
+    given: list[Any],
+    params: dict[str, Any],
 ) -> dict[int, tuple[str, str]]:
     """The parameter, and the type the binder holds it as, of each number of the translation whose
     value decides nothing: of a parameter that stands in several places, in all of them or none."""
     from provisa.pgwire import statement_shape
     from provisa.pgwire.governed_plan import ModelView
 
-    translation = planned.translation
-    registered = statement_shape.Registered.of(ModelView(state, planned.role_id, translation.text))
+    registered = statement_shape.Registered.of(ModelView(state, role_id, translation.text))
     bound = bound_as(statement_shape.operands(translation.semantic, registered), given)
     kinds: dict[str, set[str | None]] = {}
     for at, name in enumerate(translation.ordered_params, 1):

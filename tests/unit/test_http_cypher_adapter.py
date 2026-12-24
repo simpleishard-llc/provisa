@@ -222,6 +222,12 @@ READS: dict[str, tuple[str, dict[str, Any] | None]] = {
         "ORDER BY o.id",
         None,
     ),
+    "a list of moments": ("MATCH (t:Trips) RETURN collect(t.pickedUp) AS at, count(*) AS n", None),
+    "a list of days": ("MATCH (t:Trips) RETURN collect(t.day) AS days, count(*) AS n", None),
+    "a list of fractions": (
+        "MATCH (t:Trips) RETURN collect(t.meter / 2.0) AS h, count(*) AS n",
+        None,
+    ),
     "properties": ("MATCH (t:Trips) RETURN properties(t) AS held ORDER BY t.id", None),
     "properties of a relationship": (
         "MATCH (t:Trips)-[r:LINKED]->(o:Orders) RETURN properties(r) AS held, type(r) AS of "
@@ -407,6 +413,10 @@ _ONE = "MATCH (o:Orders) RETURN o.id ORDER BY o.id"
         ("MATCH (o:Orders) RETURN o.id / 0.0 AS x", None, {}),
         ("MATCH (k:Kinds) RETURN k", None, {}),
         ("MATCH (t:Trips) RETURN duration({days: t.id}) AS d", None, {}),
+        ("MATCH (t:Trips) RETURN {id: t.id, zone: t.zone} AS m ORDER BY t.id", None, {}),
+        ("MATCH (t:Trips) RETURN [t.id, t.zone] AS l ORDER BY t.id", None, {}),
+        ("MATCH (t:Trips) RETURN collect(t.fare) AS fares", None, {}),
+        ("MATCH (k:Kinds) WHERE k.id = 1 RETURN k.held", None, {}),
     ],
 )
 def test_what_only_python_answers_is_never_kept(server, query, params, how):
