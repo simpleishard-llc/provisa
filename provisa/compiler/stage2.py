@@ -31,12 +31,12 @@ from provisa.compiler.cte_utils import (
     lead_with,
     names_a_cte_in_scope,
     one_with,
-    physical_tables,
     reads_of,
     shown_to,
 )
 from provisa.compiler.governed_relation import (
     OWN_IDENTIFIER,
+    READS_THROUGH_VIEWS,
     RULE_NAME,
     mark_read_now,
     SOURCE_NAME,
@@ -4856,13 +4856,18 @@ def read_table_ids(
     tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     gov_ctx: GovernanceContext,
 ) -> list[int]:
-    """The registered tables the governed statement ``tree`` reads, by id, rule tables included."""
-    ids: list[int] = []
-    for tbl in physical_tables(tree):
-        tid = _table_id_for_node(tbl, gov_ctx)
-        if tid is not None and tid not in ids:
-            ids.append(tid)
-    return ids
+    """The registered tables the governed statement ``tree`` reads, by id, rule tables included:
+    those a rule reads through a view its definition has replaced, and that view, among them
+    (``governed_relation.READS_THROUGH_VIEWS``)."""
+    ids: dict[int, None] = {}
+    for node in tree.find_all(exp.Table, exp.Query):
+        if isinstance(node, exp.Query):
+            ids.update(dict.fromkeys(node.meta.get(READS_THROUGH_VIEWS, ())))
+        elif not names_a_cte_in_scope(node):
+            tid = _table_id_for_node(node, gov_ctx)
+            if tid is not None:
+                ids[tid] = None
+    return list(ids)
 
 
 def reduce_sources_for_routing(  # REQ-863, REQ-913

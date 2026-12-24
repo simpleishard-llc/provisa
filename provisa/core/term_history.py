@@ -73,6 +73,14 @@ def applied_history(org_id: str, env: str, term_id: int, term_name: str) -> dict
 #: the live glossary (provisa.api._ontology_views).
 HISTORY_TABLES: tuple[str, ...] = ("_terms", "_term_refs", "_term_edges")
 
+#: The columns of each that hold a number a commit's tree gives (:func:`ontology_rows`): they join
+#: the rows of one instant only, never those of another commit or of the live glossary.
+NUMBERED_COLUMNS: dict[str, frozenset[str]] = {
+    "_terms": frozenset({"id"}),
+    "_term_refs": frozenset({"id", "term_id", "table_id", "column_key"}),
+    "_term_edges": frozenset({"id", "from_term_id", "to_term_id"}),
+}
+
 
 def is_history_table(row: Mapping[str, Any]) -> bool:
     """Whether the registered table ``row`` is one of the ontology's :data:`HISTORY_TABLES`."""

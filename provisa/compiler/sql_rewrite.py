@@ -596,6 +596,11 @@ def physical_relations(ctx: CompilationContext) -> dict[int, tuple[str, str, str
     return physical
 
 
+def _registered_places(ctx: CompilationContext) -> frozenset[tuple[str, str, str]]:  # REQ-1366
+    """The catalog-physical name of every registered table, served to the role or not."""
+    return frozenset((held.catalog, held.schema, held.physical) for held in ctx.registry)
+
+
 def _renamed_elsewhere(ctx: CompilationContext, physical: TableKey) -> bool:  # REQ-1366
     """Whether ``physical``'s schema-only name ``(None, schema, table)`` is a key either lowering's
     rename (:func:`_semantic_to_physical`, :func:`_semantic_to_catalog_physical`) addresses as
@@ -626,6 +631,9 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         ctx, "table_lookups", _table_lookups
     )
     ranked, ranked_physical = context_derived(ctx, "ranked_names", _ranked_names)
+    # REQ-1366: a view's definition, lowered, names a table by where it is; one the role is not
+    # served is that table still, never one of the role's that shares its schema and name.
+    placed = context_derived(ctx, "registered_places", _registered_places)
 
     from provisa.compiler import temp_tables
     from provisa.compiler.naming import registered_name, relation_key
@@ -677,7 +685,9 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
                 by_catalog_name.get((catalog.lower(), db.lower(), name.lower()))
                 if catalog
                 else None
-            ) or by_schema_name.get((db.lower(), name.lower()))
+            )
+            if canonical is None and (catalog, db, name) not in placed:
+                canonical = by_schema_name.get((db.lower(), name.lower()))
             if canonical:
                 catalog_q, schema_q, table_q = canonical
             else:

@@ -52,6 +52,10 @@ RULE_NAME = trusted_mark("provisa_rule_name")  # REQ-039: keyed
 #: The mark on each query of a rule governance applies: what it reads is read as it is now, whatever
 #: time the statement reads its own relations at (REQ-1893).
 READ_NOW = trusted_mark("provisa_read_now")  # REQ-039: keyed
+#: The mark on a rule's query whose views were replaced by their definitions: the ids of the
+#: registered tables it reads through them, and the views' own. A definition names a table by its
+#: catalog-physical name, which the reader's names need not hold (REQ-1366).
+READS_THROUGH_VIEWS = trusted_mark("provisa_reads_through_views")  # REQ-039: keyed
 
 
 def mark_read_now(rule: exp.Expr) -> exp.Expr:  # REQ-1893

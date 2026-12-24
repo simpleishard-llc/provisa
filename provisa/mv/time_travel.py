@@ -333,7 +333,9 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
     A tree's ids join the rows of one instant only (``ontology_rows``), so the ontology tables of
     one statement are read at one instant: a reference that says none (a relationship's, under a
     root field that said one) is read at the one the others say, and two instants are refused. One
-    a rule governance applies reads is read as it is now (REQ-1893)."""
+    a rule governance applies reads is read as it is now (REQ-1893): the ids it gives are the live
+    glossary's, which no commit holds, so a rule comparing an id of a table read at an instant with
+    what it reads of the ontology is refused (:func:`_refuse_ids_across_instants`)."""
     travel = as_travel(travel)
     if not travel.travels():
         return False
@@ -374,6 +376,7 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
         raise ValueError(
             f"{', '.join(names)} keep their history as the model's commits: as_of is one instant"
         )
+    _refuse_ids_across_instants(tree, {id(node): rows[tid] for node, tid in found}, state, ctx)
     import asyncio  # noqa: PLC0415
     from datetime import UTC  # noqa: PLC0415
 
@@ -395,6 +398,149 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
         read = _restated_rows(rows[tid], restated[rows[tid]["table_name"]])
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
     return True
+
+
+def _refuse_ids_across_instants(
+    tree: "exp.Expr", restated: Mapping[int, dict], state: Any, ctx: Any
+) -> None:  # REQ-1893, REQ-2401
+    """Refuse ``tree`` where a rule that reads the ontology, which it reads as it is now, compares
+    it with an id of a table read at an instant: each of ``restated`` (the registered row of each
+    such reference, by its node's ``id()``). A commit numbers its rows for itself
+    (``term_history.NUMBERED_COLUMNS``), so the rule would judge one row by another's rights. The
+    refusal names the table the statement reads, never one the rule does."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    from provisa.compiler.governed_relation import rule_queries  # noqa: PLC0415
+
+    queries = rule_queries(tree)
+    if not queries:
+        return
+    live = _ontology_relations(state, ctx)
+    for query in queries:
+        if not any(_place(table) in live for table in query.find_all(exp.Table)):
+            continue
+        for column in _compared_with(query).find_all(exp.Column):
+            for node in _numbers_read(column, restated):
+                row = restated[node]
+                name = f"{row['domain_id']}.{row['table_name']}"
+                raise ValueError(
+                    f"{name}: as_of is not read here: a row rule compares its ids as they are "
+                    "now, and each instant of the ontology's history numbers its rows for itself"
+                )
+
+
+def _place(table: "exp.Table") -> tuple[str, str, str]:
+    return table.catalog.lower(), table.db.lower(), table.name.lower()
+
+
+def _ontology_relations(state: Any, ctx: Any) -> set[tuple[str, str, str]]:
+    """Each relation that holds ids of the live ontology, as a lowered statement names it: the
+    ontology tables, served to the role or not, and the kept rows of each view that reads one."""
+    from provisa.core.term_history import is_history_table  # noqa: PLC0415
+    from provisa.mv.view_read import kept_rows_over  # noqa: PLC0415
+
+    ids = {row["id"] for row in state.tables if is_history_table(row)}
+    tables = {
+        (held.catalog.lower(), held.schema.lower(), held.physical.lower())
+        for held in ctx.registry
+        if held.table_id in ids
+    }
+    return tables | {_place(kept) for kept in kept_rows_over(tables, state)}
+
+
+def _compared_with(query: "exp.Expr") -> "exp.Expr":
+    """The term of a condition ``query``, a rule's, stands in: the smallest that is a condition of
+    its own, whose other side is what the query's rows are compared with."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    node = query
+    while node.parent is not None and not isinstance(
+        node.parent, (exp.Connector, exp.Not, exp.Where, exp.Having, exp.Join, exp.Query)
+    ):
+        if isinstance(node.parent, exp.If) and node.arg_key == "this":
+            break
+        node = node.parent
+    return node
+
+
+def _numbers_read(
+    column: "exp.Column", restated: Mapping[int, dict], read: frozenset[int] = frozenset()
+) -> set[int]:
+    """The references of ``restated`` an id of which ``column`` holds: of the relation its
+    qualifier names, else of each of the nearest query's."""
+    from provisa.compiler.cte_utils import relation_named, relations_of  # noqa: PLC0415
+
+    if column.args.get("table") is not None:
+        item = relation_named(column)
+        items = [] if item is None else [item]
+    else:
+        items, node = [], column.parent
+        while node is not None and not items:
+            items, node = relations_of(node), node.parent
+    return {n for item in items for n in _numbers_of(item, column.name, restated, read)}
+
+
+def _numbers_of(
+    item: "exp.Expr", name: str, restated: Mapping[int, dict], read: frozenset[int]
+) -> set[int]:
+    """The references of ``restated`` an id of which the column ``name`` of the relation ``item``
+    holds, through each derived table and CTE (``read``: the CTEs being read, so a recursive one
+    is read once). A relation a rule reads holds none: it is read as it is now."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    from provisa.compiler.cte_utils import (  # noqa: PLC0415
+        cte_in_scope,
+        relation_named,
+        relations_starred,
+    )
+    from provisa.compiler.governed_relation import reads_now  # noqa: PLC0415
+    from provisa.core.term_history import NUMBERED_COLUMNS  # noqa: PLC0415
+
+    if reads_now(item):
+        return set()
+    query = item.this
+    if isinstance(item, exp.Table):
+        if id(item) in restated:
+            numbered = NUMBERED_COLUMNS[restated[id(item)]["table_name"]]
+            return {id(item)} if name.lower() in numbered else set()
+        cte = cte_in_scope(item)
+        if cte is None or id(cte) in read:
+            return set()
+        query, read = cte.this, read | {id(cte)}
+        renamed = item.alias_column_names or cte.alias_column_names
+    else:
+        renamed = item.alias_column_names
+    if not isinstance(query, exp.Query):
+        return set()
+    if renamed:  # ``t(a, b)``: named by position, so every id under it may be the one
+        return {id(table) for table in query.find_all(exp.Table) if id(table) in restated}
+    first, *others = _branches(query)
+    named = [projection.alias_or_name.lower() for projection in first.expressions]
+    at = named.index(name.lower()) if name.lower() in named else None
+    found: set[int] = set()
+    for select in (first, *others):
+        starred = any(projection.is_star for projection in select.expressions)
+        for position, projection in enumerate(select.expressions):
+            if projection.is_star:
+                source = relation_named(projection) if isinstance(projection, exp.Column) else None
+                for held in relations_starred(select) if source is None else [source]:
+                    found |= _numbers_of(held, name, restated, read)
+            elif position == at or (starred and projection.alias_or_name.lower() == name.lower()):
+                for column in projection.find_all(exp.Column):
+                    if not reads_now(column):
+                        found |= _numbers_read(column, restated, read)
+    return found
+
+
+def _branches(query: "exp.Expr") -> list["exp.Select"]:
+    """The SELECTs whose rows ``query`` answers: itself, or each branch of its set operation."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    query = query.unnest()
+    if isinstance(query, exp.SetOperation):
+        return [*_branches(query.this), *_branches(query.expression)]
+    assert isinstance(query, exp.Select), "a relation's query is a SELECT or a set operation"
+    return [query]
 
 
 def _restated_rows(table: dict, rows: list[dict]) -> "exp.Select":

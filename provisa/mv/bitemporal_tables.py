@@ -139,6 +139,7 @@ def read_versions(
     tables = versioned_tables(state)
     if not tables:
         return False
+    from provisa.compiler.cte_utils import RULE_NAME_AS_JUDGED  # noqa: PLC0415
     from provisa.compiler.governed_relation import reads_now  # noqa: PLC0415
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
     from provisa.mv.view_read import expand_rule_views  # noqa: PLC0415
@@ -155,6 +156,9 @@ def read_versions(
         bare = node.copy()
         bare.set("alias", None)
         read = version_read(bare, table, columns, travel.read_at(node))
+        if reads_now(node):
+            for column in read.find_all(exp.Column):  # stored names, served to the reader or not
+                column.meta[RULE_NAME_AS_JUDGED] = True
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
     return bool(found)
 
