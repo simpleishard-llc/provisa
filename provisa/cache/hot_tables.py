@@ -338,7 +338,10 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         may not have. None when Redis has no room for the mark (REQ-2399): not to be held."""
         where, stamp = _scope_parts()
         mark = await self._marks.before_reading(where, table_id)
-        return None if mark is None else _Reading(stamp, mark)
+        if mark is None:
+            log.info("Hot table %s not held: Redis has no room for its write mark", table_id)
+            return None
+        return _Reading(stamp, mark)
 
     def hold(self, entry: HotTableEntry, reading: _Reading) -> None:
         """Make ``entry`` the hot rows of its table in this process — for rows a caller has just
@@ -355,6 +358,13 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         place.put(entry)
         return True
 
+    def _found_too_large(self, table_id: int, reading: _Reading) -> None:
+        """``table_id`` was measured past what the tier holds: no read promotes it again under the
+        model it was read under."""
+        place = self._place()
+        if place.stamp == reading.stamp:
+            place.too_large.add(table_id)
+
     async def _store_rows(
         self,
         table_id: int,
@@ -364,15 +374,12 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         catalog: str,
         schema: str,
         column_types: Mapping[str, str],
-        reading: _Reading | None,
+        reading: _Reading,
     ) -> int:
         """Write rows into Redis, when it has room, and the in-memory cache. Returns row count."""
         await self._connect()
         assert self._redis is not None
 
-        if reading is None:
-            log.info("Hot table %s not held: Redis has no room for its write mark", table_name)
-            return len(rows)
         columns = list(rows[0].keys()) if rows else []
         blob_key = self._blob_key(table_id)
 
@@ -387,6 +394,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
                 blob_bytes,
                 self._max_bytes,
             )
+            self._found_too_large(table_id, reading)
             return len(rows)
 
         # REQ-688: encrypt the payload at rest. Ciphertext is base64-wrapped so it stays
@@ -431,8 +439,11 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         pk_column: str,
         column_types: Mapping[str, str],
     ) -> int:
-        """Load an engine-backed table into Redis through the engine terminal. Returns row count."""
+        """Load an engine-backed table into Redis through the engine terminal. Returns the rows
+        read: none when it is not to be held now (:meth:`reading`)."""
         reading = await self.reading(table_id)
+        if reading is None:
+            return 0
         # The registered catalog.schema.table name, in the bound engine's own table addressing
         # and dialect (REQ-1730: an engine with no catalog level folds it into the schema).
         res = await run_as_system(
@@ -450,6 +461,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
             log.warning(
                 "Hot table %s has %d rows (max %d), skipping", table_name, row_count, self._max_rows
             )
+            self._found_too_large(table_id, reading)
             return row_count
 
         rows = [dict(zip(columns, row)) for row in rows_raw]
@@ -465,11 +477,13 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         pk_column: str,
         column_types: Mapping[str, str],
     ) -> int:
-        """Load a SQLite table into Redis. Returns row count."""
+        """Load a SQLite table into Redis. Returns the rows read, as :meth:`load_table`."""
         from provisa.file_source.source import FileSourceConfig, execute_query
 
         path = source_cfg.get("path", "")
         reading = await self.reading(table_id)
+        if reading is None:
+            return 0
         cfg = FileSourceConfig(id=source_cfg["id"], source_type="sqlite", path=path)
         rows = execute_query(cfg, f'SELECT * FROM "{table_name}" LIMIT {self._max_rows + 1}')  # noqa: S608
 
@@ -480,6 +494,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
                 len(rows),
                 self._max_rows,
             )
+            self._found_too_large(table_id, reading)
             return len(rows)
 
         return await self._store_rows(
@@ -504,11 +519,13 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
     ) -> int:
         """Load an OpenAPI table into Redis, read as every read of it is: through its endpoint
         and the one caller, with its source's stored address, credential and headers and its
-        own paging. Returns row count."""
+        own paging. Returns the rows read, as :meth:`load_table`."""
         from provisa.api_source.caller import answer_rows
         from provisa.api_source.contract import call_endpoint
 
         reading = await self.reading(table_id)
+        if reading is None:
+            return 0
         answer = await call_endpoint(endpoint, api_source, dict(endpoint.default_params))
         rows, cut = answer_rows(endpoint, answer)
         if cut is not None or len(rows) > self._max_rows:
@@ -520,6 +537,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
                 "" if cut is None else " and the endpoint had more",
                 self._max_rows,
             )
+            self._found_too_large(table_id, reading)
             return len(rows)
 
         return await self._store_rows(
@@ -824,10 +842,10 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         if not self.promotable(table_id):
             return
         place = self._place()
-        candidate, stamp = place.candidates[table_id], place.stamp
+        candidate = place.candidates[table_id]
         place.promoting.add(table_id)
         await self._until_unwritten(
-            place, table_id, lambda: self._promote(engine, candidate, place, stamp)
+            place, table_id, lambda: self._promote(engine, candidate, place)
         )
 
     @staticmethod
@@ -844,15 +862,16 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         finally:
             place.promoting.discard(table_id)
 
-    async def _promote(
-        self, engine, candidate: HotTableCandidate, place: _Place, stamp: int | None
-    ) -> None:
+    async def _promote(self, engine, candidate: HotTableCandidate, place: _Place) -> None:
         """Count ``candidate`` and, when it is small enough, load it whole. One configured hot is
         loaded its own way, whatever it counts."""
         own = place.own_loads.get(candidate.table_id)
         if own is not None:
             await own(engine)
             return
+        reading = await self.reading(candidate.table_id)
+        if reading is None:
+            return  # REQ-2399: not to be held now, so not sized either; a later read asks again
         count = await count_table_rows(
             engine,
             candidate.table_name,
@@ -860,20 +879,18 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
             candidate.catalog,
             self._auto_threshold,
         )
-        if count <= self._auto_threshold:
-            await self.load_table(
-                engine,
-                candidate.table_id,
-                candidate.table_name,
-                candidate.schema,
-                candidate.catalog,
-                candidate.pk_column,
-                candidate.column_types,
-            )
-        # Not held: counted above the threshold, or past the tier's row or byte ceiling. Said of
-        # the model it was read under alone.
-        if self._place().stamp == stamp and candidate.table_id not in place.tables:
-            place.too_large.add(candidate.table_id)
+        if count > self._auto_threshold:
+            self._found_too_large(candidate.table_id, reading)
+            return
+        await self.load_table(
+            engine,
+            candidate.table_id,
+            candidate.table_name,
+            candidate.schema,
+            candidate.catalog,
+            candidate.pk_column,
+            candidate.column_types,
+        )
 
     @property
     def auto_threshold(self) -> int:

@@ -84,10 +84,11 @@ def source() -> _Source:
 
 
 @pytest.fixture
-def background(monkeypatch) -> list:
+async def background(monkeypatch):
     started = reloads(monkeypatch)
     monkeypatch.setattr(materialization, "spawn_background", hot_tables.spawn_background)
-    return started
+    yield started
+    await settled(started)  # no load of a test outlives it
 
 
 @pytest.fixture(params=["redis", "control-plane"])
@@ -103,7 +104,7 @@ async def marks(request, tmp_path):
 
     engine = create_engine_from_url(f"sqlite:///{tmp_path}/plane.db")
     table_write_marks.create(engine)
-    db = Database(engine, "plane")
+    db = Database(engine, "org-model", holds="model")
     yield ControlPlaneMarks(lambda: db)
     engine.dispose()
 
@@ -253,6 +254,24 @@ async def test_rows_of_a_model_no_longer_in_force_are_not_made_hot(model, source
     source.on_load = moves
     await worker.promote_on_read(source, REGIONS)
     assert not worker.is_hot(REGIONS)
+
+
+async def test_a_table_there_was_no_room_for_is_promoted_by_a_later_read(
+    model, source, monkeypatch
+):
+    """REQ-2399: a full Redis takes no write mark, which says nothing of the table's size."""
+    worker = _worker(RedisMarks(None))
+    make = worker._marks.before_reading
+
+    async def full(*_args):
+        return None
+
+    monkeypatch.setattr(worker._marks, "before_reading", full)
+    await worker.promote_on_read(source, REGIONS)
+    assert not worker.is_hot(REGIONS)
+    monkeypatch.setattr(worker._marks, "before_reading", make)
+    await worker.promote_on_read(source, REGIONS)
+    assert await _names(worker, source) == ["north"]
 
 
 async def test_a_kept_route_promotes_its_table_again_once_the_model_stamp_moved(

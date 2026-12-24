@@ -214,6 +214,45 @@ async def test_hot_rows_for_a_read_table_decide_again(kept, monkeypatch):
     assert len(decided_again) == 2
 
 
+async def test_a_kept_route_promotes_its_table_again_once_the_model_stamp_moved(
+    decided, monkeypatch
+):
+    """REQ-236: the stamp empties the hot tier and leaves the statement's route kept, which skips
+    the stage where a read makes a small table hot."""
+    from provisa.api.data import materialization
+
+    state, calls = decided
+    model = {"stamp": 7}
+    monkeypatch.setattr(hot_tables, "_scope_parts", lambda: ("acme", model["stamp"]))
+    manager = state.hot_manager = HotTableManager(
+        redis_url=None, auto_threshold=100, max_rows=1000, marks=ProcessMarks()
+    )
+    manager.register_candidate(
+        hot_tables.HotTableCandidate(ORDERS, "orders", "id", "sales_pg", "sales", {})
+    )
+    started: list = []
+
+    def spawn(coro, *, name):  # type: ignore[no-untyped-def]
+        coro.close()
+        started.append(name)
+
+    monkeypatch.setattr(materialization, "spawn_background", spawn)
+    # The stand-in engine reads its PostgreSQL source in place.
+    monkeypatch.setattr("provisa.federation.strategy.engine_attaches", lambda *_a: True)
+    compiled = _graphql_compiled(state)
+    await _plan(state, compiled)
+    assert started == ["hot-table-promote"]
+    hold(manager, _hot(ORDERS, "orders"))  # what that promotion does
+    model["stamp"] = 8
+    assert not manager.is_hot(ORDERS)
+    started.clear()
+    _reset(calls)
+    for _ in range(3):
+        await _plan(state, compiled)
+    assert calls["decide"] == 0  # the route was kept throughout
+    assert started == ["hot-table-promote"] * 3
+
+
 async def test_hot_rows_for_another_table_are_asked_once_and_keep_the_decision(kept):
     state, asked = kept
     compiled = await _settled(state, asked)

@@ -85,6 +85,16 @@ def _regions(worker: Worker) -> dict[int, str]:
     return {row["id"]: row["region"] for row in body["data"]["s__orders"]}
 
 
+def _regions_by_sql(worker: Worker) -> dict[int, str]:
+    resp, body = worker._post(
+        "/data/sql",
+        {"sql": "SELECT id, region FROM sales.orders"},
+        {"x-provisa-role": "org_admin"},
+    )
+    assert resp.status == 200, body
+    return {row["id"]: row["region"] for row in body["data"]["sql"]}
+
+
 def _until_hot(worker: Worker) -> None:
     """Read the table on ``worker`` until it holds it hot."""
     deadline = time.monotonic() + _HOT_WITHIN_S
@@ -95,6 +105,11 @@ def _until_hot(worker: Worker) -> None:
             return
         time.sleep(0.2)
     raise AssertionError(f"orders is not hot on {worker.boot_id} in {_HOT_WITHIN_S}s: {listed}")
+
+
+def _both(workers: list[Worker]) -> list[tuple[Worker, Worker]]:
+    one, other = workers
+    return [(one, other), (other, one)]
 
 
 def _write(worker: Worker, region: str) -> None:
@@ -116,17 +131,18 @@ def _at_the_source(launch: WorkerBoot, region: str) -> None:
 @pytest.mark.parametrize("store", _STORES)
 def test_the_next_read_on_every_worker_sees_a_write_made_on_one(store):
     with _booted(store) as boot, _each_worker(boot) as workers:
-        # Each worker in turn is the one that writes; twice, so rows loaded again after a write are
-        # found stale as the first ones were.
-        for turn, (writer, reader) in enumerate([workers, workers[::-1]] * 2):
+        # Each worker in turn is the one that writes, and is read in each language: the first read
+        # after a write is the one that finds the rows stale.
+        turns = [(w, r, read) for read in (_regions, _regions_by_sql) for w, r in _both(workers)]
+        for turn, (writer, reader, read) in enumerate(turns):
             for worker in workers:
                 _until_hot(worker)
-            before = _regions(reader)
+            before = read(reader)
             _at_the_source(boot, f"outside-{turn}")
-            assert _regions(reader) == before, "the reader does not answer from its hot rows"
+            assert read(reader) == before, "the reader does not answer from its hot rows"
             _write(writer, f"written-{turn}")
-            assert _regions(reader)[1] == f"written-{turn}"
-            assert _regions(writer)[1] == f"written-{turn}"
+            assert read(reader)[1] == f"written-{turn}"
+            assert read(writer)[1] == f"written-{turn}"
 
 
 @pytest.mark.parametrize("store", _STORES)
