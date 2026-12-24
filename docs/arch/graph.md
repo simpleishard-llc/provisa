@@ -4,17 +4,19 @@ Graph algorithms are called from Cypher, under the names the Neo4j Graph Data Sc
 
 ## Procedures
 
-Each procedure is a built-in command, declared in `provisa/core/apoc_commands.yaml` with a Cypher binding, and implemented in `provisa/graph_analytics/procedures.py`. A `CALL` over HTTP or Bolt reaches it the way a call to any other [command](../commands.md) does, with the same admission and the same rules for `YIELD`.
+Each procedure is a built-in command, declared in `provisa/core/apoc_commands.yaml` with a Cypher binding, and implemented in `provisa/graph_analytics`. A `CALL` over HTTP or Bolt reaches it the way a call to any other [command](../commands.md) does, with the same admission and the same rules for `YIELD`.
 
 | Module | Holds |
 | --- | --- |
-| `procedures.py` | The procedures, their configuration maps and the rows they answer |
+| `procedures.py` | The catalog's procedures: `gds.graph.project`, `gds.graph.project.cypher`, `gds.graph.list` and `gds.graph.drop` |
+| `modes.py` | Each algorithm's configuration map and the rows its stream, stats and mutate modes answer |
 | `projection.py` | Reading a graph from the model, for `gds.graph.project` and `gds.graph.project.cypher` |
 | `catalog.py` | The projections each principal holds |
 | `nodes.py` | The integer id of each node, and the node an id stands for |
 | `node_numbers.py` | `id(n)` and `elementId(n)` in a statement |
 | `as_node.py` | `gds.util.asNode` and `gds.util.asNodes` in a statement |
-| `algorithms.py` | PageRank and weakly connected components |
+| `algorithms.py` | Centrality, components, triangles and core values |
+| `communities.py` | Louvain, Leiden and label propagation |
 
 ## Projections
 
@@ -43,7 +45,28 @@ In a Cypher projection the `id`, `source` and `target` columns take `id(n)`, `el
 
 ## Algorithms
 
-Weakly connected components come from networkx. PageRank is Neo4j's formula, computed in Provisa over a scipy sparse matrix: a node's score is `(1 - d)` plus `d` times the sum of each incoming neighbour's score over its number of outgoing relationships. When it runs out of iterations it answers the scores it has, with `didConverge` set to false.
+| Procedure | Computed by |
+| --- | --- |
+| `gds.pageRank`, `gds.articleRank` | Provisa, over a scipy sparse matrix |
+| `gds.eigenvector` | Provisa, by power iteration over a scipy sparse matrix |
+| `gds.betweenness` | Provisa, with Brandes' algorithm |
+| `gds.closeness`, `gds.closeness.harmonic` | scipy's shortest paths |
+| `gds.degree` | networkx |
+| `gds.wcc`, `gds.scc` | networkx |
+| `gds.louvain`, `gds.leiden` | Provisa: networkx has no Leiden, and its Louvain takes no `maxIterations` |
+| `gds.labelPropagation` | Provisa |
+| `gds.triangleCount`, `gds.localClusteringCoefficient` | networkx's list of triangles |
+| `gds.kcore` | Provisa, by removing the node with the fewest relationships again and again |
+
+An algorithm runs in a worker thread, so a long one does not hold up other requests.
+
+**PageRank.** Every node starts with a score of `1 - d` and sends it, shared over its outgoing relationships. A node adds `d` times what it is sent to its score, and passes that change on if it is above `tolerance`. ArticleRank shares each score over the node's out-degree plus the average out-degree. When either runs out of iterations it answers the scores it has, with `didConverge` set to false.
+
+**Parallel relationships.** Two relationships between the same nodes count twice wherever relationships or paths are counted. Triangles and the clustering coefficient count neighbours, so there they are one. networkx reads them as one, which is why betweenness and core values are computed here.
+
+**Direction.** Closeness and harmonic centrality read the distances to a node, not from it. Leiden, triangle count, local clustering coefficient and k-core refuse a projection with a relationship type that is not `UNDIRECTED`. `gds.graph.project.cypher` has no orientation, so those four need `gds.graph.project`.
+
+**Communities.** Nodes are visited in the projection's order. Leiden draws at random from `randomSeed`, or from a fixed seed when the call names none, so two calls answer the same. A community's id is the position in the projection of its first node; for label propagation it is the position of the node the label began at.
 
 `mutate` modes write their result onto the projection's nodes. No mode writes to the model or to a source.
 
