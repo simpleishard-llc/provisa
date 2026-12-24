@@ -62,7 +62,7 @@ O Provisa traduz um subconjunto do openCypher para SQL via o módulo `provisa/cy
 | `EXISTS { MATCH … }` | ✓ | Subconsulta correlacionada `EXISTS (SELECT 1 FROM …)` |
 | `COUNT { MATCH … }` | ✓ | Subconsulta correlacionada `(SELECT count(*) FROM …)` |
 | `COLLECT { MATCH … RETURN x }` | ✓ | Subconsulta correlacionada `ARRAY(SELECT x FROM …)` |
-| `id(n)` | ✓ | Resolvido para a coluna de ID configurada do nó |
+| `id(n)` | ✓ | O id inteiro permanente do nó: o que o Bolt envia para ele e um procedimento GDS retorna como `nodeId`. Dois nós nunca têm o mesmo, sejam quais forem seus rótulos. A chave é uma propriedade (`n._id`). `elementId(n)` é o mesmo id como texto |
 | `labels(n)` | ✓ | `ARRAY['Label']` |
 | `keys(n)` | ✓ | `ARRAY['prop1', 'prop2', …]` |
 | `type(r)` | ✓ | Resolvido em tempo de compilação para literal string `'REL_TYPE'`; sem coluna em runtime |
@@ -221,6 +221,7 @@ Os algoritmos de grafo rodam com os procedimentos da biblioteca Graph Data Scien
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Pontua cada nó pelos relacionamentos que chegam a ele |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Encontra os componentes fracamente conexos: grupos de nós sem relacionamento entre um grupo e outro |
 | `gds.util.asNode` | Retorna o nó que um `nodeId` representa |
+| `gds.util.asNodes` | Retorna os nós que uma lista de valores `nodeId` representa, na ordem da lista |
 
 Cada algoritmo tem três modos. `gds.pageRank.stream` retorna uma linha por nó, `gds.pageRank.stats` retorna um resumo da execução e `gds.pageRank.mutate` grava o resultado como propriedade no grafo projetado. `gds.wcc` tem os mesmos três. Um procedimento GDS que não está na tabela é recusado pelo nome.
 

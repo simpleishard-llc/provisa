@@ -125,13 +125,6 @@ class Observed:
     labels: frozenset[str]
 
 
-def node_identity(node_id: Any) -> str:
-    """A node's identity from id(n): Provisa reads a node with no label as ``Label|key``, the
-    label being whichever of its own it was read by, so its identity is its key."""
-    text = str(node_id)
-    return text.split("|", 1)[1] if "|" in text else text
-
-
 def observe(session: Any) -> Observed:
     """The graph as the TCK observes it, read on ``session``."""
     from neo4j.exceptions import Neo4jError
@@ -140,7 +133,7 @@ def observe(session: Any) -> Observed:
     properties: set[tuple[str, str, str]] = set()
     labels: set[str] = set()
     for record in session.run(_OBSERVE_NODES):
-        identity = "n:" + node_identity(record["id"])
+        identity = "n:" + str(record["id"])
         nodes.add(identity)
         labels.update(record["n"].labels)
         properties.update((identity, k, repr(value(v))) for k, v in record["n"].items())

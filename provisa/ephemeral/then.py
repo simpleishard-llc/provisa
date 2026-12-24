@@ -19,7 +19,8 @@ each variable the rest names is bound to: a node by its graph identity, a sessio
 by its id, any other value as it is. The rest then runs as one statement over those rows::
 
     UNWIND $__bound AS __b
-    MATCH (n:L) WHERE id(n) = __b.n            -- a node, by its identity
+    MATCH (n:L) WHERE provisa.nodeKey(n) = __b.n      -- a session node, by its id
+    MATCH (m) WHERE provisa.nodeIdentity(m) = __b.m   -- a model node, by its identity
     MATCH ()-[r:T]->() WHERE r.__rel_id = __b.r  -- a session relationship, by its id
     [WITH n, r, __b.x AS x]                    -- a value, as it was
     <rest>
@@ -42,6 +43,7 @@ from typing import Any
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import store
 from provisa.gql.label_map import SESSION_REL_ID
+from provisa.gql.translator_types import NODE_IDENTITY as IDENTITY, NODE_KEY
 
 #: A variable's binding after a write: ("n", graph identity, labels) for a node, ("r", rel id,
 #: type) for a session relationship, ("m", None, what) for a model relationship (which the rest
@@ -429,7 +431,7 @@ def rest_read(
             if len(ephemeral) == len(ids) and len(firsts) == 1:
                 [label] = firsts
                 matches.append(
-                    f"MATCH ({name}:{_quoted(label or UNLABELED)}) WHERE id({name}) = {field}"
+                    f"MATCH ({name}:{_quoted(label or UNLABELED)}) WHERE {NODE_KEY}({name}) = {field}"
                 )
                 fields_of[var] = [var]
             else:
@@ -437,11 +439,11 @@ def rest_read(
                 # whichever of its own its row is read by.
                 tail = f"{ROW}.{_quoted(var + '__e')}"
                 if not ephemeral:
-                    where = f"id({name}) = {field}"
+                    where = f"{IDENTITY}({name}) = {field}"
                 elif len(ephemeral) == len(ids):
-                    where = f"id({name}) ENDS WITH {tail}"
+                    where = f"{IDENTITY}({name}) ENDS WITH {tail}"
                 else:
-                    where = f"(id({name}) = {field} OR id({name}) ENDS WITH {tail})"
+                    where = f"({IDENTITY}({name}) = {field} OR {IDENTITY}({name}) ENDS WITH {tail})"
                 matches.append(f"MATCH ({name}) WHERE {where}")
                 fields_of[var] = [var, var + "__e"]
             found.append(name)

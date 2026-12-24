@@ -62,7 +62,7 @@ Provisa übersetzt eine Teilmenge von openCypher nach SQL über das Modul `provi
 | `EXISTS { MATCH … }` | ✓ | Korrelierte `EXISTS (SELECT 1 FROM …)`-Subquery |
 | `COUNT { MATCH … }` | ✓ | Korrelierte `(SELECT count(*) FROM …)`-Subquery |
 | `COLLECT { MATCH … RETURN x }` | ✓ | Korrelierte `ARRAY(SELECT x FROM …)`-Subquery |
-| `id(n)` | ✓ | Aufgelöst zur konfigurierten ID-Spalte des Knotens |
+| `id(n)` | ✓ | Die dauerhafte ganzzahlige ID des Knotens: dieselbe, die Bolt für ihn sendet und eine GDS-Prozedur als `nodeId` liefert. Keine zwei Knoten teilen sich eine, gleich welches Label sie haben. Der Schlüssel ist eine Eigenschaft (`n._id`). `elementId(n)` ist dieselbe ID als Text |
 | `labels(n)` | ✓ | `ARRAY['Label']` |
 | `keys(n)` | ✓ | `ARRAY['prop1', 'prop2', …]` |
 | `type(r)` | ✓ | Zur Kompilierzeit zum String-Literal `'REL_TYPE'` aufgelöst; keine Laufzeitspalte |
@@ -221,6 +221,7 @@ Graph-Algorithmen laufen über die Prozeduren der Bibliothek Neo4j Graph Data Sc
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Bewertet jeden Knoten nach den Beziehungen, die zu ihm führen |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Findet die schwach zusammenhängenden Komponenten: Gruppen von Knoten ohne Beziehung zwischen einer Gruppe und einer anderen |
 | `gds.util.asNode` | Gibt den Knoten zurück, für den eine `nodeId` steht |
+| `gds.util.asNodes` | Gibt die Knoten zurück, für die eine Liste von `nodeId`-Werten steht, in der Reihenfolge der Liste |
 
 Jeder Algorithmus hat drei Modi. `gds.pageRank.stream` liefert eine Zeile pro Knoten, `gds.pageRank.stats` eine Zusammenfassung des Laufs, und `gds.pageRank.mutate` setzt das Ergebnis als Eigenschaft im projizierten Graphen. `gds.wcc` hat dieselben drei. Eine GDS-Prozedur, die nicht in der Tabelle steht, wird namentlich abgelehnt.
 
