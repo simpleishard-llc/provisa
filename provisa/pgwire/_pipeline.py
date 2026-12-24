@@ -77,6 +77,7 @@ from provisa.pgwire.governed_plan import (
 
 if TYPE_CHECKING:
     from provisa.api.org_runtime import SourcesRead
+    from provisa.cache.hot_tables import Answering
     from provisa.executor.pool import SourceHandles
     from provisa.federation.query_residency import JudgedReplica
     from provisa.compiler.directives import CacheHint
@@ -1426,6 +1427,7 @@ async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state
     if routed:
         return routed[-1]
     _refuse_unbound(state, kept[1])
+    _kept_reads_promote(state, exec_tree, (*kw["table_ids"], *kw["views_read"]))
     return exec_tree, kept[0], False, set(kept[1]), (), {}
 
 
@@ -1500,6 +1502,7 @@ async def _optimize_and_route_cached(
         )
         if _kept_decision is not None:
             _refuse_unbound(state, _kept_decision[1])
+            _kept_reads_promote(state, exec_tree, (*table_ids, *views_read))
             return exec_tree, _kept_decision[0], False, set(_kept_decision[1]), (), {}
 
     # A request's route hint is the request's own: its decision is not the shape's to keep. A
@@ -1571,6 +1574,7 @@ async def _optimize_and_route_cached(
     _cached = state.routing_cache.get(_rt_key)
     if _cached is not None:
         _refuse_unbound(state, _cached.sources)
+        _kept_reads_promote(state, exec_tree, (*table_ids, *views_read))
         from provisa.transpiler.router import Route, RouteDecision
 
         decision = RouteDecision(
@@ -1683,10 +1687,44 @@ async def _hot_routed(slot: DecisionSlot, state: Any, route: Callable[[], Awaita
     return tree.copy(), decision, optimized, set(sources), labels, dict(held)
 
 
-def _hot_generation(state: Any) -> int | None:
-    """The hot tier's generation (``HotTableManager.generation``), None with no hot tier."""
+async def _hot_rows(
+    state: Any,
+    memo: dict[str, Any] | None,
+    table_ids: tuple[int, ...],
+    views_read: tuple[int, ...],
+    governed_tree: Any,
+    gov_ctx: Any,
+) -> "Answering | None":
+    """The rows held hot a statement may be answered from (``HotTableManager.confirm``, REQ-231):
+    of the tables and views it reads and of each table a row rule reads (REQ-1366), as
+    :func:`_route_by_model` counts them. None with no hot tier."""
     hot = getattr(state, "hot_manager", None)
-    return None if hot is None else hot.generation
+    if hot is None:
+        return None
+    read = (
+        _read_by(table_ids, governed_tree, gov_ctx)
+        if memo is None
+        else _kept_read_by(memo, table_ids, governed_tree, gov_ctx)
+    )
+    return await hot.confirm(state.federation_engine, (*read, *views_read))
+
+
+def _answered_from(given: "Answering | None") -> contextlib.AbstractContextManager[None]:
+    """The block a statement is routed in, given the rows held hot of :func:`_hot_rows`."""
+    if given is None:
+        return contextlib.nullcontext()
+    from provisa.cache.hot_tables import answering
+
+    return answering(given)
+
+
+def _kept_reads_promote(state: Any, tree: Any, read_ids: tuple[int, ...]) -> None:
+    """REQ-236: a statement whose route is kept skips the API stage, where a read makes a small
+    table hot. It does so here: the hot tier is emptied by a new model stamp, or a table dropped
+    from it by a write on another worker, with the route still standing."""
+    from provisa.api.data.materialization import promote_on_read
+
+    promote_on_read(state, tree, read_ids)
 
 
 def _hot_lowered(
@@ -4940,35 +4978,39 @@ async def route_governed(
 
     # Taken before routing: what a lowering of a statement rows held hot were put into is kept
     # under (_hot_lowered).
+    _hot = await _hot_rows(state, governed.memo, _table_ids, _views_read, governed.tree, gov_ctx)
     _hot_gen = (
-        _hot_generation(state) if _physical is _kept and not (_read_args or _nf_args) else None
+        _hot.generation
+        if _hot is not None and _physical is _kept and not (_read_args or _nf_args)
+        else None
     )
-    (
-        _qualified,
-        decision,
-        _optimized,
-        _sources,
-        _opts,
-        _held_rows,
-    ) = await _route_by_model(
-        _physical,
-        governed_semantic,
-        gov_ctx,
-        ctx,
-        state,
-        role_id,
-        governed_tree=governed.tree,
-        table_ids=_table_ids,
-        views_read=_views_read,
-        has_json_extract="->>" in governed_semantic,
-        is_mutation=_is_mutation,
-        nf_args=_nf_args,
-        steward_hint=route_hint,
-        read_args=_read_args,
-        building=building,
-        kept_shape=_kept_lowering_text(governed.memo) if _physical is _kept else None,
-        memo=governed.memo,
-    )
+    with _answered_from(_hot):
+        (
+            _qualified,
+            decision,
+            _optimized,
+            _sources,
+            _opts,
+            _held_rows,
+        ) = await _route_by_model(
+            _physical,
+            governed_semantic,
+            gov_ctx,
+            ctx,
+            state,
+            role_id,
+            governed_tree=governed.tree,
+            table_ids=_table_ids,
+            views_read=_views_read,
+            has_json_extract="->>" in governed_semantic,
+            is_mutation=_is_mutation,
+            nf_args=_nf_args,
+            steward_hint=route_hint,
+            read_args=_read_args,
+            building=building,
+            kept_shape=_kept_lowering_text(governed.memo) if _physical is _kept else None,
+            memo=governed.memo,
+        )
     _routed_out = _qualified
     # REQ-1910: the sources are known now — a window opened on one of them covers this request.
     await extend_trace_scope_to_sources(state, role_id, frozenset(_sources))
@@ -9483,40 +9525,46 @@ async def _route_compiled(
         await _hydrate_api_tables_before_engine(api_compiled, ctx, state)
     # Taken before routing: what a lowering of a statement rows held hot were put into is kept
     # under (_hot_lowered).
+    _hot = await _hot_rows(state, memo, _table_ids, views_read, governed_tree, gov_ctx)
     _hot_gen = (
-        _hot_generation(state)
-        if _exec_tree is _kept and not _read_args and not _nf_args and not extra_selections
+        _hot.generation
+        if _hot is not None
+        and _exec_tree is _kept
+        and not _read_args
+        and not _nf_args
+        and not extra_selections
         else None
     )
     # Route on the OUTPUT of the optimization stage (REQ-863): sources whose every referenced
     # table was inlined/pruned drop out of the routing set.
-    (
-        _exec_tree,
-        decision,
-        _optimized,
-        sources,
-        _opts,
-        _held_rows,
-    ) = await _route_by_model(
-        _exec_tree,
-        governed_sql,
-        gov_ctx,
-        ctx,
-        state,
-        role_id,
-        governed_tree=governed_tree,
-        table_ids=_table_ids,
-        views_read=views_read,
-        nf_args=_nf_args,
-        # REQ-031: a write goes to its source's own driver. The engine reaches an attached source
-        # (sqlite, a DuckDB file) through a view, which takes no write.
-        is_mutation=_is_write,
-        steward_hint=steward_hint,
-        extra_selections=extra_selections,
-        read_args=_read_args,
-        kept_shape=_kept_lowering_text(memo) if _exec_tree is _kept else None,
-        memo=memo,
-    )
+    with _answered_from(_hot):
+        (
+            _exec_tree,
+            decision,
+            _optimized,
+            sources,
+            _opts,
+            _held_rows,
+        ) = await _route_by_model(
+            _exec_tree,
+            governed_sql,
+            gov_ctx,
+            ctx,
+            state,
+            role_id,
+            governed_tree=governed_tree,
+            table_ids=_table_ids,
+            views_read=views_read,
+            nf_args=_nf_args,
+            # REQ-031: a write goes to its source's own driver. The engine reaches an attached source
+            # (sqlite, a DuckDB file) through a view, which takes no write.
+            is_mutation=_is_write,
+            steward_hint=steward_hint,
+            extra_selections=extra_selections,
+            read_args=_read_args,
+            kept_shape=_kept_lowering_text(memo) if _exec_tree is _kept else None,
+            memo=memo,
+        )
     _routed_out = _exec_tree if not _history_read else None
     # REQ-2401: the ontology's history is in the routed tree alone, so a direct route reads that
     # tree, never the governed statement lowered afresh.

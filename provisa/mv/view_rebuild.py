@@ -177,9 +177,10 @@ def left_unfinished(registry: "MVRegistry", mv_id: str, version: str) -> None:
 
 async def _reload_hot(state: Any, mv: "MVDefinition") -> None:
     """Rows of the view held hot (REQ-230) are those its store held before."""
-    hot = getattr(state, "hot_manager", None)
-    if hot is not None and mv.table_id is not None:
-        await hot.refresh_after_write(state.federation_engine, mv.table_id)
+    from provisa.cache.hot_tables import table_written  # noqa: PLC0415
+
+    if mv.table_id is not None:
+        await table_written(state, mv.table_id)
 
 
 async def settle_recorded(state: Any) -> None:

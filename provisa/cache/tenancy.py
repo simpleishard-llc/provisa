@@ -53,11 +53,13 @@ def place_key_patterns(place: str) -> list[str]:
     scan patterns (REQ-1922: what an org's delete removes from a region's cache)."""
     from provisa.cache.hot_tables import HOT_PREFIX
     from provisa.cache.store import RedisCacheStore
+    from provisa.cache.write_marks import MARK_PREFIX
 
     return [
         f"{RedisCacheStore.PREFIX}{place}:m*",
         f"{RedisCacheStore.TABLE_PREFIX}{place}:m*",
         f"{HOT_PREFIX}{place}:m*",
+        f"{MARK_PREFIX}{place}:t*",
     ]
 
 

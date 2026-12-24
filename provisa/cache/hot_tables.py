@@ -19,16 +19,21 @@ import logging
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from collections.abc import Iterable, Mapping
-from typing import TYPE_CHECKING
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
 from provisa.federation.execution_auth import run_as_system
 
 from provisa.cache import room
+from provisa.cache.write_marks import RedisMarks, WriteMarks, shared_marks
 from provisa.compiler.naming import lowered_catalog
 from provisa.core import model_epochs
+from provisa.core.connection_loop import spawn_background
+from provisa.core.redis_factory import redis_error
 
 if TYPE_CHECKING:
     from provisa.encryption import EncryptionService
@@ -76,6 +81,9 @@ class HotTableEntry:  # REQ-230, REQ-232
     #: value is not read as text. Empty for the rows the manager loads itself (``_store_rows``), which declare none.
     column_types: Mapping[str, str] = field(default_factory=dict)
     is_api: bool = False
+    #: The mark of the table's writes taken before the rows were read (REQ-231, ``write_marks``):
+    #: a statement is answered from them only while it stands.
+    mark: str | None = None
     #: When these rows were read from their table (UTC): stamped as the entry is made hot
     #: (:meth:`_Place.put`), right after its rows were read. A read answered from them names the
     #: table with it (REQ-1920, amended 2026-12-14).
@@ -119,6 +127,40 @@ def _scope_parts() -> tuple[str, int | None]:
     return cache_place(state), state.model_stamp
 
 
+@dataclass(frozen=True)
+class _Reading:
+    """What a load of a table took before it read the rows: the model they are read under and the
+    mark of the table's writes (REQ-231)."""
+
+    stamp: int | None
+    mark: str
+
+
+@dataclass(frozen=True)
+class Answering:
+    """The hot rows one statement may be answered from (:meth:`HotTableManager.confirm`), and the
+    generation what is concluded from them is kept under."""
+
+    place: str
+    generation: int
+    entries: Mapping[int, HotTableEntry]
+
+
+#: The hot rows the statement running now was given. Rows made hot after it asked are not among
+#: them: nothing says they are not from before a write it is to see.
+_answering: ContextVar[Answering | None] = ContextVar("hot_rows_answering", default=None)
+
+
+@contextmanager
+def answering(given: Answering) -> Iterator[None]:
+    """The statement run in the block is answered from the hot rows of ``given`` and no others."""
+    token = _answering.set(given)
+    try:
+        yield
+    finally:
+        _answering.reset(token)
+
+
 #: Never gives a number twice, so no two states of any place carry the same generation.
 _GENERATIONS = itertools.count(1)
 
@@ -142,6 +184,8 @@ class _Place:
     #: The tables configured hot here (issue #436), and whether they were loaded under ``stamp``.
     configured: list[_Configured] = field(default_factory=list)
     configured_loaded: bool = False
+    #: How each configured table is loaded from its own source under ``stamp``, by its id.
+    own_loads: dict[int, Callable[[Any], Awaitable[int]]] = field(default_factory=dict)
 
     def put(self, entry: HotTableEntry) -> None:
         # REQ-1920: every entry is made hot here, as soon as its rows were read.
@@ -186,6 +230,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         ttl: int = 300,
         max_bytes: int = 10 * 1024 * 1024,
         encryption: "EncryptionService | None" = None,  # REQ-688
+        marks: WriteMarks | None = None,  # REQ-231; None: in the manager's own Redis
     ):
         from provisa.encryption import NullEncryption  # REQ-688
 
@@ -201,6 +246,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         # injects the configured EncryptionService. Redis ACL isolation (REQ-595) and
         # payload encryption are independent controls.
         self._encryption = encryption or NullEncryption()
+        self._marks = RedisMarks(redis_url) if marks is None else marks
 
     def _place(self) -> _Place:
         """The acting org and environment's part of the registry, emptied of its tables when
@@ -212,6 +258,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         elif place.stamp != stamp:
             place.empty()
             place.too_large.clear()
+            place.own_loads.clear()
             place.configured_loaded = False
             place.stamp = stamp
         return place
@@ -221,8 +268,15 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         """What a conclusion drawn from the acting org and environment's hot rows is kept under:
         it moves whenever a table of theirs becomes hot, is loaded again or stops being hot (a
         model change included). Taken BEFORE :meth:`entries_for` is asked, an equal generation
-        later says it would answer the same."""
-        return self._place().generation
+        later says it would answer the same. In a statement, that of the rows it was given."""
+        given = self._given()
+        return self._place().generation if given is None else given.generation
+
+    @staticmethod
+    def _given() -> Answering | None:
+        """What the statement running now was given of the acting org and environment's rows."""
+        given = _answering.get()
+        return given if given is not None and given.place == _scope_parts()[0] else None
 
     @property
     def _hot_tables(self) -> dict[int, HotTableEntry]:
@@ -243,10 +297,63 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
 
             self._redis = make_redis(self._redis_url, decode_responses=True)
 
-    def hold(self, entry: HotTableEntry) -> None:
+    async def confirm(self, engine, table_ids: Iterable[int]) -> Answering:  # REQ-231
+        """The hot rows a statement that reads ``table_ids`` may be answered from: those no write
+        through Provisa, on any worker, has been made to since before they were read. The others
+        stop being hot here and are loaded again in the background; the statement reads those
+        tables from their source."""
+        place, read = self._place(), set(table_ids)
+        held = self._held_of(place, read)
+        if held:
+            for table_id in await self._written_since(held):
+                stale = held.pop(table_id)
+                if place.tables.get(table_id) is stale:
+                    place.drop(table_id)
+                    self._load_again_later(engine, place, stale)
+        generation = place.generation  # taken before the rows are asked for again
+        now = self._held_of(place, read)
+        if any(now.get(i) is not held.get(i) for i in read):
+            # Loaded meanwhile: what this statement concludes is of the rows it was given alone.
+            generation = next(_GENERATIONS)
+        return Answering(_scope_parts()[0], generation, held)
+
+    @staticmethod
+    def _held_of(place: _Place, table_ids: Iterable[int]) -> dict[int, HotTableEntry]:
+        found = {i: place.tables.get(i) for i in table_ids}
+        return {i: entry for i, entry in found.items() if entry is not None and entry.rows}
+
+    async def _written_since(self, held: Mapping[int, HotTableEntry]) -> list[int]:
+        """Those of ``held`` written since their rows were read."""
+        try:
+            standing = await self._marks.standing(_scope_parts()[0], held)
+        except (redis_error(), OSError):
+            # REQ-231: a hot table that cannot be answered from memory is read live, as a response
+            # cache Redis does not answer is a miss.
+            log.warning("the hot tables' write marks could not be read; read live", exc_info=True)
+            return list(held)
+        return [i for i, e in held.items() if e.mark is None or standing.get(i) != e.mark]
+
+    async def reading(self, table_id: int) -> _Reading | None:  # REQ-231
+        """Taken BEFORE a table's rows are read to be held hot: a write from here on is one they
+        may not have. None when Redis has no room for the mark (REQ-2399): not to be held."""
+        where, stamp = _scope_parts()
+        mark = await self._marks.before_reading(where, table_id)
+        return None if mark is None else _Reading(stamp, mark)
+
+    def hold(self, entry: HotTableEntry, reading: _Reading) -> None:
         """Make ``entry`` the hot rows of its table in this process — for rows a caller has just
-        fetched and wants substituted on the next request, without a Redis blob."""
-        self._place().put(entry)
+        fetched and wants substituted on the next request, without a Redis blob. ``reading`` was
+        taken before they were fetched (:meth:`reading`)."""
+        self._put(entry, reading)
+
+    def _put(self, entry: HotTableEntry, reading: _Reading) -> bool:
+        """Make ``entry`` hot unless the model it was read under is no longer the one in force."""
+        place = self._place()
+        if place.stamp != reading.stamp:
+            return False
+        entry.mark = reading.mark
+        place.put(entry)
+        return True
 
     async def _store_rows(
         self,
@@ -257,12 +364,15 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         catalog: str,
         schema: str,
         column_types: Mapping[str, str],
+        reading: _Reading | None,
     ) -> int:
         """Write rows into Redis, when it has room, and the in-memory cache. Returns row count."""
         await self._connect()
         assert self._redis is not None
 
-        place = self._place()
+        if reading is None:
+            log.info("Hot table %s not held: Redis has no room for its write mark", table_name)
+            return len(rows)
         columns = list(rows[0].keys()) if rows else []
         blob_key = self._blob_key(table_id)
 
@@ -295,19 +405,20 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
             # held are (``hold``); an older blob is not left to be read in their place.
             await self._redis.delete(blob_key)
 
-        place.put(
-            HotTableEntry(
-                table_id=table_id,
-                table_name=table_name,
-                catalog=catalog,
-                schema=schema,
-                pk_column=pk_column,
-                rows=rows,
-                column_names=columns,
-                column_types=column_types,
-            )
+        entry = HotTableEntry(
+            table_id=table_id,
+            table_name=table_name,
+            catalog=catalog,
+            schema=schema,
+            pk_column=pk_column,
+            rows=rows,
+            column_names=columns,
+            column_types=column_types,
         )
-        log.info("Hot table %s loaded: %d rows, %d columns", table_name, len(rows), len(columns))
+        if self._put(entry, reading):
+            log.info(
+                "Hot table %s loaded: %d rows, %d columns", table_name, len(rows), len(columns)
+            )
         return len(rows)
 
     async def load_table(  # REQ-544
@@ -321,6 +432,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         column_types: Mapping[str, str],
     ) -> int:
         """Load an engine-backed table into Redis through the engine terminal. Returns row count."""
+        reading = await self.reading(table_id)
         # The registered catalog.schema.table name, in the bound engine's own table addressing
         # and dialect (REQ-1730: an engine with no catalog level folds it into the schema).
         res = await run_as_system(
@@ -342,7 +454,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
 
         rows = [dict(zip(columns, row)) for row in rows_raw]
         return await self._store_rows(
-            table_id, table_name, rows, pk_column, catalog, schema, column_types
+            table_id, table_name, rows, pk_column, catalog, schema, column_types, reading
         )
 
     async def load_table_from_sqlite(  # REQ-544
@@ -357,6 +469,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         from provisa.file_source.source import FileSourceConfig, execute_query
 
         path = source_cfg.get("path", "")
+        reading = await self.reading(table_id)
         cfg = FileSourceConfig(id=source_cfg["id"], source_type="sqlite", path=path)
         rows = execute_query(cfg, f'SELECT * FROM "{table_name}" LIMIT {self._max_rows + 1}')  # noqa: S608
 
@@ -370,7 +483,14 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
             return len(rows)
 
         return await self._store_rows(
-            table_id, table_name, rows, pk_column, source_cfg["id"], "default", column_types
+            table_id,
+            table_name,
+            rows,
+            pk_column,
+            source_cfg["id"],
+            "default",
+            column_types,
+            reading,
         )
 
     async def load_table_from_openapi(  # REQ-544, REQ-316
@@ -388,6 +508,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         from provisa.api_source.caller import answer_rows
         from provisa.api_source.contract import call_endpoint
 
+        reading = await self.reading(table_id)
         answer = await call_endpoint(endpoint, api_source, dict(endpoint.default_params))
         rows, cut = answer_rows(endpoint, answer)
         if cut is not None or len(rows) > self._max_rows:
@@ -409,6 +530,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
             endpoint.source_id,
             "default",
             column_types,
+            reading,
         )
 
     async def get_rows(self, table_id: int) -> list[dict]:  # REQ-544
@@ -438,26 +560,75 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         log.info("Hot table %s invalidated", entry.table_name if entry else table_id)
 
     async def refresh_after_write(self, engine, table_id: int) -> None:  # REQ-544
-        """A write changed ``table_id``: its hot rows are dropped and, for a table the engine
-        reads, loaded again with the key and address it was hot under. One being promoted is
-        loaded again by its promotion (:meth:`promote_on_read`). Any other table not hot here is
-        left alone."""
+        """A write changed ``table_id``: every worker's hot rows of it stop being answered from
+        (REQ-231, :meth:`confirm`), and this one's are dropped and, for a table loaded from its
+        source, loaded again in the background. One being promoted is loaded again by its promotion
+        (:meth:`promote_on_read`). Any other table not hot here is left alone."""
         place = self._place()
+        await self._marks.written(_scope_parts()[0], table_id)
         place.promoting.discard(table_id)
         entry = place.tables.get(table_id)
         if entry is None:
             return
         await self.invalidate(table_id)
-        if not entry.is_api:
-            await self.load_table(
-                engine,
-                table_id,
-                entry.table_name,
-                entry.schema,
-                entry.catalog,
-                entry.pk_column,
-                entry.column_types,
+        self._load_again_later(engine, place, entry)
+
+    async def _load_again(self, engine, place: _Place, entry: HotTableEntry) -> None:
+        """Load the table of ``entry`` from its source, as it was loaded: a configured one its own
+        way, any other through the engine with the key and address it was hot under."""
+        own = place.own_loads.get(entry.table_id)
+        if own is not None:
+            await own(engine)
+            return
+        await self.load_table(
+            engine,
+            entry.table_id,
+            entry.table_name,
+            entry.schema,
+            entry.catalog,
+            entry.pk_column,
+            entry.column_types,
+        )
+
+    def _load_again_later(self, engine, place: _Place, entry: HotTableEntry) -> None:
+        """:meth:`_load_again` in the background, once at a time for a table. Rows a statement
+        fetched (``is_api``) are held again by the next one that fetches them."""
+        table_id = entry.table_id
+        if entry.is_api or table_id in place.promoting:
+            return
+        place.promoting.add(table_id)
+
+        async def load() -> None:
+            await self._until_unwritten(
+                place, table_id, lambda: self._load_again(engine, place, entry)
             )
+
+        spawn_background(load(), name="hot-table-reload")
+
+    async def refresh(self, engine) -> None:  # REQ-231
+        """The refresh interval has passed: no rows held hot in this process outlive it. The acting
+        org and environment's are read again from their source; those that cannot be, or that a
+        statement fetched, stop being hot, and so do every other org and environment's, which
+        their next statement holds again."""
+        acting = self._place()
+        for place in list(self._places.values()):
+            if place is not acting and place.tables:
+                place.empty()
+        for table_id in {*acting.tables, *acting.own_loads}:
+            entry = acting.tables.get(table_id)
+            try:
+                if entry is None:
+                    # Configured hot and not held: its last load failed, or it was too large.
+                    own = acting.own_loads.get(table_id)
+                    if own is not None:
+                        await own(engine)
+                elif not entry.is_api:
+                    await self._load_again(engine, acting, entry)
+            # complexity-gate: allow-ble=1 reason="A hot table is read from its source (an engine, a SQLite file or an OpenAPI endpoint), whose failure taxonomy is unbounded. REQ-231: one that cannot be refreshed is read live -- its rows are dropped below -- and the failure is logged with its traceback; the other tables are still refreshed."
+            except Exception:
+                log.exception("Hot table refresh failed: %s", table_id)
+            if entry is not None and acting.tables.get(table_id) is entry:
+                acting.drop(table_id)
 
     def is_hot(self, table_id: int) -> bool:  # REQ-544
         """Check if a table is currently hot-cached with at least one row."""
@@ -471,10 +642,11 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
     def entries_for(self, table_ids: Iterable[int]) -> dict[int, HotTableEntry]:
         """The hot rows of each of ``table_ids`` (the ids the pipeline resolved for a statement)
         that is hot, by its id: never by its name, which another table the statement reads may
-        carry too."""
-        hot = self._hot_tables
-        found = {table_id: hot.get(table_id) for table_id in set(table_ids)}
-        return {i: entry for i, entry in found.items() if entry is not None and entry.rows}
+        carry too. In a statement, of the rows it was given (:meth:`confirm`)."""
+        given = self._given()
+        if given is not None:
+            return {i: given.entries[i] for i in set(table_ids) if i in given.entries}
+        return self._held_of(self._place(), set(table_ids))
 
     def managed_tables(self) -> set[int]:
         """REQ-241: ids of tables owned by the hot tier (loaded or candidate)."""
@@ -592,21 +764,22 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
 
         table_id = ids[(table.source_id, table.schema, found)]
         column_types = _registered_types(registered_by_id[table_id])
-        if table.source_type == "sqlite":
-            await self.load_table_from_sqlite(
-                dict(table.source_cfg), table_id, found, table.pk_column, column_types
-            )
-        elif table.source_type == "openapi":
-            await self.load_table_from_openapi(
-                api_endpoints[(table.source_id, found)],
-                api_sources[table.source_id],
-                table_id,
-                found,
-                table.pk_column,
-                column_types,
-            )
-        else:
-            await self.load_table(
+
+        async def load(engine) -> int:
+            if table.source_type == "sqlite":
+                return await self.load_table_from_sqlite(
+                    dict(table.source_cfg), table_id, found, table.pk_column, column_types
+                )
+            if table.source_type == "openapi":
+                return await self.load_table_from_openapi(
+                    api_endpoints[(table.source_id, found)],
+                    api_sources[table.source_id],
+                    table_id,
+                    found,
+                    table.pk_column,
+                    column_types,
+                )
+            return await self.load_table(
                 engine,
                 table_id,
                 found,
@@ -616,10 +789,24 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
                 column_types,
             )
 
+        # Kept: every load of it after this one is made the same way.
+        self._place().own_loads[table_id] = load
+        await load(engine)
+
     def promotable(self, table_id: int) -> bool:  # REQ-236
         """Whether a read of ``table_id`` is to promote it: a candidate not loaded, not found too
         large under this model, and not being promoted now."""
+        return self._promotable(self._place(), table_id)
+
+    def promotable_of(self, table_ids: Iterable[int]) -> list[int]:  # REQ-236
+        """Those of ``table_ids`` a read is to promote (:meth:`promotable`)."""
         place = self._place()
+        if not place.candidates:
+            return []
+        return [i for i in table_ids if self._promotable(place, i)]
+
+    @staticmethod
+    def _promotable(place: _Place, table_id: int) -> bool:
         return (
             table_id in place.candidates
             and table_id not in place.tables
@@ -638,19 +825,34 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
             return
         place = self._place()
         candidate, stamp = place.candidates[table_id], place.stamp
+        place.promoting.add(table_id)
+        await self._until_unwritten(
+            place, table_id, lambda: self._promote(engine, candidate, place, stamp)
+        )
+
+    @staticmethod
+    async def _until_unwritten(
+        place: _Place, table_id: int, load: Callable[[], Awaitable[None]]
+    ) -> None:
+        """Run ``load`` of ``table_id``, which is among ``place.promoting``, again while a write
+        made here took it out."""
         try:
-            written = True
-            while written:
+            await load()
+            while table_id not in place.promoting:
                 place.promoting.add(table_id)
-                await self._promote(engine, candidate, place, stamp)
-                written = table_id not in place.promoting
+                await load()
         finally:
             place.promoting.discard(table_id)
 
     async def _promote(
         self, engine, candidate: HotTableCandidate, place: _Place, stamp: int | None
     ) -> None:
-        """Count ``candidate`` and, when it is small enough, load it whole."""
+        """Count ``candidate`` and, when it is small enough, load it whole. One configured hot is
+        loaded its own way, whatever it counts."""
+        own = place.own_loads.get(candidate.table_id)
+        if own is not None:
+            await own(engine)
+            return
         count = await count_table_rows(
             engine,
             candidate.table_name,
@@ -681,6 +883,26 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         if self._redis:
             await self._redis.aclose()
             self._redis = None
+        await self._marks.close()
+
+
+async def table_written(state: Any, table_id: int) -> None:  # REQ-231
+    """``table_id``'s rows changed: no worker answers from the hot rows it held of them, and this
+    one loads them again. A worker that has no hot tier yet (its engine is still waking) tells the
+    others all the same; with the cache off none of them has one."""
+    manager = state.hot_manager
+    if manager is not None:
+        await manager.refresh_after_write(state.federation_engine, table_id)
+        return
+    from provisa.core import settings_registry
+
+    if not settings_registry.value("cache.enabled"):
+        return
+    marks = shared_marks()
+    try:
+        await marks.written(_scope_parts()[0], table_id)
+    finally:
+        await marks.close()
 
 
 def detect_hot_tables(  # REQ-236, REQ-237
@@ -865,6 +1087,7 @@ async def init_hot_tables(  # REQ-230, REQ-231, REQ-236, REQ-237
         ttl=refresh_interval(),
         max_bytes=max_bytes,
         encryption=encryption,
+        marks=shared_marks(),
     )
 
     _ENGINE_BACKED = {

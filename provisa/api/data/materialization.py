@@ -66,10 +66,14 @@ class _StatementHot:
     """The hot tier as one statement sees it (REQ-230, REQ-236): the hot rows of the tables it
     reads — the ids the pipeline resolved for it — each under its table's id, and rows it fetched
     held under the reading table's id for the next statement. A name the tables do not carry
-    exactly once is not held: the rows are substituted into this statement only."""
+    exactly once is not held: the rows are substituted into this statement only. Nor are rows
+    fetched with no ``reading`` (``HotTableManager.reading``) taken before the fetch."""
 
-    def __init__(self, hot_mgr: Any, state: Any, table_ids: Iterable[int]) -> None:
+    def __init__(
+        self, hot_mgr: Any, state: Any, table_ids: Iterable[int], reading: Any = None
+    ) -> None:
         self.manager = hot_mgr
+        self.reading = reading
         read = set(table_ids)
         index = _table_index(state)
         names: dict[str, set[int]] = {}
@@ -86,7 +90,7 @@ class _StatementHot:
 
     def holds(self, tn: str) -> bool:
         """Whether rows fetched for ``tn`` are held for the next statement."""
-        return self.manager is not None and tn in self._ids
+        return self.reading is not None and tn in self._ids
 
     def hold(
         self,
@@ -121,7 +125,7 @@ class _StatementHot:
             column_types=column_types,
             is_api=True,
         )
-        self.manager.hold(entry)
+        self.manager.hold(entry, self.reading)
         return entry
 
 
@@ -2352,6 +2356,41 @@ async def _materialize_api_to_engine_cache(
     return cache_rewrites, values_cte_entries, dropped_tables
 
 
+def promote_on_read(state, tree: exp.Expr, table_ids: Iterable[int]) -> None:
+    """REQ-236: the engine or its source reads ``table_ids`` for the statement ``tree``: each small
+    candidate for the hot tier among them is loaded whole into it for the next one, in the
+    background. A write promotes nothing: rows read beside it may be those before it. Nor does a
+    read not made of the source in place (the operator's floor, REQ-030, or an engine that reaches
+    the source only by replicating it): the tier loads from the source. Asked by the API stage of
+    the tables it reads, and for a statement whose route is kept, which skips that stage
+    (``_pipeline._kept_reads_promote``)."""
+    from provisa.compiler.write_admission import the_write
+    from provisa.federation.strategy import engine_attaches
+
+    manager = getattr(state, "hot_manager", None)
+    if manager is None:
+        return
+    promotable = manager.promotable_of(table_ids)
+    if not promotable:
+        return
+    engine = state.federation_engine
+    index = _table_index(state)
+    wanted = [
+        i
+        for i in promotable
+        if i not in state.replica_routes.floored
+        and not index.row(i).get("row_materialize")
+        and engine_attaches(engine, state.source_types[index.row(i)["source_id"]])
+    ]
+    if not wanted or the_write(tree) is not None:  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
+        return
+    unlanded = _unlanded_code_tables(state, wanted, tree)  # REQ-2100: its rows are its arguments'
+    for table_id in wanted:
+        if table_id in unlanded:
+            continue
+        spawn_background(manager.promote_on_read(engine, table_id), name="hot-table-promote")
+
+
 @dataclass(frozen=True)
 class _ApiStage:
     """The API stage of one statement (:func:`_materialize_api_to_engine_cache`): what every table
@@ -2499,7 +2538,7 @@ class _ApiStage:
         self, read: _TableRead, table: dict, nf_args: dict | None, landed: dict, inline: dict
     ) -> None:
         """A remote GraphQL or gRPC table's rows; none for a table the engine reads, whose read is
-        the cue to make it hot (:meth:`_promote_on_read`). A remote
+        the cue to make it hot (:func:`promote_on_read`). A remote
         that fails fails the whole query (REQ-1661, amended 2026-09-30): its UNION branch is never
         dropped to return the rest as complete."""
         from provisa.compiler.naming import apply_sql_name as _apply_sql_name
@@ -2530,7 +2569,7 @@ class _ApiStage:
                 gql_reg,
                 gql_tbl,
                 self.state,
-                self._held(table),
+                await self._held(table, whole=not resolved),
                 self.hot_threshold,
                 landed,
                 inline,
@@ -2547,7 +2586,7 @@ class _ApiStage:
                 grpc_reg,
                 grpc_query,
                 self.state,
-                self._held(table),
+                await self._held(table, whole=not nf_args),
                 self.hot_threshold,
                 landed,
                 inline,
@@ -2555,33 +2594,15 @@ class _ApiStage:
                 registration=table,
             )
             return
-        self._promote_on_read(table)
+        promote_on_read(self.state, self.tree, (table["id"],))
 
-    def _promote_on_read(self, table: dict) -> None:
-        """REQ-236: the engine reads ``table`` for this statement: a small candidate for the hot
-        tier is loaded whole into it for the next one, in the background. A write promotes
-        nothing: rows read beside it may be those before it. Nor does a read the engine does not
-        make of the source in place (the operator's floor, REQ-030, or an engine that reaches the
-        source only by replicating it): the tier loads from the source."""
-        from provisa.compiler.write_admission import the_write
-        from provisa.federation.strategy import engine_attaches
-
+    async def _held(self, table: dict, *, whole: bool) -> _StatementHot:
+        """The hot tier for rows fetched for ``table`` after this: held under its own id, whatever
+        other table of its name the statement reads. Not held unless ``whole``: rows fetched under
+        arguments are not the table's."""
         manager = self.hot.manager
-        if manager is None or not manager.promotable(table["id"]):
-            return
-        engine = self.state.federation_engine
-        if table["id"] in self.state.replica_routes.floored or not engine_attaches(
-            engine, self.state.source_types[table["source_id"]]
-        ):
-            return
-        if the_write(self.tree) is not None:  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
-            return
-        spawn_background(manager.promote_on_read(engine, table["id"]), name="hot-table-promote")
-
-    def _held(self, table: dict) -> _StatementHot:
-        """The hot tier for rows fetched for ``table``: held under its own id, whatever other table
-        of its name the statement reads."""
-        return _StatementHot(self.hot.manager, self.state, (table["id"],))
+        reading = await manager.reading(table["id"]) if manager is not None and whole else None
+        return _StatementHot(manager, self.state, (table["id"],), reading)
 
     async def _endpoint_rows(
         self,
@@ -2599,7 +2620,7 @@ class _ApiStage:
             read.name,
             endpoint,
             self.state,
-            self._held(table),
+            await self._held(table, whole=not any(c.param_type for c in endpoint.columns)),
             self.hot_threshold,
             {"_params_hash", "_cached_at"},
             landed,

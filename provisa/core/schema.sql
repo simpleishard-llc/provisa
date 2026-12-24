@@ -2947,6 +2947,14 @@ CREATE TABLE IF NOT EXISTS source_watchers (
     checked_at TIMESTAMPTZ NOT NULL
 );
 
+-- REQ-231: the mark of each table's last write through Provisa, by which every worker of a
+-- deployment with no shared Redis finds that the rows it holds hot are from before it
+-- (provisa/cache/write_marks.py).
+CREATE TABLE IF NOT EXISTS table_write_marks (
+    table_id BIGINT PRIMARY KEY,
+    mark     TEXT NOT NULL
+);
+
 -- REQ-1914: each engine catalog of this model's sources that the engine can say nothing of (a
 -- Trino catalog's properties cannot be read back): the 'model' stamp the source rows it was made
 -- from are no older than, and the mark of the connection it was made of
