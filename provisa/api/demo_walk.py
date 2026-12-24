@@ -1,0 +1,292 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 2f1657bd-9cc1-479d-9c38-e5e5ca9f35f6
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A visitor's walk through a demo's tour in an open sandbox (REQ-2006): one walk, sent by the
+bundle build's walk test (tests/integration/test_sandbox_visitor_walk.py), by the demo image's
+check that every demo opens (provisa.api.demo_template_prepare) and by the cloud deploy
+(scripts/demo_walk.py), so what the deploy would refuse is refused where the image is built.
+
+Each tour step that runs something is sent as the visitor, with the visitor's token, through the
+transport its page uses, in the role, environment and time travel the steps before it chose (as
+provisa-ui/src/tour/demoTour.ts sets them), and answers with rows (or, reading a materialized view
+outside its read window, with the refusal naming it, as the page shows then); then each example
+query the tour opens no tab of, as every role the visitor holds. A step answered
+"still being built" fails at once: every dataset a demo reads is built into its template before
+the template is ready (REQ-2006, amended 2026-11-30), so no read in a demo waits on a build, of a
+replica or of a view. The walk goes on past a step that fails and ends by naming every one that
+did."""
+
+# Requirements: REQ-2006, REQ-2066, REQ-2083
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+#: The longest a step's request may take to answer.
+STEP_TIMEOUT_S = 300.0
+#: How long a step whose read is not answered yet is sent again: a demo's log files, first read on
+#: their first query, land after the sandbox opens, and the visitor's page waits for them too.
+STEP_RETRY_S = 300.0
+#: The error code of a read that waited on a replica still being built (provisa/api/data/endpoint.py).
+REPLICA_BUILDING = "data.replica_building"
+#: And of one whose view's stored rows are not of the view as defined (provisa/mv/view_rebuild.py).
+VIEW_BEING_REBUILT = "data.view_being_rebuilt"
+
+
+class Unanswered(AssertionError):
+    """A step's request was not answered as its page shows it."""
+
+
+class StillBuilding(Unanswered):
+    """A step's read waited on a replica or a view still being built: never retried (REQ-2006)."""
+
+
+class StepFailed(Exception):
+    """A demo's step failed in the walk; its text names the step and why."""
+
+
+def _still_building(resp: httpx.Response) -> bool:
+    try:
+        body = resp.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict) and body.get("code") in (REPLICA_BUILDING, VIEW_BEING_REBUILT):
+        return True
+    return "still being built" in resp.text
+
+
+def answered(
+    what: str, resp: httpx.Response, sql: str | None = None, *, any_window: bool = False
+) -> tuple[str, Any]:
+    """A step's request, answered as its page shows it: with rows, or a spec or schema -- or, for a
+    step reading a materialized view outside its read window, the refusal naming that view, which
+    is what the page shows then (REQ-2066; the provisioning tour's close step). ``any_window``: that
+    refusal answers any step, whatever it was sent through. Raises
+    :class:`Unanswered` otherwise, :class:`StillBuilding` for a read that waited on a build."""
+    if _still_building(resp):
+        raise StillBuilding(f"{what}: still being built: {resp.status_code} {resp.text[:2000]}")
+    if resp.status_code == 503 and (sql is not None or any_window):
+        refused = resp.json()
+        view = refused.get("params", {}).get("view")
+        outside = refused.get("code") == "data.view_outside_load_window"
+        if outside and view and (any_window or (sql is not None and view in sql)):
+            return f"{what}: refused outside {view}'s read window", None
+    if resp.status_code != 200:
+        raise Unanswered(f"{what}: answered {resp.status_code}: {resp.text[:2000]}")
+    body = resp.json()
+    if isinstance(body, dict) and body.get("errors"):
+        raise Unanswered(f"{what}: errors: {resp.text[:2000]}")
+    if isinstance(body, dict) and "data" in body:
+        data = body["data"]
+        if isinstance(data, list):  # a JSON:API document: its resources
+            if not data:
+                raise Unanswered(f"{what}: no rows: {resp.text[:2000]}")
+            return f"{what}: {len(data)} rows", data
+        if not (data and all(data.values())):
+            raise Unanswered(f"{what}: no rows: {resp.text[:2000]}")
+        counts = [len(v) if isinstance(v, list) else 1 for v in data.values()]
+        return f"{what}: {sum(counts)} rows", data
+    if not body:
+        raise Unanswered(f"{what}: answered nothing: {resp.text[:2000]}")
+    return f"{what}: {len(body) if isinstance(body, list) else 'answered'}", body
+
+
+def all_roles(client: httpx.Client, token: dict[str, str]) -> str:
+    """The visitor's "Role: All", as the page's role picker sends it (AuthContext.tsx): every role
+    the visitor is assigned, those reaching only the control plane last, the rest by id."""
+    me = client.get("/auth/me", headers=token, timeout=60)
+    if me.status_code != 200:
+        raise Unanswered(f"/auth/me: answered {me.status_code}: {me.text[:2000]}")
+    assigned = {a["role_id"] for a in me.json()["assignments"]}
+    listed = client.post(
+        "/admin/graphql",
+        json={"query": "{ roles { id capabilities } }"},
+        headers=token,
+        timeout=60,
+    )
+    if listed.status_code != 200 or listed.json().get("errors"):
+        raise Unanswered(f"roles: answered {listed.status_code}: {listed.text[:2000]}")
+    roles = [r for r in listed.json()["data"]["roles"] if r["id"] in assigned]
+    if not roles:
+        raise Unanswered(f"roles: none of {sorted(assigned)} listed: {listed.text[:2000]}")
+    roles.sort(key=lambda r: ("cross_org" in r["capabilities"], r["id"]))
+    return ",".join(r["id"] for r in roles)
+
+
+class Walk:
+    """The visitor's page state through the tour, as demoTour.ts keeps it: the page the tour is on,
+    the role the app acts as (the header's picker), the SQL explorer's run-as role, the value an
+    ``as_recorded_from`` step binds to the next statement's $1 (REQ-2083), and the environment
+    every request after an ``env`` step is served from.
+
+    ``fail`` turns the failed steps' text into what the walk raises: the walk test's carries the
+    server's log, the deploy's and the image check's is :class:`StepFailed`. ``any_window``: a view
+    read outside its window is answered by its refusal in every step (:func:`answered`), for a walk
+    run at whatever hour an image is built."""
+
+    def __init__(
+        self,
+        client: httpx.Client,
+        token: dict[str, str],
+        roles: str,
+        fail: Callable[[str], Exception],
+        *,
+        retry_s: float = STEP_RETRY_S,
+        any_window: bool = False,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.client = client
+        self.token = token
+        self.app_role = roles
+        self.all_roles = roles
+        self.fail = fail
+        self.retry_s = retry_s
+        self.any_window = any_window
+        self.clock = clock
+        self.sleep = sleep
+        self.sql_role: str | None = None
+        self.page: str | None = None
+        self.env: str | None = None
+        self.bound: list[str] = []
+        self.answers: dict[str, list[dict]] = {}
+        self.walked: list[str] = []
+        self.failed: list[str] = []
+
+    def _role(self, chosen: str) -> str:
+        return self.all_roles if chosen == "all" else chosen
+
+    def choose(self, step: dict) -> None:
+        self.page = step.get("route", self.page)
+        if "role" in step:
+            if "," in step["role"] or self.page == "/sql":
+                self.sql_role = self._role(step["role"])
+            else:
+                self.app_role = self._role(step["role"])
+        if "env" in step:
+            self.env = step["env"]
+        if "as_recorded_from" in step:
+            taken = step["as_recorded_from"]
+            self.bound = [str(self.answers[taken["step"]][taken["row"]][taken["column"]])]
+
+    def headers(self, *, sql: bool) -> dict[str, str]:
+        sent = {
+            **self.token,
+            "X-Provisa-Role": (self.sql_role or self.app_role) if sql else self.app_role,
+        }
+        if self.env is not None:
+            sent["x-provisa-env"] = self.env
+        return sent
+
+    def send(
+        self, what: str, method: str, path: str, body: dict | None, *, sql: str | None = None
+    ) -> Any:
+        # Once a step was asked for as long as a demo's data may take to land, all of it has landed:
+        # each step after it is asked once.
+        deadline = self.clock() + (0 if self.failed else self.retry_s)
+        while True:
+            try:
+                resp = self.client.request(
+                    method,
+                    path,
+                    json=body,
+                    headers=self.headers(sql=sql is not None),
+                    timeout=STEP_TIMEOUT_S,
+                )
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                raise self.fail(f"{what}: {exc!r}") from exc
+            try:
+                said, answer = answered(what, resp, sql, any_window=self.any_window)
+                self.walked.append(said)
+                return answer
+            except StillBuilding as building:
+                self.failed.append(str(building))
+                return None
+            except Unanswered as unanswered:
+                if self.clock() >= deadline:
+                    self.failed.append(str(unanswered))
+                    return None
+                self.sleep(5)
+
+    def run(self, directory: Path) -> list[str]:
+        from provisa.api.demo_warmup import _EXPLORERS, _is_subscription
+        from provisa.core.demo import demo_tour, example_queries
+
+        examples = {q["name"]: q["query"] for q in example_queries(directory)}
+        toured: set[str] = set()
+        self.walked, self.failed = [], []
+        for step in demo_tour(directory):
+            key = step["key"]
+            if unbound := self._unbound(step):
+                self.failed.append(f"{key}: {unbound}")
+                continue
+            self.choose(step)
+            if "sql" in step:
+                # A bound value goes with this statement alone, as the page sends it.
+                body = {"sql": step["sql"], **({"params": self.bound} if self.bound else {})}
+                self.bound = []
+                answer = self.send(f"{key} (sql)", "POST", "/data/sql", body, sql=step["sql"])
+                if answer is not None:  # None: refused outside a view's read window, or failed
+                    self.answers[key] = answer["sql"]
+            if step.get("mcp_connect"):
+                # The explorer's Connect panel reads the MCP server's status; the agent's own
+                # questions (mcp) are answered live by a model, so the walk sends none.
+                self.send(f"{key} (mcp-connect)", "GET", "/admin/mcp-server", None)
+            if "region" in step or step.get("purposes"):
+                # The regions the page lists, as the visitor reads them: the Platform page's,
+                # read-only in a sandbox (REQ-1922), or the org's, which Admin > Regions and
+                # Federation's tab per region both read.
+                path = (
+                    "/admin/platform/regions"
+                    if self.page == "/admin/platform"
+                    else "/admin/regions"
+                )
+                self.send(f"{key} (regions)", "GET", path, None)
+            if "cypher" in step:
+                self.send(f"{key} (cypher)", "POST", "/data/cypher", {"query": step["cypher"]})
+            if "example" in step and not _is_subscription(examples[step["example"]]):
+                toured.add(step["example"])
+                query = {"query": examples[step["example"]]}
+                self.send(f"{key} (graphql)", "POST", "/data/graphql", query)
+            for kind in ("api", "jsonapi"):
+                if kind in step:
+                    method, _, path = (
+                        step[kind].partition(" ") if kind == "api" else ("GET", "", step[kind])
+                    )
+                    self.send(f"{key} ({kind})", method, path, None)
+        self._open_examples(examples, toured)
+        for method, path, body in _EXPLORERS:
+            self.send(path, method, path, body)
+        if self.failed:
+            raise self.fail("\n".join(self.failed))
+        return self.walked
+
+    def _unbound(self, step: dict) -> str | None:
+        """Why the value ``step`` binds from an earlier answer (REQ-2083) is not there, or None."""
+        taken = step.get("as_recorded_from")
+        if taken is None or len(self.answers.get(taken["step"], [])) > taken["row"]:
+            return None
+        return f"step {taken['step']} answered no row {taken['row']}"
+
+    def _open_examples(self, examples: dict[str, str], toured: set[str]) -> None:
+        """Each example query no step of the tour opens, as the GraphQL explorer offers them all in
+        tabs the first time the demo is opened (REQ-2009): run as "Role: All" in the environment the
+        sandbox opens in, whatever the tour chose."""
+        from provisa.api.demo_warmup import _is_subscription
+
+        self.app_role, self.env = self.all_roles, None
+        for name, query in examples.items():
+            if name not in toured and not _is_subscription(query):
+                self.send(f"{name} (example)", "POST", "/data/graphql", {"query": query})

@@ -54,7 +54,7 @@ async def epoch_moves(_request: Request) -> JSONResponse:
 #: The checks of the columns' types against their sources (REQ-2320): how many were asked for since
 #: this worker's start, and how many of them have ended.
 _checks: collections.Counter[str] = collections.Counter()
-_check = column_drift._check_logged
+_check = column_drift._check_one_at_a_time
 
 
 def _counted_check(state: Any) -> Any:
@@ -69,7 +69,7 @@ def _counted_check(state: Any) -> Any:
     return _run()
 
 
-column_drift._check_logged = _counted_check
+column_drift._check_one_at_a_time = _counted_check
 
 
 async def settled(_request: Request) -> JSONResponse:

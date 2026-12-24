@@ -37,8 +37,9 @@
 ``open --prepared-work WORK --image DEMO_IMAGE --work OPEN``
     a sandbox of every demo opened in the built demo image, on a fresh control plane: each
     template is imported at the tier's start, never prepared. The stores ``prepare`` left up are
-    started again at other ports first, as a node's are, and each demo that runs stores is read as
-    its visitor reads it: a template that kept the build's addresses fails here. Then every demo
+    started again at other ports first, as a node's are, and each demo's tour is walked as the
+    cloud deploy walks it (provisa/api/demo_walk.py): a template that kept the build's addresses
+    fails here. Then every demo
     the regions tier offers, opened and read as that tier serves it: one node of the demo's visitor
     region, a PostgreSQL store per region, its template landed from its bundle's region seeds
     (``python -m provisa.api.demo_template_prepare open-regions``). Until 2026-12-13 those were

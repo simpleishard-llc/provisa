@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Group, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
+import { Alert, Badge, Group, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { Select } from "../Select";
 import { FolderTree } from "lucide-react";
 import { PeopleMultiPicker } from "../entitlements/PeoplePicker";
@@ -23,6 +23,7 @@ import {
   useDomains,
   useRoles,
 } from "../../hooks/useAdminQueries";
+import { useTagAssignments } from "../../hooks/useTagQueries";
 import { useDependentsDialog } from "../../hooks/useDependentsDialog";
 import { domainAliasMap, domainGqlAlias, type Domain } from "../../types/admin";
 import { assignableDomainIds } from "../../lib/internalDomains";
@@ -86,6 +87,17 @@ export function DomainsTab({
   const refusal = useDependentsDialog();
   const { domains, loading, refetch: refetchDomains } = useDomains();
   const { roles } = useRoles();
+  // REQ-1377: each domain's tags, as its row's badges show them; its panel changes them.
+  const { tagAssignments } = useTagAssignments();
+  const tagsOf = useMemo(() => {
+    const held = new Map<string, string[]>();
+    for (const a of tagAssignments) {
+      if (a.objectType !== "domain") continue;
+      const domain = a.domainId as string;
+      held.set(domain, [...(held.get(domain) ?? []), a.tagId]);
+    }
+    return (id: string) => held.get(id) ?? [];
+  }, [tagAssignments]);
   const { createDomain } = useCreateDomain();
   const { deleteDomain } = useDeleteDomain();
   // REQ-2219 (amended 2026-11-23): the roles a Steward field may name, those holding domain_steward.
@@ -138,9 +150,10 @@ export function DomainsTab({
           namedStewards(d).length === 0 && d.stewards.length === 0 && d.effectiveStewards.length > 0
             ? t("adminPage.stewardInherited")
             : "",
+          ...tagsOf(d.id),
         ],
       ),
-    [t, search, setSearch, aliases],
+    [t, search, setSearch, aliases, tagsOf],
   );
   const shownDomains = useMemo(
     () => shownBy(userDomains, [searchNarrowed]),
@@ -165,6 +178,12 @@ export function DomainsTab({
       label: t("adminPage.colSteward"),
       sortValue: (d) => d.effectiveStewards.join(", "),
       groupValue: (d) => d.effectiveStewards.join(", "),
+    },
+    {
+      key: "tags",
+      label: t("tableSections.tags"),
+      sortValue: (d) => tagsOf(d.id).join(", "),
+      groupValue: (d) => tagsOf(d.id).join(", "),
     },
   ];
   const sortGroup = useListSortGroup(shownDomains, columns, "domains");
@@ -484,11 +503,12 @@ export function DomainsTab({
                       { col: "alias" },
                       { col: "parent" },
                       { col: "steward" },
+                      { col: "tags" },
                     ]}
                   />
                   <Table.Tbody>
                     {shownDomains.length === 0 && (
-                      <ListEmpty colSpan={5} testId="domains-empty">
+                      <ListEmpty colSpan={6} testId="domains-empty">
                         {/* A list a filter emptied says so, never that none is defined. */}
                         {userDomains.length === 0
                           ? t("adminPage.noDomains")
@@ -497,7 +517,7 @@ export function DomainsTab({
                     )}
                     <ListItems
                       state={sortGroup}
-                      colSpan={5}
+                      colSpan={6}
                       rowKey={(d) => d.id}
                       render={(d) => (
                         <ListRow
@@ -518,6 +538,15 @@ export function DomainsTab({
                           </Table.Td>
                           <Table.Td>{d.parentDomainId || "—"}</Table.Td>
                           <Table.Td>{stewardsCell(d)}</Table.Td>
+                          <Table.Td>
+                            <Group gap={4} data-testid={`domain-row-tags-${d.id}`}>
+                              {tagsOf(d.id).map((tag) => (
+                                <Badge key={tag} size="xs" variant="light">
+                                  {tag}
+                                </Badge>
+                              ))}
+                            </Group>
+                          </Table.Td>
                         </ListRow>
                       )}
                     />
