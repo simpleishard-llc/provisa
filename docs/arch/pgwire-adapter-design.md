@@ -23,7 +23,25 @@ REQ-2404 sets the line to pass. A request may take less than 1 ms of processor t
 
 The small form passes, with one condition. Handing over the execution alone leaves 0.81 ms with a prepared statement and 1.08 ms with an unnamed one, so Python's handling of the messages before Execute has to be shortened too.
 
-Its limit is the number of connections that are busy at once in one worker. It takes 0.68 ms at 128 and 3.3 ms at 256, which fails the line. Idle connections cost nothing in this measure. The full form does not have that limit, and section 10 says what it would reuse.
+Its limit is the number of connections that are busy at once in one worker. It takes 0.68 ms at 128 and 3.3 ms at 256, which fails the line. Idle connections were not measured. The full form does not have that limit, and section 10 says what it would reuse.
+
+A client also waits longer for the small form. These are the times at 64 busy connections, in one run `[measured]`:
+
+| | Half of the requests within | 99 of 100 within |
+|---|---|---|
+| Today | 185 ms | 411 ms |
+| Small form, short handlers | 15.6 ms | 60 ms |
+| Full form (HTTP) | 3.6 ms | 5.1 ms |
+
+**Who gains** `[design]`, from what section 3 says each client sends:
+
+| Client | Gain |
+|---|---|
+| asyncpg, psycopg 3 with autocommit, pgjdbc without a fetch size | In full |
+| SQLAlchemy | The read itself. `BEGIN` and `ROLLBACK` around it still cost 0.46 ms on one connection |
+| psycopg2 | Reads by number or text. Those by date, timestamp or UUID wait for job 1 of section 11 |
+| pandas | Little. Each `read_sql` still pays the 22 ms catalog lookup |
+| DuckDB, ADBC | None until `COPY ... TO STDOUT` is served |
 
 ## 2. What was measured, and what was not
 
@@ -122,7 +140,7 @@ Sixty reads of each form, each with another value `[measured]`. "Lifted" means o
 
 Grafana's form is read from its source at v12.0.0, and Metabase's at v0.64.5. Grafana puts the dashboard's time range in every query. With a moving range the text changes on each refresh, so none repeats.
 
-So every date, timestamp and UUID psycopg2 sends stays in the text. Python's most used PostgreSQL driver gets no kept read for any query by date, in either form of this design.
+So every date, timestamp and UUID psycopg2 sends stays in the text. In either form of this design its queries by date are kept only where the same text comes again.
 
 ### How much rests on the earlier work
 
@@ -153,7 +171,7 @@ Python holds all that one connection keeps `[code]`. The table says what each pa
 | A minted token's call scope | Set: Python's, which admits each statement against it |
 | The statement counter, the running deadline | Kept up by Python around the call |
 
-**Transactions.** `BEGIN` and `COMMIT` group nothing here. Each write commits by itself, on a pooled connection, and the block is tracked for the status byte alone (`_transaction_open`) `[code]`. A kept read inside a block, before or after a write, therefore reads exactly what Python's path reads. The brief for this design left out reads after a write in an open transaction. I recommend serving them: no flag records such a write today, and leaving them out would send every psycopg and SQLAlchemy session with one write to the slow path for no difference in the answer. If blocks ever become real transactions, a read inside one belongs to its connection and becomes Python's.
+**Transactions.** `BEGIN` and `COMMIT` group nothing here. Each write commits by itself, on a pooled connection, and the block is tracked for the status byte alone (`_transaction_open`) `[code]`. A kept read inside a block, before or after a write, therefore reads exactly what Python's path reads. A block with a failed statement is the same: its status byte is `E`, and Python's path still runs what follows. The request of 2026-12-14 left out reads after a write in an open transaction. I recommend serving them: no flag records such a write today, and leaving them out would send every psycopg and SQLAlchemy session with one write to the slow path for no difference in the answer. If blocks ever become real transactions, a read inside one belongs to its connection and becomes Python's.
 
 ## 5. A statement's way through
 
@@ -161,9 +179,11 @@ Python looks the text up once, at Parse, and the messages after it have little l
 
 1. **Parse.** The session looks up the text among the reads kept for its role. When found, the prepared statement holds a reference to the kept read, and the syntax check, the parse and the statement-shape work are skipped, because the same text passed them when it was kept. The unnamed statement is looked up the same way.
 2. **Bind.** The parameter bytes are held as they came, with their formats and type OIDs. The core decodes them into `ops_bind::Value`.
-3. **Describe.** Answered from the kept read, for a statement or a portal, with the RowDescription encoded when it was kept. Nothing runs. Today Describe of a portal runs the statement, before Execute's row limit is known.
+3. **Describe.** Answered from the kept read, for a statement or a portal. Nothing runs. The RowDescription was encoded when the read was kept, and a portal's has the format codes of its Bind filled in. Today Describe of a portal runs the statement, before Execute's row limit is known.
 4. **Execute.** One core call with the GIL released. It returns the rows as DataRow bytes and the CommandComplete, which Python writes.
 5. **Sync.** As now: the request span and the deadline end, and ReadyForQuery is sent.
+
+**The held reference is only a shortcut.** Drivers prepare a statement once and execute it for as long as the connection lives, so Parse cannot be the only lookup. At Bind and at Execute the reference is used while two things hold: the session's role, org and other key parts are the ones it was found under, and the core finds the read current. Otherwise the text is looked up again under the session's present key. That also covers a statement prepared before its read was first kept, and one whose read ended with a model change.
 
 A simple Query is one statement by the same path, with RowDescription first and every column in text. A Query of several statements is Python's.
 
@@ -173,7 +193,11 @@ A value written in the text is taken out by `statement_shape.split`, in Python. 
 
 The core says "Python's" only before it has given back a byte. Python then runs the handler it runs today, on the same connection, with the same prepared statement, portal and session. Nothing has to be handed back, because nothing was handed over.
 
-It happens when the read was not kept or its versions moved, no connection could be lent, a replica needs a refresh, the row limit cut the answer, or a value is one only Python reads. Once bytes have been sent, a failure ends the statement with an ErrorResponse after the rows, as it does now.
+It happens when the read was not kept or its versions moved, no connection could be lent, a replica needs a refresh, the row limit cut the answer, or a value is one only Python reads.
+
+A failure of the source is not such a case. The statement is not run again. The call returns the failure, and Python writes the ErrorResponse and the record as it does for its own, after any rows already sent.
+
+A client may have been told the columns before Python takes over. Python's Execute is then given the described columns as its `shape`, as after its own Describe, and refuses an answer with another number of columns `[code]`. A read kept later under the same text is used for that statement only when its columns are the described ones.
 
 ### What is kept, and what is always Python's
 
@@ -198,7 +222,7 @@ An answer of up to one batch (65,536 rows) comes back from the call whole. A lar
 
 A limit on Execute does not make a read Python's, since pgjdbc and asyncpg send one with one-row answers. The core reads the answer to its end when it fits in one batch. Python sends up to the limit, holds the remaining DataRows with the portal, and sends PortalSuspended. An answer that does not fit goes to Python before a byte is sent, and that read is not tried with a limit again.
 
-Rows asked for after the Sync are a new request: `_admitted` checks the sign-in first, and `ended_portals` ends a portal whose roles changed, as now `[code]`. The audit record is written when the portal is drained or closed, with the rows delivered.
+Rows asked for after the Sync are a new request: `_admitted` checks the sign-in first, and `ended_portals` ends a portal whose roles changed, as now `[code]`. Where rows are left with a portal, the core gives its audit record back unsent. The portal holds it, and Python enqueues it with the rows delivered when the portal is drained or closed.
 
 ### Formats
 
@@ -228,7 +252,7 @@ Each cell becomes its length and its bytes. That is one loop over `PQgetlength` 
 
 A `timestamptz` in text is written in the session's zone. pgjdbc sends the machine's zone when it connects `[measured]`, so a JDBC session is on UTC only where its machine is. Python gives up the raw path for every read of such a session, whatever its columns are.
 
-The core needs less. A read with no `timestamptz` column sent as text, and no zone-dependent expression in its statement, answers the same bytes in any zone and is served as on UTC. For the others the core runs the statement with the session's zone set for its transaction (`Statement::zone`). A zone the source does not know by the same name, or `UNKNOWN_ZONE`, is Python's.
+The core needs less. A `timestamptz` parameter sent as text without an offset is read in the session's zone too. A read with none of those, no `timestamptz` column sent as text and no zone-dependent expression in its statement answers the same bytes in any zone and is served as on UTC. For the others the core runs the statement with the session's zone set for its transaction (`Statement::zone`). A zone the source does not know by the same name, or `UNKNOWN_ZONE`, is Python's.
 
 ## 6. Access, cancel and the deadline
 
@@ -262,7 +286,7 @@ The connection's thread waits in the call. The core's functions are async and ru
 
 - **Warnings before the rows**, such as an old replica served while its refresh fails, come from the core's `Judged` and are sent as NOTICE messages ahead of the first DataRow.
 - **A cut at the row limit** goes to Python while nothing was sent, as for HTTP. After that it cannot. pgwire may send a NOTICE after the last row, and Python's path says a cut there (REQ-1949), so the core has to report the cut to its front. Today it answers "Python's" in both cases.
-- **Audit.** The core's `record` hands the record to the queue once every row is read. An answer held whole is sent after that. The record is the one Python writes, under surface `pgwire`, with the statement as the client sent it. A failed statement is recorded as failed. No read is kept at the Guaranteed level.
+- **Audit.** The core's `record` hands the record to the queue once every row is read, unless rows are left with a portal (section 5). An answer held whole is sent after that. The record is the one Python writes, under surface `pgwire`, with the statement as the client sent it. A failed statement is recorded as failed. No read is kept at the Guaranteed level.
 - **Metering.** Python writes every byte through `CountingWriter`, so the count stays where it is. The core's `Meter` is not used, or the bytes would count twice.
 - **Tracing.** The request span stays the handler's. The core gives the times of its two stages.
 
@@ -281,7 +305,7 @@ Rust would accept the connection, end TLS and read the messages, and give Python
 
 That last part is the cost. An HTTP request handed to Python ends there. A pgwire session goes on, and SQLAlchemy alone sends two session statements around each read. Either Rust answers `BEGIN`, `SET` and `SHOW` too, or the connection changes hands twice for each query.
 
-It is worth building when one worker must serve more than about 3,000 requests a second, or more than about 128 busy connections. Adding workers answers both until then: the target of 3,000 a second needs two.
+It is worth building when one worker must serve more than about 3,000 requests a second, or more than about 128 busy connections. Until then more workers answer both. Plan on two for 3,000 a second, because the 3,400 measured for one is a ceiling that leaves out the key, the access check and the audit record.
 
 ## 11. Order of work and estimate
 
@@ -290,7 +314,7 @@ It is worth building when one worker must serve more than about 3,000 requests a
 | 1 | **Casts drivers write.** Lift `'...'::date`, `::timestamp`, `::timestamptz`, `::uuid` and `'...Z'`, where the source compares the bound value as it compares the text (REQ-1877) | nothing | 1 job |
 | 2 | **Encoder.** `rust/pgwire` without Python, over `RawResult`, with a result format in `pgexec::Statement` | nothing | 1 job |
 | 3 | **Core call.** pgwire's `Stage`, key, values from Bind, the loop, `Stop`, warnings and the audit record | 2 | 1 job |
-| 4 | **Handlers.** The kept read on the prepared statement, short Parse, Bind, Describe, Execute and Query, row limits, zones. Each request sent by both paths and compared, as `test_http_sql_adapter.py` does | 3 | 1 job |
+| 4 | **Handlers.** The kept read on the prepared statement, short Parse, Bind, Describe, Execute and Query, row limits, zones. Each request sent by both paths and compared, as `test_http_sql_adapter.py` does, with a statement prepared before its read was kept, and a role and a model changed after Parse | 3 | 1 job |
 | 5 | **Measure and prove.** The table of section 2 on the build, signed in and with the query log on; the pgwire and driver conformance suites; access withdrawn on an open connection under load; cancel | 4 | 1 job |
 | 6 | **BI data queries.** Extend `bi_tools/capture.py` to saved questions and dashboards with date filters, in CI, every statement kept | nothing | 1 job |
 
