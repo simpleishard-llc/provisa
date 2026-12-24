@@ -162,6 +162,7 @@ def _source_reads(seed) -> list[str]:
 
 def test_a_row_level_sql_table_is_read_through_any_filter(tmp_path):
     from tests.integration.isolated_server import IsolatedServer
+    from tests.integration.worker_boot_harness import model_settled
 
     seed = _mariadb()
     with seed.cursor() as cur:
@@ -177,7 +178,13 @@ def test_a_row_level_sql_table_is_read_through_any_filter(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(_config(regions_db)))
     # The control plane is PostgreSQL, a database of the server's own (REQ-2014).
-    server = IsolatedServer(_ORG, engine="duckdb", config=str(path), control_plane="own")
+    server = IsolatedServer(
+        _ORG,
+        engine="duckdb",
+        config=str(path),
+        control_plane="own",
+        app="tests.settled_main:app",
+    )
     server.start(timeout=240)
 
     def read(sql: str) -> tuple[httpx.Response, list[str]]:
@@ -199,6 +206,10 @@ def test_a_row_level_sql_table_is_read_through_any_filter(tmp_path):
         f"SELECT order_id, region FROM rowlevel.{_TABLE} WHERE amount > 100 ORDER BY order_id"
     )
     try:
+        # A fresh server lists the sources' columns and builds its model once more (REQ-2320): a
+        # listing names the table to MariaDB, and is no read of it.
+        model_settled(server.base_url)
+
         # DIRECT: a single-source read goes live through MariaDB's own driver -- read once, with
         # nothing fetched into the copy, and an unfiltered read is not refused.
         resp, reads = read(f"SELECT order_id FROM rowlevel.{_TABLE} ORDER BY order_id")

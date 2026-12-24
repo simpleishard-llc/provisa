@@ -18,8 +18,6 @@ import collections
 import ctypes
 import logging
 import os
-import time
-import traceback
 from pathlib import Path
 from typing import Any
 
@@ -29,9 +27,10 @@ from starlette.routing import Route, Router
 
 import main
 from provisa import otel_compat
-from provisa.api import build_after_answer, column_drift, http_graphql, otel_setup
+from provisa.api import build_after_answer, http_graphql, otel_setup
 from provisa.core import egress, model_epochs
 from provisa.pgwire import _pipeline, served_plan
+from tests.settled_main import WithRoutes, epoch_moves, settled
 
 # Why a read was not kept, in the server's log.
 for _front in ("http_graphql", "http_sql"):
@@ -80,19 +79,6 @@ async def _state(_request: Request) -> JSONResponse:
     )
 
 
-#: Where each move of the model's epochs came from, the latest last: what ended the kept reads.
-_moves: collections.deque[tuple[float, str]] = collections.deque(maxlen=50)
-_moved = model_epochs.moved
-
-
-def _recorded_move() -> None:
-    _moves.append((time.time(), "".join(traceback.format_stack(limit=8)[:-1])))
-    _moved()
-
-
-model_epochs.moved = _recorded_move
-
-
 #: Why the engine was left the latest reads of a SQLite file, and the statement of each (REQ-1660).
 _engines: collections.deque[tuple[str, str]] = collections.deque(maxlen=20)
 _file_keeps = _pipeline.file_keeps
@@ -110,65 +96,6 @@ _pipeline.file_keeps = _recorded_reason
 
 async def _left_to_the_engine(_request: Request) -> JSONResponse:
     return JSONResponse(list(_engines))
-
-
-async def _epoch_moves(_request: Request) -> JSONResponse:
-    """When each of the latest moves of the epochs was, and where it came from, oldest first."""
-    return JSONResponse(list(_moves))
-
-
-#: The checks of the columns' types against their sources (REQ-2320): how many were asked for since
-#: this worker's start, and how many of them have ended.
-_checks: collections.Counter[str] = collections.Counter()
-_check = column_drift._check_logged
-
-
-def _counted_check(state: Any) -> Any:
-    _checks["asked"] += 1  # when it is asked for: one still queued has not ended
-
-    async def _run() -> None:
-        try:
-            await _check(state)
-        finally:
-            _checks["ended"] += 1
-
-    return _run()
-
-
-column_drift._check_logged = _counted_check
-
-
-async def _settled(_request: Request) -> JSONResponse:
-    """Whether this worker is done with what its start leaves behind: its sources have been asked
-    the types of their columns, and the model is built as stored. The types first recorded are a
-    change of the model (REQ-2320), and no read is kept while the build they cause runs. Loaded
-    here where it is not yet: a server told to look for changes every ten minutes would else serve
-    another model than the worker beside it."""
-    from provisa.api import model_reload
-    from provisa.api.app import rebuild_in_progress, state
-    from provisa.auth.wiring import resolve_default_org_id
-    from provisa.core.request_context import current_org
-
-    current_org.set(resolve_default_org_id(state.config))
-    checking = not _checks["asked"] or _checks["asked"] != _checks["ended"]
-    if not checking:
-        await model_reload.catch_up_within(state._active_runtime(), 30)
-    model = (await model_reload.health())["model"]
-    waits_on = {
-        "checks": checking or _checks["asked"] != _checks["ended"],
-        "model": model["loaded"] != model["stored"],
-        "build": rebuild_in_progress(),
-        "passes": build_after_answer.pending() > 0,
-    }
-    return JSONResponse(
-        {
-            "pid": os.getpid(),
-            "settled": not any(waits_on.values()),
-            "waits_on": waits_on,
-            "checks": _checks,
-            "model": model,
-        }
-    )
 
 
 async def _hold(request: Request) -> JSONResponse:
@@ -300,9 +227,9 @@ async def _egress(_request: Request) -> JSONResponse:
 _OWN = Router(
     [
         Route("/test/state", _state),
-        Route("/test/settled", _settled),
+        Route("/test/settled", settled),
         Route("/test/hold", _hold),
-        Route("/test/moves", _epoch_moves),
+        Route("/test/moves", epoch_moves),
         Route("/test/engines", _left_to_the_engine),
         Route("/test/watcher", _watcher, methods=["PUT"]),
         Route("/test/scratch", _scratch),
@@ -315,15 +242,4 @@ _OWN = Router(
 )
 
 
-class _WithRoutes:
-    """The test's routes, which ask no one to sign in, and every other request as it is served."""
-
-    def __init__(self, app: Any) -> None:
-        self.app = app  # where http_listener finds the application it is to stand in front of
-
-    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        own = scope["type"] == "http" and scope["path"].startswith("/test/")
-        await (_OWN if own else self.app)(scope, receive, send)
-
-
-app = _WithRoutes(main.app)
+app = WithRoutes(main.app, _OWN)
