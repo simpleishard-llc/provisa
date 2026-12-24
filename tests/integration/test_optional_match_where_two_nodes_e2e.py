@@ -38,7 +38,7 @@ pytestmark = [
 ]
 
 #: Relates tables freely; _BOUND relates them along the registered relationships alone (REQ-603).
-_ROLE = "analyst"
+_ROLE = "free"
 _BOUND = "org_admin"
 _SCHEMA = "optional_where_e2e"
 
