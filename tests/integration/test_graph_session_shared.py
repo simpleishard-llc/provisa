@@ -281,7 +281,10 @@ def test_the_id_of_an_untyped_hops_end_is_the_nodes(server, values):
         ids = {r["n"]: r["i"] for r in values(server, any_node)}
         for walk in ("(a:Star)-[x]-(b)", "(a:People {id: 2})-[x]->(b)", "(a)-[x]->(b)"):
             read = f"MATCH {walk} RETURN id(a) AS a, id(b) AS b"
-            assert values(server, read) == [{"a": ids["bo"], "b": ids["ann"]}], walk
+            # The role holds catalog_read, so over HTTP a hop of no label and no type reads the
+            # catalog's relationships too (REQ-1132); a Bolt home database is the business view.
+            own = [r for r in values(server, read) if not r["a"].startswith("Meta:")]
+            assert own == [{"a": ids["bo"], "b": ids["ann"]}], walk
     finally:
         assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
 
