@@ -29,7 +29,7 @@ import networkx as nx
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from provisa.api.errors import ApiError
+from provisa.api.errors import ApiError, refuse_shared_visitor
 from provisa.core.schema_org import graph_projections as rows
 from provisa.core.schema_org import graph_sessions
 
@@ -151,6 +151,7 @@ async def add(state: Any, projection: Projection) -> None:
     """Hold ``projection``; refused by name when one of its name is held, or when the graph session
     it was made in was ended by another statement meanwhile: it would outlive that session."""
     held = _session()
+    refuse_shared_visitor(held.user_id)  # every other visitor would read it
     async with state.tenant_db.acquire() as conn, conn.transaction():
         if not held.locked:
             session = await conn.execute_core(
