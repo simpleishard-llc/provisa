@@ -235,6 +235,17 @@ def test_the_answer_says_how_it_was_reached(server, role, strict):
         assert "badges" not in json.dumps(how) and "active" not in json.dumps(how)
 
 
+def test_several_roles_asked_as_one_are_each_named(server):
+    """The page's "Role: All": the header names every role held and the job runs as them all."""
+    sql = _ask(server, ",".join(_BOTH), strict=True)["sql"]
+    assert sql["error"] is None, sql
+    assert "bo" not in json.dumps(sql["result"]), "the row rule was not applied"
+    security = sql["how"]["row_security"]
+    assert (sorted(security["roles"]), security["applied"]) == (sorted(_BOTH), True)
+    (limited,) = security["tables"]
+    assert limited["table"] == "people" and "badges" in limited["rule"]
+
+
 def test_best_effort_cypher_has_its_own_account(server):
     cypher = _ask(server, _CLERK, strict=False)["cypher"]
     assert cypher["error"] is None, cypher

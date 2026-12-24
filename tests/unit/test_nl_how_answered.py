@@ -125,6 +125,34 @@ def test_who_administers_rules_reads_the_rule():
     assert how["row_security"]["tables"] == [{"table": "customers", "rule": "region = 'east'"}]
 
 
+@pytest.mark.parametrize(
+    ("capabilities", "constant", "rule"),
+    [
+        (["query_development"], "east", None),
+        (["query_development", "access_config"], "east", "region = 'east'"),
+        # The recorded rule holds what the reference resolved to: its text is given to nobody.
+        (["query_development", "access_config"], "${secret:region}", None),
+    ],
+    ids=["reader", "steward", "secret_constant"],
+)
+def test_several_roles_asked_as_one_are_each_named(capabilities, constant, rule):
+    state, _schema, ctx = _state()
+    meta = "meta:analyst+steward"
+    state.roles = {
+        "analyst": _ROLE,
+        "steward": {**_ROLE, "id": "steward", "session_vars": {"region": constant}},
+        meta: {**_ROLE, "id": meta, "capabilities": capabilities, "session_vars": {}},
+    }
+    account = Account(meta)
+    account.add(_plan(ctx, {"2": _RULE}), sqlglot.parse_one(_JOINED, read="postgres"), state)
+    how = account.to_dict(ModelInput())
+    assert how["row_security"] == {
+        "roles": ["analyst", "steward"],
+        "applied": True,
+        "tables": [{"table": "customers", "rule": rule}],
+    }
+
+
 def test_a_rule_on_a_table_the_statement_does_not_name_is_said_and_the_table_is_not():
     # Table 99 is read beneath a view: the rows were limited, and the role is served no such table.
     how = _account("SELECT name FROM sales.customers", {"99": _RULE})

@@ -127,7 +127,7 @@ class Account:
         # The rule's own text is only for who administers rules, as the rules' own list is.
         may_read_rules = has_capability(
             require_role(app_state.roles, self.role), Capability.ACCESS_CONFIG
-        )
+        ) and not _holds_resolved_reference(self.role, app_state.roles)
         _extend(
             self.limited,
             (
@@ -159,6 +159,19 @@ def _extend(into: list, more: Any) -> None:
     for item in more:
         if item not in into:
             into.append(item)
+
+
+def _holds_resolved_reference(role: str, roles: dict[str, dict]) -> bool:
+    """Whether the rules recorded for ``role`` can hold what a ``${secret:...}`` or ``${env:...}``
+    reference resolved to: several roles asked as one have each role's constants written into
+    their rules (security/meta_role._inlined). The rules' own list shows the reference only."""
+    from provisa.security.rights import is_meta_role_id, members_of, require_role
+
+    return is_meta_role_id(role) and any(
+        "${" in str(value)
+        for member in members_of(role)
+        for value in (require_role(roles, member).get("session_vars") or {}).values()
+    )
 
 
 def _served(ctx: Any) -> dict[int, Any]:
