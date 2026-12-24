@@ -21,7 +21,7 @@ How the step is taken is the store's (``EngineBackend.place_rows``):
 * ClickHouse -- one ``REPLACE PARTITION`` a table, the table partitioned by the key
   (:func:`partitioned_by`)."""
 
-# Requirements: REQ-2281, REQ-913
+# Requirements: REQ-2281, REQ-913, REQ-039
 
 from __future__ import annotations
 
@@ -31,13 +31,16 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
+from provisa.core.domain_policy import trusted_mark
+
 #: The column of a merge's source saying which rows it removes: the key value on the one row that
 #: marks them, NULL on each new row.
 _REPLACED = "replaced_key"
 
 #: Where a ``CREATE TABLE`` tree names the column its rows are replaced by (``Expr.meta``): read
-#: by a store that lays the table out by it (ClickHouse), and written by no other.
-_REPLACED_BY = "rows_replaced_by"
+#: by a store that lays the table out by it (ClickHouse), and written by no other. The column is
+#: the table's own, the same for every role and session.
+_REPLACED_BY = trusted_mark("provisa_rows_replaced_by")  # REQ-039: keyed
 
 
 @dataclass(frozen=True)
