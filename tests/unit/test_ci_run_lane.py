@@ -536,63 +536,38 @@ _ZAYCHIK_RESTORE = {"uses": "./.github/actions/zaychik-image", "with": {"phase":
 def test_the_zaychik_image_action_builds_once_and_every_lane_loads_it():
     """Run 44379779451 (release 510, kafka lane): compose found no zaychik:latest and built it
     inside the lane, and Maven's lookup of the `dependency:` prefix on Maven Central failed after
-    752 s. The priming phase builds the image once per change to zaychik/ and saves it; a lane's
-    restore must hit and loads it, so no lane runs Maven."""
+    752 s. The priming phase gets the image by its content's registry tag (image.sh, whose runs
+    are test_ci_workflow_structure.py's) and hands it to the run; a lane's restore loads it, so no
+    lane runs Maven."""
     by_name = {step["name"]: step for step in _zaychik_image_action()}
     assert list(by_name) == [
         "zaychik image phase",
-        "zaychik image key",
-        "Restore the zaychik image",
-        "Whether this ref saves its own copy",
-        "Build the zaychik image",
-        "Cache the zaychik image",
-        "Download the run's zaychik image",
+        "Pull the zaychik image, or build and push it when absent",
+        "Save the run's zaychik image",
         "Upload the run's zaychik image",
+        "Download the run's zaychik image",
         "Load the zaychik image",
     ]
-    # Computed once, before the build, from the whole build context.
-    key = by_name["zaychik image key"]
-    assert key["id"] == "zaychik-key"
-    assert key["env"]["KEY"] == "zaychik-image-${{ hashFiles('zaychik/**') }}"
-    assert key["run"] == 'echo "key=$KEY" >> "$GITHUB_OUTPUT"'
-    restored = by_name["Restore the zaychik image"]
-    assert restored["id"] == "zaychik-image"
-    assert restored["uses"] == "actions/cache/restore@v4"
-    assert restored["with"] == {
-        "path": "~/zaychik-image",
-        "key": "${{ steps.zaychik-key.outputs.key }}",
-        # Runs 45030691606, 45030697705, 45030636599: a lane's restore failed on the miss of an
-        # entry the priming job of the run had saved. A miss is answered by the run's artifact.
-        "fail-on-cache-miss": False,
-    }
-    miss = "inputs.phase != 'restore' && steps.zaychik-image.outputs.cache-hit != 'true'"
-    own = by_name["Whether this ref saves its own copy"]
-    assert own["id"] == "own" and own["if"] == miss
-    built = by_name["Build the zaychik image"]
-    assert built["if"] == miss
-    # The build compose runs for the zaychik service: context ./zaychik, tag zaychik:latest.
-    assert "docker build -t zaychik:latest ./zaychik" in built["run"]
-    assert "docker save -o ~/zaychik-image/zaychik.tar zaychik:latest" in built["run"]
-    saved = by_name["Cache the zaychik image"]
-    assert saved["if"] == "steps.own.outputs.save == 'true'"
-    assert saved["uses"] == "actions/cache/save@v4"
-    assert saved["with"] == {"path": "~/zaychik-image", "key": restored["with"]["key"]}
-    # The priming job uploads the tarball on a hit and on a miss; a restore that missed the cache
-    # downloads it, and download-artifact fails by name when the run has none.
-    down = by_name["Download the run's zaychik image"]
-    assert (
-        down["if"] == "inputs.phase == 'restore' && steps.zaychik-image.outputs.cache-hit != 'true'"
-    )
-    assert down["uses"] == "actions/download-artifact@v4"
-    assert down["with"] == {"name": "zaychik-image", "path": "~/zaychik-image"}
+    got = by_name["Pull the zaychik image, or build and push it when absent"]
+    assert got["if"] == "inputs.phase != 'restore'"
+    assert got["run"] == '"$GITHUB_ACTION_PATH/image.sh" "$TAG"'
+    assert got["env"] == {"TAG": "${{ inputs.tag }}", "PUSH_TOKEN": "${{ inputs.push-token }}"}
+    saved = by_name["Save the run's zaychik image"]
+    assert saved["if"] == "inputs.phase == 'prime'"
+    assert 'docker save -o ~/zaychik-image/zaychik.tar "$TAG"' in saved["run"]
+    # The registry and the run's artifact are the image's two homes: none is the Actions cache.
+    assert not [s for s in by_name.values() if "actions/cache" in str(s.get("uses", ""))]
     up = by_name["Upload the run's zaychik image"]
     assert up["if"] == "inputs.phase == 'prime'"
     assert up["uses"] == "actions/upload-artifact@v4"
-    assert up["with"]["name"] == down["with"]["name"]
     assert up["with"]["path"] == "~/zaychik-image/zaychik.tar"
     assert up["with"]["if-no-files-found"] == "error"
     # A re-run of the priming job replaces the run's artifact instead of a 409 on the name.
     assert up["with"]["overwrite"] is True
+    down = by_name["Download the run's zaychik image"]
+    assert down["if"] == "inputs.phase == 'restore'"
+    assert down["uses"] == "actions/download-artifact@v4"
+    assert down["with"] == {"name": up["with"]["name"], "path": "~/zaychik-image"}
     loaded = by_name["Load the zaychik image"]
     assert loaded["if"] == "inputs.phase == 'restore'"
     assert loaded["run"] == "docker load -i ~/zaychik-image/zaychik.tar"
@@ -604,12 +579,14 @@ def test_the_compose_zaychik_service_is_the_image_the_action_builds():
     core = yaml.safe_load((REPO / "docker-compose.core.yml").read_text())
     service = core["services"]["zaychik"]
     assert (service["build"], service["image"]) == ("./zaychik", "zaychik:latest")
+    action = REPO / ".github" / "actions" / "zaychik-image" / "action.yml"
+    assert yaml.safe_load(action.read_text())["inputs"]["tag"]["default"] == service["image"]
 
 
 def test_the_lanes_workflow_primes_the_zaychik_image_in_the_priming_job():
     prime = _lanes_workflow()["jobs"]["trino-plugins"]
     (step,) = [s for s in prime["steps"] if s.get("uses") == "./.github/actions/zaychik-image"]
-    assert step["with"] == {"phase": "prime"}
+    assert step["with"] == {"phase": "prime", "push-token": "${{ secrets.GHCR }}"}
 
 
 @pytest.mark.parametrize(

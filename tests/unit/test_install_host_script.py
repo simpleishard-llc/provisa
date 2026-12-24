@@ -921,16 +921,19 @@ def test_the_zaychik_image_is_the_releases_own():
     for machine in ("x86_64", "aarch64"):
         local = _ok(f"zaychik_image v0.1.0-alpha.513 /assets {machine}").strip()
         assert local == "provisa/zaychik:local"
-    builds = {
-        s["with"]["platforms"]: s["with"]
+    got = {
+        job["runs-on"]: s["with"]
         for job in yaml.safe_load(prebuilt)["jobs"].values()
         for s in job.get("steps") or []
-        if s.get("name") == "Build the zaychik image"
+        if s.get("uses") == "./.github/actions/zaychik-image"
     }
-    for platform in ("linux/amd64", "linux/arm64"):
-        assert builds[platform]["context"] == "./zaychik"
-        assert builds[platform]["tags"] == local
-        assert builds[platform]["load"] is True
+    # The action gets the image of the runner's own platform.
+    for runner, platform in (
+        ("ubuntu-latest", "linux/amd64"),
+        ("ubuntu-24.04-arm", "linux/arm64"),
+    ):
+        assert got[runner]["phase"] == "keep"
+        assert got[runner]["tag"] == local
         assert (
             f"docker save --platform {platform} {local} | gzip -9 > images/zaychik-local.tar.gz"
             in prebuilt
@@ -939,19 +942,19 @@ def test_the_zaychik_image_is_the_releases_own():
     # A published release on x86_64: the image release-publish.yml pushes for its version, under
     # the organization's namespace.
     publish = yaml.safe_load((_ROOT / ".github/workflows/release-publish.yml").read_text())
-    push = next(
-        s["with"]
-        for s in publish["jobs"]["publish-zaychik-image"]["steps"]
-        if s.get("uses", "").startswith("docker/build-push-action")
-    )
+    job = publish["jobs"]["publish-zaychik-image"]
+    [image] = [s["with"] for s in job["steps"] if s.get("uses", "").endswith("/zaychik-image")]
+    [push] = [s for s in job["steps"] if "docker push" in s.get("run", "")]
     namespace = _ok('printf "%s" "$INSTALL_HOST_IMAGE_NAMESPACE"')
     assert namespace == "ghcr.io/simpleishard-llc"
-    assert push["tags"] == f"{namespace}/provisa-zaychik:${{{{ inputs.version }}}}"
+    assert image["tag"] == f"{namespace}/provisa-zaychik:${{{{ inputs.version }}}}"
+    assert push["run"] == f'docker push "{namespace}/provisa-zaychik:$TAG"'
+    assert push["env"] == {"TAG": "${{ inputs.version }}"}
     published = _ok("zaychik_image v0.1.0-alpha.513 '' x86_64").strip()
     assert published == f"{namespace}/provisa-zaychik:v0.1.0-alpha.513"
     # REQ-2269 (amended 2026-11-26): that pushed image is amd64 only, so a published aarch64
     # install runs the one in the release's core-images asset, never a registry's.
-    assert push["platforms"] == "linux/amd64"
+    assert job["runs-on"] == "ubuntu-latest"
     for machine in ("aarch64", "arm64"):
         out = _ok(f"zaychik_image v0.1.0-alpha.513 '' {machine}").strip()
         assert out == "provisa/zaychik:local"
