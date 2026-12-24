@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -180,6 +181,7 @@ async def test_a_burst_asks_once_and_after_it_was_answered(
     state = _state([_source("pets-db")], [pets], _Backend(), plane)
     async with _reader(state):
         await _soon_past(state, plane, pets, monkeypatch)
+        requests.clear()
         burst = await asyncio.gather(*[_residency(state, {"pets-db"}) for _ in range(16)])
         assert all(read.past_freshness == {} and read.replicas_read for read in burst)
         assert requests == []
@@ -276,17 +278,24 @@ async def test_a_failed_refresh_whose_retry_is_due_is_answered_with_its_warning_
     await _failed_rebuild(plane, pets)
     wiring.hold = True
     db = state.tenant_db = _Stalls(plane)
+    requests.clear()
     async with _reader(state):
         first = await _residency(state, {"pets-db"})
         assert first.past_freshness.keys() == {_key(pets)}
         await asyncio.sleep(0.5)  # in the retry wait nothing is asked for
-        assert True not in requests
+        assert requests == []
         db.answers.clear()
         real = time.time
         monkeypatch.setattr(time, "time", lambda: real() + 120)  # the wait is over
         assert _said_by_the_facts(state, pets) == freshness.OLD_WARNED
         again = await asyncio.wait_for(_residency(state, {"pets-db"}), AT_ONCE_S)
-        assert again.past_freshness == first.past_freshness
+        assert again.past_freshness == first.past_freshness and requests == []
+        db.answers.set()
+
+        async def asked():
+            return len(requests) > 0
+
+        await _until(asked)
 
 
 async def test_the_retry_of_a_failed_refresh_is_asked_for_once_it_is_due(
@@ -391,8 +400,6 @@ async def test_a_copy_that_cannot_answer_is_still_refused_or_built_first(
         view.await_definition(org, _key(pets), None)
         await _failed_rebuild(plane, pets)
         failed = await _record(plane, pets)
-        import dataclasses
-
         mixed = dataclasses.replace(failed, build_progress={"first": False, "wrote": True})
         view.read(org, _key(pets), mixed)
         assert _said_by_the_facts(state, pets) == freshness.PYTHON
