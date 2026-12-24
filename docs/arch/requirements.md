@@ -17186,7 +17186,7 @@ AN INVITATION IS A MESSAGE AN ORG_ADMIN CAN ACTUALLY SEND, AND THE JOIN RULE IS 
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-THE GUIDED TOUR IS NOT OFFERED OVER A SIGN-IN OR REGISTRATION FORM. An invitation link opened while a session is already live renders the sign-in and registration form inside the authenticated shell, and the once-per-session tour welcome modal appeared on top of it. The person came to accept an invitation and was shown a tour of a product they have not joined. The offer is withheld on the identity routes and, because it is never claimed there, it survives to the first page that has a product to show.
+THE GUIDED TOUR IS NOT OFFERED OVER A SIGN-IN OR REGISTRATION FORM. An invitation link opened while a session is already live renders the sign-in and registration form inside the authenticated shell, and the once-per-session tour welcome modal appeared on top of it. The person came to accept an invitation and was shown a tour of a product they have not joined. The offer is withheld on the identity routes and, because it is never claimed there, it survives to the first page that has a product to show. (Amended 2026-12-24, maintainer: "docs should never offer the tour.") NOR OVER THE DOCUMENTATION. The documentation page (/docs) never offers the guided tour and never starts it on its own, however it was reached: from a panel's help link, in a new tab, or by its address. Opening it does not count as having been offered the tour: the offer waits for the first other page of the app. The compass in the toolbar still starts the tour from there.
 
 **Use case:** Someone following an invitation link lands on the registration form, not on a tour invitation covering it.
 
