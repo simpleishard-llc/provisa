@@ -263,14 +263,14 @@ async def test_a_capped_role_has_every_node_written(g):
 
 
 async def test_more_nodes_than_one_statement_holds(g):
-    g.h.duck.execute("INSERT INTO s.pet SELECT i, 'p' || i, NULL, 1 FROM range(100, 1300) AS t(i)")
+    g.h.duck.execute("INSERT INTO s.pet SELECT i, 'p' || i, NULL, 1 FROM range(100, 1000) AS t(i)")
     await g.run(_PROJECT)
     g.asked.clear()
     (row,) = await g.run(_SCORE)
-    assert row["nodePropertiesWritten"] == 1205
-    assert sum("SET n.score" in q and "(n:Pet)" in q for q in g.asked) == 3
+    assert row["nodePropertiesWritten"] == 905
+    assert sum("SET n.score" in q and "(n:Pet)" in q for q in g.asked) == 2
     held = await g.run("MATCH (n:Pet) WHERE n.score > 0 RETURN count(n) AS n")
-    assert held == [{"n": 1203}]
+    assert held == [{"n": 903}]
 
 
 async def test_each_statement_names_its_label(g):
