@@ -45,6 +45,16 @@ async function admin(page: Page, query: string, variables: Record<string, unknow
   return body.data;
 }
 
+async function setMembers(page: Page, id: string, tableIds: number[]) {
+  const { setDataProductMembers: held } = await admin(
+    page,
+    "mutation($id: String!, $tableIds: [Int!]!) { setDataProductMembers(id: $id, " +
+      "tableIds: $tableIds, commandNames: []) { success message } }",
+    { id, tableIds },
+  );
+  expect(held.success, held.message).toBe(true);
+}
+
 interface ReadProduct {
   dataProduct?: { id: string; name: string } | null;
 }
@@ -351,21 +361,20 @@ test.describe("a term's graph draws what its query answers", () => {
         { input: { id, domainId, name: id, purpose: "" } },
       );
       expect(made.createDataProduct.success, made.createDataProduct.message).toBe(true);
-      const held = await admin(
-        page,
-        "mutation($id: String!, $tableIds: [Int!]!) { setDataProductMembers(id: $id, " +
-          "tableIds: $tableIds, commandNames: []) { success message } }",
-        { id, tableIds: [tableId] },
-      );
-      expect(held.setDataProductMembers.success, held.setDataProductMembers.message).toBe(true);
+      await setMembers(page, id, [tableId]);
     }
   });
 
   test.afterEach(async ({ page }) => {
-    for (const { id } of PRODUCTS)
-      await admin(page, "mutation($id: String!) { deleteDataProduct(id: $id) { success } }", {
-        id,
-      });
+    for (const { id } of PRODUCTS) {
+      await setMembers(page, id, []); // a product with members is not deleted (REQ-1918)
+      const { deleteDataProduct: gone } = await admin(
+        page,
+        "mutation($id: String!) { deleteDataProduct(id: $id) { success message } }",
+        { id },
+      );
+      expect(gone.success, gone.message).toBe(true);
+    }
   });
 
   for (const parameterized of [false, true])
