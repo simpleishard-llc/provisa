@@ -466,6 +466,17 @@ async def test_a_promoted_agent_is_the_same_in_the_target_and_undone_with_it(
             assert [k for (k,) in keys.fetchall()] == tagged
 
 
+async def test_rebuilding_a_model_from_its_configuration_takes_the_agents_first(org):
+    """reset_model empties the model; an agent goes before the domains and roles it names."""
+    from provisa.core.config_loader import reset_model
+
+    await _save("sales_steward")
+    async with org.acquire() as conn:
+        async with conn.transaction():
+            await reset_model(conn)
+        assert await agent_repo.list_all(conn) == []
+
+
 def test_merging_one_needs_the_domains_and_commands_it_names():
     from provisa.core.env_merge import requirements
 
@@ -537,6 +548,10 @@ async def test_an_upload_whose_agent_is_not_one_is_answered_and_writes_nothing(
     raw = _config()
     raw["agents"][0]["roles"] = []
     with pytest.raises(RuntimeError, match="roles"):
+        await apply_tests._put(yaml.dump(raw), monkeypatch, tmp_path)
+    raw = _config()
+    raw["agents"][0]["instructions"] = "${env:PROVISA_TEST_NO_SUCH_VARIABLE}"
+    with pytest.raises(RuntimeError, match="PROVISA_TEST_NO_SUCH_VARIABLE"):
         await apply_tests._put(yaml.dump(raw), monkeypatch, tmp_path)
     assert not (tmp_path / "provisa.yaml").exists()
 
