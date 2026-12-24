@@ -10,6 +10,7 @@
 mod convert;
 mod field;
 mod fmt;
+pub mod graph;
 mod json;
 pub mod kept;
 mod myraw;
