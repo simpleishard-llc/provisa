@@ -267,7 +267,7 @@ function NoTermFits({ name }: { name: string }) {
     <Text fz="sm" data-testid="new-entity-no-term">
       {t("entitiesPage.pickNoTerm")}{" "}
       {mayAdd ? (
-        <EntityPageLink href={newTermHref(name)} testId="new-entity-create-term">
+        <EntityPageLink href={newTermHref(name)} inherit testId="new-entity-create-term">
           {name === "" ? t("entitiesPage.pickCreate") : t("entitiesPage.pickCreateNamed", { name })}
         </EntityPageLink>
       ) : (

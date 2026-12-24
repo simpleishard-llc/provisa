@@ -15,6 +15,7 @@
 // The terms, groundings and entities are the routes' answers; the rules are the server's own tests.
 
 import { test, expect, type Page, type TestInfo } from "./coverage";
+import { serveRecordsTab } from "./entityRecords";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -25,8 +26,8 @@ const TERMS = [
     term_id: 1,
     name: "vessel",
     definition: "A ship we insure, by its name or IMO number.",
-    domains: ["crm"],
-    tables: ["crm.vessels", "claims.insured_vessels"],
+    domains: ["pet-store"],
+    tables: ["pet_store.vessels", "pet_store.insured_vessels"],
     hidden_tables: 0,
     entity: null,
     refusal: null,
@@ -35,7 +36,7 @@ const TERMS = [
     term_id: 2,
     name: "harbor",
     definition: "Where a ship docks.",
-    domains: ["crm"],
+    domains: ["pet-store"],
     tables: [],
     hidden_tables: 0,
     entity: null,
@@ -49,8 +50,8 @@ const TERMS = [
     term_id: 3,
     name: "party",
     definition: "Someone we deal with.",
-    domains: ["crm"],
-    tables: ["crm.customers"],
+    domains: ["pet-store"],
+    tables: ["pet_store.customers"],
     hidden_tables: 2,
     entity: "party",
     refusal: {
@@ -64,7 +65,7 @@ const TERMS = [
 const VESSEL_NAME = {
   term_id: 1,
   term_name: "vessel",
-  domain_id: "crm",
+  domain_id: "pet-store",
   table_id: 1,
   table_name: "vessels",
   column_name: "vessel_name",
@@ -85,15 +86,53 @@ const VESSEL_NAME = {
   references: null,
 };
 
-const summary = (name: string) => ({
-  name,
-  definition: null,
-  owner: null,
-  domains: ["crm"],
-  sources: [],
+// As GET /admin/entities lists it (entities_router.py): never scanned yet.
+const VESSEL = {
+  name: "vessel",
+  term_id: 1,
+  hub_table_id: 1001,
+  kind: "resolved",
+  definition: "A ship we insure, by its name or IMO number.",
+  normalization: {},
+  canonical: [],
+  closed: false,
+  disclosure: "count",
+  survivorship: "most_complete",
+  fuzzy_threshold: null,
+  name_frequency_threshold: null,
+  blocking_keys: null,
+  block_size_limit: 1000,
+  owner: "steward@acme",
+  created_at: "2026-12-24T10:00:00Z",
+  domains: ["pet-store"],
+  sources: [
+    {
+      domain_id: "pet-store",
+      table_id: 1,
+      table_name: "vessels",
+      column_name: "vessel_name",
+      term_id: 1,
+      role: "name",
+      key_space: null,
+      survivorship: null,
+    },
+  ],
   hidden_sources: 0,
   scan: { state: "never", refreshed_at: null, built_at: null, domains: [], error: null },
-});
+};
+
+const VESSEL_DETAIL = {
+  ...VESSEL,
+  can_edit: true,
+  attributes: [],
+  groundings: [{ ...VESSEL_NAME, role: "name", source: true, not_a_source: null }],
+  hidden_groundings: 0,
+  kinds: [],
+  aliases: [],
+  alias_lists: [],
+  crosswalks: [],
+  exclusions: [],
+};
 
 /** The entities' routes: no entity until one is made. Returns what was posted. */
 async function serve(page: Page) {
@@ -106,7 +145,7 @@ async function serve(page: Page) {
         return route.fulfill({ json: { name: "vessel" } });
       }
       return route.fulfill({
-        json: { can_create: true, entities: posted.length === 0 ? [] : [summary("vessel")] },
+        json: { can_create: true, entities: posted.length === 0 ? [] : [VESSEL] },
       });
     },
   );
@@ -126,11 +165,15 @@ async function serve(page: Page) {
       },
     }),
   );
-  // The new entity's own panel is entities-page's spec: its refusal names it here.
   await page.route(
     (url) => url.pathname === "/admin/entities/vessel",
-    (route) => route.fulfill({ status: 409, json: { detail: "vessel is being built" } }),
+    (route) => route.fulfill({ json: VESSEL_DETAIL }),
   );
+  await page.route(
+    (url) => url.pathname === "/admin/entities/vessel/golden",
+    (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: [] } }),
+  );
+  await serveRecordsTab(page, "vessel");
   return posted;
 }
 
@@ -175,7 +218,9 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("term-entity-submit").click();
     await expect(page).toHaveURL(/\/context\/entities\?.*entity=vessel/);
     await expect(page.getByTestId("entity-row-vessel")).toBeVisible();
+    await expect(page.getByTestId("entity-detail-vessel")).toBeVisible();
     await expect(page.getByTestId("new-entity")).toHaveCount(0);
+    await shot(page, testInfo, `new-entity-made-${width}`);
     expect(posted).toHaveLength(1);
     expect(posted[0]).toMatchObject({ term_id: 1 });
   });
