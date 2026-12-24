@@ -545,6 +545,7 @@ def _reader_filter(
     """The reader's row ``rule`` on the input read as ``alias``, read over the stored table
     (under ``held``)'s kept columns of it: each the kept input column (:func:`rule_input`), or
     the stored column ``kept_as`` names for it."""
+    from provisa.compiler.governed_relation import mark_read_now  # noqa: PLC0415
     from provisa.compiler.rls import cast_session_terms, refuse_unresolved_tables  # noqa: PLC0415
 
     refuse_unresolved_tables(rule)  # REQ-039: a table it names no one registered table by
@@ -554,7 +555,7 @@ def _reader_filter(
         if _top_scope(column):
             stored = rule_input(alias, column.name) if kept_as is None else kept_as[column.name]
             column.replace(exp.column(stored, table=held, quoted=True))
-    return pred
+    return mark_read_now(pred)  # REQ-1893
 
 
 def command_inputs(
@@ -623,6 +624,7 @@ def _related_filter(
     """EXISTS a row of the table ``name`` under the reader's ``rule`` whose ``input_column`` is
     the stored row's ``view_column``: the reader's rule on that input, held through its
     relationship to the view."""
+    from provisa.compiler.governed_relation import mark_read_now  # noqa: PLC0415
     from provisa.compiler.rls import cast_session_terms, refuse_unresolved_tables  # noqa: PLC0415
 
     refuse_unresolved_tables(rule)  # REQ-039: a table it names no one registered table by
@@ -641,7 +643,7 @@ def _related_filter(
         .from_(exp.to_table(name, dialect="postgres").as_(inner))
         .where(exp.and_(joined, pred))
     )
-    return exp.Exists(this=read)
+    return mark_read_now(exp.Exists(this=read))  # REQ-1893
 
 
 def _table_name(table_id: int, gov: "GovernanceContext") -> str:

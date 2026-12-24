@@ -129,34 +129,39 @@ def read_versions(
     """The governed statement ``tree``, changed in place, with every reference to a bitemporal
     table replaced by its read at that reference's time (``travel``: per alias, else the request's;
     REQ-1163), in one pass: the read names the table itself, which stays the registered table
-    governance judges. Whether a reference was read so (the tree changed)."""
+    governance judges. Whether a reference was read so (the tree changed).
+
+    REQ-1893: one a rule governance applies reads is read at its versions in force, through a view
+    too, over every column of the table: the rule reads it, not the reader."""
     from provisa.mv.time_travel import as_travel  # noqa: PLC0415
 
     travel = as_travel(travel)
     tables = versioned_tables(state)
     if not tables:
         return False
-    from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
+    from provisa.compiler.governed_relation import reads_now  # noqa: PLC0415
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    from provisa.mv.view_read import expand_rule_views  # noqa: PLC0415
 
+    rule_names = expand_rule_views(tree, state, gov, tables.keys())
     found = [
         (node, tables[tid])
         for node in tree.find_all(exp.Table)
-        if (tid := table_id_of(node, gov.table_map)) in tables
+        if (tid := table_id_of(node, rule_names if reads_now(node) else gov.table_map)) in tables
     ]
     for node, table in found:
-        columns = _readable_columns(table, gov)
+        columns = _readable_columns(table, gov, whole=reads_now(node))
         alias = node.alias or node.name
         bare = node.copy()
         bare.set("alias", None)
-        read = version_read(bare, table, columns, travel.at(read_name(node)))
+        read = version_read(bare, table, columns, travel.read_at(node))
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
     return bool(found)
 
 
-def _readable_columns(table: VersionedTable, gov: "GovernanceContext") -> list[str]:
+def _readable_columns(table: VersionedTable, gov: "GovernanceContext", *, whole: bool) -> list[str]:
     """The table's columns this reader may read: the read answers no column governance would
-    refuse it."""
+    refuse it. ``whole``: every column, for a rule's own read."""
     names = [name for name, _ in gov.all_columns.get(table.table_id, [])]
     visible = gov.visible_columns.get(table.table_id)
-    return names if visible is None else [n for n in names if n in visible]
+    return names if whole or visible is None else [n for n in names if n in visible]

@@ -38,6 +38,7 @@ from provisa.compiler.cte_utils import (
 from provisa.compiler.governed_relation import (
     OWN_IDENTIFIER,
     RULE_NAME,
+    mark_read_now,
     SOURCE_NAME,
     StatementReads,
     keep_each_read,
@@ -2630,7 +2631,8 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     """``rule``, a row rule on ``tid``, over the row read under ``alias``: its bare columns, and
     those it qualifies by a name the table goes by, which REQ-1676 admits, are that row's. Every
     way a rule is applied, a read's or a write's, comes here, so each is judged against the model
-    (:func:`qualified_filter`). A rule that reached ``gov_ctx`` as its author wrote it -- a
+    (:func:`qualified_filter`), and what it reads is read now, whatever time the statement reads
+    at (:func:`mark_read_now`, REQ-1893). A rule that reached ``gov_ctx`` as its author wrote it -- a
     region's, an action's or a domain's, put in by the context that applies it -- has its tables
     named here, the one point every rule passes into a query, like a role's (REQ-1366,
     :func:`_name_rule_tables`)."""
@@ -2662,7 +2664,7 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     computed = {
         name: tree.sql(dialect="postgres") for name, tree in gov_ctx.computed_columns.get(tid, [])
     }
-    return qualified_filter(
+    applied = qualified_filter(
         rule,
         alias,
         column_types,
@@ -2682,6 +2684,7 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
             *(gov_ctx.published_name.get((tid, name), apply_sql_name(name)) for name in physical),
         },
     )
+    return mark_read_now(applied)
 
 
 def _stored(gov_ctx: GovernanceContext, tid: int | None) -> set[str] | None:

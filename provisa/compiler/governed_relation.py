@@ -49,6 +49,39 @@ OWN_IDENTIFIER = trusted_mark("provisa_own")
 #: hold: what a source answers it with is its own relation, so a CTE or a temporary table the role
 #: gives that name is refused (``sql_rewrite.refuse_ungoverned_reads``, REQ-039).
 RULE_NAME = trusted_mark("provisa_rule_name")  # REQ-039: keyed
+#: The mark on each query of a rule governance applies: what it reads is read as it is now, whatever
+#: time the statement reads its own relations at (REQ-1893).
+READ_NOW = trusted_mark("provisa_read_now")  # REQ-039: keyed
+
+
+def mark_read_now(rule: exp.Expr) -> exp.Expr:  # REQ-1893
+    """``rule``, an expression governance puts into a statement, with each query in it marked
+    (:data:`READ_NOW`), in place. The query is marked, not the tables it reads: lowering names a
+    table anew and a view is replaced by its definition, both inside the query."""
+    for query in rule.find_all(exp.Query):
+        query.meta[READ_NOW] = True
+    return rule
+
+
+def rule_queries(tree: exp.Expr) -> list[exp.Query]:  # REQ-1893
+    """Each query of a rule governance applied in ``tree`` (:func:`mark_read_now`), the outermost
+    of each only."""
+    return [
+        q for q in tree.find_all(exp.Query) if q.meta.get(READ_NOW) and not _within_rule(q.parent)
+    ]
+
+
+def reads_now(table: exp.Expr) -> bool:  # REQ-1893
+    """Whether ``table`` is read by a rule governance applies (:func:`mark_read_now`)."""
+    return _within_rule(table)
+
+
+def _within_rule(node: exp.Expr | None) -> bool:
+    while node is not None:
+        if node.meta.get(READ_NOW):
+            return True
+        node = node.parent
+    return False
 
 
 def mark_own_names(tree: exp.Expr) -> None:

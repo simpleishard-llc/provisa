@@ -3569,15 +3569,14 @@ async def _govern_anew(
     # grants -- the caller is governed on the statement it wrote.
     from provisa.mv.bitemporal_tables import read_versions
 
-    _read_on_tree = read_versions(governed_statement, state, gov_ctx, _travel)
     # REQ-2131 (amended 2026-11-16), REQ-2249: a view applying a column transform or calling a code
     # command is read from its stored rows under the reader's row rules and masks, applied to the
     # governed statement as a row rule is (mv/view_read.py).
     from provisa.mv.view_read import read_stored_view_tree
 
-    if await read_stored_view_tree(governed_statement, state, gov_ctx):
-        _read_on_tree = True
-    if _read_on_tree:
+    _read_on_tree = await read_stored_view_tree(governed_statement, state, gov_ctx)
+    # REQ-1893: after the stored views, whose rules read tables of versions too.
+    if read_versions(governed_statement, state, gov_ctx, _travel) or _read_on_tree:
         governed_semantic = governed_statement.sql(dialect="postgres")
     # REQ-913: the stages below change the governed tree in place; ``_rewritten`` says one ran, and
     # its text is written again from the tree. Their walk-tests read the text written above: no
@@ -9317,12 +9316,13 @@ async def _govern_compiled(
     # its reads of the recorded time are Provisa's own, not judged against the caller's grants.
     from provisa.mv.bitemporal_tables import read_versions
 
-    read_versions(governed_statement, state, gov_ctx, _travel)
     # REQ-2131, REQ-2249: a stored view under the reader's row rules and masks, as on the raw-SQL
     # stage.
     from provisa.mv.view_read import read_stored_view_tree
 
     await read_stored_view_tree(governed_statement, state, gov_ctx)
+    # REQ-1893: after the stored views, whose rules read tables of versions too.
+    read_versions(governed_statement, state, gov_ctx, _travel)
     governed_sql = governed_statement.sql(dialect="postgres")
     return _GovernedCompiled(
         sql,

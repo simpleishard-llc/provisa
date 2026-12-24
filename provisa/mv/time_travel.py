@@ -28,7 +28,7 @@ time is kept by the reference's alias, which governance and every later rewrite 
 (:class:`Travel`). The readers of versions -- bitemporal tables
 (``bitemporal_tables.read_versions``), tables updated in place (``bitemporal_capture.read_logs``),
 bitemporal views (``view_read``) and snapshots (:func:`read_snapshots`) -- ask it, per reference,
-when to read.
+when to read (:meth:`Travel.read_at`): a table a rule governance applies reads, now (REQ-1893).
 """
 
 from __future__ import annotations
@@ -60,6 +60,15 @@ class Travel:
             if said is not None:
                 return said
         return self.default
+
+    def read_at(self, table: "exp.Table") -> str | None:  # REQ-1893
+        """The time ``table``, a reference in the governed statement, is read at: that of the name
+        the statement reads it by. None, now, where a rule governance applies reads it: a rule is
+        judged by the rights in force, whatever time the request or a reference of the same alias
+        says."""
+        from provisa.compiler.governed_relation import read_name, reads_now  # noqa: PLC0415
+
+        return None if reads_now(table) else self.at(read_name(table))
 
     def travels(self) -> bool:
         """Whether any reference reads other than current state."""
@@ -299,13 +308,12 @@ def read_snapshots(tree: "exp.Expr", ctx: Any, travel: Any) -> "exp.Expr":  # RE
         return tree
     from sqlglot import exp  # noqa: PLC0415
 
-    from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf  # noqa: PLC0415
 
     for node in tree.find_all(exp.Table):
         if (node.catalog.lower(), node.db.lower(), node.name.lower()) not in lake:
             continue
-        at = travel.at(read_name(node))
+        at = travel.read_at(node)
         if at is None:
             continue
         recorded = AsOf.from_key(at).recorded_node
@@ -324,13 +332,14 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
 
     A tree's ids join the rows of one instant only (``ontology_rows``), so the ontology tables of
     one statement are read at one instant: a reference that says none (a relationship's, under a
-    root field that said one) is read at the one the others say, and two instants are refused."""
+    root field that said one) is read at the one the others say, and two instants are refused. One
+    a rule governance applies reads is read as it is now (REQ-1893)."""
     travel = as_travel(travel)
     if not travel.travels():
         return False
     from sqlglot import exp  # noqa: PLC0415
 
-    from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
+    from provisa.compiler.governed_relation import reads_now  # noqa: PLC0415
     from provisa.core.term_history import is_history_table  # noqa: PLC0415
 
     rows = {row["id"]: row for row in getattr(state, "tables", None) or [] if is_history_table(row)}
@@ -348,8 +357,9 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
         for node in tree.find_all(exp.Table)
         if (tid := physical.get((node.catalog.lower(), node.db.lower(), node.name.lower())))
         is not None
+        and not reads_now(node)
     ]
-    said = {at for node, _tid in found if (at := travel.at(read_name(node))) is not None}
+    said = {at for node, _tid in found if (at := travel.read_at(node)) is not None}
     if not said:
         return False
     names = sorted({f"{rows[tid]['domain_id']}.{rows[tid]['table_name']}" for _n, tid in found})

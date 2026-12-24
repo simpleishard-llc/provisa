@@ -933,9 +933,18 @@ def answered_views(
     :func:`unnarrowed_view_bodies` answers it with, in place; the statement returned. The one
     stage every statement bound for the engine passes a view through: the query pipeline's
     raw-SQL and compiled stages, and a statement built from registered tables
-    (``EngineRuntime.engine_physical``)."""
+    (``EngineRuntime.engine_physical``). A view a rule governance applies reads is answered as it
+    is now, whatever ``as_of`` says (REQ-1893)."""
+    from provisa.compiler.governed_relation import rule_queries  # noqa: PLC0415
     from provisa.compiler.view_expand import expand_view_tree  # noqa: PLC0415
 
+    # Answered first, in place, so no reference of a rule's is left for the request's time.
+    for query in rule_queries(tree) if as_of is not None else ():
+        expand_view_tree(
+            query,
+            unnarrowed_view_bodies(query, view_sql_map, state),
+            view_catalog=lowered_view_catalog(state),
+        )
     return expand_view_tree(
         tree,
         unnarrowed_view_bodies(tree, view_sql_map, state, as_of=as_of),
@@ -947,9 +956,9 @@ def read_views_at(tree: "exp.Expr", state: Any, travel: Any) -> "exp.Expr":  # R
     """The statement ``tree`` with each reference to a bitemporal view that says its own time
     (``travel``'s per-alias times, REQ-1163) replaced by the view's read over its append log at
     that time, under the reference's alias, in place; the statement returned is ``tree``. A
-    reference that says none is answered at the request's time by
-    :func:`unnarrowed_view_bodies`."""
-    from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
+    reference that says none is answered at the request's time, and one a rule governance applies
+    reads as it is now (REQ-1893), by :func:`answered_views`."""
+    from provisa.compiler.governed_relation import read_name, reads_now  # noqa: PLC0415
     from provisa.compiler.view_expand import view_of, view_table  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
     from provisa.mv.time_travel import as_travel  # noqa: PLC0415
@@ -968,12 +977,56 @@ def read_views_at(tree: "exp.Expr", state: Any, travel: Any) -> "exp.Expr":  # R
         alias = node.alias or view_table(view)
         # An unaliased view goes by its table name, which its name in the catalog need not be.
         at = travel.by_alias.get((read_name(node) if node.alias else alias).lower())
-        if at is None:
+        if at is None or reads_now(node):
             continue
         log, spec = reads[view]
         read = view_read(log, spec, AsOf.from_key(at))
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
     return tree
+
+
+def expand_rule_views(
+    tree: "exp.Expr", state: Any, gov: "GovernanceContext", versioned: Collection[int]
+) -> Mapping[str, int]:  # REQ-1893, REQ-2109
+    """Put in the place of each view a rule governance applied in ``tree`` reads its definition,
+    in place, where that reads a table of ``versioned``, whose rows are its versions: the versions
+    in force are picked in the governed statement (``bitemporal_tables.read_versions``), which a
+    view answered after it would be read without. A view answered from rows of its own -- its kept
+    history, its stored table, another region's copy -- is left as it is.
+
+    Returns the names, to their ids, a rule's tables are read by: the reader's, and the
+    catalog-physical ones a view's body reads a table by that the reader is not served."""
+    from provisa.compiler.governed_relation import rule_queries  # noqa: PLC0415
+    from provisa.compiler.naming import physical_relation_name  # noqa: PLC0415
+    from provisa.compiler.view_expand import expand_view_tree, read_views  # noqa: PLC0415
+    from provisa.mv.transform_view_rules import tables_read  # noqa: PLC0415
+    from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
+
+    view_map = getattr(state, "view_sql_map", None)
+    queries = rule_queries(tree) if view_map else []
+    if not view_map or not queries:
+        return gov.table_map
+    names = view_names(view_map, gov.table_map)
+    if not any(read_views(query, view_map, names=names) for query in queries):
+        return gov.table_map
+    # The context every view's body was lowered in, which holds every table.
+    lowered = {
+        physical_relation_name(m.catalog_name, m.schema_name, m.table_name): m.table_id
+        for m in state.view_context.tables.values()
+    }
+    table_map = {**lowered, **gov.table_map}
+    kept = {*_bitemporal_reads(state), *_stored_reads(state), *_owned_reads(state)}
+    commands = view_commands(state)
+    bodies = {
+        view: sql
+        for view, sql in view_map.items()
+        if view not in kept
+        and _home_copy(view, state) is None
+        and not tables_read(sql, table_map, view_map, commands).isdisjoint(versioned)
+    }
+    for query in queries:
+        expand_view_tree(query, bodies, views=view_map, names=names)
+    return table_map
 
 
 def _stored_views(state: Any) -> dict[str, str]:
