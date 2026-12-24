@@ -188,10 +188,12 @@ def _key(pin_file: str) -> str:
     [
         ("refs/heads/main", None, "true"),
         ("refs/heads/release/v0.1.0-alpha.999", None, "true"),
+        # No other ref can read a tag's entry, whatever its pins: it asks nobody and saves none.
+        ("refs/tags/v0.1.0-alpha.999", None, "false"),
         ("refs/heads/fix/x", False, "false"),
         ("refs/heads/fix/x", True, "true"),
     ],
-    ids=["main", "release", "branch-with-mains-pins", "branch-with-its-own-pins"],
+    ids=["main", "release", "tag", "branch-with-mains-pins", "branch-with-its-own-pins"],
 )
 def test_main_and_a_release_save_the_bundles_a_branch_only_with_pins_of_its_own(
     tmp_path, ref, mains_changed, saved
@@ -222,10 +224,12 @@ def test_main_and_a_release_save_the_bundles_a_branch_only_with_pins_of_its_own(
     [
         ("refs/heads/main", None, "true"),
         ("refs/heads/release/v0.1.0-alpha.999", None, "true"),
+        # No other ref can read a tag's entry, whatever its pins: it asks nobody and saves none.
+        ("refs/tags/v0.1.0-alpha.999", None, "false"),
         ("refs/heads/fix/x", True, "false"),
         ("refs/heads/fix/x", False, "true"),
     ],
-    ids=["main", "release", "branch-with-mains-file", "branch-with-its-own-file"],
+    ids=["main", "release", "tag", "branch-with-mains-file", "branch-with-its-own-file"],
 )
 def test_main_and_a_release_save_the_maven_jars_a_branch_only_with_a_file_of_its_own(
     tmp_path, ref, mains_same, saved
