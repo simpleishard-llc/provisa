@@ -424,14 +424,20 @@ JSON:API 浏览器页面（`/app/jsonapi`）是这些端点之上的浏览器 UI
   "job_id": "<id>",
   "state": "complete",
   "branches": {
-    "cypher":  {"query": "MATCH ...", "result": [...], "error": null},
-    "graphql": {"query": "{ ... }",   "result": {...}, "error": null},
-    "sql":     {"query": "SELECT ...", "result": [...], "error": null}
+    "cypher":  {"query": "MATCH ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "graphql": {"query": "{ ... }",   "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "sql":     {"query": "SELECT ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"}
   }
 }
 ```
 
+`elapsed_ms` 是查询运行所用的时间，`route` 是查询的应答方式：`direct`（由其数据源应答）、`engine`（由联邦引擎应答）或 `cache`。没有查询的分支两者均为 `null`；JSON:API 或 OpenAPI 的行读取由其自身端点应答，`route` 也为 `null`。
+
 耗尽迭代次数的分支返回 `query: null`、`result: null` 和一个 `error` 字符串。每个生成的查询都以使用者的权限运行，并应用第 2 阶段治理；服务从不绕过治理。
+
+#### “向您的数据提问”页面 {: #the-ask-your-data-page }
+
+Explore 下的**向您的数据提问**页面在此提交问题，范围限定在问题框中选择的域和角色。点击发送按钮或按 Cmd/Ctrl+Enter 即可提问。首先显示答案：SQL 结果；SQL 没有结果时为 Cypher 结果。当答案有一个类别列和一个数值列时显示为图表，否则显示为表格。其下每种语言都有一个标签页，说明其查询是正在生成、就绪还是不可用。最先就绪的标签页会打开，除非您之前已选择过语言。
 
 #### 带维度详情的 NL 分组查询 {: #nl-group-by-with-dimension-details }
 

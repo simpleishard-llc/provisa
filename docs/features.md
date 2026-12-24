@@ -310,7 +310,7 @@ Returning a node, a relationship or a path produces a graph object with stable i
 CREATE, SET and DELETE write to tables through the same write pipeline as SQL, so access rules, row filters and write permissions all apply. A label must already exist in the model, and only sources that accept writes can be written to. Relationships cannot be written, and DETACH DELETE is refused. The result reports the rows affected.
 { #cypher-and-graph-analytics-writes }
 
-PageRank and weakly connected components are called from Cypher under their Neo4j Graph Data Science names, over a named graph projected from the model or from your own queries. The graph holds only what your role may read and lasts as long as your graph session. The Graph Explorer shows each node's degree and centrality and the statistics of the graph on screen.
+Centrality and community algorithms, PageRank, betweenness, Louvain and Leiden among them, are called from Cypher under their Neo4j Graph Data Science names, over a named graph projected from the model or from your own queries. The graph holds only what your role may read and lasts as long as your graph session. The Graph Explorer shows each node's degree and centrality and the statistics of the graph on screen.
 { #cypher-and-graph-analytics-analytics }
 
 ### SPARQL

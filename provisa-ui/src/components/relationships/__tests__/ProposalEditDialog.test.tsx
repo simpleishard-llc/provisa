@@ -34,6 +34,7 @@ const proposal: RunProposal = {
   likely_coincidence: false,
   measured: false,
   measure: null,
+  check: "not_checked",
   confidence: 0.8,
   scored: null,
   reasoning: "ids match",

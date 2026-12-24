@@ -61,7 +61,8 @@ _META: dict[str, str] = {
     "on every surface (SQL, GraphQL, Cypher, proto, pg constraint) with the naming problems "
     "found in it",
     "derived_tags": "Tags computed from a table's own registration rather than assigned — its "
-    "star-schema role and whether it holds data-quality scan results",
+    "star-schema role, whether it holds data-quality scan results, and whether Provisa generated it "
+    "for a domain, as its entity links or its library",
     # REQ-1443
     "sources": "Every registered source -- its identifier and its type",
     "dq_rules": "Each data-quality table's rules -- one row per check its contract declares, "
@@ -856,7 +857,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "tenant_id": _TENANT,
     },
     "derived_tags": {
-        "tag_id": "Computed tag (fact, dimension, data_quality)",
+        "tag_id": "Computed tag (fact, dimension, data_quality, entity_links, library)",
         "object_type": "Kind of object tagged; always table — derivation is a table-level fact",
         "source_id": "Source the table belongs to",
         "table_id": "Table the tag was derived for",

@@ -357,6 +357,40 @@ def test_an_action_field_request_is_one_row_the_actions_governed_statement(audit
     ]
 
 
+@pytest.mark.parametrize("left", [True, False], ids=["a write's", "the action's own"])
+def test_a_refusal_after_an_audited_statement_is_one_denial(audited, monkeypatch, left):
+    """REQ-1386: a write refused after another statement of the request wrote its row is the
+    request's row; an action that recorded its own refusal leaves the request none."""
+    import sqlglot
+    from graphql import parse
+
+    from provisa.api.data import endpoint
+    from provisa.audit.context import note_statement_audited
+    from provisa.audit.pipeline import write_denial, write_refusals_recorded
+
+    async def _refuse(*args, **kwargs):
+        note_statement_audited()
+        state = audited.harness.state
+        if not left:
+            await write_denial("SELECT * FROM send_invoice", "analyst", None, None, state)
+            raise PermissionError("role may not call send_invoice")
+        tree = sqlglot.parse_one("DELETE FROM orders")
+        with write_refusals_recorded("DELETE FROM orders", "analyst", tree, None, state):
+            raise PermissionError("role may not write orders")
+
+    monkeypatch.setattr(
+        endpoint, "parse_query", lambda schema, query, variables=None, *, ctx: parse(query)
+    )
+    monkeypatch.setattr(endpoint, "_handle_mutation", _refuse)
+    mutation = "mutation { delete_orders { affected_rows } }"
+    with pytest.raises(PermissionError):
+        audited.call(mutation)
+    said = mutation if left else "SELECT * FROM send_invoice"
+    assert [(r["query_text_enc"].decode(), r["status_code"]) for r in audited.rows()] == [
+        (said, 403)
+    ]
+
+
 def test_a_query_records_the_rows_it_returned(audited):
     audited.call(_QUERY)
     (row,) = audited.rows()

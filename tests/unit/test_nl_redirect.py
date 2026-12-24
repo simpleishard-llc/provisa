@@ -117,7 +117,7 @@ async def test_a_delivered_branch_answers_the_handle(monkeypatch):
     handle = {"sink": "s3", "redirect_url": "http://store/x", "row_count": 2}
     seen: dict = {}
 
-    async def _batch(sql, role, state, *, deliver, buffered):
+    async def _batch(sql, role, state, *, deliver, buffered, answered):
         seen.update(deliver=deliver, buffered=buffered)
         return SimpleNamespace(redirect=handle, rows=[], column_names=[])
 
@@ -131,7 +131,7 @@ async def test_a_delivered_branch_answers_the_handle(monkeypatch):
 
 
 async def test_an_undelivered_branch_answers_its_rows(monkeypatch):
-    async def _batch(sql, role, state, *, deliver, buffered):
+    async def _batch(sql, role, state, *, deliver, buffered, answered):
         return SimpleNamespace(
             redirect=None,
             rows=[(1,), (2,)],
@@ -158,7 +158,7 @@ async def test_a_money_column_is_a_number_in_an_nl_sql_answer(monkeypatch):  # R
     async def _shape():
         return [("id", "integer"), ("price", "money"), ("total", "numeric(18,2)")]
 
-    async def _batch(sql, role, state, *, deliver, buffered):
+    async def _batch(sql, role, state, *, deliver, buffered, answered):
         result = QueryResult(
             rows=[(1, Decimal("12.34"), Decimal("5.60"))], column_names=["id", "price", "total"]
         )
@@ -180,7 +180,7 @@ async def test_a_money_column_the_engine_types_money_is_a_number(monkeypatch):  
     from provisa.executor.result import QueryResult
     from provisa.api.json_response import dumps
 
-    async def _batch(sql, role, state, *, deliver, buffered):
+    async def _batch(sql, role, state, *, deliver, buffered, answered):
         return QueryResult(
             rows=[(Decimal("12.34"),)], column_names=["price"], column_types=["money"]
         )

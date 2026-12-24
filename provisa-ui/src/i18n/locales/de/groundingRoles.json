@@ -5,7 +5,8 @@
       "identifier": "Kennung",
       "attribute": "Attribut",
       "alias": "Alias",
-      "key": "Maßgeblicher Schlüssel"
+      "key": "Maßgeblicher Schlüssel",
+      "locator": "Identitätsbeziehung"
     },
     "none": "Keine Quelle",
     "undecided": "Nicht entschieden",

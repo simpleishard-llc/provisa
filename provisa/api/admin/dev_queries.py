@@ -400,8 +400,11 @@ async def _compile_on_surface(
     directives, sql_comment_prefix = _parse_directives(query)
     steward_hint = directives.steward_hint
 
+    from provisa.audit.graphql import unoffered_writes_recorded
+
     try:
-        document = parse_query(schema, query, variables, ctx=ctx)
+        with unoffered_writes_recorded(query, role_id, ctx, state):  # REQ-1386
+            document = parse_query(schema, query, variables, ctx=ctx)
     except (GraphQLValidationError, GraphQLSyntaxError) as e:
         raise ValueError(str(e))
 

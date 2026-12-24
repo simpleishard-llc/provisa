@@ -34,6 +34,10 @@
     "overCapDomains": "ドメインを選択",
     "overCapFilter": "フィルター",
     "includeParameterized": "パラメーター付きテーブルを含める",
-    "includeViews": "ビューを含める"
+    "includeViews": "ビューを含める",
+    "standing": {
+      "source": "エンティティのソース",
+      "reference": "エンティティを参照"
+    }
   }
 }
