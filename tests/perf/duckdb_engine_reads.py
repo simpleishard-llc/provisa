@@ -666,7 +666,7 @@ def _ablation(asked: dict[str, Any]) -> dict[str, Any]:
                     "a_second": len(took) / wall,
                 }
             )
-    return {"sql": sql, "values": values, "rows": rows, "ways": said}
+    return {"sql": sql, "values": values, "answered": rows, "ways": said}
 
 
 # --------------------------------------------------------------------------------------------
@@ -1204,6 +1204,7 @@ STEPS: list[tuple[str, str]] = [
     ),
     ("encoding", r"\(provisa/(executor/json_encoders|api/json_response|cache/parts)\.py"),
     ("encoding", r"StreamedDocument|_StreamedField\.rows\.<locals>\.push|_json_answer"),
+    ("encoding", r"_answer_values|_typed_rows|\((provisa/.*/)?(numeric_type|serialize)\.py"),
     ("records", r"\(provisa/(audit|observability|api/otel|otel_compat|core/trace)|audit"),
     ("records", r"\((opentelemetry|provisa/core/(egress|source_indexes|request_facts))"),
     ("offered to the adapter", r"\(provisa/api/(http_graphql|http_sql|http_cypher|kept_reads)\.py"),
