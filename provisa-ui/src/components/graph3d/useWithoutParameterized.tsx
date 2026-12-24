@@ -21,7 +21,7 @@ export function useWithoutParameterized(
   data: GraphData,
   centres: Iterable<string>,
   testId: string,
-  /** Whether they are drawn, and its setter: the graph's own option, kept per surface. */
+  /** Whether they are drawn, and its setter: the graph's own option, kept per graph. */
   [include, setInclude]: [boolean, (include: boolean) => void],
 ): { graph: GraphData; control: ReactNode } {
   const keep = [...centres].sort().join("\n");

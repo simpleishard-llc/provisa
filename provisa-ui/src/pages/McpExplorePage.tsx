@@ -14,17 +14,7 @@ import { useNavPayload } from "../hooks/useNavPayload";
 import { artifactFromEvent, type ChatMsg as ChatMsgBase } from "../hooks/useMcpChat";
 import { ChatArtifact } from "../components/ChatArtifact";
 import { useTranslation } from "react-i18next";
-import {
-  ActionIcon,
-  Alert,
-  Badge,
-  Button,
-  Code,
-  Group,
-  Loader,
-  Text,
-  TextInput,
-} from "@mantine/core";
+import { Alert, Badge, Button, Code, Group, Loader, Text, TextInput } from "@mantine/core";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import { CollapsibleItem, Collapsibles } from "../components/collapsible/Collapsible";
 import {
@@ -43,7 +33,14 @@ import { Check, Copy, Trash2 } from "lucide-react";
 import { HelpBubble } from "../components/HelpBubble";
 import { useAuth } from "../context/AuthContext";
 import { Tip } from "../components/Tip";
-import { CopyButton } from "../components/CopyButton";
+import { CopySymbolButton } from "../components/CopyButton";
+import {
+  HOVER_BAR_HOST,
+  HOVER_BAR_ICON,
+  HoverBar,
+  HoverBarButton,
+  HoverBarDivider,
+} from "../components/HoverBar";
 import { getStored, getStoredJson, setStored } from "../lib/browserStorage";
 import { explainSql, type ExplainResponse } from "../api/admin";
 import { useScreenInputs } from "../mcp/screenState";
@@ -52,9 +49,13 @@ import { useViewDomains } from "../lib/viewDomains";
 /** A docs link in an answer opens in a new tab (components/DocsLink.tsx). */
 const MARKDOWN_COMPONENTS = { a: MarkdownLink };
 
-/** A message's or the draft's copy button, the standard one, fading in on bubble hover. */
+/** A message's copy button, shown on the bubble's hover. */
 function MessageCopy({ text }: { text: string }) {
-  return <CopyButton text={text} size={13} className="mcp-copy" />;
+  return (
+    <HoverBar className="mcp-message-bar">
+      <CopySymbolButton text={text} />
+    </HoverBar>
+  );
 }
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
@@ -524,7 +525,7 @@ export function McpExplorePage() {
         )}
 
         <div
-          className="mcp-chat-wrap"
+          className={`mcp-chat-wrap ${HOVER_BAR_HOST}`}
           style={{ flex: 1, minHeight: 0, position: "relative" }}
           onKeyDown={onDraftKey}
         >
@@ -559,7 +560,7 @@ export function McpExplorePage() {
                       model={{ direction: "outgoing", position: "single", sender: "user" }}
                     >
                       <Message.CustomContent>
-                        <div className="mcp-bubble">
+                        <div className={HOVER_BAR_HOST}>
                           <div className="mcp-user-text">{m.text}</div>
                           <MessageCopy text={m.text} />
                         </div>
@@ -572,7 +573,7 @@ export function McpExplorePage() {
                       model={{ direction: "incoming", position: "single", sender: "assistant" }}
                     >
                       <Message.CustomContent>
-                        <div className="mcp-bubble">
+                        <div className={HOVER_BAR_HOST}>
                           <div className="mcp-md">
                             <ReactMarkdown
                               remarkPlugins={[remarkGfm]}
@@ -608,20 +609,17 @@ export function McpExplorePage() {
           </MainContainer>
           {/* Hover copy/clear for the current draft — overlaid just left of the send button. */}
           {draft.trim() && (
-            <div className="mcp-input-tools">
-              <MessageCopy text={draft} />
-              <Tip text={t("mcpExplore.clearTooltip")}>
-                <ActionIcon
-                  variant="transparent"
-                  className="mcp-copy"
-                  aria-label={t("mcpExplore.clear")}
-                  data-testid="mcp-chat-clear"
-                  onClick={() => setDraft("")}
-                >
-                  <Trash2 size={13} />
-                </ActionIcon>
-              </Tip>
-            </div>
+            <HoverBar className="mcp-input-tools">
+              <CopySymbolButton text={draft} />
+              <HoverBarDivider />
+              <HoverBarButton
+                label={t("mcpExplore.clear")}
+                tip={t("mcpExplore.clearTooltip")}
+                icon={<Trash2 size={HOVER_BAR_ICON} aria-hidden />}
+                testId="mcp-chat-clear"
+                onClick={() => setDraft("")}
+              />
+            </HoverBar>
           )}
         </div>
       </ExploreMain>

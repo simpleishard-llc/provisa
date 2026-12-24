@@ -30,6 +30,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from provisa.api.admin.capabilities import is_public_visitor
 from provisa.api.errors import ApiError
 from provisa.core.repositories import favorite as favorite_repo
 
@@ -77,14 +78,15 @@ def _signs_nobody_in() -> bool:
 def _favorite_person(request: Request) -> str:
     """Whose favorites a request reaches: a favorite is a person's.
 
-    With sign-in on, the signed-in person; an anonymous caller is refused. With sign-in off there is
-    one person, the dev (REQ-2425 amended 2026-12-21): the server-wide anonymous identity keeps its
+    With sign-in on, the signed-in person; an anonymous caller is refused, and so is the org's
+    public visitor (REQ-1058), one identity shared by everyone who presents no credential.
+    With sign-in off there is one person, the dev (REQ-2425 amended 2026-12-21): the server-wide anonymous identity keeps its
     favorites under ``dev``. Only the favorites are kept under that name; the request's identity, and every
     other route that reads it, stay anonymous."""
     user_id = getattr(getattr(request.state, "identity", None), "user_id", None)
     if user_id == _ANONYMOUS and _signs_nobody_in():
         return _DEV
-    if user_id is None or user_id == _ANONYMOUS:
+    if user_id is None or user_id == _ANONYMOUS or is_public_visitor(request):
         raise ApiError(401, "favorite.sign_in_required", "sign in to keep favorites")
     return user_id
 

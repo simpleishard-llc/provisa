@@ -1327,10 +1327,10 @@ def setup_otel(
     """Initialize OpenTelemetry tracing unconditionally.
 
     Always creates a TracerProvider so module-level tracers work everywhere.
-    Only attaches the OTLP exporter when OTEL_EXPORTER_OTLP_ENDPOINT is set —
-    without it, spans are created but silently dropped (NoOpSpanExporter).
-    This lets the airgapped release emit traces by default; users opt-in to
-    collection by pointing OTEL_EXPORTER_OTLP_ENDPOINT at a collector.
+    Only attaches the OTLP exporters when ``otel.endpoint`` (OTEL_EXPORTER_OTLP_ENDPOINT) is
+    set. Without it, metrics and logs are not exported, and the traces are written to the
+    process's own Parquet trace store once the app is up (``land_traces_natively``, REQ-2442),
+    so the airgapped release keeps its traces with no collector.
     """
     import logging
 
@@ -1439,9 +1439,11 @@ def setup_otel(
                 redact_url_password(support_endpoint),
                 _support_redact_sql,
             )
-        else:
+        if not endpoint and not _sdk_disabled():
+            # REQ-2442: the native lane, started once the app is up (land_traces_natively).
             _log.debug(
-                "OTel tracing active (no collector; spans dropped). "
+                "OTel tracing active (no collector): traces are written to Provisa's own Parquet "
+                "files; metrics and logs are not exported. "
                 "Set OTEL_EXPORTER_OTLP_ENDPOINT to export."
             )
         # ── Metrics ──────────────────────────────────────────────────────────

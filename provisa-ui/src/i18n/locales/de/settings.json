@@ -466,7 +466,7 @@
       },
       "endpoint": {
         "label": "Telemetrie-Endpunkt",
-        "help": "Wohin Traces und Metriken gesendet werden."
+        "help": "Wohin Traces, Metriken und Logs gesendet werden. Ist nichts angegeben, werden Traces in Parquet-Dateien auf diesem Server aufbewahrt und Metriken und Logs nicht gesendet."
       },
       "protocol": {
         "label": "Telemetrie-Protokoll",

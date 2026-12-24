@@ -157,7 +157,7 @@ class _RelJoinMixin:  # mixin for _Translator
             src_type: str | None = None,
             tgt_type: str | None = None,
             rel_type: str | None = None,
-            alias: str = "_all_rels",
+            alias: str | None = None,
             undirected: bool = False,
             src_props_of: str | None = None,
             tgt_props_of: str | None = None,

@@ -8,9 +8,10 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// Maintainer 2026-12-21: a graph's options -- its hops, Include parameterized tables, Include views
-// and 2D/3D -- are kept per browser and per graph surface (graphSettings.ts, under the surface's
-// key) and come back when the graph is opened again. An inline graph keeps them under its expanded
+// REQ-2174 (amended 2026-12-21, GRAPH OPTIONS PER GRAPH): a graph's options -- its hops, Include
+// parameterized tables, Include views and 2D/3D -- are kept per browser and per graph
+// (graphSettings.ts, under the graph's key: its kind and the term or product it is of) and come
+// back when the graph is opened again. An inline graph keeps them under its expanded
 // graph's key, so the two open with the same options and a change in either shows in the other.
 
 import { useGraphSettings, type GraphKey } from "../../pages/tables/profile3d/graphSettings";

@@ -300,7 +300,7 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "form",
     what: "where an environment's changes merge to",
   },
-  "components/admin/GlossaryTab.tsx::glossaryTab.newTermTitle": {
+  "components/admin/NewTermDialog.tsx::glossaryTab.newTermTitle": {
     kind: "form",
     what: "a new term",
   },

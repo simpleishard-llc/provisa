@@ -51,8 +51,9 @@ runs:
         PYTHONPATH: provisa-notebook
       run: ${{ inputs.python }} -m provisa_notebook.build --download-only > /dev/null
 
+    # A run on a tag saves none: no other ref can read its entry.
     - name: Cache Pyodide downloads
-      if: steps.restore.outputs.cache-hit != 'true'
+      if: github.ref_type != 'tag' && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: ~/.cache/provisa-notebook-downloads

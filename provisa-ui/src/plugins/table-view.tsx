@@ -18,7 +18,6 @@
 
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { keepResponse, restoreResponse } from "./graphqlResponseStore";
-import { Copy } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useEditorContext } from "@graphiql/react";
 import { parse, print, visit, Kind } from "graphql";
@@ -27,6 +26,8 @@ import { InlineRunTimings } from "../components/QueryTimings";
 import { setCurrentQueryStats, subscribeQueryStats, type QueryStats } from "../query-stats";
 import { useAuth } from "../context/AuthContext";
 import { MermaidDiagram } from "../components/MermaidDiagram";
+import { CopySymbolButton } from "../components/CopyButton";
+import { HOVER_BAR_HOST, HoverBar } from "../components/HoverBar";
 import { Tip } from "../components/Tip";
 
 type ViewMode = "json" | "table" | "stats";
@@ -668,20 +669,11 @@ export function ResponseTableOverlay() {
                     {s.physical_sql && expandedStatRows.has(i) && (
                       <tr key={`${i}-sql`} className="stats-sql-row">
                         <td colSpan={7}>
-                          <div className="stats-sql-wrap">
+                          <div className={HOVER_BAR_HOST}>
                             <pre className="stats-sql">{s.physical_sql}</pre>
-                            <Tip text="Copy SQL" named>
-                              <button
-                                className="stats-sql-copy"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  navigator.clipboard.writeText(s.physical_sql!);
-                                }}
-                                aria-label="Copy SQL"
-                              >
-                                <Copy size={12} />
-                              </button>
-                            </Tip>
+                            <HoverBar>
+                              <CopySymbolButton text={s.physical_sql} title="Copy SQL" />
+                            </HoverBar>
                           </div>
                         </td>
                       </tr>
