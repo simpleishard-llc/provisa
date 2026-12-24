@@ -229,6 +229,7 @@ _VIEW_KEYS = {
     "columns": "columns",
     "preprocess": "mv_preprocess",
     "hold_on_failing_checks": "mv_hold_on_failing_checks",  # REQ-2133
+    "mdm_mapping": "mdm_mapping",  # REQ-2281: an external MDM's crosswalk, translated by a view
     # REQ-2009: a view offers the GraphQL Aggregate and GroupBy root fields as a table does.
     "enable_aggregates": "enable_aggregates",
     "enable_group_by": "enable_group_by",

@@ -383,6 +383,10 @@ async def with_carried_settings(
         if inp.approval_hook is None:
             raise TableSaveRefused(null_refused("approvalHook"))
         updates["approval_hook"] = inp.approval_hook  # REQ-204
+    if carried(inp.mdm_mapping):
+        if inp.mdm_mapping is None:
+            raise TableSaveRefused(null_refused("mdmMapping"))
+        updates["mdm_mapping"] = inp.mdm_mapping  # REQ-2281
     if carried(inp.replicate):
         refusal = invalid_replicate(inp.replicate)
         if refusal is not None:
@@ -450,8 +454,8 @@ async def keep_uncarried(conn: "Connection", inp: "TableInput", model: "Table") 
     return kept.model_copy(
         update={
             name: getattr(model, name)
-            # REQ-2074, REQ-627, REQ-204, REQ-2451
-            for name in ("write_grants", "root_fields", "approval_hook", "log")
+            # REQ-2074, REQ-627, REQ-204, REQ-2281, REQ-2451
+            for name in ("write_grants", "root_fields", "approval_hook", "mdm_mapping", "log")
             if carried(getattr(inp, name))
         }
     )

@@ -393,8 +393,8 @@ async def blocks(name: str, domains: list[str]) -> list[dict]:
 
 
 async def crosswalk_refusals(name: str, domains: list[str]) -> list[dict]:
-    """REQ-2281 (amended 2026-12-20): entity ``name``'s cross-reference rows its adapters refused,
-    in the observation tables of ``domains``, read as the system."""
+    """REQ-2281 (amended 2026-12-24): the rows of the MDM crosswalk tables naming entity ``name``
+    that are not applied, in the observation tables of ``domains``, read as the system."""
     from provisa.api.app import state
     from provisa.entities.runner import read_crosswalk_refusals
 

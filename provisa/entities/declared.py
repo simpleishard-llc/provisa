@@ -32,7 +32,6 @@ from sqlalchemy import select
 
 from provisa.core.schema_org import entity_groundings, glossary_term_refs, glossary_terms
 from provisa.entities import groundings, store
-from provisa.entities.crosswalk_store import addressed, check_crosswalks, declared_form
 from provisa.entities.reading import in_one_reading
 from provisa.entities.model import (
     DEFAULT_BLOCK_SIZE_LIMIT,
@@ -233,10 +232,6 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
             alias_lists=await store.check_alias_lists(
                 conn, entity, [a.model_dump() for a in decl.alias_lists], None
             ),
-            # REQ-2281 (amended 2026-12-20): checked as the admin API checks a steward's.
-            crosswalks=await check_crosswalks(
-                conn, entity, [w.model_dump() for w in decl.crosswalks], None
-            ),
         )
         for alias in decl.aliases:
             await store.add_alias(conn, entity, alias.alias, canonical=alias.canonical, by=None)
@@ -277,21 +272,6 @@ async def _confirmed(
         if r.role not in SUPERSEDED_ROLES
         and (r.term_id in term_ids or (r.table_id, r.column_name) in owned)
     ]
-
-
-async def _crosswalks(conn: "Connection", entity: dict) -> list[dict[str, Any]]:
-    """REQ-2281 (amended 2026-12-20): the entity's cross-reference adapters as a configuration
-    declares them: each table by its address (``domain.table``), as :func:`check_crosswalks`
-    reads it."""
-    out: list[dict[str, Any]] = []
-    for named in await addressed(conn, entity["crosswalks"]):
-        if named["table"] is None or any(m["table"] is None for m in named["mappings"]):
-            raise ValueError(
-                f"entity {entity['name']!r}: a cross-reference adapter names a table no "
-                "registration holds"
-            )
-        out.append(declared_form(named))
-    return out
 
 
 async def _alias_lists(conn: "Connection", entity: dict) -> list[dict[str, Any]]:
@@ -382,7 +362,6 @@ async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dic
                 closed=bool(entity["closed"]),
                 attribute_survivorship=entity["attribute_survivorship"],
                 alias_lists=await _alias_lists(conn, entity),
-                crosswalks=await _crosswalks(conn, entity),
             )
         )
         out[int(entity["term_id"])] = decl.model_dump(exclude_defaults=True)

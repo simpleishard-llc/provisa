@@ -86,7 +86,7 @@ TABLE_FIELDS = (
     "pushDebounceMaxDelay mvConsistency mvPreprocess mvHoldOnFailingChecks businessKey "
     "validTime recordedTime mvPersist mvIncremental mvCalendar mvGrain mvAllowedLateness "
     "mvExpectedEvents mvBusinessDayGrain modelingRole modelingHistory productIds enableAggregates "
-    "enableGroupBy approvalHook uniqueConstraints { name columns } "
+    "enableGroupBy approvalHook mdmMapping uniqueConstraints { name columns } "
     "live { strategy watermarkColumn pollInterval queryId kafka { topic format keyColumn landingTimeColumn } "
     "outputs { type topic keyColumn bootstrapServers role } } "
     f"columns {{ {COLUMN_FIELDS} }}"
@@ -142,6 +142,7 @@ _TABLE_AS_IS = (
     "enableAggregates",
     "enableGroupBy",
     "approvalHook",
+    "mdmMapping",
 )
 _COLUMN_EMPTY_IS_NULL = (
     "alias",

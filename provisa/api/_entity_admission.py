@@ -152,8 +152,8 @@ class KeptReads:
 
     def columns(self, table_id: int, named: Collection[str]) -> bool:
         """Whether a value copied from ``named`` columns of table ``table_id`` may be shown: a
-        cross-reference row an adapter refused (REQ-2281 amended 2026-12-20) is the values of its
-        table's columns."""
+        row of an MDM crosswalk table that is not applied (REQ-2281 amended 2026-12-24) is the
+        values of its table's columns."""
         return table_id in self._served and self._whole({table_id: set(named)})
 
     def named(self, domain_id: str, table_name: str, named: Collection[str]) -> bool:

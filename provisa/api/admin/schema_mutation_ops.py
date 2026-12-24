@@ -25,6 +25,7 @@ from sqlglot import exp
 
 from provisa.compiler.naming import LabelClash, SqlAddressTaken
 from provisa.core.models import DERIVED_SOURCE_ID, SourceType
+from provisa.entities.model import EntityRefused
 from provisa.core.registration_tags import PROSE_TAG, TagNotSupplied
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import (
@@ -915,6 +916,17 @@ async def register_table(
                             message=_said,
                             code="glossary.term_is_class",
                             params={"term": _class.term, "tables": _tables},
+                        )
+                    )
+                except EntityRefused as _shape:
+                    # REQ-2281: a table marked as an MDM mapping without the canonical MDM crosswalk
+                    # table's columns is not saved; the missing column is named.
+                    raise TableSaveRefused(
+                        MutationResult(
+                            success=False,
+                            message=str(_shape),
+                            code=_shape.code,
+                            params=dict(_shape.params),
                         )
                     )
                 except table_repo.ViewLoopRefused as _loop:
