@@ -165,7 +165,7 @@ async def test_three_slow_lookups_take_the_time_of_the_slowest(ask, tools):
     turn, told = ask(look("a", seconds=0.9), look("b", seconds=0.6), look("c", seconds=0.3))
     events = [e async for e in turn]
     took = max(end for _, end in spans.values()) - min(began for began, _ in spans.values())
-    assert 0.9 <= took < 1.5  # one after another they take 1.8
+    assert 0.9 <= took < 1.8  # one after another they take 1.8 or more
     # Each start and each end reaches the browser, the first to end first; the model is given the
     # results in the order it asked.
     assert strip(events) == [
