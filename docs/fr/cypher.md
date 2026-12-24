@@ -62,7 +62,7 @@ Provisa traduit un sous-ensemble d'openCypher en SQL via le module `provisa/cyph
 | `EXISTS { MATCH … }` | ✓ | Sous-requête corrélée `EXISTS (SELECT 1 FROM …)` |
 | `COUNT { MATCH … }` | ✓ | Sous-requête corrélée `(SELECT count(*) FROM …)` |
 | `COLLECT { MATCH … RETURN x }` | ✓ | Sous-requête corrélée `ARRAY(SELECT x FROM …)` |
-| `id(n)` | ✓ | Résolu vers la colonne d'ID configurée du nœud |
+| `id(n)` | ✓ | L'id entier permanent du nœud : celui que Bolt envoie pour lui et qu'une procédure GDS renvoie comme `nodeId`. Deux nœuds n'ont jamais le même, quels que soient leurs labels. La clé est une propriété (`n._id`). `elementId(n)` est le même id sous forme de texte |
 | `labels(n)` | ✓ | `ARRAY['Label']` |
 | `keys(n)` | ✓ | `ARRAY['prop1', 'prop2', …]` |
 | `type(r)` | ✓ | Résolu au moment de la compilation vers le littéral de chaîne `'REL_TYPE'` ; aucune colonne à l'exécution |
@@ -221,6 +221,7 @@ Les algorithmes de graphe s'exécutent avec les procédures de la bibliothèque 
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Note chaque nœud d'après les relations qui mènent à lui |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Trouve les composantes faiblement connexes : des groupes de nœuds sans relation d'un groupe à l'autre |
 | `gds.util.asNode` | Renvoie le nœud que désigne un `nodeId` |
+| `gds.util.asNodes` | Renvoie les nœuds que désigne une liste de valeurs `nodeId`, dans l'ordre de la liste |
 
 Chaque algorithme a trois modes. `gds.pageRank.stream` renvoie une ligne par nœud, `gds.pageRank.stats` renvoie un résumé de l'exécution et `gds.pageRank.mutate` enregistre le résultat comme propriété dans le graphe projeté. `gds.wcc` a les trois mêmes. Une procédure GDS absente du tableau est refusée par son nom.
 
