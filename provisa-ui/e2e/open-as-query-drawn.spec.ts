@@ -133,13 +133,19 @@ function cypherNodes(rows: unknown, out = new Set<string>()): Set<string> {
   return out;
 }
 
-/** The nodes a SPARQL answer's subjects are: {public URL}/id/{domain}/{table}/{key}. */
+/** The nodes a SPARQL answer's subjects are: {public URL}/id/{domain}/{table}/{key}, the table
+ * by the name of the control plane's view it is read from (_terms_ontology). */
 function sparqlNodes(bindings: Record<string, { type: string; value: string }>[]): Set<string> {
   const out = new Set<string>();
   for (const b of bindings)
     for (const v of Object.values(b)) {
       const subject = /\/id\/[^/]+\/([^/]+)\/([^/]+)$/.exec(v.value);
-      if (subject) out.add(nodeId(subject[1], () => decodeURIComponent(subject[2])));
+      if (subject)
+        out.add(
+          nodeId(subject[1].replace(/_(ops|meta|ontology)$/, ""), () =>
+            decodeURIComponent(subject[2]),
+          ),
+        );
     }
   return out;
 }
