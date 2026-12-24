@@ -88,11 +88,13 @@ def _session_read(monkeypatch, tmp_path) -> Made:
 
 
 def _sessions(which: str) -> Made:
+    from provisa._encoders import http_graphql
     from provisa.api.graph_session_cache import Sessions
 
     sessions = object.__new__(Sessions)  # no control plane to listen to
     sessions._lock, sessions._gates = threading.Lock(), {}
     sessions._held, sessions._heard = {}, {}
+    sessions.empty = http_graphql.Sessions()
     key = ("org", "someone")
     gate = sessions._gate(key)
     return _under(lambda: getattr(sessions, which)(key)), lambda: gate._writing or gate._waiting
