@@ -14,13 +14,17 @@ through Provisa against the same statements replayed, and the plans compared."""
 
 from __future__ import annotations
 
+import argparse
 import sys
+from datetime import datetime
 from pathlib import Path
 
 BENCH = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf" / "bench"
 sys.path.insert(0, str(BENCH))
 
 import nested_bench as nb  # noqa: E402
+import nested_forms as nf  # noqa: E402
+import pytest  # noqa: E402
 import statements as st  # noqa: E402
 
 _PLAN = """Nested Loop Left Join  (cost=64661.92..64668.27 rows=1 width=84) (actual time=202.734..202.751 rows=1 loops=1)
@@ -76,3 +80,45 @@ def test_execute_spells_each_value_as_a_literal() -> None:
 def test_the_part_sent_is_asked_for_by_name() -> None:
     assert "sent" in nb.PARTS
     assert "sent" in nb.ASKED_FOR
+
+
+_ZONES = (
+    nf.ZoneKey(1, 0, 0),
+    nf.ZoneKey(2, 3, 4),
+    nf.ZoneKey(3, 300, 400),
+    nf.ZoneKey(4, 3_000, 4_000),
+    nf.ZoneKey(5, 0, 40),  # nothing began there
+    nf.ZoneKey(6, 90_000, 80_000),
+)
+
+
+def _keys(*zones: nf.ZoneKey) -> nf.Keys:
+    return nf.Keys(zones, 3_000_000, datetime(2024, 1, 1), 31)
+
+
+@pytest.mark.parametrize(
+    ("size", "sparse"), [(2, {1}), (100, {2}), (1_000, {2, 3}), (10_000, {2, 3, 4})]
+)
+def test_a_sparse_zone_has_fewer_trips_than_the_limit(size: int, sparse: set[int]) -> None:
+    cell = nf.Cell("two_lists", size)
+    drawn = [nf.sparse_zone(cell, _keys(*_ZONES), seed).values for seed in range(100)]
+    assert {v["zone"] for v in drawn} == sparse
+    assert {v["n"] for v in drawn} == {size // 2}
+
+
+def test_no_sparse_zone_stops_the_run() -> None:
+    with pytest.raises(ValueError, match="fewer than 1 trips"):
+        nf.sparse_zone(nf.Cell("two_lists", 2), _keys(_ZONES[1]))
+
+
+def test_a_sparse_zone_is_of_two_lists_and_the_part_sent_alone() -> None:
+    with pytest.raises(ValueError, match="two_lists"):
+        nf.sparse_zone(nf.Cell("zone_trips", 100), _keys(*_ZONES))
+    asked = argparse.Namespace(sparse_zone=True, parts=["sent"], forms=["two_lists"])
+    assert nb.sparse_refusal(asked) is None
+    asked.forms = None
+    assert nb.sparse_refusal(asked) is not None
+    asked.forms, asked.parts = ["two_lists"], ["sent", "lean"]
+    assert nb.sparse_refusal(asked) is not None
+    asked.sparse_zone = False
+    assert nb.sparse_refusal(asked) is None

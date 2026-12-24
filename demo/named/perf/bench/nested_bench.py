@@ -1287,7 +1287,10 @@ class Run:
         self.up(how)
         keys, cpu, rows = self.keys(False), stack.postgresql_cpu_seconds, []
         for cell in self.cells():
-            (asked,) = nf.alone(cell, keys, "timed", 1)
+            if self.args.sparse_zone:
+                asked = nf.sparse_zone(cell, keys)
+            else:
+                (asked,) = nf.alone(cell, keys, "timed", 1)
             body = nf.spelled("provisa", how.forms[cell.kind], asked.values, False)
             headers = how.headers("provisa")
 
@@ -1315,6 +1318,11 @@ class Run:
                 {
                     "form": cell.key,
                     "values": asked.values,
+                    "zone_trips": [
+                        {"pickups": z.pickups, "dropoffs": z.dropoffs}
+                        for z in keys.zones
+                        if z.id == asked.values.get("zone")
+                    ],
                     "runs": n,
                     "begun": [s.sql for s in begun],
                     "ended": [s.sql for s in ended],
@@ -1459,8 +1467,18 @@ def first_cpus(cpus: Sequence[int], n: int) -> tuple[int, ...]:
     return tuple(sorted(pairs[:n]))
 
 
+def sparse_refusal(args: argparse.Namespace) -> str | None:
+    """Why ``--sparse-zone`` cannot be played: it is a draw of the part sent on two_lists."""
+    if args.sparse_zone and (args.parts != ["sent"] or args.forms != ["two_lists"]):
+        return "--sparse-zone is of --parts sent --forms two_lists alone"
+    return None
+
+
 def run_all(args: argparse.Namespace) -> int:
     competitors_of(args)  # before anything is started
+    refused = sparse_refusal(args)
+    if refused:
+        raise ValueError(refused)
     with NestedStack(args) as stack:
         run = Run(args, stack, loadgen.build(stack.out.resolve()))
         parts: dict[str, Callable[[], None]] = {
@@ -1515,6 +1533,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--earlier", nargs="*", default=[], help="runs of competitor_timing.py")
     run.add_argument("--statement-s", type=float, default=1.0)
     run.add_argument("--sent-runs", type=int, default=SENT_RUNS, help="of each measure of sent")
+    run.add_argument(
+        "--sparse-zone",
+        action="store_true",
+        help="sent: a zone with fewer trips than the limit (two_lists)",
+    )
     run.add_argument(
         "--cores-s",
         type=float,
