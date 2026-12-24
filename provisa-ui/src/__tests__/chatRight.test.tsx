@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Kenneth Stott
+// Canary: ac30b8be-3bd6-4049-b360-69b33faed58c
 //
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
@@ -19,7 +20,34 @@ import { screen } from "@testing-library/react";
 const auth = vi.hoisted(() => ({ capabilities: [] as string[], demonstrated: [] as string[] }));
 vi.mock("../context/AuthContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../context/AuthContext")>()),
-  useAuth: () => ({ ...auth, loading: false, availableRoles: [], roles: [] }),
+  useAuth: () => ({
+    ...auth,
+    loading: false,
+    role: { id: "a" },
+    actingRoles: "a",
+    availableRoles: [{ id: "a" }],
+    selectedRole: { id: "a" },
+    derivedRoles: [],
+    selectedDerivedRoles: [],
+    roles: [],
+  }),
+}));
+
+vi.mock("../api/admin", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/admin")>()),
+  fetchNlMode: vi.fn(async () => ({ non_strict: true })),
+  convertSql: vi.fn(async () => {
+    const has = (query: unknown) => ({ query, clause: null, reason: null });
+    return {
+      graphql: has("{ orders { id } }"),
+      rest: has("/data/rest/sales/orders"),
+      jsonapi: has("/data/jsonapi/sales/orders"),
+      grpc: { query: null, clause: "LIMIT 1", reason: "no equivalent" },
+      mcp: has({ tool: "run_sql", arguments: { sql: "SELECT 1" } }),
+      cypher: has("MATCH (o:Orders) RETURN o.id"),
+      sparql: { query: null, clause: "LIMIT 1", reason: "no equivalent" },
+    };
+  }),
 }));
 
 import { ChatArtifact } from "../components/ChatArtifact";
@@ -28,6 +56,8 @@ import { NAV_GROUPS, landingPath } from "../components/navGroups";
 import { QueryIt } from "../components/QueryIt";
 import { RELATIONSHIP_SURFACES } from "../components/relationships/relationshipQueries";
 import { meetsRequirement } from "../lib/capabilities";
+import { NlPage } from "../pages/NlPage";
+import { ConvertToApiModal } from "../pages/sql/ConvertToApiModal";
 import { renderWithProviders } from "../test-utils/render";
 import { TOUR_STEPS, tourItinerary } from "../tour/tourSteps";
 
@@ -138,5 +168,25 @@ describe("an object's Query it links", () => {
 
   it("offers every surface but the chat to a holder of query_development", () => {
     expect(surfaces(BUILDER)).toEqual(RELATIONSHIP_SURFACES.filter((s) => s !== "mcp"));
+  });
+
+  it.each([
+    [BUILDER, 0],
+    [[...BUILDER, "chat"], 1],
+  ])("converts a statement to the chat's call for a holder of chat: %j", async (held, shown) => {
+    auth.capabilities = held;
+    renderWithProviders(<ConvertToApiModal opened onClose={() => {}} sql="SELECT 1" role="a" />);
+    expect(await screen.findByTestId("sql-convert-tab-cypher")).toBeInTheDocument();
+    expect(screen.queryAllByTestId("sql-convert-tab-mcp")).toHaveLength(shown);
+  });
+
+  it.each([
+    [BUILDER, 0],
+    [[...BUILDER, "chat"], 1],
+  ])("hands a question to the chat for a holder of chat: %j", async (held, shown) => {
+    auth.capabilities = held;
+    renderWithProviders(<NlPage />);
+    expect(await screen.findByTestId("nl-question-input")).toBeInTheDocument();
+    expect(screen.queryAllByTestId("nl-mcp-chat-button")).toHaveLength(shown);
   });
 });

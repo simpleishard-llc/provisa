@@ -20,6 +20,7 @@ import { kept } from "../../lib/resultWithQuery";
 vi.mock("../../context/AuthContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context/AuthContext")>()),
   useAuth: () => ({
+    capabilities: ["chat", "query_development"],
     role: { id: "analyst" },
     actingRoles: "analyst",
     availableRoles: [{ id: "analyst" }],
