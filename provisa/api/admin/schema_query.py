@@ -444,6 +444,7 @@ async def _has_table_synthetic_relationships(conn: Any) -> list[RelationshipType
             # the edge is built in, so its kind is fixed, not suggested.
             relation_kind="related",
             relation_kind_confirmed=True,
+            needs_review=False,
             alias="HAS_TABLE",
             graphql_alias=None,
             computed_cypher_alias=None,

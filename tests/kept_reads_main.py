@@ -17,6 +17,7 @@ from __future__ import annotations
 import collections
 import ctypes
 import logging
+import os
 import time
 import traceback
 from pathlib import Path
@@ -46,6 +47,7 @@ async def _state(_request: Request) -> JSONResponse:
     assert serving is not None
     return JSONResponse(
         {
+            "pid": os.getpid(),
             "served": http_graphql.served(),
             "generation": model_epochs.current(),
             "kept": sum(len(org) for org in serving._orgs.values()),

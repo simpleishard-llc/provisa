@@ -640,6 +640,19 @@ functions:
   source_id: ''
   function_name: gds_graph_project
   returns: ''
+  output_columns:
+  - name: nodeProjection
+    type: json
+  - name: relationshipProjection
+    type: json
+  - name: graphName
+    type: text
+  - name: nodeCount
+    type: bigint
+  - name: relationshipCount
+    type: bigint
+  - name: projectMillis
+    type: bigint
   binding:
     callable: gds.graph.project
   arguments:
@@ -675,6 +688,19 @@ functions:
   source_id: ''
   function_name: gds_graph_project_cypher
   returns: ''
+  output_columns:
+  - name: nodeQuery
+    type: text
+  - name: relationshipQuery
+    type: text
+  - name: graphName
+    type: text
+  - name: nodeCount
+    type: bigint
+  - name: relationshipCount
+    type: bigint
+  - name: projectMillis
+    type: bigint
   binding:
     callable: gds.graph.project.cypher
   arguments:
@@ -709,6 +735,35 @@ functions:
   source_id: ''
   function_name: gds_graph_list
   returns: ''
+  output_columns:
+  - name: graphName
+    type: text
+  - name: database
+    type: text
+  - name: databaseLocation
+    type: text
+  - name: configuration
+    type: json
+  - name: nodeCount
+    type: bigint
+  - name: relationshipCount
+    type: bigint
+  - name: schema
+    type: json
+  - name: schemaWithOrientation
+    type: json
+  - name: degreeDistribution
+    type: json
+  - name: density
+    type: double
+  - name: creationTime
+    type: text
+  - name: modificationTime
+    type: text
+  - name: sizeInBytes
+    type: bigint
+  - name: memoryUsage
+    type: text
   binding:
     callable: gds.graph.list
   arguments:
@@ -738,6 +793,33 @@ functions:
   source_id: ''
   function_name: gds_graph_drop
   returns: ''
+  output_columns:
+  - name: graphName
+    type: text
+  - name: database
+    type: text
+  - name: databaseLocation
+    type: text
+  - name: configuration
+    type: json
+  - name: nodeCount
+    type: bigint
+  - name: relationshipCount
+    type: bigint
+  - name: schema
+    type: json
+  - name: schemaWithOrientation
+    type: json
+  - name: density
+    type: double
+  - name: creationTime
+    type: text
+  - name: modificationTime
+    type: text
+  - name: sizeInBytes
+    type: bigint
+  - name: memoryUsage
+    type: text
   binding:
     callable: gds.graph.drop
   arguments:
@@ -774,6 +856,11 @@ functions:
   source_id: ''
   function_name: gds_page_rank_stream
   returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: score
+    type: double
   binding:
     callable: gds.pageRank.stream
   arguments:
@@ -804,6 +891,21 @@ functions:
   source_id: ''
   function_name: gds_page_rank_stats
   returns: ''
+  output_columns:
+  - name: ranIterations
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
   binding:
     callable: gds.pageRank.stats
   arguments:
@@ -834,6 +936,25 @@ functions:
   source_id: ''
   function_name: gds_page_rank_mutate
   returns: ''
+  output_columns:
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: ranIterations
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
   binding:
     callable: gds.pageRank.mutate
   arguments:
@@ -864,6 +985,11 @@ functions:
   source_id: ''
   function_name: gds_wcc_stream
   returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: componentId
+    type: bigint
   binding:
     callable: gds.wcc.stream
   arguments:
@@ -895,6 +1021,19 @@ functions:
   source_id: ''
   function_name: gds_wcc_stats
   returns: ''
+  output_columns:
+  - name: componentCount
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: componentDistribution
+    type: json
+  - name: configuration
+    type: json
   binding:
     callable: gds.wcc.stats
   arguments:
@@ -926,6 +1065,23 @@ functions:
   source_id: ''
   function_name: gds_wcc_mutate
   returns: ''
+  output_columns:
+  - name: componentCount
+    type: bigint
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: componentDistribution
+    type: json
+  - name: configuration
+    type: json
   binding:
     callable: gds.wcc.mutate
   arguments:
@@ -980,7 +1136,7 @@ functions:
     sparql:
       exclude: true
 - name: db_index_fulltext_query_relationships
-  description: 'Neo4j''s full-text query of a relationship index. No relationship type has a full-text index, so every index name is refused as Neo4j refuses one.'
+  description: 'Neo4j''s full-text query of a relationship index, answered by Provisa''s text search: one row per relationship found (relationship, score), best first; options skip and limit. A relationship type stored in a junction table has an index, named <TYPE>_rel_fulltext, when the role may search a column of the junction that is one of the relationship''s properties and every column of the junction''s key is one of its properties or one of its two ends. A relationship type with no junction table, or stored in more than one, has none, and its index name is refused as Neo4j refuses an unknown one.'
   domain_id: meta
   kind: query
   impl_kind: builtin

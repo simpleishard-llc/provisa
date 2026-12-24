@@ -50,6 +50,7 @@
     "relationKindHint": "Identità: la colonna di origine nomina la stessa cosa della colonna di destinazione. Lookup: la riga di destinazione è un valore della riga di origine, come l'etichetta di un codice. Gerarchica: la riga del lato uno è il padre della riga del lato molti. Correlata: due cose diverse. Sceglierne una la conferma.",
     "cardinalityOneToOne": "uno-a-uno",
     "resolverNote": "Parte del resolver di codice {{resolver}}. La sua vista delle corrispondenze e le sue tre relazioni vengono modificate e ritirate insieme.",
+    "withdrawnNote": "Ritirata: una tabella che unisce è ritirata, quindi nessun ruolo la legge finché quella tabella non viene ripristinata.",
     "changeResolver": "Modifica resolver di codice",
     "retireResolver": "Ritira resolver di codice",
     "retireResolverTitle": "Ritirare il resolver di codice {{resolver}}?",

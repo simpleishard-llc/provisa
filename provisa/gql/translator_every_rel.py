@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, cast
 
 import sqlglot.expressions as exp
 
+from provisa.gql.label_map import is_session_node
 from provisa.gql.select_builder import node_identity
 from provisa.gql.translator_union import key_names
 from provisa.gql.translator_types import CypherTranslateError
@@ -97,11 +98,16 @@ class _EveryRelMixin:  # mixin for _Translator
         def _choose(self, candidates: list) -> NodeMapping: ...
 
         def _build_domain_union(
-            self, var: str, domain_name: str, only: NodeMapping | None = None
+            self,
+            var: str,
+            domain_name: str,
+            only: NodeMapping | None = None,
+            apart_from: list[NodeMapping] | None = None,
         ) -> exp.Expression: ...
 
         def _typed_rel_value(self, name: str) -> exp.Expression: ...  # pyright: ignore[reportPrivateImportUsage]
 
+        _all_rels_name: str
         _all_rels_alias: str | None
         _all_rels_src_col: str | None
         _all_rels_rel_col: str | None
@@ -118,7 +124,7 @@ class _EveryRelMixin:  # mixin for _Translator
             src_type: str | None = None,
             tgt_type: str | None = None,
             rel_type: str | None = None,
-            alias: str = "_all_rels",
+            alias: str | None = None,
             undirected: bool = False,
             src_props_of: str | None = None,
             tgt_props_of: str | None = None,
@@ -148,6 +154,11 @@ class _EveryRelMixin:  # mixin for _Translator
         #: The hops of the clause being read, and the union columns they introduced.
         self._every_rel_hops: list[_Hop] = getattr(self, "_every_rel_hops", [])
         self._every_rel_clause_cols: set[str] = getattr(self, "_every_rel_clause_cols", set())
+
+    def _embedded_rels_name(self) -> str:
+        """The name a statement read inside this one gives its unions of every relationship: never
+        one of this statement's, whose columns the inner statement reads by that name."""
+        return f"{self._all_rels_name}_in"
 
     def _hold_union_path(self, path_var: str, hop: tuple[str, str, str]) -> None:
         """The path ``path_var`` of one hop, read from the statement's one union of every
@@ -245,24 +256,65 @@ class _EveryRelMixin:  # mixin for _Translator
             return None
         if var in self._union_types:
             return self._union_types[var]
-        if var not in self._domain_nodes or var not in self._union_arms:
+        parts = self._held_parts(var)
+        if not parts and (var not in self._domain_nodes or var not in self._union_arms):
             return None
         reads = [from_expr, *(j["table"] for j in joins if j["join_type"] != "LEFT")]
         read = next((r for r in reads if r is not None and r.alias_or_name == var), None)
         if read is None:
             return None
-        nm = self._choose(self._union_arms[var])
-        read.set("this", self._build_domain_union(var, self._domain_nodes[var], nm).this)
+        if parts:
+            return self._hold_part(var, read, self._choose(parts))
+        # A graph session's node of several labels is in the first of its labels' arms alone; a
+        # model table's own rows name no label the session gives them, so they come first.
+        arms = sorted(self._union_arms[var], key=is_session_node)
+        nm = self._choose(arms)
+        earlier = arms[: arms.index(nm)]
+        read.set("this", self._build_domain_union(var, self._domain_nodes[var], nm, earlier).this)
         self._union_types[var] = nm
         return nm
+
+    def _held_parts(self, var: str) -> "list[NodeMapping]":
+        """The parts of a session's label the statement holds ``var`` by (label_map.read_as)."""
+        nm = self._var_table.get(var, (None, None))[1]
+        if nm is None or nm is not self._lm.nodes.get(nm.type_name):
+            return []
+        return list(self._lm.read_as.get(nm.type_name, ()))
+
+    def _hold_part(self, var: str, read: exp.Expression, part: "NodeMapping") -> "NodeMapping":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """``var``, which ``read`` reads by a session's label, read as that label's ``part``."""
+        alias, nm = self._var_table[var]
+        assert nm is not None
+        held = self._lm.held_part(nm.type_name, part)
+        read.this.set("this", exp.Identifier(this=held.table_name, quoted=True))
+        self._var_table[var] = (alias, held)
+        return held
+
+    def _hold_walk_ends(
+        self,
+        nodes: "list[NodePattern]",
+        held: set[str],
+        from_expr: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        joins: "list[dict]",
+    ) -> None:
+        """The ends of a walk the statement holds by a session's label all of whose nodes are of
+        one type (REQ-2176), held as that type's, which the walk starts from or ends at."""
+        reads = [from_expr, *(j["table"] for j in joins if j["join_type"] != "LEFT")]
+        for var in {n.variable for n in nodes if n.variable in held}:
+            assert var is not None
+            parts = self._held_parts(var)
+            read = next((r for r in reads if r is not None and r.alias_or_name == var), None)
+            if len(parts) == 1 and read is not None and var not in self._cte_sources:
+                self._hold_part(var, read, parts[0])
 
     def _held_row(
         self, node: "NodePattern", nm: "NodeMapping | None", *, as_source: bool
     ) -> "tuple[str, NodeMapping] | None":
         """The alias and the table of a node the statement holds as a row of one table, which a
-        hop joins on that table's key; None for a node held as a value."""
+        hop joins on that table's key; None for a node held as a value, or by its identity."""
         var = node.variable
-        if nm is None:
+        if nm is None or (nm.type_name in self._lm.read_as and nm.table_name not in self._lm.parts):
+            # A session's label's nodes of several types, read as none of them (REQ-2176).
             return None
         if var is None:
             if id(node) in self._every_rel_anon:
@@ -344,7 +396,7 @@ class _EveryRelMixin:  # mixin for _Translator
                 "read one type at a time"
             )
         self._every_rel_count += 1
-        alias = f"_all_rels_{self._every_rel_count}"
+        alias = f"{self._all_rels_name}_{self._every_rel_count}"
         # The union's source end is the pattern's first node, or its last where it reads backward.
         backward = rel.direction == "left"
         # A self-loop's last node is its first: one row on both ends of the edge (the union's
@@ -416,7 +468,8 @@ class _EveryRelMixin:  # mixin for _Translator
                 domain = self._domain_nodes.get(var)
                 domains.append(domain if domain != "__all__" else None)
             cols.append(col)
-            types.append(nm.type_name if nm is not None else None)
+            of_part = nm is not None and nm.table_name in self._lm.parts
+            types.append(None if nm is None else nm.table_name if of_part else nm.type_name)
 
         rel_col = rel.variable or f"_{alias}_r"
         rel_bound = rel.variable is not None and (
@@ -550,7 +603,7 @@ class _EveryRelMixin:  # mixin for _Translator
         if hops[0].inner:
             body = body.where(exp.and_(*hops[0].inner))
         self._every_rel_count += 1
-        alias = f"_all_rels_{self._every_rel_count}"
+        alias = f"{self._all_rels_name}_{self._every_rel_count}"
         for col in list(self._all_rels_var_alias):
             if col in self._every_rel_clause_cols:
                 self._all_rels_var_alias[col] = alias

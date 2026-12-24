@@ -186,6 +186,19 @@ def _declared() -> tuple[dict, ...]:
 
 
 @cache
+def json_outputs(cypher_name: str) -> frozenset[str]:
+    """The result columns the shipped command Cypher calls ``cypher_name`` declares as JSON: a map
+    or a list of any values. None for a command Provisa does not ship."""
+    return frozenset(
+        column["name"]
+        for f in _declared()
+        if (f["language_bindings"].get("cypher") or {}).get("name") == cypher_name
+        for column in f["output_columns"] or ()
+        if column["type"] == "json"
+    )
+
+
+@cache
 def shipped_kinds() -> dict[str, str]:
     """Each command Provisa ships, by its registered name, to its implementation kind."""
     return {f["name"]: f["impl_kind"] for f in _declared()}

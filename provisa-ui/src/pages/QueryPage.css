@@ -747,36 +747,6 @@ body .graphiql-dialog {
   border-bottom: 1px solid var(--surface);
 }
 
-.stats-sql-wrap {
-  position: relative;
-}
-
-.stats-sql-wrap:hover .stats-sql-copy {
-  opacity: 1;
-}
-
-.stats-sql-copy {
-  position: absolute;
-  top: 6px;
-  inset-inline-end: 10px;
-  opacity: 0;
-  transition: opacity 0.15s;
-  padding: 3px 5px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--surface-alt);
-  border-radius: 3px;
-  background: var(--surface);
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.stats-sql-copy:hover {
-  background: var(--surface);
-  color: var(--text);
-}
-
 .stats-sql {
   margin: 0;
   padding: 6px 16px 8px;

@@ -1,22 +1,3 @@
-/* REQ-1519: the expand control stays out of the way until the pane is hovered, matching the
-   copy-button pattern used on the stats SQL block. */
-.analyze-panes-wrap {
-  position: relative;
-}
-
-.analyze-panes-wrap:hover .analyze-expand {
-  opacity: 1;
-}
-
-.analyze-expand {
-  position: absolute;
-  top: 2px;
-  inset-inline-end: 2px;
-  z-index: 2;
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-
 /* REQ-1521: the rule between the plan panes doubles as their resize handle. */
 .analyze-resizer {
   flex: 0 0 5px;

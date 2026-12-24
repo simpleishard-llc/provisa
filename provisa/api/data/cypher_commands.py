@@ -25,12 +25,14 @@ resolved for the acting role before the statement's SQL is governed.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from typing import Any, TypeVar, cast
 
 import sqlglot.expressions as exp
 
 from provisa.api.errors import ApiError
-from provisa.gql.translator_types import CALL_MARKER
+from provisa.gql.translator_types import AS_NODE, CALL_MARKER
+from provisa.graph_analytics import as_node
 
 
 def _bound(state: Any, role_id: str) -> dict[str, dict]:
@@ -38,6 +40,9 @@ def _bound(state: Any, role_id: str) -> dict[str, dict]:
 
     return usable_commands(state, role_id, language="cypher")
 
+
+#: What the statement's own rows are put in place of (put_command_rows), no function of the role's.
+_PUT_LATER = frozenset({CALL_MARKER.lower(), AS_NODE.lower()})
 
 _E = TypeVar("_E", bound=exp.Expression)
 
@@ -50,7 +55,7 @@ def expand_functions(sql_ast: _E, role_id: str, state: Any) -> _E:
     calls = [
         n
         for n in sql_ast.find_all(exp.Anonymous)
-        if "." in n.name and n.name.upper() != CALL_MARKER.upper()
+        if "." in n.name and n.name.lower() not in _PUT_LATER
     ]
     if not calls:
         return sql_ast
@@ -62,7 +67,7 @@ def expand_functions(sql_ast: _E, role_id: str, state: Any) -> _E:
     def _put(node: exp.Expression) -> exp.Expression:
         if not isinstance(node, exp.Anonymous) or "." not in node.name:
             return node
-        if node.name.upper() == CALL_MARKER.upper():
+        if node.name.lower() in _PUT_LATER:
             return node
         fn = functions.get(node.name.lower())
         if fn is None:
@@ -93,8 +98,9 @@ def _command_calls(tree: exp.Expr) -> list[exp.Table]:
 
 
 def calls_commands(tree: exp.Expr) -> bool:
-    """Whether the statement holds a composed command call to put in place."""
-    return bool(_command_calls(tree))
+    """Whether the statement holds a composed command call, or a node named by its id, to put in
+    place."""
+    return bool(_command_calls(tree)) or as_node.used(tree)
 
 
 def _sql_type(values: list[Any]) -> exp.DataType:
@@ -133,7 +139,6 @@ def _cell(value: Any) -> exp.Expression:
 
 def _declared_types(command: dict) -> dict[str, exp.DataType]:
     from provisa.core.ir_types import to_physical
-
     from provisa.core.models import queried_name
 
     # REQ-1159: each column under the name consumers query it by, as the governed rows carry it.
@@ -152,10 +157,16 @@ def _relation(command: dict, rows: list[dict], yields: list[str], alias: exp.Tab
     if not rows:
         empty = exp.select(*[exp.Cast(this=exp.Null(), to=t) for t in types]).where(exp.false())
         return exp.Subquery(this=empty, alias=alias)
+
+    def cell(value: Any, to: exp.DataType) -> exp.Expression:
+        if isinstance(value, list) and to.is_type("json", "jsonb"):
+            return exp.Literal.string(json.dumps(value, default=str))  # one JSON value, no array
+        return _cell(value)
+
     tuples = [
         exp.Tuple(
             expressions=[
-                exp.Cast(this=_cell(row.get(c)), to=t) if i == 0 else _cell(row.get(c))
+                exp.Cast(this=cell(row.get(c), t), to=t) if i == 0 else cell(row.get(c), t)
                 for c, t in zip(yields, types, strict=True)
             ]
         )
@@ -213,10 +224,14 @@ async def put_service_rows(tree: exp.Expr, role_id: str, state: Any) -> exp.Expr
     return tree
 
 
-async def put_command_rows(tree: exp.Expr, role_id: str, state: Any) -> exp.Expr:
+async def put_command_rows(
+    tree: exp.Expr, role_id: str, state: Any, given: Sequence[Any] = ()
+) -> exp.Expr:
     """``tree`` with each composed command call replaced by the command's rows, the command run
-    once per call through the one executor as ``role_id``. The calls are replaced in ``tree``
-    itself (REQ-913: the statement stays a tree), which is returned."""
+    once per call through the one executor as ``role_id``, then each ``gds.util.asNode`` by the
+    node (REQ-2448); ``given``: the values of the statement's parameters, in their order. The
+    calls are replaced in ``tree`` itself (REQ-913: the statement stays a tree), which is
+    returned."""
     from provisa.api.data.action_exec import (
         bind_command_args,
         command_named,
@@ -251,4 +266,6 @@ async def put_command_rows(tree: exp.Expr, role_id: str, state: Any) -> exp.Expr
                 reason="yield_not_returned",
             )
         table.replace(_relation(command, rows, yields, table.args["alias"].copy()))
+    if as_node.used(tree):
+        return await as_node.put(tree, role_id, state, given)
     return tree

@@ -33,8 +33,9 @@ What is read here and refused by name when it cannot be honoured:
   yielded twice is refused, as is a YIELD (``*`` included) after a VOID command's call;
 * ``RETURN name [AS alias], …`` or ``RETURN *`` — a projection of what the call yields, so a
   RETURN after a call with no YIELD, or after ``YIELD *``, is refused (openCypher). A call
-  followed by any other clause (WHERE, WITH, UNWIND, …) is a call composed in a statement, which
-  the Cypher translator reads (REQ-2168), so it is no call read here.
+  followed by any other clause (WHERE, WITH, UNWIND, …), or by a RETURN of anything but names, is
+  a call composed in a statement, which the Cypher translator reads (REQ-2168), so it is no call
+  read here.
 
 The argument COUNT is checked against the command's signature only after the command is admitted
 for the role (``action_exec.bind_command_args``), so a refusal never tells a caller about a
@@ -302,7 +303,12 @@ def parse_command_call(query: str, params: dict) -> CommandCall | None:
                 f"CALL {name} … YIELD * is read only in a call standing alone; with a RETURN, "
                 "name the columns it yields"
             )
-        returns = _items(m.group(1), "RETURN", name) or []
+        try:
+            returns = _items(m.group(1), "RETURN", name) or []
+        except CommandCallRefused:
+            # REQ-2168: a RETURN of expressions, or one ordered or cut, is a statement's own
+            # clause over what the call yields, which the translator reads.
+            return None
         rest = ""
     if rest.strip():
         raise CommandCallRefused(

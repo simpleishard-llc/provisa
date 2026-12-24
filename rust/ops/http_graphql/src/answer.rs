@@ -141,7 +141,7 @@ impl Adapter {
             Reads::Statement(statement) => {
                 vec![judged(&statement.read.replicas, SystemTime::now()).ok_or(Short::Python)?]
             }
-            Reads::Cached(_) => Vec::new(),
+            Reads::Cached(_) | Reads::Encoded(_) => Vec::new(),
         };
         // REQ-369, REQ-2404: counted where Python's middleware counts its own requests. One over the
         // limit is Python's, which refuses it as it refuses its own; one not served here after all
@@ -192,6 +192,7 @@ impl Adapter {
                 return Ok(Read { org, whole: true, reads: vec![took], rows, cached: None, tracer });
             }
             Reads::Cached(cached) => return self.hit(cached, &plan.served, caller, started, limits, sending).await,
+            Reads::Encoded(kept) => return self.encoded(kept, &plan.served, caller, started, limits, sending).await,
         };
         // Its source is in use, and keeps what is known of its indexes (REQ-2404).
         self.asked(&caller.org.id, &plan.destination.source_id);

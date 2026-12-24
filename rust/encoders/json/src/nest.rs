@@ -554,7 +554,10 @@ impl Cell {
         if self.r.is_null(row) {
             return Some(Ok(Fast::Null));
         }
-        if let (Mode::Response { .. }, Reader::Rows(cells)) = (&self.mode, &self.r) {
+        if let (Mode::Response { integer, .. }, Reader::Rows(cells)) = (&self.mode, &self.r) {
+            if *integer && matches!(cells[row], P::Str(_)) {
+                return None; // it may be a numeric's NaN, which no integer is (convert)
+            }
             let float = match &cells[row] {
                 P::Float(f) => Some((*f, false)),
                 P::Float4(f) => Some((*f as f64, true)),
@@ -566,7 +569,7 @@ impl Cell {
                         *scratch = text;
                         Fast::Digits
                     }
-                    None => Fast::Null,
+                    None => Fast::Text(crate::text::float_special(f)?),
                 }));
             }
         }

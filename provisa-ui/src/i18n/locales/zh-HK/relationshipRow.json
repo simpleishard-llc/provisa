@@ -50,6 +50,7 @@
     "relationKindHint": "同一：來源欄與目標欄指代同一事物。查找：目標列是來源列的一個值，例如代碼的標籤。層級：一方的列是多方的列的父項。相關：兩個不同的事物。選擇即確認。",
     "cardinalityOneToOne": "一對一",
     "resolverNote": "屬於代碼解析器 {{resolver}}。其配對視圖和三個關係一起更改和停用。",
+    "withdrawnNote": "已撤回：它連接的某個數據表已撤回，因此在該數據表恢復之前，任何角色都無法讀取它。",
     "changeResolver": "更改代碼解析器",
     "retireResolver": "停用代碼解析器",
     "retireResolverTitle": "停用代碼解析器 {{resolver}}？",

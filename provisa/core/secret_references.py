@@ -93,6 +93,11 @@ NOT_SEARCHED: dict[tuple[str, str], str] = {
         "a PDF's text lines, compressed, kept so a steward's reading-profile correction is applied "
         "without the file; a document's content, never resolved as a reference"
     ),
+    # REQ-2448: state, so the environment's model handle does not read its table either.
+    ("graph_projections", "graph"): (
+        "a projected graph's nodes and relationships, compressed; data a query returned, never "
+        "resolved as a reference, and gone when the graph session ends"
+    ),
     # --- the platform plane ---
     ("secrets_store", "value"): "the vault's own envelope: the secrets themselves",
     ("org_code_bundles", "archive"): (

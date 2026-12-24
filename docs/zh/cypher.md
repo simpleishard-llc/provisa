@@ -219,6 +219,7 @@ Cypher 通过两种传输方式访问同一个受治理的流水线：
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | 移除一个投影的图 |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | 根据指向每个节点的关系为该节点评分 |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | 查找弱连通分量：彼此之间没有关系的节点组 |
+| `gds.util.asNode` | 返回 `nodeId` 所代表的节点 |
 
 每个算法有三种模式。`gds.pageRank.stream` 为每个节点返回一行，`gds.pageRank.stats` 返回运行摘要，`gds.pageRank.mutate` 把结果设为投影图中的属性。`gds.wcc` 也有这三种模式。不在表中的 GDS 过程会按名称被拒绝。
 
@@ -227,8 +228,8 @@ Cypher 通过两种传输方式访问同一个受治理的流水线：
 ```cypher
 CALL gds.graph.project.cypher(
   'companions',
-  'MATCH (p:PetStore:Pets) RETURN p.id AS id',
-  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN a.id AS source, b.id AS target'
+  'MATCH (p:PetStore:Pets) RETURN id(p) AS id',
+  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN id(a) AS source, id(b) AS target'
 )
 YIELD graphName, nodeCount, relationshipCount
 ```
@@ -239,19 +240,18 @@ YIELD graphName, nodeCount, relationshipCount
 CALL gds.pageRank.stream('companions') YIELD nodeId, score
 ```
 
-`nodeId` 是您的节点查询返回的 `id`，以文本表示。对于用 `gds.graph.project` 创建的图，它由标签和键组成，例如 `PetStore:Pets|1`。用它进行匹配即可读取宠物本身：
+`nodeId` 是整数，与 Neo4j 客户端收到的该节点 id 相同。在两个查询中，`id(p)` 代表它。评分采用 Neo4j 的公式，因此总和不会缩放为 1。将 `nodeId` 传给 `gds.util.asNode` 即可读取宠物本身：
 
 ```cypher
 CALL gds.pageRank.stream('companions') YIELD nodeId, score
-MATCH (p:PetStore:Pets) WHERE toString(p.id) = nodeId
-RETURN p.name AS name, score ORDER BY score DESC LIMIT 3
+RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 ```
 
 | name | score |
 | --- | --- |
-| Rabbit 1 | 0.233 |
-| Lion 3 | 0.193 |
-| Dog 1 | 0.188 |
+| Rabbit 1 | 0.478 |
+| Lion 3 | 0.395 |
+| Dog 1 | 0.386 |
 
 完成后移除该图：
 

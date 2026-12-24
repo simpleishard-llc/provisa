@@ -236,13 +236,15 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
 
     def _lend(self) -> Any:  # noqa: ANN401 — a mysqlexec.Lent
         """A connection, waited for as BlockingPool's borrower waits (``sync_pool.waits``): a
-        borrower told none was returned is told the wait it was owed, as BlockingPool's is."""
-        wait_s, named_s = sync_pool.waits(self._ACQUIRE_TIMEOUT)
+        borrower told none was returned is told the wait it was owed, as BlockingPool's is, and
+        one whose request's deadline ended its wait is told of the timeout."""
+        wait = sync_pool.waits(self._ACQUIRE_TIMEOUT)
         try:
             with _translated():
-                return self._require_pool().lend(max(wait_s, 0.0))
+                return self._require_pool().lend(max(wait.s, 0.0))
         except PoolTimeout:
-            raise self.no_connection(named_s) from None
+            told = wait.ended(self.no_connection(wait.named_s))
+        raise told
 
     @contextlib.contextmanager
     def _borrow(self) -> Iterator[Any]:

@@ -2355,7 +2355,9 @@ async def _execute_cypher(
         # its place. Its argument values are in the statement, so it is never kept.
         composed = calls_commands(semantic)
         if composed:
-            semantic = await put_command_rows(semantic, role_id, app_state)
+            semantic = await put_command_rows(
+                semantic, role_id, app_state, [parameters.get(p) for p in ordered_params]
+            )
         made = CypherTranslation(
             semantic=semantic,
             ordered_params=tuple(ordered_params),
@@ -2406,15 +2408,24 @@ async def _execute_cypher(
     assembled = assemble_rows(raw_rows, graph_vars)
     serializable = [to_serializable(r, keep_values=True) for r in assembled]  # REQ-2173
 
-    if not (involved or internal):
+    if not internal:
         # REQ-2176: an ephemeral node is the session's alone, never registered in the model's
-        # node ids; a read of the session keeps every node's graph identity.
+        # node ids: a label or type the session overlays keeps its graph identities. Every other
+        # label is read as without the session, its nodes registered as then (REQ-394), as over
+        # HTTP.
+        kept_labels: frozenset[str] = frozenset()
+        kept_types: frozenset[str] = frozenset()
+        if involved:
+            model_map = _bolt_label_map(ctx, role_id, include_ops, app_state, sent)
+            kept_labels, kept_types = ephemeral_read.overlaid(seam.label_map(model_map, temp))
         _model_db = getattr(app_state, "model_db", None)  # REQ-1922: graph ids are org-wide
-        await register_node_ids(serializable, _model_db)
-        await register_rel_ids(serializable, _model_db)
-    elif involved and not internal and temp is not None:
-        # The session's own nodes as the session holds them: every label, no built-in _id.
-        serializable = seam.answered(serializable, temp)
+        await register_node_ids(serializable, _model_db, kept_labels=kept_labels)
+        await register_rel_ids(
+            serializable, _model_db, kept_types=kept_types, kept_labels=kept_labels
+        )
+        if involved and temp is not None:
+            # The session's own nodes as the session holds them: every label, no built-in _id.
+            serializable = seam.answered(serializable, temp)
 
     # A read of no rows names its columns too, as Cypher over HTTP does (REQ-347).
     columns = list(raw_rows[0].keys()) if raw_rows else answered_columns(list(result.column_names))
