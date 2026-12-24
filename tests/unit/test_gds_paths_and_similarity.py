@@ -20,6 +20,7 @@ roads between them), so a path's nodes and relationships are the caller's own.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 
 import networkx as nx
@@ -30,6 +31,7 @@ from provisa.core.builtin_commands import declared
 from provisa.gql.label_map import CypherLabelMap, JunctionMapping, RelationshipMapping
 from provisa.graph_analytics import catalog
 from provisa.graph_analytics.catalog import Projection
+from provisa.security.selected_domains import wildcards_within
 from tests.unit.test_gds_procedures import (  # noqa: F401
     _ROLES,
     _call,
@@ -851,3 +853,39 @@ class TestApoc:
             found[role] = {tuple(_named(p)) for (p,) in rows}
         dogs = {("ada", "rex"), ("ada", "fido")}
         assert found == {"analyst": dogs | {("bo", "tom"), ("bo", "kit")}, "dog_reader": dogs}
+
+    async def test_a_filter_of_no_type_takes_what_an_untyped_hop_does(
+        self,
+        world,
+        cypher,  # noqa: F811
+        reads,  # noqa: F811
+    ):  # noqa: F811
+        """A link of every row to one, as each table's rows have to its registration, is no step
+        of a walk that names no type; nor is a relationship that leaves the domains selected."""
+        graph = cypher.graphs["analyst"]
+        vet = dataclasses.replace(_node("Vet", "vets", 2, ["name"]), domain_id="care")
+        place = dataclasses.replace(graph.nodes["Place"], domain_id="maps")
+        kept = RelationshipMapping("KEPT_BY", "Place", "Vet", "id", "id", "kept_by")
+        listed = RelationshipMapping(
+            "LISTED", "Place", "Vet", "id", "name", "listed", source_constant="ada"
+        )
+        cypher.graphs["analyst"] = CypherLabelMap(
+            nodes={"Place": place, "Vet": vet},
+            relationships={**graph.relationships, "KEPT_BY": kept, "LISTED": listed},
+        )
+        reads.execute("INSERT INTO pg.public.places VALUES (10, 'Leeds')")
+
+        async def walked(config: str) -> set[str]:
+            rows = await world(
+                "MATCH (p:Place {name: 'Leeds'}) "
+                f"CALL apoc.path.spanningTree(p, {config}) YIELD path RETURN path"
+            )
+            return {"-".join(_named(p)) for (p,) in rows}
+
+        # The place of id 10 is kept by the vet of id 10, who is ada.
+        assert await walked("{}") == {"Leeds", "Leeds-ada"}
+        one = "{relationshipFilter: 'LISTED>'}"
+        assert await walked(one) == {"Leeds", "Leeds-ada"}
+        with wildcards_within(frozenset({"maps"})):
+            assert await walked("{}") == {"Leeds"}
+            assert await walked("{relationshipFilter: 'KEPT_BY>'}") == {"Leeds", "Leeds-ada"}

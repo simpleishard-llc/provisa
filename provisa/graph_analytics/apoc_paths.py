@@ -36,6 +36,7 @@ from typing import Any
 from provisa.api.errors import ApiError
 from provisa.compiler import temp_tables
 from provisa.ephemeral import seam
+from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
 from provisa.graph_analytics import nodes
 from provisa.graph_analytics.path_values import path_of
 from provisa.graph_analytics.projection import caller_graph, configured, quoted, read
@@ -88,6 +89,8 @@ class Reading:
     walks: list[tuple[str | None, frozenset[str]]]
     nodes: dict[int, dict[str, Any]] = field(default_factory=dict)
     steps: dict[int, list[Step]] = field(default_factory=dict)
+    #: The labels of the nodes the call names.
+    named: set[str] = field(default_factory=set)
 
     async def begin(self, ids: Iterable[int]) -> None:
         """Read the nodes a call names; one that is no node the caller reads is refused."""
@@ -102,9 +105,23 @@ class Reading:
                     procedure=self.procedure,
                     id=i,
                 )
+        self.named |= {label for i in wanted for label in _read_under(self.nodes[i])}
 
-    def _ways(self, kind: str) -> set[str]:
-        return {way for name, ways in self.walks if name in (None, kind) for way in ways}
+    def _ways(self, graph: CypherLabelMap, rm: RelationshipMapping) -> set[str]:
+        """The ways ``rm`` is walked. A filter that names no type takes what a pattern's hop of no
+        type does: not a link of every row to one (HAS_TABLE), and only within the domains the
+        request's filter selects, or to a table the call names a node of (REQ-2376)."""
+        if graph.touches_parameterized(rm):
+            return set()
+        ends = {rm.source_label, rm.target_label}
+        named = frozenset(end for end in ends if graph.nodes[end].label in self.named)
+        untyped = not rm.constant_source and graph.wildcard_rel(rm, named)
+        return {
+            way
+            for name, ways in self.walks
+            if name == rm.rel_type or (name is None and untyped)
+            for way in ways
+        }
 
     async def expand(self, ids: Collection[int]) -> list[int]:
         """Read the steps out of each of ``ids``; the nodes they lead to that were not read
@@ -120,7 +137,7 @@ class Reading:
         either_way: set[str] = set()
         for rm in graph.relationships.values():
             ends = graph.nodes[rm.source_label].label, graph.nodes[rm.target_label].label
-            ways = self._ways(rm.rel_type)
+            ways = self._ways(graph, rm)
             if len(ways) == 2:
                 # One join declared from each end (SUBMITTED, SUBMITTED_BY) is one relationship
                 # to a walk that takes either way, as it is to a pattern's.
