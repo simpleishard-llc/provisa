@@ -316,7 +316,7 @@ class ReadingsMixin:  # REQ-345, REQ-347
 
 def _matches(join: dict) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """Whether ``join`` finds a row: its condition alone for one that reads no table
-    (_held_optional_end)."""
+    (_held_far_end)."""
     if join.get("one_row"):
         return exp.Coalesce(this=exp.paren(join["on"].copy()), expressions=[exp.false()])
     found = exp.select(exp.Literal.number(1)).from_(join["table"].copy())

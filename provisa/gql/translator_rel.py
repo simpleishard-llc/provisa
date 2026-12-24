@@ -33,6 +33,8 @@ from provisa.gql.ir import (
 from provisa.gql.label_map import NodeMapping, RelationshipMapping
 from provisa.gql.translator_helpers import (
     EitherWay,
+    WAY_FORWARD,
+    _both,
     _join_alias,
     is_bound,
     _is_bwd_for_candidate,
@@ -1031,10 +1033,11 @@ class _RelJoinMixin:  # mixin for _Translator
         if new_source:
             self._join_new_source(src_node, src_nm, clause, joins, joins_before)
         if held_target:
-            far = joins[-1] if joins else None
-            from_expr = self._held_far_end(rel, from_before, from_expr, joins, joins_before)
-            if matched is not None and far is not None:
-                matched = self._held_optional_end(rel, tgt_alias, far, joins, joins_before)
+            from_expr, held = self._held_far_end(
+                rel, tgt_alias, from_before, from_expr, joins, joins_before
+            )
+            if matched is not None and held is not None:
+                matched = held
         if matched is not None:
             self._chose_optional(matched)
         if alternation or id(candidates[0][0]) in self._alternation_types:
@@ -1069,59 +1072,51 @@ class _RelJoinMixin:  # mixin for _Translator
     def _held_far_end(
         self,
         rel: "RelPattern",
+        tgt_alias: str,
         from_before: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         from_expr: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         joins: "list[dict]",
         joins_before: int,
-    ) -> "exp.Expression | None":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    ) -> "tuple[exp.Expression | None, exp.Expression | None]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The hop just joined, whose far end the statement already holds (#303), with that end's
         table taken back out: its condition goes on the junction the hop joined (a junction-backed
-        relationship), on the statement's WHERE (a required one), or names where an OPTIONAL one
-        matched. The FROM the hop leaves."""
+        relationship) or on the statement's WHERE (a required one). An OPTIONAL one that joins no
+        table keeps a join of one row on its condition, which the OPTIONAL MATCH's WHERE
+        conditions and its other hops are matched whole with (REQ-345), as any join of it; matched
+        either way (either_way_joins), that join is the one of the directions it matched.
+
+        Returns the FROM the hop leaves, and where an OPTIONAL one matched (None for any other)."""
         if from_expr is not from_before:
             # The near end is the outer statement's row: the hop's first table became the FROM,
             # its condition the correlation. An FK hop's first table is the far end itself.
             if len(joins) == joins_before:
-                return from_before
+                return from_before, None
             far = joins.pop()
             self._lateral_conditions.append(far["on"])
-            return from_expr
-        far = joins.pop()
-        if len(joins) > joins_before:
-            junction = joins[-1]
-            junction["on"] = exp.And(this=junction["on"], expression=far["on"])
-            if far["join_type"] == "LEFT" and rel.variable:
-                self._rel_var_matched[rel.variable] = far["on"]
-        elif far["join_type"] == "LEFT":
-            if rel.variable:
-                self._rel_var_matched[rel.variable] = far["on"]
-        else:
+            return from_expr, None
+        hop = joins[joins_before:]
+        del joins[joins_before:]
+        far = hop[-1]
+        optional = far["join_type"] == "LEFT"
+        matched: exp.Expression | None = None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        if far.get("junction_alias") is not None:
+            junction = hop[0]
+            joins.append({**junction, "on": _both(junction["on"], far["on"])})
+            matched = far["on"] if optional else None
+        elif not optional:
             self._held_end_conditions.append(far["on"])
-        return from_expr
-
-    def _held_optional_end(
-        self,
-        rel: "RelPattern",
-        tgt_alias: str,
-        far: dict,
-        joins: "list[dict]",
-        joins_before: int,
-    ) -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """Where an OPTIONAL hop several relationships serve, to a node the statement holds,
-        matched: where its junction's row is one between the two nodes (``far``, the far end's
-        join _held_far_end took out), or, for one that joins no table, where a join of one row on
-        its condition found that row -- a join the OPTIONAL MATCH's WHERE conditions, and each
-        other relationship's reading tells its own rows by."""
-        if len(joins) > joins_before:
-            return far["on"]
-        held = f"{self._hop_name(rel, tgt_alias)}__held"
-        one = exp.select(exp.alias_(exp.Literal.number(1), "_one"))
-        table = exp.alias_(exp.Subquery(this=one), alias=held, table=True)
-        joins.append({"table": table, "on": far["on"], "join_type": "LEFT", "one_row": True})
-        matched = is_bound(held, "_one")
-        if rel.variable:
+        elif len(hop) > 1:
+            joins.append(far)
+            matched = is_bound(f"{self._hop_name(rel, tgt_alias)}__way", WAY_FORWARD)
+        else:
+            held = f"{self._hop_name(rel, tgt_alias)}__held"
+            one = exp.select(exp.alias_(exp.Literal.number(1), "_one"))
+            table = exp.alias_(exp.Subquery(this=one), alias=held, table=True)
+            joins.append({"table": table, "on": far["on"], "join_type": "LEFT", "one_row": True})
+            matched = is_bound(held, "_one")
+        if matched is not None and rel.variable:
             self._rel_var_matched[rel.variable] = matched
-        return matched
+        return from_expr, matched
 
     def _one_join_per_junction(self, candidates: "list[tuple]") -> "list[tuple]":
         """An untyped hop's candidates, the types that are rows of one junction (told apart by its

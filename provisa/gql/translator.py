@@ -94,6 +94,8 @@ from provisa.gql.translator_helpers import (
     _properties_of,
     _required_properties,
     _fold_where_into_optional_joins,
+    is_bound,
+    _optional_step_holds_earlier,
     _optional_step_matches_whole,
     _node_table_expr,
     _clause_vars,
@@ -819,8 +821,15 @@ def _and(
     return exp.And(this=left, expression=right)
 
 
+def _is_node_alone(clause: MatchClause) -> bool:
+    """Whether ``clause``'s pattern is one named node and no relationship."""
+    pattern = clause.pattern
+    return isinstance(pattern, PathPattern) and not pattern.rels and bool(pattern.nodes[0].variable)
+
+
 def _steps_where(
     steps: list,
+    carried: set[str],
 ) -> _StageWheres:
     """A segment's MATCH steps' WHEREs, each its own clause's, as openCypher scopes it (REQ-345).
     A WHERE after a MATCH filters the rows: those WHEREs ANDed, none dropped for another, returned
@@ -828,10 +837,12 @@ def _steps_where(
     whatever it names: returned with the variables the OPTIONAL MATCH introduces, whose join it
     conditions (_fold_where_into_optional_joins). Every OPTIONAL MATCH is returned, with its WHERE
     or None and the places of its patterns among the segment's: its pattern -- every
-    comma-separated part of it -- matches whole or not at all (_optional_step_matches_whole)."""
+    comma-separated part of it -- matches whole or not at all (_optional_step_matches_whole). One
+    of nodes the statement holds already (``carried``: those a WITH carries) binds nothing whether
+    its WHERE holds or not, so its WHERE is left out."""
     required: list[CypherExpr] = []
     optional: list[tuple[set[str], WhereClause | None, range]] = []
-    seen: set[str] = set()
+    seen: set[str] = set(carried)
     read = 0
     for step in steps:
         new: set[str] = set()
@@ -842,7 +853,8 @@ def _steps_where(
             new |= mine - seen
             seen |= mine
         if step.matches and step.matches[-1].optional:
-            optional.append((new, step.where, clauses))
+            binds = new or any(not _is_node_alone(m) for m in step.matches)
+            optional.append((new, step.where if binds else None, clauses))
         elif step.where is not None:
             required.append(step.where.expression)
     if not required:
@@ -1128,7 +1140,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         all_matches = [
             _from_carried(m, self._cte_sources) for step in match_steps for m in step.matches
         ]
-        stage_where = _steps_where(match_steps)
+        stage_where = _steps_where(match_steps, self._cte_sources)
         self._held_end_conditions = []
         if all_matches:
             self._stage_where = stage_where[0]
@@ -1380,11 +1392,16 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         Returns (from_clause, joins, all_matches, its WHEREs as _steps_where gives them).
         """
         if self._ast.parts is not None:
-            return self._read_parts(self._ast.parts), [], [], _steps_where(final_match_steps)
+            return (
+                self._read_parts(self._ast.parts),
+                [],
+                [],
+                _steps_where(final_match_steps, self._cte_sources),
+            )
         all_matches = [
             _from_carried(m, self._cte_sources) for step in final_match_steps for m in step.matches
         ]
-        stage_where = _steps_where(final_match_steps)
+        stage_where = _steps_where(final_match_steps, self._cte_sources)
 
         if not all_matches and not final_unwinds and cte_defs:
             last_cte_name = cte_defs[-1][0]
@@ -1438,11 +1455,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         where_expr = self._build_where(required)
         picked: list[tuple[range, set[str]]] = []
         for step_vars, owned, clauses in optional_wheres:
+            # Every join of it, named by the pattern or not (a junction's, an unnamed node's).
             step_vars = self._step_aliases(step_vars)
+            step_vars |= {a for c in clauses for a in self._clause_aliases[c]}
             if any(c in self._optional_picks for c in clauses):
-                # Every join of it, named by the pattern or not.
-                step_vars |= {a for c in clauses for a in self._clause_aliases[c]}
                 picked.append((clauses, step_vars))
+            joins = _optional_step_holds_earlier(joins, step_vars)
             if owned is not None:
                 joins, kept = _fold_where_into_optional_joins(
                     self._lower_where(owned), step_vars, joins
@@ -2282,19 +2300,31 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         return None
 
     def _build_standalone_node_join(self, fv: "str | None", clause: MatchClause) -> "dict | None":
-        """Build a JOIN dict for a standalone node (no relationships) in a non-first clause."""
+        """Build a JOIN dict for a standalone node (no relationships) in a non-first clause.
+        ``bound``: where it found a row, which its condition, TRUE under an OPTIONAL MATCH, does
+        not tell (_optional_step_holds_earlier)."""
         if not fv or fv in self._cte_sources:
             return None
         join_type = "LEFT" if clause.optional else "CROSS"
         on_clause = exp.true() if join_type == "LEFT" else None
         if fv in self._domain_nodes:
             join_table = self._build_domain_union(fv, self._domain_nodes[fv])
-            return {"table": join_table, "on": on_clause, "join_type": join_type}
+            return {
+                "table": join_table,
+                "on": on_clause,
+                "join_type": join_type,
+                "bound": is_bound(fv, "__label"),
+            }
         if fv in self._var_table and self._var_table[fv][1]:
             nm = self._var_table[fv][1]
             assert nm is not None
             join_table = _node_table_expr(nm, fv)
-            return {"table": join_table, "on": on_clause, "join_type": join_type}
+            return {
+                "table": join_table,
+                "on": on_clause,
+                "join_type": join_type,
+                "bound": is_bound(fv, nm.id_column),
+            }
         return None
 
     def _temporal_context(self) -> "TranslatorExprContext":

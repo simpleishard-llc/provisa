@@ -33,7 +33,7 @@ RelEndpoints = tuple[str, NodeMapping, str, NodeMapping, bool]
 
 
 #: The column of either_way_joins' directions table: true for the forward direction.
-_WAY_FORWARD = "forward"
+WAY_FORWARD = "forward"
 
 #: Where a relationship matched either way (either_way_joins) matched forward, and backward.
 EitherWay = tuple["exp.Expression", "exp.Expression"]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -64,13 +64,13 @@ def either_way_joins(
         (fwd,), (bwd,) = forward, backward
         # Unquoted as the table's alias is, so a mixed-case alias names it on every engine.
         way = exp.Column(
-            this=exp.to_identifier(_WAY_FORWARD, quoted=True), table=exp.to_identifier(way_alias)
+            this=exp.to_identifier(WAY_FORWARD, quoted=True), table=exp.to_identifier(way_alias)
         )
         ways = exp.Values(
             expressions=[exp.Tuple(expressions=[exp.true()]), exp.Tuple(expressions=[exp.false()])],
             alias=exp.TableAlias(
                 this=exp.to_identifier(way_alias),
-                columns=[exp.to_identifier(_WAY_FORWARD, quoted=True)],
+                columns=[exp.to_identifier(WAY_FORWARD, quoted=True)],
             ),
         )
         way_join = {
@@ -669,7 +669,7 @@ def _fold_where_into_optional_joins(
     joins: "list[dict]",
 ) -> "tuple[list[dict], exp.Expression | None]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """An OPTIONAL MATCH's own WHERE in the ON of the last LEFT JOIN the match introduces
-    (``step_vars``: its variables not bound before it). openCypher scopes the WHERE to the match,
+    (``step_vars``: the aliases of its joins). openCypher scopes the WHERE to the match,
     so every conjunct conditions it, whatever it names, and none removes a row (REQ-345): as a
     global WHERE it would turn the LEFT JOIN into an inner one. A ``_nf_`` condition stays in the
     WHERE, where nf_extractor strips it before the SQL runs.
@@ -681,17 +681,6 @@ def _fold_where_into_optional_joins(
         for i, join in enumerate(joins)
         if join["join_type"] == "LEFT" and (alias := _join_alias(join["table"])) in step_vars
     }
-    if not order:
-        # A hop between two nodes bound before it introduces only its relationship, joined by
-        # its junction (via_alias_for): that join is the match's, which its WHERE conditions.
-        order = {
-            alias: i
-            for i, join in enumerate(joins)
-            if join["join_type"] == "LEFT"
-            and (alias := _join_alias(join["table"])) is not None
-            and alias.endswith("__via")
-            and alias[: -len("__via")] in step_vars
-        }
     if not order:
         # The OPTIONAL MATCH is the statement's FROM, not a join: there is no join to condition,
         # so its WHERE filters its own rows, as it always has here.
@@ -726,62 +715,71 @@ def _fold_where_into_optional_joins(
             modified.append({**join, "on": new_on})
         else:
             modified.append(join)
-    return _one_join_per_junction_row(modified, set(by_target)), remaining
+    return modified, remaining
+
+
+def _step_span(joins: "list[dict]", step_vars: "set[str]") -> list[int]:
+    """The places of an OPTIONAL MATCH's joins (``step_vars``: their aliases) among ``joins``."""
+    return [
+        i
+        for i, join in enumerate(joins)
+        if join["join_type"] == "LEFT" and _join_alias(join["table"]) in step_vars
+    ]
+
+
+def _optional_step_holds_earlier(joins: "list[dict]", step_vars: "set[str]") -> "list[dict]":
+    """An OPTIONAL MATCH's joins, each matching only where the ones before it did (REQ-345). A hop
+    from a node the match itself binds does so by its own condition, null where that node is; one
+    that reads none of the match's earlier joins (a comma-separated part from a node bound before
+    the match) takes the condition of the join before it. The other half of matching whole:
+    _optional_step_matches_whole holds what comes after a join. Read before the match's WHERE is
+    folded in (_fold_where_into_optional_joins), which may name an earlier join and hold on its
+    nulls."""
+    out = list(joins)
+    earlier: set[str | None] = set()
+    before: dict | None = None
+    for i in _step_span(joins, step_vars):
+        join = out[i]
+        if before is not None and not earlier & {c.table for c in join["on"].find_all(exp.Column)}:
+            held = before.get("bound", before["on"]).copy()
+            on = held if _always(join["on"]) else _both(join["on"], held)
+            join = out[i] = {**join, "on": on}
+        earlier.add(_join_alias(join["table"]))
+        before = join
+    return out
+
+
+def _always(on: "exp.Expression | None") -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Whether a join's condition holds for every row: none, or TRUE."""
+    return on is None or (isinstance(on, exp.Boolean) and on.this is True)
 
 
 def _optional_step_matches_whole(joins: "list[dict]", step_vars: "set[str]") -> "list[dict]":
     """An OPTIONAL MATCH's pattern -- each of its hops and comma-separated parts, and its own WHERE
     -- matches whole or not at all: where only part of it matches, every variable it introduces is
     null (REQ-345). As plain LEFT JOINs a row would keep the hops that matched beside nulls for the
-    rest. Each of the match's joins but the last holds the next as an EXISTS, built from the last
-    back, so a join matches only where all of the pattern after it does."""
-    span = [
-        i
-        for i, join in enumerate(joins)
-        if join["join_type"] == "LEFT" and _join_alias(join["table"]) in step_vars
-    ]
+    rest. ``step_vars`` is the aliases of all its joins, one no variable names (a junction's)
+    among them: a junction row whose far node, or a later hop, does not match is no row. Each of
+    the match's joins but the last holds the next as an EXISTS, built from the last back, so a
+    join matches only where all of the pattern after it does."""
+    span = _step_span(joins, step_vars)
     if len(span) < 2:
         return joins
     out = list(joins)
     for k in range(span[-1] - 1, span[0] - 1, -1):
         after = out[k + 1]
-        rest = exp.select(exp.Literal.number(1)).from_(after["table"].copy())
-        if after["on"] is not None:
-            rest = rest.where(after["on"].copy())
         on = out[k]["on"]
-        whole = exp.Exists(this=rest)
-        if on is None or (isinstance(on, exp.Boolean) and on.this is True):
+        if after.get("one_row"):
+            whole = after["on"].copy()  # it reads no table: its condition alone
+        else:
+            rest = exp.select(exp.Literal.number(1)).from_(after["table"].copy())
+            if after["on"] is not None:
+                rest = rest.where(after["on"].copy())
+            whole = exp.Exists(this=rest)
+        if _always(on):
             out[k] = {**out[k], "on": whole}
         else:
             out[k] = {**out[k], "on": _both(on, whole)}
-    return out
-
-
-def _one_join_per_junction_row(joins: "list[dict]", constrained: "set[str]") -> "list[dict]":
-    """An optional junction-backed relationship constrained at its far end matches a junction
-    row only where its far node meets the condition: the junction's join holds the far join as an
-    EXISTS. As two plain LEFT JOINs, a junction row whose far node the condition refuses would
-    stay, beside a null node, where the pattern has no match."""
-    out: list[dict] = []
-    for join in joins:
-        via = join.get("junction_alias")
-        alias = _join_alias(join["table"])
-        if (
-            via is not None
-            and alias in constrained
-            and join["join_type"] == "LEFT"
-            and out
-            and _join_alias(out[-1]["table"]) == via
-            and out[-1]["join_type"] == "LEFT"
-        ):
-            far = exp.Exists(
-                this=exp.select(exp.Literal.number(1))
-                .from_(join["table"].copy())
-                .where(join["on"].copy())
-            )
-            junction = out[-1]
-            out[-1] = {**junction, "on": _both(junction["on"], far)}
-        out.append(join)
     return out
 
 
