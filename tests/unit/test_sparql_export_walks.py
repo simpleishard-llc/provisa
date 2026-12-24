@@ -238,7 +238,10 @@ def con() -> duckdb.DuckDBPyConnection:
     term 2 is the class of table 11 and term 1 of table 12; products p1 and p2 hold tables 10 and
     11; terms 1 and 6 are in pets, 2 and 3 in sales. Term 9 is a column of tables 13 to 16: 14 is
     parameterized, 15 a view passing every column through, 16 a view computing the column term 10
-    is and passing term 9's through; term 11 is the class of all four, and p3 holds 13 to 15."""
+    is and passing term 9's through; term 11 is the class of all four, and p3 holds 13 to 15. Term 12
+    is a column of tables 17 to 19, each the one table of its product (p4 to p6): 17 a view that
+    passes the column through and computes another, 18 a view passing it through, 19 parameterized;
+    term 13 is the class of 18 and 19."""
     c = duckdb.connect()
     c.execute("ATTACH ':memory:' AS pg")
     c.execute("CREATE SCHEMA pg.ontology")
