@@ -214,7 +214,6 @@
     "impactTablesLost_other": "Agents lose their path to {{count}} tables.",
     "impactNone": "No term's grounding changes, and agents reach the same tables.",
     "impactLoading": "Working out what this changes…",
-    "stewardshipOnHealth": "The stewardship summary is on Context Health",
     "stewardshipTitle": "Stewardship summary",
     "agentVisibleTitle": "Terms agents can see",
     "waitingTitle": "One approval from reaching data",
