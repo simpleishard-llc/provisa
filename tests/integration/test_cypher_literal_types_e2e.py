@@ -11,16 +11,17 @@
 """Integration: a Cypher filter compares a column to a value of the value's own type (issue #130).
 
 The same table — an integer key, a double, a boolean, a string and a nullable string — is reached
-on both routes a single-source statement can take, through a real isolated server (DuckDB engine,
+on each route a single-source statement can take, through a real isolated server (DuckDB engine,
 SQLite control plane):
 
 * **DIRECT** — the table lives in the stack's Postgres, so the statement runs on the source's own
   driver. Postgres has no ``integer = text`` operator: a literal or parameter the translator had
   cast to TEXT is refused here.
-* **ENGINE** — the table lives in a SQLite file the DuckDB engine attaches, so the statement runs
-  in DuckDB.
+* **DIRECT, from a file** — the table lives in a SQLite file, which SQLite reads (REQ-1660).
+* **ENGINE** — the file declares the column every read answers CLOB, a type the DuckDB engine reads,
+  so the statement runs in DuckDB.
 
-Every literal kind and every bound parameter must select the same rows on both.
+Every literal kind and every bound parameter must select the same rows on each.
 """
 
 # Requirements: REQ-345, REQ-352
@@ -30,6 +31,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
+import time
 from pathlib import Path
 
 import httpx
@@ -127,13 +129,13 @@ def _drop_postgres_table() -> None:
         conn.execute(f"DROP TABLE IF EXISTS {_TABLE}")
 
 
-def _sqlite_source(directory: Path) -> dict:
+def _sqlite_source(directory: Path, named: str) -> dict:
     """The table in a SQLite file; returns the source that reaches it."""
     path = directory / "literal_types.sqlite"
     conn = sqlite3.connect(path)
     conn.execute(
         f"CREATE TABLE {_TABLE} (id INTEGER PRIMARY KEY, score DOUBLE, active BOOLEAN, "
-        "name TEXT, note TEXT)"
+        f"name {named}, note TEXT)"
     )
     conn.executemany(f"INSERT INTO {_TABLE} VALUES (?, ?, ?, ?, ?)", _ROWS)
     conn.commit()
@@ -141,7 +143,7 @@ def _sqlite_source(directory: Path) -> dict:
     return {"id": "lit-sqlite", "type": "sqlite", "path": str(path)}
 
 
-@pytest.fixture(scope="module", params=["direct-postgres", "engine-duckdb"])
+@pytest.fixture(scope="module", params=["direct-postgres", "direct-sqlite", "engine-duckdb"])
 def server(request):
     from tests.integration.isolated_server import IsolatedServer
 
@@ -151,7 +153,8 @@ def server(request):
     if on_postgres:
         config = _config(_postgres_source(), "public")
     else:
-        config = _config(_sqlite_source(directory), "default")
+        named = "TEXT" if request.param == "direct-sqlite" else "CLOB"
+        config = _config(_sqlite_source(directory, named), "default")
     config_path = directory / "config.yaml"
     config_path.write_text(yaml.safe_dump(config))
     srv = IsolatedServer(
@@ -183,6 +186,33 @@ def _names(server, predicate: str, params: dict | None = None) -> list[str]:
     )
     assert response.status_code == 200, response.text
     return [row["name"] for row in response.json()["rows"]]
+
+
+def _newest_route(server) -> str | None:
+    import sqlalchemy as sa
+
+    from provisa.core.database import create_engine_from_url
+
+    engine = create_engine_from_url(server.plane.url)
+    try:
+        with engine.connect() as conn:
+            log = f"org_{server.org_id}.query_audit_log"
+            return conn.execute(
+                sa.text(f"SELECT route FROM {log} ORDER BY id DESC LIMIT 1")
+            ).scalar()  # noqa: S608
+    finally:
+        engine.dispose()
+
+
+def test_each_server_is_read_by_the_route_it_is_named_for(server):
+    """First of the module: a file's declared types are read once the server is up, and its reads
+    are the engine's until then (REQ-1660)."""
+    expected = "direct" if "direct" in server.org_id else "engine"
+    deadline = time.monotonic() + 60
+    while (route := _newest_route(server)) != expected and time.monotonic() < deadline:
+        assert _names(server, "t.active = true") == ["seven"]
+        time.sleep(1)
+    assert route == expected
 
 
 @pytest.mark.parametrize(
