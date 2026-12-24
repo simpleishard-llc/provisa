@@ -65,11 +65,6 @@ from provisa.ephemeral import store
 log = logging.getLogger(__name__)
 
 
-#: How stale a session's last-use mark may be before a read renews it. Its retention is counted
-#: in days, so a read need not write the mark each time -- it then reads the row and nothing else.
-_USE_MARKED_EVERY = timedelta(hours=1)
-
-
 def session_id(user_id: str) -> str:
     """The principal's graph session id: its store schema is the same on every statement. Hex,
     as every session's id is: a session's store schema is known by it
@@ -413,7 +408,7 @@ async def _read_in(state: Any, user_id: str, held: cache.Held) -> AsyncGenerator
     """The session ``held`` holds (:func:`_unlocked`), bound for one statement with no write
     clause; its last-use mark renewed first when stale, as the locked read renews it."""
     now = datetime.now(UTC)
-    if held.used_at < now - _USE_MARKED_EVERY:
+    if held.used_at < now - cache.USE_MARKED_EVERY:
         async with state.tenant_db.acquire() as conn:
             await conn.execute_core(
                 update(rows).where(rows.c.user_id == user_id).values(used_at=now)
@@ -533,7 +528,7 @@ async def _locked(
         if failure is not None:
             raise failure
         now = datetime.now(UTC)
-        if not held.changed and row.used_at < now - _USE_MARKED_EVERY:
+        if not held.changed and row.used_at < now - cache.USE_MARKED_EVERY:
             # A read is a use too, marked after its shared lock is let go: readers holding it
             # together would each wait on the others' to write the mark.
             await conn.execute_core(
