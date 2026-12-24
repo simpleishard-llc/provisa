@@ -275,8 +275,7 @@ export function ProposalsTable({
     }
     return lines;
   };
-  // The Check cell, drawn on a row that can be accepted; its reason is the badge's hint.
-  const checkLabel = (p: RunProposal) => (p.acceptable ? t(`proposalsTable.check.${p.check}`) : "");
+  // What the Check badge of a row that can be accepted says on hover.
   const checkReason = (p: RunProposal) =>
     [...checkLines(p), ...(p.measure ? measureLines(p.measure, t) : [])].join(" ");
   const measured = (p: RunProposal) =>
@@ -299,7 +298,6 @@ export function ProposalsTable({
   // a number not given, never 0.
   const filterCols: FilterCol[] = [
     { key: "score", label: t("proposalsTable.colScore"), kind: "number", cell: scorePercent },
-    { key: "check", label: t("proposalsTable.colCheck"), kind: "text", cell: checkLabel },
     {
       key: "key_match",
       label: t("proposalsTable.colKeyMatch"),
@@ -580,22 +578,23 @@ export function ProposalsTable({
                       )}
                     </Table.Td>
                     <Table.Td data-testid={`proposal-score-${p.id}`}>
-                      {p.score === null ? "" : `${percent(p.score)}%`}
-                    </Table.Td>
-                    <Table.Td data-testid={`proposal-check-${p.id}`}>
-                      {p.acceptable && (
-                        <Tip text={checkReason(p)}>
-                          <Badge
-                            size="xs"
-                            color={CHECK_COLOR[p.check]}
-                            variant="light"
-                            tabIndex={0}
-                            style={{ flexShrink: 0 }}
-                          >
-                            {checkLabel(p)}
-                          </Badge>
-                        </Tip>
-                      )}
+                      <Group gap={6} wrap="nowrap">
+                        {p.score === null ? "" : `${percent(p.score)}%`}
+                        {p.acceptable && (
+                          <Tip text={checkReason(p)}>
+                            <Badge
+                              size="xs"
+                              color={CHECK_COLOR[p.check]}
+                              variant="light"
+                              tabIndex={0}
+                              style={{ flexShrink: 0 }}
+                              data-testid={`proposal-check-${p.id}`}
+                            >
+                              {t(`proposalsTable.check.${p.check}`)}
+                            </Badge>
+                          </Tip>
+                        )}
+                      </Group>
                     </Table.Td>
                     <Table.Td data-testid={`proposal-key-match-${p.id}`}>
                       {p.key_match === null ? "" : `${percent(p.key_match)}%`}

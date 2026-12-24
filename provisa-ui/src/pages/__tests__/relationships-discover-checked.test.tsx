@@ -13,7 +13,7 @@
 // checked, does not start ticked and says why, however strong its Score.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import type { DiscoveryScope, MeasuredSide, PairMeasure, RunProposal } from "../../api/admin";
 import {
   REPORT,
@@ -165,8 +165,7 @@ async function ended(proposals: RunProposal[] = ALL) {
 
 /** What hovering a row's check badge says. */
 async function hint(id: number): Promise<string | null> {
-  const badge = screen.getByTestId(`proposal-check-${id}`).firstElementChild as HTMLElement;
-  fireEvent.mouseEnter(badge);
+  fireEvent.mouseOver(screen.getByTestId(`proposal-check-${id}`));
   return (await screen.findByRole("tooltip", {}, SLOW)).textContent;
 }
 
@@ -188,13 +187,12 @@ describe("what starts selected has been checked against the data", () => {
     expect(applyButton()).toHaveTextContent("Accept 1");
   });
 
-  it("badges each row's check in the cell beside its Score", async () => {
+  it("badges each row's check beside its Score", async () => {
     await ended();
     for (const p of ALL) {
-      const cell = screen.getByTestId(`proposal-check-${p.id}`);
-      expect(cell.previousElementSibling).toBe(screen.getByTestId(`proposal-score-${p.id}`));
+      const score = within(screen.getByTestId(`proposal-score-${p.id}`));
       const label = { passed: "Passed", failed: "Failed", not_checked: "Not checked" }[p.check];
-      expect(cell.textContent, String(p.id)).toBe(label);
+      expect(score.getByTestId(`proposal-check-${p.id}`).textContent, String(p.id)).toBe(label);
     }
   });
 

@@ -6810,7 +6810,6 @@
   "it/proposalsTable.json::proposalsTable.threshold": "Tick from",
   "it/proposalsTable.json::proposalsTable.thresholdHint": "Your own threshold, kept for your next runs.",
   "it/proposalsTable.json::proposalsTable.twoDimensions": "Its columns already join two different shared dimensions, so it cannot be accepted.",
-  "it/proposalsTable.json::proposalsTable.colCheck": "Check",
   "it/proposalsTable.json::proposalsTable.check.passed": "Passed",
   "it/proposalsTable.json::proposalsTable.check.failed": "Failed",
   "it/proposalsTable.json::proposalsTable.check.not_checked": "Not checked",

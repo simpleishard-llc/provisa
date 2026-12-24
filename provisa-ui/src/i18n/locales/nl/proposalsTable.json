@@ -2,7 +2,6 @@
   "proposalsTable": {
     "intro": "Vink het eerste vakje van een rij aan om die bij toepassen te accepteren, of 'Nooit voorstellen' zodat die nooit meer wordt voorgesteld. Rijen met een score van minstens de drempel waarvan de waarden de controle op de gegevens hebben doorstaan, beginnen aangevinkt om te accepteren, tenzij alleen een sleutelovereenkomst ze scoort of ze waarschijnlijk toeval zijn. Een rij zonder aangevinkt vakje blijft onbeslist.",
     "colScore": "Score",
-    "colCheck": "Controle",
     "colKeyMatch": "Sleutelovereenkomst",
     "colConfidence": "Betrouwbaarheid",
     "colJev": "Jev",

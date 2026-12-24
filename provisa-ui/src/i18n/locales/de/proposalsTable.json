@@ -2,7 +2,6 @@
   "proposalsTable": {
     "intro": "Markieren Sie das erste Kästchen einer Zeile, um sie beim Anwenden zu akzeptieren, oder „Nie vorschlagen“, damit sie nie wieder vorgeschlagen wird. Zeilen, deren Bewertung mindestens den Schwellenwert erreicht und deren Werte die Prüfung an den Daten bestanden haben, sind anfangs zum Akzeptieren markiert, außer wenn nur eine Schlüsselübereinstimmung sie bewertet oder sie wahrscheinlich ein Zufall sind. Eine Zeile ohne markiertes Kästchen bleibt unentschieden.",
     "colScore": "Bewertung",
-    "colCheck": "Prüfung",
     "colKeyMatch": "Schlüsselübereinstimmung",
     "colConfidence": "Konfidenz",
     "colJev": "Jev",
