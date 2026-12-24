@@ -22,10 +22,14 @@ the same reads over HTTP:
   (a request with a ``baggage`` header is always Python's). Before a cell is timed, its answer's
   rows are counted and what answered it is read from the server: the engine's statements, the
   adapter's count.
-* ``profile``: py-spy with native frames on the DuckDB server under the same load, all samples and
-  then those holding the GIL. Each sample is given to a step (``STEPS``) by its innermost frame that
-  names one. A step's cost is its share of the samples times the CPU the matrix measured for the
-  worker's Python threads; what DuckDB's own threads used is read from /proc.
+* ``profile``: py-spy on the DuckDB server under the same load: the threads on a CPU, the one
+  holding the GIL, and every thread. Each sample on a request thread is given to a step
+  (``STEPS``) by its innermost frame that names one. A step's CPU is its share of the ``cpu``
+  samples times the CPU the matrix measured for the request threads (``thread_ms``), which has what
+  DuckDB's own threads used beside it. The frames are Python's: native ones need every thread
+  paused for each sample, which slows this server ten times, and the interpreter's own symbols are
+  stripped, so the two are not joined. What a DuckDB call does without the GIL is told by the
+  ``gil`` samples and by ``driver``.
 * ``driver``: inside the DuckDB server, on the engine's own open database, the statements the server
   itself last ran for each read: the product's call through the Python driver, that call made
   leaner in Python, and a Rust driver bound to the DuckDB library already loaded (``DRIVER``).
@@ -35,7 +39,8 @@ On Linux, from the repository's root, with py-spy on the PATH or in ~/.local/bin
 
     .venv/bin/python -m tests.perf.duckdb_engine_reads --out DIR [--rounds 2] [--parts matrix,...]
 
-Every figure is printed as JSON lines and as tables, and kept in DIR/results.json.
+Every figure is printed as one JSON line, and all are kept in DIR/results.json, with py-spy's stacks
+beside it.
 """
 
 # Requirements: REQ-2404
