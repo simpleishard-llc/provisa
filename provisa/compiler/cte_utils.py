@@ -225,8 +225,10 @@ def physical_tables(tree: exp.Expr) -> list[exp.Table]:
 def relations_of(statement: exp.Expr) -> list[exp.Expr]:
     """The relations ``statement`` itself reads or writes: its FROM and JOIN items, those inside a
     parenthesised group among them (:func:`_members`), and a write's target. None of those a query
-    nested in it reads."""
+    nested in it reads. The UPDATE or INSERT of a MERGE's WHEN names no relation: the MERGE does."""
     items: list[exp.Expr] = []
+    if isinstance(statement.parent, exp.When):
+        return items
     if isinstance(statement, (exp.Insert, exp.Update, exp.Delete, exp.Merge)):
         target = statement.this
         items.append(target.this if isinstance(target, exp.Schema) else target)
@@ -239,6 +241,37 @@ def relations_of(statement: exp.Expr) -> list[exp.Expr]:
     for item in using if isinstance(using, list) else [using] if using is not None else []:
         items += _members(item)
     return items + _joined(statement.args.get("joins"))
+
+
+def gives_columns(join: exp.Join) -> bool:
+    """Whether the relation ``join`` joins gives its query columns: that of a SEMI or ANTI join
+    gives none, by name or by ``*``, and only the join's own condition reads it."""
+    return (join.args.get("kind") or "").upper() not in ("SEMI", "ANTI")
+
+
+#: The statements that hold a FROM of their own: what an item of it may be read by ends at one.
+_STATEMENTS = (exp.Select, exp.SetOperation, exp.Insert, exp.Update, exp.Delete, exp.Merge)
+
+
+def shown_to(relation: exp.Expr, node: exp.Expr) -> bool:
+    """Whether ``node`` may read ``relation``, an item of a FROM around it, by name or by ``*``: not
+    where a join that gives no columns (:func:`gives_columns`) joins it and ``node`` stands outside
+    that join. The one rule for every step that decides which relation a name is read of."""
+    at = relation
+    while at.parent is not None and not isinstance(at, _STATEMENTS):
+        at = at.parent
+        if isinstance(at, exp.Join) and not gives_columns(at):
+            within: exp.Expr | None = node
+            while within is not None and within is not at:
+                within = within.parent
+            if within is None:
+                return False
+    return True
+
+
+def relations_starred(select: exp.Select) -> list[exp.Expr]:
+    """The relations a ``*`` of ``select`` stands for, and an unqualified name of its is read of."""
+    return [relation for relation in relations_of(select) if shown_to(relation, select)]
 
 
 def _joined(joins: list[exp.Join] | None) -> list[exp.Expr]:
@@ -296,7 +329,7 @@ def relations_around(column: exp.Column) -> Iterator[exp.Expr]:
     below: exp.Expr = column
     node = column.parent
     while node is not None:
-        yield from _in_scope(node, below, within)
+        yield from (item for item in _in_scope(node, below, within) if shown_to(item, column))
         within, below, node = below, node, node.parent
 
 
@@ -329,7 +362,7 @@ def _table_behind(relation: exp.Expr | None, name: str) -> exp.Table | None:
                 return None
             if read.table:
                 return table_read(read)
-            sole = relations_of(relation.this)
+            sole = relations_starred(relation.this)
             return _table_behind(sole[0], read.name) if len(sole) == 1 else None
     return None
 
@@ -391,7 +424,8 @@ def _gives(
     body = relation.this
     if isinstance(relation, (exp.Subquery, exp.CTE, exp.Lateral)):
         if isinstance(relation, exp.Subquery) and _is_a_group(body):
-            return _any_gives(_members(body), name, columns_of, read, any_case)
+            members = [member for member in _members(body) if shown_to(member, relation)]
+            return _any_gives(members, name, columns_of, read, any_case)
         if isinstance(body, exp.Query):
             return _query_gives(body, name, columns_of, read, any_case)
     return None
@@ -463,7 +497,7 @@ def _query_gives(
     given = [_names_one([p for p in select.expressions if not p.is_star], name, any_case)]
     for projection in starred:
         named = relation_named(projection) if isinstance(projection, exp.Column) else None
-        stood_for = [named] if isinstance(projection, exp.Column) else relations_of(select)
+        stood_for = [named] if isinstance(projection, exp.Column) else relations_starred(select)
         star = projection.this if isinstance(projection, exp.Column) else projection
         known = [relation for relation in stood_for if relation is not None]
         whole = known and not any(star.args.values())  # no ``* EXCLUDE``, no name unanswered
