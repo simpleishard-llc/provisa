@@ -77,3 +77,24 @@ def test_one_dump_writes_every_threads_stack_beside_the_tasks(capfd, caplog) -> 
     err = capfd.readouterr().err
     assert "Current thread" in err or "Thread 0x" in err
     assert "test_one_dump_writes_every_threads_stack_beside_the_tasks" in err
+
+
+def test_the_dump_leaves_out_no_thread_however_many_there_are(capfd) -> None:
+    """A stalled server has a thread per connection. The oldest threads (the main thread among them)
+    are in the dump whatever the number of threads started after them."""
+    release = threading.Event()
+    parked = [
+        threading.Thread(target=release.wait, name=f"parked-{i}", daemon=True) for i in range(150)
+    ]
+    for thread in parked:
+        thread.start()
+    try:
+        task_dump.dump_once()
+    finally:
+        release.set()
+        for thread in parked:
+            thread.join(5)
+    err = capfd.readouterr().err
+    assert "test_the_dump_leaves_out_no_thread_however_many_there_are" in err
+    missing = [t.name for t in parked if f"Thread 0x{t.ident:016x}" not in err]
+    assert missing == []
