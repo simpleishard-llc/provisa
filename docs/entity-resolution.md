@@ -38,6 +38,8 @@ ORDER BY a.id
 
 `source_ref` names the column a link was read from. The `match` condition keeps the links that made a record part of the entity, because the table also lists near matches that did not.
 
+The join is by value. If two accounts share a name but belong to different records, a join on the name returns both records for each account. Where a table has an identifier column that feeds the entity, join on that column instead, as Provisa's own relationship from the table to the hub does.
+
 All of these are ordinary governed tables. They follow your domain and table rights, and a value read from a source you may not see in full is withheld from you.
 
 ## How records match
@@ -82,7 +84,7 @@ Some things you may expect from an MDM are absent:
 
 - Matches are not approved one by one. The rules apply to every record at each refresh.
 - Nobody writes a master record by hand. Every golden value is read from a source and chosen by a rule.
-- `hub_key` is not a master id with a merge history. Provisa derives it from the record's own names and identifiers, so it stays the same while the value it came from does. When two records become one, the hub row that is no longer used is marked `retired`.
+- `hub_key` is not a master id with a merge history. Provisa derives it from the record's own names and identifiers, so it can change when records merge or a record gains a value. Join on it, but don't store it in another system as a permanent id. When two records become one, the hub row that is no longer used is marked `retired`.
 - Nothing is written back to your source systems.
 
 If you need those, run an MDM and let Provisa read it.
