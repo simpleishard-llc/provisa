@@ -50,6 +50,27 @@
     "noRole": "Aucun rôle n’est encore sélectionné. Reposez la question une fois vos rôles chargés.",
     "rowCount_one": "{{count}} ligne",
     "rowCount_many": "{{count}} de lignes",
-    "rowCount_other": "{{count}} lignes"
+    "rowCount_other": "{{count}} lignes",
+    "howTitle": "Comment cette réponse a été obtenue",
+    "howTables": "Tables utilisées",
+    "howJoins": "Jointures suivies",
+    "howNone": "Aucune",
+    "howJoinOther": "{{left}} et {{right}}, par une condition autre que l'égalité de colonnes",
+    "howSent": "Envoyé au modèle",
+    "howSentNames_one": "Votre question et le nom de {{count}} table",
+    "howSentNames_many": "Votre question et les noms de {{count}} de tables",
+    "howSentNames_other": "Votre question et les noms de {{count}} tables",
+    "howSentSchema_one": "Les colonnes et relations de {{count}} table",
+    "howSentSchema_many": "Les colonnes et relations de {{count}} de tables",
+    "howSentSchema_other": "Les colonnes et relations de {{count}} tables",
+    "howSentErrors_one": "L'erreur de {{count}} tentative précédente",
+    "howSentErrors_many": "Les erreurs de {{count}} de tentatives précédentes",
+    "howSentErrors_other": "Les erreurs de {{count}} tentatives précédentes",
+    "howSentNoRows": "Aucune donnée de ligne",
+    "howSentRunError": "Une tentative précédente a échoué à l'exécution. Son erreur peut citer une valeur de vos données.",
+    "howSecurity": "Sécurité au niveau des lignes",
+    "howNoRules": "Aucune règle de ligne pour {{role}} ne s'applique ici",
+    "howRules": "Des règles de ligne pour {{role}} s'appliquent ici",
+    "howRulesOn": "Des règles de ligne pour {{role}} s'appliquent à {{tables}}"
   }
 }

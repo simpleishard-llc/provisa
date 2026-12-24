@@ -49,6 +49,24 @@
     "jobFailed": "The question could not be answered",
     "noRole": "No role is selected yet. Ask again once your roles have loaded.",
     "rowCount_one": "{{count}} row",
-    "rowCount_other": "{{count}} rows"
+    "rowCount_other": "{{count}} rows",
+    "howTitle": "How this was answered",
+    "howTables": "Tables used",
+    "howJoins": "Joins followed",
+    "howNone": "None",
+    "howJoinOther": "{{left}} and {{right}}, by a condition other than equal columns",
+    "howSent": "Sent to the model",
+    "howSentNames_one": "Your question and the name of {{count}} table",
+    "howSentNames_other": "Your question and the names of {{count}} tables",
+    "howSentSchema_one": "The columns and relationships of {{count}} table",
+    "howSentSchema_other": "The columns and relationships of {{count}} tables",
+    "howSentErrors_one": "The error of {{count}} earlier attempt",
+    "howSentErrors_other": "The errors of {{count}} earlier attempts",
+    "howSentNoRows": "No row data",
+    "howSentRunError": "An earlier attempt failed as it ran. Its error can quote a value from your data.",
+    "howSecurity": "Row security",
+    "howNoRules": "No row rule for {{role}} applies here",
+    "howRules": "Row rules for {{role}} apply here",
+    "howRulesOn": "Row rules for {{role}} apply to {{tables}}"
   }
 }

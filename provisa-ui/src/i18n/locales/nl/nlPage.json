@@ -49,6 +49,24 @@
     "jobFailed": "De vraag kon niet worden beantwoord",
     "noRole": "Er is nog geen rol geselecteerd. Stel de vraag opnieuw zodra de rollen zijn geladen.",
     "rowCount_one": "{{count}} rij",
-    "rowCount_other": "{{count}} rijen"
+    "rowCount_other": "{{count}} rijen",
+    "howTitle": "Hoe dit is beantwoord",
+    "howTables": "Gebruikte tabellen",
+    "howJoins": "Gevolgde joins",
+    "howNone": "Geen",
+    "howJoinOther": "{{left}} en {{right}}, via een andere voorwaarde dan gelijke kolommen",
+    "howSent": "Naar het model verzonden",
+    "howSentNames_one": "Uw vraag en de naam van {{count}} tabel",
+    "howSentNames_other": "Uw vraag en de namen van {{count}} tabellen",
+    "howSentSchema_one": "De kolommen en relaties van {{count}} tabel",
+    "howSentSchema_other": "De kolommen en relaties van {{count}} tabellen",
+    "howSentErrors_one": "De fout van {{count}} eerdere poging",
+    "howSentErrors_other": "De fouten van {{count}} eerdere pogingen",
+    "howSentNoRows": "Geen rijgegevens",
+    "howSentRunError": "Een eerdere poging is mislukt tijdens het uitvoeren. De fout kan een waarde uit uw gegevens bevatten.",
+    "howSecurity": "Beveiliging op rijniveau",
+    "howNoRules": "Hier geldt geen rijregel voor {{role}}",
+    "howRules": "Hier gelden rijregels voor {{role}}",
+    "howRulesOn": "Rijregels voor {{role}} gelden voor {{tables}}"
   }
 }

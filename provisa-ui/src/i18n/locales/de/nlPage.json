@@ -49,6 +49,24 @@
     "jobFailed": "Die Frage konnte nicht beantwortet werden",
     "noRole": "Noch keine Rolle ausgewählt. Fragen Sie erneut, sobald Ihre Rollen geladen sind.",
     "rowCount_one": "{{count}} Zeile",
-    "rowCount_other": "{{count}} Zeilen"
+    "rowCount_other": "{{count}} Zeilen",
+    "howTitle": "So wurde diese Antwort ermittelt",
+    "howTables": "Verwendete Tabellen",
+    "howJoins": "Verwendete Joins",
+    "howNone": "Keine",
+    "howJoinOther": "{{left}} und {{right}}, über eine andere Bedingung als gleiche Spalten",
+    "howSent": "An das Modell gesendet",
+    "howSentNames_one": "Ihre Frage und der Name von {{count}} Tabelle",
+    "howSentNames_other": "Ihre Frage und die Namen von {{count}} Tabellen",
+    "howSentSchema_one": "Die Spalten und Beziehungen von {{count}} Tabelle",
+    "howSentSchema_other": "Die Spalten und Beziehungen von {{count}} Tabellen",
+    "howSentErrors_one": "Der Fehler von {{count}} früheren Versuch",
+    "howSentErrors_other": "Die Fehler von {{count}} früheren Versuchen",
+    "howSentNoRows": "Keine Zeilendaten",
+    "howSentRunError": "Ein früherer Versuch ist bei der Ausführung fehlgeschlagen. Sein Fehler kann einen Wert aus Ihren Daten enthalten.",
+    "howSecurity": "Sicherheit auf Zeilenebene",
+    "howNoRules": "Hier gilt keine Zeilenregel für {{role}}",
+    "howRules": "Hier gelten Zeilenregeln für {{role}}",
+    "howRulesOn": "Zeilenregeln für {{role}} gelten für {{tables}}"
   }
 }

@@ -49,6 +49,24 @@
     "jobFailed": "質問に回答できませんでした",
     "noRole": "ロールがまだ選択されていません。ロールの読み込みが終わってからもう一度質問してください。",
     "rowCount_one": "{{count}} 行",
-    "rowCount_other": "{{count}} 行"
+    "rowCount_other": "{{count}} 行",
+    "howTitle": "この回答の求め方",
+    "howTables": "使用したテーブル",
+    "howJoins": "使用した結合",
+    "howNone": "なし",
+    "howJoinOther": "{{left}} と {{right}}(列の一致以外の条件による)",
+    "howSent": "モデルに送信した内容",
+    "howSentNames_one": "質問と {{count}} 個のテーブルの名前",
+    "howSentNames_other": "質問と {{count}} 個のテーブルの名前",
+    "howSentSchema_one": "{{count}} 個のテーブルの列とリレーションシップ",
+    "howSentSchema_other": "{{count}} 個のテーブルの列とリレーションシップ",
+    "howSentErrors_one": "以前の試行 {{count}} 回のエラー",
+    "howSentErrors_other": "以前の試行 {{count}} 回のエラー",
+    "howSentNoRows": "行データは送信していません",
+    "howSentRunError": "以前の試行が実行時に失敗しました。そのエラーにはデータの値が含まれる場合があります。",
+    "howSecurity": "行レベルセキュリティ",
+    "howNoRules": "ここには {{role}} の行ルールは適用されていません",
+    "howRules": "ここには {{role}} の行ルールが適用されています",
+    "howRulesOn": "{{tables}} には {{role}} の行ルールが適用されています"
   }
 }

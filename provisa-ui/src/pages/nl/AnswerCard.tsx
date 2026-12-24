@@ -24,6 +24,7 @@ import {
   type ChartShape,
   type Rows,
 } from "./answer";
+import { HowAnswered } from "./HowAnswered";
 import { ResultTable } from "./ResultTable";
 
 /** The server's route names (its audit log's), in the reader's words. */
@@ -137,7 +138,6 @@ export function AnswerCard({ question, answer }: { question: string; answer: Ans
           </Tip>
         )}
       </Group>
-      {/* A row, so that How this was answered (REQ-2427 (5)) stands beside the answer. */}
       <div className="nl-answer__body">
         <div className="nl-answer__result">
           {answer.state === "working" && (
@@ -160,6 +160,9 @@ export function AnswerCard({ question, answer }: { question: string; answer: Ans
               <ResultTable result={answer.branch.result} />
             ))}
         </div>
+        {answer.state === "answered" && answer.branch.how && (
+          <HowAnswered how={answer.branch.how} />
+        )}
       </div>
     </Paper>
   );

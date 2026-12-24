@@ -50,6 +50,27 @@
     "noRole": "עדיין לא נבחר תפקיד. יש לשאול שוב לאחר טעינת התפקידים.",
     "rowCount_one": "שורה {{count}}",
     "rowCount_two": "{{count}} שורות",
-    "rowCount_other": "{{count}} שורות"
+    "rowCount_other": "{{count}} שורות",
+    "howTitle": "כיצד התקבלה התשובה",
+    "howTables": "טבלאות שנעשה בהן שימוש",
+    "howJoins": "צירופים שנעשה בהם שימוש",
+    "howNone": "ללא",
+    "howJoinOther": "{{left}} ו-{{right}}, לפי תנאי שאינו שוויון עמודות",
+    "howSent": "נשלח למודל",
+    "howSentNames_one": "השאלה שלך והשם של טבלה {{count}}",
+    "howSentNames_two": "השאלה שלך והשמות של {{count}} טבלאות",
+    "howSentNames_other": "השאלה שלך והשמות של {{count}} טבלאות",
+    "howSentSchema_one": "העמודות והקשרים של טבלה {{count}}",
+    "howSentSchema_two": "העמודות והקשרים של {{count}} טבלאות",
+    "howSentSchema_other": "העמודות והקשרים של {{count}} טבלאות",
+    "howSentErrors_one": "השגיאה של ניסיון קודם {{count}}",
+    "howSentErrors_two": "השגיאות של {{count}} ניסיונות קודמים",
+    "howSentErrors_other": "השגיאות של {{count}} ניסיונות קודמים",
+    "howSentNoRows": "ללא נתוני שורות",
+    "howSentRunError": "ניסיון קודם נכשל בזמן ההרצה. השגיאה שלו עשויה לצטט ערך מהנתונים שלך.",
+    "howSecurity": "אבטחה ברמת השורה",
+    "howNoRules": "אין כלל שורה עבור {{role}} שחל כאן",
+    "howRules": "כללי שורה עבור {{role}} חלים כאן",
+    "howRulesOn": "כללי שורה עבור {{role}} חלים על {{tables}}"
   }
 }

@@ -373,13 +373,20 @@ async def test_a_branch_says_how_long_its_query_ran_and_its_route(cached, route,
     from types import SimpleNamespace
 
     from provisa.api.rest import nl_router
+    from provisa.compiler.sql_types import CompilationContext
     from provisa.executor.result import QueryResult
     from provisa.transpiler.router import Route
+    from tests.helpers import stand_in_plan
 
     async def _batch(sql, role, state, *, deliver, buffered, answered):
         result = QueryResult(rows=[(1,)], column_names=["x"])
         result.cache_entry = object() if cached else None
-        answered(SimpleNamespace(route=Route.DIRECT), result)
+        plan = stand_in_plan(
+            route=Route.DIRECT,
+            ctx=CompilationContext(),
+            audit=SimpleNamespace(enforced={"row_filters": {}}),
+        )
+        answered(plan, result)
         return result
 
     monkeypatch.setattr("provisa.pgwire._pipeline.execute_sql_batch", _batch)
