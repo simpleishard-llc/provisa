@@ -175,6 +175,49 @@ def test_what_grew_lists_only_growth_when_more_shrank_than_grew(monkeypatch):
     assert kept and after["grew"] and all(g["size_diff"] > 0 for g in after["grew"])
 
 
+def _blocks(number: int) -> list[bytes]:
+    return [bytes(100) for _ in range(number)]
+
+
+def test_each_reading_of_what_grew_is_one_pass_over_the_traced_blocks(monkeypatch):
+    """Five passes a reading, two of them over the reading before it, were 88 s of a server of
+    765 MiB traced: 32 readings outlasted the leak loop's hour (run 51655053875)."""
+    passes: list[str] = []
+    for walk in ("_group_by", "filter_traces"):
+        real = getattr(tracemalloc.Snapshot, walk)
+
+        def _counted(self, *args, _real=real, _walk=walk):
+            passes.append(_walk)
+            return _real(self, *args)
+
+        monkeypatch.setattr(tracemalloc.Snapshot, walk, _counted)
+    last: list = []
+    tracemalloc.start(1)
+    try:
+        for _ in range(3):
+            leak_probe._grew(last, 5)
+    finally:
+        tracemalloc.stop()
+    assert len(passes) == 3, passes
+
+
+def test_a_reading_leaves_out_its_own_blocks_and_the_tracers():
+    last: list = []
+    tracemalloc.start(1)
+    try:
+        leak_probe._grew(last, 5)
+        kept = _blocks(1_000)
+        held, grew = leak_probe._grew(last, 1_000_000)
+    finally:
+        tracemalloc.stop()
+    here = [g for g in grew if g["site"].startswith(__file__)]
+    assert len(kept) == 1_000 and sum(g["count_diff"] for g in here) >= 1_000, grew
+    assert held >= sum(g["size_diff"] for g in here) >= 100_000
+    # What the first reading left for the second is no growth of the program.
+    own = (leak_probe.__file__, tracemalloc.__file__, "<unknown>")
+    assert not [g for g in grew if g["site"].startswith(own)]
+
+
 def test_a_kept_object_is_named_by_what_keeps_it():
     """REQ-2006: an org runtime no longer served is told with the chain that holds it."""
     from provisa.core import held_sizes

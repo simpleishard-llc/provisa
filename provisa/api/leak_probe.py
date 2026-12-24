@@ -50,34 +50,50 @@ def enabled() -> bool:
     return os.environ.get(ENV) == "1"
 
 
-def _grew(
-    last: list[tracemalloc.Snapshot], top: int, hold: bool = False
-) -> tuple[int, list[dict[str, Any]]]:
+#: What the program's allocations hold by site: its file and line -> bytes and blocks.
+_Sites = dict[tuple[str, int], tuple[int, int]]
+
+#: Whose blocks are the reading's, not the program's: the tracer's, and what is kept here of a
+#: reading for the next.
+_READERS = frozenset({tracemalloc.__file__, "<unknown>", __file__})
+
+
+def _sites() -> _Sites:
+    """What each site's allocations hold now, the reading's own blocks left out: counted, they
+    read as growth of the program. One pass over the blocks: a filter's own passes, and the
+    grouping again of the reading before, made a reading of a whole server 88 s, and the leak
+    loop's 32 readings outlasted its hour (run 51655053875)."""
+    found: _Sites = {}
+    for stat in tracemalloc.take_snapshot().statistics("lineno"):
+        site = stat.traceback[0]
+        if site.filename not in _READERS:
+            found[site.filename, site.lineno] = (stat.size, stat.count)
+    return found
+
+
+def _grew(last: list[_Sites], top: int, hold: bool = False) -> tuple[int, list[dict[str, Any]]]:
     """What the program's allocations hold now, and the ``top`` allocation sites that grew since
     ``last`` (none on the first call) -- in any module, a library's included: growth a library
-    holds for Provisa is Provisa's to find -- with ``last`` replaced by this snapshot unless
-    ``hold`` keeps it, so every held reading compares with the last one not held. Both leave
-    out tracemalloc's own blocks: the snapshot kept for the next call is as large as the number
-    of blocks traced, and counted it read as growth of the program."""
+    holds for Provisa is Provisa's to find -- with ``last`` replaced by this reading unless
+    ``hold`` keeps it, so every held reading compares with the last one not held."""
     gc.collect()
-    snapshot = tracemalloc.take_snapshot().filter_traces(
-        [tracemalloc.Filter(False, tracemalloc.__file__), tracemalloc.Filter(False, "<unknown>")]
-    )
-    held = sum(stat.size for stat in snapshot.statistics("filename"))
+    now = _sites()
+    held = sum(size for size, _count in now.values())
     grew: list[dict[str, Any]] = []
     if last:
         # Growth only, then the top: the largest changes were often shrinks, which left none.
-        growing = [stat for stat in snapshot.compare_to(last[0], "lineno") if stat.size_diff > 0]
+        growing = []
+        for site, (size, count) in now.items():
+            was_size, was_count = last[0].get(site, (0, 0))
+            if size > was_size:
+                growing.append((size - was_size, count - was_count, site))
+        growing.sort(reverse=True)
         grew = [
-            {
-                "site": str(stat.traceback[0]),
-                "size_diff": stat.size_diff,
-                "count_diff": stat.count_diff,
-            }
-            for stat in growing[:top]
+            {"site": f"{filename}:{line}", "size_diff": size, "count_diff": count}
+            for size, count, (filename, line) in growing[:top]
         ]
     if not (hold and last):
-        last[:] = [snapshot]
+        last[:] = [now]
     return held, grew
 
 
@@ -408,7 +424,7 @@ def mount(app: Any) -> None:
     from provisa.core.org_forget import sizes
     from provisa.core.sync_pool import pools
 
-    last: list[tracemalloc.Snapshot] = []
+    last: list[_Sites] = []
     marked: set[int] = set()
     # One thread of the probe's own, there from its first call on: work handed to the loop's
     # default executor started threads of its own, read as the process's growth.
