@@ -14,10 +14,10 @@
     "requiredBySource": "Required by the source",
     "requiredAria": "{{name}} is required",
     "description": "Description",
-    "badge": "parameterized",
-    "badgeTitle": "Parameterized: a read may give {{parameters}}",
-    "needsBadge": "needs params",
+    "badge": "optional params",
+    "badgeTitle": "Optional parameters: a read may give {{parameters}}",
     "needsBadgeTitle": "Needs parameters: a read must give {{parameters}}",
+    "needsBadgeTitleOptional": "Needs parameters: a read must give {{parameters}}, and may give {{optional}}",
     "kind": {
       "path_param": "Path parameter",
       "query_param": "Query parameter",
