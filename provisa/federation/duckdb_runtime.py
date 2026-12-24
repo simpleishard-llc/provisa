@@ -2264,7 +2264,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
                 def _batches():
                     try:
-                        for batch in stream.batches():
+                        for batch in answered_batches(stream.batches()):
                             yield batch if convert is None else convert(batch)
                     finally:
                         stream.end()

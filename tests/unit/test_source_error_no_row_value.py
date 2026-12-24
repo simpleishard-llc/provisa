@@ -20,6 +20,7 @@ either."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import traceback
 from typing import Any, NamedTuple
@@ -27,6 +28,7 @@ from unittest.mock import AsyncMock, patch
 
 import duckdb
 import psycopg
+import pyarrow.flight as flight
 import pytest
 
 from provisa.api.engine_error_names import client_text
@@ -36,6 +38,7 @@ from provisa.pgwire.server import _sqlstate_of
 from tests.embedded_pg import PASSWORD, ROLE
 from tests.governed_pg import governed_database
 from tests.unit import test_mutation_answers_by_role as served_by_role
+from tests.unit.pgwire.test_wire_protocol import _free_port, _make_server
 
 _DB = "test_source_error_no_row_value"
 _TYPES = {"id": "integer", "name": "varchar", "note": "varchar", "region": "varchar"}
@@ -79,7 +82,8 @@ def shop(request, database, embedded_postgres, tmp_path, bind_org, monkeypatch):
     monkeypatch.setattr(served_by_role, "_ROLES", _ROLES)
     on_pg = request.param == "postgresql"
 
-    async def serve(hidden: str, preset: str | None = None) -> Any:
+    async def serve(hidden: str, preset: str | None = None, before: int = 0) -> Any:
+        # ``before``: how many rows every role reads stand ahead of the others.
         path = str(tmp_path / f"{hidden}.duckdb")
         if on_pg:
             with psycopg.connect(database, autocommit=True) as conn:
@@ -90,6 +94,10 @@ def shop(request, database, embedded_postgres, tmp_path, bind_org, monkeypatch):
             with duckdb.connect(path) as conn:
                 conn.execute("CREATE SCHEMA public")
                 conn.execute(_CREATE)
+                conn.execute(
+                    "INSERT INTO public.people SELECT 10 + n, 'n' || n, '7', 'north'"
+                    f" FROM range({before}) AS r(n)"
+                )
                 conn.execute(_insert(hidden))
         pool = SourcePool()
         host, port = ("127.0.0.1", embedded_postgres.port) if on_pg else ("", 0)
@@ -453,3 +461,85 @@ async def test_a_forwarded_read_that_fails_names_no_row(shop, kept):
     sql = "SELECT CAST(name AS int) AS n FROM public.people"
     _, text, sqlstate = await _same_for_both(shop, _passed_through, sql, "hidden", kept)
     assert (text, sqlstate) == ("invalid input syntax for type integer", "22P02")
+
+
+#: Enough rows that DuckDB meets the last one's error after it has handed the first batch over.
+_AHEAD = 400_000
+
+
+@pytest.fixture
+def clients(monkeypatch):
+    """What reads a statement as a role over each protocol that streams, from a served state."""
+
+    async def ready(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    for name in ("ensure_serving_runtime", "ensure_org_encryption", "ensure_org_runtime"):
+        monkeypatch.setattr(f"provisa.api.app.{name}", ready)
+
+    def opened(served: Any) -> Any:
+        state = served.state
+        state.auth_config, state.auth_middleware_active = None, False
+        state.multitenancy, state.schemas, state.org_id = False, served.schemas, "org-a"
+        state.settings_overrides = {"derived_roles": []}
+        state.flight_global_cap = None
+
+    async def pgwire(served: Any, sql: str, role: str) -> None:
+        opened(served)
+        port = _free_port()
+        server = _make_server(port)
+
+        def read() -> None:
+            with psycopg.connect(
+                host="127.0.0.1", port=port, user=role, password="x", dbname="provisa"
+            ) as conn:
+                conn.execute(sql.encode()).fetchall()
+
+        try:
+            await asyncio.to_thread(read)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    async def ticket(served: Any, sql: str, role: str) -> None:
+        from provisa.api.flight.server import ProvisaFlightServer
+
+        opened(served)
+        server = ProvisaFlightServer(served.state, location="grpc://127.0.0.1:0")
+        asked = flight.Ticket(json.dumps({"query": sql, "role": role}).encode())
+
+        def read() -> None:
+            with flight.connect(f"grpc://127.0.0.1:{server.port}") as conn:
+                try:
+                    conn.do_get(asked).read_all()
+                except flight.FlightError as exc:
+                    # What gRPC adds holds the call's port and time; the whole is kept as the cause.
+                    said = str(exc).partition(" gRPC client debug context")[0]
+                    raise type(exc)(said) from exc
+
+        try:
+            await asyncio.to_thread(read)
+        finally:
+            await asyncio.to_thread(server.shutdown)
+
+    return {"pgwire": pgwire, "ticket": ticket}
+
+
+@pytest.mark.parametrize("shop", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("protocol", ["pgwire", "ticket"])
+@pytest.mark.parametrize(
+    ("type_", "words"),
+    [
+        ("money", "invalid input syntax for type money"),
+        ("double precision", "a value could not be converted to DOUBLE"),
+    ],
+)
+async def test_a_client_told_of_an_error_past_the_first_batch_reads_no_value(
+    shop, clients, protocol, type_, words, kept
+):
+    async def long(hidden: str, preset: str | None = None) -> Any:
+        return await shop(hidden, preset, _AHEAD)
+
+    sql = f"SELECT id FROM public.people WHERE CAST(note AS {type_}) IS NOT NULL"
+    _, text, _ = await _same_for_both(long, clients[protocol], sql, "ruled", kept)
+    assert words in text

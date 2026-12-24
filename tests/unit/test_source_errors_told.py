@@ -26,6 +26,7 @@ import sqlglot
 from provisa.core import pg_error
 from provisa.core.json_refusal import NON_FINITE, non_finite_refusal
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
+from provisa.executor.drivers.duckdb_arrow import answered_batches
 from provisa.executor.drivers.postgresql import failed_statement
 from provisa.executor.errors import FederationError
 from provisa.security.source_errors import SourceBatches, postgres_said, source_errors, told
@@ -646,3 +647,142 @@ def test_the_adapters_error_of_the_statement_is_told_as_the_drivers_is():
     assert (str(raised), raised.sqlstate) == (f"{said} at character 8", "42P01")
     raised = failed_statement("42P01", f"ERROR:  {said}", fields[:1])
     assert str(raised) == "undefined table (SQLSTATE 42P01)"
+
+
+# -- an error of Provisa's or Python's class, in a database's words ---------------------------------
+
+
+def _pulled(message: str) -> Exception:
+    """What a stream's reader is told of the error DuckDB's Arrow reader raises for ``message``."""
+
+    def reader():
+        yield "a batch"
+        raise OSError(message)
+
+    batches = SourceBatches(answered_batches(reader()), None)
+    assert next(batches) == "a batch"
+    with pytest.raises(Exception) as raised:
+        next(batches)
+    assert "hidden" not in "".join(traceback.format_exception(raised.value))
+    return raised.value
+
+
+def test_a_macros_error_in_a_later_batch_keeps_its_code_and_not_the_value():
+    said = _pulled(
+        "Invalid Input Error: postgresql-error 22P02: invalid input syntax for type money:"
+        ' "hidden"<end of postgresql-error>'
+    )
+    assert isinstance(said, pg_error.PostgresError)
+    assert (said.sqlstate, str(said)) == ("22P02", "invalid input syntax for type money")
+
+
+@pytest.mark.parametrize(
+    ("message", "cls", "words"),
+    [
+        (
+            "Conversion Error: Could not convert string 'hidden' to INT32",
+            duckdb.ConversionException,
+            "INT32",
+        ),
+        ("could not read 'hidden'", OSError, "the source refused the statement"),
+    ],
+)
+def test_an_engines_error_in_a_later_batch_is_told_without_the_value(message, cls, words):
+    said = _pulled(message)
+    assert isinstance(said, cls) and words in str(said)
+
+
+def test_an_error_provisa_or_the_system_wrote_is_told_as_it_is():
+    for own in (
+        pg_error.PostgresError("22023", 'time zone "nowhere" not recognized'),
+        FileNotFoundError(2, "No such file or directory", "people.db"),
+        OSError(28, "No space left on device"),
+        TimeoutError("the request ran past its time"),
+    ):
+        assert told(own) is own
+
+
+@pytest.mark.parametrize("runs", ["run_arrow_stream", "run_sync"])
+def test_an_engine_streams_error_in_a_later_batch_holds_no_value(runs):
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+    from tests.bound_statements import duck
+
+    runtime = DuckDBFederationRuntime()
+    try:
+        statement = duck(
+            "SELECT CAST(CASE WHEN n = 1999999 THEN 'hidden' ELSE '7' END AS INT) AS v"
+            " FROM range(2000000) AS t(n)"
+        )
+        answer = getattr(runtime, runs)(statement)
+        batches = answer[1] if runs == "run_arrow_stream" else answer.batches()
+        with pytest.raises(duckdb.ConversionException) as raised:
+            for _ in SourceBatches(batches, None):
+                pass
+    finally:
+        runtime.close()
+    assert "hidden" not in "".join(traceback.format_exception(raised.value))
+    assert "INT32" in str(raised.value)
+
+
+def test_an_embedded_clickhouses_error_holds_no_value():
+    pytest.importorskip("chdb")
+    from provisa.federation.clickhouse_runtime import ChdbRefused, _EmbeddedBackend
+
+    sql = "SELECT toInt32(v) FROM (SELECT arrayJoin(['1', 'hidden']) AS v)"
+    backend = _EmbeddedBackend()
+    try:
+        with pytest.raises(ChdbRefused) as raised:
+            with source_errors():
+                backend.query(sql)
+    finally:
+        backend.close()
+    assert "hidden" not in "".join(traceback.format_exception(raised.value))
+    assert "Int32" in str(raised.value)
+
+
+def test_a_statement_evaluated_over_rows_held_here_is_refused_with_no_value():
+    from provisa.federation.duckdb_backend import LocalEvaluationFailed, evaluate_over_arrow
+
+    rows = pa.table({"v": ["7", "hidden"]})
+    with pytest.raises(LocalEvaluationFailed) as raised:
+        evaluate_over_arrow("SELECT CAST(v AS INT) AS n FROM held", "held", rows)
+    assert "hidden" not in "".join(traceback.format_exception(raised.value))
+    assert "INT32" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (
+            {
+                "code": "Neo.ClientError.Statement.ArgumentError",
+                "message": 'Text cannot be parsed to a Date\n"hidden"',
+            },
+            "Neo.ClientError.Statement.ArgumentError",
+        ),
+        (
+            {"code": "Neo.ClientError.Statement.SyntaxError", "message": "Invalid input 'RETRN'"},
+            "Neo.ClientError.Statement.SyntaxError: Invalid input 'RETRN'",
+        ),
+        ({"code": "hidden", "message": "hidden"}, "the source refused the statement"),
+    ],
+)
+async def test_a_neo4j_sources_error_is_told_by_its_code(monkeypatch, error, said):
+    import httpx
+
+    from provisa.api_source.normalizers import neo4j_tabular
+    from provisa.executor.drivers.neo4j import Neo4jDriver
+    from provisa.transpiler.bind_style import CYPHER, BoundStatement
+
+    answer = {"results": [], "errors": [error]}
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=answer))
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda: client(transport=transport))
+    driver = Neo4jDriver()
+    await driver.connect("127.0.0.1", 1, "neo4j", "", "")
+    with pytest.raises(RuntimeError) as raised:
+        await driver.execute(BoundStatement("MATCH (n) RETURN date(n.note)", (), CYPHER))
+    assert str(raised.value) == f"neo4j query failed: {said}"
+    with pytest.raises(ValueError) as read:
+        neo4j_tabular(answer)
+    assert str(read.value) == f"neo4j query failed: {said}"

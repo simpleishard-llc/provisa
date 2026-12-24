@@ -26,6 +26,7 @@ from provisa.core import engine_memory
 
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime, ReservedCatalog
 from provisa.federation.native_backend import NativeEngineBackend
+from provisa.security.source_errors import source_errors
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -213,7 +214,7 @@ class DuckDBBackend(NativeEngineBackend):
 
 class LocalEvaluationFailed(RuntimeError):
     """A statement evaluated in-process over a batch (:func:`evaluate_over_arrow`) failed; the
-    message is DuckDB's own first line."""
+    message is DuckDB's first line, without a value of a row (REQ-2087)."""
 
 
 def evaluate_over_arrow(sql: str, relation: str, data: Any) -> Any:
@@ -224,7 +225,8 @@ def evaluate_over_arrow(sql: str, relation: str, data: Any) -> Any:
     con = engine_memory.connect()
     try:
         con.register(relation, data)
-        return con.execute(sql).to_arrow_table()
+        with source_errors():
+            return con.execute(sql).to_arrow_table()
     except duckdb.Error as exc:
         raise LocalEvaluationFailed(str(exc).splitlines()[0]) from exc
     finally:

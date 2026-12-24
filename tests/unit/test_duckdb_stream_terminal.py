@@ -287,5 +287,6 @@ def test_run_arrow_stream_reads_its_batches_lazily(runtime):
     schema, batches = runtime.run_arrow_stream(duck(_LATE_ERROR))
     assert schema.names == ["v"]
     assert next(batches).num_rows == _ARROW_STREAM_BATCH_ROWS
-    with pytest.raises(OSError, match="postgresql-error 22012: division by zero"):
+    with pytest.raises(PostgresError) as raised:
         list(batches)
+    assert (raised.value.sqlstate, str(raised.value)) == ("22012", "division by zero")

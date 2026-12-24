@@ -22,7 +22,7 @@ cause or a context.
 A message is told as the database wrote it only when it is known to hold no value of a row, by where
 it was raised: by the connection (lost, refused, timed out, cancelled), or before any row was read --
 PostgreSQL places the error in the statement it was sent and in no routine's, DuckDB's binder and
-catalog raise it, Trino's analyser places it. A SQLSTATE does not say it: 42P01 is a table the
+catalog raise it, Trino's analyser places it, Spark's names its class. A SQLSTATE does not say it: 42P01 is a table the
 statement names and is a ``::regclass`` of what a row holds. Every other error is told as its
 condition's name, with what is known to be safe beside it (a type, a constraint, a table, a column).
 So is the operator's log. An error of a statement that reads no row is the database's as it said it:
@@ -43,7 +43,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from sqlglot import exp
 
 from provisa.core.json_refusal import NON_FINITE, NonFiniteNumber
-from provisa.core.pg_error import END, MARK, driver_sqlstate, from_engine
+from provisa.core.pg_error import END, MARK, PostgresError, driver_sqlstate, from_engine
 
 if TYPE_CHECKING:
     from provisa.compiler.sql_types import CompilationContext, TableMeta
@@ -517,6 +517,8 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
         # PostgreSQL's code to the client.
         said = _postgres_words(marked.sqlstate, str(marked), (_WORDS,))
         return _made(exc, f"{MARK} {marked.sqlstate}: {said}{END}", None)
+    if isinstance(exc, DatabasePostgresError):  # the same, its mark read already
+        return _made(exc, _postgres_words(exc.sqlstate, str(exc), (_WORDS,)), exc.sqlstate)
     diag = getattr(exc, "diag", None)
     if diag is not None and getattr(diag, "sqlstate", None):
         fields = {name: getattr(diag, name, None) for name in _FIELDS.values()}
@@ -783,6 +785,69 @@ def _words_of(sqlstate: str) -> str:
     return f"{words} (SQLSTATE {sqlstate})"
 
 
+#: The names of Spark's error classes that are told: its parser's and analyser's, a command's, and a
+#: value's. One not listed is not, since a statement can raise an error in words of its own.
+_SPARK_CLASSES = frozenset(
+    {
+        "AMBIGUOUS_COLUMN_OR_FIELD",
+        "AMBIGUOUS_REFERENCE",
+        "ARITHMETIC_OVERFLOW",
+        "CAST_INVALID_INPUT",
+        "CAST_OVERFLOW",
+        "COLUMN_NOT_FOUND",
+        "DATATYPE_MISMATCH",
+        "DELTA_CANNOT_RESTORE_TABLE_VERSION",
+        "DELTA_CANNOT_RESTORE_TIMESTAMP_EARLIER",
+        "DELTA_CANNOT_RESTORE_TIMESTAMP_GREATER",
+        "DELTA_MISSING_DELTA_TABLE",
+        "DELTA_ONLY_OPERATION",
+        "DELTA_TABLE_NOT_FOUND",
+        "DELTA_TABLE_ONLY_OPERATION",
+        "DIVIDE_BY_ZERO",
+        "FIELD_NOT_FOUND",
+        "GROUPING_SIZE_LIMIT_EXCEEDED",
+        "INSUFFICIENT_PERMISSIONS",
+        "INVALID_PARAMETER_VALUE",
+        "MISSING_AGGREGATION",
+        "MISSING_CATALOG_ABILITY",
+        "MISSING_CATALOG_ABILITY.PROCEDURES",
+        "NOT_NULL_CONSTRAINT_VIOLATION",
+        "NUMERIC_VALUE_OUT_OF_RANGE",
+        "PARSE_EMPTY_STATEMENT",
+        "PARSE_SYNTAX_ERROR",
+        "REQUIRES_SINGLE_PART_NAMESPACE",
+        "ROUTINE_NOT_FOUND",
+        "SCALAR_SUBQUERY_TOO_MANY_ROWS",
+        "SCHEMA_NOT_FOUND",
+        "TABLE_OR_VIEW_ALREADY_EXISTS",
+        "TABLE_OR_VIEW_NOT_FOUND",
+        "UNRESOLVED_COLUMN",
+        "UNRESOLVED_COLUMN.WITHOUT_SUGGESTION",
+        "UNRESOLVED_COLUMN.WITH_SUGGESTION",
+        "UNRESOLVED_ROUTINE",
+        "UNSUPPORTED_FEATURE",
+        "UNSUPPORTED_FEATURE.TABLE_OPERATION",
+        "WRONG_NUM_ARGS",
+    }
+)
+_SPARK_CLASS = re.compile(r"\[?(?P<name>[A-Z][A-Z0-9_]*(?:\.[A-Z0-9_]+)*)\b")
+#: The statuses of a call that reached no answer, whose details are the call's and no statement's.
+_SPARK_CALL = frozenset({"CANCELLED", "DEADLINE_EXCEEDED", "UNAUTHENTICATED", "UNAVAILABLE"})
+
+
+def spark_said(code: str, details: str, sql: str) -> str:
+    """What is told of the ``details`` a Spark cluster failed ``sql`` with, under the gRPC status
+    ``code``: the error's class, and each name it quotes that ``sql`` is written with."""
+    if code in _SPARK_CALL:
+        return details
+    stated = _SPARK_CLASS.match(details)
+    if stated is None or stated["name"] not in _SPARK_CLASSES:
+        return "the source refused the statement"
+    quoted = dict.fromkeys(re.findall(r"`([^`]+)`", details))
+    named = [f"`{name}`" for name in quoted if _names(sql.replace("`", ""), name)]
+    return " ".join([f"[{stated['name']}]", ", ".join(named)]).strip()
+
+
 def _condition(exc: Exception, sqlstate: str | None) -> str:
     """What an error no rule reads is told by: its code, else its class."""
     if sqlstate is not None and re.fullmatch(r"\w{5}", sqlstate):
@@ -820,11 +885,26 @@ def _is_duckdb(exc: Exception) -> bool:
     return _root(exc) in ("duckdb", "_duckdb")
 
 
+class SaidByDatabase:
+    """Beside the base of an exception class of Provisa's own whose text is a database's: it is told
+    as the database's error is, whoever's class carries it."""
+
+
+class DatabasePostgresError(SaidByDatabase, PostgresError):
+    """PostgreSQL's error as a macro raised it over a row (``pg_error.raising``), read back from the
+    engine's message. A :class:`PostgresError` alone is one Provisa wrote."""
+
+
 def _of_a_database(exc: Exception) -> bool:
-    """Whether ``exc`` is a database's or its driver's: not Provisa's own, whose text it wrote, nor
-    Python's."""
+    """Whether a database or its driver wrote the text of ``exc``: not Provisa, nor Python. The class
+    says it, but for Arrow's: an error a stream meets as it produces a batch is Python's bare
+    ``OSError`` with the database's message, where the system's own has its number."""
+    if isinstance(exc, SaidByDatabase) or _is_federation(exc):
+        return True
+    if type(exc) is OSError:
+        return exc.errno is None
     own = ("provisa", "builtins", "asyncio", "concurrent", "sqlglot", "socket", "ssl")
-    return _root(exc) not in own or _is_federation(exc)
+    return _root(exc) not in own
 
 
 def _own_values(statement: BoundStatement | None) -> bool:

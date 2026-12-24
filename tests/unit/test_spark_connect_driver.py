@@ -14,6 +14,7 @@ in-process server speaking the ExecutePlan method."""
 
 from __future__ import annotations
 
+import traceback
 from concurrent import futures
 
 import grpc
@@ -157,13 +158,45 @@ async def test_a_command_answers_no_rows(cluster):
 
 
 async def test_a_refused_statement_names_the_cluster_and_its_words(cluster):
-    cluster.answers["SELECT * FROM nowhere"] = "TABLE_OR_VIEW_NOT_FOUND nowhere"
+    cluster.answers["SELECT * FROM nowhere"] = (
+        "[TABLE_OR_VIEW_NOT_FOUND] The table or view `nowhere` cannot be found."
+    )
     driver = await _driver(cluster)
     with pytest.raises(SparkStatementFailed) as failed:
         await driver.execute(BoundStatement("SELECT * FROM nowhere", (), None))
     assert failed.value.code == "INVALID_ARGUMENT"
     assert f"127.0.0.1:{cluster.port}" in str(failed.value)
-    assert "TABLE_OR_VIEW_NOT_FOUND" in str(failed.value)
+    assert "[TABLE_OR_VIEW_NOT_FOUND] `nowhere`" in str(failed.value)
+    await driver.close()
+
+
+@pytest.mark.parametrize(
+    ("details", "said"),
+    [
+        (
+            "[CAST_INVALID_INPUT] The value 'hidden' of the type \"STRING\" cannot be cast to"
+            ' "INT" because it is malformed. SQLSTATE: 22018',
+            "[CAST_INVALID_INPUT]",
+        ),
+        ("[USER_RAISED_EXCEPTION] hidden SQLSTATE: P0001", "the source refused the statement"),
+        ("[HIDDEN] `hidden`", "the source refused the statement"),
+        ("hidden", "the source refused the statement"),
+        ("[UNRESOLVED_COLUMN.WITH_SUGGESTION] `hidden`", "[UNRESOLVED_COLUMN.WITH_SUGGESTION]"),
+        (
+            "[MISSING_CATALOG_ABILITY.PROCEDURES] Catalog `c` has none.",
+            "[MISSING_CATALOG_ABILITY.PROCEDURES]",
+        ),
+    ],
+)
+async def test_a_refused_statement_is_told_by_its_class_and_no_value(cluster, details, said):
+    sql = "SELECT CAST(note AS INT) FROM sales.people"
+    cluster.answers[sql] = details
+    driver = await _driver(cluster)
+    with pytest.raises(SparkStatementFailed) as failed:
+        await driver.execute(BoundStatement(sql, (), None))
+    assert str(failed.value).endswith(f"answered INVALID_ARGUMENT: {said}")
+    printed = "".join(traceback.format_exception(failed.value))
+    assert "hidden" not in printed.lower()
     await driver.close()
 
 

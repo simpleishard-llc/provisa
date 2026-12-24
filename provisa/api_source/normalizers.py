@@ -28,6 +28,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from provisa.neo4j.refusal import query_failed
+
 
 def _as_list(
     value: object,  # object-ok: raw API payload, shape unknown until runtime
@@ -63,7 +65,7 @@ def neo4j_tabular(
     # list — that is a failed query, never an empty table.
     errors = _as_list(response_dict.get("errors"))
     if errors:
-        raise ValueError(f"neo4j query failed: {errors}")
+        raise ValueError(query_failed(errors))
     rows: list[dict] = []
     for result in _as_list(response_dict.get("results")):
         result_dict = _as_dict(result)
