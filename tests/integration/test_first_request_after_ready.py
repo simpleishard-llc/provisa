@@ -59,10 +59,8 @@ def _timed(client: httpx.Client, column: str) -> float:
     return elapsed
 
 
-@pytest.mark.parametrize("repeat", range(8))
 def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
     record_property,
-    repeat,
 ) -> None:
     from tests.integration.isolated_server import IsolatedServer
 
@@ -96,7 +94,6 @@ def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
     record_property("one_time_startup_cost_ms", _ms(one_time))
     record_property("median_first_compile_ms", _ms(later_first_compile))
     record_property("median_warm_ms", _ms(statistics.median(warm)))
-    print("TIMES", repeat, _ms(first), [_ms(t) for t in later], [_ms(t) for t in warm])
     assert one_time <= _BUDGET_S, (
         f"first request after ready {_ms(first)} ms; later first compiles "
         f"{[_ms(t) for t in later]} ms (median {_ms(later_first_compile)} ms)"
