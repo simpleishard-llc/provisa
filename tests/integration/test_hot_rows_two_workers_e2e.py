@@ -52,6 +52,7 @@ def _booted(store: str, **config) -> Iterator[WorkerBoot]:
         redis = start_local_redis(lease_ports(1)[0])
         env = {"PROVISA_REDIS_EMBEDDED": "0", "REDIS_URL": redis.url()}
     orders = _config(_PG_HOST, _PG_PORT, "unused")["tables"][0]
+    del orders["hot"]  # the default: a small table is held hot without being asked for
     orders["columns"][0]["is_primary_key"] = True
     orders["write_grants"] = config_write_grants(["org_admin"], ["id", "region"])
     boot = WorkerBoot(

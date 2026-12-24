@@ -52,9 +52,6 @@ _ROLES = ["org_admin", "east_writer", "region_only", "east_reader"]
 def server():
     base = _config(_PG_HOST, _PG_PORT, "unused")
     orders = base["tables"][0]
-    # Each test resets the source outside Provisa, which a table answered from memory shows only
-    # after the hot table refresh interval (REQ-231).
-    orders["hot"] = False
     for column in orders["columns"]:
         column["visible_to"] = _ROLES
         if column["name"] == "id":
