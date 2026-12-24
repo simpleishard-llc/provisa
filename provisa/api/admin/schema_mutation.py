@@ -6378,7 +6378,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     params={"table": id, "name": (_stored or {}).get("table_name")},
                 )
             try:
-                deleted = await table_repo.delete(cast("Connection", conn), id)
+                async with cast("Connection", conn).transaction():
+                    _compiled = await MetricCheck.begin(cast("Connection", conn))  # REQ-2438
+                    deleted = await table_repo.delete(cast("Connection", conn), id)
+                    await _compiled.require(cast("Connection", conn))
+            except MetricNotCompiled as _broken:  # one that reads it through an entity's view
+                return await metric_refusal(info, cast("Connection", conn), _broken)
             except table_repo.TableDeleteRefused as refused:
                 from provisa.api.admin.read_rights import reader_for, refusal
 

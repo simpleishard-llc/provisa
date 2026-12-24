@@ -16,11 +16,12 @@ the model one uses, is refused by the metric's name and stores nothing, whicheve
 
 from __future__ import annotations
 
+import copy
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
 from provisa.api.admin import schema_mutation
 from provisa.api.admin.types import ColumnInput, MetricInput, RelationshipInput, TableInput
@@ -159,6 +160,45 @@ async def test_a_metric_that_compiles_is_stored(model, expression):
     )
     assert result.success, result.message
     assert await _metrics(model) == {"booked": expression}
+
+
+async def test_a_metric_over_a_withdrawn_table_is_stored(model):
+    """It is answered again when its table is put back (REQ-1921), as the build keeps it."""
+    async with model.acquire() as conn:
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.table_name == "refunds")
+            .values(withdrawn=True)
+        )
+    result = await schema_mutation.Mutation().create_metric(
+        _info(), MetricInput(name="net", expression="SUM(bookings.seats - refunds.amount)")
+    )
+    assert result.success, result.message
+
+
+async def test_a_change_a_view_composed_of_the_metric_cannot_follow_stores_nothing(model):
+    from provisa.api.admin import schema_mutation_ops
+
+    made = await schema_mutation_ops.register_table(_info(), _table("fees", _column("id")))
+    assert made.success, made.message
+    await _hold(model, booked="SUM(bookings.seats)")
+    async with model.acquire() as conn:
+        await conn.execute_core(
+            insert(registered_tables).values(
+                source_id="pg",
+                domain_id="sales",
+                schema_name="views",
+                table_name="booked_by_id",
+                view_sql="SELECT 1 AS id",
+                view_metrics={"metrics": ["booked"], "dimensions": ["orders.id"]},
+            )
+        )
+    # It compiles, but no relationship reaches the view's dimension from it.
+    result = await schema_mutation.Mutation().update_metric(
+        _info(), MetricInput(name="booked", expression="SUM(fees.id)")
+    )
+    assert not result.success and "orders.id" in result.message, result.message
+    assert await _metrics(model) == {"booked": "SUM(bookings.seats)"}
 
 
 async def test_another_metric_that_does_not_compile_does_not_hold_up_a_good_one(model):
@@ -329,6 +369,60 @@ async def test_a_configuration_carrying_a_metric_that_does_not_compile_stores_no
     assert await _metrics(state.model_db) == {}
 
 
+#: Over an entity's hub, joined to a table over the relationship its grounding generates, and over
+#: a Class table.
+OVER_ENTITIES = {
+    "parties": "COUNT(party.hub_key)",
+    "per_party": "SUM(customers.id) / COUNT(DISTINCT party.hub_key)",
+    "accounts_held": "COUNT(account.account)",
+}
+
+
+async def _bring_entities(db, **metrics_: str) -> None:
+    """Apply a configuration that declares an entity and metrics over it at once."""
+    from provisa.core.config_loader import apply_config, parse_config_dict
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.core.schema_org import sources
+    from tests.unit.test_entities_in_config import ENTITY, _raw
+
+    raw = _raw(copy.deepcopy(ENTITY))
+    raw["metrics"] = [
+        {"name": n, "expression": e, "visible_to": ["r"]} for n, e in metrics_.items()
+    ]
+    async with db.acquire() as conn:
+        await conn.upsert(  # the boot seeds it (startup_seed)
+            sources,
+            {"id": DERIVED_SOURCE_ID, "type": "duckdb"},
+            index_elements=["id"],
+            update_columns=["type"],
+        )
+        await apply_config(parse_config_dict(raw), conn)
+
+
+async def test_a_configuration_brings_an_entity_and_metrics_over_it_together(state):  # noqa: F811
+    """The next build registers the entity's views, and only then compiles the metrics."""
+    from provisa.entities.views import registered
+
+    await _bring_entities(state.model_db, **OVER_ENTITIES)
+    assert await _metrics(state.model_db) == OVER_ENTITIES
+    async with state.model_db.acquire() as conn:
+        assert await registered(conn) == {}  # the check stored none of them
+
+
+async def test_a_metric_naming_no_column_of_an_entitys_view_is_refused(state):  # noqa: F811
+    with pytest.raises(MetricNotCompiled, match="metric 'lost'"):
+        await _bring_entities(state.model_db, lost="COUNT(party.nothing)")
+
+
+async def test_an_environment_load_brings_an_entity_and_metrics_over_it(envs):  # noqa: F811
+    from provisa.core import env_merge
+
+    prod, dev = envs
+    await _bring_entities(prod, **OVER_ENTITIES)
+    await env_merge.merge_model(prod, ORG, None, DEV, removals=True)
+    assert await _metrics(dev) == OVER_ENTITIES
+
+
 async def test_the_dry_run_refuses_a_metric_that_does_not_compile(state):  # noqa: F811
     from provisa.api.apply_dry_run import check_model_build
     from tests.unit.test_metrics_compile_every_build import _build
@@ -387,23 +481,49 @@ async def test_an_environment_load_refuses_a_metric_that_does_not_compile(envs, 
 # --- the GraphQL metrics block -------------------------------------------------------------------
 
 
-def _block(expression: str, **renamed: Any) -> dict:
-    """The metrics laid on each table of the whole context, compiled."""
-    from provisa.compiler.context import build_context
+def _given(expression: str, **renamed: Any) -> Any:
+    """A model of the table ``echo`` with one metric, ``found``."""
     from tests.unit.test_metric_class_table_same_name import _input
 
     given = _input()
-    [echo, *_] = given.tables
-    echo.update(renamed)
+    given.tables[0].update(renamed)
     given.metrics = [{**given.metrics[0], "name": "found", "expression": expression}]
-    return {
-        table: sql.sql()
-        for (table, name), sql in build_context(given).metric_exprs.items()
-        if name == "found"
-    }
+    return given
+
+
+def _block(given: Any) -> dict[int, str]:
+    """The metric as compiled for each table that carries it."""
+    from provisa.compiler.context import build_context
+
+    return {table: sql.sql() for (table, _name), sql in build_context(given).metric_exprs.items()}
 
 
 def test_the_graphql_block_finds_a_metric_naming_its_table_by_alias():
-    by_name = _block("SUM(echo.score)", alias="reply")
-    assert list(by_name.values()) == ['SUM("score")']
-    assert _block("SUM(reply.score)", alias="reply") == by_name
+    from provisa.compiler.schema_gen import generate_schema
+
+    given = _given("SUM(reply.score)", alias="reply")
+    assert _block(given) == {1: 'SUM("score")'}
+    assert _block(_given("SUM(echo.score)", alias="reply")) == {1: 'SUM("score")'}
+    fields = {
+        name
+        for kind in generate_schema(given).type_map.values()
+        for name in getattr(kind, "fields", {})
+    }
+    assert "found" in fields
+
+
+def test_the_graphql_block_finds_a_metric_naming_a_column_by_alias():
+    given = _given("SUM(echo.points)")
+    given.tables[0]["columns"][2]["alias"] = "points"
+    assert _block(given) == {1: 'SUM("score")'}
+
+
+def test_a_table_called_by_a_name_goes_before_one_whose_physical_name_it_is():
+    """``echo`` served as ``reply``, and another table served as ``echo``: ``echo.score`` is the
+    column of the table served by that name, as SQL reads it."""
+    given = _given("SUM(echo.score)", alias="reply")
+    other = copy.deepcopy(given.tables[0])
+    other.update(id=2, table_name="shouts", alias="echo")
+    given.tables.append(other)
+    given.column_types[2] = given.column_types[1]
+    assert _block(given) == {2: 'SUM("score")'}

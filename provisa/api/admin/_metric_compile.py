@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from provisa.api.admin.read_rights import DependentsReader
     from provisa.api.admin.types import MutationResult
     from provisa.core.database import Connection
+    from provisa.core.models import Metric
 
 
 async def stored_naming_rules(conn: "Connection") -> list[dict]:
@@ -45,17 +46,35 @@ async def stored_naming_rules(conn: "Connection") -> list[dict]:
     return [dict(r._mapping) for r in rows.fetchall()]
 
 
+class _Undo(Exception):
+    """Leaves the savepoint the next build's entity views are registered in."""
+
+
 async def stored_uncompiled(conn: "Connection") -> dict[str, str]:
     """The metrics that do not compile against the model as ``conn``'s transaction holds it, each
     with why: over the tables, relationships and Class tables the build compiles them against
-    (``app_rebuild.compile_model_metrics``)."""
-    from provisa.api._entity_tables import entity_relationships
-    from provisa.api._ontology_classes import read_class_tables
-    from provisa.api.admin.db_queries import fetch_relationships, fetch_tables
-
+    (``app_rebuild.compile_model_metrics``), the entity views it registers first (REQ-2281) among
+    them. Stores nothing: those views are the build's to register."""
     metrics = await stored_metrics(conn)
     if not metrics:
         return {}
+    broken: dict[str, str] = {}
+    try:
+        async with conn.transaction():
+            broken = await _uncompiled(conn, metrics)
+            raise _Undo
+    except _Undo:
+        pass
+    return broken
+
+
+async def _uncompiled(conn: "Connection", metrics: "dict[str, Metric]") -> dict[str, str]:
+    from provisa.api._entity_tables import entity_relationships
+    from provisa.api._ontology_classes import read_class_tables
+    from provisa.api.admin.db_queries import fetch_relationships, fetch_tables
+    from provisa.entities.views import sync as sync_entity_views
+
+    await sync_entity_views(conn)
     tables = await fetch_tables(conn)
     withdrawn = await fetch_tables(conn, withdrawn=True)
     classes, _refused = await read_class_tables(conn, tables)
