@@ -13,25 +13,27 @@ import type { Response } from "@playwright/test";
 import { modelColumnLabel, modelTableLabel, type SqlNamedTable } from "../src/naming";
 
 /**
- * REQ-2136, REQ-2174: the ontology graph draws the nodes the query it opens as answers, none more
+ * REQ-2136, REQ-2174: a term's graph draws the nodes the query it opens as answers, none more
  * and none fewer, by each setting of its two Include options and in each language it opens as. On
  * the shipped demo, whose data products hold no view: the test adds one product for each of its
  * views, and takes them away. (No product holds a parameterized table: the server refuses it.)
  */
 
 /** The demo's tables the options tell apart; each view is the one table of a product added. */
-const PARAMETERIZED = "employee";
+const STORED = "pets";
+const PARAMETERIZED = "get_pet_by_id";
 const PASSING_VIEW = "dim_pet"; // every column passes pets' through
-const COMPUTING_VIEW = "fact_pet_inquiries"; // its id is a COUNT
+// Its id is a COUNT; the term is its pet_id, which passes inquiries' through.
+const COMPUTING_VIEW = "fact_pet_inquiries";
 const RUN = Date.now().toString(36);
 const PRODUCTS = [PASSING_VIEW, COMPUTING_VIEW].map((table) => ({
   table,
   id: `e2e_drawn_${table}_${RUN}`,
 }));
 
-/** The terms searched for: a column of employees and of employee, a column of pets and of dim_pet,
- * and the class of fact_pet_inquiries. */
-const SEARCH = 'department or species or "pet inquiry"';
+/** The term whose graph is opened: the class of pets, dim_pet and get_pet_by_id, and the column
+ * pet_id of fact_pet_inquiries. */
+const TERM = "pet";
 
 type Settings = { parameterized: boolean; views: boolean };
 
@@ -149,26 +151,33 @@ const isOntologyRead = (r: Response) => {
   return /^query Ontology[\s({]/.test(q);
 };
 
-/** The Ontology View searched for SEARCH, a hop around it, drawn in 3D with the terms, their
- * columns, tables and data products, by ``set``: the ids of the nodes drawn. */
+/** The graph of TERM expanded, a hop around it, drawn in 3D with the terms, their columns, tables
+ * and data products, by ``set``: the ids of the nodes drawn. */
 async function drawnNodes(page: Page, set: Settings): Promise<string[]> {
-  // The search's last read names every node the view can draw: it leaves nothing out, whatever the
+  const res = await page.request.get(`/admin/glossary/terms?q=${encodeURIComponent(TERM)}`);
+  expect(res.ok(), await res.text()).toBe(true);
+  const term = ((await res.json()) as { id: number; name: string }[]).find((t) => t.name === TERM);
+  if (!term) throw new Error(`no glossary term "${TERM}"`);
+  // The graph's last read names every node it can draw: it leaves nothing out, whatever the
   // options.
-  let searched: Response | null = null;
+  let last: Response | null = null;
   const read = (r: Response) => {
-    if (isOntologyRead(r) && (r.request().postData() ?? "").includes("ilike")) searched = r;
+    if (isOntologyRead(r)) last = r;
   };
   page.on("response", read);
-  await page.goto("/context/ontology");
-  await expect(page.getByTestId("glossary-search")).toBeVisible({ timeout: 90_000 });
-  // The view is kept as it was left: open already on a second visit.
-  const stage = page.locator('[data-testid="ontology-stage"][data-ready]');
-  const toggle = page.getByTestId("glossary-ontology-toggle");
-  await expect(toggle).toBeVisible({ timeout: 60_000 });
-  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
-  await expect(stage).toBeVisible({ timeout: 60_000 });
-  await page.getByTestId("ontology-layers-menu").click();
-  const options = page.locator('[data-testid^="ontology-layers-menu-option-"]');
+  await page.goto(`/context/ontology?term=${term.id}`);
+  await page.getByTestId("glossary-term-dag-snippet").scrollIntoViewIfNeeded({ timeout: 90_000 });
+  await page.getByTestId("glossary-term-dag-expand").click({ timeout: 60_000 });
+  await expect(page.getByRole("dialog", { name: `${TERM}: graph` })).toBeVisible({
+    timeout: 60_000,
+  });
+  // A term's graph opens in 2D; the Layers control is 3D's.
+  await page.getByTestId("graph3d-dimension").getByText("3D", { exact: true }).click();
+  await expect(page.locator('[data-testid="graph3d-stage"][data-ready]')).toBeVisible({
+    timeout: 60_000,
+  });
+  await page.getByTestId("graph3d-layers-menu").click();
+  const options = page.locator('[data-testid^="graph3d-layers-menu-option-"]');
   await expect(options.first()).toBeVisible({ timeout: 30_000 });
   for (let i = 0; i < (await options.count()); i++) {
     const option = options.nth(i);
@@ -177,17 +186,16 @@ async function drawnNodes(page: Page, set: Settings): Promise<string[]> {
     if (on !== ["ontology", "columns", "data"].includes(layer)) await option.click();
   }
   await page.keyboard.press("Escape");
-  await page.getByTestId("glossary-search").fill(SEARCH);
   await page
-    .getByTestId("ontology-depth")
+    .getByTestId("graph3d-depth")
     .getByText("1", { exact: true })
     .click({ timeout: 60_000 });
   for (const what of ["parameterized", "views"] as const)
-    await page.getByTestId(`ontology-include-${what}`).setChecked(set[what], { timeout: 60_000 });
+    await page.getByTestId(`graph3d-include-${what}`).setChecked(set[what], { timeout: 60_000 });
 
   const labels = () =>
     page
-      .getByTestId("ontology-stage")
+      .getByTestId("graph3d-stage")
       .locator(".p3d-node-label")
       .evaluateAll((els) =>
         els.map((el) => {
@@ -197,28 +205,27 @@ async function drawnNodes(page: Page, set: Settings): Promise<string[]> {
           return `${type} ${el.textContent}`;
         }),
       );
-  // Drawn from the search's own read: Open as query is offered once that read is in, and the
-  // drawing no longer changes.
-  let last = "";
+  // Drawn from the read of the graph as it is now set: Open as query is offered once that read is
+  // in, and the drawing no longer changes.
+  let seen = "";
   await expect(async () => {
-    await expect(page.getByTestId("ontology-open-as-query")).toBeEnabled();
+    await expect(page.getByTestId("graph3d-open-as-query")).toBeEnabled();
     const now = (await labels()).sort().join("\n");
-    const settled = now !== "" && now === last;
-    last = now;
+    const settled = now !== "" && now === seen;
+    seen = now;
     expect(settled, "the drawing has settled").toBe(true);
-    expect(now).toContain("term department");
-    expect(now).toContain("term species");
+    expect(now.split("\n")).toContain(`term ${TERM}`);
   }).toPass({ timeout: 60_000, intervals: [1_000] });
   page.off("response", read);
 
-  if (searched === null) throw new Error("the view read no search");
-  const body = (await (searched as Response).json()) as { data: { _terms: ReadTerm[] } };
+  if (last === null) throw new Error("the graph read nothing");
+  const body = (await (last as Response).json()) as { data: { _terms: ReadTerm[] } };
   const named = readNodes(body.data._terms);
-  return last
+  return seen
     .split("\n")
     .map((label) => {
       const id = named.get(label);
-      if (id === undefined) throw new Error(`the view drew "${label}", which it did not read`);
+      if (id === undefined) throw new Error(`the graph drew "${label}", which it did not read`);
       return id;
     })
     .sort();
@@ -229,8 +236,8 @@ async function answeredNodes(
   page: Page,
   language: "graphql" | "cypher" | "sparql",
 ): Promise<string[]> {
-  await page.getByTestId("ontology-open-as-query").click();
-  const item = page.getByTestId(`ontology-open-as-${language}`);
+  await page.getByTestId("graph3d-open-as-query").click();
+  const item = page.getByTestId(`graph3d-open-as-${language}`);
   await expect(item).toBeEnabled({ timeout: 60_000 });
   await item.click();
   const at = { graphql: "query", cypher: "graph", sparql: "sparql" }[language];
@@ -262,7 +269,7 @@ async function answeredNodes(
   return [...cypherNodes(body.results[0].body.rows)].sort();
 }
 
-test.describe("the ontology graph draws what its query answers", () => {
+test.describe("a term's graph draws what its query answers", () => {
   // Three visits to the view and to a query page, each loading its chunks.
   test.setTimeout(420_000);
 
@@ -278,6 +285,7 @@ test.describe("the ontology graph draws what its query answers", () => {
       tableIds.set(table, found[0].id);
       return found[0];
     };
+    registered(STORED);
     registered(PARAMETERIZED);
     for (const { table, id } of PRODUCTS) {
       const { id: tableId, domainId } = registered(table);
@@ -313,9 +321,10 @@ test.describe("the ontology graph draws what its query answers", () => {
           const drawn = await drawnNodes(page, { parameterized, views });
           // Each option shows in the drawing, and a product goes with its one table.
           const shows = new Map([
+            [STORED, true],
             [PARAMETERIZED, parameterized],
             [PASSING_VIEW, views],
-            [COMPUTING_VIEW, true],
+            [COMPUTING_VIEW, views],
           ]);
           for (const [table, shown] of shows)
             expect(drawn.includes(`t:${tableIds.get(table)}`), `${table} is drawn`).toBe(shown);
