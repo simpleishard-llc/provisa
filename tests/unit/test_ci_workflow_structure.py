@@ -3830,10 +3830,11 @@ def test_mains_zaychik_image_is_in_the_registry_before_a_branch_or_a_release_ask
 
 def test_the_jobs_that_get_the_zaychik_image_push_an_absent_one():
     """The first run to need a content the registry has none of pushes it, so no later one builds
-    it. Two workflows are given no token that pushes, and build an absent image without pushing, as
-    a fork does: ci-leaf-check.yml reads no secret by design (its header), and the secrets the
-    integration lanes are passed are a fixed set."""
-    tokenless = {"ci-leaf-check.yml", "integration-suite-lanes.yml"}
+    it. Three workflows are given no token that pushes, and build an absent image without pushing,
+    as a fork does: ci-leaf-check.yml reads no secret by design (its header), the secrets the
+    integration lanes are passed are a fixed set, and only a warehouse leg of
+    conformance-functions.yml reads a secret (test_conformance_function_support.py)."""
+    tokenless = {"ci-leaf-check.yml", "conformance-functions.yml", "integration-suite-lanes.yml"}
     seen = set()
     for path in WORKFLOWS:
         for job, body in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
