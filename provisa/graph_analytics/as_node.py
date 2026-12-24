@@ -113,6 +113,8 @@ def held(source: exp.Expr, name: str, given: Sequence[Any]) -> list[Any] | None:
         return out
     if isinstance(source, exp.Unnest):
         return [v for e in source.expressions for v in _values_of(e, given)]
+    if _answers_nothing(source, name):
+        return []
     query: exp.Expr | None = source.this if isinstance(source, exp.Subquery) else None
     if isinstance(source, exp.Table):
         root = source.root()
@@ -127,6 +129,15 @@ def held(source: exp.Expr, name: str, given: Sequence[Any]) -> list[Any] | None:
             return None
         out += values
     return out
+
+
+def _answers_nothing(source: exp.Expr, name: str) -> bool:
+    """Whether ``source`` is the relation of a command that answered no row (put_command_rows),
+    whose columns its alias names, and ``name`` is one of them."""
+    if not isinstance(source, exp.Subquery) or not source.alias_column_names:
+        return False
+    where = source.this.args.get("where")
+    return where is not None and where.this == exp.false() and _position(source, name) is not None
 
 
 def _json_list(cell: exp.Expr) -> list[Any] | None:
@@ -160,7 +171,7 @@ def _projected(select: exp.Select, name: str, given: Sequence[Any]) -> list[Any]
     return None
 
 
-def _position(values: exp.Values, name: str) -> int | None:
+def _position(values: exp.Values | exp.Subquery, name: str) -> int | None:
     columns = [c.name.lower() for c in values.args["alias"].columns]
     return columns.index(name.lower()) if name.lower() in columns else None
 
@@ -212,6 +223,13 @@ def _listed_beside(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp
     """The nodes a list of ids a command answered as JSON (``nodeIds``) are, as a column of its
     rows: no engine casts that list to numbers. An id that is no node is left out, or null where
     each item stands for its id (AS_NODE_ITEMS); None where the argument is no such column."""
+    (ids,) = call.expressions
+    select = call.find_ancestor(exp.Select)
+    if isinstance(ids, exp.Column) and select is not None:
+        for relation in _sources(select):
+            named = relation.alias_or_name.lower() == ids.table.lower()
+            if named and _answers_nothing(relation, ids.name):
+                return exp.Cast(this=exp.Null(), to=exp.DataType.build("JSON[]"))
     held = _command_column(call)
     if held is None:
         return None

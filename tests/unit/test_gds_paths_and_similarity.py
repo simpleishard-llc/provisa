@@ -656,6 +656,19 @@ class TestNodesAndPathsOfAStatement:
         )
         assert rows == []
 
+    @pytest.mark.parametrize(("source", "target"), [("D", "A"), ("Nowhere", "A")])
+    async def test_an_answer_with_no_row_names_no_node(self, state, world, source, target):  # noqa: F811
+        """No path leads from D to A, and no place is called Nowhere."""
+        await _projected(state)
+        rows = await world(
+            f"MATCH (s:Place {{name: '{source}'}}), (t:Place {{name: '{target}'}}) "
+            "CALL gds.shortestPath.dijkstra.stream('g', {sourceNode: s, targetNodes: t}) "
+            "YIELD targetNode, nodeIds, path RETURN gds.util.asNode(targetNode).name AS name, "
+            "[i IN nodeIds | gds.util.asNode(i).name] AS names, "
+            "size(gds.util.asNodes(nodeIds)) AS n, length(path) AS steps"
+        )
+        assert rows == []
+
     async def test_a_path_over_bolt(self, state, world):  # noqa: F811
         """A path column is a path to a driver: its nodes the graph's own, by the ids every
         client knows, and its relationships the walk's."""

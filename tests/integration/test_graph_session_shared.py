@@ -697,6 +697,30 @@ def test_a_path_column_is_a_path(server, values):
             )
         ]
         assert (_walked(path), weight) == ((["c", "b", "a"], [("b", "c"), ("a", "b")]), 3.5)
+        # The nodes a WITH lists as the targets, and the nodes of the ids the answer names.
+        ((names, path),) = [
+            tuple(r.values())
+            for r in values(
+                server,
+                "MATCH (a:Stop {name: 'a'}), (b:Stop {name: 'b'}), (c:Stop {name: 'c'}) "
+                "WITH a, [b, c] AS targets CALL gds.bfs.stream('stops', "
+                "{sourceNode: a, targetNodes: targets, maxDepth: 1}) YIELD nodeIds, path "
+                "RETURN [i IN nodeIds | gds.util.asNode(i).name] AS names, path",
+            )
+        ]
+        # The search ends at the first of its targets, b or c as the projection holds them.
+        assert names == _walked(path)[0] == ["a", names[-1]] and names[-1] in ("b", "c")
+        # A call that is the whole statement, given the node by its id.
+        ((start,),) = [
+            tuple(r.values()) for r in values(server, "MATCH (b:Stop {name: 'b'}) RETURN id(b)")
+        ]
+        ((path,),) = [
+            tuple(r.values())
+            for r in values(
+                server, f"CALL gds.dfs.stream('stops', {{sourceNode: {start}}}) YIELD path"
+            )
+        ]
+        assert _walked(path) == (["b", "c"], [("b", "c")])
         # bo's boss is ann: the relationship a foreign key gives, from either end.
         for source, other in (("bo", "ann"), ("ann", "bo")):
             read = (
