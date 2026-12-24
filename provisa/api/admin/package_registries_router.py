@@ -75,7 +75,12 @@ async def _put(request: Request, org_id: str, registry_id: str | None, body: Reg
         r for r in await package_registries.entries(_admin_pool(), org_id) if r.id == registry_id
     ]
     credential = body.credential or next((r.credential for r in held), None)
-    entered = {"url": body.address, "credential": credential}
+    entered = {
+        "url": body.address,
+        "scope": body.scope,
+        "credential": credential,
+        "ca_bundle": body.ca_bundle,
+    }
     await require_saved_for(request, "registry", entered, (_admin_pool(), org_id))
     try:
         kept = await package_registries.put(

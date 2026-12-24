@@ -15,6 +15,7 @@ reached the use, and every save that would send it elsewhere asks first (REQ-245
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import json
 from types import SimpleNamespace
@@ -226,7 +227,7 @@ async def _ai(monkeypatch, host, request_of, written):
     r = _router("ai_models_router", monkeypatch)
     monkeypatch.setattr(org_settings, "read_org_overrides", AsyncMock(return_value={}))
     monkeypatch.setattr(org_settings, "write_org_overrides", written)
-    endpoint = {"id": "e", "base_url": f"https://{host}/v1", "api_key": REF, "style": "openai"}
+    endpoint = {"id": "e", "base_url": f"https://{host}/v1", "api_key_env": REF, "style": "openai"}
     await r.set_ai_models(request_of({"ai_endpoints": [endpoint]}))
 
 
@@ -282,7 +283,43 @@ async def _mirror(monkeypatch, host, request_of, written):
     await r.set_repo_integration(request_of(None), ORG, body)
 
 
+async def _kafka_sample(monkeypatch, host, request_of, written):
+    from provisa.api.app import state
+
+    r = _router("discovery_schema", monkeypatch)
+    row = {"id": "k", "type": "kafka", "username": "u", "password_ref": REF, "federation_hints": {}}
+    found = SimpleNamespace(fetchone=lambda: SimpleNamespace(_mapping=row))
+    conn = SimpleNamespace(execute_core=AsyncMock(return_value=found))
+    monkeypatch.setattr(
+        type(state),
+        "model_db",
+        SimpleNamespace(acquire=lambda: contextlib.nullcontext(conn)),
+        raising=False,
+    )
+    monkeypatch.setattr(r, "_call_discover", written)
+    body = r.DiscoverRequest(bootstrap_servers=f"{host}:9092")
+    await r.discover_source_schema(request_of(None), "k", body)
+
+
+async def _vector_model(monkeypatch, host, request_of, written):
+    from provisa.core import org_settings
+
+    r = _router("ai_models_router", monkeypatch)
+    monkeypatch.setattr(org_settings, "read_org_overrides", AsyncMock(return_value={}))
+    monkeypatch.setattr(org_settings, "write_org_overrides", written)
+    model = {
+        "id": "m",
+        "provider": "openai",
+        "dimensions": 3,
+        "api_key_env": REF,
+        "base_url": f"https://{host}/v1",
+    }
+    await r.set_ai_models(request_of({"vector_models": [model]}))
+
+
 _SAVES = {
+    "Kafka sample at another broker": _kafka_sample,
+    "embedding model": _vector_model,
     "config upload": _config_upload,
     "import": _import,
     "webhook": _webhook,
@@ -328,6 +365,282 @@ class TestEverySaveAsks:
             await self._run(monkeypatch, held, save, A)
         with pytest.raises(_Written):
             await self._run(monkeypatch, held, save, B, ("PG", B))
+
+
+async def _vendor_key(monkeypatch, request_of, written):
+    from provisa.core import org_settings
+
+    r = _router("ai_models_router", monkeypatch)
+    monkeypatch.setattr(org_settings, "read_org_overrides", AsyncMock(return_value={}))
+    monkeypatch.setattr(org_settings, "write_org_overrides", written)
+    await r.set_ai_models(request_of({"api_keys": {"anthropic": REF}}))
+
+
+async def _mail_platform(monkeypatch, request_of, written):
+    from provisa.core import mail_platforms
+
+    r = _router("mail_platforms_router", monkeypatch)
+    monkeypatch.setattr(mail_platforms, "put", written)
+    body = r.PlatformBody(client_id="c", client_secret=REF, organisation_mailboxes=False)
+    await r.put_platform(request_of(None), ORG, "microsoft365", body)
+
+
+async def _sign_in(monkeypatch, request_of, written):
+    from provisa.core import request_context
+
+    r = _router("source_sign_in_router", monkeypatch)
+    monkeypatch.setattr(request_context, "require_current_org", lambda: ORG)
+    monkeypatch.setattr(request_context, "active_env", lambda: "prod")
+    monkeypatch.setattr(r, "_starter", lambda request: "me")
+    monkeypatch.setattr(r, "_client", written)
+    client = r.SourceClient(client_id="c", client_secret=REF)
+    body = r.StartRequest(source_id="s", kind="quickbooks", account="a", mapping={}, client=client)
+    await r.start(request_of(None), body)
+
+
+async def _collection(monkeypatch, written, request_of, body):
+    from provisa.reference_library import folders
+
+    r = _router("reference_library_router", monkeypatch)
+    pool = SimpleNamespace(acquire=lambda: contextlib.nullcontext(None))
+    monkeypatch.setattr(r, "_guard", lambda request: ORG)
+    monkeypatch.setattr(r, "_pool", lambda: pool)
+    monkeypatch.setattr(r, "_domains", AsyncMock(return_value=["d"]))
+    monkeypatch.setattr(r, "_require_writes", lambda *a: None)
+    monkeypatch.setattr(r, "_user_id", lambda request: "me")
+    monkeypatch.setattr(folders, "add", written)
+    await r.add_collection(body, request_of(None))
+
+
+async def _repository(monkeypatch, request_of, written):
+    body = {"kind": "github", "repository": "https://github.com/acme/docs", "token": REF}
+    await _collection(monkeypatch, written, request_of, body)
+
+
+async def _crawl(monkeypatch, request_of, written):
+    sign_in = {"username": "c", "password": REF, "mapping": {"gdrive_auth": "service_account"}}
+    body = {"kind": "folder", "uri": "gdrive://folder1/", "sign_in": sign_in}
+    await _collection(monkeypatch, written, request_of, body)
+
+
+#: A save whose address no setting gives, and what it is asked about as.
+_SERVICES = {
+    "AI vendor's key": (_vendor_key, "anthropic"),
+    "mail platform's client": (_mail_platform, "microsoft365"),
+    "source's own sign-in client": (_sign_in, "quickbooks"),
+    "library repository": (_repository, "github.com"),
+    "library crawl": (_crawl, "gdrive://folder1"),
+}
+
+
+@pytest.mark.parametrize(("save", "service"), _SERVICES.values(), ids=_SERVICES)
+async def test_a_save_to_a_service_asks_about_the_service(held, monkeypatch, save, service):
+    from provisa.api.app import state
+
+    for name in sys_modules_with_pool():
+        monkeypatch.setattr(name, "_admin_pool", lambda: held)
+    monkeypatch.setattr(type(state), "model_db", SimpleNamespace(), raising=False)
+
+    def written(*_a, **_k):
+        raise _Written
+
+    with pytest.raises(ApiError) as raised:
+        await save(monkeypatch, lambda body: _request(body=body), written)
+    assert (raised.value.status_code, raised.value.code) == (409, sh.CODE)
+    assert cast(dict, raised.value.params)["uses"][0]["used_for"] == [service]
+    with pytest.raises(_Written):
+        await save(monkeypatch, lambda body: _request(("PG", service), body=body), written)
+
+
+async def _use_container(admin, host):  # noqa: F811
+    from provisa.core import container_registries as c
+
+    for entry in await c.entries(admin, ORG):  # an organization has one default
+        await c.forget(admin, ORG, entry.id)
+    await c.put(
+        admin,
+        ORG,
+        registry_id=None,
+        address=f"{host}/acme",
+        username="u",
+        credential=REF,
+        default=True,
+        actor="me",
+    )
+    return (await c.resolved(admin, ORG, None)).credential
+
+
+async def _use_package(admin, host):  # noqa: F811
+    from provisa.core import package_registries as p
+
+    await p.put(
+        admin,
+        ORG,
+        registry_id=None,
+        kind="npm",
+        address=f"https://{host}/npm",
+        scope=None,
+        credential=REF,
+        mirror=False,
+        actor="me",
+        ca_bundle=None,
+    )
+    return (await p.resolved(admin, ORG))[0].credential
+
+
+async def _use_spark(admin, host):  # noqa: F811
+    from provisa.core import spark_cluster as c
+
+    await c.put(admin, ORG, address=f"sc://{host}:15002", credential=REF, actor="me")
+    return (await c.resolved(admin, ORG, None)).address
+
+
+async def _use_spark_source(admin, host):  # noqa: F811
+    from provisa.core import spark_cluster as c
+
+    return (await c.resolved(admin, ORG, f"sc://{host}:15002/;token={REF}")).address
+
+
+async def _use_endpoint(admin, host):  # noqa: F811
+    from provisa.core.org_secrets import endpoint_key
+
+    async with bound_to_request_org():
+        return await endpoint_key(
+            {}, {"id": "e", "base_url": f"https://{host}/v1", "api_key_env": REF}
+        )
+
+
+@pytest.mark.parametrize(
+    "use", [_use_container, _use_package, _use_spark, _use_spark_source, _use_endpoint]
+)
+async def test_what_was_saved_is_used_at_its_host_alone(held, use):
+    """The use says the host the save was asked about: one saved for it works, no other does."""
+    assert VALUE in str(await use(held, A))
+    with pytest.raises(ValueError, match=f"{A}.*{B}"):
+        await use(held, B)
+
+
+@pytest.mark.parametrize("service", ["microsoft365", "google_workspace"])
+async def test_a_mail_platforms_client_is_used_as_that_platforms(admin, service):  # noqa: F811
+    from provisa.core import mail_platforms
+
+    await _put(admin, value=VALUE, hosts=[service], replace=False)
+    assert await mail_platforms.resolved(admin, ORG, service, REF) == VALUE
+    with pytest.raises(HeldElsewhere):
+        await mail_platforms.resolved(admin, ORG, "zoom", REF)
+
+
+async def test_a_vendors_key_is_used_as_that_vendors(admin):  # noqa: F811
+    from provisa.core import org_secrets
+
+    await _put(admin, value=VALUE, hosts=["anthropic"], replace=False)
+    assert await org_secrets._resolved("anthropic_api_key", REF) == VALUE
+    with pytest.raises(HeldElsewhere):
+        await org_secrets._resolved("openai_api_key", REF)
+
+
+#: What a source's address fields are given, by the field's name.
+_ADDRESSES = {
+    "host": A,
+    "server_address": A,
+    "path": f"https://{A}/x",
+    "url": f"https://{A}/x",
+    "database": "d",
+}
+
+
+def test_a_source_goes_where_its_credentials_form_said():
+    """Polly's form keeps a secret for the hosts of her settings; the source saved with them
+    resolves it for its row's. One that differs would refuse a secret just saved for it."""
+    from provisa.api.admin.source_types import source_types
+    from provisa.api.mcp import request_credentials as rc
+    from provisa.core.secret_hosts import destinations, service_of
+
+    compared, apart = 0, {}
+    for d in source_types():
+        if not rc.secret_fields(d) or d.create.via != "admin_mutation":
+            continue
+        open_fields = [f for f in d.fields if not f.secret]
+        settings = {
+            f.name: _ADDRESSES[f.name]
+            for f in open_fields
+            if f.value is None and f.name in _ADDRESSES
+        }
+        said = rc._hosts(d, {"settings": settings})
+        row: dict[str, Any] = {"mapping": {}, "federation_hints": {}}
+        where = {"mappingJson": row["mapping"], "federationHintsJson": row["federation_hints"]}
+        for f in open_fields:
+            given = settings.get(f.name, f.value)
+            if given is not None:
+                where.get(f.at, row)[f.name] = given
+        if d.brand:
+            row["federation_hints"]["brand"] = d.brand
+        used = destinations(service_of(d.backend_type, row["federation_hints"]), row)
+        compared += 1
+        if said != used:
+            apart[d.name] = (said, used)
+    assert compared > 20 and not apart
+
+
+async def test_a_graphql_refresh_does_not_repeat_the_credential(held, monkeypatch):
+    from provisa.api import app_loaders, org_runtime
+    from provisa.api.admin import _graphql_table_registration as registration
+    from provisa.api.app import state
+
+    r = _router("graphql_remote_router", monkeypatch)
+    row = {
+        "id": "g",
+        "path": f"https://{A}/graphql",
+        "password_ref": REF,
+        "username": "",
+        "federation_hints": {"auth_type": "bearer"},
+    }
+    owner = SimpleNamespace(active_org_id=ORG, admin_db=held)
+    async with bound_to_request_org():
+        auth = await app_loaders._graphql_remote_auth(owner, row)
+
+    class Sources(dict):
+        def of(self, _):
+            return self
+
+    entry = {"url": row["path"], "auth": auth}
+    monkeypatch.setattr(type(state), "graphql_remote_sources", Sources(g=entry), raising=False)
+    monkeypatch.setattr(type(state), "model_db", SimpleNamespace(), raising=False)
+    monkeypatch.setattr(org_runtime, "sources_of", lambda s: None)
+    monkeypatch.setattr(
+        registration, "source_offer", AsyncMock(side_effect=RuntimeError(f"no {VALUE}"))
+    )
+    with pytest.raises(ApiError) as raised:
+        await r.refresh_graphql_remote_source(_request(), "g")
+    assert raised.value.code == "graphql_remote.reintrospection_failed"
+    assert VALUE not in f"{raised.value.detail}{raised.value.params}"
+    assert raised.value.__cause__ is None
+
+
+async def test_a_grpc_refresh_does_not_repeat_the_credential(monkeypatch):
+    from provisa.api import org_runtime
+    from provisa.api.app import state
+
+    r = _router("grpc_remote_router", monkeypatch)
+
+    class Sources(dict):
+        def of(self, _):
+            return self
+
+    entry = {
+        "proto_path": "/x.proto",
+        "server_address": f"{A}:443",
+        "auth_config": {"type": "bearer", "token": VALUE},
+    }
+    monkeypatch.setattr(type(state), "grpc_remote_sources", Sources(g=entry), raising=False)
+    monkeypatch.setattr(type(state), "model_db", SimpleNamespace(), raising=False)
+    monkeypatch.setattr(org_runtime, "sources_of", lambda s: None)
+    monkeypatch.setattr(r, "_load_and_register", AsyncMock(side_effect=RuntimeError(f"no {VALUE}")))
+    with pytest.raises(ApiError) as raised:
+        await r.refresh_grpc_remote_source(_request(), "g")
+    assert raised.value.code == "grpc_remote.refresh_failed"
+    assert VALUE not in f"{raised.value.detail}{raised.value.params}"
+    assert raised.value.__cause__ is None
 
 
 def sys_modules_with_pool() -> list[Any]:

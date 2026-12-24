@@ -1359,9 +1359,14 @@ async def add_collection(body: dict, request: Request) -> dict:
         async with pool.acquire() as conn:
             fields = await _new_collection(conn, body)
             _require_writes(request, fields["domains"])
-            if fields["token"] is not None:  # REQ-2457
+            # REQ-2457: a repository's token, or the sign-in a crawl opens its address with.
+            if fields["source_kind"] == folders.GITHUB:
                 sent = {"url": fields["root"], "token": fields["token"]}
                 await require_saved_for(request, "github", sent)
+            elif fields.get("sign_in") is not None:
+                await require_saved_for(
+                    request, "files", {"path": fields["root"], **fields["sign_in"]}
+                )
             collection_id = await folders.add(
                 conn, **fields, added_by=_user_id(request), launch=_launch_id()
             )

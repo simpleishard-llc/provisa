@@ -104,7 +104,11 @@ async def list_platforms(request: Request, org_id: str) -> dict:
 async def put_platform(request: Request, org_id: str, platform: str, body: PlatformBody) -> dict:
     """Enter or replace the organisation's client for one platform."""
     actor = await _org_guard(request, org_id)
-    entered = {"client_secret": body.client_secret, "organisation_key": body.organisation_key}
+    entered = {
+        "client_id": body.client_id,
+        "client_secret": body.client_secret,
+        "organisation_key": body.organisation_key,
+    }
     await require_saved_for(request, platform, entered, (_admin_pool(), org_id))  # REQ-2457
     try:
         await mail_platforms.put(

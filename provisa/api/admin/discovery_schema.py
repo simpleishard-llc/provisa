@@ -233,7 +233,12 @@ async def discover_source_schema(
     # Build adapter-specific discovery args from source record + hints
     if hints.bootstrap_servers:
         # REQ-2457: the hint may name another broker than the one the password was saved for.
-        sent = {"bootstrap_servers": hints.bootstrap_servers, "password": row["password_ref"]}
+        sent = {
+            "bootstrap_servers": hints.bootstrap_servers,
+            "username": row["username"],
+            "password": row["password_ref"],
+            "secured": row["federation_hints"],
+        }
         await require_saved_for(request, source_type, sent)
     raw_columns = await _call_discover(adapter, source_type, row, hints)
 

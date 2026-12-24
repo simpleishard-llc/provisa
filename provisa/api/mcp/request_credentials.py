@@ -432,9 +432,9 @@ async def kept_for_a_host(name: str, call_input: Mapping[str, Any]) -> str | Non
         f"{i.reference} was saved for {', '.join(read_kept(i.host or ''))}" for i in bound
     )
     return (
-        f"Not proposed: {said}. It is used only by a source, whose save asks the user about "
-        "another host. For anything else the user saves a secret on the organization's secrets "
-        "page and tells you its name."
+        f"Not proposed: {said}. You may name it in a source only. The user can use it here by "
+        "saving this themselves, and is asked first if it goes to another host; or they save a "
+        "secret on the organization's secrets page and tell you its name."
     )
 
 
