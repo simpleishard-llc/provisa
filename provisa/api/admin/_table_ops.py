@@ -684,6 +684,7 @@ async def _settle_nested_columns(pool, input, columns) -> "MutationResult | None
     from provisa.api.admin.schema_query import resolve_available_columns_metadata
     from provisa.api.admin.types import MutationResult
     from provisa.api.app import state
+    from provisa.api.column_drift import driver_down
     from provisa.core.ir_types import base_type
     from provisa.core.listed_types import states_types
     from provisa.core.nested_columns import NativelyNestedRefused
@@ -707,7 +708,7 @@ async def _settle_nested_columns(pool, input, columns) -> "MutationResult | None
     }
     records = states_types(
         input.source_id, input.schema_name, state.source_types.get(input.source_id)
-    )
+    ) and not driver_down(state, input.source_id)
     if not unsettled and not records:
         return None
     if unsettled:
@@ -764,10 +765,13 @@ async def _listed_if_answered(place: tuple[str, str, str]) -> list:
 async def _record_source_types(input: Any, columns: list) -> None:
     """State on ``columns``, typed by their discovery, the type the source gives each (REQ-2320)."""
     from provisa.api.app import state
+    from provisa.api.column_drift import driver_down
     from provisa.core.listed_types import states_types
 
     source_type = state.source_types.get(input.source_id)
     if not states_types(input.source_id, input.schema_name, source_type):
+        return
+    if driver_down(state, input.source_id):
         return
     place = (input.source_id, input.schema_name, input.table_name)
     by_name = {m.name: m for m in await _listed_if_answered(place)}
@@ -777,15 +781,16 @@ async def _record_source_types(input: Any, columns: list) -> None:
 
 
 def _record_listed(column: Any, listed: Any, held: Any) -> bool:
-    """State on ``column`` the type its source gives it now (REQ-2320); whether that is another
-    than ``held``, the one recorded of it."""
+    """State on ``column`` the type its source gives it now (REQ-2320); whether that may be
+    another than ``held``, the one recorded of it: two listers' answers may be one type or two, and
+    a column settled again for nothing is settled as it was."""
     from provisa.core.listed_types import differs, listed_of
 
     now = listed_of(listed)
     if now is None:
         return False
     column.listed_type, column.listed_by = now
-    return held is not None and bool(differs(held, now))
+    return held is not None and differs(held, now) is not False
 
 
 def _settle_against(c: Any, listed: Any) -> None:

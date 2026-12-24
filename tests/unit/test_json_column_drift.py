@@ -190,6 +190,7 @@ async def test_the_model_is_built_again_once_with_the_column_marked(monkeypatch)
     state = SimpleNamespace(
         _active_runtime=lambda: runtime,
         source_types={"shop": "postgresql"},
+        source_pools=SimpleNamespace(has=lambda _source_id: True),
         model_db=SimpleNamespace(acquire=lambda: contextlib.nullcontext()),
     )
 

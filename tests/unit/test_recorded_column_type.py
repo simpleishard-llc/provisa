@@ -95,6 +95,7 @@ class _Plane:
             runtime=runtime,
             _active_runtime=lambda: runtime,
             source_types={"shop": "postgresql"},
+            source_pools=SimpleNamespace(has=lambda _source_id: self.lister is None),
             model_db=self.db,
         )
         await self.build(made)
@@ -176,7 +177,10 @@ async def test_a_save_that_asked_the_source_clears_the_drift_on_both_workers(pla
     for worker in workers:
         await plane.check(worker)
         assert _refused(worker) == {"tags": "integer[]"}
+    build = (await config_stamp.read(plane.db))[config_stamp.BUILD]
     await plane.save(_orders(tags=("json", "integer[]")))
+    # What makes every worker build again, though the column's own type is as it was.
+    assert (await config_stamp.read(plane.db))[config_stamp.BUILD] > build
     for worker in workers:
         await plane.build(worker)
         assert _refused(worker) == {}
@@ -207,6 +211,20 @@ async def test_an_engines_listing_of_the_source_is_no_drift(plane) -> None:
     plane.lister = "duckdb"
     await plane.check(worker)
     assert _refused(worker) == {}
+
+
+async def test_a_first_check_before_the_sources_driver_is_up_records_nothing(plane) -> None:
+    """The engine's names for its types would never compare with the driver's."""
+    worker = await plane.worker()
+    plane.lister = "duckdb"
+    await plane.check(worker)
+    assert await plane.recorded() == {}
+    plane.lister = None
+    await plane.check(worker)
+    assert (await plane.recorded())[_AMOUNT] == Listed("numeric(10,2)")
+    plane.source |= {"amount": "numeric(12,4)"}
+    await plane.check(worker)
+    assert _refused(worker) == {"amount": "numeric(12,4)"}
 
 
 async def test_the_first_record_is_no_edit_of_the_table_and_no_reason_to_build(plane) -> None:

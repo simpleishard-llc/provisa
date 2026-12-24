@@ -143,6 +143,17 @@ async def test_a_column_kept_as_registered_is_saved_while_its_source_is_down(mon
     assert refused is not None and refused.code == "schema.column_natively_nested"
 
 
+async def test_a_save_with_the_sources_driver_down_records_no_type(monkeypatch):
+    """What the engine lists in its place is no record of the source's own type (REQ-2320)."""
+    by_engine = AvailableColumnType(name="id", data_type="double", comment=None, listed_by="duckdb")
+    asked = _source(monkeypatch, [by_engine], stored={"id": "numeric"}, recorded={"id": "numeric"})
+    monkeypatch.setattr(app_state, "source_types", {"orders-pg": "postgresql"})
+    monkeypatch.setattr(app_state, "source_pools", SimpleNamespace(has=lambda _id: False))
+    columns = [Column(name="id", data_type="numeric", visible_to=[])]
+    assert await _table_ops._settle_nested_columns(_Pool(), _INPUT, columns) is None
+    assert (columns[0].listed_type, asked) == (None, [])
+
+
 async def test_a_source_that_never_answers_does_not_hold_a_save(monkeypatch):
     _source(monkeypatch, [], stored={"id": "integer"})
 

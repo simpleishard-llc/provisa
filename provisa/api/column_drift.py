@@ -158,6 +158,16 @@ def apply(tables: Iterable[Mapping[str, Any]], drifts: Drifts) -> None:
                 column["drifted_to"] = drift.current
 
 
+def driver_down(state: Any, source_id: str) -> bool:
+    """Whether ``source_id`` has a driver of its own that is not up. The engine that attaches it
+    then lists its columns, in types of the engine's: they are not recorded, as the driver's
+    answers could not be compared with them."""
+    from provisa.api.app_loaders import kind_takes_pool
+
+    kind = state.source_types.get(source_id)
+    return kind is not None and kind_takes_pool(kind) and not state.source_pools.has(source_id)
+
+
 def _asked(state: Any) -> list[Mapping[str, Any]]:
     """The bound runtime's tables whose source states their columns' types."""
     types = state.source_types
@@ -184,9 +194,13 @@ async def settle_column_drift(state: Any) -> None:
         # REQ-1942: a source bound to a synthetic store lists the store's types, not its own.
         synthetic = await synthetic_sources(conn)
     asked = [table for table in _asked(state) if table["source_id"] not in synthetic]
+    # Before they are listed: one whose driver comes up meanwhile may have been listed by the engine.
+    down = {t["source_id"] for t in asked if driver_down(state, t["source_id"])}
     now, first = await found(
         asked, resolve_available_columns_metadata, runtime.column_drift, recorded
     )
+    # Such a source's types are recorded by the first check that finds its driver up.
+    first = {key: listed for key, listed in first.items() if key[0] not in down}
     if first:
         async with state.model_db.acquire() as conn:
             await record_first_listed(conn, first)
