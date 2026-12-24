@@ -838,8 +838,15 @@ def test_a_star_beside_a_column_gives_the_columns_of_every_table_joined(monkeypa
     assert transform_view_rules.stored_beside(definition, 1, "title", gov, {}, {}) == held
 
 
-@pytest.mark.parametrize("beside", ["SELECT * FROM s.wider", "SELECT * EXCLUDE (c) FROM s.wider"])
-def test_a_view_read_by_a_recursive_query_keeps_what_its_body_reads(beside):
+@pytest.mark.parametrize(
+    "beside, held",
+    [
+        ("SELECT * FROM s.wider", "abc"),
+        ("SELECT COLUMNS(*) FROM s.wider", "abc"),
+        ("SELECT * EXCLUDE (c) FROM s.wider", "b"),
+    ],
+)
+def test_a_view_read_by_a_recursive_query_keeps_what_its_body_reads(beside, held):
     """Its rows are first found while the query's own are not, and no less is kept of them."""
     columns = {1: ("id", "title"), 2: ("key", "note"), 3: ("a", "b", "c")}
     found = output_lineage(
@@ -852,7 +859,7 @@ def test_a_view_read_by_a_recursive_query_keeps_what_its_body_reads(beside):
         {},
         {},
     )
-    assert found.of("a") >= {(2, "note"), (3, "a"), (3, "b"), (3, "c")}
+    assert found.of("a") >= {(2, "note"), *((3, c) for c in held)}
 
 
 # --- a name bound anew ----------------------------------------------------------------------------
@@ -1149,7 +1156,9 @@ async def test_an_item_does_not_choose_the_rows_of_a_stored_view(engine, monkeyp
     )
     run = engine(view.columns)
     stored = await view.build(run)
-    assert await view.read(run, stored, masked=("title",)) == []
+    assert await view.read(run, stored) == []
+    with pytest.raises(PermissionError, match="V005"):
+        await view.read(run, stored, masked=("title",))
 
 
 @pytest.mark.asyncio
@@ -1259,14 +1268,14 @@ def test_an_aggregate_a_having_tests_reads_the_item_around_it(having):
     assert _answered_by_duckdb(governed) == {("A",), ("B",)}
 
 
-@pytest.mark.parametrize("clause", ["", " WHERE alias.v = 'A'"])
+@pytest.mark.parametrize("clause", ["", " WHERE alias.v = 'A'", " WHERE alias.id = 1"])
 def test_a_name_the_item_around_it_does_not_have_is_the_select_items(clause):
     said = (
         "SELECT q.k FROM s.person alias, LATERAL (SELECT d.town AS v, alias.v AS k "
         f"FROM s.town d{clause}) q WHERE alias.id = 1"
     )
     governed = stage2.apply_governance(sqlglot.parse_one(said, read="duckdb"), _open_writes())
-    assert _answered_by_duckdb(governed) == ({("A",)} if clause else {("A",), ("B",)})
+    assert _answered_by_duckdb(governed) == ({("A",)} if "v" in clause else {("A",), ("B",)})
 
 
 #: What a query over ``s.known``, ``x``, may select, on both engines; then on each alone.
@@ -1370,3 +1379,122 @@ def test_the_columns_a_query_is_known_to_give_are_those_the_engine_gives(request
     given = _columns_given(on, request, said)
     assert [n for n in given if known.has_name(n) is False] == []
     assert [names for names in known.named if not names & set(given)] == []
+
+
+# --- a star that gives fewer columns, or others ---------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("model", _MODELS)
+@pytest.mark.parametrize("option", ["EXCLUDE ({1})", "RENAME ({1} AS k)", "REPLACE ('x' AS {1})"])
+@pytest.mark.parametrize("of", ["*", "z.*"])
+async def test_a_star_with_an_option_is_masked_column_by_column(
+    engine, monkeypatch, model, option, of
+):
+    first, second = (f'"{name}"' for name in _published(model))
+    star = f"{of} {option.format(first, second)}"
+    kept = option.startswith("REPLACE")
+    outputs = ("id", first.strip('"'), *((second.strip('"'),) if kept else ()))
+    outputs += ("k",) if option.startswith("RENAME") else ()
+    definition = f"SELECT {star} FROM s.dept z"
+    view = _View(monkeypatch, model, definition, history=True, outputs=outputs)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    whole = await view.read(run, stored, "SELECT v.* FROM s.said v")
+    column = {out: c for out, c in zip((first, second), view.columns)}
+    for masked, others in ((column[first], ()), (column[second], ("k",))):
+        read = await view.read(run, stored, "SELECT v.* FROM s.said v", masked=(masked,))
+        hit = {first.strip('"')} if masked == column[first] else set(others) & set(outputs)
+        for was, now in zip(whole, read):
+            assert now == tuple("MASK" if o in hit else w for o, w in zip(outputs, was))
+
+
+@pytest.mark.parametrize(
+    "star, derived",
+    [
+        ("* EXCLUDE (x.title)", {"id": {(1, "id"), (2, "id")}, "title": {(2, "title")}}),
+        ("x.* EXCLUDE (id)", {"title": {(1, "title")}}),
+        ("* EXCLUDE (id) REPLACE (upper(x.title) AS title)", {"title": {(1, "title")}}),
+        ("x.* RENAME (title AS k)", {"id": {(1, "id")}, "k": {(1, "title")}}),
+        ("* RENAME (y.title AS k)", {"title": {(1, "title")}, "k": {(2, "title")}}),
+    ],
+)
+def test_an_option_of_a_star_is_of_the_relation_it_names(star, derived):
+    found = output_lineage(
+        f"SELECT {star} FROM s.one x JOIN s.two y ON true",
+        {"s.one": 1, "s.two": 2},
+        lambda _table_id: {"id": "id", "title": "title"},
+        lambda _table_id, column: column.name.lower(),
+        {},
+        {},
+        {},
+    )
+    assert {name: found.of(name) for name in derived} == derived
+
+
+# --- a stored view whose rows a masked column chooses -----------------------------------------------
+
+_BY_TITLE = {
+    "both": [
+        "SELECT p.id, 'x' AS a FROM (SELECT id, title AS t FROM s.dept) p WHERE p.t LIKE 'raw%'",
+        "WITH w AS (SELECT id, title AS t FROM s.dept) SELECT id, 'x' AS a FROM w WHERE t = 'raw'",
+        "SELECT o.key AS id, 'x' AS a FROM s.other o WHERE EXISTS "
+        "(SELECT 1 FROM (SELECT x.title COLLATE \"C\" FROM s.dept x) p WHERE p.title LIKE '%title%')",
+        "SELECT p.id, 'x' AS a FROM (SELECT id, title AS title FROM s.dept) p WHERE EXISTS "
+        "(SELECT 1 FROM (SELECT ((x.title)) FROM s.dept x) p WHERE p.title LIKE '%title%')",
+        "SELECT p.id, q.k AS a FROM (SELECT id, title AS row_number FROM s.dept) p, LATERAL "
+        "(SELECT 'x' AS k FROM (SELECT row_number() OVER () FROM s.other x) p "
+        "WHERE p.row_number::text LIKE '%title%') q",
+        "SELECT o.key AS id, 'x' AS a FROM s.other o WHERE o.note IN "
+        "(SELECT p.t FROM (SELECT title AS t FROM s.dept) p)",
+        "SELECT p.id, count(*) AS a FROM (SELECT id, title AS t FROM s.dept) p "
+        "GROUP BY p.id HAVING max(p.t) LIKE 'raw%'",
+    ],
+    "duckdb": [
+        "SELECT d.title AS note, d.id, 'x' AS a FROM s.dept d WHERE note LIKE '%title%'",
+    ],
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "engine, definition",
+    [
+        (on, definition)
+        for on in ("duckdb", "postgres")
+        for definition in (*_BY_TITLE["both"], *_BY_TITLE.get(on, ()))
+    ],
+    indirect=["engine"],
+)
+async def test_a_view_whose_rows_a_masked_column_chooses_is_refused(
+    engine, monkeypatch, definition
+):
+    view = _View(monkeypatch, "no alias", definition, history=True)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    await view.read(run, stored)
+    await view.read(run, stored, masked=("region",))
+    with pytest.raises(PermissionError, match="V005"):
+        await view.read(run, stored, masked=("title",))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "SELECT o.key AS id, 'x' AS a FROM s.other o WHERE EXISTS "
+        "(SELECT d.title FROM s.dept d WHERE d.id = o.key)",
+        "SELECT o.key AS id, 'x' AS a FROM s.other o WHERE EXISTS "
+        "(SELECT * FROM (SELECT id, title AS t FROM s.dept) d WHERE d.id = o.key)",
+        "SELECT p.id, 'x' AS a FROM (SELECT id, title AS t FROM s.dept) p WHERE random() >= 0",
+        "SELECT p.id, count(p.t) AS a FROM (SELECT id, title AS t FROM s.dept) p "
+        "GROUP BY p.id HAVING count(*) > 0",
+        "SELECT p.id, 'x' AS a FROM (SELECT id, title AS t FROM s.dept) p WHERE p.id < 9",
+    ],
+)
+async def test_a_view_whose_rows_no_masked_column_chooses_is_read(engine, monkeypatch, definition):
+    view = _View(monkeypatch, "no alias", definition, history=True)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    assert len(await view.read(run, stored, masked=("title",))) == 2

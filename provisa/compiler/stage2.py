@@ -3194,10 +3194,10 @@ def _needs_qualifier(col: exp.Column, found: _Found) -> bool:
     )
 
 
-def _own_alias(tree: exp.Expr, item: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
+def _own_alias(tree: exp.Expr, item: exp.Expr, *, stored: bool) -> None:  # pyright: ignore[reportPrivateImportUsage]
     """Read the FROM item ``item`` under an alias nothing else in ``tree`` goes by, IN PLACE, every
-    reference to it with it. No FROM names two items alike: that is refused before
-    (:mod:`name_binding`)."""
+    reference to it with it, but one DuckDB reads as a select item (:func:`_left_to_item`). No FROM
+    names two items alike: that is refused before (:mod:`name_binding`)."""
     alias = _alias_of(item)
     of_its_column = names_its_column(item)
 
@@ -3217,7 +3217,7 @@ def _own_alias(tree: exp.Expr, item: exp.Expr) -> None:  # pyright: ignore[repor
             continue
         if _folded(col.this if whole else col.args["table"]) != alias:
             continue
-        if _item_named(col, alias) is not item:
+        if _item_named(col, alias) is not item or _left_to_item(col, item, stored=stored):
             continue
         holder = owner(col) if whole and not of_its_column else None
         if holder is None or holder is item:
@@ -3325,19 +3325,33 @@ def _shows_hidden(col: exp.Column, item: exp.Expr) -> bool:  # pyright: ignore[r
 _GIVES_VALUES = ("expressions", "with_", "from_", "joins", "laterals")
 
 
-def _names_an_item(col: exp.Column) -> bool:
-    """Whether a select item of a statement around ``col`` that reads a column goes by its name:
-    one with an alias, or one a star's RENAME or REPLACE names."""
+def _items_called(col: exp.Column) -> Iterable[exp.Alias]:
+    """The select items of the statements around ``col`` that go by its name: each with an alias,
+    or one a star's RENAME or REPLACE names."""
     name, below, parent = col.name.lower(), col, col.parent
     while parent is not None:
         for e in parent.expressions if isinstance(parent, exp.Select) else ():
-            if e is not below and any(
-                _folded(a.args["alias"]).lower() == name and a.this.find(exp.Column) is not None
-                for a in _items_named(e)
-            ):
-                return True
+            if e is not below:
+                yield from (a for a in _items_named(e) if _folded(a.args["alias"]).lower() == name)
         below, parent = parent, parent.parent
-    return False
+
+
+def _names_an_item(col: exp.Column) -> bool:
+    """Whether a select item of a statement around ``col`` that reads a column goes by its name."""
+    return any(a.this.find(exp.Column) is not None for a in _items_called(col))
+
+
+def _left_to_item(col: exp.Column, item: exp.Expr, *, stored: bool) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether DuckDB is left to read ``alias.x`` as the select item ``x``: the FROM item
+    :data:`ITEMS_NAME` has no such column. Not where the item would choose the rows of a view being
+    ``stored``: the engine refuses that."""
+    return (
+        _folded(col.args.get("table")).lower() == ITEMS_NAME
+        and not isinstance(col.this, exp.Star)
+        and _has_column(item, col.name) is False
+        and any(True for _ in _items_called(col))
+        and not (stored and _names_an_item(col) and _filters(col))
+    )
 
 
 def _items_named(expr: exp.Expr) -> list[exp.Alias]:  # pyright: ignore[reportPrivateImportUsage]
@@ -3410,6 +3424,7 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
             continue
         col.meta[_BOUND] = (found.relation, found.out)
         bound.append((col, found))
+    stored = gov_ctx.role_id == ORG_ADMIN_ROLE  # a stored view is built as the administrator
     alone = [(c, f) for c, f in bound if c.args.get("table") is None and _needs_qualifier(c, f)]
     for col, found in bound:
         identifier = col.this
@@ -3421,7 +3436,7 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
         if any(
             _alias_of(i) == alias or _has_column(i, alias) for i in found.nearer
         ) and not _alias_kept(col, found.item, alias):
-            _own_alias(tree, found.item)
+            _own_alias(tree, found.item, stored=stored)
         col.set("table", exp.to_identifier(_alias_of(found.item), quoted=True))
     alone_there = {
         id(c) for c, f in bound if not f.nearer and _alias_of(f.item).lower() != ITEMS_NAME
@@ -3429,9 +3444,9 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
     for col in list(tree.find_all(exp.Column)):
         if col.args.get("table") is None or id(col) in alone_there or _inside_governed(col):
             continue
-        item = _misread(col, stored=gov_ctx.role_id == ORG_ADMIN_ROLE)
+        item = _misread(col, stored=stored)
         if item is not None:
-            _own_alias(tree, item)
+            _own_alias(tree, item, stored=stored)
 
 
 def _whole_row(relation: _Relation) -> exp.Subquery:
