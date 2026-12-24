@@ -543,7 +543,7 @@ def test_the_objects_new_since_they_were_marked_are_told_with_what_holds_them(mo
     assert client.get("/debug/leak-probe?objects=mark").json()["marked"] > 0
     monkeypatch.setitem(held_sizes.__dict__, "_entries_of_test", [Entry() for _ in range(5000)])
     grown = client.get("/debug/leak-probe?objects=grown").json()
-    named = next(t for t in grown["types"] if t.endswith("Entry"))
+    named = f"{__name__}.{Entry.__qualname__}"
     assert 4500 < grown["types"][named] <= 5000  # a few are at a freed object's address
     assert any("held_sizes['_entries_of_test']" in chain for chain in grown["held_by"]), grown
 
@@ -618,7 +618,7 @@ def test_a_count_answers_each_types_objects_with_no_walk_to_their_holders(monkey
     before = client.get("/debug/leak-probe?objects=count").json()["types"]
     monkeypatch.setitem(held_sizes.__dict__, "_entries_of_test", [Entry() for _ in range(5000)])
     after = client.get("/debug/leak-probe?objects=count").json()["types"]
-    named = next(t for t in after if t.endswith("Entry"))
+    named = f"{__name__}.{Entry.__qualname__}"  # a library's type may end in Entry too
     assert after[named] - before.get(named, 0) == 5000
     assert not walked
 
