@@ -62,6 +62,11 @@ case "$2 $3" in
   "instances resume"|"instances start")
     if [ "${VERB_RC:-0}" = 0 ]; then echo RUNNING > "$STATUSES"; exit 0; fi
     [ -z "${RACE:-}" ] || echo RUNNING > "$STATUSES"
+    if [ -n "${QUOTA:-}" ]; then
+      echo "ERROR: (gcloud.compute.instances.$3) Could not fetch resource:" >&2
+      echo " - Quota 'IN_USE_ADDRESSES' exceeded.  Limit: 8.0 in region us-central1." >&2
+      exit 1
+    fi
     echo "ERROR: (gcloud.compute.instances.$3) the instance is not in a state to $3" >&2
     exit 1 ;;
   ssh*)
@@ -81,6 +86,7 @@ def _wake(
     verb_rc: int = 0,
     race: bool = False,
     describe_fails: bool = False,
+    quota: bool = False,
 ) -> tuple[subprocess.CompletedProcess, str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -110,6 +116,8 @@ def _wake(
     }
     if race:
         env["RACE"] = "1"
+    if quota:
+        env["QUOTA"] = "1"
     done = subprocess.run(
         ["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env
     )
@@ -370,3 +378,162 @@ def test_the_hot_patch_header_describes_the_node_it_deploys_to():
     header = text[: text.index("set -Eeuo pipefail")]
     assert "Cloud SQL" not in header and "control-db" in header
     assert "Cloud SQL" not in _LIB.read_text()
+
+
+def _release_step(text: str, name: str) -> str:
+    body = text[text.index(f"\n{name}() {{") :]
+    return body[: body.index("\n}\n")]
+
+
+def test_a_start_refused_for_quota_stops_with_that_message(tmp_path):
+    # A slot's coordinator the cost guard stopped (TERMINATED) is started again; a start GCE
+    # refuses for the project's address quota is never a race and never retried: it stops there.
+    done, log = _wake(tmp_path, ["TERMINATED"], [0], verb_rc=1, quota=True)
+    assert done.returncode == 1
+    assert "wake: start n refused for quota:" in done.stderr
+    assert "IN_USE_ADDRESSES" in done.stderr
+    assert log.count("instances start n") == 1
+    assert "compute ssh" not in log
+
+
+# gcloud for a release's slot: each instance answers its own status from $STATUS_DIR/<name>;
+# resume/start make it RUNNING; ssh always answers, and records its command.
+_SLOT_GCLOUD = r"""#!/bin/bash
+echo "$*" >> "$LOG"
+case "$2 $3" in
+  "instances describe") cat "$STATUS_DIR/$4" ;;
+  "instances resume"|"instances start") echo RUNNING > "$STATUS_DIR/$4" ;;
+  ssh*) exit 0 ;;
+  *) echo "unexpected gcloud $*" >&2; exit 9 ;;
+esac
+"""
+
+
+def _slot_wake(
+    tmp_path: Path, statuses: dict[str, str], body: str
+) -> tuple[subprocess.CompletedProcess, Path]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gcloud = bin_dir / "gcloud"
+    gcloud.write_text(_SLOT_GCLOUD)
+    gcloud.chmod(0o755)
+    curl = bin_dir / "curl"
+    curl.write_text('#!/bin/bash\necho "curl ${@: -1}" >> "$LOG"\n')
+    curl.chmod(0o755)
+    status_dir = tmp_path / "status"
+    status_dir.mkdir()
+    for name, status in statuses.items():
+        (status_dir / name).write_text(status + "\n")
+    log = tmp_path / "log"
+    log.touch()
+    script = "\n".join(
+        [
+            "set -euo pipefail",
+            f'REPO="{_REPO}"',
+            f'STAGE="{tmp_path}"',
+            f'. "{_LIB}"',
+            "SITE=https://site.test",
+            "trap 'release_awake' EXIT",
+            body,
+        ]
+    )
+    done = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "LOG": str(log), "STATUS_DIR": str(status_dir)},
+    )
+    return done, log
+
+
+def _wait_for(log: Path, text: str) -> str:
+    deadline = time.monotonic() + 10
+    while text not in log.read_text() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return log.read_text()
+
+
+def test_a_release_wakes_both_slot_vms_and_holds_them_through_the_new_coordinator(tmp_path):
+    # The cost guard stopped the slot's coordinator (TERMINATED) and its sandbox VM suspended
+    # itself (SUSPENDED): both woken before any ssh step, then held by a request the new pair's own
+    # sandbox tier counts as use, asked on the new coordinator to its private address, since the
+    # front door still sends the site to the old pair. The old coordinator's hold stays.
+    demo = (
+        (_REPO / "packaging/linux/demo-stores/sandbox-tier-bundles")
+        .read_text()
+        .strip()
+        .split(",")[0]
+    )
+    done, log = _slot_wake(
+        tmp_path,
+        {"c519": "TERMINATED", "s519": "SUSPENDED"},
+        'hold_awake https://site.test/health\nold="$KEEPALIVE_PID"\n'
+        "wake_slot_and_hold c519 10.0.0.9 s519\n"
+        'echo "pids:$KEEPALIVE_PID"\n'
+        'for _ in $(seq 1 200); do grep -q "demos/" "$LOG" && break; sleep 0.05; done\n'
+        'case " $KEEPALIVE_PID " in *" $old "*) echo old-held ;; esac',
+    )
+    assert done.returncode == 0, done.stderr
+    text = _wait_for(log, "demos/")
+    assert "compute instances start c519" in text
+    assert "compute instances resume s519" in text
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if "instances start c519" in line)
+    resume = next(i for i, line in enumerate(lines) if "instances resume s519" in line)
+    first_ssh = {
+        name: next(i for i, line in enumerate(lines) if line.startswith(f"compute ssh {name}"))
+        for name in ("c519", "s519")
+    }
+    assert start < first_ssh["c519"] and resume < first_ssh["s519"]
+    hold = [line for line in lines if "--connect-to site.test:443:10.0.0.9:443" in line]
+    assert hold and hold[0].startswith("compute ssh c519")
+    assert f"https://site.test/public/demos/{demo}/status" in hold[0]
+    assert "old-held" in done.stdout
+    pids = [int(p) for p in done.stdout.split("pids:")[1].split("\n")[0].split()]
+    assert len(pids) == 2
+    assert all(_gone(pid) for pid in pids)
+
+
+def test_a_slot_with_no_sandbox_vm_holds_its_coordinator_on_health(tmp_path):
+    done, log = _slot_wake(
+        tmp_path,
+        {"c519": "RUNNING"},
+        "wake_slot_and_hold c519 10.0.0.9\n"
+        'for _ in $(seq 1 200); do grep -q "connect-to" "$LOG" && break; sleep 0.05; done',
+    )
+    assert done.returncode == 0, done.stderr
+    text = _wait_for(log, "connect-to")
+    assert "instances start" not in text and "resume" not in text
+    hold = [line for line in text.splitlines() if "--connect-to" in line]
+    assert hold and "https://site.test/health" in hold[0]
+
+
+def test_release_awake_lets_go_of_every_hold(tmp_path):
+    done, _ = _slot_wake(
+        tmp_path,
+        {"c519": "RUNNING"},
+        "hold_awake https://site.test/health\nwake_slot_and_hold c519 10.0.0.9\n"
+        'echo "$KEEPALIVE_PID"\nrelease_awake\necho "released:${KEEPALIVE_PID}:"',
+    )
+    assert done.returncode == 0, done.stderr
+    pids = [int(p) for p in done.stdout.split("\n")[1].split()]
+    assert len(pids) == 2
+    assert "released::" in done.stdout
+    assert all(_gone(pid) for pid in pids)
+
+
+def test_a_release_wakes_and_holds_its_slot_before_its_first_ssh_step():
+    # REQ-2421: a resumed release found the slot's coordinator stopped by the cost guard and its
+    # sandbox VM suspended, and failed on ssh 255 (cloud-519-release-11, -13). The slot is woken
+    # once it exists (release_create returns at once on a resume) and before configure's first ssh;
+    # from the close on, the cutover and the live verify wake what they reach themselves.
+    tail = _top_level(_HOTPATCH.read_text())
+    dispatch = tail[tail.index("esac") :]
+    arm = _case_arms(dispatch[: dispatch.index("\nesac")])["release"]
+    wake = "{ phase_reached closed || release_wake_slot; }"
+    assert arm.index("release_create") < arm.index(wake) < arm.index("release_configure"), arm
+    assert arm.index('NODE="$(slot_coordinator "$SLOT")"') < arm.index(wake)
+    body = _release_step(_HOTPATCH.read_text(), "release_wake_slot")
+    assert 'slot_address "$(slot_coordinator_address "$SLOT")"' in body
+    assert 'wake_slot_and_hold "$NODE" "$address" ${HAS_SANDBOX:+"$SANDBOX_NODE"}' in body
