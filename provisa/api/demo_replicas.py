@@ -533,7 +533,9 @@ async def copy_views_to_sandbox(template_org: str, org_id: str, table_of: dict[s
             sorted(table_of.values()),
         )
     )
-    builds = await _log_builds(template_org, [i for i, t in table_of.items() if t in copied])
+    builds = await _log_builds(
+        _state_db(template_org), [i for i, t in table_of.items() if t in copied]
+    )
     await _carry_records(org_id, builds)
 
 
@@ -665,15 +667,15 @@ async def copy_built_views_to_sandbox(
     return await _carry_records(org_id, builds)
 
 
-async def _recorded(template_org: str, mv_ids: list[str]) -> list[dict]:
-    """The template's records of the builds of ``mv_ids`` (``mv_build_state``)."""
+async def _recorded(state_db: Any, mv_ids: list[str]) -> list[dict]:
+    """The records of the builds of ``mv_ids`` (``mv_build_state``) in a template's ``state_db``."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import mv_build_state
 
     if not mv_ids:
         return []
-    async with _state_db(template_org).acquire() as conn:
+    async with state_db.acquire() as conn:
         return [
             dict(r._mapping)
             for r in (
@@ -686,10 +688,19 @@ async def _recorded(template_org: str, mv_ids: list[str]) -> list[dict]:
 
 async def _fresh_builds(template_org: str, mv_ids: list[str]) -> list[dict]:
     """The template's records of those of ``mv_ids`` it holds as built."""
-    return [b for b in await _recorded(template_org, mv_ids) if b["status"] == "fresh"]
+    return [b for b in await _recorded(_state_db(template_org), mv_ids) if b["status"] == "fresh"]
 
 
-async def _log_builds(template_org: str, mv_ids: list[str]) -> list[dict]:
+async def unbuilt_logs(state_db: Any, config: Any) -> list[str]:
+    """The bitemporal views of a template's configuration no finished build of is recorded in its
+    ``state_db``, by build id: their logs, its bundle's, would reach a sandbox with no record of
+    what they are of, and every read of them be refused (:func:`copy_views_to_sandbox`)."""
+    wanted = bitemporal_view_builds(config)
+    built = {b["mv_id"] for b in await _log_builds(state_db, list(wanted))}
+    return sorted(set(wanted) - built)
+
+
+async def _log_builds(state_db: Any, mv_ids: list[str]) -> list[dict]:
     """The template's records of those of ``mv_ids`` whose rows a finished build wrote: held as
     built, or left by a later refresh that wrote nothing (``coordination.names_finished_build``).
     That refresh is the template's, so neither its error nor its being under way is carried: the
@@ -698,7 +709,7 @@ async def _log_builds(template_org: str, mv_ids: list[str]) -> list[dict]:
 
     return [
         b if b["status"] == "fresh" else {**b, "status": "stale", "last_error": None}
-        for b in await _recorded(template_org, mv_ids)
+        for b in await _recorded(state_db, mv_ids)
         if b["status"] == "fresh" or names_finished_build(b["materialized_definition_version"])
     ]
 

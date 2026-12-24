@@ -346,28 +346,46 @@ def prepare(work: Path, demos: list[str], init_sql: Path, out: Path, timeout: fl
     try:
         with _tier(work, demos, url, host, port, from_image=False) as (base, tier, log):
             _wait_ready(base, tier, log, demos, timeout)
-            asyncio.run(settle_views(url, demos, timeout))
+            asyncio.run(settle_views(url, demos, work / "data", timeout))
         asyncio.run(export_all(url, demos, work / "data", out))
     finally:
         _stop_control_plane(work)
 
 
+async def _views_left(platform, tenant, org_id: str, directory: Path) -> list[str]:
+    """Why template ``org_id`` of the demo at ``directory`` is not exported: each of its views whose
+    last refresh failed or has not ended (template_export.views_unsettled), and each bitemporal one
+    no finished build of is recorded (demo_replicas.unbuilt_logs)."""
+    from provisa.api.demo_replicas import unbuilt_logs
+    from provisa.api.demo_templates import portable_seed
+    from provisa.core.database import Database
+    from provisa.core.environments import org_schema
+    from provisa.core.template_export import views_unsettled
+
+    failed, under_way = await views_unsettled(platform, tenant, org_id)
+    state = Database(tenant.engine, name="org-state", search_path=org_schema(org_id), holds="state")
+    never = await unbuilt_logs(state, portable_seed(org_id, directory))
+    return [*failed, *under_way, *(f"{mv_id}: no finished build recorded" for mv_id in never)]
+
+
 async def settle_views(
     url: str,
     demos: list[str],
+    data: Path,
     timeout: float,
     *,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> None:
-    """Wait, before the tier is stopped, until no view of any template of ``demos`` is recorded
-    with a failed refresh or as being refreshed (template_export.views_unsettled): the tier's own
-    loop refreshes each again when what it reads next lands, or at its next poll. The views left
-    after ``timeout`` seconds fail the run by name: a template is not exported with one."""
+    """Wait, before the tier on the data directory ``data`` is stopped, until every view of every
+    template of ``demos`` is left as a sandbox is to be given it (:func:`_views_left`): the tier's
+    own loop refreshes each again when what it reads next lands, or at its next poll. The views
+    left after ``timeout`` seconds fail the run by name: a template is not exported with one."""
     from provisa.core.database import Database, create_engine_from_url
     from provisa.core.org_ids import TEMPLATE_PREFIX
-    from provisa.core.template_export import views_unsettled
 
+    bundles = data / "demo-bundles"
+    versions = StagedDemos.read(bundles).demos
     engine = create_engine_from_url(url)
     deadline = clock() + timeout
     said: list[str] = []
@@ -377,10 +395,10 @@ async def settle_views(
         while True:
             left = []
             for name in demos:
-                failed, under_way = await views_unsettled(
-                    platform, tenant, f"{TEMPLATE_PREFIX}{name}"
+                views = await _views_left(
+                    platform, tenant, f"{TEMPLATE_PREFIX}{name}", bundles / name / versions[name]
                 )
-                left.extend(f"{name}: {view}" for view in [*failed, *under_way])
+                left.extend(f"{name}: {view}" for view in views)
             if not left:
                 return
             if clock() >= deadline:
@@ -637,6 +655,8 @@ async def export_all(url: str, demos: list[str], data: Path, out: Path) -> list[
             org_id = f"{TEMPLATE_PREFIX}{name}"
             folder = data / "orgs" / org_id
             directory = bundles / name / versions[name]
+            if left := await _views_left(platform, tenant, org_id, directory):
+                raise PrepareError(f"{name}: views not refreshed: {'; '.join(left)}")
             await record_held(platform, org_id, folder)
             await settle(platform, tenant, org_id, folder, portable_seed(org_id, directory))
             try:
