@@ -134,18 +134,28 @@ function cypherNodes(rows: unknown, out = new Set<string>()): Set<string> {
 }
 
 /** The nodes a SPARQL answer's subjects are: {public URL}/id/{domain}/{table}/{key}, the table
- * by the name of the control plane's view it is read from (_terms_ontology). */
-function sparqlNodes(bindings: Record<string, { type: string; value: string }>[]): Set<string> {
+ * by the name of the control plane's view it is read from (_terms_ontology). A column's key there
+ * is its id, which ``columnKeys`` gives the column_key of, the graph's own. */
+function sparqlNodes(
+  bindings: Record<string, { type: string; value: string }>[],
+  columnKeys: Map<string, string>,
+): Set<string> {
   const out = new Set<string>();
   for (const b of bindings)
     for (const v of Object.values(b)) {
       const subject = /\/id\/[^/]+\/([^/]+)\/([^/]+)$/.exec(v.value);
-      if (subject)
+      if (subject) {
+        const table = subject[1].replace(/_(ops|meta|ontology)$/, "");
+        const key = decodeURIComponent(subject[2]);
         out.add(
-          nodeId(subject[1].replace(/_(ops|meta|ontology)$/, ""), () =>
-            decodeURIComponent(subject[2]),
-          ),
+          nodeId(table, (wanted) => {
+            if (wanted !== "columnkey") return key;
+            const columnKey = columnKeys.get(key);
+            if (columnKey === undefined) throw new Error(`no column has the id ${key}`);
+            return columnKey;
+          }),
         );
+      }
     }
   return out;
 }
@@ -264,6 +274,16 @@ async function drawnNodes(page: Page, asked: Asked[], set: Settings): Promise<st
     .sort();
 }
 
+/** Every column's column_key ({table id}:{column name}) by its id. */
+async function columnKeysById(page: Page): Promise<Map<string, string>> {
+  const { tables } = (await admin(page, "{ tables { id columns { id columnName } } }")) as {
+    tables: { id: number; columns: { id: number; columnName: string }[] }[];
+  };
+  return new Map(
+    tables.flatMap((t) => t.columns.map((c) => [String(c.id), `${t.id}:${c.columnName}`] as const)),
+  );
+}
+
 /** The graph opened as ``language`` and run there: the nodes it answers. */
 async function answeredNodes(
   page: Page,
@@ -298,7 +318,8 @@ async function answeredNodes(
     expect(body.errors).toBeUndefined();
     return [...readNodes(body.data._terms as ReadTerm[]).values()].sort();
   }
-  if (language === "sparql") return [...sparqlNodes(body.results.bindings)].sort();
+  if (language === "sparql")
+    return [...sparqlNodes(body.results.bindings, await columnKeysById(page))].sort();
   expect(body.results).toHaveLength(1);
   expect(body.results[0].body.error).toBeUndefined();
   return [...cypherNodes(body.results[0].body.rows)].sort();
