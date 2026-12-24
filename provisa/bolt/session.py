@@ -718,8 +718,8 @@ class BoltSession:
         signed_in.standing = now.standing
 
     def _end_open_results(self) -> None:
-        """The results still open were read as roles the session no longer acts as, or under lists
-        or attributes that are others now: each ends, and a PULL or DISCARD naming one is told so (REQ-2404)."""
+        """The results still open were read under roles, lists and attributes the session no longer
+        acts under: each ends, and a message naming one is told so (REQ-2404)."""
         signed_in = self._sign_in
         signed_in.results_ended = True
         signed_in.ended.update(signed_in.set_aside)

@@ -83,6 +83,8 @@ def _state() -> Any:
         contexts={"analyst": object()},
         meta_qualifiers={},
         held_entitlements={},
+        user_attributes={},
+        settings_overrides={"derived_roles": []},
     )
 
 
