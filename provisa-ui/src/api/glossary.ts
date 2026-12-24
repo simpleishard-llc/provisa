@@ -13,6 +13,7 @@
 // definitions, ref moves, experts, abstract terms and their typed edges.
 
 import { serverMessage, requestFailed } from "../i18n/serverMessage";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -465,7 +466,9 @@ export async function generateGlossaryDefinition(
 }
 
 export async function deleteGlossaryTerm(termId: number): Promise<void> {
-  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}`, { method: "DELETE" });
+  const res = await changesTables(
+    fetch(`${API_BASE}/admin/glossary/terms/${termId}`, { method: "DELETE" }),
+  );
   if (!res.ok) throw await mutationError(res, "deleteGlossaryTerm");
 }
 
@@ -483,11 +486,13 @@ export async function moveGlossaryRef(
     to_term_id: number;
   } & TagLossResolution,
 ): Promise<{ source_term_removed: boolean }> {
-  const res = await fetch(`${API_BASE}/admin/glossary/refs/move`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const res = await changesTables(
+    fetch(`${API_BASE}/admin/glossary/refs/move`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
   if (!res.ok) throw await moveRefusal(res, "moveGlossaryRef");
   return (await res.json()) as { source_term_removed: boolean };
 }
@@ -498,11 +503,13 @@ export async function draftTermFromDescription(body: {
   table_id: number;
   column_name: string;
 }): Promise<{ id: number; name: string }> {
-  const res = await fetch(`${API_BASE}/admin/glossary/refs/draft-from-description`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const res = await changesTables(
+    fetch(`${API_BASE}/admin/glossary/refs/draft-from-description`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
   if (!res.ok) throw await mutationError(res, "draftTermFromDescription");
   return (await res.json()) as { id: number; name: string };
 }
@@ -772,11 +779,13 @@ export async function retireGlossaryTerm(
   termId: number,
   body: { reason: string; successor: number | null } & TagLossResolution,
 ): Promise<{ status: string; tag_changes: ColumnTagChange[] }> {
-  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/retire`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const res = await changesTables(
+    fetch(`${API_BASE}/admin/glossary/terms/${termId}/retire`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
   if (!res.ok) throw await moveRefusal(res, "retireGlossaryTerm");
   return res.json();
 }
@@ -845,9 +854,11 @@ export async function fetchOntologyDrift(
 
 /** Clear a term's retirement or a curator's deprecation. */
 export async function restoreGlossaryTerm(termId: number): Promise<void> {
-  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/restore`, {
-    method: "POST",
-  });
+  const res = await changesTables(
+    fetch(`${API_BASE}/admin/glossary/terms/${termId}/restore`, {
+      method: "POST",
+    }),
+  );
   if (!res.ok) throw await mutationError(res, "restoreGlossaryTerm");
 }
 
@@ -883,11 +894,13 @@ export async function groundTermTable(
   release: { table_id: number; column_name: string }[] = [],
   resolve: TagLossResolution = {},
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/tables`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ table_id: tableId, release, ...resolve }),
-  });
+  const res = await changesTables(
+    fetch(`${API_BASE}/admin/glossary/terms/${termId}/tables`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ table_id: tableId, release, ...resolve }),
+    }),
+  );
   if (!res.ok) throw await moveRefusal(res, "groundTermTable");
 }
 
@@ -912,25 +925,31 @@ export async function fetchCommandColumnTerms(
 }
 
 export async function groundCommandColumn(termId: number, ref: CommandColumnRef): Promise<void> {
-  const res = await fetch(commandColumnUrl(ref.command_name, ref.column_name), {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ term_id: termId }),
-  });
+  const res = await changesTables(
+    fetch(commandColumnUrl(ref.command_name, ref.column_name), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ term_id: termId }),
+    }),
+  );
   if (!res.ok) throw await mutationError(res, "groundCommandColumn");
 }
 
 export async function ungroundCommandColumn(ref: CommandColumnRef): Promise<void> {
-  const res = await fetch(commandColumnUrl(ref.command_name, ref.column_name), {
-    method: "DELETE",
-  });
+  const res = await changesTables(
+    fetch(commandColumnUrl(ref.command_name, ref.column_name), {
+      method: "DELETE",
+    }),
+  );
   if (!res.ok) throw await mutationError(res, "ungroundCommandColumn");
 }
 
 export async function ungroundTermTable(termId: number, tableId: number): Promise<void> {
-  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/tables/${tableId}`, {
-    method: "DELETE",
-  });
+  const res = await changesTables(
+    fetch(`${API_BASE}/admin/glossary/terms/${termId}/tables/${tableId}`, {
+      method: "DELETE",
+    }),
+  );
   if (!res.ok) throw await mutationError(res, "ungroundTermTable");
 }
 

@@ -180,14 +180,20 @@ OF_THE_RUN = frozenset(
 
 
 def check_answer(
-    plan: Any, *, cached: bool, probed: bool = False, hit_planned: bool = False
+    plan: Any,
+    *,
+    cached: bool,
+    probed: bool = False,
+    hit_planned: bool = False,
+    sessions: bool = False,
 ) -> None:
     """Whether the field's answer is one statement's and nothing more, or one the response cache
     keeps (``cached``), and the role's. ``probed``: the front answers a read whose rows are measured
     against the delivery threshold on its own source (``engine_landing``, REQ-1224) only while they
     fit it, so ``auto_deliver`` alone does not make it Python's. ``hit_planned``: the front keeps a
     cached answer by the plan that found it before it was routed (``cache_hit``), and reads of that
-    plan which session variables decide it (``session_read``)."""
+    plan which session variables decide it (``session_read``). ``sessions``: the front binds each
+    caller's own value of a session variable the statement reads, or refuses it by name."""
     if not cached:
         if plan.replicas_by_facts is None:
             raise Pythons("more than the replica facts decides whether its replicas answer it")
@@ -198,6 +204,8 @@ def check_answer(
         if not getattr(plan, name) or (cached and name in OF_THE_RUN):
             continue
         if name == "cache_hit" and cached and hit_planned:
+            continue
+        if name == "reads_session" and sessions:
             continue
         if name == "replicas_read" and not cached:
             continue  # REQ-2404: judged by the replica facts on each request (judged_replicas)
@@ -354,8 +362,11 @@ def run_by_python(driver: Any) -> bool:
     """Whether a kept read of ``driver``'s source has its statement run by the driver itself, for
     the adapter. REQ-2404 (amended 2026-12-14): a direct source that is not PostgreSQL, where its
     driver's call leaves room under the budget of a request; measured for MySQL, Oracle and SQL
-    Server, the drivers that say so. Any other is Python's, request and all. The MySQL family's is
-    the Rust driver (REQ-2415), whose statements Python calls as it called PyMySQL's."""
+    Server, whose drivers say so (``DirectDriver.runs_kept_reads``). Any other is Python's, request
+    and all. The MySQL family's is the Rust driver (REQ-2415), whose statements Python calls as it
+    called PyMySQL's. The driver is asked, never compared with another source's: importing that one
+    costs the first request its client library (REQ-2403), which an install without that source may
+    lack (REQ-229)."""
     from provisa.executor.drivers.base import DirectDriver
 
     return isinstance(driver, DirectDriver) and driver.runs_kept_reads

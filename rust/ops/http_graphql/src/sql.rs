@@ -1,5 +1,6 @@
-// A kept SQL read answered: its one statement, and the document of POST /data/sql around its rows
-// (provisa/api/data/endpoint_dev.py).
+// A kept SQL or Cypher read answered: its one statement, and the document of POST /data/sql
+// (provisa/api/data/endpoint_dev.py) or POST /data/cypher (provisa/api/rest/cypher_router.py) around
+// its rows.
 
 use std::time::{Duration, Instant};
 
@@ -58,7 +59,6 @@ impl Adapter {
         let read = &statement.read;
         let ready = bind(&read.template, &read.run, values).ok_or(Short::Python)?;
         let mut source = Source::new(batch_rows, true);
-        sending.text.extend_from_slice(b"{\"data\":{");
         sending.text.extend_from_slice(&read.open);
         let (said, _) = source.statement(&read.run, ready, read.cut_at, limits, sending).await.map_err(|stopped| {
             match stopped.short(0) {
@@ -69,8 +69,7 @@ impl Adapter {
             }
         })?;
         source.done();
-        sending.text.push(b'}');
-        sending.text.extend_from_slice(&statement.columns);
+        sending.text.extend_from_slice(&statement.tail);
         let mut warnings = judged.warnings;
         for warning in said.warnings {
             if !warnings.contains(&warning) {
@@ -79,8 +78,10 @@ impl Adapter {
         }
         if !warnings.is_empty() {
             sending.frame.warned = warned(&warnings);
-            let warnings = warnings.join(",");
-            sending.text.extend_from_slice(&[b",\"extensions\":{\"warnings\":[", warnings.as_bytes(), b"]}"].concat());
+            if statement.says_warnings {
+                let warnings = warnings.join(",");
+                sending.text.extend_from_slice(&[b",\"extensions\":{\"warnings\":[", warnings.as_bytes(), b"]}"].concat());
+            }
         }
         sending.text.push(b'}');
         // The statement's record is the request's: one, from its governance to its last row.

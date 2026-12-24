@@ -478,11 +478,14 @@ async def stored_version(store: Database, mv_id: str) -> str | None:
 def finished_build_of_another(version: str | None, definition_version: str) -> bool:
     """Whether a record naming ``version`` holds the finished build of another definition than
     ``definition_version``."""
-    return (
-        version is not None
-        and version != definition_version
-        and not version.startswith((_BUILDING, _UNFINISHED))
-    )
+    return version != definition_version and names_finished_build(version)
+
+
+def names_finished_build(version: str | None) -> bool:
+    """Whether a record naming ``version`` says its stored rows are a finished build's, whatever
+    its last refresh said: one that failed having written nothing leaves it (:func:`release_refresh`).
+    Not so while a build replaces them, nor once one has written them and failed."""
+    return version is not None and not version.startswith((_BUILDING, _UNFINISHED))
 
 
 async def model_current(model: Database) -> bool:
