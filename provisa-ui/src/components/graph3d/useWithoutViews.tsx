@@ -36,7 +36,6 @@ export function useWithoutViews(
         testId={testId}
         what="views"
         label="provisaGraph.includeViews"
-        hiddenLabel="provisaGraph.viewsHidden"
         include={include}
         onChange={setInclude}
         hidden={kept.hidden}
