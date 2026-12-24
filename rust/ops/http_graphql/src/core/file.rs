@@ -205,17 +205,19 @@ struct Page {
 }
 
 impl Page {
+    /// The file is let go before the request hears the end, whatever it is: the next statement is
+    /// lent its connection.
     fn read(mut self, run: Run) {
         if run.left.load(Ordering::Relaxed) {
-            return;
+            return drop(self.reading);
         }
         if Instant::now() >= run.until {
+            drop(self.reading);
             return run.give(Part::Deadline, None);
         }
         let (columns, last) = match self.reading.next(self.most) {
             Ok(page) => page,
             Err(failure) => {
-                // The file is let go before the request is answered.
                 drop(self.reading);
                 return run.failed(failure);
             }
@@ -224,6 +226,7 @@ impl Page {
         self.read += columns.first().map_or(0, Vec::len) as u64;
         let mut text = Vec::new();
         if let Err(why) = self.writer.push(columns, &mut text) {
+            drop(self.reading);
             return run.unwritten(why);
         }
         if !last {
@@ -242,6 +245,7 @@ impl Page {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::task::{Context, Wake, Waker};
     use std::time::Duration;
 
     /// Each row's first cell in brackets, a page of two at a time.
@@ -378,6 +382,49 @@ mod tests {
         assert!(start(&file, "SELECT 1", vec![], 10.0).is_none());
         file.resume();
         assert_eq!(all(start(&file, "SELECT 1", vec![], 10.0).expect("started")).await, ["[1]. 1 1"]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Notes how many connections of the file are lent as its request is woken.
+    struct Woken {
+        file: Arc<File>,
+        lent: Mutex<Option<usize>>,
+    }
+
+    impl Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.lent.lock().unwrap().get_or_insert(self.file.counts().0);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_file_is_let_go_before_its_request_hears_the_end() {
+        let (path, file) = file("let-go", 1);
+        let later = Instant::now() + Duration::from_secs(600);
+        for (sql, until, left) in [
+            ("SELECT 1", later, false),
+            ("SELECT NULL", later, false),
+            ("SELECT 'text'", later, false),
+            ("SELECT abs(-9223372036854775807 - 1)", later, false),
+            ("SELECT 1", Instant::now(), false),
+            ("SELECT 1", later, true),
+        ] {
+            let lent = file.lend().expect("lent").expect("opened");
+            let page = Page {
+                reading: Reading::begin(lent, sql, &[], || false).expect("begun"),
+                writer: Brackets.open(),
+                most: 2,
+                read: 0,
+                paged: Arc::default(),
+            };
+            let (parts, mut given) = mpsc::channel(1);
+            let left = Arc::new(AtomicBool::new(left));
+            let woken = Arc::new(Woken { file: file.clone(), lent: Mutex::default() });
+            let waker = Waker::from(woken.clone());
+            assert!(given.poll_recv(&mut Context::from_waker(&waker)).is_pending());
+            page.read(Run { parts, until, left, slow: Arc::default(), loop_: Handle::current() });
+            assert_eq!(*woken.lent.lock().unwrap(), Some(0), "{sql}");
+        }
         std::fs::remove_file(path).unwrap();
     }
 
