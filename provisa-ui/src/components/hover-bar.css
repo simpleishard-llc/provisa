@@ -1,0 +1,76 @@
+/* The one floating bar of controls over content (HoverBar), and the surface the canvases' stack of
+ * view controls shares (CanvasControls). */
+:root {
+  /* What a bar keeps clear of its host's border, on every side it stands at. */
+  --hover-bar-inset: 4px;
+  --hover-bar-button: 22px;
+  /* A row's height: its button, and the padding and border round it. */
+  --hover-bar-height: calc(var(--hover-bar-button) + 4px);
+  /* A one-line input that holds a bar: the bar, with the same inset above and below it. */
+  --hover-bar-line: calc(var(--hover-bar-height) + 2 * var(--hover-bar-inset));
+}
+.hover-bar {
+  position: absolute;
+  z-index: 10;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-body);
+  box-shadow: var(--mantine-shadow-xs);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.hover-bar-host {
+  position: relative;
+}
+.hover-bar--row {
+  inset-block-start: var(--hover-bar-inset);
+  inset-inline-end: var(--hover-bar-inset);
+  /* Over a diagram's own overlays, which stand at 10 (provisa-graph.css). */
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--hover-bar-height);
+  box-sizing: border-box;
+  padding: 1px;
+}
+/* Its own host's only: a host inside another does not show the outer one's bar twice. */
+.hover-bar-host:hover > .hover-bar--row,
+.hover-bar--row:has(:focus-visible) {
+  opacity: 1;
+}
+/* On a host a line high that is not an input's: centred on it. */
+.hover-bar--centred {
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+}
+.hover-bar--bottom {
+  inset-block: auto var(--hover-bar-inset);
+}
+
+.hover-bar__divider {
+  align-self: stretch;
+  width: 1px;
+  margin-block: 3px;
+  background: var(--mantine-color-default-border);
+}
+
+/* A borderless icon button, muted until it is pointed at: a bar's, and a copy button's anywhere. */
+button.quiet-icon-btn {
+  width: var(--hover-bar-button);
+  height: var(--hover-bar-button);
+  min-width: var(--hover-bar-button);
+  min-height: var(--hover-bar-button);
+  flex-shrink: 0;
+  border-radius: 3px;
+  color: var(--text-muted);
+}
+button.quiet-icon-btn:hover:not(:disabled) {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+/* The ring stands inside the button, so no edge near it cuts it. */
+button.quiet-icon-btn:focus-visible {
+  outline-offset: -2px;
+}

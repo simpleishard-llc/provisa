@@ -312,6 +312,7 @@ _NOT_ORG_SCHEMA_DDL = {
     "api/admin/schema_query.py": "names CREATE TABLE in a comment",
     "api/airport/server.py": "an Airport action's name",
     "api/flight/server.py": "names statements it refuses",
+    "api/mcp/statement_changes.py": "names CREATE VIEW in a docstring; judges a statement, runs none",
     "api/metadata_export/unity_catalog.py": "exported text for Unity Catalog",
     "api/org_runtime.py": "names CREATE VIEW in a comment",
     "api/rest/graph_tools_router.py": "a Cypher index statement",

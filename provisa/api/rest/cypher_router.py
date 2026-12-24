@@ -26,10 +26,11 @@ from provisa.api.engine_error_names import client_text, client_value
 from provisa.api.role_surface import role_surface
 
 
-# Requirements: REQ-345, REQ-346, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-352, REQ-353, REQ-392, REQ-398
+# Requirements: REQ-345, REQ-346, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-352, REQ-353, REQ-392, REQ-398, REQ-778
 
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 import logging
 import time as _time
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -44,6 +45,7 @@ from pydantic import BaseModel
 import sqlglot.expressions as exp
 
 if TYPE_CHECKING:
+    from provisa.gql.assembler import NumberTexts
     from provisa.gql.label_map import CypherLabelMap  # noqa: F401
     from provisa.api.app import AppState  # noqa: F401
     from provisa.compiler.sql_validator import ValidationViolation
@@ -171,15 +173,16 @@ async def _call_block(
     role_id: str,
     surface: Any,
     view: ModelView,
-) -> tuple[list[dict], dict, frozenset[str]] | Response:
-    """The rows, graph variables and node id columns of one independent CALL block, or its refusal: the block is
+) -> tuple[list[dict], dict, NumberTexts, frozenset[str]] | Response:
+    """The rows and graph variables of one independent CALL block, with where a text of it is a
+    number (REQ-778) and its node id columns (REQ-394), or its refusal: the block is
     checked, governed and run by the stages a statement of its own is, so a role is refused it
     under the same status, code and text, its denial recorded once, under the
     statement the client sent (``view.statement``)."""
     from provisa.compiler.params import entry_statement
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.cypher.params import bind_params
-    from provisa.executor.money_typing import money_rows
+    from provisa.executor.money_typing import money_rows, number_texts
     from provisa.gql.graph_rewriter import apply_graph_rewrites
     from provisa.gql.translator import cypher_to_sql
 
@@ -224,7 +227,9 @@ async def _call_block(
     if isinstance(result, Response):
         return result
     # REQ-2171: a money column is its number, typed by the statement's result shape.
-    return await money_rows(result, plan.result_shape), graph_vars, put.columns
+    rows = await money_rows(result, plan.result_shape)
+    texts = await number_texts(result, plan.result_shape, label_map, surface.context.column_types)
+    return rows, graph_vars, texts, put.columns
 
 
 async def _execute_multi_call(
@@ -240,8 +245,11 @@ async def _execute_multi_call(
 ) -> Response:
     """Execute independent (non-correlated) CALL subqueries and CROSS JOIN results. ``view``: the
     model as the request took it, under whose statement a refusal is recorded."""
+    from provisa.gql.assembler import NumberTexts, take_overrun
+
     all_rows: list[list[dict]] = []
     merged_graph_vars: dict = {}
+    texts = NumberTexts()
     node_id_columns: frozenset[str] = frozenset()  # REQ-394
     for call_sq in non_corr_calls:
         block = await _call_block(
@@ -249,16 +257,16 @@ async def _execute_multi_call(
         )
         if isinstance(block, Response):
             return block
-        rows_i, gvars_i, ids_i = block
+        rows_i, gvars_i, texts_i, ids_i = block
         node_id_columns |= ids_i
         all_rows.append(rows_i)
+        # Its nodes and relationships are the one label map's, whichever block they are of.
+        texts = replace(texts_i, columns=texts.columns | texts_i.columns)
         merged_graph_vars.update(gvars_i)
 
     combined: list[dict] = [{}]
     for rs in all_rows:
         combined = [{**a, **b} for a in combined for b in (rs or [{}])]
-    from provisa.gql.assembler import take_overrun
-
     combined = take_overrun(combined)
 
     from provisa.executor.money_typing import (
@@ -270,10 +278,11 @@ async def _execute_multi_call(
     numbered = number_properties(label_map, surface.context.number_columns)  # REQ-2171
     numbered_edges = number_attributes(label_map)
     try:
-        assembled = [
-            number_graph_values(r, numbered, numbered_edges)
-            for r in assemble_rows(combined, merged_graph_vars)
-        ]
+        assembled = assemble_rows(combined, merged_graph_vars)
+        refusal = _number_refusal(assembled, texts)
+        if refusal is not None:
+            return refusal
+        assembled = [number_graph_values(r, numbered, numbered_edges) for r in assembled]
     except Exception as exc:
         return cypher_error(
             500, "cypher.assembly_failed", f"Assembly failed: {exc}", error=str(exc)
@@ -549,18 +558,21 @@ def _serialize_rows(
     *,
     numbered: dict[str, frozenset[str]],
     numbered_edges: dict[str, frozenset[str]],
+    texts: NumberTexts,
 ) -> tuple[list[str], list] | Response:
     """Assemble and serialize rows. Returns (columns, serializable_rows) or error Response;
     ``columns_of_none`` names the columns where there are no rows; ``numbered``, each node label's
     number-declared properties and ``numbered_edges`` each junction table's number-declared
-    attributes (REQ-2171: written as numbers)."""
+    attributes (REQ-2171: written as numbers); ``texts``, where a text is a number
+    (``money_typing.number_texts``)."""
     from provisa.executor.money_typing import number_graph_values
 
     try:
-        assembled = [
-            number_graph_values(r, numbered, numbered_edges)
-            for r in assemble_rows(rows, graph_vars)
-        ]
+        assembled = assemble_rows(rows, graph_vars)
+        refusal = _number_refusal(assembled, texts)
+        if refusal is not None:
+            return refusal
+        assembled = [number_graph_values(r, numbered, numbered_edges) for r in assembled]
     except Exception as exc:
         return cypher_error(
             500, "cypher.assembly_failed", f"Assembly failed: {exc}", error=str(exc)
@@ -574,41 +586,25 @@ def _serialize_rows(
         return cypher_error(
             500, "cypher.serialization_failed", f"Serialization failed: {exc}", error=str(exc)
         )
-
-    found = _non_finite(serializable_rows)
-    if found is not None:
-        # REQ-778: JSON has no Infinity or NaN (t.id / 0, log(0)): the answer is refused, naming
-        # the column, rather than failing as it is written.
-        column, value = found
-        return cypher_error(
-            400,
-            "cypher.non_finite_number",
-            f"The answer holds a number JSON cannot carry: {column} is {value}",
-            column=column,
-            value=value,
-        )
     return columns, serializable_rows
 
 
-def _non_finite(rows: list) -> tuple[str, str] | None:
-    """The first column holding Infinity or NaN anywhere in its value, and which it is."""
-    import math
+def _number_refusal(rows: list[dict], texts: NumberTexts) -> Response | None:
+    """REQ-778: JSON has no Infinity or NaN (t.id / 0, log(0)): an answer of assembled ``rows``
+    holding one is refused, naming the column, rather than failing as it is written."""
+    from provisa.gql.assembler import non_finite, non_finite_message
 
-    def _in(value: Any) -> str | None:
-        if isinstance(value, float) and not math.isfinite(value):
-            return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
-        if isinstance(value, dict):
-            return next((v for v in map(_in, value.values()) if v is not None), None)
-        if isinstance(value, (list, tuple)):
-            return next((v for v in map(_in, value) if v is not None), None)
+    found = non_finite(rows, texts)
+    if found is None:
         return None
-
-    for row in rows:
-        for column, value in row.items() if isinstance(row, dict) else enumerate(row):
-            held = _in(value)
-            if held is not None:
-                return str(column), held
-    return None
+    column, value = found
+    return cypher_error(
+        400,
+        "cypher.non_finite_number",
+        non_finite_message(column, value),
+        column=column,
+        value=value,
+    )
 
 
 def statement_stats(field: str, rows: int, physical_sql: str, t0: float) -> dict | None:
@@ -936,6 +932,9 @@ class PlannedRead:
     left_out: tuple[Any, ...] = ()
     #: REQ-394: the returned columns that hold node ids (CypherTranslation.node_ids).
     node_ids: frozenset[str] = frozenset()
+    #: REQ-778: the role's registered columns' types (CompilationContext.column_types), by which a
+    #: number JSON cannot carry is told from a text inside a returned node.
+    column_types: Mapping[tuple[int, str], str] = field(kw_only=True)
 
 
 async def planned_read(  # REQ-345, REQ-2222
@@ -1184,6 +1183,7 @@ async def planned_read(  # REQ-345, REQ-2222
         frozenset(ctx.number_columns),
         translation.left_out,
         translation.node_ids,
+        column_types=ctx.column_types,
     )
 
 
@@ -1277,7 +1277,12 @@ async def _answered_rows(
     from provisa.ephemeral import seam
     from provisa.gql.assembler import assemble_rows, take_overrun, to_serializable
 
-    from provisa.executor.money_typing import money_rows, number_attributes, number_properties
+    from provisa.executor.money_typing import (
+        money_rows,
+        number_attributes,
+        number_properties,
+        number_texts,
+    )
 
     graph_vars = planned.graph_vars
     label_map, temp = planned.label_map, planned.temp
@@ -1293,6 +1298,9 @@ async def _answered_rows(
         _answered_columns(_executed),
         numbered=number_properties(label_map, planned.number_columns),
         numbered_edges=number_attributes(label_map),
+        texts=await number_texts(
+            _executed, planned.plan.result_shape, label_map, planned.column_types
+        ),
     )
     if isinstance(_ser_result, Response):
         return _ser_result

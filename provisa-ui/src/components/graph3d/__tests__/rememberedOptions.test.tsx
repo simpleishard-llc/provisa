@@ -338,10 +338,10 @@ describe("the term graph's opening", () => {
 });
 
 // Maintainer 2026-12-21: the graph's options -- its hops, Include parameterized tables, Include
-// views and 2D/3D -- are kept per browser and per graph surface, and come back when the graph is
+// views and 2D/3D -- are kept per browser and per graph, and come back when the graph is
 // opened again; an expanded graph opens with its inline graph's options, and a change in either
 // shows in the other.
-describe("the graph's options, per surface", () => {
+describe("the graph's options, per graph", () => {
   const surface = (
     testId: string,
     settingsKey: { kind: string; subject: string | null },
@@ -399,7 +399,7 @@ describe("the graph's options, per surface", () => {
     expect(box("x", "views").checked).toBe(true);
   });
 
-  it("keeps one surface's options apart from another's", async () => {
+  it("keeps one graph's options apart from another's", async () => {
     const view = render(surface("x", ontology));
     await scene();
     fireEvent.click(hop("x", "3"));
@@ -417,7 +417,7 @@ describe("the graph's options, per surface", () => {
   });
 
   it("shows a change in the inline graph in its expanded graph, and back", async () => {
-    const shared = { kind: "term-graph", subject: null };
+    const shared = { kind: "term-graph", subject: "term:1" };
     render(
       <>
         {surface("inline", { kind: "ontology-snippet", subject: "term:1" }, shared)}
@@ -440,8 +440,8 @@ describe("the graph's options, per surface", () => {
   });
 
   it("leaves the expanded graph's own settings out of the inline graph", async () => {
-    const shared = { kind: "term-graph", subject: null };
-    setStored("graph3d.term-graph.org", JSON.stringify({ layout: "layered", depth: "3" }));
+    const shared = { kind: "term-graph", subject: "term:1" };
+    setStored("graph3d.term-graph.term:1", JSON.stringify({ layout: "layered", depth: "3" }));
     render(surface("inline", { kind: "ontology-snippet", subject: "term:1" }, shared));
     await scene();
     expect(hop("inline", "3")).toBeChecked();

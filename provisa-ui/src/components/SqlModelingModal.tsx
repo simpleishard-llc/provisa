@@ -57,8 +57,7 @@ import { ErrorsPanel } from "./sql-modeling/ErrorsPanel";
 import { HistoryPanel } from "./sql-modeling/HistoryPanel";
 import { Tip } from "./Tip";
 import { useRequiredFields } from "./form/useRequiredFields";
-import { CanvasControls, CanvasButton, CONTROL_ICON } from "./provisa-graph/CanvasControls";
-import "./editor-hover-controls.css";
+import { HOVER_BAR_HOST, HOVER_BAR_ICON, HoverBar, HoverBarButton } from "./HoverBar";
 
 // ── SqlModelingModal ─────────────────────────────────────────────────────────
 
@@ -689,7 +688,7 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
                     borderBottom: "1px solid var(--border)",
                     position: "relative",
                   }}
-                  className="editor-hover-host"
+                  className={HOVER_BAR_HOST}
                 >
                   <CodeMirror
                     value={sqlText}
@@ -703,15 +702,20 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
                     }}
                     style={{ fontSize: "0.8rem" }}
                   />
-                  <CanvasControls testId="sql-modeling">
-                    <CanvasButton
+                  <HoverBar
+                    testId="sql-modeling-canvas-bar"
+                    label={t("canvasControls.toolbarLabel")}
+                  >
+                    <HoverBarButton
                       label={t("sqlModelingModal.copySql")}
-                      icon={copied ? <Check size={CONTROL_ICON} /> : <Copy size={CONTROL_ICON} />}
+                      icon={
+                        copied ? <Check size={HOVER_BAR_ICON} /> : <Copy size={HOVER_BAR_ICON} />
+                      }
                       pressed={copied}
                       onClick={handleCopy}
                       testId="sql-modeling-copy-sql"
                     />
-                  </CanvasControls>
+                  </HoverBar>
                 </div>
                 {required.errorOf("sql") !== undefined && (
                   <Text

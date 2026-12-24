@@ -535,7 +535,7 @@ def _node_of_table(tbl: exp.Table, label_map: CypherLabelMap) -> NodeMapping | N
     reference names (translator_helpers._node_table_expr names all three). Two nodes may share a
     table name under two schemas -- an entity's hub ``entities.customer`` and its term's Class
     ``ontology.customer`` (REQ-2281, REQ-2163) -- and a node is built only from its own columns."""
-    for nm in label_map.nodes.values():
+    for nm in (*label_map.nodes.values(), *(nm for _, nm in label_map.parts.values())):
         if tbl.name not in (nm.sql_table_name, nm.table_name):
             continue
         if tbl.db and tbl.db != nm.schema_name:

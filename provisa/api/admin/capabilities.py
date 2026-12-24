@@ -67,6 +67,14 @@ def acting_role_of_request(request: Any) -> str:  # REQ-2154
     return str(role)
 
 
+def is_public_visitor(request: Any) -> bool:  # REQ-1058
+    """Whether the caller is the org's public visitor: a request with no credential, bound by the
+    auth middleware as ``public:<org>``. It is no signed-in person."""
+    identity = getattr(request.state, "identity", None)
+    org_id = getattr(request.state, "active_org_id", None)
+    return org_id is not None and getattr(identity, "user_id", None) == f"public:{org_id}"
+
+
 def _resolved_capabilities(identity, state) -> set[str]:
     """Return the union of capabilities across all of the identity's role assignments."""
     if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:

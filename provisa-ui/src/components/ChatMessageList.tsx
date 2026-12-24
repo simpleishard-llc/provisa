@@ -20,8 +20,7 @@
 // REQ-2455: Polly's plan is drawn at the head of the message that first showed it. Its live region
 // is on every message of hers, there before a plan is, so a screen reader announces the plan too.
 
-import { ActionIcon, Box, CopyButton, Group } from "@mantine/core";
-import { Check, Copy } from "lucide-react";
+import { Box, Group } from "@mantine/core";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { ChatMsg } from "../hooks/useMcpChat";
@@ -31,7 +30,8 @@ import type { ChatAuthor } from "./chatAuthor";
 import { MarkdownLink } from "./DocsLink";
 import { ChatPlan } from "./ChatPlan";
 import { ChatWorkingMark } from "./ChatWorkingMark";
-import { Tip } from "./Tip";
+import { CopySymbolButton } from "./CopyButton";
+import { HOVER_BAR_HOST, HoverBar } from "./HoverBar";
 import { WRAP } from "./chatWrap";
 
 const MARKDOWN_COMPONENTS = {
@@ -69,8 +69,7 @@ export function ChatMessageList({ messages, busy, me }: Props) {
         />
       )}
       <Box
-        className="chat-message"
-        pos="relative"
+        className={`chat-message ${HOVER_BAR_HOST}`}
         p="xs"
         style={{
           flex: 1,
@@ -96,23 +95,9 @@ export function ChatMessageList({ messages, busy, me }: Props) {
           <ChatArtifact key={j} artifact={a} />
         ))}
         {m.text && (
-          <CopyButton value={m.text} timeout={1500}>
-            {({ copied, copy }) => (
-              <Tip text={copied ? "Copied" : "Copy"}>
-                <ActionIcon
-                  className="chat-message-copy"
-                  size="xs"
-                  variant="subtle"
-                  color={copied ? "teal" : "gray"}
-                  onClick={copy}
-                  data-testid="chat-message-copy"
-                  style={{ position: "absolute", top: 2, right: 2 }}
-                >
-                  {copied ? <Check size={12} /> : <Copy size={12} />}
-                </ActionIcon>
-              </Tip>
-            )}
-          </CopyButton>
+          <HoverBar>
+            <CopySymbolButton text={m.text} testId="chat-message-copy" />
+          </HoverBar>
         )}
       </Box>
     </Group>

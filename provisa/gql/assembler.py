@@ -14,19 +14,22 @@ Deserializes JSON columns from raw rows into typed Node, Edge, and Path objects.
 Groups path rows sharing the same _path_id into a single Path per group.
 """
 
-# Requirements: REQ-349, REQ-350, REQ-394
+# Requirements: REQ-349, REQ-350, REQ-394, REQ-778
 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
-from collections.abc import Callable
+import math
+from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, TypeVar
 
 from sqlalchemy import bindparam, select, update
 from sqlalchemy.exc import IntegrityError
 
 from provisa.core.ir_types import CalendarText, infinity_of
+from provisa.core.numeric_type import FLOAT_SPECIALS
 from provisa.core.schema_org import node_ids, rel_ids
 from provisa.gql.translator_types import CUT_COLUMN, GraphVarKind, PathDepthExceeded
 
@@ -687,6 +690,74 @@ async def register_node_ids(  # REQ-394
     id_map = await _register_ids(model_db, node_ids, "label", nodes)
     for i, row in enumerate(serializable_rows):
         serializable_rows[i] = {k: _apply_id_map(v, id_map) for k, v in row.items()}
+
+
+@dataclass(frozen=True)
+class NumberTexts:  # REQ-778
+    """Where a text of an answer is a number: an engine writes a number JSON cannot carry, inside
+    JSON it builds, as a string (REQ-1908), which only the registered type tells from a text.
+    ``columns``: the answer's columns that are arrays of decimals. ``nodes`` and ``edges``: the
+    number properties of each node label and of each junction table's relationships; a label not
+    among them has none."""
+
+    columns: frozenset[str] = frozenset()
+    nodes: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    edges: Mapping[str, frozenset[str]] = field(default_factory=dict)
+
+
+def non_finite(rows: list[dict], texts: NumberTexts) -> tuple[str, str] | None:
+    """The first column of ``rows`` holding Infinity or NaN anywhere in its value, and which it is
+    (REQ-778): JSON has neither. ``texts``: where a text is a number. Read before
+    ``to_serializable``, which writes a decimal as text."""
+
+    def _held(properties: dict[str, Any], numbers: Collection[str]) -> str | None:
+        return next(
+            (v for v in (_in(p, name in numbers) for name, p in properties.items()) if v), None
+        )
+
+    def _in(value: Any, number: bool) -> str | None:
+        if isinstance(value, float):
+            if math.isfinite(value):
+                return None
+            return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
+        if isinstance(value, Decimal):
+            if value.is_finite():
+                return None
+            return "NaN" if value.is_nan() else ("Infinity" if value > 0 else "-Infinity")
+        if isinstance(value, str):
+            # Compared, never read as a number: PostgreSQL's money is a number type whose text is
+            # its currency's ("$1,234.50").
+            return value if number and value in FLOAT_SPECIALS else None
+        if isinstance(value, Node):
+            return _held(value.properties, texts.nodes.get(value.label, ()))
+        if isinstance(value, Edge):
+            of_edge = texts.edges.get(value.junction_table or "", ())
+            return (
+                _held(value.properties, of_edge)
+                or _in(value.start_node, False)
+                or _in(value.end_node, False)
+            )
+        if isinstance(value, Path):
+            held: Iterable[Any] = (*value.nodes, *value.edges)
+        elif isinstance(value, dict):
+            held = value.values()
+        elif isinstance(value, (list, tuple)):
+            held = value
+        else:
+            return None
+        return next((v for v in (_in(each, number) for each in held) if v is not None), None)
+
+    for row in rows:
+        for column, value in row.items():
+            found = _in(value, column in texts.columns)
+            if found is not None:
+                return column, found
+    return None
+
+
+def non_finite_message(column: str, value: str) -> str:  # REQ-778
+    """What a refusal of an answer holding :func:`non_finite` says, on every Cypher HTTP surface."""
+    return f"The answer holds a number JSON cannot carry: {column} is {value}"
 
 
 def to_serializable(obj: Any, *, keep_values: bool = False) -> Any:  # REQ-349, REQ-350

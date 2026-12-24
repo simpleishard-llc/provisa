@@ -1176,6 +1176,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # The labels each end of a read of every relationship may be, and its relationships
         # (translator_union._build_all_rels_union).
         self._all_rels_ends: dict[str, list[str]] = {}
+        # An end whose value holds its ``_id`` -> the property that is, by arm; None where it is
+        # an identity (translator_union._key_of).
+        self._keyed_ends: dict[str, set[str | None]] = {}
         self._all_rels_mappings: list = []
         # column names in the all-rels subquery for src node, rel, tgt node JSON objects
         self._all_rels_src_col: str | None = None
@@ -2307,13 +2310,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if node.label_alternation and len(node.labels) > 1:
             ad_hoc = f"__alt_{node.variable}__"
             if ad_hoc not in self._lm.domains:
-                from provisa.gql.label_map import CypherLabelMap
-
-                self._lm = CypherLabelMap(
-                    nodes=self._lm.nodes,
-                    relationships=self._lm.relationships,
-                    domains={**self._lm.domains, ad_hoc: node.labels},
-                )
+                self._lm = self._lm.with_domain(ad_hoc, node.labels)
             self._domain_nodes[node.variable] = ad_hoc
             self._var_table[node.variable] = (node.variable, None)
         elif node.labels:
@@ -2883,6 +2880,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             else:
                 self._all_rels_node_vars.add(key)
                 self._all_rels_ends[key] = list(self._all_rels_ends.get(bare, []))
+                if bare in self._keyed_ends:
+                    self._keyed_ends[key] = self._keyed_ends[bare]
             self._all_rels_var_alias[key] = cte_name
         # A relationship between labelled nodes is, after the WITH, the value it carries, or out
         # of scope: a later pattern naming it binds it anew.
@@ -2986,14 +2985,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             # Ambiguous table label across domains — treat as ad-hoc domain union
             ad_hoc = f"__tbl_{table_hits[0]}__"
             if ad_hoc not in self._lm.domains:
-                from provisa.gql.label_map import CypherLabelMap
-
-                self._lm = CypherLabelMap(
-                    nodes=self._lm.nodes,
-                    relationships=self._lm.relationships,
-                    domains={**self._lm.domains, ad_hoc: candidates},
-                    nodes_by_table=self._lm.nodes_by_table,
-                )
+                self._lm = self._lm.with_domain(ad_hoc, candidates)
             return None, ad_hoc
 
         # Domain only

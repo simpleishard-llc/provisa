@@ -27,6 +27,7 @@ import { useTranslation } from "react-i18next";
 import { ActionIcon, Stack } from "@mantine/core";
 import { Expand, Shrink } from "lucide-react";
 import { Tip } from "../Tip";
+import "../hover-bar.css";
 import "./canvas-controls.css";
 
 /** The size of every icon in the stack. */
@@ -37,7 +38,7 @@ export function CanvasControls({ testId, children }: { testId: string; children:
   return (
     <Stack
       gap={2}
-      className="pg-controls"
+      className="hover-bar pg-controls"
       role="toolbar"
       aria-orientation="vertical"
       aria-label={t("canvasControls.toolbarLabel")}
