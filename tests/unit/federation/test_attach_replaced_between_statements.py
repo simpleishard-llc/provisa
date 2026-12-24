@@ -133,6 +133,38 @@ def test_an_attach_is_not_released_under_a_statement_that_has_begun(
     assert "_src_shop" not in runtime._raw_attached
 
 
+@pytest.mark.parametrize("attached_again", [True, False], ids=["attached-again", "released"])
+@pytest.mark.parametrize("read", ["run_sync", "run_arrow_stream"])
+def test_a_statement_whose_result_is_open_reads_the_catalog_no_more(
+    read, attached_again, runtime, shop, monkeypatch
+):
+    """An attach is replaced as soon as a statement's result is open, so nothing the statement still
+    asks may be looked up in the catalog: DuckDB binds a relation again for its description."""
+    _attach(runtime, shop)
+    opened = runtime._open_stream
+
+    def _replace() -> None:
+        runtime.release_source("shop", "shop")
+        if attached_again:
+            _attach(runtime, shop)
+
+    def _opened_then_replaced(*args: Any) -> Any:
+        stream = opened(*args)
+        replacer = threading.Thread(target=_replace)
+        replacer.start()
+        replacer.join(30)
+        assert not replacer.is_alive()
+        return stream
+
+    monkeypatch.setattr(runtime, "_open_stream", _opened_then_replaced)
+    if read == "run_sync":
+        result = runtime.run_sync(duck(JOINED))
+        assert result.column_types == ["BIGINT"]
+        assert sorted(result.rows) == [(i,) for i in range(100)]
+    else:
+        assert sorted(r["x"] for r in _run_arrow_stream(runtime, JOINED)) == list(range(100))
+
+
 def test_statements_run_while_their_source_is_attached_again_and_again(runtime, shop):
     """Each statement reads one attachment. One that begins between a release and the next attach
     finds no table, by design; none meets two attachments."""
