@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import re
 import uuid
@@ -802,6 +801,9 @@ class HubKeyring:
         self.held: dict[tuple[str, str], str] = {}
 
     async def __call__(self, entity: str, offered: dict[str, str | None]) -> dict[str, str]:
+        return self.give(entity, offered)
+
+    def give(self, entity: str, offered: dict[str, str | None]) -> dict[str, str]:
         return {
             identity: self.held.setdefault((entity, identity), key or str(uuid.uuid4()))
             for identity, key in offered.items()
@@ -823,7 +825,7 @@ def hub_key_of(entity: str, node: str) -> str:
     return KEYRING.held.setdefault((entity, identity), str(uuid.uuid4()))
 
 
-def resolve_in_duckdb(con: Any, resolution: Any, keys: Any = KEYRING) -> None:
+def resolve_in_duckdb(con: Any, resolution: Any, keys: HubKeyring = KEYRING) -> None:
     """Entity ``resolution`` run whole on DuckDB connection ``con``, as ``runner._resolve`` runs
     it on a store that commits an entity's links together."""
     from provisa.entities.build import HUB_KEY_COLUMNS, MAX_ROUNDS
@@ -851,7 +853,7 @@ def resolve_in_duckdb(con: Any, resolution: Any, keys: Any = KEYRING) -> None:
     unkeyed = {i: None for (i,) in run([resolution.unkeyed()]).fetchall()}
     name = resolution.entity.name
     if unkeyed:
-        given = asyncio.run(keys(name, unkeyed))
+        given = keys.give(name, unkeyed)
         rows = [[lit(i), lit(k)] for i, k in sorted(given.items())]
         run([insert_values(resolution.targets.hub_keys_table(name), HUB_KEY_COLUMNS, rows)])
     run(resolution.aside())

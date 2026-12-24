@@ -152,7 +152,7 @@ def test_equal_names_found_twice_merge_into_one_hub_row(con):
         [("acme", "Acme Corp."), ("acme", "ACME Corp"), ("globex", "Globex")],
     )
     assert [norm for _k, _d, norm in hub] == ["acme", "globex"]
-    assert hub[0][0] == pl.hub_key("text_organization", "acme")
+    assert hub[0][0] == hub_key_of("text_organization", "n||acme")
 
 
 def test_an_ignored_type_keeps_no_mention_and_review_links_none_until_approved(con):

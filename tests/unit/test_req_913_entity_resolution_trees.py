@@ -433,7 +433,7 @@ def test_a_clickhouse_resolution_reads_no_text_at_the_engine_seam(monkeypatch, n
         _refuse_parse(monkeypatch)
         resolve()
         assert len(sent) == _case_statements(name)
-        assert sum(s.startswith("SELECT COUNT(*)") for s in sent) == 6
+        assert sum(s.startswith("SELECT COUNT(*)") for s in sent) == 7
         return
     with pytest.raises(FunctionRefused, match="alternatives"):
         resolve()
