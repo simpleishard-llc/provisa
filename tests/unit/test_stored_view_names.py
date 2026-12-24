@@ -1502,10 +1502,13 @@ async def test_a_view_whose_rows_no_masked_column_chooses_is_read(engine, monkey
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
-async def test_an_aggregate_of_a_having_tests_the_relation_it_names(engine, monkeypatch):
+@pytest.mark.parametrize(
+    "tested", ["max(alias.note) = 'n'", "count(*) FILTER (WHERE alias.note = 'n') > 0"]
+)
+async def test_an_aggregate_of_a_having_tests_the_relation_it_names(engine, monkeypatch, tested):
     definition = (
         "SELECT alias.key AS id, q.k AS a FROM s.other alias, LATERAL (SELECT d.title AS note, "
-        "'x' AS k FROM s.dept d GROUP BY d.title HAVING max(alias.note) = 'n' AND alias.key = 1) q"
+        f"'x' AS k FROM s.dept d GROUP BY d.title HAVING {tested} AND alias.key = 1) q"
     )
     view = _View(monkeypatch, "no alias", definition, history=True)
     run = engine(view.columns)

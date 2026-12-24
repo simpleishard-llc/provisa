@@ -805,8 +805,8 @@ class _Lineage:
         item where no column has its name, and in a HAVING by some engines before a column; one of a
         relation is no item inside an aggregate of a HAVING (``stage2._aggregated_in_having``)."""
         grouped = isinstance(column.find_ancestor(exp.Having, exp.Query), exp.Having)
-        over = column.find_ancestor(exp.AggFunc, exp.Having)
-        if column.table and grouped and isinstance(over, exp.AggFunc):
+        over = column.find_ancestor(exp.AggFunc, exp.Filter, exp.Having)
+        if column.table and grouped and isinstance(over, (exp.AggFunc, exp.Filter)):
             scope = replace(scope, named={})
         item = None if column.table else scope.named.get(_key(column.name))
         if item is None:
