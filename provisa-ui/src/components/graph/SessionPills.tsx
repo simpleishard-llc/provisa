@@ -10,7 +10,8 @@
 
 // REQ-2176: the user's graph session in the Cypher page's left panel. The labels and relationship
 // types a statement created for the session (no table behind them) are listed beside the model's,
-// each with its count, drawn with a dashed outline; a click runs the same MATCH a model pill runs;
+// each with its count, drawn with a dashed outline; a label's click runs the same MATCH a model pill
+// runs, a type's returns its relationships with both ends, whatever they are;
 // "Clear session" drops them all; the icon beside it saves the Cypher script that rebuilds the
 // session (REQ-2446, GET /data/cypher/session/script). The session is the user's, the same in every tab and client, so
 // it is read from the server (GET /data/cypher/session) and read again only when a statement
