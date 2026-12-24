@@ -706,7 +706,8 @@ def test_a_score_is_written_on_the_nodes_of_the_session(server, rows):
         # A column of the table is never written.
         status, refused = _cypher(
             server,
-            "CALL gds.graph.project('people', 'People', 'IS_BOSS')",
+            "CALL gds.graph.project.cypher('people', 'MATCH (n:People) RETURN id(n) AS id', "
+            "'MATCH (a:People)-[:IS_BOSS]->(b:People) RETURN id(a) AS source, id(b) AS target')",
         )
         assert status == 200, refused
         status, refused = _cypher(
