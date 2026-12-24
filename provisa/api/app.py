@@ -2220,6 +2220,11 @@ async def _load_and_build(
     await _require_org_serves_here(state.org_id)  # REQ-1922
     await _refuse_boot_lane_conflict()
     await _bind_region_stores(state.org_id, PROD, initialise=apply)
+    # REQ-1882: the thread that writes this org's audit log runs before a request has a record for
+    # it. Its record store is final only here, once the org's region is bound.
+    from provisa.audit.writer import audit_writer
+
+    audit_writer().store(state.record_db)
     if apply:
         from provisa.api.model_reload import prune_region_state
 
@@ -3498,6 +3503,11 @@ async def _build_org_runtime(
                     )
 
         await run_lifecycle_work(_wire_org_lifecycle(), name=f"org-lifecycle:{key}")
+        # REQ-1882: as the boot does for the deployment's org, before the runtime serves a request.
+        # Last, for the writer of a store that no registered runtime names is let go in a minute.
+        from provisa.audit.writer import audit_writer
+
+        audit_writer().store(rt.record_db)
     except BaseException:
         # A failed (or cancelled) build registers nothing, and the runtime it was to replace is
         # dropped too: the next request rebuilds from scratch, which is also what makes a failed
