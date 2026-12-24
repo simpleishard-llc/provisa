@@ -55,6 +55,9 @@ class Queue:
         """Called by the draining thread before it drains. False when it was closed first."""
     @property
     def is_open(self) -> bool: ...
+    @property
+    def is_waiting(self) -> bool:
+        """Whether the draining thread sleeps until records come."""
     def try_enqueue(self, record: object, event: Event | None = None, *, wake: bool = True) -> bool:
         """Accepts ``record`` now; False when the queue is full. RuntimeError when not open.
         ``wake`` False: the draining thread is not woken for it, and takes it when it next looks,
