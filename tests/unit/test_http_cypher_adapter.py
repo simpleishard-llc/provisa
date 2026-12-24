@@ -164,6 +164,14 @@ def _rows(answer: Answer) -> list[dict[str, Any]]:
     return json.loads(answer.body)["rows"]
 
 
+def _ended(boot: WorkerBoot) -> str:
+    """The server's state, and what last ended the kept reads."""
+    with _connect(boot) as sock:
+        moves = json.loads(_send(sock, "GET", "/test/moves", b"", {}).body)
+    at, by = moves[-1]
+    return f"{json.dumps(_state(boot))}, moved {time.time() - at:.2f} s ago:\n{by}"
+
+
 READS: dict[str, tuple[str, dict[str, Any] | None]] = {
     "rows": ("MATCH (o:Orders) RETURN o.id AS id, o.region AS region ORDER BY o.id", None),
     "names of its own": ("MATCH (o:Orders) RETURN o.id, o.region ORDER BY o.id", None),
@@ -258,7 +266,7 @@ def test_a_kept_read_is_answered_and_recorded_as_python_does(server, records, na
 
     served = _state(server)["served"]
     assert _ask(server, query, params, role=role) == pythons
-    assert _state(server)["served"] == served + 1
+    assert _state(server)["served"] == served + 1, _ended(server)
     if logged:
         kept = records.take(1)
         _ask(server, query, params, role=role, **_PYTHONS)

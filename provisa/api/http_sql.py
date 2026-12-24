@@ -334,6 +334,8 @@ def _check_hit(plan: Any) -> None:
 
     kept_reads.check_answer(plan, cached=True, hit_planned=True, sessions=True)
     _check_shared(plan)
+    if plan.list_limit is not None:
+        raise kept_reads.Pythons("a list of its rows may be cut")
     if plan.route != Route.CACHE:
         raise kept_reads.Pythons(f"its answer was the cache's, its route {plan.route}")
     if own := plan.session_read - _decided_by_role():

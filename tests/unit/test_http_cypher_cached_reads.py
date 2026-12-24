@@ -17,11 +17,19 @@ from __future__ import annotations
 
 import functools
 import json
+import time
 
 import pytest
 
 from tests.unit import test_http_sql_cached_reads as sql_cached
-from tests.unit.test_http_cypher_adapter import _MODEL, READS, _ask, _forget_session, _rows
+from tests.unit.test_http_cypher_adapter import (
+    _MODEL,
+    READS,
+    _ask,
+    _forget_session,
+    _rows,
+    _write_source,
+)
 from tests.unit.test_http_graphql_adapter import (
     _AUTH,
     _PYTHONS,
@@ -40,6 +48,7 @@ from tests.unit.test_http_graphql_cached_reads import (
     _nothing_cached,  # noqa: F401 -- a fixture
     store,  # noqa: F401 -- a fixture
 )
+from tests.unit.test_http_sql_adapter import _role, _rule
 from tests.unit.test_http_sql_cached_reads import _said
 
 
@@ -56,6 +65,8 @@ def secured(postgres, store):  # noqa: F811
         "provisa_cached_cypher_secured",
         env=_env(store.url(6)),
         auth=_AUTH,
+        roles=[_role("owner")],
+        rls_rules=[_rule("owner", "owner = current_setting('provisa.user_id')")],
         **_MODEL,
     ) as boot:
         yield boot
@@ -70,9 +81,10 @@ _hit = functools.partial(sql_cached._hit, ask=_ask)
 _is_pythons = functools.partial(sql_cached._is_pythons, ask=_ask)
 
 
-def _cached(query: str) -> str:
+def _cached(query: str, ttl: int | None = None) -> str:
     """``query`` asking for the response cache."""
-    return f"// @provisa cache=true\n{query}"
+    asked = "cache=true" if ttl is None else f"cache=true cache_ttl={ttl}"
+    return f"// @provisa {asked}\n{query}"
 
 
 @pytest.mark.parametrize("name", READS)
@@ -137,6 +149,39 @@ def test_an_answer_whose_table_changed_is_read_again(server, store):  # noqa: F8
     _hit(server, query)
     _invalidate(store.url(5))
     assert _said(_is_pythons(server, query)) == "MISS"
+
+
+def test_a_list_of_the_role_s_limit_is_answered_as_python_answers_it(server):
+    """REQ-005: an answer kept while its list was within the limit is gone when the list holds
+    exactly as many: that one says it may have been cut."""
+    query = _cached("MATCH (o:Orders) RETURN collect(o.id) AS ids, count(*) AS n", ttl=2)
+    _set(server, limits__default_row_limit=3)
+    try:
+        assert len(_rows(_hit(server, query))[0]["ids"]) == 2
+        _write_source(server, "INSERT INTO public.orders VALUES (80, 'more')")
+        time.sleep(2.2)
+        for _ in range(3):  # an answer that may have been cut is never kept
+            ours = _is_pythons(server, query)
+            assert _said(ours) == "MISS"
+            assert "x-provisa-warnings" in dict(ours.headers)
+            assert len(_rows(ours)[0]["ids"]) == 3
+            assert ours == _ask(server, query, **_PYTHONS)
+    finally:
+        _write_source(server, "DELETE FROM public.orders WHERE id = 80")
+        _set(server, limits__default_row_limit=None)
+
+
+def test_a_cached_answer_of_a_callers_own_rows_is_never_anothers(secured):
+    """A role's rule reads who its caller is: each is answered their own rows, by Python."""
+    query = _cached("MATCH (k:Kinds) RETURN k.id AS id ORDER BY k.id")
+    callers = {name: _signed_in(secured, name, "owner") for name in ("alice", "bob")}
+    served = _state(secured)["served"]
+    for name, ids in (("alice", [1, 3]), ("bob", [2])) * 2:
+        for _ in range(4):
+            answer = _ask(secured, query, role="owner", **callers[name])
+            assert [row["id"] for row in _rows(answer)] == ids
+    assert _said(answer) == "HIT"
+    assert _state(secured)["served"] == served
 
 
 def test_a_cached_answer_is_no_answer_to_a_caller_whose_graph_session_holds_something(secured):
