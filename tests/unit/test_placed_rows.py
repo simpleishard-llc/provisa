@@ -351,3 +351,46 @@ def test_no_other_store_partitions_a_link_table():
 
     written = transpile(create_links(exp.table_("links", db="s")), "postgres", generated=False)
     assert "PARTITION" not in written
+
+
+# -- the mark naming a table's key column (REQ-039) ------------------------------------------------
+
+
+@pytest.fixture
+def clickhouse_text(monkeypatch):
+    """A statement as one ClickHouse engine runtime, shared by every caller, writes it."""
+    monkeypatch.setattr("provisa.federation.engine.configured_engine_url", lambda: None)
+    monkeypatch.setattr("provisa.federation.engine.configured_materialize_url", lambda: None)
+    state = SimpleNamespace(view_sql_map={}, replica_routes=None, schema_build_cache={"tables": []})
+    runtime = EngineRuntime(build_clickhouse_engine(), state)
+    return lambda tree: runtime.render(runtime.engine_physical(tree))
+
+
+def test_a_create_table_carrying_the_plain_mark_is_laid_out_as_one_carrying_none(clickhouse_text):
+    marked = _create("links")
+    marked.meta["rows_replaced_by"] = "name"
+    assert clickhouse_text(marked) == clickhouse_text(_create("links"))
+
+
+def test_a_statements_key_column_is_its_own_and_no_later_statements(clickhouse_text):
+    """The runtime keeps nothing of the mark: the same statement sent marked by one column, by
+    another and not at all is laid out as each says, whoever sent the one before."""
+
+    def layout(tree: exp.Create) -> str:
+        return clickhouse_text(tree).partition("PARTITION BY ")[2]
+
+    by_entity = layout(rows_replaced_by(_create("links"), "entity"))
+    by_name = layout(rows_replaced_by(_create("links"), "name"))
+    assert "entity" in by_entity and "name" not in by_entity
+    assert "name" in by_name and "entity" not in by_name
+    assert layout(_create("links")) == ""
+    assert layout(rows_replaced_by(_create("links"), "entity").copy()) == by_entity
+
+
+def test_a_read_carries_no_key_column(clickhouse_text):
+    """Only a CREATE TABLE is laid out by the mark, so no kept read is written by it."""
+    read = exp.select("name").from_(exp.table_("links", db=DB, quoted=True))
+    plain = clickhouse_text(read.copy())
+    created = rows_replaced_by(_create("links"), "entity")
+    read.meta.update(created.meta)
+    assert clickhouse_text(read) == plain
