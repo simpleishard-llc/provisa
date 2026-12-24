@@ -775,6 +775,7 @@ function builder() {
       if (n.parameterized) seen.parameterized = true;
       if (n.view !== undefined) seen.view = n.view;
       if (n.passesThrough) seen.passesThrough = true;
+      if (n.ownRead) seen.ownRead = true;
       // Met first where its facts were not read (a class term's table): they are read here.
       if (n.info && !seen.info) seen.info = n.info;
       if (n.columns !== undefined && seen.columns === undefined) seen.columns = n.columns;
@@ -1097,6 +1098,7 @@ export function productMapGraph(
   for (const p of products) {
     const pid = productNode(p.id);
     product(p.id, p.name, p.domainId, p);
+    node({ ...productNodeOf(p.id, p.name, p.domainId, p), ownRead: true });
     for (const c of (p.dataProductCommands ?? []).flatMap((x) =>
       x.trackedFunction ? [x.trackedFunction] : [],
     )) {
@@ -1165,6 +1167,7 @@ export function productMapGraph(
         label: to.name,
         domains: [to.domainId],
         layers: ["productLinks"],
+        ownRead: true,
       });
       edge(productNode(p.id), z, "product_link", e.aliases ?? undefined);
       const link = out.get(

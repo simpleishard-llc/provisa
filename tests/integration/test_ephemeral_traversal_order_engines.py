@@ -213,3 +213,26 @@ def test_an_optional_or_named_path_holds_its_rows(graph):
     assert _values(optional) == [(1,), (1,), (2,), (2,)]
     named = _cypher(graph, "MATCH p = (a:Big)-[:R]->(b:Small) RETURN a.k AS a, length(p) AS n")
     assert _values(named) == [(1, 1), (2, 1)]
+
+
+def test_a_type_read_with_open_ends_holds_its_rows_and_a_model_end_is_named_by_its_labels(graph):
+    """The Cypher page's session type pill, and a label test on the model row at its open end."""
+    orders = _orders_label(graph)
+    pill = _cypher(graph, "MATCH (a)-[r:R]->(b) RETURN a, r, b LIMIT 25")
+    ends = sorted((row["a"]["label"], row["b"]["label"]) for row in pill["rows"])
+    assert ends == sorted([("Big", "Small"), ("Big", "Small"), ("Big", orders)])
+    # As the pill reads a type the model holds too: those of the named ends, and the others.
+    both = _cypher(
+        graph,
+        f"MATCH (a)-[r:R]->(b) WHERE ((a:Big AND b:{orders})) RETURN a, r, b LIMIT 25\n"
+        f"UNION ALL\n"
+        f"MATCH (a)-[r:R]->(b) WHERE NOT ((a:Big AND b:{orders})) RETURN a, r, b LIMIT 25",
+    )
+    assert sorted((row["a"]["label"], row["b"]["label"]) for row in both["rows"]) == ends
+    for test, found in (
+        (f"b:{orders}", [(1,)]),
+        ("b:Orders", [(1,)]),
+        (f"NOT b:{orders}", [(1,), (2,)]),
+    ):
+        answer = _cypher(graph, f"MATCH (a)-[r:R]->(b) WHERE {test} RETURN a.k AS k")
+        assert _values(answer) == found, test

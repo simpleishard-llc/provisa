@@ -297,6 +297,7 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     view_metrics JSONB,     -- REQ-1318: declarative metric-view spec {metrics, dimensions, filters}; view_sql holds the generated SELECT
     golden_record JSONB,    -- REQ-2281: {entity, made_by, made_at} of a view adopting an entity's golden records
     granted_roles JSONB,    -- REQ-2281: the roles an entity view was granted at its last sync; NULL for every other table
+    generated_kind TEXT,    -- REQ-1443: what Provisa generated the view as (core.derived_tags.GENERATED_KINDS); NULL for every other table
     -- REQ-1919: the rest of a table's settings, held here so the store alone owns the model.
     approval_hook BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-204/247
     hot           BOOLEAN,  -- NULL = auto-detect
@@ -488,6 +489,7 @@ DO $$ BEGIN
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS view_metrics JSONB;  -- REQ-1318
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS golden_record JSONB;  -- REQ-2281
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS granted_roles JSONB;  -- REQ-2281
+    ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS generated_kind TEXT;  -- REQ-1443
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_aggregates BOOLEAN NOT NULL DEFAULT TRUE;  -- REQ-2400
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_group_by BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS live JSONB;

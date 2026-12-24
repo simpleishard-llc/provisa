@@ -1855,6 +1855,30 @@ async def record_granted_roles(  # REQ-2281
     )
 
 
+async def record_generated_kind(  # REQ-1443
+    conn: "Connection", table_id: int, kind: str
+) -> None:
+    """Record that Provisa generated view ``table_id``, as ``kind`` (``core.derived_tags``): written
+    by its generator, not authored, so no change is named for it, and no save of the table sets or
+    clears it. The save passes the consequences gate (REQ-1969) as every save of a table does; it
+    neither deletes the view nor drops a column."""
+    from provisa.core.derived_tags import GENERATED_KINDS
+
+    if kind not in GENERATED_KINDS:
+        raise ValueError(f"view {table_id}: {kind!r} is no kind of view Provisa generates")
+    assessment = await assess(conn, Change(ObjectRef("table", table_id)))
+    if not assessment.passes(None):
+        raise RuntimeError(
+            f"view {table_id}: the consequences gate did not pass recording what generated it "
+            f"({assessment.verdict.value})"
+        )
+    await conn.execute_core(
+        update(registered_tables)
+        .where(registered_tables.c.id == table_id)
+        .values(generated_kind=kind)
+    )
+
+
 async def record_source_tags(  # REQ-2281
     conn: "Connection", table_id: int, source_tags: dict[str, Any] | None
 ) -> None:

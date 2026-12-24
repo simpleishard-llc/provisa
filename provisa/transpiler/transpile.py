@@ -69,6 +69,7 @@ from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
 from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
+from provisa.transpiler import sqlite_direct
 from provisa.transpiler.nested_reads import BUILDS_WITH_CALLS, GROUPED_ONLY, per_parent_row
 from provisa.transpiler.duckdb_json_once import json_written_once
 from provisa.transpiler.kept_on_tree import kept_on
@@ -1972,6 +1973,27 @@ def _pg_null_list(values: exp.Expression, listed: exp.Expression) -> exp.Express
     )
 
 
+def postgres_json_text_lists(tree: exp.Expr) -> exp.Expr:  # REQ-2176
+    """A JSON list read as a list of texts (a node's labels, read from its JSON):
+    ``CAST(JSON_EXTRACT(v, path) AS VARCHAR[])``, or the JSON_EXTRACT_PATH the PostgreSQL writer
+    made of it, in parentheses; Trino and DuckDB cast it as written.
+    PostgreSQL casts no json to an array: there it is the list's elements' texts, null for none."""
+
+    def _listed(node: exp.Expr) -> exp.Expr:
+        if not (
+            isinstance(node, exp.Cast)
+            and isinstance(node.this.unnest(), exp.JSONExtract)
+            and node.to.this == exp.DataType.Type.ARRAY
+            and node.to.expressions[0].this in exp.DataType.TEXT_TYPES
+        ):
+            return node
+        value = node.this.unnest()
+        texts = exp.Anonymous(this="json_array_elements_text", expressions=[_pg_json(value)])
+        return _pg_null_list(value, exp.Array(expressions=[exp.select(texts)]))
+
+    return tree.transform(_listed)
+
+
 def _pg_reduced(node: exp.Reduce) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
     """reduce(l, init, (acc, x) -> step, acc -> acc), a fold over a list, on PostgreSQL: a
     recursive scalar subquery from ``init``, each row the next item folded in, the last row's
@@ -2910,7 +2932,9 @@ def _lowered(
         # SQLite has no schema/catalog concept — a direct-execution write against a sqlite
         # source must reference the bare table name (matches provisa/observability/ops_schema.py's
         # `use_schema = engine.dialect.name != "sqlite"` convention elsewhere in the codebase).
-        tree = _strip_schema_qualifiers(tree)
+        # REQ-1660: first its JSON kept JSON and its columns read as the engine reads them, while
+        # a table still differs from a CTE of its name.
+        tree = _strip_schema_qualifiers(sqlite_direct.values_written(tree))
     # REQ-1965: each read of a natively array/struct/map column becomes this backend's own
     # to-JSON expression here, the one place every route's dialect is known.
     tree = resolve_native_json(tree, target_dialect, engine_kind)
@@ -2973,6 +2997,8 @@ def _postgres_forms(said: str, tree: exp.Expr) -> exp.Expr:
         tree = postgres_maps(tree)
     if _PG_LIST_CALLED.search(said):
         tree = postgres_list_functions(tree)
+    if "JSON_EXTRACT" in said.upper():
+        tree = postgres_json_text_lists(tree)
     if "ARRAY[]" in said.upper():
         tree = postgres_empty_arrays(tree)
     if distinct_rows.DISTINCT_ROWS in said:

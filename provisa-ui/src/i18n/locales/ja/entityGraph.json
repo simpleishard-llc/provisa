@@ -26,6 +26,9 @@
       "moreOf": "{{type}} をさらに表示",
       "moreEdges": "さらに表示",
       "hint": "レコードをダブルクリックすると展開または折りたたみます",
+      "noRelationships": "{{entity}} には他のエンティティとのリレーションシップがありません。",
+      "addRelationship": "リレーションシップページで追加してください。",
+      "noConnections": "{{name}} は他のどのレコードともつながっていません。",
       "pickHint": "レコードまたは線を選択すると詳細が表示されます。",
       "fromRelationship": "元のリレーションシップ"
     }

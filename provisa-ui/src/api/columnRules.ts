@@ -13,6 +13,7 @@
 
 import { serverMessage, requestFailed } from "../i18n/serverMessage";
 import type { MaskSpec } from "../lib/masks";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -59,13 +60,17 @@ export const saveColumnRule = (
   action: ColumnRuleAction,
   mask: MaskSpec | null,
 ) =>
-  call<{ rule: ColumnRule }>("saveColumnRule", "/admin/column-rules", "PUT", {
-    tag_id: "tagId" in key ? key.tagId : null,
-    classification: "classification" in key ? key.classification : null,
-    role_id: roleId,
-    action,
-    mask: action === "hide" ? null : mask,
-  });
+  changesTables(
+    call<{ rule: ColumnRule }>("saveColumnRule", "/admin/column-rules", "PUT", {
+      tag_id: "tagId" in key ? key.tagId : null,
+      classification: "classification" in key ? key.classification : null,
+      role_id: roleId,
+      action,
+      mask: action === "hide" ? null : mask,
+    }),
+  );
 
 export const deleteColumnRule = (id: number) =>
-  call<{ deleted: number }>("deleteColumnRule", `/admin/column-rules/${id}`, "DELETE");
+  changesTables(
+    call<{ deleted: number }>("deleteColumnRule", `/admin/column-rules/${id}`, "DELETE"),
+  );

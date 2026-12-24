@@ -128,6 +128,9 @@ _SCOPE = {
     # The settings the dialog always sends, at their defaults (REQ-413, amended 2026-11-18).
     "threshold": 0.7,
     "samples_per_column": 5,
+    "sample_size": 10_000,
+    "contained_at": 0.95,
+    "shared_ceiling": 0.6,
 }
 
 #: The legs of the demo's junction relationships: the junction's key to the end's key.

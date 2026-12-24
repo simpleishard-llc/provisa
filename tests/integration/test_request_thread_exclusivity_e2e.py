@@ -74,11 +74,13 @@ _SANCTIONED_HOPS = (
 def _seed(db: Path, rows: int) -> None:
     con = sqlite3.connect(db)
     try:
-        con.execute("CREATE TABLE events (id INTEGER, amount TEXT, ts TEXT)")
-        con.executemany(
-            "INSERT INTO events VALUES (?, ?, ?)",
-            ((i, f"{i}.50", "2026-01-02 03:04:05") for i in range(1, rows + 1)),
-        )
+        # REQ-1660: a column declared INT8 is read by the engine; ``plain`` is read from the file.
+        for table, key in (("events", "INT8"), ("plain", "INTEGER")):
+            con.execute(f"CREATE TABLE {table} (id {key}, amount TEXT, ts TEXT)")
+            con.executemany(
+                f"INSERT INTO {table} VALUES (?, ?, ?)",  # noqa: S608
+                ((i, f"{i}.50", "2026-01-02 03:04:05") for i in range(1, rows + 1)),
+            )
         con.commit()
     finally:
         con.close()
@@ -113,13 +115,14 @@ def _sqlite_config(work: Path, source_extra: dict) -> Path:
             "source_id": "tx-sqlite",
             "domain_id": "thread-x",
             "schema": "default",
-            "table": "events",
+            "table": table,
             # REQ-336: a subscription reads each change back by the table's key.
             "columns": [
                 {"name": n, "data_type": t, "visible_to": [_ROLE], "is_primary_key": n == "id"}
                 for n, t in (("id", "integer"), ("amount", "varchar"), ("ts", "varchar"))
             ],
         }
+        for table in ("events", "plain")
     ]
     cfg_path = work / "config.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg))
@@ -217,11 +220,11 @@ def landed_server(tmp_path_factory):
 # -- clients (one request each; the tag rides in the query) ------------------------------------
 
 
-def _sql(tag: int) -> str:
-    return f"SELECT id, amount, ts FROM thread_x.events WHERE id <> {tag}"
+def _sql(tag: int, table: str = "events") -> str:
+    return f"SELECT id, amount, ts FROM thread_x.{table} WHERE id <> {tag}"
 
 
-def _pgwire(server: _Server, tag: int) -> int:
+def _pgwire(server: _Server, tag: int, table: str = "events") -> int:
     import psycopg2
 
     conn = psycopg2.connect(
@@ -233,7 +236,7 @@ def _pgwire(server: _Server, tag: int) -> int:
     )
     try:
         cur = conn.cursor()
-        cur.execute(_sql(tag))
+        cur.execute(_sql(tag, table))
         return len(cur.fetchall())
     finally:
         conn.close()
@@ -283,12 +286,12 @@ def _http_graphql(server: _Server, tag: int) -> int:
     return len(resp.json()["data"]["tx__events"])
 
 
-def _http_sql(server: _Server, tag: int) -> int:
+def _http_sql(server: _Server, tag: int, table: str = "events") -> int:
     import httpx
 
     resp = httpx.post(
         f"{server.srv.base_url}/data/sql",
-        json={"sql": _sql(tag), "role": _ROLE},
+        json={"sql": _sql(tag, table), "role": _ROLE},
         headers={"X-Provisa-Role": _ROLE},
         timeout=120,
     )
@@ -491,6 +494,17 @@ def test_concurrent_requests_each_stay_on_their_own_thread(server, name):
                 overlapping += 1
                 assert ia != ib, f"{name}: requests {a} and {b} overlapped on thread {ia}"
     assert overlapping, f"{name}: no two of the {_CONCURRENT} requests overlapped in time"
+
+
+@pytest.mark.parametrize(("name", "tag"), [("pgwire", 9100150), ("http-sql", 9100750)])
+def test_a_read_of_the_file_itself_runs_on_the_request_thread(server, name, tag):
+    """REQ-1660: a table whose declared types the file answers alone is read by its own driver."""
+    call, _, entry_transport = _TRANSPORTS[name]
+    assert call(server, tag, "plain") == _ROWS
+    _assert_exclusive(server, name, tag, entry_transport)
+    stages = {r["stage"] for r in server.tagged(tag) if r["kind"] == "stage"}
+    assert any("sqlalchemy" in s for s in stages), stages
+    assert not any("duckdb" in s for s in stages), stages
 
 
 def test_http_request_threads_are_reused_one_request_at_a_time(server):

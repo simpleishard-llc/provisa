@@ -74,6 +74,7 @@ __all__ = [
     "FLIGHT_QUERY",
     "WorkerBoot",
     "kept_reads_settled",
+    "model_settled",
 ]
 
 
@@ -520,12 +521,17 @@ class WorkerBoot:
 
 
 def kept_reads_settled(boot: WorkerBoot, timeout: float = 120.0) -> None:
-    """Wait until every worker of ``boot``, a launch of ``tests.kept_reads_main``, serves the model
-    its start ends with. The types its sources give their columns are recorded by a check no
-    startup waits on (REQ-2320), a change of the model that ends every read kept before it, so a
-    test of what is kept starts after it. Seen twice over, of every worker: a check
-    starts as its build ends."""
-    at = f"http://127.0.0.1:{boot.ports['http']}/test"
+    """:func:`model_settled` of every worker of ``boot``, a launch of ``tests.kept_reads_main``."""
+    model_settled(f"http://127.0.0.1:{boot.ports['http']}", boot.workers, timeout)
+
+
+def model_settled(base_url: str, workers: int = 1, timeout: float = 120.0) -> None:
+    """Wait until each of the ``workers`` at ``base_url``, serving ``tests.settled_main`` or
+    ``tests.kept_reads_main``, serves the model its start ends with. The types its sources give
+    their columns are recorded by a check no startup waits on (REQ-2320), a change of the model
+    that ends every read and answer kept before it, so a test of what is kept starts after it. Seen
+    twice over, of every worker: a check starts as its build ends."""
+    at = f"{base_url}/test"
     seen: dict[int, int] = {}
     deadline = time.monotonic() + timeout
     while True:
@@ -535,7 +541,7 @@ def kept_reads_settled(boot: WorkerBoot, timeout: float = 120.0) -> None:
             seen[said["pid"]] = seen.get(said["pid"], 0) + 1
         else:
             seen.clear()  # what it still records is a change to the others' model too
-        if len(seen) == boot.workers and all(times >= 2 for times in seen.values()):
+        if len(seen) == workers and all(times >= 2 for times in seen.values()):
             return
         if time.monotonic() > deadline:
             with urllib.request.urlopen(f"{at}/moves", timeout=60) as resp:

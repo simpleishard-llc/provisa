@@ -102,7 +102,8 @@ pub trait Writing: Send {
 pub enum Run {
     /// A PostgreSQL connection the adapter drives itself, its rows written by `encoder`.
     Pg { connections: Arc<dyn Connections>, encoder: Arc<dyn Encoder> },
-    /// The source's own Python driver and pool, which write the statement's text (REQ-2404).
+    /// What writes the statement's text itself: the source's own Python driver and pool (REQ-2404),
+    /// or the adapter's driver of a SQLite file (REQ-2444, file.rs).
     Python { statements: Arc<dyn Statements>, list: bool },
 }
 
@@ -178,7 +179,8 @@ pub trait Cancel: Send {
     fn untaken(&self) -> bool;
 }
 
-/// A source's statements run by its Python driver, on threads of Python's, through its own pool.
+/// A source's statements run by its Python driver, on threads of Python's, through its own pool; or
+/// by the adapter's SQLite driver on the shared pool (`FileRead`).
 pub trait Statements: Send + Sync {
     /// Asks for the statement with `values`, to end by `until`. None when it runs no more.
     fn start(&self, values: Vec<Value>, until: Instant) -> Option<Started>;

@@ -78,6 +78,7 @@ import { personName, type ChatAuthor } from "./chatAuthor";
 import { EmojiPicker } from "./EmojiPicker";
 import { insertAtCaret } from "../lib/insertAtCaret";
 import { adminRequestSent, serverToolRan } from "../mcp/pollyWrites";
+import { forgetTables } from "../apolloClient";
 
 const MIN_WIDTH = 320;
 const MAX_WIDTH = 900;
@@ -278,6 +279,11 @@ export function ChatPanel() {
   // plain window CustomEvent (not another Apollo/context wiring) lets any REST-backed admin page
   // opt in the same way GlossaryTab does below, without ChatPanel needing to know which page, if
   // any, is currently mounted.
+  const readAgain = () => {
+    // REQ-2252: the change may be to a table, so its query links are read again too.
+    forgetTables(apolloClient);
+    void apolloClient.refetchQueries({ include: "active" });
+  };
   // REQ-2114: any admin mutation Polly proposes, sent once the user confirmed it, by the user's own
   // Apollo session -- the UI's own path, so every capability check the UI meets applies. Every
   // active query is refetched afterwards, so an open admin page shows what the change did.
@@ -291,7 +297,7 @@ export function ChatPanel() {
     } catch (e) {
       return { success: false, message: String(e) };
     } finally {
-      void apolloClient.refetchQueries({ include: "active" });
+      readAgain();
     }
   };
   // REQ-2114: the file a route that uploads one is sent, chosen by the user in the chat.
@@ -312,8 +318,7 @@ export function ChatPanel() {
 
   const onServerToolResult = (name: string) => serverToolRan(name);
   // A change sent through admin_request refreshes what it changed, as runAdminMutation's does.
-  const changed = (path: string) =>
-    adminRequestSent(path, () => void apolloClient.refetchQueries({ include: "active" }));
+  const changed = (path: string) => adminRequestSent(path, readAgain);
 
   const {
     messages,

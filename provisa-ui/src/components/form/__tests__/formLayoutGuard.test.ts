@@ -98,6 +98,7 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
   "components/admin/TermFilterControls.tsx": "the filters above the Ontology term list",
   "pages/context/EntityMapTab.tsx":
     "the entity and record pickers above the Entities map, choosing the record whose graph is shown",
+  "components/entities/RowPicker.tsx": "the search box that opens a record's own view",
   "plugins/provisa-tools.tsx": "controls of the GraphiQL tools plugin",
   "pages/tables/ProfileChecksBar.tsx": "the action bar above the profile results",
   "pages/tables/profile3d/terrain/ProfileTerrain.tsx":
