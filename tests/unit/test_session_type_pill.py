@@ -17,12 +17,15 @@ names a model row by its domain and table in a session as it does without one.""
 
 # Requirements: REQ-2176, REQ-2376
 
+import json
 from dataclasses import replace
 
+import psycopg
 import pytest
 
 from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
 from provisa.security.selected_domains import wildcards_within
+from provisa.transpiler.transpile import transpile
 from tests.unit.ephemeral_harness import Session
 
 _COLUMNS = {"id": "INTEGER", "name": "TEXT", "pid": "INTEGER"}
@@ -147,3 +150,26 @@ def test_a_label_test_names_a_model_row_in_a_session(session, start, test, found
     session.run("MATCH (m:Sales:Person) WHERE m.id = 1 SET m:Starred")
     rows = session.answer(f"MATCH ({start}) WHERE {test} RETURN n")
     assert sorted(r["n"]["id"] for r in rows) == found
+
+
+@pytest.mark.parametrize(
+    ("node", "labels"),
+    [
+        ({"label": "P", "labels": ["P", 'a, "Q"']}, ["P", 'a, "Q"']),
+        ({"label": "", "labels": []}, []),
+        ({"label": "Sales:City"}, None),
+    ],
+    ids=["session node", "unlabelled", "model row"],
+)
+def test_postgresql_reads_an_open_ends_labels_from_its_json(embedded_postgres, node, labels):
+    """PostgreSQL casts no json to an array, so the labels are its elements' texts."""
+    sql = transpile(
+        "SELECT CAST(JSON_EXTRACT(n, '$.labels') AS VARCHAR[]) AS l, "
+        "COALESCE(CAST(JSON_EXTRACT(n, '$.labels') AS VARCHAR[]), "
+        "ARRAY[JSON_EXTRACT_SCALAR(n, '$.label')]) @> ARRAY['Sales:City'] AS city "
+        f"FROM (SELECT CAST('{json.dumps(node)}' AS JSON) AS n) AS t",
+        "postgres",
+        generated=True,
+    )
+    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
+        assert conn.execute(sql).fetchone() == (labels, labels is None)

@@ -221,6 +221,14 @@ def test_a_type_read_with_open_ends_holds_its_rows_and_a_model_end_is_named_by_i
     pill = _cypher(graph, "MATCH (a)-[r:R]->(b) RETURN a, r, b LIMIT 25")
     ends = sorted((row["a"]["label"], row["b"]["label"]) for row in pill["rows"])
     assert ends == sorted([("Big", "Small"), ("Big", "Small"), ("Big", orders)])
+    # As the pill reads a type the model holds too: those of the named ends, and the others.
+    both = _cypher(
+        graph,
+        f"MATCH (a)-[r:R]->(b) WHERE ((a:Big AND b:{orders})) RETURN a, r, b LIMIT 25\n"
+        f"UNION ALL\n"
+        f"MATCH (a)-[r:R]->(b) WHERE NOT ((a:Big AND b:{orders})) RETURN a, r, b LIMIT 25",
+    )
+    assert sorted((row["a"]["label"], row["b"]["label"]) for row in both["rows"]) == ends
     for test, found in (
         (f"b:{orders}", [(1,)]),
         ("b:Orders", [(1,)]),
