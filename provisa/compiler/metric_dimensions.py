@@ -63,9 +63,9 @@ def tables_by_name(tables: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str
     """Each registered table under every name a metric may give it: the name SQL reads it by
     (:func:`served_table_name`), its alias and its table name. The first is given over the others
     where two tables share one, and any table over an ontology Class of its name (REQ-2163)."""
-    from provisa.compiler.ontology_classes import is_class_table_id
+    from provisa.security.rights import ONTOLOGY_DOMAIN_ID
 
-    rows = sorted(tables, key=lambda t: not is_class_table_id(t["id"]))
+    rows = sorted(tables, key=lambda t: t.get("domain_id") != ONTOLOGY_DOMAIN_ID)
     named = {t["table_name"]: t for t in rows}
     named.update({t["alias"]: t for t in rows if t.get("alias")})
     named.update({served_table_name(t): t for t in rows})
