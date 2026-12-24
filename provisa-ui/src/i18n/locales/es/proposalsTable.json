@@ -1,6 +1,6 @@
 {
   "proposalsTable": {
-    "intro": "Marque la primera casilla de una fila para aceptarla al aplicar, o «No sugerir nunca» para que no se vuelva a sugerir. Las filas cuya puntuación alcanza al menos el umbral empiezan marcadas para aceptar, salvo que solo una coincidencia de claves las puntúe o que probablemente sean una coincidencia casual. Una fila sin ninguna casilla marcada queda sin decidir.",
+    "intro": "Marque la primera casilla de una fila para aceptarla al aplicar, o «No sugerir nunca» para que no se vuelva a sugerir. Las filas cuya puntuación alcanza al menos el umbral y cuyos valores superaron la comprobación con los datos empiezan marcadas para aceptar, salvo que solo una coincidencia de claves las puntúe o que probablemente sean una coincidencia casual. Una fila sin ninguna casilla marcada queda sin decidir.",
     "colScore": "Puntuación",
     "colKeyMatch": "Coincidencia de claves",
     "colConfidence": "Confianza",
@@ -63,8 +63,13 @@
         "key_names": "Dos coincidencias de nombre a través de {{table}}: {{sourceLeg}}, {{targetLeg}}.",
         "foreign_keys": "Dos claves externas declaradas a través de {{table}}: {{sourceLeg}}, {{targetLeg}}.",
         "semantics": "Dos sugerencias del modelo a través de {{table}}: {{sourceLeg}}, {{targetLeg}}.",
-        "reach": "Cada fila de {{source}} alcanza muchas filas de {{target}} a través de {{table}}."
-      }
+        "reach": "Cada fila de {{source}} alcanza muchas filas de {{target}} a través de {{table}}.",
+        "notChecked": "Uno de sus dos tramos no se midió. Un tramo ya registrado no se vuelve a medir."
+      },
+      "notChecked": "No comprobada con los datos, así que no empieza marcada.",
+      "unreadable": "No se pudo leer: {{reason}}",
+      "stopped": "La ejecución se detuvo antes de medirla.",
+      "underMeasured": "Su puntuación está por debajo del valor desde el que mide esta ejecución."
     },
     "dimensionMade": "Al aceptarla se crea la dimensión compartida {{name}}, a la que se unen ambas columnas.",
     "dimensionJoined": "Al aceptarla, ambas columnas se unen a la dimensión compartida {{name}}.",
@@ -76,6 +81,7 @@
     "hiddenByFilter_many": "El filtro oculta {{count}} de filas.",
     "hiddenByFilter_other": "El filtro oculta {{count}} filas.",
     "edit": "Editar",
-    "needsColumns": "Su origen no indica columnas: elíjalas en Editar para aceptarla."
+    "needsColumns": "Su origen no indica columnas: elíjalas en Editar para aceptarla.",
+    "checkFailed": "Sus valores no superaron la comprobación con los datos, así que no empieza marcada."
   }
 }

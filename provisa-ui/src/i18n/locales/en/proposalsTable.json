@@ -1,6 +1,6 @@
 {
   "proposalsTable": {
-    "intro": "Tick a row's first box to accept it when you apply, or Never suggest so it is never suggested again. Rows whose Score is at least the threshold start ticked to accept, unless only a key match scores them or they are likely a coincidence. A row with neither box ticked stays undecided.",
+    "intro": "Tick a row's first box to accept it when you apply, or Never suggest so it is never suggested again. Rows whose Score is at least the threshold and whose values passed their check against the data start ticked to accept, unless only a key match scores them or they are likely a coincidence. A row with neither box ticked stays undecided.",
     "colScore": "Score",
     "colKeyMatch": "Key match",
     "colConfidence": "Confidence",
@@ -62,8 +62,13 @@
         "key_names": "Two name matches through {{table}}: {{sourceLeg}}, {{targetLeg}}.",
         "foreign_keys": "Two declared foreign keys through {{table}}: {{sourceLeg}}, {{targetLeg}}.",
         "semantics": "Two model suggestions through {{table}}: {{sourceLeg}}, {{targetLeg}}.",
-        "reach": "Each {{source}} row reaches many {{target}} rows through {{table}}."
-      }
+        "reach": "Each {{source}} row reaches many {{target}} rows through {{table}}.",
+        "notChecked": "One of its two legs was not measured. A leg already registered is not measured again."
+      },
+      "notChecked": "Not checked against the data, so it does not start ticked.",
+      "unreadable": "It could not be read: {{reason}}",
+      "stopped": "The run was stopped before it was measured.",
+      "underMeasured": "Its score is under what this run measures from."
     },
     "dimensionMade": "Accepting makes the shared dimension {{name}}, which both columns join.",
     "dimensionJoined": "Accepting joins both columns to the shared dimension {{name}}.",
@@ -74,6 +79,7 @@
     "hiddenByFilter_one": "{{count}} row is hidden by the filter.",
     "hiddenByFilter_other": "{{count}} rows are hidden by the filter.",
     "edit": "Edit",
-    "needsColumns": "Its source names no columns: choose them in Edit to accept it."
+    "needsColumns": "Its source names no columns: choose them in Edit to accept it.",
+    "checkFailed": "Its values failed their check against the data, so it does not start ticked."
   }
 }

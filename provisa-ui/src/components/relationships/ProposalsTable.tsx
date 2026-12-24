@@ -19,7 +19,8 @@
 // 2026-11-28): Score, the hybrid of the other three, which orders the rows and ticks them; Key
 // match, the measured value overlap; Confidence, the model's, empty where it gave none; Jev, empty
 // where Jev gave none. A row scored by its key match alone, or a likely coincidence of two
-// surrogate ids, never starts ticked. The threshold rows start ticked from is the
+// surrogate ids, never starts ticked. Nor does a row whose values failed their check against the
+// data or were not checked, which says so and why (amended 2026-12-23). The threshold rows start ticked from is the
 // person's own, set here. The run's actions (New run, Apply) sit in one row above the table;
 // the table scrolls under its pinned header row in the room the dialog leaves it (REQ-1587's
 // pinned list header). A many-to-many pair (neither column a key) is accepted as a shared
@@ -232,6 +233,7 @@ export function ProposalsTable({
       // REQ-413 (amended 2026-11-28): why a row at the threshold is not ticked.
       p.likely_coincidence ? t("proposalsTable.likelyCoincidence") : "",
       !p.likely_coincidence && keyMatchOnly(p) ? t("proposalsTable.keyMatchOnly") : "",
+      p.acceptable && p.check === "failed" ? t("proposalsTable.checkFailed") : "",
     ]
       .filter(Boolean)
       .join(" ");
@@ -252,10 +254,21 @@ export function ProposalsTable({
       t("proposalsTable.measure.junction.reach", { source, target, table: via }),
     ];
   };
+  // REQ-413 (amended 2026-12-23): a row not checked against the data says so first, then why.
+  const unchecked = (p: RunProposal) => {
+    if (!p.acceptable || p.check !== "not_checked") return [];
+    const lines = [t("proposalsTable.measure.notChecked")];
+    if (p.via) lines.push(t("proposalsTable.measure.junction.notChecked"));
+    else if (p.measure === null && !p.needs_columns && p.reason !== "out_of_scope") {
+      lines.push(t("proposalsTable.measure.underMeasured"));
+    }
+    return lines;
+  };
   const measured = (p: RunProposal) =>
     (p.via
-      ? junctionLines(p)
+      ? [...unchecked(p), ...junctionLines(p)]
       : [
+          ...unchecked(p),
           ...(p.measure ? measureLines(p.measure, t) : []),
           p.source_table_id !== null && !p.measured ? t(UNMEASURED_RULE_KEY[p.kind]) : "",
         ]

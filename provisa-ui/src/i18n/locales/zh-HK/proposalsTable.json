@@ -1,6 +1,6 @@
 {
   "proposalsTable": {
-    "intro": "勾選一行的第一個方塊即會在套用時接受該行，勾選「不再建議」則以後不會再建議該行。評分達到門檻的行預設勾選為接受，但僅憑鍵匹配得分或可能只是巧合的行除外。兩個方塊都未勾選的行會保持未決定。",
+    "intro": "勾選一行的第一個方塊即會在套用時接受該行，勾選「不再建議」則以後不會再建議該行。評分達到門檻而且其值通過數據檢查的行預設勾選為接受，但僅憑鍵匹配得分或可能只是巧合的行除外。兩個方塊都未勾選的行會保持未決定。",
     "colScore": "評分",
     "colKeyMatch": "鍵匹配",
     "colConfidence": "信賴度",
@@ -62,8 +62,13 @@
         "key_names": "經由 {{table}} 的兩個名稱配對：{{sourceLeg}}，{{targetLeg}}。",
         "foreign_keys": "經由 {{table}} 的兩個已宣告外鍵：{{sourceLeg}}，{{targetLeg}}。",
         "semantics": "經由 {{table}} 的兩個模型建議：{{sourceLeg}}，{{targetLeg}}。",
-        "reach": "{{source}} 的每一行經由 {{table}} 關聯到 {{target}} 的多行。"
-      }
+        "reach": "{{source}} 的每一行經由 {{table}} 關聯到 {{target}} 的多行。",
+        "notChecked": "其兩段中有一段未有測量。已登記的一段不會再次測量。"
+      },
+      "notChecked": "未經數據檢查，因此預設不勾選。",
+      "unreadable": "無法讀取：{{reason}}",
+      "stopped": "執行在測量之前已停止。",
+      "underMeasured": "其評分低於這次執行的測量起點。"
     },
     "dimensionMade": "接受後會建立共用維度 {{name}}，兩欄都與其關聯。",
     "dimensionJoined": "接受後，兩欄都會關聯到共用維度 {{name}}。",
@@ -74,6 +79,7 @@
     "hiddenByFilter_one": "篩選器隱藏了 {{count}} 行。",
     "hiddenByFilter_other": "篩選器隱藏了 {{count}} 行。",
     "edit": "編輯",
-    "needsColumns": "其來源未指明欄：請在「編輯」中選擇欄後再接受。"
+    "needsColumns": "其來源未指明欄：請在「編輯」中選擇欄後再接受。",
+    "checkFailed": "其值未通過數據檢查，因此預設不勾選。"
   }
 }

@@ -7,7 +7,7 @@
     "semanticsNoKey": "Semantica: non disponibile. Nessun fornitore di IA ha una chiave. Impostane una in Amministrazione, Modelli di IA.",
     "keyValues": "Sovrapposizione dei valori chiave",
     "threshold": "Spunta da",
-    "thresholdHint": "I suggerimenti con questo punteggio o superiore partono spuntati. Il modello ne viene informato.",
+    "thresholdHint": "I suggerimenti con questo punteggio o superiore vengono verificati sui loro dati e quelli che superano la verifica partono spuntati. Il modello ne viene informato.",
     "samplesPerColumn": "Valori di esempio per colonna",
     "samplesPerColumnHint": "I valori distinti di ogni colonna confrontata mostrati al modello.",
     "cutoff": "Misura da",
