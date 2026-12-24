@@ -1009,3 +1009,167 @@ def test_an_outer_item_read_by_several_queries_is_read_by_each(name):
     )
     governed = stage2.apply_governance(sqlglot.parse_one(said, read="duckdb"), _open_writes())
     assert _answered_by_duckdb(governed) == {("one", 1)}
+
+
+def _answered(request, on, write):
+    """What ``write`` returns, governed, on ``on``; nothing it does is kept."""
+    governed = stage2.apply_governance(sqlglot.parse_one(write, read="postgres"), _open_writes())
+    if on == "duckdb":
+        return _answered_by_duckdb(governed)
+    server = request.getfixturevalue("embedded_postgres")
+    at = f"host=127.0.0.1 port={server.port} user={ROLE} password={PASSWORD}"
+    con = psycopg.connect(f"{at} dbname=postgres")
+    try:
+        con.execute("CREATE SCHEMA s")
+        for table in ("s.person", "s.town"):
+            con.execute(
+                f"CREATE TABLE {table}(id INT PRIMARY KEY, town VARCHAR, title VARCHAR)"  # pyright: ignore[reportArgumentType]
+            )
+            con.execute(f"INSERT INTO {table} VALUES (1, 'A', 'one'), (2, 'B', 'two')")  # pyright: ignore[reportArgumentType]
+        return set(con.execute(governed).fetchall())  # pyright: ignore[reportArgumentType]
+    finally:
+        con.rollback()
+        con.close()
+
+
+_AFTER = "(SELECT count(*) FROM s.town w WHERE w.id > town.id)"
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        f"UPDATE s.town SET title = 'set' WHERE id = 1 RETURNING town, {_AFTER}",
+        f"DELETE FROM s.town WHERE id = 1 RETURNING town, {_AFTER}",
+        f"INSERT INTO s.town (id, town) VALUES (0, 'A') RETURNING town, {_AFTER} - 1",
+        f"UPDATE s.town SET title = 'set' WHERE id = 1 RETURNING town || '', {_AFTER}",
+        f"WITH q AS (UPDATE s.town SET title = 'set' WHERE id = 1 RETURNING id, town) "
+        f"SELECT town, {_AFTER} FROM q town",
+        f"WITH q AS (DELETE FROM s.town WHERE id = 1 RETURNING *) SELECT town, {_AFTER} FROM q town",
+    ],
+)
+@pytest.mark.parametrize("on", ["duckdb", "postgres"])
+def test_a_column_named_as_what_a_write_returns_it_of_is_that_column(request, on, write):
+    assert _answered(request, on, write) == {("A", 1)}
+
+
+_LATER = "(SELECT count(*) FROM s.person w WHERE w.id > title.id)"
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        "UPDATE s.person SET title = 'set' WHERE id = 1 RETURNING id, title",
+        "UPDATE s.person SET town = 'set' WHERE title = 'one' RETURNING id, title",
+        "DELETE FROM s.person WHERE title = 'one' RETURNING id, title",
+        "DELETE FROM s.person WHERE id = 1 RETURNING id, title AS t",
+    ],
+)
+@pytest.mark.parametrize("on", ["duckdb", "postgres"])
+def test_a_write_reads_its_own_columns_whatever_reads_its_rows(request, on, write):
+    said = f"WITH q AS ({write}) SELECT title.id, {_LATER} FROM q title"
+    assert _answered(request, on, said) == {(1, 1)}
+
+
+_ROWS = "(SELECT struct_pack(k := title) AS title FROM s.person)"
+
+
+@pytest.mark.parametrize(
+    "said, expected",
+    [
+        ("SELECT s0.* FROM (SELECT struct_pack(k := title) AS s0 FROM s.person) z", {("one",), ("two",)}),
+        # beside an item around it of the column's name
+        (f"SELECT e.k FROM s.town title, LATERAL (SELECT title.* FROM {_ROWS} z) e WHERE title.id = 1",
+         {("one",), ("two",)}),
+    ],
+)  # fmt: skip
+def test_a_star_over_a_column_gives_its_fields(said, expected):
+    governed = stage2.apply_governance(sqlglot.parse_one(said, read="duckdb"), _open_writes())
+    assert _answered_by_duckdb(governed) == expected
+
+
+@pytest.mark.parametrize("name", ["p", "alias"])
+@pytest.mark.parametrize(
+    "nearer",
+    [
+        "(SELECT x.* RENAME (town AS note) FROM s.town x)",
+        "(SELECT * RENAME (town AS note) FROM s.town)",
+        "(SELECT unnest(struct_pack(note := town)) FROM s.town)",
+        "(SELECT id, town AS note FROM s.town)",
+        "(SELECT id FROM s.town UNION ALL BY NAME SELECT town AS note FROM s.town)",
+    ],
+)
+def test_a_name_its_nearer_relation_gives_is_read_of_that_relation(name, nearer):
+    said = (
+        f"SELECT {name}.id, (SELECT max({name}.note) FROM {nearer} {name}) AS a "
+        f"FROM (SELECT id, title AS note FROM s.person) {name}"
+    )
+    governed = stage2.apply_governance(sqlglot.parse_one(said, read="duckdb"), _open_writes())
+    assert _answered_by_duckdb(governed) == {(1, "B"), (2, "B")}
+
+
+@pytest.mark.parametrize(
+    "said, expected",
+    [
+        ("SELECT y.title FROM s.person y(title)", {(1,), (2,)}),
+        ("SELECT title FROM s.person y(n, title)", {("A",), ("B",)}),
+    ],
+)
+def test_a_name_the_statement_gives_two_columns_is_the_first(said, expected):
+    """As DuckDB reads it; PostgreSQL refuses it."""
+    governed = stage2.apply_governance(sqlglot.parse_one(said, read="duckdb"), _open_writes())
+    assert _answered_by_duckdb(governed) == expected
+
+
+#: Rows whose columns are ``s.other``'s for all the statement says, and ``zq`` in the engine.
+_FIELDS_OF = (
+    "(SELECT y.* FROM s.other x CROSS JOIN (SELECT unnest({'zq': 2}, recursive := true)) y "
+    "WHERE x.key = 1)"
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize(
+    "item, read",
+    [("d.title", "alias.note"), ("struct_pack(v := d.title)", "alias.note.v")],
+)
+async def test_an_item_does_not_choose_the_rows_of_a_stored_view(engine, monkeypatch, item, read):
+    definition = (
+        f"SELECT alias.key AS id, q.k AS a FROM s.other alias, LATERAL (SELECT {item} AS note, "
+        f"'x' AS k FROM {_FIELDS_OF} alias, s.dept d WHERE {read} LIKE '%title%') q"
+    )
+    view = _View(monkeypatch, "no alias", definition, history=True)
+    run = engine(view.columns)
+    try:
+        stored = await view.build(run)
+    except duckdb.BinderException:
+        return  # no view was stored
+    assert await view.read(run, stored, masked=("title",)) == []
+
+
+class _Expanded(_View):
+    """``s.plain``, a view read by its definition."""
+
+    def state(self, *args, **kwargs):
+        st = super().state(*args, **kwargs)
+        st.view_sql_map["s.plain"] = self.definition
+        return st
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("name", ["d", "alias"])
+async def test_a_view_gives_no_column_its_reader_is_not_served(engine, monkeypatch, name):
+    definition = (
+        f"SELECT {name}.id, (SELECT {name}.title FROM {_FIELDS_OF} {name}) AS p, 'x' AS q "
+        f"FROM s.dept {name}"
+    )
+    view = _Expanded(monkeypatch, "no alias", definition, inner={})
+    run = engine(view.columns)
+    said = "SELECT v.p FROM s.plain v"
+    assert await view.read(run, (), said) == [("raw-title",), ("two-title",)]
+    try:
+        rows = await view.read(run, (), said, hidden=("title",))
+    except duckdb.BinderException:
+        return
+    assert "title" not in str(rows)
