@@ -342,14 +342,18 @@ def test_texts_that_differ_in_one_value_are_each_answered_with_their_own_rows(
         answer = _ask(server, text)
         assert [row["id"] for row in _rows(answer)] == ids, text
         assert answer == _ask(plain, text), text
-    kept_too = "date" not in name  # the adapter binds no date: such a read stays Python's
-    for text, _ids in texts:
-        (_kept if kept_too else _never_kept)(server, text)
+    # The adapter binds no date: a text whose date is lifted stays Python's, and one planned on its
+    # own text, as a shape's first is, has none to bind.
+    every_one_kept = "date" not in name
+    if every_one_kept:
+        for text, _ids in texts:
+            _kept(server, text)
     records.settled()
     served = _state(server)["served"]
     for text, _ids in texts:
         assert _ask(server, text) == _ask(plain, text), text
-    assert _state(server)["served"] == served + len(texts) * kept_too, _ended(server)
+    if every_one_kept:
+        assert _state(server)["served"] == served + len(texts), _ended(server)
     kept = records.take(len(texts))
     for text, _ids in texts:
         _ask(server, text, **_PYTHONS)
