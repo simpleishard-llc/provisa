@@ -16,8 +16,11 @@ typed in the entry, so a VALUES CTE casts it and ``@>`` works on it."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
+from provisa.api.data.materialization import _registered_types, _StatementHot
 from provisa.transpiler.bind_style import BoundStatement
 from provisa.cache import hot_tables
 from provisa.cache.hot_tables import HotTableCandidate, HotTableManager
@@ -129,10 +132,18 @@ async def test_promote_on_read_keeps_the_candidate_types(manager, monkeypatch):
     _assert_typed(manager)
 
 
-async def test_maybe_promote_dicts_keeps_the_candidate_types(manager):
-    manager.register_candidate(_candidate())
-    await manager.maybe_promote_dicts(
-        TABLE_ID, [{"id": 1, "payload": '{"a": 1}', "seen_at": "2026-01-05T00:00:00+00:00"}]
+async def test_rows_a_statement_fetched_whole_are_held_with_the_registered_types(manager):
+    """All of a table's rows, fetched by a statement, are held for the next one under their types."""
+    hot = _StatementHot(manager, SimpleNamespace(tables=[REGISTERED]), [TABLE_ID])
+    hot.hold(
+        "events",
+        catalog="pg",
+        schema="public",
+        pk_column="id",
+        rows=[dict(zip(COLUMNS, row, strict=True)) for row in ROWS],
+        column_names=COLUMNS,
+        column_types=_registered_types(REGISTERED),
+        whole=True,
     )
     _assert_typed(manager)
 

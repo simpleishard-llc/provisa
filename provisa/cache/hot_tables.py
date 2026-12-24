@@ -134,9 +134,11 @@ class _Place:
     tables: dict[int, HotTableEntry] = field(default_factory=dict)
     generation: int = field(default_factory=lambda: next(_GENERATIONS))
     candidates: dict[int, HotTableCandidate] = field(default_factory=dict)
-    # Candidates counted above the auto threshold under this model: not counted again until
-    # the model changes.
+    # Candidates found too large to hold under this model: not counted again until the model
+    # changes.
     too_large: set[int] = field(default_factory=set)
+    #: Candidates being promoted now. A write of one takes it out, which has it loaded again.
+    promoting: set[int] = field(default_factory=set)
     #: The tables configured hot here (issue #436), and whether they were loaded under ``stamp``.
     configured: list[_Configured] = field(default_factory=list)
     configured_loaded: bool = False
@@ -437,9 +439,12 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
 
     async def refresh_after_write(self, engine, table_id: int) -> None:  # REQ-544
         """A write changed ``table_id``: its hot rows are dropped and, for a table the engine
-        reads, loaded again with the key and address it was hot under. A table not hot here is
+        reads, loaded again with the key and address it was hot under. One being promoted is
+        loaded again by its promotion (:meth:`promote_on_read`). Any other table not hot here is
         left alone."""
-        entry = self._hot_tables.get(table_id)
+        place = self._place()
+        place.promoting.discard(table_id)
+        entry = place.tables.get(table_id)
         if entry is None:
             return
         await self.invalidate(table_id)
@@ -611,17 +616,41 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
                 column_types,
             )
 
+    def promotable(self, table_id: int) -> bool:  # REQ-236
+        """Whether a read of ``table_id`` is to promote it: a candidate not loaded, not found too
+        large under this model, and not being promoted now."""
+        place = self._place()
+        return (
+            table_id in place.candidates
+            and table_id not in place.tables
+            and table_id not in place.too_large
+            and table_id not in place.promoting
+        )
+
     async def promote_on_read(self, engine, table_id: int) -> None:  # REQ-236
         """A statement read candidate ``table_id``: make it hot when the whole table is small
         enough. What the statement read is never the hot rows — it may be filtered, limited or
         projected — so the table is counted and, when at or below the auto threshold, loaded
-        whole. A table counted above it is not counted again under this model."""
-        if self.is_hot(table_id):
+        whole. A table counted above it, or too large to hold once loaded, is not read again for
+        this under this model. A write of the table meanwhile (:meth:`refresh_after_write`) has
+        it loaded again: the rows read may be those before the write."""
+        if not self.promotable(table_id):
             return
         place = self._place()
-        candidate = place.candidates.get(table_id)
-        if candidate is None or table_id in place.too_large:
-            return
+        candidate, stamp = place.candidates[table_id], place.stamp
+        try:
+            written = True
+            while written:
+                place.promoting.add(table_id)
+                await self._promote(engine, candidate, place, stamp)
+                written = table_id not in place.promoting
+        finally:
+            place.promoting.discard(table_id)
+
+    async def _promote(
+        self, engine, candidate: HotTableCandidate, place: _Place, stamp: int | None
+    ) -> None:
+        """Count ``candidate`` and, when it is small enough, load it whole."""
         count = await count_table_rows(
             engine,
             candidate.table_name,
@@ -629,45 +658,20 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
             candidate.catalog,
             self._auto_threshold,
         )
-        if count > self._auto_threshold:
-            place.too_large.add(table_id)
-            return
-        await self.load_table(
-            engine,
-            table_id,
-            candidate.table_name,
-            candidate.schema,
-            candidate.catalog,
-            candidate.pk_column,
-            candidate.column_types,
-        )
-
-    async def maybe_promote_dicts(self, table_id: int, rows: list[dict]) -> None:  # REQ-236
-        """Promote a table to the hot cache from rows a caller fetched — which must be all of
-        the table's rows (an API resource fetched with no arguments)."""
-        if self.is_hot(table_id):
-            return
-        candidate = self._candidates.get(table_id)
-        if candidate is None:
-            return
-        if len(rows) > self._auto_threshold:
-            log.debug(
-                "Hot table candidate %s: %d rows > threshold %d, skipping",
+        if count <= self._auto_threshold:
+            await self.load_table(
+                engine,
+                candidate.table_id,
                 candidate.table_name,
-                len(rows),
-                self._auto_threshold,
+                candidate.schema,
+                candidate.catalog,
+                candidate.pk_column,
+                candidate.column_types,
             )
-            return
-        await self._store_rows(
-            table_id,
-            candidate.table_name,
-            rows,
-            candidate.pk_column,
-            candidate.catalog,
-            candidate.schema,
-            candidate.column_types,
-        )
-        log.info("Auto-promoted %s to hot cache (%d rows)", candidate.table_name, len(rows))
+        # Not held: counted above the threshold, or past the tier's row or byte ceiling. Said of
+        # the model it was read under alone.
+        if self._place().stamp == stamp and candidate.table_id not in place.tables:
+            place.too_large.add(candidate.table_id)
 
     @property
     def auto_threshold(self) -> int:

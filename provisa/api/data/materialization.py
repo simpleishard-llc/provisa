@@ -2498,7 +2498,8 @@ class _ApiStage:
     async def _remote(
         self, read: _TableRead, table: dict, nf_args: dict | None, landed: dict, inline: dict
     ) -> None:
-        """A remote GraphQL or gRPC table's rows; nothing for a table the engine reads. A remote
+        """A remote GraphQL or gRPC table's rows; none for a table the engine reads, whose read is
+        the cue to make it hot (:meth:`_promote_on_read`). A remote
         that fails fails the whole query (REQ-1661, amended 2026-09-30): its UNION branch is never
         dropped to return the rest as complete."""
         from provisa.compiler.naming import apply_sql_name as _apply_sql_name
@@ -2553,6 +2554,29 @@ class _ApiStage:
                 nf_args=nf_args,
                 registration=table,
             )
+            return
+        self._promote_on_read(table)
+
+    def _promote_on_read(self, table: dict) -> None:
+        """REQ-236: the engine reads ``table`` for this statement: a small candidate for the hot
+        tier is loaded whole into it for the next one, in the background. A write promotes
+        nothing: rows read beside it may be those before it. Nor does a read the engine does not
+        make of the source in place (the operator's floor, REQ-030, or an engine that reaches the
+        source only by replicating it): the tier loads from the source."""
+        from provisa.compiler.write_admission import the_write
+        from provisa.federation.strategy import engine_attaches
+
+        manager = self.hot.manager
+        if manager is None or not manager.promotable(table["id"]):
+            return
+        engine = self.state.federation_engine
+        if table["id"] in self.state.replica_routes.floored or not engine_attaches(
+            engine, self.state.source_types[table["source_id"]]
+        ):
+            return
+        if the_write(self.tree) is not None:  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
+            return
+        spawn_background(manager.promote_on_read(engine, table["id"]), name="hot-table-promote")
 
     def _held(self, table: dict) -> _StatementHot:
         """The hot tier for rows fetched for ``table``: held under its own id, whatever other table

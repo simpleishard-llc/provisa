@@ -195,24 +195,18 @@ class TestAdapterCacheRace:
 
 @pytest.mark.asyncio
 async def test_hot_table_entry_coherence_under_concurrent_promotion():
-    """Under concurrent promotions and reads of the same hot table, any entry observed via get_entry
+    """Under concurrent holds (``_StatementHot.hold``) and reads of the same hot table, any entry observed via get_entry
     must be internally COHERENT — its column_names match the keys of its rows, and is_hot() agrees
     with the presence of rows. A torn read (rows set before column_names, or vice-versa) is a silent
     corruption; this makes it loud.
     """
-    from provisa.cache.hot_tables import HotTableCandidate, HotTableManager
+    from types import SimpleNamespace
+
+    from provisa.api.data.materialization import _StatementHot
+    from provisa.cache.hot_tables import HotTableManager
 
     mgr = HotTableManager(redis_url=None, auto_threshold=1000, max_rows=1000)  # embedded fakeredis
-    mgr.register_candidate(
-        HotTableCandidate(
-            table_id=1,
-            table_name="orders",
-            pk_column="id",
-            catalog="pg",
-            schema="public",
-            column_types={},
-        )
-    )
+    state = SimpleNamespace(tables=[{"id": 1, "table_name": "orders", "columns": []}])
 
     stop = False
     violations: list[str] = []
@@ -235,7 +229,16 @@ async def test_hot_table_entry_coherence_under_concurrent_promotion():
         for i in range(50):
             cols = {f"c{j}": seed * 100 + i for j in range(1 + (seed % 3))}
             cols["id"] = seed * 1000 + i
-            await mgr.maybe_promote_dicts(1, [dict(cols)])
+            _StatementHot(mgr, state, [1]).hold(
+                "orders",
+                catalog="pg",
+                schema="public",
+                pk_column="id",
+                rows=[dict(cols)],
+                column_names=list(cols),
+                column_types={},
+                whole=True,
+            )
             await asyncio.sleep(0)  # yield to interleave with readers/other promoters
 
     async def reader():
@@ -248,6 +251,7 @@ async def test_hot_table_entry_coherence_under_concurrent_promotion():
     stop = True
     await asyncio.gather(*readers)
 
+    assert mgr.is_hot(1)
     assert not violations, "\n".join(violations[:10])
 
 

@@ -26,10 +26,12 @@ import pytest
 import sqlglot
 
 from provisa.cache import hot_tables
-from provisa.cache.hot_tables import HotTableEntry, HotTableManager
+from provisa.cache.hot_tables import HotTableCandidate, HotTableEntry, HotTableManager
+from provisa.executor.result import QueryResult
 from provisa.federation.connector import Capability
 from provisa.mv.registry import MVRegistry
 from provisa.security.masking import MaskingRule, MaskType
+from provisa.transpiler.bind_style import BoundStatement
 from tests.helpers import RendersTrees
 from tests.bound_statements import held_remote
 
@@ -297,6 +299,52 @@ async def test_a_view_over_another_table_of_the_name_is_answered_from_that_table
         " FROM sales.customer a JOIN report.customer b ON a.id = b.id",
     )
     assert rows == _both(_rows(SALES, hot=True), _rows(HR))
+
+
+async def test_a_statement_that_reads_a_small_candidate_makes_it_hot_for_the_next(
+    model, monkeypatch
+) -> None:
+    """REQ-236: a plain read of a small many-to-one target loads that table whole; the same
+    statement then reads it from memory. The other table of its name stays as it was."""
+    from provisa.api.data import materialization
+
+    promotions: list[Any] = []
+    monkeypatch.setattr(
+        materialization, "spawn_background", lambda coro, *, name: promotions.append(coro)
+    )
+    monkeypatch.setattr(
+        model.engine.engine,
+        "connectors",
+        {"postgresql": SimpleNamespace(reads_in_place=True)},
+        raising=False,
+    )
+    monkeypatch.setattr(
+        model.engine, "engine_physical", lambda tree: tree.sql(dialect="duckdb"), raising=False
+    )
+    monkeypatch.setattr(
+        model.engine, "bound", lambda sql, values: BoundStatement(sql, values, None), raising=False
+    )
+
+    async def execute_engine(statement, *_a, **_k):
+        done = model.engine.con.execute(statement.text)
+        return QueryResult(rows=done.fetchall(), column_names=[c[0] for c in done.description])
+
+    monkeypatch.setattr(model.engine, "execute_engine", execute_engine, raising=False)
+    types = {"id": "integer", "name": "varchar"}
+    model.manager.register_candidate(HotTableCandidate(HR, "customer", "id", "pg", "staff", types))
+    read = "SELECT id, name FROM hr.customer WHERE id = 2"
+
+    assert await model.sql("analyst", read) == [(2, "hr two")]
+    assert not model.manager.is_hot(HR)
+    (promotion,) = promotions
+    await promotion
+    assert [tuple(r.values()) for r in model.manager.get_entry(HR).rows] == _rows(HR)
+
+    # Changed at the source only: the next read is answered from the rows held.
+    model.engine.con.execute("UPDATE pg.staff.customer SET name = 'changed'")
+    assert await model.sql("analyst", read) == [(2, "hr two")]
+    assert await model.sql("analyst", "SELECT id, name FROM sales.customer") == _rows(SALES)
+    assert len(promotions) == 1
 
 
 # --- the stages that answer a table from elsewhere -----------------------------------------------
