@@ -1112,8 +1112,16 @@ class _RelJoinMixin:  # mixin for _Translator
             held = f"{self._hop_name(rel, tgt_alias)}__held"
             one = exp.select(exp.alias_(exp.Literal.number(1), "_one"))
             table = exp.alias_(exp.Subquery(this=one), alias=held, table=True)
-            joins.append({"table": table, "on": far["on"], "join_type": "LEFT", "one_row": True})
             matched = is_bound(held, "_one")
+            joins.append(
+                {
+                    "table": table,
+                    "on": far["on"],
+                    "join_type": "LEFT",
+                    "one_row": True,
+                    "bound": matched,
+                }
+            )
         if matched is not None and rel.variable:
             self._rel_var_matched[rel.variable] = matched
         return from_expr, matched

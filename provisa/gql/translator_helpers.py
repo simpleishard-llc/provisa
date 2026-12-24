@@ -754,6 +754,16 @@ def _always(on: "exp.Expression | None") -> bool:  # pyright: ignore[reportPriva
     return on is None or (isinstance(on, exp.Boolean) and on.this is True)
 
 
+def one_row_condition(join: "dict") -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Where ``join``, of one row and no table (translator_rel._held_far_end), finds its row, to be
+    read outside it: its condition, its own row's value written where the condition names it (a
+    WHERE that reads the relationship reads whether this join matched)."""
+    alias = _join_alias(join["table"])
+    return join["on"].transform(
+        lambda n: exp.Literal.number(1) if isinstance(n, exp.Column) and n.table == alias else n
+    )
+
+
 def _optional_step_matches_whole(joins: "list[dict]", step_vars: "set[str]") -> "list[dict]":
     """An OPTIONAL MATCH's pattern -- each of its hops and comma-separated parts, and its own WHERE
     -- matches whole or not at all: where only part of it matches, every variable it introduces is
@@ -770,7 +780,7 @@ def _optional_step_matches_whole(joins: "list[dict]", step_vars: "set[str]") -> 
         after = out[k + 1]
         on = out[k]["on"]
         if after.get("one_row"):
-            whole = after["on"].copy()  # it reads no table: its condition alone
+            whole = one_row_condition(after)
         else:
             rest = exp.select(exp.Literal.number(1)).from_(after["table"].copy())
             if after["on"] is not None:

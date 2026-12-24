@@ -211,6 +211,29 @@ def test_two_hops_ending_at_a_node_matched_before_them(con):
     assert [r for r in rows if r[2] is not None] == [("Ann", "Cy", "Bo")]
 
 
+def test_two_hops_the_second_read_backward(con):
+    # Who knows someone Ann or Bo likes: Bo is known by Ann, Cy by Bo. Neither Ann nor Bo is 45.
+    for condition in ("b.age > 45 OR c.age > 45", "NOT (b.age <= 45 AND c.age <= 45)"):
+        assert _rows(
+            con,
+            "MATCH (a:Person) OPTIONAL MATCH (a)-[:LIKES]->(b:Person)<-[:KNOWS]-(c:Person) "
+            f"WHERE {condition} RETURN a.name, b.name, c.name",
+        ) == [("Ann", "Cy", "Bo"), ("Bo", "Cy", "Bo"), ("Cy", None, None), ("Di", None, None)]
+
+
+@pytest.mark.parametrize(
+    ("condition", "found"), [("s IS NOT NULL", [("Ann", "Cy", "Bo")]), ("s IS NULL", [])]
+)
+def test_two_hops_a_condition_on_the_relationship_to_a_node_matched_before(con, condition, found):
+    rows = _rows(
+        con,
+        "MATCH (a:Person), (c:Person) OPTIONAL MATCH (a)-[:KNOWS]->(b:Person)-[s:KNOWS]->(c) "
+        f"WHERE {condition} RETURN a.name, c.name, b.name",
+    )
+    assert len(rows) == 16
+    assert [r for r in rows if r[2] is not None] == found
+
+
 def test_three_hops_a_condition_over_the_second_and_the_last_node(con):
     # Bo (30) is twenty years under Beta alone; Cy (50) is under neither company by that much.
     assert _rows(
@@ -252,3 +275,29 @@ def test_a_condition_over_a_node_of_each_part(con):
         "MATCH (a:Person) OPTIONAL MATCH (a)-[:LIKES]->(b:Person), (a)-[:OWNS]->(c:Company) "
         "WHERE b.age > 45 OR c.age > 100 RETURN a.name, b.name, c.name",
     ) == [("Ann", None, None), ("Bo", "Cy", "Acme"), ("Cy", None, None), ("Di", None, None)]
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "(a)-[r:KNOWS]->(b), (b)-[:OWNS]->(c:Company)",
+        "(b)-[:OWNS]->(c:Company), (a)-[r:KNOWS]->(b)",
+    ],
+)
+@pytest.mark.parametrize(
+    ("condition", "found"),
+    [
+        ("r IS NOT NULL", [("Ann", "Bo", "Acme"), ("Bo", "Cy", "Acme"), ("Bo", "Cy", "Beta")]),
+        ("r IS NULL", []),
+    ],
+)
+def test_a_condition_on_the_relationship_of_one_part(con, pattern, condition, found):
+    # Sixteen pairs; Bo and Cy match twice, Cy owning two companies. A matched relationship is
+    # never null, so that condition leaves every pair its one row of nulls.
+    rows = _rows(
+        con,
+        f"MATCH (a:Person), (b:Person) OPTIONAL MATCH {pattern} WHERE {condition} "
+        "RETURN a.name, b.name, c.name",
+    )
+    assert len(rows) == (17 if found else 16)
+    assert [r for r in rows if r[2] is not None] == found

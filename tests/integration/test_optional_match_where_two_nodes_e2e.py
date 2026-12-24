@@ -16,9 +16,9 @@ People: Ann 40, Bo 30, Cy 50, Di 20; companies: Acme 35, Beta 60. LIKES (Ann->Bo
 Cy->Di, and Cy's of a person no longer there) and OWNS (Bo->Acme, Cy->Acme, Cy->Beta, Di->Beta) are
 junction tables, KNOWS (Ann->Bo, Bo->Cy) a column of the person. A condition over two tables that is
 no equality of a relationship's columns takes the right to relate tables freely, which the role
-reading them holds (REQ-264)."""
+reading them holds (REQ-264); a condition over one node takes none, whatever the hops (REQ-603)."""
 
-# Requirements: REQ-345, REQ-264
+# Requirements: REQ-345, REQ-264, REQ-603
 
 from __future__ import annotations
 
@@ -37,7 +37,9 @@ pytestmark = [
     pytest.mark.asyncio(loop_scope="session"),
 ]
 
+#: Relates tables freely; _BOUND relates them along the registered relationships alone (REQ-603).
 _ROLE = "analyst"
+_BOUND = "org_admin"
 _SCHEMA = "optional_where_e2e"
 
 _DDL = [
@@ -81,7 +83,7 @@ def _table(name: str, columns: list[str]) -> dict:
             {
                 "name": c,
                 "data_type": "varchar" if c == "name" else "integer",
-                "visible_to": [_ROLE],
+                "visible_to": [_ROLE, _BOUND],
                 "is_primary_key": c == "id",
             }
             for c in columns
@@ -112,7 +114,7 @@ def _config() -> dict:
             "provider": "none",
             "assignments_source": "provisa",
             "default_assignments": [
-                {"domain_id": "*", "role_id": role} for role in ("org_admin", _ROLE)
+                {"domain_id": "*", "role_id": role} for role in (_BOUND, _ROLE)
             ],
         },
         "naming": {"domain_prefix": False, "rules": []},
@@ -181,21 +183,21 @@ async def server(request, tmp_path_factory):
         await drop_org_schema(org)
 
 
-async def _over_http(server, query: str) -> list[dict]:
+async def _over_http(server, query: str, role: str) -> list[dict]:
     async with httpx.AsyncClient(base_url=server.base_url, timeout=120) as client:
         answer = await client.post(
-            "/data/cypher", json={"query": query}, headers={"X-Provisa-Role": _ROLE}
+            "/data/cypher", json={"query": query}, headers={"X-Provisa-Role": role}
         )
     assert answer.status_code == 200, answer.text
     return answer.json()["rows"]
 
 
-async def _over_bolt(server, query: str) -> list[dict]:
+async def _over_bolt(server, query: str, role: str) -> list[dict]:
     from neo4j import AsyncGraphDatabase
 
     url = f"bolt://127.0.0.1:{server.bolt_port}"
     async with (
-        AsyncGraphDatabase.driver(url, auth=(_ROLE, "")) as driver,
+        AsyncGraphDatabase.driver(url, auth=(role, "")) as driver,
         driver.session() as session,
     ):
         return await (await session.run(query)).data()
@@ -238,9 +240,51 @@ _STATEMENTS = {
 }
 
 
+#: The same, for a role held to the registered relationships: every table the statement's joins
+#: read, in one another's conditions too, is related along one.
+_BOUND_STATEMENTS = {
+    "one hop, no condition": _STATEMENTS["one hop, no condition"],
+    "two hops, one node's condition": (
+        "MATCH (a:People) OPTIONAL MATCH (a)-[:LIKES]->(b:People)-[:OWNS]->(c:Firms) "
+        "WHERE b.age > 45 RETURN a.name AS a, b.name AS b, c.name AS c",
+        ("a", "b", "c"),
+        [
+            ("Ann", "Cy", "Acme"),
+            ("Ann", "Cy", "Beta"),
+            ("Bo", "Cy", "Acme"),
+            ("Bo", "Cy", "Beta"),
+            ("Cy", None, None),
+            ("Di", None, None),
+        ],
+    ),
+    "three hops, one node's condition": (
+        "MATCH (a:People) OPTIONAL MATCH (a)-[:LIKES]->(b:People)-[:LIKES]->(c:People)"
+        "-[:OWNS]->(d:Firms) WHERE c.age > 45 "
+        "RETURN a.name AS a, b.name AS b, c.name AS c, d.name AS d",
+        ("a", "b", "c", "d"),
+        [
+            ("Ann", "Bo", "Cy", "Acme"),
+            ("Ann", "Bo", "Cy", "Beta"),
+            *((n, None, None, None) for n in ("Bo", "Cy", "Di")),
+        ],
+    ),
+    "two parts": (
+        "MATCH (a:People) OPTIONAL MATCH (a)-[:KNOWS]->(b:People), (a)-[:OWNS]->(c:Firms) "
+        "RETURN a.name AS a, b.name AS b, c.name AS c",
+        ("a", "b", "c"),
+        [("Ann", None, None), ("Bo", "Cy", "Acme"), ("Cy", None, None), ("Di", None, None)],
+    ),
+}
+
+_CASES = [
+    pytest.param(role, *case, id=f"{role}: {name}")
+    for role, statements in ((_ROLE, _STATEMENTS), (_BOUND, _BOUND_STATEMENTS))
+    for name, case in statements.items()
+]
+
+
 @pytest.mark.parametrize("surface", list(_SURFACES))
-@pytest.mark.parametrize("statement", list(_STATEMENTS))
-async def test_the_rows_neo4j_gives(server, statement, surface):
-    query, columns, counted = _STATEMENTS[statement]
-    rows = await _SURFACES[surface](server, query)
+@pytest.mark.parametrize(("role", "query", "columns", "counted"), _CASES)
+async def test_the_rows_neo4j_gives(server, role, query, columns, counted, surface):
+    rows = await _SURFACES[surface](server, query, role)
     assert sorted((tuple(r[c] for c in columns) for r in rows), key=repr) == counted
