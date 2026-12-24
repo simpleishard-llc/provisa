@@ -15,16 +15,16 @@ import { modelColumnLabel, modelTableLabel, type SqlNamedTable } from "../src/na
 /**
  * REQ-2136, REQ-2174: the ontology graph draws the nodes the query it opens as answers, none more
  * and none fewer, by each setting of its two Include options and in each language it opens as. On
- * the shipped demo, whose data products hold no view and no parameterized table: the test adds one
- * product for each of its views and for the single-record lookup employee, and takes them away.
+ * the shipped demo, whose data products hold no view: the test adds one product for each of its
+ * views, and takes them away. (No product holds a parameterized table: the server refuses it.)
  */
 
-/** The demo's tables the options tell apart, each the one table of a product the test adds. */
+/** The demo's tables the options tell apart; each view is the one table of a product added. */
 const PARAMETERIZED = "employee";
 const PASSING_VIEW = "dim_pet"; // every column passes pets' through
 const COMPUTING_VIEW = "fact_pet_inquiries"; // its id is a COUNT
 const RUN = Date.now().toString(36);
-const PRODUCTS = [PARAMETERIZED, PASSING_VIEW, COMPUTING_VIEW].map((table) => ({
+const PRODUCTS = [PASSING_VIEW, COMPUTING_VIEW].map((table) => ({
   table,
   id: `e2e_drawn_${table}_${RUN}`,
 }));
@@ -162,9 +162,9 @@ async function drawnNodes(page: Page, set: Settings): Promise<string[]> {
   await expect(page.getByTestId("glossary-search")).toBeVisible({ timeout: 90_000 });
   // The view is kept as it was left: open already on a second visit.
   const stage = page.locator('[data-testid="ontology-stage"][data-ready]');
-  await expect(page.getByTestId("glossary-ontology-toggle")).toBeVisible({ timeout: 60_000 });
-  if ((await page.getByTestId("ontology-stage").count()) === 0)
-    await page.getByTestId("glossary-ontology-toggle").click();
+  const toggle = page.getByTestId("glossary-ontology-toggle");
+  await expect(toggle).toBeVisible({ timeout: 60_000 });
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
   await expect(stage).toBeVisible({ timeout: 60_000 });
   await page.getByTestId("ontology-layers-menu").click();
   const options = page.locator('[data-testid^="ontology-layers-menu-option-"]');
@@ -271,21 +271,26 @@ test.describe("the ontology graph draws what its query answers", () => {
     const { tables } = (await admin(page, "{ tables { id tableName domainId } }")) as {
       tables: { id: number; tableName: string; domainId: string }[];
     };
-    for (const { table, id } of PRODUCTS) {
+    const registered = (table: string) => {
       const found = tables.filter((t) => t.tableName === table);
       expect(found, `the demo registers ${table} once`).toHaveLength(1);
       tableIds.set(table, found[0].id);
+      return found[0];
+    };
+    registered(PARAMETERIZED);
+    for (const { table, id } of PRODUCTS) {
+      const { id: tableId, domainId } = registered(table);
       const made = await admin(
         page,
         "mutation($input: DataProductInput!) { createDataProduct(input: $input) { success message } }",
-        { input: { id, domainId: found[0].domainId, name: id, purpose: "" } },
+        { input: { id, domainId, name: id, purpose: "" } },
       );
       expect(made.createDataProduct.success, made.createDataProduct.message).toBe(true);
       const held = await admin(
         page,
         "mutation($id: String!, $tableIds: [Int!]!) { setDataProductMembers(id: $id, " +
           "tableIds: $tableIds, commandNames: []) { success message } }",
-        { id, tableIds: [found[0].id] },
+        { id, tableIds: [tableId] },
       );
       expect(held.setDataProductMembers.success, held.setDataProductMembers.message).toBe(true);
     }
@@ -305,13 +310,16 @@ test.describe("the ontology graph draws what its query answers", () => {
       }) => {
         for (const language of ["graphql", "cypher", "sparql"] as const) {
           const drawn = await drawnNodes(page, { parameterized, views });
-          // Each option shows, and a product goes with its one table.
-          const shows = { [PARAMETERIZED]: parameterized, [PASSING_VIEW]: views };
-          for (const { table, id } of PRODUCTS) {
-            const shown = shows[table] ?? true;
+          // Each option shows in the drawing, and a product goes with its one table.
+          const shows = new Map([
+            [PARAMETERIZED, parameterized],
+            [PASSING_VIEW, views],
+            [COMPUTING_VIEW, true],
+          ]);
+          for (const [table, shown] of shows)
             expect(drawn.includes(`t:${tableIds.get(table)}`), `${table} is drawn`).toBe(shown);
-            expect(drawn.includes(`p:${id}`), `${table}'s product is drawn`).toBe(shown);
-          }
+          for (const { table, id } of PRODUCTS)
+            expect(drawn.includes(`p:${id}`), `${table}'s product is drawn`).toBe(shows.get(table));
           expect(await answeredNodes(page, language), `${language}'s answer`).toEqual(drawn);
         }
       });
