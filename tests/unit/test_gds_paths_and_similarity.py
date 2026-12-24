@@ -33,6 +33,7 @@ from provisa.graph_analytics.catalog import Projection
 from tests.unit.test_gds_procedures import (  # noqa: F401
     _ROLES,
     _call,
+    _graph,
     _known,
     _node,
     cypher,
@@ -820,3 +821,20 @@ class TestApoc:
                 {"id": 987654},
             )
         assert caught.value.code == "apoc.node_not_found"
+
+    async def test_a_path_holds_only_what_the_role_reads(self, state, world, cypher):  # noqa: F811
+        """dog_reader's row rule keeps the cats from it: the vet that treats only cats leads
+        nowhere, and no cat is a step of a path."""
+        cypher.graphs["analyst"] = _graph("pets")
+        found = {}
+        for role in _ROLES:
+            _, rows, _ = await cypher.execute(
+                "MATCH (v:Vet) CALL apoc.path.spanningTree(v, {relationshipFilter: '<TREATED_BY', "
+                "minLevel: 1}) YIELD path RETURN path",
+                {},
+                role,
+                roles=[role],
+            )
+            found[role] = {tuple(_named(p)) for (p,) in rows}
+        dogs = {("ada", "rex"), ("ada", "fido")}
+        assert found == {"analyst": dogs | {("bo", "tom"), ("bo", "kit")}, "dog_reader": dogs}
