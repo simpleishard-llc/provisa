@@ -183,6 +183,20 @@ def metric_reference_columns(metric_name: str, expression: str) -> dict[str, set
     return named
 
 
+def expression_references(  # REQ-1317
+    metric_name: str, expression: str
+) -> list[tuple[int, int, str, str | None]]:
+    """Where a metric expression's text names a table or a column, in text order: each as
+    ``(start, end, table, column)``, the text ``expression[start:end]`` naming ``table`` (its
+    ``column`` None) or that table's ``column``, both as the expression says them."""
+    found: list[tuple[int, int, str, str | None]] = []
+    for col in _parse_expression(metric_name, expression).find_all(exp.Column):
+        for node, column in ((col.args.get("table"), None), (col.this, col.name)):
+            if isinstance(node, exp.Identifier):
+                found.append((node.meta["start"], node.meta["end"] + 1, col.table, column))
+    return sorted(found, key=lambda ref: ref[0])
+
+
 def _metric_calls(parsed: Expr) -> list[str]:
     """The metrics a parsed expression references by ``metric('name')`` call (the form view SQL
     names a metric by, REQ-1318), in first-reference order. A call that is not one string literal
