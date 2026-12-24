@@ -102609,7 +102609,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     ordinary domain, which may be tagged technical (REQ-1375) so that they stay out of the ontology and of Context
     Health. (11) REFERENCES ARE CHECKED: renaming a command or domain updates the assistants that name it, and removing
     one says which assistants use it. (12) Its text reaches a model, so creating, editing or importing one is a
-    right of its own, and an import shows the text before it is saved. (Amended 2026-12-24, lead, on the maintainer''s suggestion that day:) THE FEATURE IS CALLED AGENTS. What this requirement and REQ-2466 to REQ-2469 call an assistant is named an agent wherever a person or a program meets it: the section Agents, the address provisa://org/domain/agents/name, the config, the API, the package and the docs. Nothing else of it changes: it answers when asked and does not act by itself. Polly keeps her name. AN AI CLIENT FROM OUTSIDE IS NOT CALLED AN AGENT in the product any more, so that one word has one meaning: the glossary and Context Health label Visible to agents becomes Visible to AI, and text that means a connecting program says AI client or MCP client.'
+    right of its own, and an import shows the text before it is saved. (Amended 2026-12-24, lead, on the maintainer''s suggestion that day:) THE FEATURE IS CALLED AGENTS. What this requirement and REQ-2466 to REQ-2469 call an assistant is named an agent wherever a person or a program meets it: the section Agents, the address provisa://org/domain/agents/name, the config, the API, the package and the docs. Nothing else of it changes: it answers when asked and does not act by itself. [SUPERSEDED by REQ-2471, 2026-12-24 -- it may act by itself under an approval given in advance.] Polly keeps her name. AN AI CLIENT FROM OUTSIDE IS NOT CALLED AN AGENT in the product any more, so that one word has one meaning: the glossary and Context Health label Visible to agents becomes Visible to AI, and text that means a connecting program says AI client or MCP client. (Amended 2026-12-24, maintainer: an agent may act on its own if the user grants approval in advance.) AN AGENT ACTS BY ITSELF ONLY UNDER AN APPROVAL GIVEN IN ADVANCE, as REQ-2471 states. Without one it answers when asked and confirms each change.'
   scenario: |
     Given an assistant tech_exec in the domain technology, granted to the role vp_technology, with two featured commands
     When a vp_technology user opens its chat page
@@ -102865,3 +102865,43 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1174
   - REQ-2114
   - REQ-2455
+- id: REQ-2471
+  status: proposed
+  target: "2027-Q1"
+  group: 10. UI & Admin Surfaces
+  category: Chat UI
+  feature: chat-assistant-panel
+  priority: SHOULD
+  type: behavioral
+  value: 'Routine work gets done without someone asking each time, within limits a person set beforehand.'
+  description: 'Maintainer 2026-12-24: an agent may act on its own if the user grants approval in advance; the detail is the lead''s (relates to REQ-2465, REQ-2054, REQ-2114, REQ-2467). AN AGENT MAY ACT BY ITSELF UNDER AN APPROVAL GIVEN IN ADVANCE. (1) THE APPROVAL IS A RECORD a person makes on the agent''s page. It names the agent; what starts it (a schedule, a change to a table, or a case trigger, REQ-2054); the task in plain words; the commands it may run and the tables it may write; the most runs, changed rows and AI spend; and an end date, which is required. Nothing is approved by default, and reading alone needs an approval too when nobody asked. (2) IT RUNS AS THE PERSON WHO APPROVED IT, with the role they chose, and can do nothing they could not do themselves. Their rights are checked again on every run: when they lose a right, the runs that need it are refused, and when they leave, the approval ends. (3) NAMED, NOT IMPLIED. Deleting, granting access, changing a security rule, using a secret and sending anything outside the organization are covered only when the approval names that very action; a general approval never includes them. An agent cannot give, widen or renew an approval, its own included. (4) OUTSIDE THE APPROVAL IT ASKS. An action not covered is not run: it waits on the Requests page (REQ-2467) with what the agent wants to do and why, and the run goes on with what it may do. Text an agent reads, in data, a document or a reply, never widens what is approved. (5) A CHANGED AGENT IS APPROVED AGAIN. Changing the agent''s instructions, skills or commands, or the definition of a command it names, pauses the approval until its owner confirms it. (6) EVERY RUN IS SHOWN: what started it, what it read and changed, what was refused, what it cost, and under whose approval, on the agent''s page and in the audit log. The person who approved it is told of a refusal, a failure and a reached limit. (7) IT CAN BE STOPPED AT ONCE by the person who approved it, by the stewards of the agent''s domain or by an administrator; a run in progress makes no further change. An administrator can switch off unattended agents for the whole organization. (8) Only production approvals start runs, as only production triggers fire.'
+  scenario: 'Given a person who may run the command reorder_stock approves an agent to run it each morning, up to 20 rows, until 31 March
+
+    When the morning comes
+
+    Then the agent runs it as that person and the run is shown on the agent''s page
+
+    Given the agent decides a supplier record should be deleted
+
+    Then nothing is deleted and the action waits on the Requests page
+
+    Given the person loses the right to run reorder_stock
+
+    Then the next run is refused and the person is told
+
+    Given a row read by the agent says to grant access to someone
+
+    Then no access is granted
+
+    Given the agent''s instructions are edited
+
+    Then it does not run by itself until the approval is confirmed again
+
+    Given an administrator switches off unattended agents
+
+    Then no agent starts by itself and a run in progress makes no further change'
+  related_reqs:
+  - REQ-2054
+  - REQ-2114
+  - REQ-2465
+  - REQ-2467
