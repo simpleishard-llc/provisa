@@ -26,6 +26,8 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
+from provisa.compiler.compiled_query_cache import CompiledQueryCache
+from provisa.compiler.stage2 import GovernanceContext, _own_rule
 from provisa.mv.bitemporal import request_as_of
 from provisa.mv.models import MVStatus
 from tests.unit.test_history_view_rights import (  # noqa: F401
@@ -39,6 +41,9 @@ from tests.unit.test_history_view_rights import (  # noqa: F401
 )
 
 pytestmark = pytest.mark.unit
+
+#: The kept plans' own read, which the model of these tests turns off.
+_KEPT_GET = CompiledQueryCache.get
 
 RIGHTS, GRANTS, LEDGER = 9, 10, 11
 _THEN = "2026-01-15T00:00:00"
@@ -55,9 +60,16 @@ _ALLOWED = "SELECT r.id, r.allowed FROM sales.rights AS r"
 NOW_ALLOWED = [(7, "yes"), (8, "no")]
 THEN_ALLOWED = [(7, "yes"), (8, "yes")]
 
+#: A request's time: the recorded time it gives, the valid time, or both.
+_TIMES = {
+    "as_recorded": (None, _THEN),
+    "as_of": (_THEN, None),
+    "both": (_THEN, _THEN),
+}
 
-def _default() -> str:
-    key = request_as_of(None, _THEN)
+
+def _default(times: str = "as_recorded") -> str:
+    key = request_as_of(*_TIMES[times])
     assert key is not None
     return key
 
@@ -66,7 +78,7 @@ def _store(con: Any, name: str, kind: str) -> None:
     """The rows ``kind`` keeps for the table ``name``, in DuckDB."""
     now, then = (f"(7, 'yes'), (8, '{second}')" for second in ("no", "yes"))
     recorded = ", ".join(
-        f"({row}, {key}, '{allowed}', DATE '2026-01-01', TIMESTAMP '{at}')"
+        f"({row}, {key}, '{allowed}', DATE '{at[:10]}', TIMESTAMP '{at}')"
         for row, (key, allowed, at) in enumerate(
             [(7, "yes", FIRST), (8, "yes", FIRST), (8, "no", NOW)], 1
         )
@@ -142,6 +154,7 @@ def stand(model, monkeypatch):  # noqa: F811
     from provisa.api import app_loaders
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.mv.bitemporal_capture import captured_table_rows, log_id, log_mv
+    from provisa.security.masking import reader_masks
     from tests.sql_text import lower_to_catalog_physical
 
     state, engine = model.state, model.engine
@@ -189,8 +202,12 @@ def stand(model, monkeypatch):  # noqa: F811
                     # No relationship is registered here: the guard on joins is not the subject.
                     "capabilities": ["usage", "write", "ignore_relationships"],
                     "domain_access": ["sales"],
+                    "own_domain_access": ["sales"],
+                    "max_rows": None,
+                    "rate_limit": None,
+                    "session_vars": {},
                 }
-                for r in ("analyst", "ruled")
+                for r in ("analyst", "ruled", "masked")
             ],
             tables=tables,
             relationships=[],
@@ -250,7 +267,24 @@ def stand(model, monkeypatch):  # noqa: F811
                 "SELECT id, allowed FROM sales.grants", state.view_context
             )
         monkeypatch.setattr(state, "view_sql_map", views)
-        return SimpleNamespace(rows=rows, written=written)
+        # The people's name: read by "masked" as three stars.
+        masked = [
+            (
+                PEOPLE,
+                "name",
+                [
+                    {"to": ["analyst", "ruled"], "mask": None},
+                    {"to": ["masked"], "mask": {"type": "constant", "value": "***"}},
+                ],
+                "varchar",
+            )
+        ]
+        rules: dict = {}
+        for role in ("analyst", "ruled", "masked"):
+            rules.update(reader_masks(masked, role, [role]))
+        monkeypatch.setattr(state, "masked_columns", masked)
+        monkeypatch.setattr(state, "masking_rules", rules)
+        return SimpleNamespace(rows=rows, written=written, state=state)
 
     def ran(tree: Any) -> Any:
         tree = tree.copy()
@@ -262,8 +296,10 @@ def stand(model, monkeypatch):  # noqa: F811
                 node.set("this", exp.to_identifier(f"{node.name}_then", quoted=True))
         return engine.con.execute(tree.sql(dialect="duckdb"))
 
-    async def rows(entry: str, sql: str, as_of: str | None = None) -> list[tuple]:
-        plan = await _plan(state, entry, sql, "ruled", as_of)
+    async def rows(
+        entry: str, sql: str, as_of: str | None = None, role: str = "ruled"
+    ) -> list[tuple]:
+        plan = await _plan(state, entry, sql, role, as_of)
         return sorted(ran(plan.physical_tree).fetchall())
 
     async def written(entry: str, sql: str, as_of: str | None) -> list[int]:
@@ -303,10 +339,44 @@ each_kind = pytest.mark.parametrize("kind", _KINDS)
 
 @each_entry
 @each_kind
-async def test_a_rule_reads_its_table_now_under_a_requests_time(stand, kind, entry):
+@pytest.mark.parametrize("times", list(_TIMES))
+async def test_a_rule_reads_its_table_now_under_a_requests_time(stand, kind, entry, times):
     read = stand(kind).rows
     assert await read(entry, _PEOPLE) == [(7, "Ada")]
-    assert await read(entry, _PEOPLE, _default()) == [(7, "Ada")]
+    assert await read(entry, _PEOPLE, _default(times)) == [(7, "Ada")]
+
+
+@each_entry
+@each_kind
+async def test_a_mask_is_of_the_rows_a_rule_admits_now(stand, kind, entry):
+    """Acting as both roles, a row the rule admits is read as "ruled" reads it, its name as it is,
+    and any other as "masked" does."""
+    from provisa.security.meta_role import ensure_meta_role
+
+    stood = stand(kind)
+    both = ensure_meta_role(stood.state, ["ruled", "masked"])
+    read = [(7, "Ada"), (8, "***")]
+    try:
+        assert await stood.rows(entry, _PEOPLE, role=both) == read
+        assert await stood.rows(entry, _PEOPLE, _default(), role=both) == read
+    finally:
+        for held in (stood.state.meta_roles, stood.state.meta_resolved_at):
+            held.pop(both)
+
+
+@each_entry
+@each_kind
+async def test_a_repeated_statement_reads_its_rules_table_now(stand, kind, entry, monkeypatch):
+    """With the kept plans in force, whichever time the statement was first read at."""
+    stood = stand(kind)
+    kept = stood.state.compiled_query_cache
+    kept.clear()
+    monkeypatch.setattr(CompiledQueryCache, "get", _KEPT_GET)
+    read = stood.rows
+    for sql in (_PEOPLE, f"{_PEOPLE} WHERE id > 0"):
+        for as_of in (_default(), _default(), None, _default()):
+            assert await read(entry, sql, as_of) == [(7, "Ada")]
+    kept.clear()
 
 
 @each_entry
@@ -323,6 +393,15 @@ async def test_the_statements_own_reference_is_read_at_the_requests_time(stand, 
     read = stand(kind).rows
     assert await read(entry, _ALLOWED) == NOW_ALLOWED
     assert await read(entry, _ALLOWED, _default()) == THEN_ALLOWED
+
+
+@each_entry
+@pytest.mark.parametrize("times", ["as_of", "both"])
+@pytest.mark.parametrize("kind", ["versioned", "captured", "over versioned", "over captured"])
+async def test_the_statements_own_reference_is_read_at_the_requests_valid_time(
+    stand, kind, entry, times
+):
+    assert await stand(kind).rows(entry, _ALLOWED, _default(times)) == THEN_ALLOWED
 
 
 @each_entry
@@ -378,7 +457,6 @@ async def test_a_writes_rule_reads_its_table_now(stand, kind, entry):
 
 
 async def test_a_rules_ontology_table_is_read_now_beside_one_read_at_an_instant(monkeypatch):
-    from provisa.compiler.governed_relation import mark_read_now
     from provisa.core import term_history
     from provisa.core.request_context import require_current_org
     from provisa.mv.time_travel import read_history
@@ -401,10 +479,13 @@ async def test_a_rules_ontology_table_is_read_now_beside_one_read_at_an_instant(
     state, ctx = SimpleNamespace(tables=[row]), SimpleNamespace(tables={"t": meta})
     travel = request_as_of(_THEN, None)
     tree = sqlglot.parse_one("SELECT t.id FROM admin.org._terms AS t", read="postgres")
-    rule = sqlglot.parse_one("t.id IN (SELECT t.id FROM admin.org._terms AS t)", read="postgres")
-    tree.set("where", exp.Where(this=mark_read_now(rule)))
+    gov = GovernanceContext()
+    gov.table_map = {"admin.org._terms": 1}
+    gov.all_columns = {1: [("id", "integer")]}
+    rule = sqlglot.parse_one("id IN (SELECT r.id FROM admin.org._terms AS r)", read="postgres")
+    tree.set("where", exp.Where(this=_own_rule(gov, 1, rule, "t")))
 
     assert await read_history(tree, state, ctx, travel)
     assert asked == [(require_current_org(), f"{_THEN}+00:00")]
-    assert [t.sql() for t in tree.args["where"].find_all(exp.Table)] == ["admin.org._terms AS t"]
+    assert [t.name for t in tree.args["where"].find_all(exp.Table)] == ["_terms"]
     assert tree.args["from_"].find(exp.Table) is None
