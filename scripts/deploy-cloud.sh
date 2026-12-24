@@ -1886,7 +1886,8 @@ preflight_release() {
     api | cfg | all | patch)
       if sandbox_on_own_vm; then preflight_encryption_key "$NODE" "$SANDBOX_NODE"; else preflight_encryption_key "$NODE"; fi \
         || failed="$failed encryption-key" ;;
-    reset) preflight_encryption_key "$NODE" || failed="$failed encryption-key" ;;
+    # ui recreates the control-plane stack when its overlay changes, commerce when a value changes.
+    reset | ui | commerce) preflight_encryption_key "$NODE" || failed="$failed encryption-key" ;;
     sandbox | sandbox-reset) preflight_encryption_key "$SANDBOX_NODE" || failed="$failed encryption-key" ;;
   esac
   if [ -n "$failed" ]; then
@@ -2713,7 +2714,7 @@ fi
 case "$TARGET" in
   ui)
     # Restarts: the pushed UI is served once the restart switches its tree in.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_plugin; build_ui; seed_overlay; push_ui; push_plugin_tree; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_plugin; preflight_release; build_ui; seed_overlay; push_ui; push_plugin_tree; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce ;;
   api)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
     { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; plan_commerce_env; stage_commerce_compose rendered; preflight_commerce; preflight_inputs; preflight_release; build_api; build_deps; push_commerce_env; push_engine_env; seed_overlay; push_api; push_plugin_tree; push_deps; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
@@ -2746,7 +2747,7 @@ case "$TARGET" in
     # nothing else: each differing value replaced, the stack recreated only if one was, then the
     # running container's settings, its engine path and the commercial seam checked. Any failure
     # stops the run.
-    push_commerce_replace; commerce_recreate; verify_api; verify_engine; stage_commerce_compose running; preflight_commerce; verify_commerce ;;
+    preflight_release; push_commerce_replace; commerce_recreate; verify_api; verify_engine; stage_commerce_compose running; preflight_commerce; verify_commerce ;;
   verify-demos)
     # No build, push or restart: the cloud as it is now, its demos walked as a deploy's last step
     # walks them (verify_sandbox_demos), each failed demo named.

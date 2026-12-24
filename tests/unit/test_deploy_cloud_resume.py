@@ -376,7 +376,7 @@ def test_the_sandbox_arm_is_woken_with_the_tier_and_named_in_the_usage():
 
 
 @pytest.mark.parametrize(
-    "target", ["api", "cfg", "all", "patch", "reset", "sandbox", "sandbox-reset"]
+    "target", ["ui", "api", "cfg", "all", "patch", "reset", "sandbox", "sandbox-reset", "commerce"]
 )
 def test_the_preflight_runs_before_any_build_or_change(target):
     steps = _steps(_arm(target))
@@ -408,6 +408,8 @@ _WANTED = {
     "cfg": {"preflight_engine_images", "preflight_sandbox_disk", "preflight_encryption_key"},
     "reset": {"preflight_engine_images", "preflight_encryption_key"},
     "sandbox-reset": {"preflight_sandbox_disk", "preflight_encryption_key"},
+    "ui": {"preflight_encryption_key"},
+    "commerce": {"preflight_encryption_key"},
 }
 
 
@@ -445,6 +447,14 @@ def test_the_preflight_runs_each_check_its_arm_needs(target):
     assert done.returncode == 0, done.stderr
     ran = {line.split()[1] for line in done.stdout.splitlines() if line.startswith("ran ")}
     assert ran == _WANTED[target]
+
+
+@pytest.mark.parametrize("target", ["ui", "commerce"])
+def test_a_missing_or_wrong_key_refuses_the_ui_and_commerce_arms(target):
+    done = _preflight(target, ("preflight_encryption_key",))
+    assert done.returncode == 1
+    assert "preflight_encryption_key named" in done.stderr
+    assert "refused before anything was built or changed; failed: encryption-key" in done.stderr
 
 
 def test_every_failed_check_is_named_before_the_refusal(tmp_path):
