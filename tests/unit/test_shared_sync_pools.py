@@ -122,7 +122,7 @@ def test_wait_is_bounded_by_request_deadline(deadline_clock) -> None:
     pool = _pool(1, wait_s=30)
     pool.getconn()
     with request_deadline.within(0.2):
-        with pytest.raises(PoolTimeout):
+        with pytest.raises(TimeoutError, match="exceeded its 0.2s budget"):
             pool.getconn()
 
 

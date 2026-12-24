@@ -1,18 +1,12 @@
 /* REQ-2239: the one stack of view controls in a graph's canvas, 2D (.pg-stage), 3D (.p3d-stage) and
  * the network graph (.gf-canvas-wrap):
  * bottom-left, shown while the pointer is over the canvas or a control in it has the keyboard's
- * focus, and while a recording it started is running (ExportMenu). */
+ * focus, and while a recording it started is running (ExportMenu). Its surface is the hover bar's
+ * (hover-bar.css). */
 .pg-controls {
-  position: absolute;
-  z-index: 10;
   bottom: 8px;
   inset-inline-start: 8px;
   padding: 2px;
-  border: 1px solid var(--mantine-color-default-border);
-  border-radius: var(--mantine-radius-sm);
-  background: var(--mantine-color-body);
-  opacity: 0;
-  transition: opacity 0.15s;
 }
 .pg-stage:hover .pg-controls,
 .p3d-stage:hover .pg-controls,

@@ -14,8 +14,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, TextInput, UnstyledButton } from "@mantine/core";
+import { Pencil, Play, Trash2 } from "lucide-react";
 import type { Favorite } from "../../api/favorites";
-import { Tip } from "../Tip";
+import {
+  HOVER_BAR_HOST,
+  HOVER_BAR_ICON,
+  HoverBar,
+  HoverBarButton,
+  HoverBarDivider,
+} from "../HoverBar";
+import { TipSurface } from "../Tip";
 
 interface GraphFavoritesProps {
   /** Oldest first; null until they are read. */
@@ -63,7 +71,7 @@ export function GraphFavorites({
       ) : (
         <div className="graph-history-list">
           {[...favorites].reverse().map((fav) => (
-            <div key={fav.id} className="graph-fav-item">
+            <div key={fav.id} className={`graph-fav-item ${HOVER_BAR_HOST}`}>
               {renamingId === fav.id ? (
                 <TextInput
                   ref={renameInputRef}
@@ -79,48 +87,49 @@ export function GraphFavorites({
                 />
               ) : (
                 <>
-                  <Tip text={t("graphSidebar.run")} named>
-                    <UnstyledButton
-                      className="graph-fav-run"
-                      aria-label={t("graphSidebar.run")}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRun?.(fav.text as string);
-                      }}
-                    >
-                      ▶
-                    </UnstyledButton>
-                  </Tip>
-                  <Tip text={fav.text as string}>
+                  <TipSurface
+                    content={
+                      <>
+                        <div>{fav.label}</div>
+                        {fav.text !== fav.label && (
+                          <Text component="div" size="xs" c="dimmed">
+                            {fav.text}
+                          </Text>
+                        )}
+                      </>
+                    }
+                  >
                     <UnstyledButton
                       className="graph-fav-label"
                       onClick={() => onSelect?.(fav.text as string)}
                     >
                       {fav.label}
                     </UnstyledButton>
-                  </Tip>
-                  <Tip text={t("graphSidebar.rename")} named>
-                    <UnstyledButton
+                  </TipSurface>
+                  <HoverBar className="hover-bar--centred">
+                    <HoverBarButton
+                      className="graph-fav-run"
+                      label={t("graphSidebar.run")}
+                      icon={<Play size={HOVER_BAR_ICON} aria-hidden />}
+                      onClick={() => onRun?.(fav.text as string)}
+                    />
+                    <HoverBarButton
                       className="graph-fav-rename-btn"
-                      aria-label={t("graphSidebar.rename")}
-                      onClick={(e) => {
-                        e.stopPropagation();
+                      label={t("graphSidebar.rename")}
+                      icon={<Pencil size={HOVER_BAR_ICON} aria-hidden />}
+                      onClick={() => {
                         setRenameValue(fav.label);
                         setRenamingId(fav.id);
                       }}
-                    >
-                      ✎
-                    </UnstyledButton>
-                  </Tip>
-                  <Tip text={t("graphSidebar.remove")} named>
-                    <UnstyledButton
+                    />
+                    <HoverBarDivider />
+                    <HoverBarButton
                       className="graph-fav-del"
-                      aria-label={t("graphSidebar.remove")}
+                      label={t("graphSidebar.remove")}
+                      icon={<Trash2 size={HOVER_BAR_ICON} aria-hidden />}
                       onClick={() => onDelete?.(fav.id)}
-                    >
-                      ✕
-                    </UnstyledButton>
-                  </Tip>
+                    />
+                  </HoverBar>
                 </>
               )}
             </div>

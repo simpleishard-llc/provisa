@@ -13,6 +13,7 @@ import { useState, useCallback } from "react";
 import { Copy, Check } from "lucide-react";
 import { ActionIcon } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+import { HOVER_BAR_ICON } from "./HoverBar";
 import { Tip } from "./Tip";
 
 interface CopyButtonProps {
@@ -21,9 +22,17 @@ interface CopyButtonProps {
   className?: string;
   hint?: string;
   children?: React.ReactNode;
+  testId?: string;
 }
 
-export function CopyButton({ text, size = 11, className, hint, children }: CopyButtonProps) {
+export function CopyButton({
+  text,
+  size = 11,
+  className,
+  hint,
+  children,
+  testId = "copy-button",
+}: CopyButtonProps) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
 
@@ -43,7 +52,7 @@ export function CopyButton({ text, size = 11, className, hint, children }: CopyB
         variant="transparent"
         className={className}
         aria-label={label}
-        data-testid="copy-button"
+        data-testid={testId}
         onClick={handleClick}
       >
         {children ?? (copied ? <Check size={size} /> : <Copy size={size} />)}
@@ -52,39 +61,26 @@ export function CopyButton({ text, size = 11, className, hint, children }: CopyB
   );
 }
 
+/** The copy button that stands beside other icon buttons, at their size and colour (hover-bar.css):
+ *  in a HoverBar, or on its own in a line of controls. */
 export function CopySymbolButton({
   text,
   className,
   title,
+  testId = "copy-symbol-button",
 }: {
   text: string;
   className?: string;
   title?: string;
+  testId?: string;
 }) {
-  const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-
-  const handleClick = useCallback(() => {
-    navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
-  }, [text]);
-
-  const label = copied ? t("copyButton.copied") : (title ?? t("copyButton.copy"));
-
   return (
-    <Tip text={label} named>
-      <ActionIcon
-        type="button"
-        variant="transparent"
-        className={className}
-        aria-label={label}
-        data-testid="copy-symbol-button"
-        onClick={handleClick}
-      >
-        {copied ? "✓" : "⎘"}
-      </ActionIcon>
-    </Tip>
+    <CopyButton
+      text={text}
+      size={HOVER_BAR_ICON}
+      className={`quiet-icon-btn${className ? ` ${className}` : ""}`}
+      hint={title}
+      testId={testId}
+    />
   );
 }

@@ -189,7 +189,8 @@ def test_the_action_downloads_only_on_a_miss_and_keys_its_cache_by_the_pins():
     assert steps["Restore Pyodide downloads"]["with"]["key"] == key
     assert steps["Cache Pyodide downloads"]["with"]["key"] == key
     assert "restore-keys" not in steps["Restore Pyodide downloads"]["with"]
-    for name in ("Download Pyodide", "Cache Pyodide downloads"):
-        assert steps[name]["if"] == "steps.restore.outputs.cache-hit != 'true'", name
+    miss = "steps.restore.outputs.cache-hit != 'true'"
+    assert steps["Download Pyodide"]["if"] == miss
+    assert steps["Cache Pyodide downloads"]["if"] == f"github.ref_type != 'tag' && {miss}"
     assert "provisa_notebook.build --download-only" in steps["Download Pyodide"]["run"]
     assert "PROVISA_NOTEBOOK_DOWNLOADS=$dir" in steps["Pyodide downloads directory"]["run"]

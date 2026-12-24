@@ -101,6 +101,11 @@ def _maven_jobs() -> list[tuple[str, str, dict, set[str]]]:
 def _cache_keys(job: dict) -> list[str]:
     """The cache key text of every step in the job that restores and saves ~/.m2/repository."""
     keys = []
+    saved = {
+        (step["with"]["path"], step["with"]["key"])
+        for step in job.get("steps", [])
+        if str(step.get("uses", "")).startswith("actions/cache/save@")
+    }
     for step in job.get("steps", []):
         uses = step.get("uses", "")
         with_ = step.get("with") or {}
@@ -108,6 +113,9 @@ def _cache_keys(job: dict) -> list[str]:
             keys.append(str(with_.get("cache-dependency-path", "")))
         elif re.match(r"actions/cache@", uses) and "~/.m2/repository" in str(with_.get("path", "")):
             keys.append(str(with_.get("key", "")))
+        elif uses.startswith("actions/cache/restore@") and "~/.m2/repository" in with_["path"]:
+            if (with_["path"], with_["key"]) in saved:
+                keys.append(with_["key"])
     return keys
 
 
@@ -173,9 +181,10 @@ def test_every_docker_maven_build_has_a_persistent_cache(workflow, job, spec, wi
     assert str(with_.get("cache-from", "")).startswith("type=gha"), (
         f"{where}: lacks cache-from type=gha"
     )
-    assert str(with_.get("cache-to", "")).startswith("type=gha"), (
-        f"{where}: lacks cache-to type=gha"
-    )
+    # Off a tag only: no other ref can read a tag's entry (test_actions_cache_handover.py).
+    assert str(with_.get("cache-to", "")).startswith(
+        ("type=gha", "${{ github.ref_type != 'tag' && 'type=gha,")
+    ), f"{where}: lacks cache-to type=gha"
     assert "mode=max" in str(with_["cache-to"]), (
         f"{where}: cache-to must be mode=max to keep Maven layers"
     )

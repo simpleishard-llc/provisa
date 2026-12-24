@@ -51,6 +51,7 @@ import type { CanvasHighlight } from "./canvas/canvas-types";
 import { GraphStatsPanel } from "./GraphStatsModal";
 import { Inspector } from "./Inspector";
 import { TableView, JsonCopyButton } from "./TableView";
+import { HOVER_BAR_HOST } from "../HoverBar";
 import { settingKey, useLocalStorage, type GraphLanguage } from "./graph-persistence";
 import { useOverlayNavigation } from "./frame/use-overlay-navigation";
 import { useFrameDerivedData } from "./frame/use-frame-derived-data";
@@ -438,62 +439,64 @@ export function GraphFrame({
     <div className="gf-header">
       <div className="gf-query-editor-wrap">
         <Input.Wrapper {...required.field("query")}>
-          {!queryFocused && !isModal && (
-            <Tip text={editQuery}>
-              <div className="gf-header-query-collapsed" onClick={openQueryEditor}>
-                {editQuery.replace(/\s*\n\s*/g, " ")}
-              </div>
-            </Tip>
-          )}
-          {(queryFocused || isModal) && (
-            <CodeMirror
-              className="gf-header-query-input"
-              value={editQuery}
-              theme={cmTheme}
-              minHeight="2.8em"
-              extensions={[
-                ...(language === "sparql"
-                  ? [sparqlLanguage]
-                  : [..._gfCypherLangExts, _gfCypherLinter({ showErrors: false })]),
-                EditorView.lineWrapping,
-                Prec.highest(
-                  keymap.of([
-                    {
-                      key: "Enter",
-                      run: () => {
-                        handleRerun(frame.id, editQuery.trim());
-                        return true;
+          <div className={`gf-query-box ${HOVER_BAR_HOST}`}>
+            {!queryFocused && !isModal && (
+              <Tip text={editQuery}>
+                <div className="gf-header-query-collapsed" onClick={openQueryEditor}>
+                  {editQuery.replace(/\s*\n\s*/g, " ")}
+                </div>
+              </Tip>
+            )}
+            {(queryFocused || isModal) && (
+              <CodeMirror
+                className="gf-header-query-input"
+                value={editQuery}
+                theme={cmTheme}
+                minHeight="var(--hover-bar-line)"
+                extensions={[
+                  ...(language === "sparql"
+                    ? [sparqlLanguage]
+                    : [..._gfCypherLangExts, _gfCypherLinter({ showErrors: false })]),
+                  EditorView.lineWrapping,
+                  Prec.highest(
+                    keymap.of([
+                      {
+                        key: "Enter",
+                        run: () => {
+                          handleRerun(frame.id, editQuery.trim());
+                          return true;
+                        },
                       },
-                    },
-                  ]),
-                ),
-              ]}
-              onChange={(val) => setEditQuery(val)}
-              onCreateEditor={(view) => {
-                editorViewRef.current = view;
-                if (pendingFocusRef.current) {
-                  pendingFocusRef.current = false;
-                  view.focus();
-                }
-              }}
-              onUpdate={(vu) => {
-                if (vu.docChanged) vu.view.requestMeasure();
-                if (vu.focusChanged) {
-                  if (vu.view.hasFocus) {
-                    justOpenedRef.current = false;
-                  } else if (!justOpenedRef.current) {
-                    setQueryFocused(false);
+                    ]),
+                  ),
+                ]}
+                onChange={(val) => setEditQuery(val)}
+                onCreateEditor={(view) => {
+                  editorViewRef.current = view;
+                  if (pendingFocusRef.current) {
+                    pendingFocusRef.current = false;
+                    view.focus();
                   }
-                }
-              }}
-              basicSetup={{ lineNumbers: false, foldGutter: false, highlightActiveLine: false }}
+                }}
+                onUpdate={(vu) => {
+                  if (vu.docChanged) vu.view.requestMeasure();
+                  if (vu.focusChanged) {
+                    if (vu.view.hasFocus) {
+                      justOpenedRef.current = false;
+                    } else if (!justOpenedRef.current) {
+                      setQueryFocused(false);
+                    }
+                  }
+                }}
+                basicSetup={{ lineNumbers: false, foldGutter: false, highlightActiveLine: false }}
+              />
+            )}
+            <FrameQueryActions
+              query={editQuery}
+              onDelete={isModal ? undefined : () => onClose(frame.id)}
             />
-          )}
+          </div>
         </Input.Wrapper>
-        <FrameQueryActions
-          query={editQuery}
-          onDelete={isModal ? undefined : () => onClose(frame.id)}
-        />
       </div>
       <div className="gf-header-right">
         <div className="gf-header-top">
@@ -923,7 +926,7 @@ export function GraphFrame({
           (() => {
             const jsonStr = JSON.stringify(frame.rows, null, 2);
             return (
-              <div className="gf-json-wrap">
+              <div className={`gf-json-wrap ${HOVER_BAR_HOST}`}>
                 <CodeMirror
                   className="gf-json-view"
                   value={jsonStr}
@@ -949,7 +952,7 @@ export function GraphFrame({
           (() => {
             const jsonStr = JSON.stringify(frameCode(frame), null, 2);
             return (
-              <div className="gf-json-wrap">
+              <div className={`gf-json-wrap ${HOVER_BAR_HOST}`}>
                 <CodeMirror
                   className="gf-json-view"
                   value={jsonStr}

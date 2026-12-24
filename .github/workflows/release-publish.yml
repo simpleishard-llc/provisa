@@ -298,5 +298,6 @@ jobs:
           # Maven Central rate-limits uncached plugin fetches (run 48451072208). The cached
           # go-offline layer keeps the resolved plugins between releases; the image is unchanged.
           cache-from: type=gha,scope=zaychik-image
-          cache-to: type=gha,scope=zaychik-image,mode=max
+          # A tag's entry is one no other ref can read: it saves none.
+          cache-to: ${{ github.ref_type != 'tag' && 'type=gha,scope=zaychik-image,mode=max' || '' }}
           tags: ghcr.io/simpleishard-llc/provisa-zaychik:${{ inputs.version }}

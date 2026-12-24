@@ -673,8 +673,9 @@ class Deadline:
         return TimeoutError(f"request exceeded its {self.timeout:g}s budget")
 
     def spent(self) -> TimeoutError:
-        """End this budget by its clock: the request's time went to a read made before Python was
-        given the request (REQ-2404). The error it ends with."""
+        """End this budget by its clock: the request's time went to a wait it bounded
+        (``sync_pool.Wait``), or to a read made before Python was given the request (REQ-2404).
+        The error it ends with."""
         with self._lock:
             self.expires = min(self.expires, time.monotonic())
         return self.expired_error()
