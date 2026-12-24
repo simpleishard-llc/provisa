@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any, TypeVar
@@ -97,11 +97,13 @@ def _now() -> float:
 @dataclass(frozen=True)
 class Owner:
     """Who started a sink or stream: the identity, the org it was bound to and the roles it acts
-    as (a meta-role's members, else the one role)."""
+    as (a meta-role's members, else the one role), with the derived roles (REQ-2057) a meta-role was
+    named with."""
 
     identity: Any
     org_id: str | None
     roles: tuple[str, ...]
+    derived: tuple[str, ...] = ()
 
     @property
     def user_id(self) -> str:
@@ -111,12 +113,14 @@ class Owner:
 def owner_of(raw_request: Any, state: Any, role_id: str) -> Owner:
     """The owner of what ``raw_request`` starts, acting as ``role_id``. The auth middleware sets the
     identity and the bound org on every request, secured or not."""
-    from provisa.security.meta_role import acting_roles
+    from provisa.security.meta_role import acting_roles, is_meta_role_id
 
     return Owner(
         identity=raw_request.state.identity,
         org_id=raw_request.state.active_org_id,
         roles=acting_roles(state, role_id),
+        # Read now: the meta-role is dropped at a model reload once no request has named it lately.
+        derived=state.meta_qualifiers[role_id] if is_meta_role_id(role_id) else (),
     )
 
 
@@ -129,22 +133,16 @@ class ReadsAs:  # REQ-2219, REQ-2440
         self._person = bound_request()
         self._session_vars = current_session_vars.get()
 
-    def now(self, state: Any, identity: Any) -> bool:
-        """The lists and attributes are ``identity``'s from the next read on. False when it acts as
-        a derived role (REQ-2057) those attributes no longer give it."""
-        from provisa.auth.derived_roles import principal_of, principal_session_vars
-        from provisa.security.meta_role import is_meta_role_id
+    def now(self, identity: Any, attributes: Mapping[str, str]) -> None:
+        """The lists are ``identity``'s, and the attributes ``attributes``, from the next read
+        on."""
+        from provisa.auth.derived_roles import principal_session_vars
 
-        attributes, derived = principal_of(state, identity)
         role_id = self._session_vars.get("role")
-        if role_id is not None and is_meta_role_id(role_id):
-            if not set(state.meta_qualifiers.get(role_id, ())) <= derived.keys():
-                return False
         self._session_vars = principal_session_vars(identity.user_id, attributes, role_id)
         if self._person is not None:
             lists = parse_idp_entitlements(identity.raw_claims, identity.entitlements_claim)
             self._person = replace(self._person, idp=lists, idp_hash=idp_lists_hash(lists))
-        return True
 
     @contextmanager
     def scope(self) -> Iterator[None]:
@@ -179,7 +177,12 @@ async def holds(state: Any, owner: Owner, reads: ReadsAs | None = None) -> bool:
     if not set(owner.roles) <= held:
         return False
     if reads is not None and identity is not owner.identity:
-        return reads.now(state, identity)
+        from provisa.auth.derived_roles import principal_of
+
+        attributes, derived = principal_of(state, identity)
+        if not set(owner.derived) <= derived.keys():
+            return False
+        reads.now(identity, attributes)
     return True
 
 

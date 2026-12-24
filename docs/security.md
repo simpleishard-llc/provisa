@@ -657,7 +657,7 @@ Accounts at an external identity provider are that provider's. Disabling one the
 
 - **LDAP and Firebase accounts, and groups from `auth.directory`,** are read again by the first statement once 5 seconds have passed since the last read. The connection then holds what a new sign-in would be given: its roles, entitlement lists and attributes. If the account no longer signs in, the connection is closed.
 - **A Firebase token carrying a custom claim that the account does not have** closes the connection, and the error says to sign in again. Put roles, lists and attributes in the [account's custom claims](sources.md#authentication).
-- **Other OIDC, OAuth and SAML sign-ins** can't be asked again. The connection goes on until the token expires, and so does a session token. To stop either sooner, remove the user's membership or grants in Provisa.
+- **Other OIDC, OAuth and SAML sign-ins** can't be asked again. A connection or a session token works until its token expires. To stop either sooner, remove the user's membership or grants in Provisa.
 
 ### Surfaces and credentials
 

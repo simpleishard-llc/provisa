@@ -449,20 +449,34 @@ async def test_an_account_that_no_longer_signs_in_ends_the_stream(person, frames
     assert last["errors"][0]["extensions"]["code"] == "subscribe.owner_role_lost"
 
 
+@_firebase
 @pytest.mark.parametrize(("region", "held"), [("eu", True), ("us", False)])
-def test_a_stream_acts_as_a_derived_role_while_its_attribute_gives_it(region, held):
+async def test_a_stream_acts_as_a_derived_role_while_its_attribute_gives_it(person, region, held):
+    """However long it runs: a reload of the model drops a meta-role no request named lately."""
     from provisa.auth.derived_roles import session_vars_scope
-    from provisa.auth.models import AuthIdentity
+    from provisa.entitlements.runtime import entitlements_scope
     from provisa.security.rights import META_PREFIX
-    from provisa.subscriptions.owner import ReadsAs
+    from provisa.subscriptions.owner import ReadsAs, holds, owner_of
 
+    person.token["region"] = "eu"
     acting = f"{META_PREFIX}analyst+region+region__eu"
-    state = SimpleNamespace(
+    state: Any = SimpleNamespace(
+        auth_config={**person.config, "assignments_source": "claims"},
+        admin_db=None,
+        multitenancy=False,
+        org_id="default",
+        config=None,
+        roles={},
+        platform_roles={},
         user_attributes={},
         settings_overrides={"derived_roles": [{"attribute": "region", "description": "Region"}]},
+        meta_roles={acting: ("analyst",)},
         meta_qualifiers={acting: ("region", "region__eu")},
     )
-    with session_vars_scope({"role": acting, "region": "eu"}):
-        reads = ReadsAs()
-    identity = AuthIdentity(WHO, None, None, ["analyst"], {"region": region})
-    assert reads.now(state, identity) is held
+    identity = await person.signs_in()
+    request = SimpleNamespace(state=SimpleNamespace(identity=identity, active_org_id=None))
+    with session_vars_scope({"role": acting, "region": "eu"}), entitlements_scope(identity):
+        owner, reads = owner_of(request, state, acting), ReadsAs()
+    state.meta_roles, state.meta_qualifiers = {}, {}
+    person.record.custom_claims = {"roles": ["analyst"], "region": region}
+    assert await holds(state, owner, reads) is held
