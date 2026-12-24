@@ -58,6 +58,7 @@ _LISTS: list[tuple[str, list[Any] | None, list[int], list[int]]] = [
     ("t.at = ANY($1::timestamp[])", [], [], [1, 2, 3]),
     ("t.since = ANY($1::timestamptz[])", ["2023-12-31T22:57:55+00:00"], [1], [3]),
     ("t.since = ANY($1::timestamptz[])", ["2023-12-31T17:57:55-05:00"], [1], [3]),
+    ("t.since = ANY($1::timestamptz[])", ["2023-12-31T22:57:55Z"], [1], [3]),
     (
         "t.since = ANY($1::timestamptz[])",
         [datetime(2023, 12, 31, 22, 57, 55, tzinfo=UTC)],
@@ -113,6 +114,11 @@ async def _of_source(source_type: str, port: str, database: str, user: str, pass
 @pytest.mark.requires_mysql
 async def test_mysql_answers_a_bound_list():
     await _of_source("mysql", "MYSQL_PORT", "provisa", "root", "provisa")
+
+
+@pytest.mark.requires_mariadb
+async def test_mariadb_answers_a_bound_list():
+    await _of_source("mariadb", "MARIADB_PORT", "provisa", "root", "provisa")
 
 
 @pytest.mark.requires_sqlserver

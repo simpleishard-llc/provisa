@@ -21,6 +21,7 @@ of its own beside the statement's, as the comparison is of a list the statement 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime, timezone
 
 import sqlglot.expressions as exp
 
@@ -54,24 +55,34 @@ WITHOUT_LISTS = frozenset(
     }
 )
 
-_TIMES = frozenset(
+#: Those of them that hold UUIDs as a type. The others' UUIDs are text, as the client gives them.
+_WITH_UUIDS = frozenset({"trino", "presto", "athena", "tsql"})
+
+_DATED = frozenset(
     {
-        exp.DataType.Type.TIME,
-        exp.DataType.Type.TIMETZ,
         exp.DataType.Type.TIMESTAMP,
         exp.DataType.Type.TIMESTAMPNTZ,
         exp.DataType.Type.TIMESTAMPTZ,
     }
 )
+_TIMES = _DATED | {exp.DataType.Type.TIME, exp.DataType.Type.TIMETZ}
 
 
-def quantified(node: exp.Expr, _dialect: str) -> exp.Expr | None:
+def quantified(node: exp.Expr, dialect: str) -> exp.Expr | None:
     """``node`` itself, marked, where it is a comparison with ANY or ALL of a bound list; None for
     any other."""
     compared = compared_with(node) if isinstance(node, COMPARISONS) else None
     if compared is None or not isinstance(uncast(compared[1]), exp.Parameter):
         return None
     every, held = compared
+    if (
+        dialect not in _WITH_UUIDS
+        and isinstance(held, exp.Cast)
+        and held.to.expressions[0].this == exp.DataType.Type.UUID
+    ):
+        plain = uncast(held)
+        held.replace(plain)
+        held = plain
     return mark(node, held, every)
 
 
@@ -91,6 +102,25 @@ def _to_the_microsecond(to: exp.DataType) -> exp.DataType:
     exact = to.copy()
     exact.set("expressions", [exp.DataTypeParam(this=exp.Literal.number(6))])
     return exact
+
+
+def _plain_time(
+    element: object,  # object-ok: any bindable value
+    to: exp.DataType,
+) -> object:  # object-ok: any bindable value
+    """``element``, the text of a date and time to be read as ``to``, with a space between the two
+    and an instant in UTC: Trino reads no ``T``, MySQL no ``Z``, and MariaDB passes over an offset
+    (REQ-2050). Text that is no such value, or past the years Python holds, is the engine's to read
+    or refuse."""
+    if to.this not in _DATED or not isinstance(element, str):
+        return element
+    try:
+        at = datetime.fromisoformat(element)
+        if to.this == exp.DataType.Type.TIMESTAMPTZ and at.tzinfo is not None:
+            at = at.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return element
+    return at.isoformat(sep=" ")
 
 
 def with_elements(
@@ -113,7 +143,7 @@ def with_elements(
         to = _to_the_microsecond(held.to.expressions[0]) if isinstance(held, exp.Cast) else None
         elements: list[exp.Expr] = []
         for element in value:
-            bound.append(element)
+            bound.append(element if to is None else _plain_time(element, to))
             node: exp.Expr = exp.Parameter(this=exp.Literal.number(len(bound)))
             elements.append(node if to is None else exp.Cast(this=node, to=to.copy()))
         membership = isinstance(form, exp.NEQ if every else exp.EQ)

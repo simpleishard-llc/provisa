@@ -359,6 +359,40 @@ def test_a_time_in_a_list_keeps_its_microseconds(dialect, element):
     assert f"IN ({element})" in _bound(dialect, '"at" = ANY($1::timestamp[])', [given]).text
 
 
+@pytest.mark.parametrize(
+    ("kind", "given", "sent"),
+    [
+        ("timestamp", "2024-01-01T10:00:00.5", "2024-01-01 10:00:00.500000"),
+        ("timestamptz", "2024-01-01T05:00:00-05:00", "2024-01-01 10:00:00+00:00"),
+        ("timestamptz", "2024-01-01T10:00:00Z", "2024-01-01 10:00:00+00:00"),
+        ("timestamp", "12024-01-01 00:00:00", "12024-01-01 00:00:00"),
+        ("date", "2024-01-01", "2024-01-01"),
+    ],
+)
+def test_a_time_in_a_list_is_sent_as_every_engine_reads_it(kind, given, sent):
+    assert _bound("trino", f'"at" = ANY($1::{kind}[])', [[given]]).values == (sent,)
+
+
+@pytest.mark.parametrize(
+    ("dialect", "style", "element"),
+    [
+        ("trino", bind_style.QMARK, "IN (CAST(? AS UUID))"),
+        ("tsql", bind_style.QMARK, "IN (CAST(? AS UNIQUEIDENTIFIER))"),
+        ("mysql", bind_style.FORMAT, "IN (%s)"),
+        ("sqlite", bind_style.QMARK, "IN (?)"),
+        ("bigquery", bind_style.BIGQUERY, "IN UNNEST(@p1)"),
+    ],
+)
+def test_a_uuid_in_a_list_is_text_where_the_engine_holds_it_so(dialect, style, element):
+    assert element in _bound(dialect, '"code" = ANY($1::uuid[])', [[_CODE]], style).text
+
+
+def test_bigquery_casts_each_date_of_a_list():
+    test = '"day" = ANY($1::date[])'
+    text = _bound("bigquery", test, [["2024-01-01"]], bind_style.BIGQUERY).text
+    assert "UNNEST(ARRAY(SELECT CAST(_element AS DATE) FROM UNNEST(@p1) AS _element))" in text
+
+
 def test_a_kept_read_holds_no_statement_written_for_each_list():
     lowered = lowered_statement(_KEPT.format(_IN), "sqlite", generated=True)
     with pytest.raises(TypeError, match="bound list"):
