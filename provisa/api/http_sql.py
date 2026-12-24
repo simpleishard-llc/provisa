@@ -9,7 +9,8 @@
 # permission from the copyright holder.
 
 """Keeps a ``POST /data/sql`` read for the compiled HTTP adapter (REQ-2404;
-docs/arch/compiled-operations.md, sections 7 and 8): the adapter's second front.
+docs/arch/compiled-operations.md, sections 7 and 8): the adapter's second front. What it shares
+with Cypher's, whose request is one statement too, is :class:`ObservedStatement`.
 
 As a GraphQL read is (``provisa.api.http_graphql``), a statement is first answered by the Python
 pipeline, observed (:func:`observe`), and kept once it has answered (:meth:`ObservedSql.keep`) when
@@ -35,9 +36,9 @@ import dataclasses
 import json
 import logging
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import sqlglot.expressions as exp
 
@@ -57,16 +58,24 @@ from provisa.api.http_graphql import (
 if TYPE_CHECKING:
     from starlette.requests import Request
 
+    from provisa.compiler.directives import QueryDirectives
+
 
 log = logging.getLogger(__name__)
 
 _PATH = "/data/sql"
+#: What stands before each part of an answer the response cache keeps, and after the last.
+_AROUND = [b'{"data":{"sql":', b'},"columns":', b',"column_types":', b"}"]
 _COMPARES = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 
 
 @dataclass
-class ObservedSql(Begun):
-    """A SQL request the Python pipeline answers, and what it was answered by."""
+class ObservedStatement(Begun):
+    """A request of one statement the Python pipeline answers, and what it was answered by: SQL's
+    and Cypher's (``provisa.api.http_cypher``)."""
+
+    #: The transport the request's metrics name; its time limit is ``<transport>_http``'s.
+    transport: ClassVar[str]
 
     #: Each statement's plan and result, as they ran.
     ran: list[tuple[Any, Any]] = field(default_factory=list)
@@ -77,55 +86,33 @@ class ObservedSql(Begun):
     def hit_keeper(self, org: http_graphql.Org) -> Callable[..., bool]:
         return org.keep_encoded
 
-    async def keep(
+    async def keep_answered(
         self,
         raw_request: Request,
         state: Any,
         role_id: str,
-        sql: str,
-        params: list[Any] | None,
+        said: QueryDirectives,
         response: Any,
-        written: Written | str | None,
+        *,
+        encoded_as: tuple[str, list[bytes]] | None,
+        read: Callable[[dict[str, Any]], Awaitable[Read]],
+        **more: Any,
     ) -> None:
         """Keep the read just answered with ``response``, when another request of it is decided
-        the same way. ``written``: how its rows were written, or, of an answer of the response
-        cache, the field its encoded form is kept as; None for an answer with neither."""
-        from provisa.api.errors import SourceBeingRebuilt
-
-        try:
-            await self._keep(raw_request, state, role_id, sql, params, response, written)
-        except (
-            kept_reads.Pythons,
-            SourceBeingRebuilt,
-        ) as why:  # REQ-1914: its source has moved since
-            log.debug("a SQL read is not kept: %s", why)
-
-    async def _keep(
-        self,
-        raw_request: Request,
-        state: Any,
-        role_id: str,
-        sql: str,
-        params: list[Any] | None,
-        response: Any,
-        written: Written | str | None,
-    ) -> None:
-        from provisa.compiler.directives import (
-            QueryDirectives,
-            extract_directives_from_sql_comments,
-        )
+        the same way; ``Pythons`` when it is not. ``said``: what its text says of how it is
+        answered. ``encoded_as``: of an answer of the response cache, the field its encoded form is
+        kept as and what of the document stands around its parts; ``read``: any other's, as the
+        adapter runs it, for its role."""
+        from provisa.compiler.directives import QueryDirectives
         from provisa.core.request_context import require_current_org
         from provisa.core.statement_warnings import raised
         from provisa.mv.load_window import has_windowed_views
 
         serving = serving_for(self)
-        if len(self.ran) != 1 or written is None:
-            raise kept_reads.Pythons("it was not answered with the rows of one statement")
         plan, result = self.ran[0]
         self.hit = result.cache_entry
         if response.status_code != 200 or not kept_reads.only_old_copies(raised()):
             raise kept_reads.Pythons("it was refused, or answered with a warning")
-        said = extract_directives_from_sql_comments(sql)
         if self.hit is not None:
             if raised():
                 raise kept_reads.Pythons("the response cache's answer says something of itself")
@@ -157,65 +144,136 @@ class ObservedSql(Begun):
         principal = role_id if self.secured else None
         if serving.settled(org_id, self.asked, principal):
             return
-        trace = kept_reads.template(org_id, [plan], cached=self.hit is not None, transport="sql")
-        if isinstance(written, str):
+        cached = self.hit is not None
+        more["trace"] = kept_reads.template(org_id, [plan], cached=cached, transport=self.transport)
+        more["limit_s"] = _role_limit_s(role, f"{self.transport}_http")
+        if cached:
+            assert encoded_as is not None  # each front encodes the answer a hit gave
+            name, around = encoded_as
             self.give(
                 serving,
                 raw_request,
                 state,
                 org_id,
                 principal,
-                (*held_at(serving, state, self.hit), written),
-                limit_s=_role_limit_s(role),
+                (*held_at(serving, state, self.hit), name),
                 record=self.records[0],
-                trace=trace,
+                around=around,
+                **more,
             )
             return
         with refuse_from_now(serving, self, org_id, principal):
-            names, statement, slots, constants = self._bound(
-                plan, state, role, role_id, sql, params
-            )
-            read = _field(plan, result, state, statement, slots, written, self.records[0])
+            kept = await read(role)
             self.give(
                 serving,
                 raw_request,
                 state,
                 org_id,
                 principal,
-                (names, [read]),
-                limit_s=_role_limit_s(role),
+                (kept.bound, [kept.field]),
                 record=None,  # the statement's is the request's
-                statement=(written.columns_text(), constants),
+                statement=(kept.tail, kept.constants, kept.says_warnings),
                 source_id=plan.source_id,
                 pool=plan.handles(state).get(plan.source_id).pool_name,
                 valid_until=None,
-                trace=trace,
+                **more,
             )
 
-    def _bound(
+    def slots(
         self,
         plan: Any,
-        state: Any,
         role: dict[str, Any],
-        role_id: str,
-        sql: str,
-        params: list[Any] | None,
-    ) -> tuple[list[str], Any, list[tuple[Any, ...]], list[tuple[str, str]]]:
-        """The names of the request's values a kept read binds, the statement with a parameter for
-        each value of it, what each is bound to, and the role's own session values."""
+        given: list[Any],
+        names: Mapping[int, tuple[str, str]],
+    ) -> tuple[Any, list[tuple[Any, ...]], list[tuple[str, str]]]:
+        """The statement with a parameter for each value of it, what each is bound to, and the
+        role's own session values. ``given``: the values the request gives it, in the order it
+        binds them; ``names``: of each it binds anew, by its number, the variable and its type."""
         values = list(plan.exec_params or [])
-        given = params or []
         if len(values) < len(given) or not all(map(_same, values, given)):
             raise kept_reads.Pythons("the pipeline changed the values the request gave")
-        names = _operands(state, role_id, sql, given)
         slots: list[tuple[Any, ...]] = [
-            ("variable", f"${at}", [], names[at]) if at in names else ("constant", value)
+            ("variable", names[at][0], [], names[at][1]) if at in names else ("constant", value)
             for at, value in enumerate(values, 1)
         ]
         statement, read = _session_values(plan, len(values))
         constants = _constants(role, read, secured=self.secured)
         slots += [("session", name) for name, _value in read]
-        return [f"${at}" for at in names], statement, slots, constants
+        return statement, slots, constants
+
+
+@dataclass(frozen=True)
+class Read:
+    """A read as the adapter runs it: the variables it binds, its statement and the encoder of its
+    rows, and what of its document follows them."""
+
+    bound: list[str]
+    field: http_graphql.Field
+    tail: bytes
+    #: The role's own value of each session variable it reads.
+    constants: list[tuple[str, str]]
+    says_warnings: bool
+
+
+@dataclass
+class ObservedSql(ObservedStatement):
+    """A SQL request the Python pipeline answers, and what it was answered by."""
+
+    transport: ClassVar[str] = "sql"
+
+    async def keep(
+        self,
+        raw_request: Request,
+        state: Any,
+        role_id: str,
+        sql: str,
+        params: list[Any] | None,
+        response: Any,
+        written: Written | str | None,
+    ) -> None:
+        """Keep the read just answered with ``response``, when another request of it is decided
+        the same way. ``written``: how its rows were written, or, of an answer of the response
+        cache, the field its encoded form is kept as; None for an answer with neither."""
+        from provisa.api.errors import SourceBeingRebuilt
+        from provisa.compiler.directives import extract_directives_from_sql_comments
+
+        async def read(role: dict[str, Any]) -> Read:
+            assert isinstance(written, Written)  # any but a hit's
+            plan, result = self.ran[0]
+            if plan.audit_again is None:
+                raise kept_reads.Pythons("its plan answers no other request")
+            if plan.list_limit is not None:
+                raise kept_reads.Pythons("a list of its rows may be cut")
+            given = params or []
+            operands = _operands(state, role_id, sql, given)
+            names = {at: (f"${at}", kind) for at, kind in operands.items()}
+            statement, slots, constants = self.slots(plan, role, given, names)
+            kept = _field(plan, result, state, statement, slots, written, self.records[0])
+            return Read(
+                [name for name, _kind in names.values()],
+                kept,
+                written.columns_text(),
+                constants,
+                says_warnings=True,
+            )
+
+        try:
+            if len(self.ran) != 1 or written is None:
+                raise kept_reads.Pythons("it was not answered with the rows of one statement")
+            await self.keep_answered(
+                raw_request,
+                state,
+                role_id,
+                extract_directives_from_sql_comments(sql),
+                response,
+                encoded_as=(written, _AROUND) if isinstance(written, str) else None,
+                read=read,
+            )
+        except (
+            kept_reads.Pythons,
+            SourceBeingRebuilt,
+        ) as why:  # REQ-1914: its source has moved since
+            log.debug("a SQL read is not kept: %s", why)
 
 
 @dataclass(frozen=True)
@@ -233,7 +291,7 @@ class Written:
         """What of the document follows the rows."""
         from provisa.api.json_response import dumps
 
-        return b',"columns":' + dumps(self.names) + b',"column_types":' + dumps(self.types)
+        return b'},"columns":' + dumps(self.names) + b',"column_types":' + dumps(self.types)
 
 
 async def observe(raw_request: Request) -> ObservedSql | None:
@@ -248,18 +306,16 @@ def _check_plan(plan: Any, result: Any, state: Any) -> None:
     from provisa.pgwire.served_plan import NOT_KEPT
     from provisa.transpiler.router import Route
 
-    kept_reads.check_answer(plan, cached=False, probed=True)
+    kept_reads.check_answer(plan, cached=False, probed=True, sessions=True)
     _check_shared(plan)
     if plan.route != Route.DIRECT or plan.source_id == "provisa-admin":
         raise kept_reads.Pythons(f"its route is {plan.route}, its source {plan.source_id}")
     # What a front checks of itself or the adapter judges on each request; pgwire's kept plans,
     # which nothing judges, hold none of them.
-    judged = {"auto_deliver", "engine_landing", "replicas_read"}
+    judged = {"auto_deliver", "engine_landing", "replicas_read", "reads_session"}
     for name in NOT_KEPT:
         if name not in judged and getattr(plan, name):
             raise kept_reads.Pythons(f"its plan has {name}")
-    if plan.audit_again is None or plan.list_limit is not None:
-        raise kept_reads.Pythons("a list of its rows may be cut")
     if kept_reads.run_by_python(plan.handles(state).get(plan.source_id)):
         raise kept_reads.Pythons("its source's Python driver runs its statement")
     kept_reads.check_route(plan, result.libpq_columns, state)
@@ -276,8 +332,10 @@ def _check_hit(plan: Any) -> None:
     """Whether the response cache's answer is every caller's of the role."""
     from provisa.transpiler.router import Route
 
-    kept_reads.check_answer(plan, cached=True, hit_planned=True)
+    kept_reads.check_answer(plan, cached=True, hit_planned=True, sessions=True)
     _check_shared(plan)
+    if plan.list_limit is not None:
+        raise kept_reads.Pythons("a list of its rows may be cut")
     if plan.route != Route.CACHE:
         raise kept_reads.Pythons(f"its answer was the cache's, its route {plan.route}")
     if own := plan.session_read - _decided_by_role():
@@ -288,13 +346,13 @@ def _same(value: object, given: object) -> bool:
     return type(value) is type(given) and value == given
 
 
-def _role_limit_s(role: dict[str, Any]) -> float | None:
+def _role_limit_s(role: dict[str, Any], transport: str) -> float | None:
     """The role's own time limit where it is tighter than the transport's (REQ-1174)."""
     from provisa.compiler.limits import role_max_query_time_ms
     from provisa.core.limits import request_timeout_for
 
     own = role_max_query_time_ms(role)
-    if own is None or own / 1000.0 >= request_timeout_for("sql_http"):
+    if own is None or own / 1000.0 >= request_timeout_for(transport):
         return None
     return own / 1000.0
 
@@ -313,8 +371,14 @@ def _operands(state: Any, role_id: str, sql: str, given: list[Any]) -> dict[int,
         return {}
     tree = ClientStatement(sql).required()
     registered = statement_shape.Registered.of(ModelView(state, role_id, sql))
+    return bound_as(statement_shape.operands(tree, registered), given)
+
+
+def bound_as(operands: Mapping[int, Any], given: list[Any]) -> dict[int, str]:
+    """Of the numbered values of ``operands`` (``statement_shape.operands``), each a kept read
+    binds, with the type the binder holds it as; ``given``: the request's own."""
     bound = {}
-    for at, operand in statement_shape.operands(tree, registered).items():
+    for at, operand in operands.items():
         value = given[at - 1]
         if not http_graphql.bindable(json.dumps(value)):
             continue
@@ -479,25 +543,33 @@ def _field(
         raise kept_reads.Pythons("two of its columns have one name")
     if written.decimal_arrays:
         raise kept_reads.Pythons("one of its columns is an array of decimals")
-    try:
-        template = bind.Template(statement.numbered(len(slots)).compiled, slots)
-    except TypeError as why:
-        # REQ-2404 (docs/arch/compiled-operations.md, "Rules"): a value of a type the binder does
-        # not hold is Python's to bind.
-        raise kept_reads.Pythons(f"the binder holds no such value: {why}") from why
-    # The rows at which Python looks for another one: past the row limit (REQ-1949), or past the
-    # threshold over which the result is delivered elsewhere (REQ-1224).
-    cuts = [] if plan.row_limit is None else [plan.row_limit.limit]
-    if plan.auto_deliver is not None:
-        cuts.append(plan.auto_deliver.config.threshold + 1)
     return http_graphql.Field.of_statement(
-        b'"sql":',
-        template,
+        b'{"data":{"sql":',
+        template_of(statement, slots),
         plan.handles(state).get(plan.source_id).lender,
         list(zip(names, written.integers, strict=True)),
         result.libpq_columns,
         exact=exact_decimals(),  # REQ-2171
-        cut_at=min(cuts, default=None),
+        cut_at=cut_at(plan),
         replicas=kept_reads.judged_replicas(plan),
         record=kept_reads.owed(record),
     )
+
+
+def template_of(statement: Any, slots: list[tuple[Any, ...]]) -> bind.Template:
+    """``statement`` as the binder writes it for each request, its values as ``slots`` say."""
+    try:
+        return bind.Template(statement.numbered(len(slots)).compiled, slots)
+    except TypeError as why:
+        # REQ-2404 (docs/arch/compiled-operations.md, "Rules"): a value of a type the binder does
+        # not hold is Python's to bind.
+        raise kept_reads.Pythons(f"the binder holds no such value: {why}") from why
+
+
+def cut_at(plan: Any) -> int | None:
+    """The rows at which Python looks for another one: past the row limit (REQ-1949), or past the
+    threshold over which the result is delivered elsewhere (REQ-1224)."""
+    cuts = [] if plan.row_limit is None else [plan.row_limit.limit]
+    if plan.auto_deliver is not None:
+        cuts.append(plan.auto_deliver.config.threshold + 1)
+    return min(cuts, default=None)

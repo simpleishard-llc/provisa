@@ -32,6 +32,8 @@ naming the name.
 # Requirements: REQ-2104, REQ-2105, REQ-2106
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import secrets
 import threading
@@ -145,6 +147,15 @@ def declared_settings(raw: Any) -> dict[str, Any]:
                 name=str(name),
             )
     return dict(raw)
+
+
+def reads_with(references: Mapping[str, str | None], settings: Mapping[str, Any]) -> str:
+    """A digest of what a source's code reads its remote with beside itself (REQ-1914): the
+    references of its declared secrets, never a value, and its settings. The code holds neither, so
+    its content hash is the same when the source is pointed at another account: what is kept by
+    the code's hash -- its worker, its sidecar, the answers they gave -- is kept by this too."""
+    described = [dict(references), dict(settings)]
+    return hashlib.sha256(json.dumps(described, sort_keys=True).encode()).hexdigest()
 
 
 def llm_cap(raw: Any) -> float | None:

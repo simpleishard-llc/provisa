@@ -627,6 +627,32 @@ def retry_policy() -> RetryPolicy:
     )
 
 
+def _askable(retry: RetryPolicy | None, at: datetime) -> Any:
+    """A record a build may be asked for at ``at``: not retired, and idle, or failed with its wait
+    over (:func:`request_build`; no ``retry``: whatever the wait)."""
+    retriable = _t.build_state == FAILED
+    if retry is not None:
+        retriable = and_(retriable, or_(_t.failed_at.is_(None), retry._due(at)))
+    return and_(_t.retired_at.is_(None), or_(_t.build_state == IDLE, retriable))
+
+
+async def request_refreshes(
+    conn: "Connection", keys: "list[ReplicaKey]", *, retry: RetryPolicy
+) -> int:
+    """Ask for a build of each of the replicas ``keys`` that has a record, for the reads that were
+    answered from its old copy (REQ-2404), in one statement: as :func:`request_build` asks for a
+    read, :data:`REASON_READ`. How many requests this call made."""
+    at = datetime.now(UTC)
+    result = await conn.execute_core(
+        update(replica_state)
+        .where(or_(*(_is(key) for key in keys)), _askable(retry, at))
+        .values(
+            build_state=REQUESTED, requested_at=at, requested_reason=REASON_READ, waiting_on=None
+        )
+    )
+    return result.rowcount
+
+
 async def request_build(
     conn: "Connection",
     key: ReplicaKey,
@@ -656,9 +682,6 @@ async def request_build(
     if reason not in REASONS:
         raise ValueError(f"unknown build reason {reason!r}; expected one of {REASONS}")
     at = now if now is not None else datetime.now(UTC)
-    retriable = _t.build_state == FAILED
-    if retry is not None:
-        retriable = and_(retriable, or_(_t.failed_at.is_(None), retry._due(at)))
     requested: dict[str, Any] = {
         "build_state": REQUESTED,
         "requested_at": at,
@@ -666,7 +689,7 @@ async def request_build(
     }
     if model_stamp is not None:
         requested["model_stamp"] = model_stamp
-    askable = and_(_t.retired_at.is_(None), or_(_t.build_state == IDLE, retriable))
+    askable = _askable(retry, at)
     if unless_built is not None:
         store, definition = unless_built
         askable = and_(
