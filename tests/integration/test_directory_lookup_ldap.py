@@ -22,6 +22,7 @@ the token check, the directory connection and the auth middleware run for real.
 from __future__ import annotations
 
 import os
+import socket
 import time
 from types import SimpleNamespace
 
@@ -32,6 +33,7 @@ from ldap3 import MODIFY_ADD, MODIFY_DELETE, Connection, Server
 
 from provisa.auth import directory_lookup
 from provisa.auth.middleware import AuthMiddleware
+from provisa.auth.models import DIRECTORY_NOT_ASKED
 from provisa.auth.wiring import build_auth_provider
 from provisa.entitlements.lists import parse_idp_entitlements
 from tests.jwks_double import IdentityProvider
@@ -151,7 +153,10 @@ async def test_a_directory_group_is_an_entry_of_an_entitlement_list(idp):
     assert answer.json()["lists"] == {"analyst": {"tables": ["sales.orders"]}}
 
 
-@pytest.mark.parametrize("subject", ["erin", "nobody", "*", "alice)(uid=*"])
+@pytest.mark.parametrize(
+    "subject",
+    ["erin", "nobody", "*", "alice)(uid=*", "Alice", "ALICE", " alice", "alice ", "ａｌｉｃｅ"],
+)
 async def test_a_user_in_no_mapped_group_gets_no_role_from_the_directory(idp, subject):
     answer = await _asks(idp, subject)
     assert answer.status_code == 200, answer.text
@@ -173,6 +178,43 @@ async def test_the_directory_is_asked_again_only_once_the_cache_time_has_passed(
         assert admin.modify(_FRAUD, {"member": [(MODIFY_DELETE, [_ERIN])]}), admin.result
 
 
+@pytest.fixture
+def referral(admin):
+    """Puts a referral to another server in the directory, and takes it out again."""
+    as_an_entry = [("2.16.840.1.113730.3.4.2", True, None)]  # ManageDsaIT: act on it, not follow it
+    other = socket.create_server(("127.0.0.1", 0))
+    other.settimeout(0.2)
+    added: list[str] = []
+
+    def put(dn: str) -> str:
+        uri = f"ldap://127.0.0.1:{other.getsockname()[1]}/{dn}"
+        ou = dn.split(",")[0].removeprefix("ou=")
+        assert admin.add(dn, ["referral", "extensibleObject"], {"ou": ou, "ref": uri}), admin.result
+        added.append(dn)
+        return dn
+
+    yield put
+    for dn in added:
+        assert admin.delete(dn, controls=as_an_entry), admin.result
+    with other, pytest.raises(TimeoutError):
+        other.accept()  # nothing was ever asked of the other server
+
+
+async def test_a_referral_among_the_groups_is_not_followed_and_refuses_nothing(idp, referral):
+    referral(f"ou=more,ou=token-groups,{_BASE}")
+    answer = await _asks(idp, "alice")
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["role"] == "analyst"
+
+
+@pytest.mark.parametrize("base", ["user_base_dn", "group_base_dn"])
+async def test_a_base_that_is_a_referral_refuses_the_request_by_name(idp, referral, base):
+    elsewhere = referral(f"ou=elsewhere,{_BASE}")
+    answer = await _asks(idp, "alice", _auth_config(**{base: elsewhere}))
+    assert answer.status_code == 503, answer.text
+    assert answer.json()["detail"] == DIRECTORY_NOT_ASKED
+
+
 def _closed_port() -> dict:
     from provisa.core.port_lease import lease_port
 
@@ -187,12 +229,18 @@ def _closed_port() -> dict:
         lambda: {"group_base_dn": f"ou=no-such-groups,{_BASE}"},
         lambda: {"user_base_dn": f"ou=no-such-people,{_BASE}"},
         lambda: {"user_filter": "(|(uid={username})(objectClass=inetOrgPerson))"},
+        lambda: {"group_name_attribute": "description"},  # no group here has one
     ],
-    ids=["down", "cannot-bind", "group-search-fails", "user-search-fails", "ambiguous-user"],
+    ids=[
+        "down",
+        "cannot-bind",
+        "group-search-fails",
+        "user-search-fails",
+        "ambiguous-user",
+        "group-without-a-name",
+    ],
 )
 async def test_a_directory_that_cannot_answer_refuses_the_request_by_name(idp, fault):
     answer = await _asks(idp, "alice", _auth_config(**fault()))
     assert answer.status_code == 503, answer.text
-    assert answer.json()["detail"] == (
-        "the directory that says what this account holds could not be asked; try again"
-    )
+    assert answer.json()["detail"] == DIRECTORY_NOT_ASKED
