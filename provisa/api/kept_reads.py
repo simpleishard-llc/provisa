@@ -52,8 +52,9 @@ class Reader(Protocol):
         """Runs the statement with ``job``'s values, and hands ``job`` the statement's text."""
         ...
 
-    def no_connection(self, wait_s: float) -> BaseException:
-        """What the source's pool tells a borrower that waited ``wait_s`` for a connection."""
+    def no_connection(self, wait_s: float) -> BaseException | None:
+        """What the source's pool tells a borrower that waited ``wait_s`` for a connection; None
+        when the request's deadline ended that wait (``sync_pool.cut_by_deadline``)."""
         ...
 
 
@@ -354,13 +355,17 @@ def run_by_python(driver: Any) -> bool:
 def untaken(job: Any, wait_s: float) -> None:  # noqa: ANN401 -- http_graphql.Job
     """A run no thread of its line took in ``wait_s``, as long as its source's pool has a borrower
     wait for a connection: its request raises what the pool raises at such a borrower
-    (``Reader.no_connection``), as Python's own path does (REQ-2404)."""
+    (``Reader.no_connection``), as Python's own path does (REQ-2404), and is timed out when its
+    deadline ended the wait."""
     read: Reader = job.reader
     try:
         error = read.no_connection(wait_s)
     except Exception as exc:  # noqa: BLE001 -- what failed in saying it is what the request raises
         error = exc
-    job.raised(str(error), error)
+    if error is None:
+        job.expired()
+    else:
+        job.raised(str(error), error)
 
 
 class Unwritten(Exception):  # noqa: N818 -- what it says, not an error's name
@@ -397,8 +402,8 @@ def now(call: Any) -> Any:  # noqa: ANN401 -- a driver's coroutine, and what it 
 def timed_out(deadline: Any, exc: Exception) -> bool:  # noqa: ANN401 -- request_deadline.Deadline
     """Whether a run's failure is its request's timeout, as Python's own path tells
     (``endpoint._answer_error``): its client left, or a timeout once its deadline has passed. Any
-    other failure is the read's, however late: a pool whose wait for a connection the deadline
-    bounds says none was returned as it passes (``BlockingPool.getconn``). A failure to write the
+    other failure is the read's, however late: a wait for a connection that the pool's own limit
+    ended is, and one the deadline ended is a timeout already (``sync_pool.Wait``). A failure to write the
     rows read is told by what failed: the deadline's own raise while a batch is written
     (``Deadline._at_expiry``) is the request's timeout there too (``_StreamedField.rows``)."""
     failed = exc.__cause__ if isinstance(exc, Unwritten) else exc

@@ -590,8 +590,9 @@ def test_a_kept_read_whose_deadline_ends_its_wait_for_a_connection_is_answered_a
 ):
     """Every connection of the source's pool is held by a read with time to spare, and a read of
     a role with less time than the pool's wait asks for one. On Python's own path the pool waits
-    for one as long as the read has (``BlockingPool.getconn``) and says none was returned. A kept
-    read is answered the same, whether the holders are Python's (its run is taken, and waits for
+    for one as long as the read has, and the read is answered as its timeout, naming the role's
+    setting: its deadline ended the wait, not the pool's limit (``sync_pool.Wait``). A kept read
+    is answered the same, whether the holders are Python's (its run is taken, and waits for
     a connection) or kept themselves (its run waits to be taken)."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -624,6 +625,8 @@ def test_a_kept_read_whose_deadline_ends_its_wait_for_a_connection_is_answered_a
 
         pythons, pythons_took = hurried(**_PYTHONS)
         kept, kept_took = hurried()
+        assert pythons.status == 504, pythons
+        assert b"max_query_time_ms" in pythons.body, pythons
         # Each ends with its role's time, not the pool's wait.
         assert pythons_took < 6, pythons_took
         assert kept_took < 6, kept_took
