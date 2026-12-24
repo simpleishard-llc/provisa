@@ -16,6 +16,10 @@ the profiler's router and others). In the product there is one, so they hold it.
 holding the stand-in for good: the replacement is undone, the module's own name for it is not. Every
 later test then sets the process's state and the module reads another one. So the test that leaves
 one bound fails, by name.
+
+The admin modules take ``schema_helpers._get_pool`` at import the same way (``schema_query``,
+``schema_mutation``), and it reads the process's state on every call. A test that replaces it and is
+the first to import one of them leaves that module reading the test's own database.
 """
 
 from __future__ import annotations
@@ -46,17 +50,42 @@ def give_back_the_state() -> list[str]:
     return sorted(left)
 
 
+def give_back_the_pool() -> list[str]:
+    """The product modules whose ``_get_pool`` is no product function but a test's stand-in, each
+    given ``schema_helpers``' own here."""
+    left = [
+        name
+        for name, module in list(sys.modules.items())
+        if name.startswith("provisa.")
+        and vars(module).get("_get_pool") is not None
+        and not vars(module)["_get_pool"].__module__.startswith("provisa.")
+    ]
+    if left:
+        from provisa.api.admin import schema_helpers
+
+        for name in left:
+            setattr(sys.modules[name], "_get_pool", schema_helpers._get_pool)
+    return sorted(left)
+
+
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object]:
     """After every fixture's own teardown, ``monkeypatch``'s included: what is still replaced then
     stays replaced. A fixture's teardown would run before some of them."""
     result = yield
     left = give_back_the_state()
+    pools = give_back_the_pool()
     if left:
         pytest.fail(
             f"{item.nodeid} left {', '.join(left)} bound to its stand-in for provisa.api.app.state. "
             "Import the module before replacing the state, and give it the stand-in too "
             '(monkeypatch.setattr(module, "state", ...)).',
+            pytrace=False,
+        )
+    if pools:
+        pytest.fail(
+            f"{item.nodeid} left {', '.join(pools)} bound to its stand-in for _get_pool. Set "
+            "provisa.api.app.state.model_db, which the real one reads, in place of replacing it.",
             pytrace=False,
         )
     return result
