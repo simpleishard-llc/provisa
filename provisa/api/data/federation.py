@@ -32,7 +32,7 @@ rewritten into an ordinary query of that type's table, filtered to the represent
 selecting what the router asked of the type. A representation whose row, type or key the caller
 cannot see resolves to null; so does one whose key the caller reads masked, for no condition may
 read the value under a mask. A caller acting as several roles may read a key masked on some rows and
-in clear on others: the rows read in clear are the ones asked (``sql_where.InClear``).
+in clear on others: the rows read in clear are the ones asked (``compiler.in_clear``).
 """
 
 # Requirements: REQ-259
@@ -88,12 +88,13 @@ from provisa.api.data.graphql_http import GraphQLDocumentError
 from provisa.api.errors import ApiError
 from provisa.api.role_surface import RoleSurface, RoleSurfaceUnbuilt, role_surface
 from provisa.compiler.federation import build_federation_schema, generate_federation_sdl
+from provisa.compiler.in_clear import InClear
 from provisa.compiler.parser import (
     GraphQLValidationError,
     coerce_variable_defaults,
     parse_query,
 )
-from provisa.compiler.sql_where import InClear, text_cast
+from provisa.compiler.sql_where import text_cast
 from provisa.core.models import FederationConfig
 from provisa.security.masking import MaskingRule, bars_conditions
 from provisa.security.rights import ListedOnly, MissingDomainCapability

@@ -17,17 +17,20 @@ row by row: the rows read in clear are kept. Governance answers it from the real
 from __future__ import annotations
 
 import itertools
+from types import SimpleNamespace
 
 import duckdb
 import pytest
 import sqlglot
 from sqlglot import exp
 
+from provisa.compiler.in_clear import IN_CLEAR, InClear, clear_name, in_clear
 from provisa.compiler.params import ParamCollector
 from provisa.compiler.sql_nodes import col
-from provisa.compiler.sql_where import IN_CLEAR, InClear, _compile_where, in_clear
+from provisa.compiler.sql_where import _compile_where
 from provisa.compiler.stage2 import apply_governance
 from provisa.core.domain_policy import KEY_MARK, is_trusted_mark, without_key_marks
+from provisa.mv.view_read import semantic_trees
 from tests.unit.test_member_reads_statement_text import (
     _ASIA,
     _CONSTANT,
@@ -121,6 +124,32 @@ def test_a_star_beside_the_condition_shows_no_column_of_it():
     assert sqlglot.parse_one(governed, read="postgres").named_selects == ["code", "region", "n"]
 
 
+# --- a view, which its own SQL replaces before the statement is governed -------------------------
+
+
+def _through_view(members, body: str) -> str:
+    gov = _gov(*members)
+    # The rules are the view's own: its input is read by nobody's.
+    gov.table_map = {"v": 1, "public.v": 1, "t": 2, "public.t": 2}
+    gov.full_names = {1: ("public", "v"), 2: ("public", "t")}
+    gov.all_columns[2] = gov.all_columns[1]
+    gov.visible_columns[2] = None
+    state = SimpleNamespace(mv_registry={}, tables=[], role_build_inputs={"withdrawn_tables": []})
+    tree = _asking("code IN ('E-1', 'U-1', 'XX')")
+    tree.find(exp.Table).set("this", exp.to_identifier("v"))
+    trees = semantic_trees(tree, {"public.v": body}, state, gov)
+    assert trees is not None
+    return apply_governance(trees[0], gov)
+
+
+@pytest.mark.parametrize("members", itertools.permutations([_US, _EU, _ASIA]))
+@pytest.mark.parametrize(
+    "body", ["SELECT code, region, n FROM public.t", "SELECT * FROM public.t WHERE n < 100"]
+)
+def test_only_the_rows_of_a_view_read_in_clear_are_kept(members, body):
+    assert _rows(_through_view(members, body)) == [("E-1", 3), ("XX", 4)]
+
+
 # --- no client's -------------------------------------------------------------------------------
 
 
@@ -161,6 +190,6 @@ def test_the_plain_mark_asks_nothing(value):
 )
 def test_no_statement_names_the_column_that_answers_it(sql):
     # Even one that had learnt this process's mark.
-    named = sqlglot.parse_one(sql.format(f"{KEY_MARK}clear__code"), read="postgres")
+    named = sqlglot.parse_one(sql.format(clear_name("code")), read="postgres")
     with pytest.raises(PermissionError, match="V00[38]"):
         apply_governance(named, _gov(_US, _EU))

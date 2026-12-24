@@ -39,6 +39,7 @@ from __future__ import annotations
 import functools
 import hashlib
 from collections.abc import Collection, Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -162,9 +163,16 @@ def build_of(view: str, state: Any) -> "MVDefinition | None":
     return mv if mv is not None and mv.view == view else None
 
 
-def _with_own_rules(view: str, body: str, gov: "GovernanceContext") -> "str | exp.Expr":
+def _with_own_rules(
+    view: str,
+    body: str,
+    gov: "GovernanceContext",
+    asked: Mapping[int, "Collection[str]"] = MappingProxyType({}),
+) -> "str | exp.Expr":
     """``body`` under the rules declared on the view's own table (its row filter, masks and
-    column visibility), when it has any."""
+    column visibility), when it has any. ``asked``: the columns of each view the statement asks
+    whether a row reads in clear, by table id, whose answers the body carries (REQ-259)."""
+    from provisa.compiler.in_clear import carried_columns  # noqa: PLC0415
     from provisa.compiler.sql_validator import served_columns  # noqa: PLC0415
     from provisa.compiler.stage2 import govern_fragment  # noqa: PLC0415
     from sqlglot import exp  # noqa: PLC0415
@@ -185,11 +193,13 @@ def _with_own_rules(view: str, body: str, gov: "GovernanceContext") -> "str | ex
     # clear (REQ-2201).
     if named == view and not served_columns(table_id, gov):
         raise PermissionError(f"[V003] No column of {view_table(view)!r} is visible to this role")
-    if not narrowed(table_id, gov):
+    if not narrowed(table_id, gov) and table_id not in asked:
         return body
     # A view's name may be a reserved word (the Class "order"), and the fragment's alias is it.
     relation = _view_relation(named)
-    own = govern_fragment(exp.select("*").from_(relation), gov)
+    own = govern_fragment(
+        exp.select("*", *carried_columns(asked.get(table_id, ()))).from_(relation), gov
+    )
     # The fragment reads only this view, by the name chosen here: bare, it is this view; under a
     # catalog, the derived source's (_qualified_view_name).
     if relation.catalog:
@@ -490,6 +500,8 @@ def semantic_trees(
     own log, which is no relation a reader could name. A view another region keeps is not: it is
     read from its copy there, its inputs are not read here, and its own rules are what a reader
     is held to (REQ-1921) -- it stays the registered table it is in both."""
+    from provisa.compiler.in_clear import asked_of, read_carried  # noqa: PLC0415
+    from provisa.compiler.stage2 import view_table_id  # noqa: PLC0415
     from provisa.compiler.view_expand import expanded_statement  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
@@ -506,19 +518,24 @@ def semantic_trees(
     owned = _owned_reads(state)
     home_copies = {view for view in read if _home_copy(view, state) or view in owned}
     bodies: dict[str, str | exp.Expr] = {}
+    # REQ-259: which rows of a view read a column in clear, its own governed body answers.
+    asked = asked_of(tree, gov)
     for view, view_sql in _views_read_here(tree, definitions, home_copies, names).items():
         require_inputs_in_service(view_sql, state)
         require_inputs_registered(view_sql, commands, gov)
         if not _answered_after_governance(view, view_sql_map, state, gov):
             require_inputs_reached(view_sql, gov)
-            bodies[view] = _with_own_rules(view, view_sql, gov)
+            bodies[view] = _with_own_rules(view, view_sql, gov, asked)
     # Every view marked where it is expanded, in the statement governed and the one validated:
     # governance reads a marked body as the administrator's (REQ-039: its select lists are judged
     # against the reader, its other clauses may read what the reader is not served) and removes
     # the marks; the guard reads each as the view it is (provisa.compiler.join_guard).
     # Each expansion changes the tree it is given in place: the statement's own is read, never
     # changed (REQ-913), so each is given a copy.
-    marked = expanded_statement(tree.copy(), bodies, mark=True, views=definitions, names=names)
+    statement = tree.copy()
+    if asked:
+        read_carried(statement, gov, (view_table_id(view, gov.table_map) for view in bodies))
+    marked = expanded_statement(statement, bodies, mark=True, views=definitions, names=names)
     governed = tree if marked is None else marked
     judged = {view: body for view, body in definitions.items() if view not in home_copies}
     validated = expanded_statement(

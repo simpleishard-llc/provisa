@@ -21,6 +21,8 @@ the order from Provisa's ``_entities``. Its ``subjects`` are orders and badges i
 router fetches both in one batch; ``partner`` reads a badge's key masked. Two users ask, in different roles: ``partner`` reads no
 ``eu`` order, reads ``customer`` as ``***`` and sees neither ``internal_note`` nor the ``payouts``
 table; ``auditor`` reads no order under 200, reads ``customer`` as ``[held]`` and sees both.
+Others act as two or three roles at once, each reading the keys of ``permits`` its own way: one in
+clear, one masked, one not at all, on the rows of its own region.
 
 Everything here is the ``test`` instance: a Postgres this module starts on a leased port (the
 source, the engine and the control plane), an isolated Provisa server, the reviews subgraph in
@@ -31,6 +33,7 @@ at the end."""
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -50,6 +53,16 @@ from tests import source_login
 pytestmark = [pytest.mark.integration]
 
 _PUBLISHER, _PARTNER, _AUDITOR = "publisher", "partner", "auditor"
+_CLERK, _AGENT, _ARCHIVIST, _BARE = "clerk", "agent", "archivist", "bare"
+_ROLES = (_PUBLISHER, _PARTNER, _AUDITOR, _CLERK, _AGENT, _ARCHIVIST)
+# A user acting as several roles, in every order they can be given in.
+_HELD = {
+    "-".join(held): list(held)
+    for some in (2, 3)
+    for held in itertools.permutations((_CLERK, _AGENT, _ARCHIVIST), some)
+    if _CLERK in held and _AGENT in held
+}
+_USERS = {**{role: [role] for role in (*_ROLES, _BARE)}, **_HELD}
 _PASSWORD = "apollo-subgraph-password"
 _AUTH = {
     "provider": "simple",
@@ -59,17 +72,17 @@ _AUTH = {
     # A user's token names their role, and nothing else of the request does.
     "role_mapping": [
         {"type": "contains", "claim": "roles", "value": role, "role": role}
-        for role in (_PUBLISHER, _PARTNER, _AUDITOR)
+        for role in (*_ROLES, _BARE)
     ],
     "simple": {
-        # One user per role, each named as the role is.
+        # One user per role, each named as the role is, and one per _HELD.
         "users": [
             {
-                "username": role,
+                "username": user,
                 "password_hash": bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt(4)).decode(),
-                "roles": [role],
+                "roles": roles,
             }
-            for role in (_PUBLISHER, _PARTNER, _AUDITOR)
+            for user, roles in _USERS.items()
         ]
     },
 }
@@ -87,6 +100,15 @@ _ORDERS = [
 _REVIEWS = [("fast", 1), ("late", 2), ("fine", 3)]
 # code, label
 _BADGES = [("B-1", "gold"), ("B-2", "silver")]
+# code, region, seq: the clerk's rows are us, the agent's eu, the archivist's asia
+_PERMITS = [
+    ("U-1", "us", 1),
+    ("U-2", "us", 2),
+    ("E-1", "eu", 3),
+    ("XX", "eu", 4),  # a real key that is the clerk's mask's own text
+    ("A-1", "asia", 5),
+]
+_FLAG_KEY, _UUID_KEY = True, "0b6f1e0e-0000-4000-8000-00000000000a"
 
 # On Linux (CI) the containers share the host's network, so they reach the servers this module
 # binds on loopback directly; Docker Desktop reaches the host's loopback as host.docker.internal.
@@ -143,7 +165,18 @@ class _Postgres:
             conn.execute("CREATE TABLE public.payouts (id integer PRIMARY KEY, total integer)")
             conn.execute("INSERT INTO public.payouts VALUES (7, 70)")
             conn.execute("CREATE TABLE public.badges (code varchar PRIMARY KEY, label varchar)")
+            for table, key in (("permits", "code"), ("slots", "code, seq")):
+                conn.execute(
+                    f"CREATE TABLE public.{table} (code varchar, region varchar, seq integer,"
+                    f" PRIMARY KEY ({key}))"
+                )
+            conn.execute("CREATE TABLE public.flags (up boolean PRIMARY KEY, label varchar)")
+            conn.execute("CREATE TABLE public.parcels (ref uuid PRIMARY KEY, label varchar)")
+            conn.execute("INSERT INTO public.flags VALUES (%s, 'up')", (_FLAG_KEY,))
+            conn.execute("INSERT INTO public.parcels VALUES (%s, 'box')", (_UUID_KEY,))
             with conn.cursor() as cur:
+                for table in ("permits", "slots"):
+                    cur.executemany(f"INSERT INTO public.{table} VALUES (%s, %s, %s)", _PERMITS)
                 cur.executemany("INSERT INTO public.orders VALUES (%s, %s, %s, %s, %s)", _ORDERS)
                 cur.executemany("INSERT INTO public.badges VALUES (%s, %s)", _BADGES)
 
@@ -161,26 +194,60 @@ def postgres():
         pg.stop()
 
 
+def _keyed_table(name: str, *columns: dict, **entry) -> dict:
+    return {
+        **{"source_id": "fed-pg", "domain_id": "sales", "schema": "public", "table": name},
+        **entry,
+        "columns": list(columns),
+    }
+
+
+def _column(name: str, data_type: str, **more) -> dict:
+    return {"name": name, "data_type": data_type, "visible_to": ["org_admin", *_ROLES], **more}
+
+
+def _permits(name: str, composite: bool = False, **entry) -> dict:
+    """A table the clerk reads the key of masked, the agent in clear, the archivist not at all."""
+    code = _column(
+        "code",
+        "varchar",
+        is_primary_key=True,
+        masks=[
+            {"to": [_CLERK], "mask": {"type": "constant", "value": "XX"}},
+            {"mask": None},
+        ],
+    )
+    code["visible_to"] = [r for r in code["visible_to"] if r != _ARCHIVIST]
+    seq = _column("seq", "integer", **({"is_primary_key": True} if composite else {}))
+    return _keyed_table(name, code, _column("region", "varchar"), seq, **entry)
+
+
+_KEYED = {"permits": False, "slots": True, "permit_view": False}  # name -> has a composite key
+
+
 @pytest.fixture(scope="module")
 def provisa(postgres, tmp_path_factory):
     from tests.integration.isolated_server import IsolatedServer
 
-    every = ["org_admin", _PUBLISHER, _PARTNER, _AUDITOR]
+    every = ["org_admin", *_ROLES]
     unrestricted = ["org_admin", _PUBLISHER, _AUDITOR]
     cfg = {
         "federation_engine": "pg",
         "naming": {"convention": "snake", "domain_prefix": False, "rules": []},
         "cache": {"enabled": False},
-        "domains": [{"id": "sales", "description": "Apollo subgraph e2e"}],
+        "domains": [
+            {"id": "sales", "description": "Apollo subgraph e2e"},
+            {"id": "empty", "description": "No table is in it."},
+        ],
         # org_admin is the reserved administrative role (REQ-1349): not declared.
         "roles": [
             {
                 "id": role,
                 "description": "Apollo subgraph e2e role.",
                 "capabilities": ["query_development"],
-                "domain_access": ["*"],
+                "domain_access": ["empty"] if role == _BARE else ["*"],
             }
-            for role in (_PUBLISHER, _PARTNER, _AUDITOR)
+            for role in (*_ROLES, _BARE)
         ],
         "sources": [
             {
@@ -255,6 +322,24 @@ def provisa(postgres, tmp_path_factory):
                     {"name": "label", "data_type": "varchar", "visible_to": every},
                 ],
             },
+            _permits("permits"),
+            _permits("slots", composite=True),
+            _permits(
+                "permit_view",
+                source_id="__derived__",
+                schema="views",
+                view_sql='SELECT "code", "region", "seq" FROM "slots"',
+            ),
+            _keyed_table(
+                "flags",
+                _column("up", "boolean", is_primary_key=True),
+                _column("label", "varchar"),
+            ),
+            _keyed_table(
+                "parcels",
+                _column("ref", "uuid", is_primary_key=True),
+                _column("label", "varchar"),
+            ),
         ],
         "rls_rules": [
             {
@@ -269,6 +354,16 @@ def provisa(postgres, tmp_path_factory):
                 "role_id": _AUDITOR,
                 "filter": "amount >= 200",
             },
+            *(
+                {
+                    "description": f"The {role} reads the {region} rows of {table}.",
+                    "table_id": table,
+                    "role_id": role,
+                    "filter": f"region = '{region}'",
+                }
+                for table in ("permits", "slots", "permit_view")
+                for role, region in ((_CLERK, "us"), (_AGENT, "eu"), (_ARCHIVIST, "asia"))
+            ),
         ],
         "federation": {"enabled": True, "sdl_role": _PUBLISHER, "subgraph_name": "orders"},
     }
@@ -300,7 +395,7 @@ def provisa(postgres, tmp_path_factory):
 def tokens(provisa) -> dict[str, dict[str, str]]:
     """Each user's ``Authorization`` header, signed in as any client signs in."""
     held = {}
-    for user in (_PUBLISHER, _PARTNER, _AUDITOR):
+    for user in _USERS:
         resp = httpx.post(
             f"{provisa.base_url}/auth/login",
             json={"username": user, "password": _PASSWORD},
@@ -338,6 +433,14 @@ def _entity(sdl: str, root_field: str, key: str) -> tuple[str, str]:
     assert match, f'{type_name} has no @key(fields: "{key}")'
     (key_type,) = re.findall(rf"^\s+{key}: (\S+)$", match.group(1), re.M)
     return type_name, key_type
+
+
+def _entity_named(sdl: str, root_field: str, key: str) -> tuple[str, str]:
+    """:func:`_entity` for a key of one column or several: its type's name and its key."""
+    root = re.search(rf"^  {root_field}(?:\(.*?\))?: \[(\w+)!\]", sdl, re.M | re.S)
+    assert root, sdl[-4000:]
+    assert f'type {root.group(1)} @key(fields: "{key}")' in sdl, sdl[-4000:]
+    return root.group(1), key
 
 
 @pytest.fixture(scope="module")
@@ -648,6 +751,74 @@ def test_an_entity_whose_key_the_caller_reads_masked_is_null_beside_the_rest(
     assert resp.status_code == 200, resp.text
     found = resp.json()["data"]["_entities"]
     assert (found[0]["region"], found[1]["label"], found[2:]) == ("us", "gold", [None, None])
+
+
+def _entities(provisa, headers: dict, type_name: str, selected: str, reps: list[dict]):
+    query = (
+        "query ($r: [_Any!]!) { _entities(representations: $r) {"
+        f" ... on {type_name} {{ {selected} }} }} }}"
+    )
+    named = [{"__typename": type_name, **rep} for rep in reps]
+    resp = _graphql(provisa, headers, query, {"r": named})
+    assert resp.status_code == 200, resp.text
+    return resp.json()["data"]["_entities"]
+
+
+@pytest.mark.parametrize("user", list(_HELD))
+@pytest.mark.parametrize("table", list(_KEYED))
+def test_a_key_masked_on_some_rows_answers_the_rows_read_in_clear(
+    provisa, tokens, provisa_sdl, table, user
+):
+    key = "code seq" if _KEYED[table] else "code"
+    type_name, _ = _entity_named(provisa_sdl, table, key)
+
+    def asked(*codes: str) -> list:
+        seqs = {code: seq for code, _, seq in _PERMITS}
+        reps = [{"code": c, **({"seq": seqs[c]} if _KEYED[table] else {})} for c in codes]
+        found = _entities(provisa, tokens[user], type_name, "code region seq", reps)
+        return [row and (row["code"], row["region"], row["seq"]) for row in found]
+
+    plain = f"{{ {table}(order_by: [{{seq: asc}}]) {{ code region seq }} }}"
+
+    def rows() -> list:
+        body = _graphql(provisa, tokens[user], plain).json()
+        assert "errors" not in body, body
+        return [row["code"] for row in body["data"][table]]
+
+    # Its own reading of the table: the clerk's rows masked, the archivist's with no key.
+    own = ["XX", "XX", "E-1", "XX"] + ([None] if _ARCHIVIST in _HELD[user] else [])
+    assert rows() == own
+    clear, text = ("E-1", "eu", 3), ("XX", "eu", 4)
+    assert asked("E-1") == [clear]
+    # The mask's own text is the key of the one row that holds it, and no masked row's.
+    assert asked("XX") == [text]
+    assert asked("E-1", "XX") == [clear, text]
+    assert asked("XX", "E-1") == [text, clear]
+    # A masked row, and one with no key served, are no answer, and take no other's place.
+    assert asked("U-1", "U-2", "A-1", "E-1", "XX") == [None, None, None, clear, text]
+    assert rows() == own  # and an ordinary read is none of that
+
+
+def test_a_boolean_and_a_uuid_key(provisa, tokens, provisa_sdl):
+    flag, _ = _entity(provisa_sdl, "flags", "up")
+    found = _entities(provisa, tokens[_PARTNER], flag, "label", [{"up": True}, {"up": False}])
+    assert [row and row["label"] for row in found] == ["up", None]
+    parcel, _ = _entity(provisa_sdl, "parcels", "ref")
+    (found,) = _entities(provisa, tokens[_PARTNER], parcel, "label", [{"ref": _UUID_KEY}])
+    assert found["label"] == "box"
+    query = "query ($r: [_Any!]!) { _entities(representations: $r) { __typename } }"
+    for type_name, bad in ((flag, {"up": "yes"}), (parcel, {"ref": "zz"})):
+        reps = {"r": [{"__typename": type_name, **bad}]}
+        resp = _graphql(provisa, tokens[_PARTNER], query, reps)
+        assert resp.status_code < 500, resp.text
+        assert "Representation 0" in resp.text, resp.text
+
+
+def test_typename_under_an_alias(provisa, tokens, order_type):
+    (found,) = _entities(
+        provisa, tokens[_PARTNER], order_type[0], "t: __typename region", [{"id": 1}]
+    )
+    assert (found["t"], found["region"]) == (order_type[0], "us")
 
 
 def test_a_directives_missing_variable_is_the_clients_error(provisa, tokens):

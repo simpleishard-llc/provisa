@@ -43,8 +43,8 @@ from provisa.api.data import federation as fed_mod
 from provisa.api.data.graphql_http import GraphQLDocumentError
 from provisa.api.errors import ApiError
 from provisa.api.role_surface import LazySurface, RoleSurface
+from provisa.compiler.in_clear import InClear
 from provisa.compiler.rls import HIDDEN, PLAIN, MemberReads, RLSContext
-from provisa.compiler.sql_where import InClear
 from provisa.core.models import FederationConfig
 from provisa.security.masking import MaskingRule, MaskType
 
