@@ -334,13 +334,15 @@ class _Scope:
     read by, and those of the statement around it. ``sure``: every engine reads a name here before
     it looks around the statement. ``merges``: a join makes one column of two. ``named``: the keys
     its own select items are named by, which some engines read too, each with what the items of that
-    name derive from; None for one no item before the one being read has."""
+    name derive from; None for one no item before the one being read has. ``unnamed``: what its
+    items whose names are not known derive from, once every item is read."""
 
     items: tuple[tuple[str, _Relation], ...]
     outer: _Scope | None = None
     sure: bool = True
     merges: bool = False
     named: Mapping[str, Lineage | None] = field(default_factory=dict)
+    unnamed: Lineage = frozenset()
 
     def around(self) -> Iterator[_Scope]:
         scope: _Scope | None = self
@@ -423,6 +425,8 @@ class _Lineage:
                 scope = replace(scope, named=_named_too(scope.named, found))
                 outputs += found.outputs
                 ordered = ordered and found.told
+            unnamed = _NOTHING.union(*(o.lineage for o in outputs if o.any_name or not o.certain))
+            scope = replace(scope, unnamed=unnamed)
             for clause in ("where", "having"):
                 if (condition := query.args.get(clause)) is not None:
                     self.chosen |= self._tested(condition, scope, ctes)
@@ -807,14 +811,21 @@ class _Lineage:
         grouped = isinstance(column.find_ancestor(exp.Having, exp.Query), exp.Having)
         over = column.find_ancestor(exp.AggFunc, exp.Filter, exp.Having)
         if column.table and grouped and isinstance(over, (exp.AggFunc, exp.Filter)):
-            scope = replace(scope, named={})
-        item = None if column.table else scope.named.get(_key(column.name))
+            return self._column(column, replace(scope, named={}))
+        table = _key(column.table)
+        here = any(
+            self._find(relation, column)[1] for name, relation in scope.items if table in ("", name)
+        )
+        maybe = _NOTHING  # an item whose name only the engine knows
+        if table in ("", ITEMS_NAME) and not here:
+            maybe = _NOTHING.union(*(around.unnamed for around in scope.around()))
+        item = None if table else scope.named.get(_key(column.name))
         if item is None:
-            return self._column(column, scope)
-        if any(self._find(relation, column)[1] for _, relation in scope.items):
+            return self._column(column, scope) | maybe
+        if here:
             return self._column(column, scope) | (item if grouped else _NOTHING)
         held = (self._find(r, column)[0] for around in scope.around() for _, r in around.items)
-        return item.union(*(h for h in held if h is not None))
+        return item.union(maybe, *(h for h in held if h is not None))
 
     def _tested(
         self,
@@ -1459,9 +1470,10 @@ def reader_rows(
     for table_id, column in sorted(
         with_inputs(rows_chosen_by(*read_by, joined_by=lambda c: approved_join_key(c, gov)))
     ):
-        # The stored rows were chosen by its values, which no mask on a read takes back.
+        # The rows were chosen as they were stored, by the column itself and by no fake of it. A
+        # name shown by its source is judged with the rows it is stored in (REQ-2281).
         entry = gov.masking_rules.get((table_id, column))
-        if entry and entry[0].mask_type != MaskType.fake and not withholds(entry[0]):
+        if entry and not withholds(entry[0]):
             raise PermissionError(
                 f"[V005] Column {column!r} is masked and may not appear in a WHERE or HAVING "
                 f"clause of view {view!r}"

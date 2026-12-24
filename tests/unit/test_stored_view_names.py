@@ -27,7 +27,7 @@ from sqlglot import exp
 
 import provisa.api.app as app_mod
 from provisa.codesource.columns_fold import _INPUT
-from provisa.compiler import stage2
+from provisa.compiler import sql_validator, stage2
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext, as_rule
@@ -36,6 +36,7 @@ from provisa.compiler.stage2 import GovernanceContext
 from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.compiler.view_expand import parsed_view
 from provisa.core import region_admin
+from provisa.fakes import digest
 from provisa.mv import governed_build, transform_view_rules
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
@@ -1452,6 +1453,10 @@ _BY_TITLE = {
         "GROUP BY p.id HAVING max(p.t) LIKE 'raw%'",
     ],
     "duckdb": [
+        "SELECT alias.id, q.k AS a FROM (SELECT key AS id, note AS x_title FROM s.other) alias, "
+        "LATERAL (SELECT COLUMNS(d.*) AS 'x_\\0', 'x' AS k "
+        f"FROM {_COLUMNS_UNNESTED} alias, (SELECT title FROM s.dept) d "
+        "WHERE alias.x_title LIKE 'raw%') q",
         "SELECT d.title AS note, d.id, 'x' AS a FROM s.dept d WHERE note LIKE '%title%'",
     ],
 }
@@ -1530,3 +1535,47 @@ async def test_the_engine_reads_a_name_the_item_is_not_known_to_have(engine, mon
     stored = await view.build(run)
     assert set(await view.read(run, stored)) == {("raw-title",)}
     assert set(await view.read(run, stored, masked=("title",))) == {("MASK",)}
+
+
+@pytest.mark.asyncio
+async def test_the_rows_of_a_stored_view_are_chosen_by_no_fake(engine, monkeypatch):
+    """A condition of a statement reads the fake; the rows of a stored view were chosen by the
+    column itself."""
+    monkeypatch.setattr(digest, "platform_key", lambda: b"k" * 32)
+    rule = MaskingRule(mask_type=MaskType.fake, fake="name()")
+    view = _View(monkeypatch, "no alias", _BY_TITLE["both"][0], history=True)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    kept = view.state
+
+    def state(**rights):
+        st = kept(**rights)
+        st.masking_rules = {(_DEPT, _READER): {"title": (rule, "varchar")}}
+        return st
+
+    view.state = state
+    with pytest.raises(PermissionError, match="V005"):
+        await view.read(run, stored)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("more, refused", [("", False), (" AND d.title LIKE 'n%'", True)])
+async def test_the_key_of_a_relationship_relates_the_rows_of_a_stored_view(
+    engine, monkeypatch, more, refused
+):
+    definition = (
+        "SELECT o.key AS id, 'x' AS a FROM s.other o WHERE EXISTS "
+        f"(SELECT 1 FROM s.dept d WHERE d.title = o.note{more})"
+    )
+    keys = {(_DEPT, _OTHER, "title", "note"), (_OTHER, _DEPT, "note", "title")}
+    view = _View(monkeypatch, "no alias", definition, history=True)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    with pytest.raises(PermissionError, match="V005"):  # no relationship is registered
+        await view.read(run, stored, masked=("title",))
+    monkeypatch.setattr(sql_validator, "approved_joins", lambda _ctx: set(keys))
+    if refused:
+        with pytest.raises(PermissionError, match="V005"):
+            await view.read(run, stored, masked=("title",))
+    else:
+        assert await view.read(run, stored, masked=("title",)) == []
