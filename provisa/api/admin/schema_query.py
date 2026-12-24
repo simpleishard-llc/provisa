@@ -3797,12 +3797,16 @@ async def _introspect_available_columns(
     # column. Removed rather than patched: "files" now falls through to the same generic
     # _source_for_introspection + introspect_columns path below that sharepoint/splunk already
     # use correctly, instead of maintaining a second, divergent construction of the same call.
-    if schema_name == "openapi" and await _ensure_openapi_spec(source_id):
+    # An OpenAPI source's tables are its spec's operations under any schema name: a configuration
+    # may name another than the "openapi" the picker offers, and spell the operation in snake case.
+    if "openapi" in (source_type, schema_name) and await _ensure_openapi_spec(source_id):
         from provisa.api.admin.introspect import openapi_parameter_columns
+        from provisa.api_source.openapi_endpoint import normalize_op_id
         from provisa.openapi.register import _schema_to_columns
 
         queries = _spec_queries(source_id, state.openapi_specs[source_id]["spec"])
-        q = next((q for q in queries if q.operation_id == table_name), None)
+        wanted = normalize_op_id(table_name)
+        q = next((q for q in queries if normalize_op_id(q.operation_id) == wanted), None)
         if q is None:
             return []
         cols = _schema_to_columns(q.response_schema)
