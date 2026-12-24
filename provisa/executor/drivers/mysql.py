@@ -80,6 +80,7 @@ class MySQLDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
     generated_keys = "last_insert_id"  # REQ-2167
     #: REQ-913: PyMySQL's ``%s`` by occurrence; it %-formats a statement sent with values.
     bind_style = FORMAT
+    runs_kept_reads = True  # REQ-2404
 
     def __init__(self, require_ssl: bool = False) -> None:
         self._pool: BlockingPool[Any] | None = None

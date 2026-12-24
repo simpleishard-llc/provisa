@@ -30,6 +30,7 @@ import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { PanelSection } from "../../components/list/PanelBody";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { notifySuccess } from "../../lib/notifySuccess";
+import { domainToSqlName, toSnakeCase } from "../../naming";
 
 /** A materialized view's own default, in seconds (TableInput.mv_refresh_interval). */
 const REFRESH_SECONDS = 300;
@@ -47,7 +48,9 @@ function AdoptForm({
 }) {
   const { t } = useTranslation();
   const [domain, setDomain] = useState<string | null>(domains.length === 1 ? domains[0] : null);
-  const [name, setName] = useState("");
+  // Named after the entity whose records it holds, until the person names it otherwise. An entity's
+  // name is its term's, any words; the view's is letters, digits and underscores.
+  const [name, setName] = useState(`golden_${toSnakeCase(domainToSqlName(entity))}`);
   const [interval, setInterval] = useState<number | string>(REFRESH_SECONDS);
   const [problem, setProblem] = useState<string | null>(null);
   const required = useRequiredFields({ domain, name, interval });
