@@ -222,9 +222,12 @@ def test_a_group_whose_name_cannot_be_read_refuses(directory, call, values):
 # --- an answer that is slow or never comes --------------------------------------------------------
 
 
+_GIVES_UP = 8.0  # so a call that nothing ends fails its test rather than holding the run
+
+
 def _silent(directory: _Directory) -> Callable[[socket.socket], None]:
     def wait(_conn: socket.socket) -> None:
-        directory.stopped.wait(30)
+        directory.stopped.wait(_GIVES_UP)
 
     return wait
 
@@ -232,7 +235,8 @@ def _silent(directory: _Directory) -> Callable[[socket.socket], None]:
 def _dripping(directory: _Directory) -> Callable[[socket.socket], None]:
     def drip(conn: socket.socket) -> None:
         conn.sendall(b"\x30\x82\x0f\xa0")  # 4000 bytes to come
-        while not directory.stopped.wait(0.05):
+        until = time.monotonic() + _GIVES_UP
+        while time.monotonic() < until and not directory.stopped.wait(0.05):
             conn.sendall(b"\x00")
 
     return drip

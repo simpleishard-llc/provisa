@@ -19,6 +19,7 @@ asks a real one."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import time
 from datetime import timedelta
 from types import SimpleNamespace
@@ -625,7 +626,7 @@ def subscribing(ldap, idp, monkeypatch, tmp_path):
     from provisa.core.database import Database, create_engine_from_url
     from provisa.core.platform_state import sinks
     from provisa.core.schema_admin import running_sinks
-    from provisa.entitlements.runtime import entitlements_scope
+    from provisa.entitlements.runtime import bind_entitlements
     from provisa.subscriptions import owner as owner_mod
     from tests.unit import test_subscription_owner_bound as streams
 
@@ -648,8 +649,9 @@ def subscribing(ldap, idp, monkeypatch, tmp_path):
         request.state.identity = await _signs_in(
             idp, {"sub": "alice", "roles": ["analyst"]}, state.auth_config
         )
-        with entitlements_scope(request.state.identity):
-            return await streams._subscribe(state, ctx, request)
+        # As the middleware binds them, for as long as the response is sent.
+        bind_entitlements(request.state.identity)
+        return await streams._subscribe(state, ctx, request)
 
     return opened
 
@@ -664,7 +666,6 @@ async def test_a_running_stream_loses_a_list_the_directory_took_away(ldap, subsc
     async def tables() -> list[str]:
         return json.loads(str(await frames.__anext__()).removeprefix("data: "))["data"]["tables"]
 
-    # Read outside the request, as nothing the stream needs may be left in its context.
     assert await tables() == ["hr.pay", "sales.orders"]
     assert await tables() == ["hr.pay", "sales.orders"]
     ldap.groups["alice"].remove(_PAY)
@@ -689,13 +690,15 @@ async def test_a_running_sink_loses_a_list_the_directory_took_away(ldap, subscri
     producer.publish_rows = publish
     monkeypatch.setattr("provisa.kafka.sink.KafkaProducer", lambda **_k: producer)
     monkeypatch.setattr(
-        "provisa.core.connection_loop.spawn_long_lived", lambda c, *, name=None: spawned.append(c)
+        "provisa.core.connection_loop.spawn_long_lived",
+        lambda c, *, name=None: spawned.append((c, contextvars.copy_context())),
     )
     await subscribing("claims", {"x-provisa-sink": "kafka://broker1:9092/orders-topic"})
-    sink = asyncio.ensure_future(spawned[0])
-    assert await published.get() == ["hr.pay", "sales.orders"]
-    ldap.groups["alice"].remove(_PAY)
+    ((loop, context),) = spawned
+    sink = asyncio.get_running_loop().create_task(loop, context=context)
     async with asyncio.timeout(5):
+        assert await published.get() == ["hr.pay", "sales.orders"]
+        ldap.groups["alice"].remove(_PAY)
         while await published.get() != ["sales.orders"]:
             pass
     sink.cancel()
