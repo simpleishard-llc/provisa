@@ -29589,3 +29589,13 @@ Maintainer 2026-12-24: an agent may act on its own if the user grants approval i
 **Code:** —
 
 **Tests:** —
+
+### REQ-2472 · Chat UI {#REQ-2472}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-24: when Polly makes model changes she should always offer to undo them; the detail is the lead's (relates to [REQ-2114](#REQ-2114), [REQ-1543](#REQ-1543), [REQ-2471](#REQ-2471)). POLLY ALWAYS OFFERS TO UNDO HER MODEL CHANGES. (1) When a request of hers changed the model, her answer lists what changed and has an Undo button. One Undo takes back every model change of that request together, however many there were. The person may also ask for it in words, then or later in the conversation. (2) IT TAKES BACK HER CHANGES AND NOBODY ELSE'S. The commits her request made are remembered with the answer. Where the model has not moved since, it is the existing undo to the position before them ([REQ-1543](#REQ-1543)). Where others have changed the model since, only what her request changed is put back, through the same deploy path. Where someone has since changed the same object, nothing is undone and she says what changed and by whom. (3) The person needs the rights that making the change needed, no more. (4) After an undo the button becomes Redo, until the model changes again. (5) WHAT UNDO DOES NOT REACH IS SAID AND NOT IMPLIED: rows written to a source, stored data, credentials, grants of access and anything sent outside are not part of the model's history. Where a request did both, the button names what it takes back and her answer names what stays. A request that changed no model has no button. (6) Her tools no longer call a model change irreversible where undo brings it back. (7) An agent ([REQ-2465](#REQ-2465)), also one that acted by itself ([REQ-2471](#REQ-2471)), offers the same on the list of what it did.
+
+**Code:** —
+
+**Tests:** —
