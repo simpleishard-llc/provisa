@@ -237,8 +237,9 @@ jobs:
         with:
           phase: prime
 
-      # The stack script builds zaychik only when absent: primed here (a cache hit, or one build)
-      # and loaded, so Maven Central is not asked for it on every run.
+      # The stack script builds zaychik only when absent: primed here (pulled, or one build)
+      # and loaded, so Maven Central is not asked for it on every run. The image is public and
+      # pulled without a sign-in, so no push-token is given: only a warehouse leg reads a secret.
       - name: Prime the zaychik image
         if: matrix.engine == 'trino'
         uses: ./.github/actions/zaychik-image

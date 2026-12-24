@@ -71,8 +71,10 @@ from provisa.core.repositories import source as source_repo, table as table_repo
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
 from provisa.security.rights import ALL_DOMAINS
 from provisa.api.admin._logs_source import logs_notes
+from provisa.api.admin._metric_compile import MetricCheck, metric_refusal
 from provisa.api.admin._retired_objects import restore as restore_retired
 from provisa.api.admin._retired_objects import retired_name_result
+from provisa.compiler.metric_expand import MetricNotCompiled
 from provisa.core.repositories.key_size import KeyColumnUnsized
 from provisa.core.repositories.retirement import RetiredNameTaken
 from provisa.api.admin.types import (
@@ -360,14 +362,18 @@ async def _save_relationship_as_caller(
         # REQ-434/1531: out of domain queues a request, the same answer a missing right gets.
         return await _queue_creation_request(info, "relationship", input)
     _cross_domain = _tgt_row is not None and _tgt_row["domain_id"] != _src_row["domain_id"]
-    return await save_relationship(
-        input,
-        set_by=_writer_id(info),
-        changer=_changer(info),
-        needs_review=_cross_domain,
-        creating=creating,
-        proposed_kind=proposed_kind,
-    )
+    try:
+        return await save_relationship(
+            input,
+            set_by=_writer_id(info),
+            changer=_changer(info),
+            needs_review=_cross_domain,
+            creating=creating,
+            proposed_kind=proposed_kind,
+        )
+    except MetricNotCompiled as refused:  # REQ-2438
+        async with (await _get_pool()).acquire() as conn:
+            return await metric_refusal(info, cast("Connection", conn), refused)
 
 
 async def _relationship_beyond_reads(
@@ -1380,6 +1386,7 @@ async def _save_metric(
                     kept["public"] = stored["public"]
                 model = model.model_copy(update=kept)
             async with cast("Connection", conn).transaction():
+                compiled = await MetricCheck.begin(cast("Connection", conn))  # REQ-2438
                 await metric_repo.upsert(cast("Connection", conn), model)
                 # REQ-2342: the Owner field names people; saving writes or ends their
                 # metric_owner rows naming it. Only an org admin or a current owner changes it.
@@ -1390,15 +1397,20 @@ async def _save_metric(
                     changer=changer,
                     set_by=changer.user_id,
                 )
+                # REQ-2438: compiled as the next build compiles it, before it is stored.
+                await compiled.require(cast("Connection", conn), saved={input.name})
+                # REQ-1318: every registered view whose view_metrics spec references this
+                # metric regenerates its stored view_sql against the UPDATED definition.
+                # Free-hand view_sql born from inline metric() calls carries no stored
+                # provenance and is not regenerated (config-path views regenerate on reload).
+                from provisa.api.admin._metric_views import regenerate_metric_views
+
+                regenerated = await regenerate_metric_views(cast("Connection", conn), input.name)
             if owners_changed:
                 await _reload_owner_rows(cast("Connection", conn), owners_changed)
-            # REQ-1318: every registered view whose view_metrics spec references this
-            # metric regenerates its stored view_sql against the UPDATED definition.
-            # Free-hand view_sql born from inline metric() calls carries no stored
-            # provenance and is not regenerated (config-path views regenerate on reload).
-            from provisa.api.admin._metric_views import regenerate_metric_views
-
-            regenerated = await regenerate_metric_views(cast("Connection", conn), input.name)
+    except MetricNotCompiled as refused:  # REQ-2438
+        async with pool.acquire() as conn:
+            return await metric_refusal(info, cast("Connection", conn), refused, saved={input.name})
     except MetricEditRefused as refused:  # REQ-2342
         return _metric_edit_refusal(refused)
     except (OwnerRefused, OwnerChangeRefused) as refused:  # REQ-2342
@@ -1535,7 +1547,8 @@ async def save_relationship(
     by (REQ-2219); ``changer`` who changes it (``entitlements.owners.Changer``): only an org admin
     or a current owner changes it (REQ-2219, amended 2026-11-23). ``proposed_kind``
     (REQ-2371): a kind proposed for a relationship the caller makes, given to it unconfirmed
-    when it is new in place of the suggested kind."""
+    when it is new in place of the suggested kind. A change that leaves a metric that joins over
+    it not compiling raises ``MetricNotCompiled`` (REQ-2438) and stores nothing."""
     from provisa.core.models import Relationship as RelModel, Cardinality, RelationKind
     from provisa.core.repositories import relationship as rel_repo
     from provisa.entitlements.owners import (
@@ -1623,6 +1636,7 @@ async def save_relationship(
         kind_before = await _relationship_kind(_conn, input.id)
         try:
             async with _conn.transaction():
+                compiled = await MetricCheck.begin(_conn)  # REQ-2438
                 tags_before = await inherited_snapshot(_conn)  # REQ-2145
                 await rel_repo.require_registered_columns(_conn, model)  # REQ-2400
                 await rel_repo.upsert(_conn, model, proposed_kind=proposed_kind)
@@ -1647,6 +1661,7 @@ async def save_relationship(
                     changer=changer,
                     set_by=set_by,
                 )
+                await compiled.require(_conn)
         except (OwnerRefused, OwnerRoleRefused, OwnerChangeRefused) as refused:
             return _owner_refusal(refused, "relationship", input.id)
         except _FakeRefusedSave as refused:
@@ -1886,13 +1901,17 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
 
         return await entities_router.carry_out_exclusion_request(info, req["payload"])
     if kind == "relationship":
-        return await save_relationship(
-            _rebuild_relationship_input(req["payload"]),
-            set_by=_writer_id(info),
-            changer=_changer(info),
-            needs_review=False,
-            creating=True,  # a request is for a new relationship
-        )
+        try:
+            return await save_relationship(
+                _rebuild_relationship_input(req["payload"]),
+                set_by=_writer_id(info),
+                changer=_changer(info),
+                needs_review=False,
+                creating=True,  # a request is for a new relationship
+            )
+        except MetricNotCompiled as refused:  # REQ-2438
+            async with (await _get_pool()).acquire() as conn:
+                return await metric_refusal(info, cast("Connection", conn), refused)
     if kind == "view":  # REQ-1327(5): on the approval's authority
         return await _ops.register_table(info, _rebuild_table_input(req["payload"]), approved=True)
     if kind == "table":  # REQ-1792: "table" is the MCP-proposal kind
@@ -5025,9 +5044,16 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         pool = await _get_pool()
         async with pool.acquire() as conn:
             _conn = cast("Connection", conn)
-            async with _conn.transaction():
-                # The gate is the kind's delete right, in its domains (restore_retired).
-                result = await restore_retired(info, _conn, kind, key)
+            try:
+                async with _conn.transaction():
+                    compiled = await MetricCheck.begin(_conn)  # REQ-2438
+                    # The gate is the kind's delete right, in its domains (restore_retired).
+                    result = await restore_retired(info, _conn, kind, key)
+                    await compiled.require(_conn, saved={key} if kind == "metric" else ())
+            except MetricNotCompiled as refused:
+                return await metric_refusal(
+                    info, _conn, refused, saved={key} if kind == "metric" else ()
+                )
         if result.success:
             if kind == "tag":
                 await _refresh_config_tags()
@@ -5579,8 +5605,16 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     return rr
         # REQ-1320: each fact measure auto-registers as a governed metric (upsert by name).
         async with pool.acquire() as conn:
-            for m in fact_metrics:
-                await metric_repo.upsert_of_fact(cast("Connection", conn), m)
+            _conn = cast("Connection", conn)
+            _named = {m.name for m in fact_metrics}
+            try:
+                async with _conn.transaction():
+                    compiled = await MetricCheck.begin(_conn)  # REQ-2438
+                    for m in fact_metrics:
+                        await metric_repo.upsert_of_fact(_conn, m)
+                    await compiled.require(_conn, saved=_named)
+            except MetricNotCompiled as refused:
+                return await metric_refusal(info, _conn, refused, saved=_named)
         if fact_metrics:
             await _rebuild_schemas()  # republish state.metrics + schema metric blocks
         return MutationResult(
@@ -5631,7 +5665,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 except MetricEditRefused as refused:
                     return _metric_edit_refusal(refused)
             try:
-                deleted = await metric_repo.delete(cast("Connection", conn), name)
+                async with cast("Connection", conn).transaction():
+                    compiled = await MetricCheck.begin(cast("Connection", conn))
+                    deleted = await metric_repo.delete(cast("Connection", conn), name)
+                    # REQ-2438: another metric composed of it (``metric('name')``) would not compile.
+                    await compiled.require(cast("Connection", conn))
+            except MetricNotCompiled as refused:
+                return await metric_refusal(info, cast("Connection", conn), refused)
             except metric_repo.MetricDeleteRefused as refused:
                 from provisa.api.admin.read_rights import reader_for, refusal
 
@@ -5784,6 +5824,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             async with pool.acquire() as conn:
                 _conn = cast("Connection", conn)
                 async with _conn.transaction():
+                    _compiled = await MetricCheck.begin(_conn)  # REQ-2438
                     from provisa.api.admin.domain_guard import (
                         require_current_domain,
                         require_move_rules,
@@ -6220,6 +6261,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     )
                     await save_row_rules(info, _conn, input, model)
                     await save_carried_paging(_conn, input, table_id)
+                    # REQ-2438: a rename or a dropped join leaves no metric that does not compile.
+                    try:
+                        await _compiled.require(_conn)
+                    except MetricNotCompiled as _broken:
+                        raise TableSaveRefused(await metric_refusal(info, _conn, _broken))
                     # REQ-2307: what the editor sends with its next save of the table.
                     _version = await stored_version(_conn, TABLE, table_id)
         except TableSaveRefused as _refused:
@@ -6332,7 +6378,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     params={"table": id, "name": (_stored or {}).get("table_name")},
                 )
             try:
-                deleted = await table_repo.delete(cast("Connection", conn), id)
+                async with cast("Connection", conn).transaction():
+                    _compiled = await MetricCheck.begin(cast("Connection", conn))  # REQ-2438
+                    deleted = await table_repo.delete(cast("Connection", conn), id)
+                    await _compiled.require(cast("Connection", conn))
+            except MetricNotCompiled as _broken:  # one that reads it through an entity's view
+                return await metric_refusal(info, cast("Connection", conn), _broken)
             except table_repo.TableDeleteRefused as refused:
                 from provisa.api.admin.read_rights import reader_for, refusal
 
@@ -7196,8 +7247,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 return _held
             try:
                 async with _conn.transaction():
+                    compiled = await MetricCheck.begin(_conn)  # REQ-2438
                     tags_before = await inherited_snapshot(_conn)
                     deleted = await rel_repo.delete(_conn, id)
+                    await compiled.require(_conn)
                     await tag_changes_of_moves(
                         _conn,
                         tags_before,
@@ -7206,6 +7259,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     )
             except (TagLossRefused, TermTagRefused) as refused:
                 return _tag_move_refusal(refused)
+            except MetricNotCompiled as refused:  # REQ-2438: a metric joins over it
+                return await metric_refusal(info, _conn, refused)
             except rel_repo.RelationshipDeleteRefused as refused:
                 from provisa.api.admin.read_rights import reader_for, refusal
 

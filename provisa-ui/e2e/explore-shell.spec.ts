@@ -9,9 +9,10 @@
 // permission from the copyright holder.
 
 // REQ-2277: every Explore surface stands in the one Explore shell, at 1280 and 1900 wide. Its
-// gutter is OData's (the management pages' --page-gutter); no card is drawn around its result
-// panel; its side panel and its editor above the results are resized by dragging the divider, and
-// the size is kept across a reload.
+// gutter is OData's (the management pages' --page-gutter), but for the Cypher and SPARQL pages'
+// left side, where the strip of icon tabs stands against the left menu; no card is drawn around
+// its result panel; its side panel and its editor above the results are resized by dragging the
+// divider, and the size is kept across a reload.
 
 import { test, expect, type Page } from "./coverage";
 
@@ -27,17 +28,26 @@ interface Surface {
   side?: string;
   /** The editor/results splitter, where it has one. */
   stack?: string;
+  /** Its strip of icon tabs stands against the left menu, with no gutter on that side. */
+  stripAtMenu?: boolean;
 }
 
 const SURFACES: Surface[] = [
   { route: "/odata", shell: "odata-page" },
   { route: "/query", shell: "query-page" },
-  { route: "/graph", shell: "graph-page", results: "cypher-results", side: "graph-sidebar-handle" },
+  {
+    route: "/graph",
+    shell: "graph-page",
+    results: "cypher-results",
+    side: "graph-sidebar-handle",
+    stripAtMenu: true,
+  },
   {
     route: "/sparql",
     shell: "sparql-page",
     results: "sparql-results",
     side: "graph-sidebar-handle",
+    stripAtMenu: true,
   },
   {
     route: "/sql",
@@ -133,7 +143,9 @@ for (const width of [1280, 1900]) {
         body: await page.screenshot({ fullPage: false }),
         contentType: "image/png",
       });
-      expect(await gutter(page, s.shell), `${s.route}: gutter`).toEqual(reference);
+      expect(await gutter(page, s.shell), `${s.route}: gutter`).toEqual(
+        s.stripAtMenu ? { ...reference, left: 0 } : reference,
+      );
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );

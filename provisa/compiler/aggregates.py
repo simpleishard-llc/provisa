@@ -45,6 +45,7 @@ from provisa.compiler.sql_types import (
     TableMeta,
     registered_type,
 )
+from provisa.core.json_refusal import JsonColumnDrift
 from provisa.core.numeric_type import numeric_size
 
 
@@ -433,6 +434,9 @@ def _metric(ctx: CompilationContext, table: TableMeta, name: str) -> exp.Expr:
     expression = ctx.metric_exprs.get((table.table_id, name))
     if expression is None:
         raise ValueError(f"metric {name!r} is not registered for table {table.table_name!r}")
+    drift = ctx.refused_metrics.get((table.table_id, name))
+    if drift is not None:  # REQ-2320
+        raise JsonColumnDrift(*drift, reader=("metric", name))
     return expression.copy()
 
 

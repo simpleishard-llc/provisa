@@ -24,7 +24,7 @@ import types
 from typing import Any
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import insert, select
 
 import provisa.api.app as appmod
 from provisa.api.admin import schema_mutation, schema_query
@@ -39,6 +39,7 @@ from provisa.core.schema_org import (
     registered_tables,
     roles,
     sources,
+    table_columns,
     user_role_assignments,
 )
 from tests.unit.gate_identity import serve_every_column
@@ -91,6 +92,22 @@ async def plane(monkeypatch, control_plane):
                     source_id="pg", domain_id=domain_id, schema_name="public", table_name=table_name
                 )
             )
+            # What its metrics read: each compiles against the model when it is saved (REQ-2438).
+            for column in ("id", "amount", "total", "paid"):
+                await conn.execute_core(
+                    insert(table_columns).values(
+                        table_id=(
+                            await conn.execute_core(
+                                select(registered_tables.c.id).where(
+                                    registered_tables.c.table_name == table_name
+                                )
+                            )
+                        ).scalar_one(),
+                        column_name=column,
+                        data_type="integer",
+                        visible_to=[],
+                    )
+                )
         for name, readers in (("billed", ["sales_reader"]), ("payroll", [])):
             await conn.execute_core(
                 insert(metrics).values(

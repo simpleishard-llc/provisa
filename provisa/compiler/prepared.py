@@ -251,15 +251,31 @@ def _is_wrapped_sampling_query(tree: Any) -> bool:
 
 
 def metric_tables_from_state(state: object) -> Mapping[str, Any]:
-    """The table registry a metric expands against (expand_metric_query): each registered
-    table's name -> its id and column names."""
-    return {
-        t["table_name"]: {
-            "id": t["id"],
-            "columns": [c["column_name"] for c in t.get("columns", [])],
+    """The table registry a metric expands against (expand_metric_query): every name a metric may
+    give a registered table -> its id, its column names and, by every name a metric may give one,
+    what each of its columns whose type at its source has changed is refused with (REQ-2320)."""
+    from provisa.compiler.drifted_columns import drifted
+    from provisa.compiler.metric_dimensions import (
+        columns_by_name,
+        metric_table_entries,
+        tables_by_name,
+    )
+
+    named = tables_by_name(getattr(state, "tables", []))
+    entries = metric_table_entries(named)
+    for name, table in named.items():
+        refused = {
+            c["column_name"]: found
+            for c in table.get("columns", [])
+            if (found := drifted(table["table_name"], c)) is not None
         }
-        for t in getattr(state, "tables", [])
-    }
+        if refused:
+            entries[name]["drifted"] = {
+                said: refused[column]
+                for said, column in columns_by_name(table).items()
+                if column in refused
+            }
+    return entries
 
 
 def clear() -> None:
@@ -277,8 +293,10 @@ async def _run_metric_expand(parsed_input: Any, state: object) -> tuple[Any, str
     if not metric_registry:
         return parsed_input, None
 
-    from provisa.compiler.metric_expand import expand_metric_query
+    from provisa.compiler.metric_expand import expand_metric_query, reads_metric
 
+    if not reads_metric(parsed_input):
+        return parsed_input, None
     metric_tables = metric_tables_from_state(state)
     expanded = expand_metric_query(
         parsed_input, metric_registry, metric_tables, getattr(state, "relationships", [])

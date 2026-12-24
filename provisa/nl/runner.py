@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import logging
+import time
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from provisa.api.jsonapi.naming import physical_rel_name
@@ -1153,12 +1154,14 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     # that depend on another await its thread-safe future via asyncio.wrap_future.
     from provisa.core.connection_loop import run_on_own_thread
     from provisa.nl.executor import execute as _execute
-    from provisa.nl.executor import execute_own_sql
+    from provisa.nl.executor import bind_run, execute_own_sql
 
     # REQ-603: no panel shows a query with an error. Each query is run through the governed path
     # it would run on -- parse, translate, governance (V002 among it) and execution -- before it
     # is answered; a generator's loop is refined against that run, and its result is the panel's.
     checked: dict[tuple[str, str], Any] = {}
+    # REQ-2427: how long each of those runs took, and the route it was answered by.
+    runs: dict[tuple[str, str], tuple[int, str | None]] = {}
 
     async def _governed(target: NlTarget, query: str, own: Any = None) -> str | None:
         """``own``: the SQL tree Provisa wrote ``query`` from (strict's compiled GraphQL), run as
@@ -1166,6 +1169,8 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
         run as a client's text."""
         from provisa.compiler.sql_validator import GovernanceRefused
 
+        run = bind_run()
+        started = time.perf_counter()
         try:
             checked[(target, query)] = (
                 await _execute(query, target, role, app_state, deliver=deliver)
@@ -1179,6 +1184,8 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
         # complexity-gate: allow-ble=3 reason="[file ceiling 3] Per-branch NL execution boundary: running a generated query against the pluggable engine has an unbounded failure surface; a failure is that query's error, which its generation loop refines against or its panel shows as the reason it has no query -- never an abort of the other branches."
         except Exception as exc:
             return str(exc)
+        elapsed_ms = round((time.perf_counter() - started) * 1000)
+        runs[(target, query)] = (elapsed_ms, run.route())
         return None
 
     def _run_checked(compiler: Any, target: NlTarget) -> Any:
@@ -1330,7 +1337,13 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
             # A panel with no valid query shows none: only the reason, in the user's terms.
             branch = BranchResult(error=not_available(error or "no query was produced"))
         else:
-            branch = BranchResult(query=valid_query, result=checked[(target, valid_query)])
+            elapsed_ms, route = runs[(target, valid_query)]
+            branch = BranchResult(
+                query=valid_query,
+                result=checked[(target, valid_query)],
+                elapsed_ms=elapsed_ms,
+                route=route,
+            )
         await job_store.update_branch(job_id, target, branch)
         log.debug("Branch %s complete: valid=%s", target, valid_query is not None)
 

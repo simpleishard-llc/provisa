@@ -149,6 +149,7 @@ function table(id: number, tableName: string, domainId: string): RegisteredTable
     live: null,
     implicitMeasures: [],
     implicitDimensions: [],
+    derivedTags: [],
   };
 }
 

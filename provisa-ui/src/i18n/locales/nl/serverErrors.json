@@ -1182,6 +1182,10 @@
       "sign_in_required": "Meld u aan om favorieten te bewaren",
       "target_invalid": "Een favoriete query bewaart een taal en de tekst; een favoriete view, metriek of rapport noemt wat hij bewaart",
       "target_not_found": "Er is geen zodanig object ({{kind}}) dat u kunt lezen"
+    },
+    "model": {
+      "metric_not_compiled": "Niet opgeslagen: deze metrics compileren niet. {{reasons}}",
+      "metric_unread": "Niet opgeslagen: een metric buiten uw rechten gebruikt wat deze opslag wijzigt."
     }
   }
 }

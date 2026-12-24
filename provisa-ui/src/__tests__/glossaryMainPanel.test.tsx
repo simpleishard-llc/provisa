@@ -232,11 +232,12 @@ describe("Polly on the glossary", () => {
   });
 });
 
-// REQ-2259: the stewardship summary is Context Health's; the page's head points there.
+// Maintainer 2026-12-23: Context Health is in the left menu, so the page's head has no button for it.
 describe("the Ontology page's head", () => {
-  it("links to Context Health, where the stewardship summary is", async () => {
+  it("has no button to Context Health", async () => {
     open();
-    const link = await screen.findByTestId("glossary-health-link");
-    expect(link).toHaveAttribute("href", "/context/health");
+    expect(await screen.findByTestId("glossary-ontology-toggle")).toBeInTheDocument();
+    expect(screen.queryByTestId("glossary-health-link")).toBeNull();
+    expect(document.querySelector('a[href="/context/health"]')).toBeNull();
   });
 });

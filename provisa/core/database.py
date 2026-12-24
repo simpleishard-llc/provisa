@@ -2023,6 +2023,29 @@ class Connection:
             finally:
                 self._tx_depth -= 1
 
+    @asynccontextmanager
+    async def in_schema(self, schema: str) -> AsyncGenerator[None]:
+        """Within the open transaction, resolve unqualified names in ``schema`` instead of this
+        connection's own, for the block: a write into another environment is judged by the
+        readers that name no schema. An error leaves the scope to the transaction's rollback."""
+        assert self._tx_depth > 0, "the scope is the transaction's"
+        if self.capabilities.dialect == "postgresql":
+            held = await self.fetchval("SELECT current_setting('search_path')")
+            await self.fetchval("SELECT set_config('search_path', $1, true)", f'"{schema}"')
+            yield
+            await self.fetchval("SELECT set_config('search_path', $1, true)", held)
+            return
+        enter = self.capabilities.enter_org_sql(schema)
+        if enter is None:  # one schema holds the whole store
+            yield
+            return
+        assert self._search_path is not None, "an org's connection is scoped to its schema"
+        back = self.capabilities.enter_org_sql(self._search_path)
+        assert back is not None
+        self._sc.exec_driver_sql(enter)
+        yield
+        self._sc.exec_driver_sql(back)
+
     def _execute_script(self, sql: str) -> None:
         if self.capabilities.dialect == "postgresql":
             # psycopg with no parameters and prepare=False sends the script on the simple query

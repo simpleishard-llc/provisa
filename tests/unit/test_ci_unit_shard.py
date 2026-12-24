@@ -85,7 +85,8 @@ def test_the_real_files_split_evenly_with_no_recorded_time_at_all():
 
 def test_timings_sum_a_junit_by_the_file_its_classname_names(tmp_path):
     shard = _shard()
-    junit = tmp_path / "j.xml"
+    junit = tmp_path / "7" / "unit-junit-1" / "unit-junit.xml"
+    junit.parent.mkdir(parents=True)
     junit.write_text(
         "<testsuites><testsuite>"
         '<testcase classname="tests.unit.test_ci_unit_shard" name="a" time="1.5"/>'
@@ -93,10 +94,33 @@ def test_timings_sum_a_junit_by_the_file_its_classname_names(tmp_path):
         '<testcase classname="tests.unit.test_a_file_another_commit_had.TestY" name="c" time="9"/>'
         "</testsuite></testsuites>"
     )
-    assert shard.timings([junit]) == ({"tests/unit/test_ci_unit_shard.py": 3.5}, 1)
+    assert shard.run_seconds(tmp_path / "7") == ({"tests/unit/test_ci_unit_shard.py": 3.5}, 1)
     out = tmp_path / "seconds.json"
-    assert shard.main(["timings", str(out), str(junit)]) == 0
+    assert shard.main(["timings", str(out), str(tmp_path / "7")]) == 0
     assert json.loads(out.read_text()) == {"tests/unit/test_ci_unit_shard.py": 3.5}
+
+
+def test_a_files_time_is_its_median_over_the_runs_that_have_it():
+    """One run's time for a file is one machine's: the same shard took 10:26 and 15:24 in two runs
+    (51506489200, 51501351673). A file only some of the runs have is the median over those."""
+    shard = _shard()
+    runs = [{"a.py": 10.0, "b.py": 2.0}, {"a.py": 90.0, "b.py": 2.0}, {"a.py": 12.0, "new.py": 7.0}]
+    assert shard.medians(runs) == {"a.py": 12.0, "b.py": 2.0, "new.py": 7.0}
+
+
+def test_the_plan_names_the_files_whose_times_differ_most_between_the_runs(tmp_path, capsys):
+    shard = _shard()
+    for run, seconds in (("1", 5), ("2", 65)):
+        junit = tmp_path / run / "unit-junit-1" / "unit-junit.xml"
+        junit.parent.mkdir(parents=True)
+        junit.write_text(
+            f"<testsuite><testcase classname='tests.unit.test_ci_unit_shard' name='a' time='{seconds}'/>"
+            "</testsuite>"
+        )
+    out = tmp_path / "seconds.json"
+    assert shard.main(["timings", str(out), str(tmp_path / "1"), str(tmp_path / "2")]) == 0
+    assert json.loads(out.read_text()) == {"tests/unit/test_ci_unit_shard.py": 35.0}
+    assert "5 to 65 s, taken as 35: tests/unit/test_ci_unit_shard.py" in capsys.readouterr().out
 
 
 def test_the_plugin_leaves_out_the_other_shards_files_and_nothing_else(tmp_path, monkeypatch):
@@ -188,7 +212,7 @@ def test_the_unit_workflow_shards_checks_and_keeps_its_verdicts_name():
     assert jobs["unit"]["needs"] == ["shard", "check"] and jobs["unit"]["if"] == "always()"
 
 
-def test_the_shards_split_by_the_times_of_the_newest_green_run():
+def test_the_shards_split_by_the_times_of_the_newest_finished_runs():
     workflow = yaml.safe_load((WORKFLOWS / "unit-tests.yml").read_text())
     jobs = workflow["jobs"]
     assert workflow["permissions"] == {"contents": "read", "actions": "read"}
@@ -213,36 +237,51 @@ def test_the_shards_split_by_the_times_of_the_newest_green_run():
 
 
 _GH = """#!/usr/bin/env bash
-# gh over a fixed list of runs, newest first: `run list` filters by --branch and --limit and answers
-# its -q query; `run download` writes the named run's junit.
+# gh over a fixed list of runs, newest first: `run list` filters by --branch, --status and --limit
+# and answers its -q query; `api .../runs/ID/artifacts` counts the run's junit artifacts;
+# `run download` writes the named run's junit, whose test took the run's own seconds.
 set -euo pipefail
 echo "$*" >> "$GH_CALLS"
 if [ "$1 $2" = "run download" ]; then
   run=$3
   while [ "$1" != --dir ]; do shift; done
   mkdir -p "$2/unit-junit-1"
-  echo "<testsuite><testcase classname='tests.unit.test_ci_unit_shard' name='a' time='$run'/></testsuite>" \
+  seconds=$(jq -r --argjson r "$run" '.[] | select(.databaseId == $r).seconds' "$GH_RUNS")
+  echo "<testsuite><testcase classname='tests.unit.test_ci_unit_shard' name='a' time='$seconds'/></testsuite>" \
     > "$2/unit-junit-1/unit-junit.xml"
   exit 0
 fi
-branch="" limit=20 query=.
+if [ "$1" = api ]; then
+  run=${2#*/runs/}
+  jq -r --argjson r "${run%%/*}" '.[] | select(.databaseId == $r).junits' "$GH_RUNS"
+  exit 0
+fi
+branch="" status="" limit=20 query=.
 while [ $# -gt 0 ]; do
-  case "$1" in --branch) branch=$2 ;; --limit) limit=$2 ;; -q) query=$2 ;; esac
+  case "$1" in --branch) branch=$2 ;; --status) status=$2 ;; --limit) limit=$2 ;; -q) query=$2 ;; esac
   shift
 done
-jq --arg b "$branch" --argjson n "$limit" \
-  '[.[] | select($b == "" or .headBranch == $b)][:$n]' "$GH_RUNS" | jq -r "$query"
+jq --arg b "$branch" --arg s "$status" --argjson n "$limit" \
+  '[.[] | select($b == "" or .headBranch == $b)
+    | select($s == "" or .conclusion == $s or ($s == "completed" and .conclusion != ""))][:$n]' \
+  "$GH_RUNS" | jq -r "$query"
 """
 
 
-def _unit_seconds(tmp_path: Path, runs: list[tuple[int, str, str]]):
-    """unit_seconds.sh over ``runs`` (id, event, branch), newest first, and the file it writes."""
+def _unit_seconds(tmp_path: Path, runs: list[dict]):
+    """unit_seconds.sh over ``runs``, newest first, and the file it writes. A run is a finished red
+    dispatch of a branch with its junit unless it says otherwise."""
     gh = tmp_path / "bin" / "gh"
     gh.parent.mkdir()
     gh.write_text(_GH)
     gh.chmod(0o755)
-    listed = [dict(zip(("databaseId", "event", "headBranch"), run)) for run in runs]
-    (tmp_path / "runs.json").write_text(json.dumps(listed))
+    usual = {
+        "event": "workflow_dispatch",
+        "headBranch": "fix/x",
+        "conclusion": "failure",
+        "junits": 1,
+    }
+    (tmp_path / "runs.json").write_text(json.dumps([usual | run for run in runs]))
     out = tmp_path / "seconds.json"
     env = {
         **os.environ,
@@ -261,28 +300,38 @@ def _unit_seconds(tmp_path: Path, runs: list[tuple[int, str, str]]):
     return done, out
 
 
-def test_the_times_are_the_newest_green_runs_and_not_mains_older_one(tmp_path):
-    """Pushes to main cancel one another: main's last green run was over six hours old, 36 test
-    files were not in it, and the shard dealt a 218-second one as a mean file took 21:52 (run
-    49197486083)."""
+def test_the_times_are_the_newest_finished_runs_red_ones_too_and_not_an_older_green_one(tmp_path):
+    """Waiting for a green run kept the times of a run fourteen hours old while every later run was
+    red, one of them only for a shard over its budget (run 51506489200): the times that had put too
+    much in the shard stayed. A red run's shards write the same junit. A run still going or cancelled
+    has only some shards; a pull request and a release line may be far from main."""
     done, out = _unit_seconds(
         tmp_path,
         [
-            (50, "pull_request", "fork"),
-            (40, "workflow_dispatch", "release/v0.1.0-alpha.518"),
-            (30, "workflow_dispatch", "fix/landing"),
-            (20, "push", "main"),
+            {"databaseId": 90, "seconds": 900, "conclusion": ""},
+            {"databaseId": 80, "seconds": 900, "conclusion": "cancelled"},
+            {"databaseId": 75, "seconds": 900, "event": "pull_request"},
+            {"databaseId": 70, "seconds": 900, "headBranch": "release/v0.1.0-alpha.518"},
+            {"databaseId": 65, "seconds": 900, "junits": 0},
+            {"databaseId": 60, "seconds": 20},
+            {"databaseId": 50, "seconds": 22, "headBranch": "main", "event": "push"},
+            {"databaseId": 40, "seconds": 90, "conclusion": "success"},
+            {"databaseId": 30, "seconds": 21},
+            {"databaseId": 20, "seconds": 23},
+            {"databaseId": 10, "seconds": 900, "conclusion": "success"},
         ],
     )
     assert done.returncode == 0, done.stderr
-    assert "times from run 30" in done.stdout
-    assert json.loads(out.read_text()) == {"tests/unit/test_ci_unit_shard.py": 30.0}
+    assert "times from runs 60 50 40 30 20" in done.stdout
+    assert json.loads(out.read_text()) == {"tests/unit/test_ci_unit_shard.py": 22.0}
 
 
-def test_no_green_run_to_take_the_times_from_fails_by_name(tmp_path):
-    done, out = _unit_seconds(tmp_path, [(40, "workflow_dispatch", "release/v0.1.0-alpha.518")])
+def test_no_finished_run_to_take_the_times_from_fails_by_name(tmp_path):
+    done, out = _unit_seconds(
+        tmp_path, [{"databaseId": 40, "seconds": 1, "headBranch": "release/v0.1.0-alpha.518"}]
+    )
     assert done.returncode == 1
-    assert "::error::no successful Unit Tests run" in done.stdout
+    assert "::error::no finished Unit Tests run" in done.stdout
     assert not out.exists()
 
 

@@ -685,6 +685,8 @@ _CREATE_ONLY = {
         "target_kind target_key entity score mentions origin reason decided_by decided_at "
         "updated_at tenant_id"
     ),
+    "graph_projections": "user_id name described graph created_at modified_at",
+    "graph_session_statements": "id user_id statement params",
     "text_entity_names": (
         "entity norm_value display_value confidence mentions examples approved rejected "
         "found_by decided_by decided_at first_found tenant_id"

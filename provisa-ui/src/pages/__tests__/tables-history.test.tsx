@@ -147,6 +147,7 @@ function table(
     live: null,
     implicitMeasures: [],
     implicitDimensions: [],
+    derivedTags: [],
     ...overrides,
   };
 }
@@ -339,6 +340,64 @@ describe("Fact and Dimension badges", () => {
     );
     expect(within(list).getAllByText(t("tablesPage.modelingRole.fact"))).toHaveLength(1);
     expect(within(list).getAllByText(t("tablesPage.modelingRole.dimension"))).toHaveLength(1);
+  });
+});
+
+// REQ-1443 (amended 2026-12-23): the views Provisa generates for a domain say so, and can be left out.
+describe("the views Provisa generates", () => {
+  const view = { viewSql: "SELECT 1", materialize: true };
+  const names = (list: HTMLElement) =>
+    ["party", "crm_entity_links", "crm_library_documents", "x_entity_links"].filter(
+      (name) => within(list).queryByText(name) !== null,
+    );
+  const choose = async (name: string) => {
+    await userEvent.click(screen.getByTestId("tables-tag-filter"));
+    await userEvent.click(await screen.findByRole("menuitem", { name, hidden: true }));
+  };
+
+  beforeEach(() => {
+    TABLES = [
+      table(20, "party", [], { ...view, modelingRole: "dimension", derivedTags: ["dimension"] }),
+      table(21, "crm_entity_links", [], { ...view, derivedTags: ["entity_links"] }),
+      table(22, "crm_library_documents", [], { ...view, derivedTags: ["library"] }),
+      table(23, "x_entity_links", [], view),
+    ];
+  });
+
+  it.each([true, false])("are badged by their tag, never by a name (Views: %s)", async (views) => {
+    render(<TablesPage viewsOnly={views} />);
+    const list = await screen.findByTestId("tables-list");
+    const links = await within(list).findByTestId("tables-derived-tag-crm_entity_links");
+    expect(links).toHaveTextContent(t("tablesPage.tagName.entity_links"));
+    expect(links).toHaveAttribute("title", t("tablesPage.generatedTitle.entity_links"));
+    expect(within(list).getByTestId("tables-derived-tag-crm_library_documents")).toHaveTextContent(
+      t("tablesPage.tagName.library"),
+    );
+    expect(within(list).queryByTestId("tables-derived-tag-x_entity_links")).toBeNull();
+    // A modeling role is badged once, as before.
+    expect(within(list).queryByTestId("tables-derived-tag-party")).toBeNull();
+  });
+
+  it("are left out by the filter, or are all it lists", async () => {
+    render(<TablesPage viewsOnly />);
+    const list = await screen.findByTestId("tables-list");
+    expect(names(list)).toHaveLength(4);
+    await choose("Not generated");
+    await waitFor(() => expect(names(list)).toEqual(["party", "x_entity_links"]));
+    expect(screen.getByTestId("tables-tag-filter")).toHaveAccessibleName(
+      "Derived tag: Not generated",
+    );
+    await choose("library");
+    await waitFor(() => expect(names(list)).toEqual(["crm_library_documents"]));
+    await choose("All");
+    await waitFor(() => expect(names(list)).toHaveLength(4));
+  });
+
+  it("offer the filter only where a table of the list carries a tag", async () => {
+    TABLES = [table(23, "x_entity_links", [], view)];
+    render(<TablesPage viewsOnly />);
+    await screen.findByTestId("tables-list");
+    expect(screen.queryByTestId("tables-tag-filter")).toBeNull();
   });
 });
 

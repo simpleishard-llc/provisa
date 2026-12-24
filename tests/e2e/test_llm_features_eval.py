@@ -161,6 +161,7 @@ async def _inferred(tables: list[TableFacts], min_confidence: float) -> set[tupl
     from provisa.discovery.threshold import DEFAULT
     from provisa.discovery.windows import plan
     from provisa.llm.client import ProvisaLLMClient
+    from tests.unit.discovery_answers import UNMEASURED
 
     max_tokens = 4_096
     planned = plan(tables, None, 32_000, max_tokens)
@@ -170,7 +171,7 @@ async def _inferred(tables: list[TableFacts], min_confidence: float) -> set[tupl
         return client.complete_sync_detailed(prompt, SYSTEM_PROMPT, max_out)
 
     tally, kept = await execute(
-        planned, max_tokens, ask, _Watcher(), threshold=DEFAULT, key_values=None
+        planned, max_tokens, ask, _Watcher(), threshold=DEFAULT, key_values=UNMEASURED
     )
     assert tally.failed == [], f"a request failed: {tally.failed}"
     assert tally.unanswered == [], f"table pairs left unanswered: {tally.unanswered}"

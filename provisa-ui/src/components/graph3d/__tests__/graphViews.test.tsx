@@ -133,7 +133,8 @@ describe("REQ-2174: graphs and views", () => {
     expect(drawnOf("table")).toEqual(["t:10", "t:21"]);
     expect(drawnOf("column")).toEqual(["c:10:email", "c:21:margin"]);
     expect((screen.getByTestId("x-include-views") as HTMLInputElement).checked).toBe(false);
-    expect(screen.getByTestId("x-views-hidden")).toHaveTextContent("Views hidden: 1");
+    expect(screen.getByTestId("x-include-views")).toHaveAccessibleName("Include views (1)");
+    expect(screen.queryByText(/hidden/)).toBeNull();
   });
 
   it("draws every view when the box is checked, and keeps the choice in the browser", async () => {
@@ -142,7 +143,7 @@ describe("REQ-2174: graphs and views", () => {
     fireEvent.click(screen.getByTestId("x-include-views"));
     await waitFor(() => expect(drawnOf("table")).toEqual(["t:10", "t:20", "t:21"]));
     expect(drawnOf("column")).toEqual(["c:10:email", "c:20:email", "c:21:margin"]);
-    expect(screen.queryByTestId("x-views-hidden")).toBeNull();
+    expect(screen.getByTestId("x-include-views")).toHaveAccessibleName("Include views");
     unmount();
 
     made.scenes.length = 0;

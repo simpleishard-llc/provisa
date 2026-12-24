@@ -66,7 +66,7 @@ from provisa.compiler.naming import (
     unprefixed_field_name,
 )
 from provisa.compiler.introspect import ColumnMetadata
-from provisa.compiler.metric_expand import metric_reference_tables
+from provisa.compiler.metric_dimensions import metrics_by_table
 from provisa.compiler.sql_types import extracts_paths
 from provisa.compiler.ontology_classes import served_class_columns
 from provisa.core.modeling_tags import append_modeling_tag
@@ -124,18 +124,14 @@ def _build_visible_tables(  # REQ-008, REQ-039, REQ-363
     # (rights.reaches_domain).
     # A COLUMN's visible_to below reads the same way: an empty list is no role (REQ-2154).
 
-    # REQ-1319: role-visible metrics keyed by the single semantic table their expression
-    # references. The aggregate compiler selects from exactly one table (no join builder),
+    # REQ-1319: role-visible metrics by the single table their expression references, by any
+    # name it may give that table. The aggregate compiler selects from exactly one table (no join builder),
     # so only single-table metrics project into a metrics block; a multi-table metric stays
     # reachable through the raw-SQL `metrics.<name>` expansion (REQ-1317).
-    metrics_by_table: dict[str, list[dict]] = {}
-    for m in si.metrics:
-        # REQ-1317: a metric is read by the roles it names; none named is no role.
-        if role["id"] not in (m.get("visible_to") or ()):
-            continue
-        refs = metric_reference_tables(m["name"], m["expression"])
-        if len(refs) == 1:
-            metrics_by_table.setdefault(refs[0], []).append(m)
+    # REQ-1317: a metric is read by the roles it names; none named is no role.
+    table_metrics = metrics_by_table(
+        [m for m in si.metrics if role["id"] in (m.get("visible_to") or ())], si.tables
+    )
 
     def _reaches(table: dict) -> bool:
         # The role reaches the table's domain: one it lists, "*", or a system domain it holds.
@@ -293,11 +289,7 @@ def _build_visible_tables(  # REQ-008, REQ-039, REQ-363
                 modeling_history=table.get("modeling_history"),  # REQ-1320
                 # REQ-1319: a metric reads its semantic table. A Class table (REQ-2163) takes its
                 # term's name, often the name of the table it is bound to, and carries no metric.
-                metrics=(
-                    []
-                    if class_served is not None
-                    else metrics_by_table.get(table["table_name"], [])
-                ),
+                metrics=table_metrics.get(table["id"], []),
                 deprecation_reason=table.get("deprecation_reason"),  # REQ-1375
                 tags=list(table.get("tags") or ()),  # REQ-1415
             )

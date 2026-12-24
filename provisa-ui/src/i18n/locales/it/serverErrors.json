@@ -1182,6 +1182,10 @@
       "sign_in_required": "Accedi per conservare i preferiti",
       "target_invalid": "Un preferito di query conserva un linguaggio e il suo testo; un preferito di vista, metrica o report indica ciò che conserva",
       "target_not_found": "Non esiste un oggetto ({{kind}}) di questo tipo che puoi leggere"
+    },
+    "model": {
+      "metric_not_compiled": "Non salvato: queste metriche non si compilano. {{reasons}}",
+      "metric_unread": "Non salvato: una metrica al di fuori delle autorizzazioni concesse usa ciò che questo salvataggio modifica."
     }
   }
 }

@@ -18,9 +18,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Alert, Badge, Button, Group, Loader, Menu, Stack, Table } from "@mantine/core";
 import { ModalLayout } from "../modal/ModalLayout";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { notifications } from "@mantine/notifications";
-import { ArrowLeft, BadgeCheck, BookOpen, ClipboardList, Sparkles } from "lucide-react";
+import { ArrowLeft, BadgeCheck, BookOpen, Sparkles } from "lucide-react";
 import { useScreenInputs } from "../../mcp/screenState";
 import { OntologyToggle, OntologyView } from "../graph3d/OntologyGraph";
 import { FilterInput } from "./FilterInput";
@@ -102,7 +102,6 @@ import { SplitPane } from "../list/SplitPane";
 import { usePanelLeave } from "../list/panelLeave";
 import { EmptyState } from "../list/EmptyState";
 import { undoNarrowingAction } from "../list/emptyStateAction";
-import { pageLink } from "../../lib/entityHref";
 import { useTermTrail } from "./useTermTrail";
 import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 import {
@@ -119,8 +118,6 @@ import { CreateButton } from "../CreateButton";
 
 /** The most room the definition column asks for: its first line fills what the others leave. */
 const DEFINITION_CAP_PX = 720;
-/** Where the stewardship summary (REQ-2144) is (REQ-2259). */
-const STEWARDSHIP_PAGE = "/context/health";
 
 export function GlossaryTab() {
   const { t } = useTranslation();
@@ -137,7 +134,7 @@ export function GlossaryTab() {
   // REQ-1592: the org's glossary owner. It is what admits a term to the enterprise scope ("*"),
   // so the option is offered only to a holder — the server refuses it to anyone else.
   const isOrgGlossaryOwner = useCapability("org_glossary_rw");
-  const { activeOrgId, capabilities } = useAuth();
+  const { activeOrgId } = useAuth();
   const {
     domains: filterDomains,
     domainsEnabled,
@@ -606,7 +603,6 @@ export function GlossaryTab() {
     () => new Set(terms.filter((term) => termRole(term) === "class").map((x) => x.id)),
     [terms],
   );
-  const stewardshipHref = pageLink(capabilities, STEWARDSHIP_PAGE);
   // The open term's row, or once read the term itself: it names the panel while it is read.
   const opened =
     selectedId === null ? undefined : (shown ?? terms.find((term) => term.id === selectedId));
@@ -674,23 +670,6 @@ export function GlossaryTab() {
                 onClick={openNewTerm}
                 data-testid="glossary-new-btn"
               />
-            </PageCommand>
-          )}
-          {stewardshipHref !== undefined && (
-            <PageCommand
-              description={t("pageCommands.termStewardship")}
-              docs="ontology/#stewardship-summary"
-            >
-              <ActionIcon
-                component={Link}
-                to={stewardshipHref}
-                size="input-sm"
-                variant="subtle"
-                aria-label={t("glossaryTab.stewardshipOnHealth")}
-                data-testid="glossary-health-link"
-              >
-                <ClipboardList size={16} aria-hidden />
-              </ActionIcon>
             </PageCommand>
           )}
           <PageCommand

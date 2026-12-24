@@ -424,14 +424,20 @@ Drei Generierungsschleifen (Cypher, GraphQL, SQL) laufen parallel, jede über de
   "job_id": "<id>",
   "state": "complete",
   "branches": {
-    "cypher":  {"query": "MATCH ...", "result": [...], "error": null},
-    "graphql": {"query": "{ ... }",   "result": {...}, "error": null},
-    "sql":     {"query": "SELECT ...", "result": [...], "error": null}
+    "cypher":  {"query": "MATCH ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "graphql": {"query": "{ ... }",   "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "sql":     {"query": "SELECT ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"}
   }
 }
 ```
 
+`elapsed_ms` gibt an, wie lange die Ausführung der Abfrage gedauert hat, und `route`, wie sie beantwortet wurde: `direct` (von ihrer Quelle), `engine` (von der Föderations-Engine) oder `cache`. Beide sind `null` bei einem Branch ohne Abfrage; `route` ist auch bei einem JSON:API- oder OpenAPI-Zeilenabruf `null`, den dessen eigener Endpunkt beantwortet.
+
 Ein Zweig, dem die Iterationen ausgehen, liefert `query: null`, `result: null` und einen `error`-String. Jede generierte Abfrage läuft unter den Rechten des Nutzers mit der Governance der Stufe 2; der Dienst umgeht die Governance nie.
+
+#### Die Seite „Fragen Sie Ihre Daten“ {: #the-ask-your-data-page }
+
+Die Seite **Fragen Sie Ihre Daten** unter Explore reicht ihre Frage hier ein, innerhalb der im Fragefeld gewählten Domänen und Rolle. Gesendet wird mit der Senden-Schaltfläche oder Cmd/Strg+Enter. Zuerst kommt die Antwort: das SQL-Ergebnis oder das Cypher-Ergebnis, wenn SQL keines hat. Sie ist ein Diagramm, wenn sie eine Kategoriespalte und eine numerische Spalte hat, sonst eine Tabelle. Darunter hat jede Sprache einen Tab, der zeigt, ob ihre Abfrage generiert wird, bereit oder nicht verfügbar ist. Der erste bereite Tab öffnet sich, sofern Sie nicht schon eine Sprache gewählt haben.
 
 #### NL Group-By mit Dimensionsdetails {: #nl-group-by-with-dimension-details }
 
