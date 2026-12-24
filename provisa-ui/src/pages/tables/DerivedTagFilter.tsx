@@ -10,11 +10,12 @@
 
 // REQ-1443 (amended 2026-12-23): the Tables and Views lists' filter by derived tag (derivedTags.ts),
 // on the filter box's line: an icon opening a menu, so the page's named actions keep their room,
-// filled while a tag is chosen. Absent while no table of the list carries one.
+// highlighted while a tag is chosen. Absent while no table of the list carries one.
 
 import { ActionIcon, Menu } from "@mantine/core";
 import { Check, Tags } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Tip } from "../../components/Tip";
 import type { RegisteredTable } from "../../types/admin";
 import { tagChoices } from "./derivedTags";
 
@@ -39,23 +40,22 @@ export function DerivedTagFilter({
   return (
     <Menu withinPortal position="bottom-start">
       <Menu.Target>
-        <ActionIcon
-          variant={value === "" ? "subtle" : "filled"}
-          size="md"
-          title={label}
-          aria-label={label}
-          data-testid="tables-tag-filter"
-        >
-          <Tags size={16} />
-        </ActionIcon>
+        <Tip text={label}>
+          <ActionIcon
+            variant={value === "" ? "subtle" : "light"}
+            size="md"
+            aria-label={label}
+            data-testid="tables-tag-filter"
+          >
+            <Tags size={16} />
+          </ActionIcon>
+        </Tip>
       </Menu.Target>
       <Menu.Dropdown>
-        <Menu.Label>{t("tablesPage.tagFilter")}</Menu.Label>
         {["", ...choices].map((tag) => (
           <Menu.Item
             key={tag}
-            role="menuitemradio"
-            aria-checked={tag === value}
+            aria-current={tag === value ? "true" : undefined}
             rightSection={tag === value ? <Check size={14} /> : null}
             onClick={() => onChange(tag)}
           >

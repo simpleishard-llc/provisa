@@ -352,7 +352,7 @@ describe("the views Provisa generates", () => {
     );
   const choose = async (name: string) => {
     await userEvent.click(screen.getByTestId("tables-tag-filter"));
-    await userEvent.click(await screen.findByRole("menuitemradio", { name, hidden: true }));
+    await userEvent.click(await screen.findByRole("menuitem", { name, hidden: true }));
   };
 
   beforeEach(() => {
