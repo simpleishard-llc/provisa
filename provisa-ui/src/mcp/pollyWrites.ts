@@ -41,6 +41,11 @@ export const GLOSSARY_TOOL_NAMES: ReadonlySet<string> = new Set([
 export const TABLE_TOOL_NAMES: ReadonlySet<string> = new Set([
   "create_source_now",
   "register_table_now",
+  // A term's groundings feed its entity, whose tables are served or withdrawn with them.
+  "ground_glossary_term_to_table",
+  "unground_glossary_term_from_table",
+  "change_glossary_term_status",
+  "delete_glossary_term",
   "upsert_metric",
   "delete_metric",
 ]);

@@ -25,74 +25,162 @@ import ts from "typescript";
 const SRC = resolve(__dirname, "..");
 const NOT_SOURCE = new Set(["__tests__", "__mocks__", "__fixtures__", "test-utils", "generated"]);
 
-/** Files none of whose writes is to the model, and what theirs are to. */
-const NO_TABLE_FILES: Readonly<Record<string, string>> = {
-  "api/accessRequests.ts": "a request for access, which others decide",
-  "api/accessReview.ts": "the access reviews",
-  "api/aiModels.ts": "the AI models' settings",
-  "api/approvalHook.ts": "the approval hook's setting",
-  "api/billing.ts": "the plan and its payment",
-  "api/branding.ts": "the org's branding",
-  "api/breakglass.ts": "the operator's password",
-  "api/codeUploads.ts": "a file held for a source not saved yet",
-  "api/containerRegistries.ts": "the container registries",
-  "api/dataProductOffers.ts": "a product's offers and bids",
-  "api/debugTrace.ts": "debug windows",
-  "api/demoSandbox.ts": "opens a live demo",
-  "api/entitlements.ts": "entitlement lists",
-  "api/entityInstances.ts": "reads of an entity's rows",
-  "api/erdLayouts.ts": "saved diagram layouts",
-  "api/fakes.ts": "proposed and checked fakes, kept by nothing",
-  "api/favorites.ts": "a person's favorites",
-  "api/lifecycle.ts": "stops the services",
-  "api/lineage.ts": "a read of lineage",
-  "api/mail.ts": "the mail setting",
-  "api/mailPlatforms.ts": "the mail platforms",
-  "api/maintenance.ts": "the maintenance notice",
-  "api/metaGraph.ts": "GraphQL reads",
-  "api/packageRegistries.ts": "the package registries",
-  "api/productSuggestions.ts": "product suggestions and a product's members",
-  "api/regions.ts": "the platform's regions and an org's grant of them",
-  "api/requestDelivery.ts": "where requests are delivered",
-  "api/searchText.ts": "a search",
-  "api/secrets.ts": "secrets",
-  "api/security.ts": "the security setting",
-  "api/sparkCluster.ts": "the Spark cluster",
-  "api/syncing.ts": "catalog connections, and descriptions and tags brought from them",
-  "api/termEdgeSets.ts": "relationships between terms",
-  "api/termFinding.ts": "scans for terms and their drafts",
-  "api/wikidata.ts": "queries composed for a table not registered yet",
-  "components/graph/SessionPills.tsx": "a graph session",
-  "components/graph/frame/use-auto-impute.ts": "a read of related rows",
-  "components/graph/frame/use-overlay-navigation.ts": "a query",
-  "components/graph/graph-export.ts": "an export",
-  "components/graph/sparqlExport.ts": "an export",
-  "components/graph/useSparqlExplorer.ts": "a query",
-  "components/graph3d/ontologyCypher.ts": "a translated query",
-  "hooks/useMcpChat.ts": "a chat turn; what its tools change is read again by pollyWrites.ts",
-  "lib/engineWake.ts": "wakes the engine",
-  "lib/sandboxClosing.ts": "closes a sandbox",
-  "lib/sourceSignIn.ts": "a sign-in for a source not saved yet",
-  "mcp/clientTools.ts":
-    "a change Polly proposes; ChatPanel's readAgain reads the tables again after each",
-  "pages/GraphPage.tsx": "queries",
-  "pages/GrpcPage.tsx": "queries",
-  "pages/JsonApiPage.tsx": "queries",
-  "pages/LoginPage.tsx": "sign-in",
-  "pages/McpExplorePage.tsx": "a chat turn",
-  "pages/QueryPage.tsx": "queries",
-  "pages/commands/types.ts": "a webhook's own method, in the form",
-  "pages/jsonapi/useCommandCall.ts": "a command's call",
-  "pages/sources/dbt.ts": "a preview of a manifest",
-  "pages/sources/googleWorkspace.ts": "a check of mailboxes",
-  "pages/sources/logs.ts": "a preview of a log",
-  "pages/sources/microsoft365.ts": "a check of mailboxes",
-  "pages/sources/sourceUpload.ts": "a file held for its source",
-  "plugins/table-view.tsx": "queries",
-};
-
-/** In a file that also writes to the model, the writes that change no served table. */
+/** The writes that change no served table, by file, and what they are to. */
 const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
+  // A request for access, which others decide.
+  "api/accessRequests.ts": ["requestAccess"],
+  // The access reviews.
+  "api/accessReview.ts": ["startAccessReview", "decideAccessReviewRow", "saveAccessReviewSchedule"],
+  // The AI models' settings.
+  "api/aiModels.ts": ["setAiModels"],
+  // The approval hook's setting.
+  "api/approvalHook.ts": ["setApprovalHook"],
+  // The plan and its payment.
+  "api/billing.ts": [
+    "startTrial",
+    "reconcileCheckout",
+    "cancelTrial",
+    "startPlanCheckout",
+    "changePlan",
+  ],
+  // The org's branding.
+  "api/branding.ts": ["saveOrgBranding", "previewInviteMessage", "uploadOrgLogo", "deleteOrgLogo"],
+  // The operator's password.
+  "api/breakglass.ts": ["changeBreakglassPassword"],
+  // A file held for a source not saved yet.
+  "api/codeUploads.ts": ["uploadCodeArchive", "uploadLockfile"],
+  // The container registries.
+  "api/containerRegistries.ts": [
+    "addContainerRegistry",
+    "replaceContainerRegistry",
+    "deleteContainerRegistry",
+  ],
+  // A product's offers and bids.
+  "api/dataProductOffers.ts": ["addOffer", "removeOffer", "bidForOffer", "acceptBid", "declineBid"],
+  // Debug windows.
+  "api/debugTrace.ts": ["startDebugWindow", "stopDebugWindow", "setDebugHintRole"],
+  // Opens a live demo.
+  "api/demoSandbox.ts": ["openDemoSandbox"],
+  // Entitlement lists.
+  "api/entitlements.ts": ["setList", "endList"],
+  // Reads of an entity's rows.
+  "api/entityInstances.ts": ["fetchHubRow", "fetchNeighbours", "fetchEdges"],
+  // Saved diagram layouts.
+  "api/erdLayouts.ts": ["saveErdLayout", "deleteErdLayout"],
+  // Proposed and checked fakes, kept by nothing.
+  "api/fakes.ts": ["checkColumnFake", "proposeFakes"],
+  // A person's favorites.
+  "api/favorites.ts": ["createFavorite", "renameFavorite", "deleteFavorite"],
+  // Stops the services.
+  "api/lifecycle.ts": ["shutdownAllServices"],
+  // A read of lineage.
+  "api/lineage.ts": ["fetchLineageGraph"],
+  // The mail setting.
+  "api/mail.ts": ["setMail", "sendTestMail"],
+  // The mail platforms.
+  "api/mailPlatforms.ts": ["putMailPlatform", "deleteMailPlatform"],
+  // The maintenance notice.
+  "api/maintenance.ts": ["setMaintenanceNotice"],
+  // GraphQL reads.
+  "api/metaGraph.ts": ["dataGraphql"],
+  // The package registries.
+  "api/packageRegistries.ts": [
+    "addPackageRegistry",
+    "replacePackageRegistry",
+    "deletePackageRegistry",
+  ],
+  // Product suggestions and a product's members.
+  "api/productSuggestions.ts": ["suggestProduct", "recordOutcome"],
+  // The platform's regions and an org's grant of them.
+  "api/regions.ts": ["savePlatformRegions", "saveOrgGrant"],
+  // Where requests are delivered.
+  "api/requestDelivery.ts": ["saveRequestDelivery"],
+  // A search.
+  "api/searchText.ts": ["streamSearch"],
+  // Secrets.
+  "api/secrets.ts": ["putSecret", "deleteSecret", "setSecretsService"],
+  // The security setting.
+  "api/security.ts": ["setSecurity"],
+  // The Spark cluster.
+  "api/sparkCluster.ts": ["saveSparkCluster", "deleteSparkCluster", "testSparkCluster"],
+  // Catalog connections, and descriptions and tags brought from them.
+  "api/syncing.ts": [
+    "setSyncing",
+    "checkEntry",
+    "publishEntry",
+    "runImport",
+    "applyReview",
+    "setStandingChoice",
+  ],
+  // Relationships between terms.
+  "api/termEdgeSets.ts": [
+    "previewTermEdges",
+    "acceptTermEdges",
+    "fetchLatestTermEdgeSet",
+    "undoTermEdgeSet",
+  ],
+  // Scans for terms and their drafts.
+  "api/termFinding.ts": [
+    "startScan",
+    "cancelScan",
+    "editDraft",
+    "acceptDraft",
+    "mergeDraft",
+    "rejectDraft",
+    "bulkAccept",
+  ],
+  // Queries composed for a table not registered yet.
+  "api/wikidata.ts": ["fetchSparqlColumns", "buildWikidataClassTable"],
+  // A graph session.
+  "components/graph/SessionPills.tsx": ["clear"],
+  // A read of related rows.
+  "components/graph/frame/use-auto-impute.ts": ["useEffect"],
+  // A query.
+  "components/graph/frame/use-overlay-navigation.ts": ["_fetchNeighbors"],
+  // An export.
+  "components/graph/graph-export.ts": ["exportToNeo4j"],
+  // An export.
+  "components/graph/sparqlExport.ts": ["fetchSparqlExport"],
+  // A query.
+  "components/graph/useSparqlExplorer.ts": ["askTriples"],
+  // A translated query.
+  "components/graph3d/ontologyCypher.ts": ["cypherAsSparql"],
+  // A chat turn; what its tools change is read again by pollyWrites.ts.
+  "hooks/useMcpChat.ts": ["streamOnce"],
+  // Wakes the engine.
+  "lib/engineWake.ts": ["prewarmEngine"],
+  // Closes a sandbox.
+  "lib/sandboxClosing.ts": ["installSandboxClosing"],
+  // A sign-in for a source not saved yet.
+  "lib/sourceSignIn.ts": ["call"],
+  // Queries.
+  "pages/GraphPage.tsx": ["answer"],
+  // Queries.
+  "pages/GrpcPage.tsx": ["handleRun"],
+  // Queries.
+  "pages/JsonApiPage.tsx": ["useScreenInputs"],
+  // Sign-in.
+  "pages/LoginPage.tsx": ["handleBasicLogin", "handleOperatorLogin"],
+  // A chat turn.
+  "pages/McpExplorePage.tsx": ["send"],
+  // Queries.
+  "pages/QueryPage.tsx": ["fetcher"],
+  // A webhook's own method, in the form.
+  "pages/commands/types.ts": ["EMPTY_FORM"],
+  // A command's call.
+  "pages/jsonapi/useCommandCall.ts": ["run"],
+  // A preview of a manifest.
+  "pages/sources/dbt.ts": ["runPreview"],
+  // A check of mailboxes.
+  "pages/sources/googleWorkspace.ts": ["gwCheckMailboxes"],
+  // A preview of a log.
+  "pages/sources/logs.ts": ["previewLogs"],
+  // A check of mailboxes.
+  "pages/sources/microsoft365.ts": ["m365CheckMailboxes"],
+  // A file held for its source.
+  "pages/sources/sourceUpload.ts": ["uploadSourceFile"],
+  // Queries.
+  "plugins/table-view.tsx": ["fetchServerCsv", "fetchPage"],
   "api/actions.ts": ["testAction"],
   "api/admin.ts": [
     // People, their accounts and roles, and the orgs.
@@ -244,6 +332,8 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "unciteForTerm",
   ],
   "api/synthetic.ts": ["defineDataset"],
+  // The methods a webhook may have, offered in the form.
+  "pages/commands/CommandFormFields.tsx": ["CommandFormFields"],
   "pages/CommandsPage.tsx": ["formFor"], // a webhook's own method, in the form
   "pages/RequestsPage.tsx": ["apiReject"],
   "pages/SourcesPage.tsx": ["useEffect", "handleOpenapiPreview"],
@@ -395,14 +485,17 @@ function writesOf({ path, tree }: Source): { name: string; node: ts.Node }[] {
     if (helpers.has(name) || !writes(node)) return [];
     const inner = bodyOf(name, node);
     if (inner === null) return [{ name, node }];
-    return declared(inner)
-      .filter(([, n]) => writes(n))
-      .map(([n, d]) => ({ name: n, node: d }));
+    const units = declared(inner).filter(([, n]) => writes(n));
+    const inlined = inner.filter((s) => writes(s) && declared([s]).length === 0);
+    return [
+      ...units.map(([n, d]) => ({ name: n, node: d })),
+      // An inline handler, in what the component returns, is the component's own write.
+      ...inlined.map((s) => ({ name, node: s })),
+    ];
   });
 }
 
 function unrefreshed(source: Source): string[] {
-  if (source.path in NO_TABLE_FILES) return [];
   const allowed = NO_TABLE_WRITES[source.path] ?? [];
   return writesOf(source)
     .filter((w) => !allowed.includes(w.name) && !refreshes(w.node))
@@ -434,12 +527,16 @@ describe("a REST write that changes a served table reads the tables and their li
       'export function NewPage() { const save = async () => { await fetch("/admin/x", { method: "PUT" }); }; return null; }',
     );
     expect(unrefreshed(page)).toEqual(["pages/NewPage.tsx: save"]);
+    const inline = parse(
+      "pages/NewPage.tsx",
+      'export function NewPage() { return <a onClick={() => fetch("/admin/x", { method: "POST" })} />; }',
+    );
+    expect(unrefreshed(inline)).toEqual(["pages/NewPage.tsx: NewPage"]);
   });
 
   it("names no write that is gone, or that refreshes", () => {
     const held = new Map(FILES.map((f) => [f.path, f]));
     const stale = [
-      ...Object.keys(NO_TABLE_FILES).filter((p) => !held.has(p)),
       ...Object.entries(NO_TABLE_WRITES).flatMap(([p, names]) => {
         const file = held.get(p);
         const writes = file ? writesOf(file).filter((w) => !refreshes(w.node)) : [];
@@ -467,7 +564,8 @@ function mutationNames(): string[] {
   );
 }
 
-/** The functions of `source` that send the mutation `name`, by whatever name the file imports it. */
+/** The functions of `source` that send the mutation `name`, by whatever name the file imports it
+ * or, written there with gql, gives it. */
 function sendersOf({ tree }: Source, name: string): [string, ts.Node][] {
   const local = tree.statements
     .filter(ts.isImportDeclaration)
@@ -476,30 +574,67 @@ function sendersOf({ tree }: Source, name: string): [string, ts.Node][] {
       return bindings && ts.isNamedImports(bindings) ? [...bindings.elements] : [];
     })
     .find((e) => (e.propertyName ?? e.name).text === name)?.name.text;
-  if (local === undefined) return [];
-  return declared(tree.statements).filter(([, node]) =>
-    some(node, (n) => ts.isIdentifier(n) && n.text === local),
+  const all = declared(tree.statements);
+  const written = all.find(([, node]) =>
+    some(
+      node,
+      (n) =>
+        ts.isTaggedTemplateExpression(n) &&
+        new RegExp(`\\bmutation ${name}\\b`).test(n.template.getText()),
+    ),
+  );
+  const sent = local ?? written?.[0];
+  if (sent === undefined) return [];
+  return all.filter(
+    ([, node]) => node !== written?.[1] && some(node, (n) => ts.isIdentifier(n) && n.text === sent),
   );
 }
 
 const giveRefetch = (node: ts.Node) =>
   some(node, (n) => calls(n, "useShownTableQueries")) && /\brefetchTables\b/.test(node.getText());
 
+/** The hooks of `files` that send a mutation of `names` and refresh nothing; a mutation nothing is
+ * found to send is itself named, so that none passes unread. */
+function unrefreshedMutations(names: string[], files: Source[]): string[] {
+  return names
+    .filter((n) => !NO_TABLE_MUTATIONS.has(n))
+    .flatMap((n) => {
+      const senders = files.flatMap((f) =>
+        sendersOf(f, n).map(([hook, node]) => ({ at: `${f.path}: ${hook} (${n})`, node })),
+      );
+      if (senders.length === 0) return [`${n}: no function is found to send it`];
+      return senders.filter(({ node }) => !giveRefetch(node)).map(({ at }) => at);
+    });
+}
+
 describe("a mutation that changes a served table reads the tables and their links again", () => {
   const names = mutationNames();
 
   it("every mutation's hook refetches through useShownTableQueries or stands above", () => {
     expect(names.length).toBeGreaterThan(80);
-    const missing = names
-      .filter((n) => !NO_TABLE_MUTATIONS.has(n))
-      .flatMap((n) =>
-        FILES.flatMap((f) =>
-          sendersOf(f, n)
-            .filter(([, node]) => !giveRefetch(node))
-            .map(([hook]) => `${f.path}: ${hook} (${n})`),
-        ),
-      );
-    expect(missing).toEqual([]);
+    expect(unrefreshedMutations(names, FILES)).toEqual([]);
+  });
+
+  it("fails a new mutation that does neither, imported, written in place or sent by none", () => {
+    const imported = parse(
+      "hooks/useNew.ts",
+      'import { MakeTable as MAKE } from "./admin.graphql";\n' +
+        "export function useMakeTable() { return useMutation(MAKE); }",
+    );
+    expect(unrefreshedMutations(["MakeTable"], [imported])).toEqual([
+      "hooks/useNew.ts: useMakeTable (MakeTable)",
+    ]);
+    const written = parse(
+      "hooks/useNew.ts",
+      "const MAKE = gql`mutation MakeTable { makeTable }`;\n" +
+        "export function useMakeTable() { return useMutation(MAKE); }",
+    );
+    expect(unrefreshedMutations(["MakeTable"], [written])).toEqual([
+      "hooks/useNew.ts: useMakeTable (MakeTable)",
+    ]);
+    expect(unrefreshedMutations(["MakeTable"], [])).toEqual([
+      "MakeTable: no function is found to send it",
+    ]);
   });
 
   it("names no mutation that is gone", () => {

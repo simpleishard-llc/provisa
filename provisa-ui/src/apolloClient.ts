@@ -274,6 +274,10 @@ const schemaVersionLink = new ApolloLink((operation, forward) => {
         setStored(SCHEMA_VERSION_KEY, version, { global: true });
         markSnapshotStale();
         _scheduleActiveRefetch();
+        // REQ-2252: the server built the served schemas again after it had answered the write
+        // that led to it -- an entity's first refresh, a document's index -- so what each
+        // role is served is read again with the lists.
+        servedSchemasChanged();
       } else if (stored === null) {
         setStored(SCHEMA_VERSION_KEY, version, { global: true });
       }
