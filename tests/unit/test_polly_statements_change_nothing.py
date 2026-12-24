@@ -451,6 +451,40 @@ class TestAPageOnlyTheUserRuns:
         assert "confirmation" not in call
 
 
+_RUN = {"do": "press", "target": {"testId": "data-science-run"}}
+_SEND = {"do": "press", "target": {"testId": "grpc-send-btn"}, "changes": False}
+_FILL = {"do": "fill", "target": {"testId": "grpc-body"}, "value": "{}"}
+
+
+class TestAPressOnAPageOnlyTheUserRuns:
+    @pytest.mark.parametrize(
+        ("route", "given"),
+        [
+            ("/python", {"state": {"code": "1", "autoRun": True}, "actions": [_RUN]}),
+            ("/grpc", {"state": {"grpcMethod": "InsertOrders()"}, "actions": [_FILL, _SEND]}),
+            ("/grpc", {"actions": [_FILL, _SEND]}),
+        ],
+    )
+    def test_it_waits_for_the_users_yes(self, route, given):
+        call = {"id": "c", "name": "navigate", "input": {"route": route, **given}}
+        handed, _ = chat._prepare_client_call(call)
+        *before, press = handed["input"]["actions"]
+        assert press == {**given["actions"][-1], "changes": True}
+        assert before == given["actions"][:-1]
+        # The press may have run it, so the result does not say nothing was run.
+        assert "confirmation" not in handed
+
+    def test_steps_that_press_nothing_leave_it_unrun(self):
+        given = {"route": "/grpc", "state": {"grpcMethod": "A()"}, "actions": [_FILL]}
+        handed, _ = chat._prepare_client_call({"id": "c", "name": "navigate", "input": given})
+        assert handed["input"] == given
+        assert "Nothing was run" in handed["confirmation"]
+
+    def test_a_press_on_another_page_is_as_she_sent_it(self):
+        call = {"id": "c", "name": "navigate", "input": {"route": "/tables", "actions": [_RUN]}}
+        assert chat._prepare_client_call(call) == (call, None)
+
+
 def test_her_guidance_says_which_pages_the_user_runs():
     said = " ".join(chat._SYSTEM.split())
     assert (

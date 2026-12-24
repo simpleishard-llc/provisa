@@ -27,7 +27,7 @@ def _navigate() -> dict:
     return tool
 
 
-def test_the_navigate_tool_names_both_tabs_and_says_their_results_come_back():
+def test_the_navigate_tool_names_both_tabs_and_says_the_user_runs_them():
     tool = _navigate()
     described = _flat(tool["description"])
     assert "Explore's Python tab (/python) and Notebook tab (/notebook)" in described

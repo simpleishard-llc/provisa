@@ -1050,7 +1050,7 @@ _CLIENT_TOOLS: list[Any] = [
             "and /query run it immediately when state.autoRun is true, which a statement that writes "
             "is refused with. /grpc, /openapi, /jsonapi, /odata, /python and /notebook never run what "
             "you put on them, autoRun or not: they open filled in, and the user runs it there. "
-            "Say so. See the system prompt's "
+            "Say so. A press in actions on one of them waits for the user's yes. See the system prompt's "
             "section on the query surfaces for which tool to call first to get each surface's real field/name identifiers before "
             "building the query. Explore's Python tab (/python) and Notebook tab (/notebook) run "
             "Python in the user's browser as the user, reading Provisa through provisa_client "
@@ -3006,7 +3006,7 @@ def _active_org(request: Any) -> str | None:
 
 #: The only pages that may run what a navigate hands them as they open, each judged by its
 #: statement: its language, the state key it is under, and whether the page runs it unless held
-#: (else only with autoRun). A page not named here never runs it (_left_to_run).
+#: (else only with autoRun). A page not named here is never handed autoRun (_left_to_run).
 _STATEMENT_PAGES = {
     "/sql": ("sql", "sql", False),
     "/query": ("graphql", "query", False),
@@ -3031,18 +3031,33 @@ def _page_of(route: Any) -> str:
     return posixpath.normpath("/" + path.lstrip("/")).lower()
 
 
+def _is_press(step: Any) -> bool:
+    return isinstance(step, dict) and step.get("do") == "press"
+
+
 def _left_to_run(call: dict) -> dict:
-    """REQ-2114: a navigate to a page outside _STATEMENT_PAGES, without the autoRun that would run
-    what it hands over, and with a result that says nothing was run. Any other call as it is."""
+    """REQ-2114: a navigate to a page outside _STATEMENT_PAGES as it is handed on: without the
+    autoRun that would run what it carries, with a result that says nothing was run, and, on a
+    page the user runs, with each press waiting for the user's yes. Any other call as it is."""
     given = call["input"]
-    handed = given.get("state")
-    if call["name"] != "navigate" or not isinstance(handed, dict):
+    if call["name"] != "navigate":
         return call
     page = _page_of(given.get("route"))
-    if page in _STATEMENT_PAGES or not (page in _RUN_BY_USER or "autoRun" in handed):
+    if page in _STATEMENT_PAGES:
         return call
-    unrun = {key: value for key, value in handed.items() if key != "autoRun"}
-    return {**call, "input": {**given, "state": unrun}, "confirmation": _NOT_RUN}
+    handed, steps = given.get("state"), given.get("actions")
+    pressed = False
+    if page in _RUN_BY_USER and isinstance(steps, list):
+        pressed = any(_is_press(step) for step in steps)
+        asked = [{**step, "changes": True} if _is_press(step) else step for step in steps]
+        given = {**given, "actions": asked}
+    if isinstance(handed, dict) and (page in _RUN_BY_USER or "autoRun" in handed):
+        unrun = {key: value for key, value in handed.items() if key != "autoRun"}
+        given = {**given, "state": unrun}
+        # A press may have run it, with the user's yes: the steps' own results say what was pressed.
+        if not pressed:
+            call = {**call, "confirmation": _NOT_RUN}
+    return {**call, "input": given}
 
 
 def _refused_runs(state: Any, role: str, calls: list[dict]) -> dict[str, str]:
