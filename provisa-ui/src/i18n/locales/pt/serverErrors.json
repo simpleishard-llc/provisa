@@ -1182,6 +1182,10 @@
       "sign_in_required": "Entre para guardar favoritos",
       "target_invalid": "Um favorito de consulta guarda uma linguagem e seu texto; um de visão, métrica ou relatório indica o que guarda",
       "target_not_found": "Não existe esse objeto ({{kind}}) que você possa ler"
+    },
+    "model": {
+      "metric_not_compiled": "Não foi salvo: estas métricas não compilam. {{reasons}}",
+      "metric_unread": "Não foi salvo: uma métrica fora das suas permissões usa o que este salvamento altera."
     }
   }
 }
