@@ -129,7 +129,7 @@ def _role(members: list[dict], meta_id: str) -> dict:
     from provisa.security.rights import (
         COMMAND_DOMAIN_ACCESS,
         Capability,
-        command_only,
+        holds_only_unreading,
         normalized_reach,
     )
 
@@ -142,8 +142,8 @@ def _role(members: list[dict], meta_id: str) -> dict:
         caps.update(held)
         if Capability.COMMAND_EXECUTION.value in held:
             command_domains.update(m.get("domain_access") or [])
-        # REQ-870, REQ-2152: a member holding only command_execution adds no read reach.
-        if not command_only(held):
+        # REQ-870, REQ-2152, REQ-2469: a member holding no right that reads adds no read reach.
+        if not holds_only_unreading(held):
             domains.update(m.get("domain_access") or [])
             own_domains.update(m[OWN_DOMAIN_ACCESS])  # REQ-2153: every built role carries it
     return {

@@ -174,6 +174,7 @@ class TestWhatEachHolds:
             "approve_view",
             "assign_entitlements",
             "catalog_read",
+            "chat",  # REQ-2469, through viewer
             "column_grant",
             "command_execution",
             "create_relationship",

@@ -54,6 +54,10 @@ class Person:
         held = {"query": self.queries, "mutation": self.mutations, "route": self.routes}
         return frozenset(kind for kind, actions in held.items() if actions)
 
+    def explores(self) -> bool:
+        """Whether the Explore query pages are open to them (REQ-2469)."""
+        return Capability.QUERY_DEVELOPMENT.value in self.rights
+
     def offered(self, name: str) -> bool:
         return tool_groups.offered_to_polly(name, self.rights, self.kinds())
 
@@ -82,27 +86,40 @@ def _areas(routes: frozenset[tuple[str, str]]) -> str:
     return ", ".join(f"{area} ({' '.join(sorted(m))})" for area, m in sorted(methods.items()))
 
 
+def _every_right_open(request: Any) -> bool:
+    """A deployment with no sign-in: every rights check passes its one caller (is_anonymous)."""
+    from provisa.api.admin._platform_guard import is_anonymous
+
+    return request is not None and is_anonymous(request)
+
+
+def rights_held(state: Any, role: str, request: Any) -> frozenset[str]:
+    """The rights a turn acting as ``role`` holds, as every HTTP gate reads them."""
+    from provisa.security.meta_role import acting_roles
+
+    if _every_right_open(request):
+        return frozenset(c.value for c in Capability)
+    rights = can_do.rights_of(state, acting_roles(state, role))
+    identity = None if request is None else request.state.identity
+    if isinstance(identity, AuthIdentity):
+        rights |= identity.env_capabilities  # REQ-1528
+    return rights
+
+
 def person_of(state: Any, role: str, request: Any) -> Person:
     """The person a turn acting as ``role`` helps. ``request``: the HTTP request behind the turn,
     or None for a caller of the chat that has none, for which no admin route is open."""
     from provisa.api import catalog_commands
-    from provisa.api.admin._platform_guard import is_anonymous
     from provisa.security.meta_role import acting_roles
 
-    acting = acting_roles(state, role)
-    if request is not None and is_anonymous(request):
-        # A deployment with no sign-in: every rights check passes its one caller (is_anonymous),
-        # so every right is open to it, in every domain.
-        rights = frozenset(c.value for c in Capability)
+    rights = rights_held(state, role, request)
+    if _every_right_open(request):
+        # In every domain too.
         reach: dict[str, frozenset[str] | None] = dict.fromkeys(
             sorted(r for r, said in can_do.SAID.items() if said.by_domain)
         )
     else:
-        rights = can_do.rights_of(state, acting)
-        identity = None if request is None else request.state.identity
-        if isinstance(identity, AuthIdentity):
-            rights |= identity.env_capabilities  # REQ-1528, as every HTTP gate reads them
-        reach = can_do.reach(state, acting, rights)
+        reach = can_do.reach(state, acting_roles(state, role), rights)
     members = catalog_commands.described_members(state, role)
     roles = [catalog_commands.described_role(state, role)] if members is None else members
     return Person(
