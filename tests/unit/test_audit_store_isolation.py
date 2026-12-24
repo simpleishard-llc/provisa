@@ -215,11 +215,13 @@ def test_a_record_of_a_store_whose_writer_runs_starts_no_thread(a, make, monkeyp
     hands its record over and starts no thread."""
     writer = make()
     writer.store(a)
+    request = threading.current_thread()
     started: list[str] = []
     start = threading.Thread.start
 
     def _noted(thread: threading.Thread) -> None:
-        started.append(thread.name)
+        if threading.current_thread() is request:  # the writer's thread may start its own
+            started.append(thread.name)
         start(thread)
 
     monkeypatch.setattr(threading.Thread, "start", _noted)
