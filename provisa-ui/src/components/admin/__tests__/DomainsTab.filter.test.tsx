@@ -14,7 +14,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen } from "../../../test-utils/render";
 import { expectFilterFindsEveryCell } from "../../../test-utils/listFilter";
-import type { Domain } from "../../../types/admin";
+import type { Domain, TagAssignment } from "../../../types/admin";
 
 const domain = (over: Partial<Domain>): Domain => ({
   id: "sales",
@@ -46,6 +46,18 @@ vi.mock("../../../hooks/useAdminQueries", async (importOriginal) => ({
   useDeleteDomain: () => ({ deleteDomain: vi.fn() }),
   useDeleteDomains: () => vi.fn(),
 }));
+// REQ-1377: technical and a tag of the org's own on sales; a table's tag is no domain's.
+const on = (tagId: string, target: Partial<TagAssignment>) =>
+  ({ tagId, ...target }) as TagAssignment;
+const ASSIGNMENTS = [
+  on("technical", { objectType: "domain", domainId: "sales" }),
+  on("restricted", { objectType: "domain", domainId: "sales" }),
+  on("gold", { objectType: "table", tableId: 1 }),
+];
+vi.mock("../../../hooks/useTagQueries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../hooks/useTagQueries")>()),
+  useTagAssignments: () => ({ tagAssignments: ASSIGNMENTS, loading: false }),
+}));
 vi.mock("../settingsCards", () => ({
   ApolloSubgraphCard: () => null,
   DomainModeCard: () => null,
@@ -66,6 +78,16 @@ describe("DomainsTab filter", () => {
     await expectFilterFindsEveryCell(screen.getByTestId("domains-filter"), () =>
       screen.getByTestId("domains-list"),
     );
+  });
+
+  it("shows each domain's tags as badges, and finds a domain by one", async () => {
+    render(<DomainsTab title="Domains" domainsEnabled onDomainModeChanged={() => {}} />);
+    expect(await screen.findByRole("columnheader", { name: /^Tags/ })).toBeInTheDocument();
+    expect(screen.getByTestId("domain-row-tags-sales")).toHaveTextContent("technicalrestricted");
+    expect(screen.getByTestId("domain-row-tags-emea_sales")).toBeEmptyDOMElement();
+    fireEvent.change(screen.getByTestId("domains-filter"), { target: { value: "restricted" } });
+    expect(screen.getByTestId("domain-row-sales")).toBeInTheDocument();
+    expect(screen.queryByTestId("domain-row-emea_sales")).toBeNull();
   });
 
   it("says nothing matches when the filter empties the list", async () => {

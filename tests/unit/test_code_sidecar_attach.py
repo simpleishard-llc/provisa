@@ -37,7 +37,9 @@ pytestmark = pytest.mark.unit
 #: The built step itself, before the fixture below stands it in.
 _real_prepare_built = attach._prepare_built
 
-_PREPARED = SimpleNamespace(org_id="acme", source_id="scores-src", content_hash="h1", remote=None)
+_PREPARED = SimpleNamespace(
+    org_id="acme", source_id="scores-src", content_hash="h1", reads_with="account-a", remote=None
+)
 
 
 @pytest.fixture(autouse=True)

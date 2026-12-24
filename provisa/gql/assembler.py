@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Callable, Collection, Iterable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, TypeVar
@@ -569,6 +570,14 @@ def _apply_rel_id_map(v: Any, rel_map: dict[str, int]) -> Any:
 _ID_BATCH = 500
 
 
+#: REQ-2404: where a request's own reads put the number of each node and of each relationship they
+#: register or read, by its identity: what the compiled adapter answers later ones with
+#: (provisa/api/http_cypher.py). None when nothing keeps them.
+registered_ids: ContextVar[tuple[dict[str, int], dict[str, int]] | None] = ContextVar(
+    "provisa_registered_ids", default=None
+)
+
+
 async def _register_ids(
     model_db: Any, table: Any, kind_column: str, found: dict[str, tuple[str, dict]]
 ) -> dict[str, int]:
@@ -633,7 +642,11 @@ async def _register_ids(
             break
         if new:
             held.update(await held_rows([row["composite_id"] for row in new]))
-    return {cid: row[0] for cid, row in held.items()}
+    ids = {cid: row[0] for cid, row in held.items()}
+    told = registered_ids.get()
+    if told is not None:
+        told[0 if table is node_ids else 1].update(ids)
+    return ids
 
 
 async def register_rel_ids(

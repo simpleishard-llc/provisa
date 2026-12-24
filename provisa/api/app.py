@@ -4815,8 +4815,6 @@ async def _rebuild_schemas_impl(
     # itself (``converge=False``), once its template's seed is adopted.
     if converge:
         start_replica_convergence()
-    # REQ-2320: on every worker, each of which refuses the reads of a column that has drifted.
-    column_drift.start(state)
     source_indexes.start(state)  # REQ-2404
 
     # REQ-1914: the compiled model is published and a request reads it. What this build derives
@@ -4884,7 +4882,9 @@ def _after_answer_steps(
     * the stored views' rebuilds -- a view whose kept rule inputs a rule change changed is built
       again from the pass; until that build publishes, a reader whose rule reads a column it adds
       is refused by name;
-    * the warm-up -- a role's surface is built by the first request that reads it.
+    * the warm-up -- a role's surface is built by the first request that reads it;
+    * the check of the sources' column types, started after it (REQ-2320) -- a column that has
+      drifted is refused once the check has found it.
     """
     from provisa.core.repositories import model_names as _model_names
 
@@ -5040,13 +5040,20 @@ def _after_answer_steps(
             return
         await warm_role_surfaces(runtime, warm_inputs, build=build, serving=lambda: state.is_warm)
 
+    async def warm_up_then_check() -> None:
+        await warm_up()
+        # REQ-2320: on every worker, each of which refuses the reads of a column that has drifted.
+        # Last, and detached: listing every source's columns is work beside which the save that
+        # made this build was answered in twice its time. A newer build's pass starts its own.
+        column_drift.start(state)
+
     return {
         rebuild_trace.DERIVED_WRITES: functools.partial(_as_the_system, derived_writes),
         rebuild_trace.NAMES_TABLE: functools.partial(_as_the_system, names_table),
         rebuild_trace.ANNOUNCE: functools.partial(_as_the_system, announce_change),
         rebuild_trace.LIFECYCLE: functools.partial(_as_the_system, lifecycle),
         rebuild_trace.VIEW_REBUILDS: functools.partial(_as_the_system, view_rebuilds),
-        rebuild_trace.WARM_UP: functools.partial(_as_the_system, warm_up),
+        rebuild_trace.WARM_UP: functools.partial(_as_the_system, warm_up_then_check),
     }
 
 
@@ -5481,8 +5488,11 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
 
         await unregister_worker(state.admin_db, _launch)
 
-    from provisa.core import source_watch
+    # REQ-1914, REQ-2006: no refresh starts from here on, and those under way end, while this worker
+    # still knows its sources: one started later is refused what it reads and recorded as failed.
+    from provisa.core import refresh_gate, source_watch
 
+    await asyncio.to_thread(refresh_gate.close)
     await asyncio.to_thread(source_watch.stop)  # REQ-1914: no worker waits for this one
 
     _node_heartbeat.cancel()
@@ -5729,6 +5739,7 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     from provisa.core.connection_loop import reopen_background
 
     reopen_background()
+    refresh_gate.reopen()
     reset_current_org(_boot_org_token)
 
 
