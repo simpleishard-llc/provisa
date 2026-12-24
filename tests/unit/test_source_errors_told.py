@@ -24,6 +24,7 @@ import pytest
 import sqlglot
 
 from provisa.core import pg_error
+from provisa.core.json_refusal import NON_FINITE, non_finite_refusal
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.errors import FederationError
 from provisa.security.source_errors import SourceBatches, postgres_said, source_errors, told
@@ -158,6 +159,7 @@ def test_an_error_no_value_caused_is_told_as_it_is(raised):
 
 def _postgres(sqlstate: str, message: str, **fields: str) -> psycopg.Error:
     codes = {"detail": b"D", "context": b"W", "position": b"P", "routine": b"R", "table": b"t"}
+    codes |= {"internal": b"p", "query": b"q", "file": b"F"}
     codes |= {"column": b"c", "constraint": b"n", "domain": b"d"}
     info = {ord(b"C"): sqlstate.encode(), ord(b"M"): message.encode()}
     info |= {ord(codes[k]): v.encode() for k, v in fields.items()}
@@ -195,8 +197,37 @@ def _postgres(sqlstate: str, message: str, **fields: str) -> psycopg.Error:
             "a routine of the source refused the statement (SQLSTATE 42501)",
         ),
         (
-            _postgres("42P01", 'relation "x" does not exist', context="SQL statement 'hidden'"),
-            'relation "x" does not exist',
+            _postgres(
+                "42P01", 'relation "hidden" does not exist', context="SQL statement 'hidden'"
+            ),
+            "undefined table",
+        ),
+        (_postgres("42P01", 'relation "hidden" does not exist'), "undefined table"),
+        (
+            _postgres(
+                "42703", 'column "hidden" does not exist', internal="8", query="SELECT hidden"
+            ),
+            "undefined column",
+        ),
+        (
+            _postgres(
+                "42601", 'syntax error at or near "hidden"', position="3", context="type name"
+            ),
+            "syntax error",
+        ),
+        (_postgres("42601", 'syntax error in tsquery: "hidden x"'), "syntax error"),
+        (_postgres("XX000", 'parse error near "hidden"'), "internal error"),
+        (_postgres("08003", 'connection "hidden" not available'), "connection does not exist"),
+        (_postgres("42P01", 'relation "x" does not exist', position="15"), None),
+        (_postgres("57014", "canceling statement due to statement timeout"), None),
+        (_postgres("40P01", "deadlock detected", detail="hidden"), "deadlock detected"),
+        (
+            _postgres(
+                "428C9",
+                'cannot insert a non-DEFAULT value into column "id"',
+                file="rewriteHandler.c",
+            ),
+            None,
         ),
         (
             _postgres(
@@ -222,6 +253,109 @@ def test_postgresqls_error_is_told_in_its_words_without_the_value(raised, said):
     if result is not raised:
         assert result.diag.message_primary == str(result)
         assert result.pgresult is None
+
+
+@pytest.mark.parametrize(
+    ("raised", "said"),
+    [
+        (
+            duckdb.NotImplementedException(
+                "Not implemented Error: Unknown TimeZone 'hidden'!\n\nCandidate time zones: \"UTC\""
+            ),
+            "Not implemented Error: the source refused the statement",
+        ),
+        (
+            duckdb.TransactionException(
+                'TransactionContext Error: Failed to commit: write-write conflict on key: "hidden"'
+            ),
+            "TransactionContext Error: Failed to commit: write-write conflict",
+        ),
+        # A PostgreSQL that DuckDB reads in place.
+        *(
+            (
+                duckdb.IOException(f"IO Error: Failed to fetch header for COPY: ERROR:  {why}\n"),
+                "IO Error: Failed to fetch header for COPY: the source refused the statement",
+            )
+            for why in (
+                'invalid input syntax for type integer: "hidden"',
+                'syntax error in tsquery: "hidden x"',
+                'relation "hidden" does not exist',
+            )
+        ),
+        (
+            duckdb.IOException(
+                "IO Error: Failed to fetch header for COPY: FATAL:  terminating connection due to"
+                " administrator command\n"
+            ),
+            "IO Error: Failed to fetch header for COPY: terminating connection due to"
+            " administrator command",
+        ),
+        (
+            duckdb.Error(
+                'Failed to prepare COPY "COPY (SELECT "id" FROM "public"."gone" WHERE a = \'hidden\')'
+                ' TO STDOUT (FORMAT "binary");": ERROR:  relation "public.gone" does not exist\n'
+                'LINE 1: COPY (SELECT "id" FROM "public"."gone" ) TO STDOUT (FORMAT "...\n    ^\n'
+            ),
+            'Failed to prepare COPY: relation "public.gone" does not exist',
+        ),
+        (
+            duckdb.Error(
+                'Failed to prepare COPY "COPY (SELECT "id" FROM "t" WHERE r = \'hidden\')'
+                ' TO STDOUT": ERROR:  relation "hidden" does not exist\n'
+            ),
+            "Failed to prepare COPY: the source refused the statement",
+        ),
+        (_Operational(1105, "XPATH syntax error: '~hidden'"), None),
+        (_database("InternalError")("Cannot load time zone hidden"), None),
+    ],
+)
+def test_an_error_no_rule_reads_is_told_by_its_condition(raised, said):
+    result = told(raised)
+    assert "hidden" not in f"{result} {result!r} {result.args}"
+    assert type(result).__name__ == type(raised).__name__
+    if said is not None:
+        assert str(result) == said
+
+
+def test_a_refusal_names_what_the_statement_names():
+    raised = _postgres("42501", "permission denied for function hidden")
+    named = BoundStatement("SELECT hidden() FROM t", (), None, lowered=None)
+    quoted = BoundStatement("SELECT f('hidden') FROM t", (), None, lowered=None)
+    assert told(raised, named) is raised
+    for statement in (quoted, None):
+        assert str(told(raised, statement)) == "insufficient privilege"
+
+
+def test_duckdbs_error_of_the_statement_itself_is_told_as_it_is():
+    with duckdb.connect() as conn:
+        conn.execute("CREATE TABLE t (a int)")
+        for sql in ("SELECT * FROM nowhere", "SELECT b FROM t", "SELECT nofn(a) FROM t", "SELEC 1"):
+            with pytest.raises(duckdb.Error) as raised:
+                conn.execute(sql)
+            assert told(raised.value) is raised.value
+
+
+def test_the_refusal_of_a_number_json_cannot_hold_is_still_recognised():
+    """REQ-1965: read from the error as it was, and not from a statement that only repeats it."""
+    held = 'invalid input syntax for type double precision: "json.non_finite_number: NaN"'
+    for raised in (
+        duckdb.InvalidInputException("Invalid Input Error: json.non_finite_number"),
+        _postgres("22P02", held),
+    ):
+        assert non_finite_refusal(told(raised)) is not None
+    assert NON_FINITE in postgres_said({b"C": "22P02", b"M": held})
+    repeated = duckdb.ConversionException(
+        "Conversion Error: Could not convert string 'x' to INT32\n\n"
+        "LINE 1: SELECT error('json.non_finite_number')"
+    )
+    assert non_finite_refusal(told(repeated)) is None
+
+
+def test_a_name_is_not_told_where_what_the_role_is_served_is_not_known():
+    raised = _postgres("23505", "x", table="people", constraint="people_ssn_key")
+    assert "people_ssn_key" in str(told(raised))
+    said = str(told(raised, of_a_role=True))
+    assert said == "duplicate key value violates a unique constraint"
 
 
 def test_a_literal_postgresql_places_in_the_statement_is_told_back():

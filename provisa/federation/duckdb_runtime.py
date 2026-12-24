@@ -382,7 +382,8 @@ def named_write_conflict() -> Iterator[None]:
     try:
         yield
     except duckdb.TransactionException as exc:
-        first = str(exc).splitlines()[0]
+        # REQ-2087: its words, without the key it quotes.
+        first = str(exc).splitlines()[0].partition(': "')[0]
         if "conflict" not in first.lower():
             raise
         raise WriteConflict(first) from exc

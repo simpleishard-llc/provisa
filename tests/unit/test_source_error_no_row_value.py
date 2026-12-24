@@ -289,6 +289,119 @@ async def test_an_error_a_read_meets_on_a_filtered_row_tells_nothing_of_it(shop,
     assert (text, sqlstate) == ("invalid input syntax for type integer", "22P02")
 
 
+#: Expressions that fail on the filtered row's value alone, with a message that quotes it.
+_REFUSES_HIDDEN = {
+    "regclass": ("postgresql", "CAST(note AS regclass)", ("undefined table", "42P01")),
+    "tsquery": (
+        "postgresql",
+        "to_tsquery('simple', note || repeat(' x', length(note) - 1))",
+        ("syntax error", "42601"),
+    ),
+    "setting": (
+        "postgresql",
+        "current_setting(note, length(note) = 1)",
+        ("undefined object", "42704"),
+    ),
+    "time zone": (
+        "duckdb",
+        "CASE WHEN length(note) > 1 THEN timezone(note, now()) END",
+        ("Not implemented Error: the source refused the statement", "XX000"),
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("shop", "expression", "expected"),
+    _REFUSES_HIDDEN.values(),
+    ids=_REFUSES_HIDDEN,
+    indirect=["shop"],
+)
+async def test_a_name_read_from_a_filtered_row_is_not_told(shop, expression, expected, kept):
+    sql = f"UPDATE public.people SET note = 'x' WHERE ({expression}) IS NOT NULL"
+    _, text, sqlstate = await _same_for_both(shop, _executed, sql, "ruled", kept)
+    assert (text, sqlstate) == expected
+
+
+def _altered(shop: Any, dsn: str, *ddl: str) -> Any:
+    """``shop`` with ``ddl`` run on the table it serves."""
+
+    async def serve(hidden: str, preset: str | None = None) -> Any:
+        served = await shop(hidden, preset)
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            for statement in ddl:
+                conn.execute(statement.encode())
+        return served
+
+    return serve
+
+
+@pytest.mark.parametrize("shop", ["postgresql"], indirect=True)
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("EXECUTE 'SELECT ' || NEW.name;", ("undefined column", "42703")),
+        ("PERFORM NEW.name::regclass;", ("undefined table", "42P01")),
+        ("PERFORM to_tsquery('simple', NEW.name || ' x');", ("syntax error", "42601")),
+        ("PERFORM set_config(NEW.name, '1', true);", ("undefined object", "42704")),
+    ],
+)
+async def test_a_triggers_own_statement_tells_no_value(shop, database, body, expected, kept):
+    altered = _altered(
+        shop,
+        database,
+        "CREATE OR REPLACE FUNCTION public.reads_name() RETURNS trigger LANGUAGE plpgsql AS"
+        f" $$ BEGIN {body} RETURN NEW; END $$",
+        "CREATE TRIGGER reads_name BEFORE UPDATE ON public.people FOR EACH ROW"
+        " EXECUTE FUNCTION public.reads_name()",
+    )
+    sql = "UPDATE public.people SET note = 'x' WHERE id = 1"
+    _, text, sqlstate = await _same_for_both(altered, _executed, sql, "hidden", kept)
+    assert (text, sqlstate) == expected
+
+
+@pytest.mark.parametrize("shop", ["postgresql"], indirect=True)
+@pytest.mark.parametrize(
+    ("ddl", "expected"),
+    [
+        (
+            "ADD COLUMN pay int, ADD CONSTRAINT people_pay_max CHECK (note <> 'x' OR pay IS NOT NULL)",
+            'new row for relation "people" violates a check constraint',
+        ),
+        (
+            "ADD COLUMN pay int DEFAULT 1, ADD CONSTRAINT people_pay_note UNIQUE (pay, note)",
+            'duplicate key value violates a unique constraint of relation "people"',
+        ),
+        (
+            "ADD CONSTRAINT one_note UNIQUE (note)",
+            'duplicate key value violates a unique constraint of relation "people"',
+        ),
+        (
+            "ADD UNIQUE (note)",
+            'duplicate key value violates unique constraint "people_note_key"',
+        ),
+        (
+            "ADD COLUMN pay int DEFAULT 1, ADD CONSTRAINT people_paid_fk"
+            " FOREIGN KEY (note) REFERENCES public.paid (note) NOT VALID",
+            'the statement violates a foreign key constraint on table "people"',
+        ),
+    ],
+)
+async def test_a_constraint_is_named_to_a_role_served_all_it_covers(
+    shop, database, ddl, expected, kept
+):
+    altered = _altered(
+        shop,
+        database,
+        "CREATE TABLE IF NOT EXISTS public.paid (note varchar PRIMARY KEY)",
+        "UPDATE public.people SET note = 'x' WHERE id = 2" if "UNIQUE" in ddl else "SELECT 1",
+        f"ALTER TABLE public.people {ddl}",
+    )
+    sql = "UPDATE public.people SET note = 'x' WHERE id = 1"
+    for role in ("hidden", "whole"):
+        _, text, _ = await _same_for_both(altered, _executed, sql, role, kept)
+        assert text == expected
+
+
 async def test_an_error_met_past_a_streams_first_batch_tells_nothing_of_the_row(shop, kept):
     """The last row fails, long after the stream was opened."""
     sql = (

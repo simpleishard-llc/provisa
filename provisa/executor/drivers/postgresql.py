@@ -585,7 +585,9 @@ def failed_statement(
 
     kind = psycopg.errors._class_for_state(sqlstate)
     # REQ-2087: told as the driver's own error is.
-    raised = told(kind(strip_severity(message), info=dict(fields), encoding="utf-8"))
+    raised = told(
+        kind(strip_severity(message), info=dict(fields), encoding="utf-8"), of_a_role=True
+    )
     assert isinstance(raised, psycopg.Error)  # an error is told as one of its own class
     return raised
 

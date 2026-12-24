@@ -51,10 +51,11 @@ def _running(method: Callable[..., Any]) -> Callable[..., Any]:
 
     @functools.wraps(method)
     async def _run(self: Any, statement: Any, *args: Any, **kwargs: Any) -> Any:
-        run = statement if isinstance(statement, BoundStatement) else None  # else many of them
+        run = statement if isinstance(statement, BoundStatement) else None
         if isinstance(statement, RowLoad):
             run = statement.standing_for
-        with source_errors(run):
+        # Else many statements, a role's command run on the source as it is written.
+        with source_errors(run, of_a_role=run is None):
             result = await method(self, statement, *args, **kwargs)
         if run is not None and isinstance(result, DirectResultStream):
             result.statement_read = run

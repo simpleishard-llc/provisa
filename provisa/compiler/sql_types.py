@@ -373,9 +373,6 @@ class CompilationContext:
     pk_columns: dict[int, list[str]] = field(default_factory=dict)
     # REQ-1093: table_id → declared UNIQUE constraints [(name, [col, ...]), ...] (source-introspected)
     unique_constraints: dict[int, list[tuple[str, list[str]]]] = field(default_factory=dict)
-    # REQ-2152: table_id → the physical names of its registered columns the role is not served: a
-    # source's name that holds one (a constraint's) is not told to it (security.source_errors).
-    unserved_columns: dict[int, frozenset[str]] = field(default_factory=dict)
     # (table_id, gql_field_name) → physical_column_name (only when they differ)
     exposed_to_physical: dict[tuple[int, str], str] = field(default_factory=dict)
     # (table_id, physical_column_name) → sql_exposed_name (alias direct, or apply_sql_name(phys))

@@ -106,7 +106,7 @@ async def test_a_bulk_load_with_no_strict_mode_refuses_what_a_row_alone_is_refus
     handles = pool.now("a test")
     with handles.get(_SID)._borrow() as lent:
         lent.query(b"SET SESSION sql_mode = ''")
-    with pytest.raises(Exception, match="cannot be null"):
+    with pytest.raises(Exception, match='null value in column "name"'):
         await handles.load(_SID, "provisa", "widgets", ("id", "name"), [["7", "a"], ["8", None]])
     result = await handles.execute(_SID, pool.bound(_SID, "SELECT COUNT(*) FROM widgets", ()))
     assert result.rows == [(3,)]
