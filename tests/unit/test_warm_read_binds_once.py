@@ -14,16 +14,19 @@ Governing a request on one model (``governed_model.governed_on``) cost every kep
 25 us before the engine: the raw-SQL stage bound the model three times (taking its view, governing,
 routing) and the compiled stage twice. A request now binds its model once and takes one view of
 it; each later stage of the same request, on the same model, checks the role is still in force
-without binding it again. Counted, not timed."""
+without binding it again. A graph read takes two views more, ahead of the pipeline's: the one its
+label map is read under and the one its kept translation is looked up under. Counted, not timed."""
 
 # Requirements: REQ-2396, REQ-1914, REQ-1877
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from types import SimpleNamespace
 
 import pytest
 
+from tests.unit.graph_session_double import empty_graph_sessions
 from tests.unit.test_rebuild_overtaken import _build, state  # noqa: F401
 
 SQL = "SELECT id, ssn FROM sales.orders"
@@ -109,6 +112,77 @@ async def test_a_kept_compiled_read_binds_its_model_once(state, counted) -> None
     again = await _compiled(state)
     assert again.sql == first.sql
     assert (counted.bindings, counted.views, counted.governed) == (1, 1, [])
+
+
+BASE = "https://data.example.com"
+
+
+@pytest.fixture
+async def graph(state, monkeypatch) -> None:  # noqa: F811
+    """What a graph read needs beside the model: a graph session, the ontology's views, the
+    response cache a read is looked up in, and an engine's answer."""
+    from provisa.api._ontology_views import ONTOLOGY_TABLE_VIEWS
+    from provisa.api.rest import cypher_router
+    from provisa.cache.store import NoopCacheStore
+    from provisa.executor.result import QueryResult
+
+    async def _run(_plan, _state) -> QueryResult:
+        return QueryResult(rows=[], column_names=["n"])
+
+    monkeypatch.setenv("PROVISA_PUBLIC_URL", BASE)
+    empty_graph_sessions(monkeypatch)
+    monkeypatch.setattr(cypher_router, "_run_plan", _run)
+    state.response_cache_store = NoopCacheStore()
+    async with state.model_db.acquire() as conn:
+        for ddl in ONTOLOGY_TABLE_VIEWS.values():
+            await conn.execute(ddl)
+    await _build(state, changed=True)
+
+
+async def _cypher(number: int) -> None:
+    from provisa.api.rest.cypher_router import CypherRequest, PlannedRead, planned_read
+
+    asked = SimpleNamespace(state=SimpleNamespace(role="masked"), headers={})
+    text = f"MATCH (o:Orders) WHERE o.id = {number} RETURN o.id AS id"
+    planned = await planned_read(CypherRequest(query=text, params={}), asked)  # type: ignore[arg-type]
+    assert isinstance(planned, PlannedRead), planned.body
+
+
+async def _sparql(state, number: int) -> None:  # noqa: F811
+    from provisa.api.rest.sparql_router import select_table
+    from provisa.api.role_surface import role_surface
+    from provisa.sparql_query.vocabulary import column_iri
+
+    text = f"SELECT ?n WHERE {{ ?o <{column_iri(BASE, 'sales', 'orders', 'id')}> ?n "
+    text += f"FILTER(?n = {number}) }}"
+    surface = role_surface(state, "masked")
+    answer = await select_table(text, {}, ("u", []), surface, "masked", state)
+    assert answer == (["n"], [])
+
+
+async def test_a_kept_cypher_read_binds_its_model_once(graph, counted) -> None:
+    await _cypher(1)
+    counted.reset()
+    await _cypher(1)
+    assert (counted.bindings, counted.views, counted.governed) == (1, 3, [])
+
+
+async def test_a_kept_cypher_read_of_another_value_takes_no_view_more(graph, counted) -> None:
+    """Its translation is looked up by its own text, then by its shape (REQ-1877), under the one
+    view the request took for its translation."""
+    for number in (1, 2):
+        await _cypher(number)
+    counted.reset()
+    await _cypher(3)
+    assert (counted.bindings, counted.views, counted.governed) == (1, 3, [])
+
+
+async def test_a_kept_sparql_read_binds_its_model_once(graph, state, counted) -> None:  # noqa: F811
+    for _ in range(2):
+        await _sparql(state, 1)
+    counted.reset()
+    await _sparql(state, 1)
+    assert (counted.bindings, counted.views, counted.governed) == (1, 3, [])
 
 
 async def test_a_role_removed_between_stages_is_still_refused(state, monkeypatch) -> None:  # noqa: F811

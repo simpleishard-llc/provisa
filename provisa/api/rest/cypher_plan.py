@@ -328,11 +328,19 @@ class TranslationRequest:
         self._cypher = cypher
         self._sent = cypher if sent is None else sent
         self._params = params
+        self._view: ModelView | None = None
         self._key = (
             surface,
             _access_key(domain_access),
             *(() if selection is None else (("provisa.wildcard_domains", sorted(selection)),)),
         )
+
+    def _model(self) -> ModelView:
+        """The model as this request found it, taken once, when it first looks for a kept
+        translation: every slot is made under it (REQ-2396)."""
+        if self._view is None:
+            self._view = ModelView(self._state, self._role_id, self._sent)
+        return self._view
 
     def _slot(self, *body: Any) -> PlanSlot:
         return PlanSlot(
@@ -346,7 +354,7 @@ class TranslationRequest:
                 *_registry_anchors(self._state),
                 self._state.relationships,
             ),
-            statement=self._sent,
+            view=self._model(),
         )
 
     async def planned(self, translate: Translate) -> Any:
@@ -427,8 +435,8 @@ class TranslationRequest:
 
     def _operands(self, made: CypherTranslation) -> dict[int, statement_shape.Operand]:
         """The values lifted from the statement's text that decide nothing, by their position."""
-        view = ModelView(self._state, self._role_id, self._cypher)
-        found = statement_shape.operands(made.semantic, statement_shape.Registered.of(view))
+        registered = statement_shape.Registered.of(self._model())
+        found = statement_shape.operands(made.semantic, registered)
         positions: dict[int, set[Any]] = {}
         for number, position in _lifted_numbers(made).items():
             positions.setdefault(position, set()).add(found.get(number))
