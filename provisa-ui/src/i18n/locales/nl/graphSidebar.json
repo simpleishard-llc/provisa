@@ -16,6 +16,7 @@
     "sessionFailed": "De sessie kon niet worden gelezen: {{error}}",
     "sessionEmpty": "In deze sessie is niets aangemaakt.",
     "sessionClear": "Sessie wissen",
+    "sessionDownload": "Sessie downloaden als Cypher-script",
     "sessionLabelTip": "{{nodes}} knooppunten in de sessie, {{tagged}} modelknooppunten getagd",
     "sessionTypeTip": "{{count}} relaties in de sessie",
     "loading": "Laden…",

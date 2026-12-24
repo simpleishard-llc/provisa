@@ -28,11 +28,13 @@ tab or a worker goes.
 It ends when the principal clears it (:func:`clear`), when it has gone unused for the retention
 (``temp_tables.graph_session_retention_days``), or when the principal's rights change: the role
 claims it holds, or any grant of those roles (:func:`rights`). A principal's rights are the union
-of its roles; which one it acts as is no part of them. A SQL temporary table keeps its connection's
+of its roles; which one it acts as is no part of them. The write statements that built it are kept
+with it in the order they ran (``graph_session_statements``) and end with it: :func:`script` gives
+them as one Cypher script, which rebuilds it under whoever runs it (REQ-2446). A SQL temporary table keeps its connection's
 own session (REQ-615); only the graph session is the principal's.
 """
 
-# Requirements: REQ-2176
+# Requirements: REQ-2176, REQ-2446
 
 from __future__ import annotations
 
@@ -45,16 +47,17 @@ import time
 from collections import Counter
 from collections.abc import AsyncGenerator
 from contextlib import AbstractContextManager, ExitStack, asynccontextmanager, nullcontext
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from provisa.api import graph_session_cache as cache
 from provisa.compiler import temp_tables
 from provisa.compiler.temp_tables import TempSession, TempTable
+from provisa.core.schema_org import graph_session_statements as statements
 from provisa.core.schema_org import graph_sessions as rows
 from provisa.ephemeral import store
 
@@ -87,6 +90,11 @@ class GraphSession:
     changed: bool = False
     # Whether the statement holds its row's lock, so no other ends it meanwhile.
     locked: bool = False
+    # REQ-2446: the write statements run in this binding that wrote to it, each with its
+    # parameters' literals, kept with the session as the binding ends.
+    ran: list[tuple[str, dict[str, str]]] = field(default_factory=list)
+    # Whether it was cleared within this binding: what was kept before it goes too.
+    cleared: bool = False
 
 
 # The graph session the statements of the current context belong to.
@@ -97,6 +105,38 @@ _bound: contextvars.ContextVar[GraphSession | None] = contextvars.ContextVar(
 
 def bound() -> GraphSession | None:
     return _bound.get()
+
+
+async def write(
+    statement: str,
+    params: dict[str, Any],
+    model: Any,
+    session: TempSession,
+    state: Any,
+    run_read: Any,
+    run_write: Any,
+) -> Any:
+    """``statement`` done by the ephemeral layer (``ephemeral.seam.write``, whose answer this
+    gives back) in the principal's graph session bound now, which keeps it when it wrote to the
+    session (REQ-2446). One the layer refuses is not kept, nor one that wrote governed rows alone:
+    it built nothing of the session."""
+    from provisa.cypher.script import literals
+    from provisa.ephemeral import seam
+
+    before = store.written(session)
+    made = await seam.write(statement, params, model, session, state, run_read, run_write)
+    if made is None:
+        return None
+    # Rows changed in place leave the shapes as they were: its generation is advanced all the same.
+    changed = any(seam.counters(made).values())
+    built = store.written(session) != before
+    if changed or built:
+        held = _bound.get()
+        assert held is not None, "an ephemeral write is made in the principal's graph session"
+        held.wrote = held.wrote or changed
+        if built:
+            held.ran.append((statement, literals(statement, params)))
+    return made
 
 
 # --- rights -------------------------------------------------------------------------------------
@@ -262,13 +302,33 @@ def _empty_row(
     }
 
 
-async def _end(state: Any, user_id: str, stored: bool) -> None:
-    """Drop the principal's projected graphs (REQ-2448) and its store schema, in the org
-    environment bound now."""
+async def _forget(conn: Any, user_id: str) -> None:
+    """Delete the statements kept of the principal's session (REQ-2446), in ``conn``'s
+    transaction."""
+    await conn.execute_core(delete(statements).where(statements.c.user_id == user_id))
+
+
+async def _keep_statements(conn: Any, held: GraphSession) -> None:
+    """Write the statements ``held`` ran to those kept of its session, in ``conn``'s transaction,
+    which holds its row's exclusive lock."""
+    if held.cleared:
+        await _forget(conn, held.user_id)
+    if held.ran:
+        await conn.execute_core(
+            insert(statements).values(
+                [{"user_id": held.user_id, "statement": s, "params": p} for s, p in held.ran]
+            )
+        )
+
+
+async def _end(state: Any, conn: Any, user_id: str, stored: bool) -> None:
+    """Drop the principal's projected graphs (REQ-2448), its kept statements (in ``conn``'s
+    transaction) and its store schema, in the org environment bound now."""
     from provisa.graph_analytics import catalog
     from provisa.pgwire import temp_exec
 
     await catalog.free(state, user_id)
+    await _forget(conn, user_id)
     if stored:
         await temp_exec.end(TempSession(id=session_id(user_id), stored=True, kept=True), state)
 
@@ -413,7 +473,7 @@ async def _locked(
                 )
                 row = (await conn.execute_core(locking.with_for_update())).one()
                 if row.rights != fingerprint:
-                    await _end(state, user_id, row.stored)
+                    await _end(state, conn, user_id, row.stored)
                     await conn.execute_core(
                         update(rows)
                         .where(rows.c.user_id == user_id)
@@ -435,6 +495,7 @@ async def _locked(
             finally:
                 temp_tables.unbind(temp)
                 _bound.reset(token)
+            await _keep_statements(conn, held)
             after = _held(held.session)
             if after != before or held.wrote:
                 # What a failed statement landed before it failed is the session's too.
@@ -495,6 +556,23 @@ async def contents(state: Any, session: TempSession) -> dict[str, Any]:
     }
 
 
+async def script(state: Any, user_id: str, claims: list[str]) -> str:
+    """The write statements that built the principal's session, in the order they ran, as one
+    Cypher script (REQ-2446)."""
+    from provisa.cypher.script import script as written
+
+    # A session whose principal's rights changed is ended first, its statements with it.
+    async with session_for(state, user_id, claims, writes=False):
+        pass
+    kept = (
+        select(statements.c.statement, statements.c.params)
+        .where(statements.c.user_id == user_id)
+        .order_by(statements.c.id)
+    )
+    async with state.tenant_db.acquire() as conn:
+        return written((r.statement, r.params) for r in (await conn.read_alone(kept)).fetchall())
+
+
 # --- its end ------------------------------------------------------------------------------------
 
 
@@ -511,6 +589,8 @@ async def clear(state: Any, user_id: str) -> None:
 
         await catalog.free(state, user_id)
         await temp_exec.end(held.session, state)
+        held.ran.clear()
+        held.cleared = True
         return
     with cache.of(state.tenant_db).writing(_key(state, user_id)):
         async with state.tenant_db.acquire() as conn:
@@ -522,7 +602,7 @@ async def clear(state: Any, user_id: str) -> None:
                 ).first()
                 if row is None:
                     return
-                await _end(state, user_id, row.stored)
+                await _end(state, conn, user_id, row.stored)
                 await conn.execute_core(delete(rows).where(rows.c.user_id == user_id))
                 await conn.execute_core(_written(state, user_id, None))
 
@@ -572,7 +652,7 @@ async def sweep(state: Any, now: datetime) -> list[str]:
                     ).first()
                     if row is None:
                         continue
-                    await _end(state, user_id, row.stored)
+                    await _end(state, conn, user_id, row.stored)
                     await conn.execute_core(delete(rows).where(rows.c.user_id == user_id))
                     await conn.execute_core(_written(state, user_id, None))
         ended.append(user_id)

@@ -2244,6 +2244,7 @@ async def _execute_cypher(
     # wholly the governed write is done by the ephemeral layer (its governed parts through the
     # governed write below); a read while the session holds ephemeral objects compiles over the
     # session's overlay and is never kept, its answer being the session's own.
+    from provisa.api import graph_session
     from provisa.compiler import temp_tables
     from provisa.ephemeral import read as ephemeral_read
     from provisa.ephemeral import seam
@@ -2266,7 +2267,7 @@ async def _execute_cypher(
         async def run_write(statement: str, values: dict) -> None:
             await _execute_write_cypher(statement, values, role_id, ctx, include_ops, app_state)
 
-        made = await seam.write(
+        made = await graph_session.write(
             cypher,
             parameters,
             _bolt_label_map(ctx, role_id, include_ops, app_state, cypher),
@@ -2276,16 +2277,6 @@ async def _execute_cypher(
             run_write,
         )
         if made is not None:
-            if any(seam.counters(made).values()):
-                # Rows changed in place leave its shapes as they were: its generation is advanced
-                # all the same, as HTTP's write advances it.
-                from provisa.api import graph_session
-
-                held = graph_session.bound()
-                assert held is not None, (
-                    "an ephemeral write is made in the principal's graph session"
-                )
-                held.wrote = True
             # A write followed by reads answers with the rest's rows (REQ-2176).
             return (*seam.rows_of(made, temp), None)
     involved = ephemeral_read.involved(temp)

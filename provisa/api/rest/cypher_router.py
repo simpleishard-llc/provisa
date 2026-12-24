@@ -755,6 +755,7 @@ async def _session_write(
     """REQ-2176: a statement of the principal's graph session the governing rule does not make wholly the
     governed write is done by the ephemeral layer (its governed parts through this route's own
     governed write); None for every other statement."""
+    from provisa.api import graph_session
     from provisa.compiler import temp_tables
     from provisa.cypher.parser import CypherParseError
     from provisa.ephemeral import seam
@@ -803,7 +804,7 @@ async def _session_write(
 
     try:
         with counting() as counted:
-            made = await seam.write(
+            made = await graph_session.write(
                 body.query,
                 body.params,
                 _build_label_map(surface.context, role_id, state, body.query),
@@ -818,12 +819,6 @@ async def _session_write(
         return cypher_error(400, "cypher.refused", str(exc), reason=str(exc))
     if made is None:
         return None
-    if any(seam.counters(made).values()):
-        from provisa.api import graph_session
-
-        held = graph_session.bound()
-        assert held is not None, "an ephemeral write is made in the principal's graph session"
-        held.wrote = True
     # A write followed by reads answers with the rest's rows (REQ-2176), as a read answers them:
     # each row keyed by the names returned, and the columns drawn as the rest's read draws them.
     columns, rows = seam.rows_of(made, temp)

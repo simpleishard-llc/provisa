@@ -4096,6 +4096,7 @@
   "he/graphSidebar.json::graphSidebar.schemaFailed": "Schema unavailable: {{error}}",
   "he/graphSidebar.json::graphSidebar.session": "Session",
   "he/graphSidebar.json::graphSidebar.sessionClear": "Clear session",
+  "he/graphSidebar.json::graphSidebar.sessionDownload": "Download the session as a Cypher script",
   "he/graphSidebar.json::graphSidebar.sessionEmpty": "Nothing created in this session.",
   "he/graphSidebar.json::graphSidebar.sessionFailed": "Could not read the session: {{error}}",
   "he/graphSidebar.json::graphSidebar.sessionLabelTip": "{{nodes}} nodes in the session, {{tagged}} model nodes tagged",
