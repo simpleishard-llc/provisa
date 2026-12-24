@@ -16,6 +16,7 @@ Run any of these commands only with the maintainer's go. They change the one clo
 | Command | What it does |
 |---|---|
 | `scripts/deploy-cloud.sh release <tag>` | Deploys the tag, for example `v0.1.0-alpha.519`, from preflight through the rollback window to the deletion of the old pair. Run again, it goes on from the phase that stopped it. |
+| `scripts/deploy-cloud.sh release-check <ref>` | Checks a release branch or a full commit sha before it is tagged, and names every reason its deploy would be refused. Read-only. |
 | `scripts/deploy-cloud.sh release-rollback` | Ends the release in flight. Inside the window it moves the disks back and switches the proxy back to the old pair. |
 | `scripts/deploy-cloud.sh release-finish` | Deletes the inactive pair and reads it back gone: the old pair after the window, or the new pair after a rollback. |
 
@@ -31,7 +32,9 @@ has run, the preflight refuses the release.
 
 terraform runs in the primary checkout's `terraform/gcp-saas`, or in `CLOUD_TF_DIR` when you set it.
 That directory needs the deployment's `terraform.tfstate` and `terraform.tfvars`, with its
-providers initialised by `terraform init`. Every variable the module declares without a default needs a value there,
+providers initialised by `terraform init`. The module applied is the released tag's own
+`terraform/gcp-saas`, run on that state and those variables. The `.tf` files checked out in the directory are
+not applied. Every variable the module declares without a default needs a value there,
 in a `*.auto.tfvars` file or as `TF_VAR_<name>`. The 519 release first stopped on `tls_domain`,
 `acme_email` and `askamerica_api_key` after its test copies were made; the preflight now names each
 missing variable before anything is created.
@@ -59,6 +62,36 @@ the Secret Manager secret `provisa-encryption-key` must be the key whose fingerp
 control plane records. A mismatch stops the release with both fingerprints and creates nothing. A
 control plane that records no key yet passes, and the new slot's first stored secret records the key
 it was given.
+
+## Before a release is published
+
+`scripts/deploy-cloud.sh release-check <ref>` runs the preflight on a branch or a full commit sha
+that has no tag yet. It starts no VM and writes nothing to the deployment. Set the same `TF_VAR_*`
+values as for the release itself, since the commit's own terraform module is checked against them.
+
+Three checks differ from the preflight, and the output says so:
+
+- The published GitHub release is not checked, because the cut makes it.
+- The demo and Zaychik images are checked by a green `build-dmg.yml` dry run on that exact commit.
+  The engine image is not checked, because only the publishing run builds it.
+- The key in Secret Manager must be a 32-byte key. Its fingerprint is not compared with the control
+  plane's, which needs the coordinator awake. The release makes that comparison before it creates
+  anything.
+
+`scripts/release_cut_gate.py` starts the "Release: cut" workflow, and only for a commit that passes:
+
+```bash
+python scripts/release_cut_gate.py --version v0.1.0-alpha.522 --sha <commit> \
+  --blockers <blocker list> --queue <job queue>
+```
+
+It refuses in any of these cases, and names each one:
+
+- The commit is not the tip of the release branch.
+- A fix marked for the version in the blocker list is missing from the release branch. The commits
+  the branch lacks are listed.
+- `release-check` fails, run with the commit's own copy of the script. A commit whose script has no
+  `release-check` is refused too.
 
 ## The deployment's encryption key
 
@@ -146,6 +179,10 @@ same tag, skips every phase it has reached.
 | `finished` | The old pair, its boot disks and its private addresses are deleted and read back gone. | Nothing left to answer. |
 | `rolled-back` | `release-rollback` has ended the release. | `release-finish` deletes the new pair. |
 
+Before each walk of the published demos, the release resets the demo tier on the new sandbox VM: the
+demo templates and the regions tier's two orgs are removed, and the tier imports them again from its
+image. Visitors' sandboxes stay. The reset runs once on the test copy and once on the real disks.
+
 Until `closed`, users see nothing of the release. The old pair serves as before. The script holds
 the old coordinator awake while it works, since the cost guard scales every engine to zero once the
 coordinator it watches goes down.
@@ -165,6 +202,7 @@ or at `$DEPLOY_STATE_ROOT/release/state` when you set `DEPLOY_STATE_ROOT`. Scrat
 | `HAS_SANDBOX` | `1` when the deployment has a sandbox VM. |
 | `PHASE` | The last phase reached. |
 | `CUTOVER_AT` | The epoch second of the switch, which starts the rollback window. |
+| `TIER_RESET` | The control database the demo tier was last reset on: `copy`, then `live`. |
 
 To see where a release stands, read it with `cat`.
 
@@ -199,6 +237,9 @@ The window is `ROLLBACK_WINDOW_SECONDS` long, two hours (7200 seconds) by defaul
 `release <tag>` waits it out in the foreground, checking the record once a minute, and then runs
 `release-finish` itself. If you stop the script during the wait, the release stays at `recorded`;
 run `release-finish` once the window has passed.
+
+Both `release-rollback` and `release-finish` need a value for every variable the tag's module
+requires. With one missing they name it and stop before anything is moved or deleted.
 
 `release-finish` refuses inside the window and names the time it ends. It also refuses unless both
 data disks are attached to the coordinator that stays.

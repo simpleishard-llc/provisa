@@ -29,6 +29,8 @@ mod sending;
 #[cfg(unix)]
 mod sql;
 #[cfg(unix)]
+mod stats;
+#[cfg(unix)]
 mod written;
 // Python's own path counts in it too, wherever it runs.
 pub mod rate;
@@ -45,6 +47,8 @@ pub use front::{
     Adapter, Answers, Cached, CachedTimes, Encoded, Field, Front, LogLine, Org, Piece, Rate, Reads, Secured, Seen, Served,
     Statement, Tracer, Written, RATE_WINDOW_S,
 };
+#[cfg(unix)]
+pub use stats::{FieldStats, StatsPiece};
 #[cfg(unix)]
 pub use http::{next, Ask, Next, Surface, FAILURE_HEADER};
 
