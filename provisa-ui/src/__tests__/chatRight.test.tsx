@@ -55,7 +55,8 @@ describe("the chat and the Explore pages", () => {
   });
 
   it("does not change the page the app opens on", () => {
-    expect(landingPath(ASKER, false)).toBe("/data-products");
+    const before = ASKER.filter((c) => c !== "chat");
+    expect(landingPath(ASKER, false)).toBe(landingPath(before, false));
   });
 
   it("draws Polly's panel for a holder of chat", () => {
