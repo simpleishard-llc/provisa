@@ -178,3 +178,21 @@ def test_every_table_the_registry_is_read_from_advances_the_stamp_other_workers_
     for table in registry_generation.TABLES:
         assert config_stamp.TENANT_TABLES[table] == config_stamp.MODEL
         assert table not in config_stamp.NOT_READ_BY_THE_BUILD
+
+
+async def test_the_registry_carries_no_column_whose_first_value_leaves_the_build_stamp(worker):
+    """Another worker reads the registry again only when the build stamp moves, and the first type
+    recorded of a column moves it on no worker (REQ-2320): what is kept must not hold it."""
+    from provisa.api.admin.db_queries import fetch_tables
+    from provisa.federation.registry_view import _build_registered_tables
+
+    async with worker.db.acquire() as conn:
+        rows = await fetch_tables(conn)
+    assert any(row["columns"] for row in rows)
+    before = _build_registered_tables(rows)
+    for table, columns in config_stamp.FIRST_RECORDED.items():
+        assert table == "table_columns"
+        for row in rows:
+            for column in row["columns"]:
+                column.update(dict.fromkeys(columns, "recorded"))
+    assert _build_registered_tables(rows) == before
