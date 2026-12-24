@@ -392,15 +392,22 @@ _CHECKS = (
     "preflight_demo_image",
     "preflight_sandbox_disk",
     "preflight_schema_types",
+    # REQ-918 (amended 2026-12-20): every arm that recreates a stack checks its nodes' key.
+    "preflight_encryption_key",
 )
 _WANTED = {
     "api": set(_CHECKS),
     "all": set(_CHECKS),
     "patch": set(_CHECKS),
-    "sandbox": {"preflight_demo_image", "preflight_sandbox_disk", "preflight_schema_types"},
-    "cfg": {"preflight_engine_images", "preflight_sandbox_disk"},
-    "reset": {"preflight_engine_images"},
-    "sandbox-reset": {"preflight_sandbox_disk"},
+    "sandbox": {
+        "preflight_demo_image",
+        "preflight_sandbox_disk",
+        "preflight_schema_types",
+        "preflight_encryption_key",
+    },
+    "cfg": {"preflight_engine_images", "preflight_sandbox_disk", "preflight_encryption_key"},
+    "reset": {"preflight_engine_images", "preflight_encryption_key"},
+    "sandbox-reset": {"preflight_sandbox_disk", "preflight_encryption_key"},
 }
 
 
@@ -417,6 +424,7 @@ def _preflight(target: str, failing: tuple[str, ...]) -> subprocess.CompletedPro
                 [
                     "set -euo pipefail",
                     f"TARGET={target}",
+                    "NODE=coordinator SANDBOX_NODE=sandbox",
                     "sandbox_on_own_vm() { return 0; }",
                     *stubs,
                     _function("preflight_release"),
@@ -447,7 +455,7 @@ def test_every_failed_check_is_named_before_the_refusal(tmp_path):
         assert f"{name} named" in done.stderr
     assert (
         "refused before anything was built or changed; failed: engine-images demo-image"
-        " sandbox-disk schema-types" in done.stderr
+        " sandbox-disk schema-types encryption-key" in done.stderr
     )
 
 

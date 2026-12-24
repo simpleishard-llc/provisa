@@ -211,7 +211,29 @@ def _function(name: str) -> str:
     return text[start : text.index("\n}\n", start) + 3]
 
 
-def _check(tmp_path: Path, secret: str | None, recorded: str | None, sql_fails: bool = False):
+_SQL = (
+    "SELECT 'recorded=' || count(*) || ':' || coalesce(max(fingerprint), '') AS answer "
+    "FROM public.deployment_encryption_key WHERE key_id = 'master';"
+)
+
+
+def _sql_answer(recorded: str | None, sql_fails: bool = False, garbled: bool = False) -> str:
+    """run_sql's body for a control plane recording ``recorded`` (None: no row), as psql prints it."""
+    if sql_fails:
+        return "  return 1"
+    if garbled:
+        return "  printf 'WARNING:  something else entirely\\n'"
+    row = "recorded=0:" if recorded is None else f"recorded=1:{recorded}"
+    return f"  printf '   answer    \\n-------------\\n {row}\\n(1 row)\\n\\n'"
+
+
+def _check(
+    tmp_path: Path,
+    secret: str | None,
+    recorded: str | None,
+    sql_fails: bool = False,
+    garbled: bool = False,
+):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     log = tmp_path / "log"
@@ -222,12 +244,7 @@ def _check(tmp_path: Path, secret: str | None, recorded: str | None, sql_fails: 
     gcloud.chmod(0o755)
     stage = tmp_path / "stage"
     stage.mkdir()
-    if sql_fails:
-        answer = "  return 1"
-    elif recorded is None:
-        answer = "  printf ' recorded \\n----------\\n(0 rows)\\n\\n'"
-    else:
-        answer = f"  printf ' recorded \\n------------------------\\n fingerprint={recorded}\\n(1 row)\\n\\n'"
+    answer = _sql_answer(recorded, sql_fails, garbled)
     script = "\n".join(
         [
             "set -Eeuo pipefail",
@@ -238,6 +255,7 @@ def _check(tmp_path: Path, secret: str | None, recorded: str | None, sql_fails: 
             "}",
             re.search(r"^ENCRYPTION_KEY_SECRET=.*$", _SCRIPT.read_text(), re.M).group(0),
             _function("key_fingerprint"),
+            _function("recorded_key_fingerprint"),
             _function("release_key_matches"),
             "release_key_matches provisa-saas-coordinator-old",
             "echo KEY-MATCHES",
@@ -264,10 +282,7 @@ def test_a_secret_holding_the_recorded_key_passes(tmp_path):
     )
     # The fingerprint is read off the ACTIVE coordinator's control plane, read-only.
     sql = [line for line in log.splitlines() if line.startswith("run_sql")]
-    assert sql == [
-        "run_sql provisa-saas-coordinator-old key-fingerprint SELECT 'fingerprint=' || fingerprint "
-        "AS recorded FROM public.deployment_encryption_key WHERE key_id = 'master';"
-    ]
+    assert sql == [f"run_sql provisa-saas-coordinator-old key-fingerprint {_SQL}"]
     assert _KEY not in done.stdout + done.stderr + log
 
 
@@ -310,6 +325,143 @@ def test_a_control_plane_that_does_not_answer_is_refused(tmp_path):
     done, _ = _check(tmp_path, _KEY, None, sql_fails=True)
     assert done.returncode == 1
     assert "did not answer which key it records" in done.stderr
+
+
+def test_an_answer_that_is_not_a_count_of_recorded_keys_is_refused(tmp_path):
+    # "None recorded" is the query's own count, never an answer the parse did not recognise.
+    done, _ = _check(tmp_path, _KEY, None, garbled=True)
+    assert done.returncode == 1
+    assert "KEY-MATCHES" not in done.stdout
+    assert "not the key it records" in done.stderr
+
+
+# --- deploy-cloud.sh: the patch arms' check (preflight_release) -------------------------------------
+
+
+def _preflight(
+    tmp_path: Path, recorded: str | None, held: dict[str, str | None], nodes: list[str]
+) -> tuple[subprocess.CompletedProcess, str]:
+    """preflight_encryption_key against a control plane recording ``recorded`` and nodes whose
+    provisa.env holds the key ``held[node]`` (None: no PROVISA_ENCRYPTION_KEY line)."""
+    log = tmp_path / "log"
+    log.write_text("")
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    envs = {}
+    for node, key in held.items():
+        env = tmp_path / f"{node}.env"
+        env.write_text("OTHER=x\n" + ("" if key is None else f"PROVISA_ENCRYPTION_KEY={key}\n"))
+        envs[node] = env
+    # The node runs the command it is sent, against its own provisa.env, with sudo stood in.
+    cases = "\n".join(
+        f'    {node}) cmd="${{1//\\/root\\/.provisa\\/provisa.env/{env}}}" ;;'
+        for node, env in envs.items()
+    )
+    script = "\n".join(
+        [
+            "set -Eeuo pipefail",
+            f"STAGE={stage} ENV_FILE=/root/.provisa/provisa.env NODE=coordinator",
+            "run_sql() {",
+            f'  echo "run_sql $NODE $2" >> {log}',
+            _sql_answer(recorded),
+            "}",
+            "ssh_node() {",
+            f'  printf "%s %s\\n" "$NODE" "$1" >> {log}',
+            '  case "$NODE" in',
+            cases,
+            "  esac",
+            '  bash -c "${cmd//sudo /}"',
+            "}",
+            _function("recorded_key_fingerprint"),
+            _function("preflight_encryption_key"),
+            f"preflight_encryption_key {' '.join(nodes)}",
+            "echo PREFLIGHT-PASSED",
+        ]
+    )
+    done = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    return done, log.read_text()
+
+
+def test_nodes_holding_the_recorded_key_pass(tmp_path):
+    done, log = _preflight(
+        tmp_path,
+        _fingerprint(_KEY),
+        {"coordinator": _KEY, "sandbox": _KEY},
+        ["coordinator", "sandbox"],
+    )
+    assert done.returncode == 0, done.stderr
+    assert "PREFLIGHT-PASSED" in done.stdout
+    assert "coordinator holds the key the control plane records" in done.stdout
+    assert "sandbox holds the key the control plane records" in done.stdout
+    # The key never leaves the node: only its fingerprint comes back.
+    assert _KEY not in done.stdout + done.stderr + log
+
+
+def test_a_node_without_the_key_is_refused(tmp_path):
+    done, _ = _preflight(
+        tmp_path,
+        _fingerprint(_KEY),
+        {"coordinator": _KEY, "sandbox": None},
+        ["coordinator", "sandbox"],
+    )
+    assert done.returncode == 1
+    assert "PREFLIGHT-PASSED" not in done.stdout
+    assert "sandbox's provisa.env holds no PROVISA_ENCRYPTION_KEY" in done.stderr
+    assert f"fingerprint {_fingerprint(_KEY)}" in done.stderr
+    # An empty key is named as none, never hashed into a fingerprint of nothing.
+    assert hashlib.sha256(b"").hexdigest()[:16] not in done.stderr
+
+
+def test_a_node_holding_another_key_is_refused_naming_both_fingerprints(tmp_path):
+    done, _ = _preflight(tmp_path, _fingerprint(_KEY), {"coordinator": _OTHER_KEY}, ["coordinator"])
+    assert done.returncode == 1
+    assert f"fingerprint {_fingerprint(_OTHER_KEY)}, not the one" in done.stderr
+    assert f"(fingerprint {_fingerprint(_KEY)})" in done.stderr
+    assert _OTHER_KEY not in done.stdout + done.stderr
+
+
+def test_a_control_plane_recording_no_key_lets_every_node_through_unread(tmp_path):
+    done, log = _preflight(tmp_path, None, {"coordinator": None}, ["coordinator"])
+    assert done.returncode == 0, done.stderr
+    assert "records none yet" in done.stdout
+    assert "coordinator sudo" not in log
+
+
+@pytest.mark.parametrize(
+    ("target", "nodes"),
+    [
+        ("api", '"$NODE" "$SANDBOX_NODE"'),
+        ("cfg", '"$NODE" "$SANDBOX_NODE"'),
+        ("all", '"$NODE" "$SANDBOX_NODE"'),
+        ("patch", '"$NODE" "$SANDBOX_NODE"'),
+        ("reset", '"$NODE"'),
+        ("sandbox", '"$SANDBOX_NODE"'),
+        ("sandbox-reset", '"$SANDBOX_NODE"'),
+    ],
+)
+def test_every_patch_arm_checks_the_nodes_it_recreates_in_its_preflight(target, nodes):
+    body = _function("preflight_release")
+    check = body[body.index("REQ-918") : body.index('if [ -n "$failed" ]')]
+    line = next(
+        line
+        for line in check.splitlines()
+        if re.match(rf"\s*(.*\| )?{re.escape(target)}( \|.*)?\)", line)
+    )
+    branch = check[check.index(line) : check.index(";;", check.index(line))]
+    assert f"preflight_encryption_key {nodes}" in branch, branch
+    arms = _SCRIPT.read_text().rsplit('case "$TARGET" in', 1)[1]
+    arm = re.search(rf"^  {re.escape(target)}\)\n(.*?);;$", arms, re.M | re.S)
+    assert arm is not None and "preflight_release" in arm.group(1)
+    # Checked before anything is recreated.
+    steps = arm.group(1)
+    recreates = [steps.index(s) for s in ("; restart;", "; deploy_sandbox_vm") if s in steps]
+    assert recreates and steps.index("preflight_release") < min(recreates)
 
 
 def test_the_scripts_fingerprint_is_the_apps(tmp_path, monkeypatch):

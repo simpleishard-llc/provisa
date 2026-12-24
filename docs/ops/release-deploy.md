@@ -12,8 +12,15 @@ base64, given at apply time as `TF_VAR_encryption_key` or in the deployment's gi
 `terraform.tfvars`. Never commit it. A new key would leave every stored secret unreadable, so
 terraform refuses to destroy or replace the secret version.
 
+`scripts/deploy-cloud.sh patch` and the other source deploys check the same rule in their
+preflight. Each VM whose stack the deploy recreates must hold the recorded key in its
+`provisa.env`. A VM from a slot created before the secret holds none, so those deploys refuse it
+until a release replaces the slot.
+
 Set the secret once, before the first release that needs it, to the key the control plane already
-records:
+records. In the commands below, `<slot>` is the active slot, as in
+`provisa-saas-coordinator-v0-1-0-alpha-519`. The first pair terraform made, slot `base`, is named
+`provisa-saas-coordinator` and `provisa-saas-sandbox`, with no suffix.
 
 1. Read the recorded fingerprint on the active coordinator:
 
