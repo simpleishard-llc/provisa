@@ -369,17 +369,22 @@ def put_on_plan(plan: Any, residency: Residency) -> None:
         plan.no_rows_yet = True
 
 
-async def make_resident(state: Any, plan: Any) -> None:
+async def make_resident(state: Any, plan: Any, *, from_source: bool = False) -> None:
     """Have every replica and stored view ``plan`` reads there to be read (:func:`ensure_resident`),
     and put on it what it is answered from, for its audit record. Every table the governed
     statement reads is judged (``plan.read_table_ids``), a row rule's included (REQ-1366): a
     replica only a rule reads is built, waited for and judged fresh for the reader before the rule
-    decides access, and listed among the replicas read."""
+    decides access, and listed among the replicas read. ``from_source``: the source itself answers
+    ``plan``, which then reads no replica of this region."""
     assert plan.read_table_ids is not None, "a plan built without the tables it reads"
     put_on_plan(
         plan,
         await ensure_resident(
-            state, plan.sources, reader_role=plan.role_id, table_ids=plan.read_table_ids
+            state,
+            plan.sources,
+            reader_role=plan.role_id,
+            table_ids=plan.read_table_ids,
+            from_source=from_source,
         ),
     )
     await note_stored_views(state, plan)
@@ -796,6 +801,7 @@ async def ensure_resident(
     *,
     reader_role: str | None,
     table_ids: Iterable[int],
+    from_source: bool = False,
 ) -> Residency:
     """Have every replica a query reads built and fresh before it reads (REQ-1661, REQ-1915).
     Returns the builds it waited for and every replica the statement reads with the completion
@@ -827,6 +833,10 @@ async def ensure_resident(
     (REQ-826, REQ-1366): only those are judged and waited for. A read that reads one table of a
     source does not wait on the source's other tables, and is not moved onto a replica by a
     setting on a table it does not read.
+
+    ``from_source``: the source's own driver answers the read, so it reads no replica this region
+    keeps: none is judged, asked for, waited for or a reason to refuse it. What the home region of
+    a table or view it reads decides (REQ-1921, REQ-1922) is still asked.
 
     ``reader_role`` is the governed role the query runs as (REQ-1907): staleness is judged against
     its effective TTL per table. None is a caller with no reader (it uses each table's cache_ttl).
@@ -924,7 +934,7 @@ async def ensure_resident(
                 elsewhere.append((t, home))
                 continue
             read_here += 1
-            if _lands(t):
+            if not from_source and _lands(t):
                 from provisa.core.region_stores import HomeRegionUnavailable
 
                 raise HomeRegionUnavailable(
@@ -935,7 +945,7 @@ async def ensure_resident(
                 )
             continue
         read_here += 1
-        if not _lands(t):
+        if from_source or not _lands(t):
             continue
         # Only a whole copy is built for a read: not a row-level table's (its rows come by
         # key) and not a parameterized table's (a function of its arguments has no whole).
