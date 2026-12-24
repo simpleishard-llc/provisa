@@ -609,6 +609,17 @@ class TestCommunity:
             name, name, "{triangleCountProperty: 'triangles'}"
         ) == pytest.approx(expected)
 
+    async def test_a_count_max_degree_left_out_gives_no_coefficient(self, holds):
+        """triangleCount answers -1 for a node above maxDegree, which is no count of triangles."""
+        held = await holds(_KNOWS, undirected=True)
+        await held.one("triangleCount.mutate", "{mutateProperty: 'triangles', maxDegree: 4}")
+        with pytest.raises(ApiError) as caught:
+            await held.rows(
+                "localClusteringCoefficient.stream", "{triangleCountProperty: 'triangles'}"
+            )
+        assert caught.value.code == "gds.configuration_value"
+        assert "triangleCountProperty" in str(caught.value)
+
     async def test_k_core(self, holds):
         held = await holds(_FRIENDS, undirected=True)
         assert await held.stream("kcore", "coreValue") == {
@@ -738,6 +749,12 @@ def test_leidens_communities_are_connected(seed):
     assert found.modularities[-1] == pytest.approx(nx.community.modularity(graph, found.levels[-1]))
     theirs = nx.community.modularity(graph, nx.community.louvain_communities(graph, seed=1))
     assert found.modularities[-1] >= theirs - 0.05
+    assert all(nx.is_connected(graph.subgraph(c)) for c in found.levels[-1])
+
+
+def test_leidens_communities_are_connected_where_a_split_gains_less_than_the_tolerance():
+    graph = nx.gnm_random_graph(3000, 4500, seed=1)
+    found = communities.leiden(_graph(list(graph.edges()), undirected=True), 10, 1.0, 0.01, 1e-4, 1)
     assert all(nx.is_connected(graph.subgraph(c)) for c in found.levels[-1])
 
 

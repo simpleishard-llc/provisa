@@ -64,7 +64,7 @@ An algorithm runs in a worker thread, so a long one does not hold up other reque
 
 **Parallel relationships.** Two relationships between the same nodes count twice wherever relationships or paths are counted. Triangles and the clustering coefficient count neighbours, so there they are one. networkx reads them as one, which is why betweenness and core values are computed here.
 
-**Direction.** Closeness and harmonic centrality read the distances to a node, not from it. Leiden, triangle count, local clustering coefficient and k-core refuse a projection with a relationship type that is not `UNDIRECTED`. `gds.graph.project.cypher` has no orientation, so those four need `gds.graph.project`.
+**Direction.** Closeness and harmonic centrality use the distance from every other node to the one being scored. Leiden, triangle count, local clustering coefficient and k-core refuse a projection with a relationship type that is not `UNDIRECTED`. `gds.graph.project.cypher` has no orientation, so those four need `gds.graph.project`.
 
 **Communities.** Nodes are visited in the projection's order. Leiden draws at random from `randomSeed`, or from a fixed seed when the call names none, so two calls answer the same. A community's id is the position in the projection of its first node; for label propagation it is the position of the node the label began at.
 
