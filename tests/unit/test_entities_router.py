@@ -2552,6 +2552,8 @@ async def test_a_term_offered_for_an_entity_makes_one(served):
         (named, "vessel_name", "name", "resolved"),
         (keyed, "id", "key", "keyed"),
     ):
+        [offered] = [t for t in await _entity_terms() if t["term_id"] == term_id]
+        assert offered["refusal"] is None
         source = {"table_id": ids["customers"], "column_name": column, "role": role}
         await entities_router.create_entity(
             _request("term_steward", {"term_id": term_id, "kind": kind, "sources": [source]})  # type: ignore[arg-type]

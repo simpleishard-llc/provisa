@@ -233,6 +233,16 @@ describe("+ Entity on the Entities page", () => {
     expect(screen.getByTestId("new-entity-no-term")).toHaveTextContent("glossary_rw");
   });
 
+  it("gives the panel to the entity a refused term's link opens, one open before included", async () => {
+    const user = userEvent.setup();
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    await screen.findByTestId("entity-detail-error-party");
+    await user.click(screen.getByTestId("entities-add"));
+    await user.click(await screen.findByTestId("new-entity-fix-3"));
+    expect(await screen.findByTestId("entity-detail-error-party")).toBeInTheDocument();
+    expect(screen.queryByTestId("new-entity")).toBeNull();
+  });
+
   it("finds a term by every text its row shows", async () => {
     render(<NewEntityPanel onPicked={vi.fn()} onCancel={vi.fn()} onMade={vi.fn()} />);
     await screen.findByTestId("new-entity-terms");

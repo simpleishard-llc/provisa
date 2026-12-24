@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import type { TFunction } from "i18next";
@@ -192,7 +192,7 @@ function EntitiesTab({
   const { t } = useTranslation();
   const [error, setError] = useState("");
   // The new entity's panel head: the term picked, once one is.
-  const [making, setMaking] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
   const within = useViewDomains();
   const { ensureDomainChecked } = useDomainFilter();
   const narrowings = [
@@ -248,25 +248,36 @@ function EntitiesTab({
   useEffect(() => {
     if (detail.id !== null) void loadDetail(detail.id);
   }, [detail.id]);
-  // One thing in the panel at a time: + Entity's form replaces whatever entity was open.
-  const { close } = detail;
+  const closeForm = useCallback(() => {
+    setForm(null);
+    setPicked(null);
+  }, [setForm]);
+  // One thing in the panel at a time. + Entity closes the entity open; one the address names from
+  // then on (a refused term's link, Back) takes the panel from the form.
+  const { id: openId, close } = detail;
+  const starting = useRef<"no" | "closing" | "open">("no");
   useEffect(() => {
-    if (form === "new") close();
-  }, [form, close]);
+    if (form !== "new") {
+      starting.current = "no";
+    } else if (openId === null) {
+      starting.current = "open";
+    } else if (starting.current === "no") {
+      starting.current = "closing";
+      close();
+    } else if (starting.current === "open") {
+      closeForm();
+    }
+  }, [form, openId, close, closeForm]);
 
   if (error && !state) return <Alert color="red">{error}</Alert>;
   if (!state) return <Text>{t("entitiesPage.loading")}</Text>;
 
   const shown = shownBy(state.entities, narrowings);
-  const closeForm = () => {
-    setForm(null);
-    setMaking(null);
-  };
   const panelTitle =
     form === "new"
-      ? making === null
+      ? picked === null
         ? t("entitiesPage.newTitle")
-        : t("termEntity.makeTitle", { name: making })
+        : t("termEntity.makeTitle", { name: picked })
       : open !== null
         ? open.name
         : refusal !== null
@@ -275,7 +286,7 @@ function EntitiesTab({
   const panelBody =
     form === "new" ? (
       <NewEntityPanel
-        onPicked={setMaking}
+        onPicked={setPicked}
         onCancel={closeForm}
         onMade={async (name) => {
           // Read again first: the panel opens only an entity the list holds.

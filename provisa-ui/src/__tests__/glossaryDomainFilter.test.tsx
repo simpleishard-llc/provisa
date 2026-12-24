@@ -61,7 +61,7 @@ const filter = {
 };
 vi.mock("../context/DomainFilterContext", () => ({ useDomainFilter: () => filter }));
 
-import { createGlossaryTerm, listGlossaryTerms } from "../api/glossary";
+import { createGlossaryTerm, fetchGlossaryTerm, listGlossaryTerms } from "../api/glossary";
 
 const mockList = vi.mocked(listGlossaryTerms);
 const mockCreate = vi.mocked(createGlossaryTerm);
@@ -180,6 +180,27 @@ describe("glossary domain filter", () => {
     expect(await screen.findByTestId("glossary-add-name-input")).toHaveValue("cargo hold");
     fireEvent.click(screen.getByRole("button", { name: /Cancel/ }));
     await waitFor(() => expect(screen.queryByTestId("glossary-add-name-input")).toBeNull());
+  });
+
+  it("creates the term a link names, and does not open the form again", async () => {
+    render(<GlossaryTab />, {
+      initialEntries: ["/context/ontology?panel=terms&newTerm=cargo+hold"],
+    });
+    const input = await screen.findByTestId("glossary-add-domains-input");
+    fireEvent.click(input);
+    const listbox = document.getElementById(
+      input.getAttribute("aria-controls") as string,
+    ) as HTMLElement;
+    fireEvent.click(within_(listbox, "sales"));
+    // Created, it is in the list read next.
+    mockList.mockResolvedValue([ORDER, { ...ORDER, id: 9, name: "cargo hold" }]);
+    fireEvent.click(screen.getByTestId("glossary-add-save-btn"));
+    await waitFor(() =>
+      expect(mockCreate).toHaveBeenCalledWith({ name: "cargo hold", domains: ["sales"] }),
+    );
+    // The new term opens, with the form gone.
+    await waitFor(() => expect(fetchGlossaryTerm).toHaveBeenCalledWith(9));
+    expect(screen.queryByTestId("glossary-add-name-input")).toBeNull();
   });
 
   it("opens no new-term form from a link for a reader who may not add a term", async () => {
