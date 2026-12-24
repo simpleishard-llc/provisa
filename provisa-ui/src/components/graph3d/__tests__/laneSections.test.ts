@@ -169,8 +169,10 @@ describe.each([
     // As drawn they differ in fill and border weight, not in color alone.
     const cy = await placed(d);
     const style = (id: string, k: string) => cy.getElementById(id).style(k) as string;
-    expect(Number(style("t:20", "background-opacity"))).toBe(0);
-    expect(Number(style("t:10", "background-opacity"))).toBe(1);
+    expect(style("t:10", "background-fill")).toBe("linear-gradient");
+    expect(style("t:20", "background-fill")).toBe("solid");
+    // The outline hides the lines behind it, so none crosses its name.
+    expect(Number(style("t:20", "background-opacity"))).toBe(1);
     expect(style("t:20", "border-width")).not.toBe(style("t:10", "border-width"));
     cy.destroy();
   });

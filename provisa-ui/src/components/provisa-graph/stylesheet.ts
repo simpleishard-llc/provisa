@@ -153,8 +153,9 @@ export function graphStylesheet(t: GraphTokens) {
     {
       selector: 'node[kind = "node"][standing = "reference"]',
       style: {
+        // The canvas's own colour, not no fill: a line passing behind would cross the name.
         "background-fill": "solid",
-        "background-opacity": 0,
+        "background-color": t.canvas,
         "border-color": (e: Ele) => NODE_TYPES[e.data("type") as NodeType].colour,
         "border-width": 1,
         "underlay-opacity": 0,

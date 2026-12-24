@@ -87,7 +87,8 @@ weight 700.
 - What a node is to an entity (`standing`, REQ-2459, amended 2026-12-24). A `source`, whose rows
   feed the entity, is solid: filled with its type's colour at 30% inside a 1.5px border of it, its
   band kept. A `reference`, which only refers to the entity, is an outline: a 1px border in its
-  type's colour, no fill, no band, no under-glow, its lines dashed. Fill, border weight and band
+  type's colour on the canvas's own (so a line behind it does not cross its name), no band, no
+  under-glow, its lines dashed. Fill, border weight and band
   tell the two apart without color. The view decides which is which, from the entity's confirmed
   sources.
 
