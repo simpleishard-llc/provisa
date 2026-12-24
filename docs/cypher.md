@@ -219,11 +219,24 @@ Graph algorithms run through the procedures of the Neo4j Graph Data Science libr
 | [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Lists your projected graphs |
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Removes a projected graph |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Scores each node by the relationships that lead to it |
+| [`gds.articleRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/article-rank/) | PageRank with less weight given to relationships from nodes that have few |
+| [`gds.betweenness`](https://neo4j.com/docs/graph-data-science/current/algorithms/betweenness-centrality/) | Scores each node by how many shortest paths between other nodes pass through it |
+| [`gds.closeness`](https://neo4j.com/docs/graph-data-science/current/algorithms/closeness-centrality/) | Scores each node by how near the nodes that reach it are |
+| [`gds.closeness.harmonic`](https://neo4j.com/docs/graph-data-science/current/algorithms/harmonic-centrality/) | Closeness for a graph in separate parts: the average of 1 / distance |
+| [`gds.degree`](https://neo4j.com/docs/graph-data-science/current/algorithms/degree-centrality/) | Counts each node's relationships |
+| [`gds.eigenvector`](https://neo4j.com/docs/graph-data-science/current/algorithms/eigenvector-centrality/) | Scores each node by the scores of the nodes that lead to it |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Finds the weakly connected components: groups of nodes with no relationship between one group and another |
+| [`gds.scc`](https://neo4j.com/docs/graph-data-science/current/algorithms/strongly-connected-components/) | Finds the strongly connected components: groups in which every node can reach every other |
+| [`gds.louvain`](https://neo4j.com/docs/graph-data-science/current/algorithms/louvain/) | Finds communities, groups with more relationships inside them than chance would give |
+| [`gds.leiden`](https://neo4j.com/docs/graph-data-science/current/algorithms/leiden/) | Finds communities as Louvain does, without leaving one badly connected |
+| [`gds.labelPropagation`](https://neo4j.com/docs/graph-data-science/current/algorithms/label-propagation/) | Finds communities by giving each node the label most of its neighbours have |
+| [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Counts the triangles each node is part of |
+| [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Gives the share of a node's neighbours that are neighbours of each other |
+| [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Gives each node its core value: the largest k for which it belongs to a group where every node has k relationships |
 | `gds.util.asNode` | Returns the node a `nodeId` stands for |
 | `gds.util.asNodes` | Returns the nodes a list of `nodeId` values stands for, in the list's order |
 
-Each algorithm has three modes. `gds.pageRank.stream` returns one row per node, `gds.pageRank.stats` returns a summary of the run, and `gds.pageRank.mutate` sets the result as a property in the projected graph. `gds.wcc` has the same three. A GDS procedure that is not in the table is refused by name.
+Each algorithm has three modes. `gds.pageRank.stream` returns one row per node, `gds.pageRank.stats` returns a summary of the run, and `gds.pageRank.mutate` sets the result as a property in the projected graph. Every algorithm in the table has the same three. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` and `gds.kcore` run on undirected relationships only, as in Neo4j: project them with `gds.graph.project` and `{orientation: 'UNDIRECTED'}`. A GDS procedure that is not in the table is refused by name.
 
 This example ranks the demo's pets by their companions. Send each statement on its own. First, project the graph:
 
@@ -261,7 +274,7 @@ Drop the graph when you are done:
 CALL gds.graph.drop('companions') YIELD graphName
 ```
 
-A projection is read under your role, so it holds only the nodes and relationships you may see. It belongs to you alone and lasts as long as your [graph session](#graph-session). It holds the graph's structure: relationship weights, seed properties and personalised PageRank (`sourceNodes`) are refused.
+A projection is read under your role, so it holds only the nodes and relationships you may see. It belongs to you alone and lasts as long as your [graph session](#graph-session). It holds the graph's structure: relationship weights, seed properties and scores personalised to some nodes (`sourceNodes`) are refused.
 
 ---
 
