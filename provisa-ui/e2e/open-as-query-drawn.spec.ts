@@ -1,0 +1,318 @@
+// Copyright (c) 2026 Kenneth Stott
+// Canary: 6d0b7a52-93ce-4f18-a4e7-1c58f2b90d36
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+import { test, expect, type Page } from "./coverage";
+import type { Response } from "@playwright/test";
+import { modelColumnLabel, modelTableLabel, type SqlNamedTable } from "../src/naming";
+
+/**
+ * REQ-2136, REQ-2174: the ontology graph draws the nodes the query it opens as answers, none more
+ * and none fewer, by each setting of its two Include options and in each language it opens as. On
+ * the shipped demo, whose data products hold no view and no parameterized table: the test adds one
+ * product for each of its views and for the single-record lookup employee, and takes them away.
+ */
+
+/** The demo's tables the options tell apart, each the one table of a product the test adds. */
+const PARAMETERIZED = "employee";
+const PASSING_VIEW = "dim_pet"; // every column passes pets' through
+const COMPUTING_VIEW = "fact_pet_inquiries"; // its id is a COUNT
+const RUN = Date.now().toString(36);
+const PRODUCTS = [PARAMETERIZED, PASSING_VIEW, COMPUTING_VIEW].map((table) => ({
+  table,
+  id: `e2e_drawn_${table}_${RUN}`,
+}));
+
+/** The terms searched for: a column of employees and of employee, a column of pets and of dim_pet,
+ * and the class of fact_pet_inquiries. */
+const SEARCH = 'department or species or "pet inquiry"';
+
+type Settings = { parameterized: boolean; views: boolean };
+
+async function admin(page: Page, query: string, variables: Record<string, unknown> = {}) {
+  const res = await page.request.post("/admin/graphql", { data: { query, variables } });
+  expect(res.ok(), await res.text()).toBeTruthy();
+  const body = await res.json();
+  expect(body.errors ?? [], JSON.stringify(body.errors)).toEqual([]);
+  return body.data;
+}
+
+interface ReadProduct {
+  dataProduct?: { id: string; name: string } | null;
+}
+interface ReadTable extends SqlNamedTable {
+  id: number;
+  dataProductTables?: ReadProduct[] | null;
+}
+interface ReadTerm {
+  id: number;
+  name: string;
+  tables?: ReadTable[] | null;
+  refs?:
+    | {
+        columnKey: string;
+        columnName: string;
+        columnAlias?: string | null;
+        tableId: number;
+        tableName: string;
+        tableAlias?: string | null;
+        domainId: string;
+        registeredTable?: { dataProductTables?: ReadProduct[] | null } | null;
+      }[]
+    | null;
+}
+
+/** The nodes a GraphQL read of the ontology answers: each one's id, by its type and the label the
+ * graph draws it under. */
+function readNodes(terms: ReadTerm[], into = new Map<string, string>()): Map<string, string> {
+  const add = (type: string, label: string, id: string) => {
+    const key = `${type} ${label}`;
+    const seen = into.get(key);
+    if (seen !== undefined && seen !== id) throw new Error(`${key} names ${seen} and ${id}`);
+    into.set(key, id);
+  };
+  const products = (rows: ReadProduct[] | null | undefined) => {
+    for (const { dataProduct: p } of rows ?? []) if (p) add("product", p.name, `p:${p.id}`);
+  };
+  for (const t of terms) {
+    add("term", t.name, `term:${t.id}`);
+    for (const g of t.tables ?? []) {
+      add("table", modelTableLabel(g), `t:${g.id}`);
+      products(g.dataProductTables);
+    }
+    for (const r of t.refs ?? []) {
+      const table = { domainId: r.domainId, tableName: r.tableName, alias: r.tableAlias };
+      add("table", modelTableLabel(table), `t:${r.tableId}`);
+      const column = { columnName: r.columnName, alias: r.columnAlias };
+      add("column", modelColumnLabel(table, column), `c:${r.columnKey}`);
+      products(r.registeredTable?.dataProductTables);
+    }
+  }
+  return into;
+}
+
+/** A meta element's node id, by its table's name (its label's or its IRI's) and its key. */
+function nodeId(table: string, key: (property: string) => string): string {
+  const name = table.toLowerCase().replace(/[^a-z]/g, "");
+  if (name.endsWith("terms")) return `term:${key("id")}`;
+  if (name.endsWith("tablecolumns")) return `c:${key("columnkey")}`;
+  if (name.endsWith("registeredtables")) return `t:${key("id")}`;
+  if (name.endsWith("dataproducts")) return `p:${key("id")}`;
+  throw new Error(`no node of the graph is a ${table}`);
+}
+
+/** The nodes a Cypher answer holds, at any depth of its rows (a relationship's ends apart). */
+function cypherNodes(rows: unknown, out = new Set<string>()): Set<string> {
+  if (Array.isArray(rows)) for (const x of rows) cypherNodes(x, out);
+  else if (rows !== null && typeof rows === "object") {
+    const o = rows as Record<string, unknown>;
+    if ("startNode" in o) return out;
+    if (typeof o.label === "string" && o.properties !== undefined) {
+      const properties = o.properties as Record<string, unknown>;
+      out.add(
+        nodeId(o.label, (wanted) => {
+          const held = Object.keys(properties).filter(
+            (p) => p.replace(/_/g, "").toLowerCase() === wanted,
+          );
+          if (held.length !== 1) throw new Error(`${o.label} has ${held.length} ${wanted}`);
+          return String(properties[held[0]]);
+        }),
+      );
+    } else for (const x of Object.values(o)) cypherNodes(x, out);
+  }
+  return out;
+}
+
+/** The nodes a SPARQL answer's subjects are: {public URL}/id/{domain}/{table}/{key}. */
+function sparqlNodes(bindings: Record<string, { type: string; value: string }>[]): Set<string> {
+  const out = new Set<string>();
+  for (const b of bindings)
+    for (const v of Object.values(b)) {
+      const subject = /\/id\/[^/]+\/([^/]+)\/([^/]+)$/.exec(v.value);
+      if (subject) out.add(nodeId(subject[1], () => decodeURIComponent(subject[2])));
+    }
+  return out;
+}
+
+/** The view's read: the Ontology operation, not the count it makes first. */
+const isOntologyRead = (r: Response) => {
+  if (new URL(r.url()).pathname !== "/data/graphql" || r.request().method() !== "POST")
+    return false;
+  const q = (r.request().postDataJSON() as { query?: string } | null)?.query ?? "";
+  return /^query Ontology[\s({]/.test(q);
+};
+
+/** The Ontology View searched for SEARCH, a hop around it, drawn in 3D with the terms, their
+ * columns, tables and data products, by ``set``: the ids of the nodes drawn. */
+async function drawnNodes(page: Page, set: Settings): Promise<string[]> {
+  // What the view reads names every node it can draw: the read leaves nothing out, whatever the
+  // options.
+  const reads: Promise<unknown>[] = [];
+  const read = (r: Response) => {
+    if (isOntologyRead(r)) reads.push(r.json());
+  };
+  page.on("response", read);
+  await page.goto("/context/ontology");
+  await expect(page.getByTestId("glossary-search")).toBeVisible({ timeout: 90_000 });
+  // The view is kept as it was left: open already on a second visit.
+  const stage = page.locator('[data-testid="ontology-stage"][data-ready]');
+  await expect(page.getByTestId("glossary-ontology-toggle")).toBeVisible({ timeout: 60_000 });
+  if ((await page.getByTestId("ontology-stage").count()) === 0)
+    await page.getByTestId("glossary-ontology-toggle").click();
+  await expect(stage).toBeVisible({ timeout: 60_000 });
+  await page.getByTestId("ontology-layers-menu").click();
+  const options = page.locator('[data-testid^="ontology-layers-menu-option-"]');
+  await expect(options.first()).toBeVisible({ timeout: 30_000 });
+  for (let i = 0; i < (await options.count()); i++) {
+    const option = options.nth(i);
+    const layer = ((await option.getAttribute("data-testid")) as string).split("-").pop() as string;
+    const on = (await option.getAttribute("data-combobox-active")) === "true";
+    if (on !== ["ontology", "columns", "data"].includes(layer)) await option.click();
+  }
+  await page.keyboard.press("Escape");
+  await page.getByTestId("glossary-search").fill(SEARCH);
+  await page
+    .getByTestId("ontology-depth")
+    .getByText("1", { exact: true })
+    .click({ timeout: 60_000 });
+  for (const what of ["parameterized", "views"] as const)
+    await page.getByTestId(`ontology-include-${what}`).setChecked(set[what], { timeout: 60_000 });
+
+  const labels = () =>
+    page
+      .getByTestId("ontology-stage")
+      .locator(".p3d-node-label")
+      .evaluateAll((els) =>
+        els.map((el) => {
+          const type = [...el.classList]
+            .map((c) => /^g3d-label-(term|table|column|product|domain)$/.exec(c)?.[1])
+            .find((c) => c !== undefined);
+          return `${type} ${el.textContent}`;
+        }),
+      );
+  // Drawn from the search's own read: Open as query is offered once that read is in, and the
+  // drawing no longer changes.
+  let last = "";
+  await expect(async () => {
+    await expect(page.getByTestId("ontology-open-as-query")).toBeEnabled();
+    const now = (await labels()).sort().join("\n");
+    const settled = now !== "" && now === last;
+    last = now;
+    expect(settled, "the drawing has settled").toBe(true);
+    expect(now).toContain("term department");
+    expect(now).toContain("term species");
+  }).toPass({ timeout: 60_000, intervals: [1_000] });
+  page.off("response", read);
+
+  const named = new Map<string, string>();
+  for (const body of await Promise.all(reads))
+    readNodes((body as { data: { _terms?: ReadTerm[] } }).data._terms ?? [], named);
+  return last
+    .split("\n")
+    .map((label) => {
+      const id = named.get(label);
+      if (id === undefined) throw new Error(`the view drew "${label}", which it did not read`);
+      return id;
+    })
+    .sort();
+}
+
+/** The graph opened as ``language`` and run there: the nodes it answers. */
+async function answeredNodes(
+  page: Page,
+  language: "graphql" | "cypher" | "sparql",
+): Promise<string[]> {
+  await page.getByTestId("ontology-open-as-query").click();
+  const item = page.getByTestId(`ontology-open-as-${language}`);
+  await expect(item).toBeEnabled({ timeout: 60_000 });
+  await item.click();
+  const at = { graphql: "query", cypher: "graph", sparql: "sparql" }[language];
+  await page.waitForURL(`**/${at}`, { timeout: 60_000 });
+  const run = page.locator(language === "graphql" ? ".graphiql-execute-button" : ".graph-run-btn");
+  await expect(run).toBeEnabled({ timeout: 60_000 });
+  if (language === "graphql")
+    await expect(page.locator(".graphiql-query-editor")).toContainText("query Ontology", {
+      timeout: 60_000,
+    });
+  const answer = page.waitForResponse(
+    (r) =>
+      language === "graphql"
+        ? isOntologyRead(r)
+        : new URL(r.url()).pathname === `/data/${language}` && r.request().method() === "POST",
+    { timeout: 60_000 },
+  );
+  await run.click();
+  const response = await answer;
+  expect(response.status(), `the ${language} is answered`).toBe(200);
+  const body = await response.json();
+  if (language === "graphql") {
+    expect(body.errors).toBeUndefined();
+    return [...readNodes(body.data._terms as ReadTerm[]).values()].sort();
+  }
+  if (language === "sparql") return [...sparqlNodes(body.results.bindings)].sort();
+  expect(body.results).toHaveLength(1);
+  expect(body.results[0].body.error).toBeUndefined();
+  return [...cypherNodes(body.results[0].body.rows)].sort();
+}
+
+test.describe("the ontology graph draws what its query answers", () => {
+  // Three visits to the view and to a query page, each loading its chunks.
+  test.setTimeout(420_000);
+
+  const tableIds = new Map<string, number>();
+
+  test.beforeEach(async ({ page }) => {
+    const { tables } = (await admin(page, "{ tables { id tableName domainId } }")) as {
+      tables: { id: number; tableName: string; domainId: string }[];
+    };
+    for (const { table, id } of PRODUCTS) {
+      const found = tables.filter((t) => t.tableName === table);
+      expect(found, `the demo registers ${table} once`).toHaveLength(1);
+      tableIds.set(table, found[0].id);
+      const made = await admin(
+        page,
+        "mutation($input: DataProductInput!) { createDataProduct(input: $input) { success message } }",
+        { input: { id, domainId: found[0].domainId, name: id, purpose: "" } },
+      );
+      expect(made.createDataProduct.success, made.createDataProduct.message).toBe(true);
+      const held = await admin(
+        page,
+        "mutation($id: String!, $tableIds: [Int!]!) { setDataProductMembers(id: $id, " +
+          "tableIds: $tableIds, commandNames: []) { success message } }",
+        { id, tableIds: [found[0].id] },
+      );
+      expect(held.setDataProductMembers.success, held.setDataProductMembers.message).toBe(true);
+    }
+  });
+
+  test.afterEach(async ({ page }) => {
+    for (const { id } of PRODUCTS)
+      await admin(page, "mutation($id: String!) { deleteDataProduct(id: $id) { success } }", {
+        id,
+      });
+  });
+
+  for (const parameterized of [false, true])
+    for (const views of [false, true])
+      test(`parameterized tables ${parameterized ? "in" : "out"}, views ${views ? "in" : "out"}`, async ({
+        page,
+      }) => {
+        for (const language of ["graphql", "cypher", "sparql"] as const) {
+          const drawn = await drawnNodes(page, { parameterized, views });
+          // Each option shows, and a product goes with its one table.
+          const shows = { [PARAMETERIZED]: parameterized, [PASSING_VIEW]: views };
+          for (const { table, id } of PRODUCTS) {
+            const shown = shows[table] ?? true;
+            expect(drawn.includes(`t:${tableIds.get(table)}`), `${table} is drawn`).toBe(shown);
+            expect(drawn.includes(`p:${id}`), `${table}'s product is drawn`).toBe(shown);
+          }
+          expect(await answeredNodes(page, language), `${language}'s answer`).toEqual(drawn);
+        }
+      });
+});
