@@ -63,17 +63,35 @@ class JsonColumnDrift(JsonRefused):
 
     code = "model.json_column_drift"
 
-    def __init__(self, table: str, column: str, recorded: str, current: str) -> None:
+    def __init__(
+        self,
+        table: str,
+        column: str,
+        recorded: str,
+        current: str,
+        *,
+        reader: tuple[str, str] | None = None,
+    ) -> None:
+        self.read = (table, column, recorded, current)
         self.params = {
             "table": table,
             "column": column,
             "recorded_type": recorded,
             "current_type": current,
         }
+        said = f"{table}.{column}"
+        if reader is not None:
+            kind, name = reader
+            self.params[kind] = name
+            said = f"{kind} {name!r} reads {said}, which"
         super().__init__(
-            f"{self.code}: {table}.{column} was registered as {recorded} and is now {current} at "
+            f"{self.code}: {said} was registered as {recorded} and is now {current} at "
             "its source; register the table again to read it"
         )
+
+    def of(self, kind: str, name: str) -> "JsonColumnDrift":
+        """This refusal for the ``kind`` (``view``, ``metric``) ``name`` that reads the column."""
+        return JsonColumnDrift(*self.read, reader=(kind, name))
 
 
 def non_finite_refusal(exc: BaseException) -> NonFiniteNumber | None:

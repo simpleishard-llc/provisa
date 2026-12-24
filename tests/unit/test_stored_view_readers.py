@@ -171,7 +171,7 @@ class _Model:
 
         surface = role_surface(self.state, role)
         labels = cypher_router._build_label_map(surface.context, role, self.state)
-        ids = {"customer": VIEW, "top": TOP, "by_class": BY_CLASS}
+        ids = {"people": PEOPLE, "customer": VIEW, "top": TOP, "by_class": BY_CLASS}
         (node,) = [
             n
             for n in labels.nodes.values()
