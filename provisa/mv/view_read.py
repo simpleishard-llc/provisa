@@ -165,14 +165,16 @@ def build_of(view: str, state: Any) -> "MVDefinition | None":
 
 def _with_own_rules(
     view: str,
-    body: str,
+    body: "str | exp.Expr",
     gov: "GovernanceContext",
     asked: Mapping[int, "Collection[str]"] = MappingProxyType({}),
+    by_body: "Collection[str]" = (),
 ) -> "str | exp.Expr":
     """``body`` under the rules declared on the view's own table (its row filter, masks and
     column visibility), when it has any. ``asked``: the columns of each view the statement asks
-    whether a row reads in clear, by table id, whose answers the body carries (REQ-259)."""
-    from provisa.compiler.in_clear import carried_columns  # noqa: PLC0415
+    whether a row reads in clear, by table id, whose answers the body carries (REQ-259);
+    ``by_body``, those of this view ``body`` itself answers for its inputs."""
+    from provisa.compiler.in_clear import carried_columns, with_body_columns  # noqa: PLC0415
     from provisa.compiler.sql_validator import served_columns  # noqa: PLC0415
     from provisa.compiler.stage2 import govern_fragment  # noqa: PLC0415
     from sqlglot import exp  # noqa: PLC0415
@@ -197,6 +199,8 @@ def _with_own_rules(
         return body
     # A view's name may be a reserved word (the Class "order"), and the fragment's alias is it.
     relation = _view_relation(named)
+    if by_body:
+        with_body_columns(relation, by_body)
     own = govern_fragment(
         exp.select("*", *carried_columns(asked.get(table_id, ()))).from_(relation), gov
     )
@@ -500,8 +504,6 @@ def semantic_trees(
     own log, which is no relation a reader could name. A view another region keeps is not: it is
     read from its copy there, its inputs are not read here, and its own rules are what a reader
     is held to (REQ-1921) -- it stays the registered table it is in both."""
-    from provisa.compiler.in_clear import asked_of, read_carried  # noqa: PLC0415
-    from provisa.compiler.stage2 import view_table_id  # noqa: PLC0415
     from provisa.compiler.view_expand import expanded_statement  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
@@ -517,15 +519,13 @@ def semantic_trees(
         return None
     owned = _owned_reads(state)
     home_copies = {view for view in read if _home_copy(view, state) or view in owned}
-    bodies: dict[str, str | exp.Expr] = {}
-    # REQ-259: which rows of a view read a column in clear, its own governed body answers.
-    asked = asked_of(tree, gov)
+    expanded: dict[str, str | exp.Expr] = {}
     for view, view_sql in _views_read_here(tree, definitions, home_copies, names).items():
         require_inputs_in_service(view_sql, state)
         require_inputs_registered(view_sql, commands, gov)
         if not _answered_after_governance(view, view_sql_map, state, gov):
             require_inputs_reached(view_sql, gov)
-            bodies[view] = _with_own_rules(view, view_sql, gov, asked)
+            expanded[view] = view_sql
     # Every view marked where it is expanded, in the statement governed and the one validated:
     # governance reads a marked body as the administrator's (REQ-039: its select lists are judged
     # against the reader, its other clauses may read what the reader is not served) and removes
@@ -533,8 +533,11 @@ def semantic_trees(
     # Each expansion changes the tree it is given in place: the statement's own is read, never
     # changed (REQ-913), so each is given a copy.
     statement = tree.copy()
-    if asked:
-        read_carried(statement, gov, (view_table_id(view, gov.table_map) for view in bodies))
+    asked, by_body = _asked_in_clear(statement, expanded, definitions, names, state, gov)
+    bodies = {
+        view: _with_own_rules(view, body, gov, asked, by_body.get(view, ()))
+        for view, body in expanded.items()
+    }
     marked = expanded_statement(statement, bodies, mark=True, views=definitions, names=names)
     governed = tree if marked is None else marked
     judged = {view: body for view, body in definitions.items() if view not in home_copies}
@@ -546,6 +549,67 @@ def semantic_trees(
     return governed.copy() if marked is None else marked, (
         governed.copy() if validated is None else validated
     )
+
+
+def _asked_in_clear(
+    statement: "exp.Expr",
+    expanded: dict[str, "str | exp.Expr"],
+    definitions: Mapping[str, str],
+    names: "ViewNames",
+    state: Any,
+    gov: "GovernanceContext",
+) -> "tuple[Mapping[int, Collection[str]], Mapping[str, Collection[str]]]":  # REQ-259
+    """Which rows of a view read a column in clear, where ``statement`` asks it
+    (``compiler.in_clear``): answered down to the tables the view reads (``mv.view_in_clear``),
+    IN PLACE in ``statement`` and in the bodies ``expanded`` puts into it. What is the same for
+    every row is written so. What depends on the row the view's body carries: returned are the
+    columns so asked of each view, by table id, and by view those its body answers for its inputs.
+    A statement that asks nothing changes in nothing."""
+    from provisa.compiler.in_clear import asked_of, read_carried, settle  # noqa: PLC0415
+    from provisa.compiler.stage2 import view_table_ids  # noqa: PLC0415
+    from provisa.mv.transform_view_rules import read_lineage, tables_read  # noqa: PLC0415
+    from provisa.mv.view_in_clear import ThroughViews  # noqa: PLC0415
+    from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
+
+    if not asked_of(statement, gov):
+        return {}, {}
+    ids = view_table_ids(gov.table_map, definitions)
+    views = {table_id: view for view, table_id in ids.items()}
+    commands, owned = view_commands(state), _owned_reads(state)
+    under_masks = {v for v in _stored_views(state) if _home_copy(v, state) is None}
+
+    def lineage(view: str) -> "Mapping[str, frozenset[tuple[int, str]]] | None":
+        if view not in under_masks:
+            return None
+        return read_lineage(ids[view], definitions[view], gov, state, definitions, commands)
+
+    def behind(view: str) -> set[int]:
+        return tables_read(definitions[view], gov.table_map, definitions, commands, owned)
+
+    through = ThroughViews(gov, definitions, names, expanded, lineage, behind)
+
+    def answer(table_id: int, physical: str) -> bool | None:
+        # A table that is no view is governance's to answer, where it reads it.
+        return through.answer(views[table_id], physical) if table_id in views else None
+
+    settle(statement, gov, answer)
+    asked: dict[int, set[str]] = {}
+    by_body: dict[str, set[str]] = {}
+    pending = [asked_of(statement, gov)]
+    while pending:
+        for table_id, columns in pending.pop().items():
+            view = views.get(table_id)
+            if view not in expanded or columns <= asked.get(table_id, set()):
+                continue
+            asked.setdefault(table_id, set()).update(columns)
+            of_inputs = {c for c in asked[table_id] if through.body(view, c) is None}
+            if of_inputs:
+                by_body[view] = of_inputs
+                body = expanded[view] = through.carrying(view, of_inputs)
+                pending.append(asked_of(body, gov))
+    for tree in (statement, *(expanded[view] for view in by_body)):
+        read_carried(tree, gov, asked)  # pyright: ignore[reportArgumentType]  # carrying's trees
+    return asked, by_body
 
 
 def expanded_views(marked: "exp.Expr", table_map: Mapping[str, int]) -> tuple[int, ...]:

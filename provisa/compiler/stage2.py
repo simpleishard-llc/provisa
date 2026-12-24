@@ -1849,8 +1849,11 @@ def _governed_relation(
                 copy=False,
             )
         )
+    by_body = in_clear.body_columns(tbl)
+    for physical in sorted(by_body):
+        _pass_up_chain(source, in_clear.body_name(physical))
     for name, answer in in_clear.relation_answers(
-        gov_ctx, tid, clear, members, SOURCE_NAME
+        gov_ctx, tid, clear, members, SOURCE_NAME, by_body
     ).items():
         carried_keys[name] = name
         projections.append(exp.alias_(answer, name, quoted=True, copy=False))

@@ -33,6 +33,7 @@ from provisa.core.domain_policy import KEY_MARK, is_trusted_mark, without_key_ma
 from provisa.mv.view_read import semantic_trees
 from tests.unit.test_member_reads_statement_text import (
     _ASIA,
+    _CLEAR,
     _CONSTANT,
     _EU,
     _NO_REGION,
@@ -148,6 +149,161 @@ def _through_view(members, body: str) -> str:
 )
 def test_only_the_rows_of_a_view_read_in_clear_are_kept(members, body):
     assert _rows(_through_view(members, body)) == [("E-1", 3), ("XX", 4)]
+
+
+_COLUMNS = [("code", "varchar"), ("region", "varchar"), ("n", "integer")]
+_PLAIN_VIEW = "SELECT code, region, n FROM public.t"
+
+
+def _over_input(members, views: dict[str, str], where: str, *, own=None, limit=None) -> str:
+    """A read of ``v`` whose code is read in clear, the members' rules being those of the table
+    ``t`` the ``views`` read; ``own``: members with rules on ``v`` itself."""
+    gov = _gov(*members)
+    ids = {"t": 1, **{name: i for i, name in enumerate(views, start=2)}}
+    gov.table_map = {k: i for name, i in ids.items() for k in (name, f"public.{name}")}
+    gov.full_names = {i: ("public", name) for name, i in ids.items()}
+    for name in views:
+        gov.all_columns[ids[name]] = _COLUMNS
+        gov.visible_columns[ids[name]] = None
+    if own is not None:
+        rules = _gov(*own)
+        gov.member_reads[ids["v"]] = rules.member_reads[1]
+        gov.rls_rules[ids["v"]] = rules.rls_rules[1]
+    return _governed(_asking(where), views, gov, limit)
+
+
+def _governed(tree: exp.Expr, views: dict[str, str], gov, limit=None) -> str:
+    state = SimpleNamespace(mv_registry={}, tables=[], role_build_inputs={"withdrawn_tables": []})
+    tree.find(exp.Table).set("this", exp.to_identifier("v"))
+    if limit is not None:
+        tree = tree.limit(limit, copy=False)
+    trees = semantic_trees(tree, {f"public.{n}": sql for n, sql in views.items()}, state, gov)
+    assert trees is not None
+    return apply_governance(trees[0], gov)
+
+
+_SAME_ROWS = {
+    "columns": {"v": _PLAIN_VIEW},
+    "star": {"v": "SELECT * FROM public.t"},
+    "renamed": {"v": "SELECT r.code AS code, r.region, r.n FROM public.t AS R WHERE r.n < 100"},
+    "derived": {"v": "SELECT d.c AS code, region, n FROM (SELECT code AS c, * FROM public.t) AS d"},
+    "derived star": {"v": "SELECT * FROM (SELECT * FROM public.t) AS d"},
+    "cte": {
+        "v": "WITH w AS (SELECT * FROM public.t), x AS (SELECT * FROM w) "
+        "SELECT x.* FROM x WHERE x.n IN (SELECT n FROM w)"
+    },
+    "distinct": {"v": "SELECT DISTINCT code, region, n FROM public.t"},
+    "union": {
+        "v": "SELECT * FROM public.t WHERE n < 4 UNION SELECT code, region, n FROM public.t"
+        " WHERE n > 2"
+    },
+    "union all": {
+        "v": "SELECT * FROM public.t WHERE n < 4 UNION ALL SELECT * FROM public.t WHERE n >= 4"
+    },
+    "joined": {
+        "v": "SELECT a.code, b.region, b.n FROM public.t AS a JOIN public.t AS b ON a.n = b.n"
+    },
+    "merged join": {
+        "v": "SELECT code, a.region, n FROM public.t AS a JOIN public.t AS b USING (code, n)"
+    },
+    "expression": {"v": "SELECT code || '' AS code, region, n FROM public.t"},
+    "group": {"v": "SELECT code, region, min(n) AS n FROM public.t GROUP BY code, region, n"},
+    "another view": {"w": _PLAIN_VIEW, "v": "SELECT * FROM public.w"},
+    "another view twice": {
+        "w": "SELECT * FROM public.t",
+        "v": "SELECT * FROM public.w WHERE n < 4 UNION ALL "
+        "SELECT x.* FROM public.w AS x WHERE x.n >= 4",
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "members", [*itertools.permutations([_US, _EU]), *itertools.permutations([_US, _EU, _ASIA])]
+)
+@pytest.mark.parametrize("views", _SAME_ROWS.values(), ids=_SAME_ROWS)
+def test_the_rules_of_what_a_view_reads_decide(views, members):
+    governed = _over_input(members, views, "code IN ('E-1', 'U-1', 'XX', 'A-1')", limit=2)
+    assert _rows(governed) == [("E-1", 3), ("XX", 4)]
+
+
+@pytest.mark.parametrize("members", itertools.permutations([_US_PATTERN, _EU, _ASIA]))
+@pytest.mark.parametrize("views", _SAME_ROWS.values(), ids=_SAME_ROWS)
+def test_an_input_masked_as_another_rows_key_is_not_kept(views, members):
+    assert _rows(_over_input(members, views, "code IN ('P-1', 'P-2')")) == [("P-2", 6)]
+
+
+@pytest.mark.parametrize("own", itertools.permutations([_US, _EU]))
+@pytest.mark.parametrize("views", _SAME_ROWS.values(), ids=_SAME_ROWS)
+def test_the_views_own_rules_and_its_inputs_both_decide(views, own):
+    # Of the input's rows eu and asia are in clear, of the view's eu alone.
+    members = [_US_PATTERN, _EU, ("region = 'asia'", _CLEAR)]
+    governed = _over_input(members, views, "code IN ('P-2', 'XX', 'A-1', 'E-1')", own=own)
+    assert _rows(governed) == [("E-1", 3), ("XX", 4), ("P-2", 6)]
+
+
+@pytest.mark.parametrize("views", _SAME_ROWS.values(), ids=_SAME_ROWS)
+@pytest.mark.parametrize(("rule", "kept"), [(None, 7), (_CONSTANT, 0)], ids=["in clear", "masked"])
+def test_an_input_read_one_way_on_every_row(views, rule, kept):
+    gov = _gov(_US, _EU)
+    gov.member_reads, gov.rls_rules = {}, {}
+    if rule is not None:
+        gov.masking_rules = {(1, "code"): (rule, "varchar")}
+    ids = {"t": 1, **{name: i for i, name in enumerate(views, start=2)}}
+    gov.table_map = {k: i for name, i in ids.items() for k in (name, f"public.{name}")}
+    gov.all_columns = dict.fromkeys(ids.values(), _COLUMNS)
+    gov.visible_columns = dict.fromkeys(ids.values())
+    governed = _governed(_asking("TRUE"), views, gov)
+    assert len(_rows(governed)) == kept
+    assert KEY_MARK not in governed
+
+
+_UNTOLD = {
+    "window": "SELECT max(code) OVER (PARTITION BY n) AS code, region, n FROM public.t",
+    "bounded distinct": "SELECT DISTINCT code, region, n FROM public.t ORDER BY n LIMIT 9",
+    "subquery": "SELECT (SELECT code) AS code, region, n FROM public.t",
+    "except": "SELECT code, region, n FROM public.t EXCEPT SELECT 'z', 'z', 0",
+    "renamed columns": "SELECT x.code, x.region, x.n FROM public.t AS x (code, region, n)",
+}
+
+
+@pytest.mark.parametrize("body", _UNTOLD.values(), ids=_UNTOLD)
+def test_a_column_that_cannot_be_followed_is_in_clear_where_nothing_is_masked(body):
+    assert _rows(_over_input([_US, _EU], {"v": body}, "TRUE")) == []
+    assert _rows(_over_input([_EU, _EU], {"v": body}, "code IN ('E-1', 'XX')")) == [
+        ("E-1", 3),
+        ("XX", 4),
+    ]
+
+
+def test_a_row_an_outer_join_found_nothing_for_masks_nothing():
+    body = (
+        "SELECT coalesce(b.code, a.region) AS code, a.region, a.n FROM public.t AS a "
+        "LEFT JOIN public.t AS b ON a.n = b.n AND b.n <> 3"
+    )
+    assert _rows(_over_input([_US, _EU], {"v": body}, "code IN ('eu', 'XX')")) == [
+        ("eu", 3),
+        ("XX", 4),
+    ]
+
+
+def test_a_group_is_in_clear_where_each_of_its_rows_is():
+    body = "SELECT code, min(region) AS region, count(*) AS n FROM public.t GROUP BY code"
+    # Four us rows read as the mask's text, and are one group with the eu row that holds it.
+    assert _rows(_over_input([_US, _EU], {"v": body}, "code IN ('E-1', 'XX')")) == [("E-1", 1)]
+    counted = "SELECT count(*)::text AS code, region, 0 AS n FROM public.t GROUP BY region"
+    assert _rows(_over_input([_US, _EU], {"v": counted}, "code = '4'")) == []
+    assert _rows(_over_input([_US, _EU], {"v": counted}, "code = '3'")) == [("3", 0), ("3", 0)]
+
+
+def test_another_read_of_the_same_view_still_reads_its_masked_rows():
+    gov = _gov(_US, _EU)
+    gov.table_map = {"t": 1, "public.t": 1, "v": 2, "public.v": 2}
+    gov.all_columns[2], gov.visible_columns[2] = _COLUMNS, None
+    tree = _asking("code = 'E-1'")
+    tree.select("(SELECT count(*) FROM public.v AS o WHERE o.code = 'XX') AS masked", copy=False)
+    ((code, _n, masked),) = _rows(_governed(tree, {"v": _PLAIN_VIEW}, gov))
+    # Three us rows read as the mask's text, and the one eu row holding it.
+    assert (code, masked) == ("E-1", 4)
 
 
 def test_two_long_columns_are_answered_apart():

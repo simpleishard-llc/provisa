@@ -25,7 +25,7 @@ not exist, and none a client writes can ask it or name the answer."""
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -38,6 +38,8 @@ if TYPE_CHECKING:
 
 #: The mark on the condition :func:`in_clear` writes, by which governance knows it.
 IN_CLEAR = trusted_mark("provisa_in_clear")
+#: The mark :func:`with_body_columns` leaves on a view's reference.
+_BY_BODY = trusted_mark("provisa_in_clear_by_body")
 
 
 class InClear(str):
@@ -65,6 +67,33 @@ def clear_name(physical: str) -> str:
     """The internal name the answer for the column ``physical`` is carried under: of one length,
     so an engine that cuts a long name short (PostgreSQL's 63 bytes) never makes two alike."""
     return f"{KEY_MARK}clear_{hashlib.sha256(physical.encode()).hexdigest()[:16]}"
+
+
+def body_name(name: str) -> str:
+    """The internal name a view's body carries beside its column ``name`` whether the inputs the
+    column is computed from are read in clear, 1 or 0 (``mv.view_in_clear``)."""
+    return f"{KEY_MARK}body_{hashlib.sha256(name.encode()).hexdigest()[:16]}"
+
+
+def own_answer(gov_ctx: GovernanceContext, table_id: int, physical: str) -> bool | None:
+    """Whether the reader reads the column ``physical`` of ``table_id`` in clear by that table's
+    own rules, None where it depends on the row (:func:`read_by`)."""
+    return read_by(
+        gov_ctx.member_reads.get(table_id),
+        gov_ctx.masking_rules.get((table_id, physical)),
+        physical,
+    )
+
+
+def read_by(reads: MemberReads | None, masked: Any, physical: str) -> bool | None:
+    """Whether a column is read in clear: by its reader's roles' own reads of the table where it
+    acts as several (``reads``), which the governed read takes in place of the masks
+    (``stage2._with_member_reads``), else by its mask (``masked``: the rule and the data type)."""
+    from provisa.security.masking import bars_conditions
+
+    if reads is not None and physical in reads.columns:
+        return reads.in_clear(physical)
+    return masked is None or not bars_conditions(masked[0])
 
 
 class Asked:
@@ -138,10 +167,12 @@ def relation_answers(
     asked: Iterable[str],
     members: list[str] | None,
     source: str,
+    by_body: frozenset[str] = frozenset(),
 ) -> dict[str, exp.Expr]:
     """What the governed relation of table ``tid`` carries for the columns ``asked``, by internal
     name: its member projection's answer (:func:`member_answers`) for one of ``members``, the
-    columns read differently row by row; for any other, the one answer of every row."""
+    columns read differently row by row; for any other, the one answer of every row. For one of
+    ``by_body`` (:func:`body_columns`), only where the view's body answers 1 as well."""
     from provisa.security.masking import bars_conditions
 
     answers: dict[str, exp.Expr] = {}
@@ -152,7 +183,30 @@ def relation_answers(
             continue
         entry = gov_ctx.masking_rules.get((tid, physical))
         answers[name] = _flag(entry is None or not bars_conditions(entry[0]))
+    for physical in by_body.intersection(asked):
+        name = clear_name(physical)
+        both = exp.and_(
+            *(
+                exp.EQ(this=answer, expression=_flag(True))
+                for answer in (
+                    answers[name],
+                    exp.column(body_name(physical), table=source, quoted=True),
+                )
+            )
+        )
+        answers[name] = exp.Case(ifs=[exp.If(this=both, true=_flag(True))], default=_flag(False))
     return answers
+
+
+def with_body_columns(view: exp.Table, asked: Iterable[str]) -> None:
+    """Say of the reference ``view`` that the SQL about to replace it carries, for each column of
+    ``asked``, whether its inputs are read in clear (:func:`body_name`)."""
+    view.meta[_BY_BODY] = frozenset(asked)
+
+
+def body_columns(table: exp.Table) -> frozenset[str]:
+    """The columns :func:`with_body_columns` named of ``table``."""
+    return table.meta.get(_BY_BODY, frozenset())
 
 
 def member_answers(
@@ -206,6 +260,17 @@ def read_carried(tree: exp.Expr, gov_ctx: GovernanceContext, tids: Iterable[int 
             _read_answer(condition, physical)
 
 
+def settle(
+    tree: exp.Expr, gov_ctx: GovernanceContext, answer: Callable[[int, str], bool | None]
+) -> None:
+    """Write, IN PLACE, each condition of ``tree`` that ``answer`` (table id, column) answers alike
+    for every row as that answer; one it answers None stays asked."""
+    for condition, table, tid, physical in list(_asked(tree, gov_ctx)):
+        said = None if table is None else answer(tid, physical)
+        if said is not None:
+            condition.replace(exp.Boolean(this=said))
+
+
 def carried_columns(asked: Iterable[str]) -> list[Any]:
     """The select-list items by which a view's own governed read carries the answers ``asked`` to
     the statement it is put into."""
@@ -234,10 +299,16 @@ __all__ = [
     "Asked",
     "InClear",
     "asked_of",
+    "body_columns",
+    "body_name",
     "carried_columns",
     "clear_name",
     "in_clear",
     "member_answers",
+    "own_answer",
+    "read_by",
     "read_carried",
     "relation_answers",
+    "settle",
+    "with_body_columns",
 ]

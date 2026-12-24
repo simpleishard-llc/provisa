@@ -721,29 +721,34 @@ async def _answer_graphql(
                         role_id,
                         raw_request,
                     )
-                elif fed_read is not None and fed_read.document is None:
-                    # REQ-259: the caller can see nothing of what the router asked for.
-                    response = JSONResponse(fed_read.answer({"data": {}}))
                 elif fed_read is not None:
-                    # REQ-259: what a router asks is read as the governed query it was rewritten
-                    # into, as the caller, and answered in the router's shape.
-                    governed = await _handle_query(
-                        fed_read.document,
-                        ctx,
-                        state,
-                        fed_read.variables,
-                        role,
-                        "json",
-                        role_id,
-                        steward_hint=steward_hint,
-                        query_session_props=directives.to_session_props(),
-                        cache_ttl=cache_hint.ttl,
-                        cache_opt_in=cache_hint.opt_in,
-                        debug_trace=trace_hint,
-                        directives=directives,
-                        streamed=False,
-                    )
-                    response = JSONResponse(fed_read.answer(loads(bytes(governed.body))))
+                    if isinstance(fed_read, _federation.EntitiesRead):
+                        # REQ-259: an entity the caller's rights refuse is null, and the others
+                        # are answered.
+                        fed_read = await _federation.answerable(fed_read, state, surface, role_id)
+                    # What the caller can see nothing of is not read.
+                    body: dict = {"data": {}}
+                    if fed_read.document is not None:
+                        # REQ-259: what a router asks is read as the governed query it was
+                        # rewritten into, as the caller, and answered in the router's shape.
+                        governed = await _handle_query(
+                            fed_read.document,
+                            ctx,
+                            state,
+                            fed_read.variables,
+                            role,
+                            "json",
+                            role_id,
+                            steward_hint=steward_hint,
+                            query_session_props=directives.to_session_props(),
+                            cache_ttl=cache_hint.ttl,
+                            cache_opt_in=cache_hint.opt_in,
+                            debug_trace=trace_hint,
+                            directives=directives,
+                            streamed=False,
+                        )
+                        body = loads(bytes(governed.body))
+                    response = JSONResponse(fed_read.answer(body))
                 else:
                     response = await _handle_query(
                         document,

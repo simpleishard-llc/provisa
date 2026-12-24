@@ -205,6 +205,14 @@ def _column(name: str, data_type: str, **more) -> dict:
     return {"name": name, "data_type": data_type, "visible_to": ["org_admin", *_ROLES], **more}
 
 
+def _view(name: str, reads: str, *columns: dict, **entry) -> dict:
+    """A view of the columns of ``reads``, which every role is served, under no rule of its own."""
+    listed = ", ".join(f'"{c["name"]}"' for c in columns)
+    sql = f'SELECT {listed} FROM "{reads}"'
+    derived = {"source_id": "__derived__", "schema": "views", "view_sql": sql}
+    return _keyed_table(name, *columns, **derived, **entry)
+
+
 def _permits(name: str, composite: bool = False, **entry) -> dict:
     """A table the clerk reads the key of masked, the agent in clear, the archivist not at all."""
     code = _column(
@@ -221,6 +229,8 @@ def _permits(name: str, composite: bool = False, **entry) -> dict:
     return _keyed_table(name, code, _column("region", "varchar"), seq, **entry)
 
 
+# Views of permits, every column shown and none masked: its rows are read as permits' are.
+_PLAIN_VIEWS: dict[str, dict] = {"plain_view": {}, "stored_view": {"materialize": True}}
 _KEYED = {"permits": False, "slots": True, "permit_view": False}  # name -> has a composite key
 
 
@@ -325,6 +335,29 @@ def provisa(postgres, tmp_path_factory):
                 source_id="__derived__",
                 schema="views",
                 view_sql='SELECT "code", "region", "seq" FROM "slots"',
+            ),
+            *(
+                _view(
+                    name,
+                    "permits",
+                    _column("code", "varchar", is_primary_key=True),
+                    _column("region", "varchar"),
+                    _column("seq", "integer"),
+                    **more,
+                )
+                for name, more in _PLAIN_VIEWS.items()
+            ),
+            _view(
+                "badge_view",
+                "badges",
+                _column("code", "varchar", is_primary_key=True),
+                _column("label", "varchar"),
+            ),
+            _view(
+                "payout_view",
+                "payouts",
+                _column("id", "integer", is_primary_key=True),
+                _column("total", "integer"),
             ),
             _keyed_table(
                 "flags",
@@ -795,6 +828,49 @@ def test_a_key_masked_on_some_rows_answers_the_rows_read_in_clear(
     assert rows() == own  # and an ordinary read is none of that
 
 
+@pytest.mark.parametrize("user", [_PUBLISHER, _CLERK, _AGENT, f"{_CLERK}-{_AGENT}"])
+@pytest.mark.parametrize("view", list(_PLAIN_VIEWS))
+def test_a_views_entities_are_read_as_what_it_reads(provisa, tokens, provisa_sdl, view, user):
+    type_name, _ = _entity_named(provisa_sdl, view, "code")
+    codes = ["U-1", "E-1", "XX", "none"]
+    reps = [{"code": code} for code in codes]
+    found = _entities(provisa, tokens[user], type_name, "code seq", reps)
+    clear = {
+        _PUBLISHER: {"U-1": 1, "E-1": 3, "XX": 4},
+        _CLERK: {},
+        _AGENT: {"E-1": 3, "XX": 4},
+        f"{_CLERK}-{_AGENT}": {"E-1": 3, "XX": 4},
+    }[user]
+    assert [row and (row["code"], row["seq"]) for row in found] == [
+        (code, clear[code]) if code in clear else None for code in codes
+    ]
+
+
+def test_a_view_of_a_masked_key(provisa, tokens, provisa_sdl):
+    type_name, _ = _entity_named(provisa_sdl, "badge_view", "code")
+    reps = [{"code": "B-1"}, {"code": "***"}]
+    assert _entities(provisa, tokens[_PARTNER], type_name, "label", reps) == [None, None]
+    found = _entities(provisa, tokens[_AUDITOR], type_name, "label", reps)
+    assert (found[0]["label"], found[1]) == ("gold", None)
+
+
+def test_an_entity_of_a_view_of_what_the_caller_cannot_read_is_null_beside_the_rest(
+    provisa, tokens, provisa_sdl, order_type
+):
+    order = order_type[0]
+    payout, _ = _entity_named(provisa_sdl, "payout_view", "id")
+    query = (
+        "query ($r: [_Any!]!) { _entities(representations: $r) {"
+        f" ... on {payout} {{ total }} ... on {order} {{ region }} }} }}"
+    )
+    reps = [{"__typename": payout, "id": 7}, {"__typename": order, "id": 3}]
+    for user, total in ((_PARTNER, None), (_AUDITOR, 70)):
+        resp = _graphql(provisa, tokens[user], query, {"r": reps})
+        assert resp.status_code == 200, resp.text
+        found = resp.json()["data"]["_entities"]
+        assert (found[0] and found[0]["total"], found[1]["region"]) == (total, "us")
+
+
 def test_no_explain_shows_how_a_row_is_read_in_clear(provisa, tokens, provisa_sdl):
     type_name, _ = _entity_named(provisa_sdl, "permits", "code")
     headers = tokens[f"{_CLERK}-{_AGENT}"]
@@ -825,8 +901,9 @@ def test_a_boolean_and_a_uuid_key(provisa, tokens, provisa_sdl):
     found = _entities(provisa, tokens[_PARTNER], flag, "label", [{"up": True}, {"up": False}])
     assert [row and row["label"] for row in found] == ["up", None]
     parcel, _ = _entity(provisa_sdl, "parcels", "ref")
-    (found,) = _entities(provisa, tokens[_PARTNER], parcel, "label", [{"ref": _UUID_KEY}])
-    assert found["label"] == "box"
+    spelled = [{"ref": _UUID_KEY}, {"ref": _UUID_KEY.upper()}, {"ref": _UUID_KEY.replace("-", "")}]
+    found = _entities(provisa, tokens[_PARTNER], parcel, "label", spelled)
+    assert [row["label"] for row in found] == ["box"] * 3
     query = "query ($r: [_Any!]!) { _entities(representations: $r) { __typename } }"
     for type_name, bad in ((flag, {"up": "yes"}), (parcel, {"ref": "zz"})):
         reps = {"r": [{"__typename": type_name, **bad}]}

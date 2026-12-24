@@ -31,19 +31,25 @@ cannot see is refused, as it is outside the router.
 rewritten into an ordinary query of that type's table, filtered to the representations' keys and
 selecting what the router asked of the type. A representation whose row, type or key the caller
 cannot see resolves to null; so does one whose key the caller reads masked, for no condition may
-read the value under a mask. A caller acting as several roles may read a key masked on some rows and
-in clear on others: the rows read in clear are the ones asked (``compiler.in_clear``).
+read the value under a mask. A caller may read a key masked on some rows and in clear on others:
+one acting as several roles, or one reading a view, whose rows are masked where the tables it reads
+are. The rows read in clear are the ones asked (``compiler.in_clear``, ``mv.view_in_clear``). One of
+a view the caller's rights refuse, for what the view reads, is null as well, and the others are
+answered (:func:`answerable`).
 """
 
 # Requirements: REQ-259
 
 from __future__ import annotations
 
-import json
+import dataclasses
+import re
 import uuid
 import weakref
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from datetime import date, time
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from graphql import (
@@ -88,15 +94,15 @@ from provisa.api.data.graphql_http import GraphQLDocumentError
 from provisa.api.errors import ApiError
 from provisa.api.role_surface import RoleSurface, RoleSurfaceUnbuilt, role_surface
 from provisa.compiler.federation import build_federation_schema, generate_federation_sdl
-from provisa.compiler.in_clear import InClear
+from provisa.compiler.in_clear import InClear, read_by
 from provisa.compiler.parser import (
     GraphQLValidationError,
     coerce_variable_defaults,
     parse_query,
 )
-from provisa.compiler.sql_where import text_cast
-from provisa.core.models import FederationConfig
-from provisa.security.masking import MaskingRule, bars_conditions
+from provisa.core.ir_types import to_ir, type_name
+from provisa.core.models import DERIVED_SOURCE_ID, FederationConfig
+from provisa.security.masking import MaskingRule
 from provisa.security.rights import ListedOnly, MissingDomainCapability
 
 #: How the caller's own schema refuses a document naming what the caller cannot see.
@@ -121,14 +127,19 @@ def subgraph(state: Any) -> FederationConfig:
 @dataclass(frozen=True)
 class EntityType:
     """A type the subgraph resolves by key: its table's list field and its designated primary
-    key, as the type's field names; ``by_row``, those of them the caller reads in clear on some
-    rows and masked on others; ``uuids``, those that hold a uuid."""
+    key, as the type's field names; ``by_row``, those of them the caller may read in clear on some
+    rows and masked on others; ``kinds``, the kind of value each holds (:func:`_kind`)."""
 
     type_name: str
     root_field: str
     keys: tuple[str, ...]
     by_row: tuple[str, ...] = ()
-    uuids: frozenset[str] = frozenset()
+    kinds: Mapping[str, str | None] = field(default_factory=dict)
+
+    def key(self, row: Mapping[str, Any]) -> tuple[str, ...]:
+        """The key of ``row``, one text for each spelling of a value: a uuid in capitals is the
+        uuid, and ``1.50`` is ``1.5``."""
+        return tuple(_same_text(self.kinds.get(k), row[k]) for k in self.keys)
 
 
 def entity_types(
@@ -159,7 +170,7 @@ def entity_types(
                 field_name,
                 tuple(keys.values()),
                 by_row=tuple(k for col, k in keys.items() if clear[col] is None),
-                uuids=frozenset(k for col, k in keys.items() if text_cast(types[col]) == "UUID"),
+                kinds={k: _kind(types[col]) for col, k in keys.items()},
             )
     return found
 
@@ -172,6 +183,8 @@ class Reader:
     role_id: str
     # (table id, role) -> {column: (rule, data type)}, as the governed read holds them.
     masks: Mapping[tuple[int, str], Mapping[str, tuple[MaskingRule, str]]]
+    # The tables that are views, by id.
+    views: frozenset[int] = frozenset()
 
     def types(self) -> dict[str, EntityType]:
         """The types the caller can be answered by key. One whose key the caller reads masked on
@@ -179,20 +192,33 @@ class Reader:
         return entity_types(self.surface.schema, self.surface.context, self._in_clear)
 
     def _in_clear(self, table_id: int, column: str) -> bool | None:
-        """Whether the caller reads ``column`` in clear, None where it depends on the row: by its
-        roles' own reads of the table where it acts as several, which the governed read takes in
-        place of the masks (``stage2._with_member_reads``), else by its masks."""
-        reads = self.surface.rls.member_reads.get(table_id)
-        if reads is not None and column in reads.columns:
-            return reads.in_clear(column)
-        held = self.masks.get((table_id, self.role_id), {}).get(column)
-        return held is None or not bars_conditions(held[0])
+        """Whether the caller reads ``column`` in clear, None where it depends on the row: by the
+        table's own rules (``in_clear.read_by``). A view's is read under the rules of what the view
+        reads as well, which are followed where its SQL is put into the statement
+        (``mv.view_in_clear``): None, so that the statement asks it."""
+        held = self.masks.get((table_id, self.role_id), {})
+        own = read_by(self.surface.rls.member_reads.get(table_id), held.get(column), column)
+        return None if own and table_id in self.views else own
 
 
 def reader(state: Any, surface: RoleSurface, role_id: str) -> Reader:
     # What governs a surface is the model it was built for (RoleSurface.model).
     model = state if surface.model is None else surface.model
-    return Reader(surface, role_id, model.masking_rules)
+    return Reader(surface, role_id, model.masking_rules, _views(surface, model.view_sql_map))
+
+
+def _views(surface: RoleSurface, view_sql_map: Mapping[str, str]) -> frozenset[int]:
+    """The ids of the tables of ``surface`` that are views."""
+    if not view_sql_map:
+        return frozenset()
+    from provisa.compiler.view_expand import view_key
+
+    return frozenset(
+        meta.table_id
+        for meta in surface.context.tables.values()
+        if meta.source_id == DERIVED_SOURCE_ID
+        or view_key(meta.schema_name, meta.original_table_name or meta.table_name) in view_sql_map
+    )
 
 
 @dataclass
@@ -467,7 +493,7 @@ class EntitiesRead:
             by_key: dict[tuple[str, ...], dict] = {}
             for row in data[group.alias] or []:
                 # The designated key is informational (REQ-393): the first row of a key answers it.
-                by_key.setdefault(tuple(str(row[k]) for k in group.type.keys), row)
+                by_key.setdefault(group.type.key(row), row)
             for position, key in zip(group.positions, group.keys):
                 row = by_key.get(key)
                 if row is not None:
@@ -477,6 +503,64 @@ class EntitiesRead:
                         **group.hidden.filled({**row, **named}),
                     }
         return {"data": {self.alias: results}}
+
+    def without(self, refused: set[str]) -> EntitiesRead:
+        """This read with the groups of the aliases ``refused`` left out, answered null."""
+        if self.document is None or not refused:
+            return self
+        (operation,) = self.document.definitions
+        assert isinstance(operation, OperationDefinitionNode)  # _operation writes one query
+        kept = [f for f in operation.selection_set.selections if _answers(f) not in refused]
+        groups = [g for g in self.groups if g.alias not in refused]
+        if not kept:
+            return dataclasses.replace(self, document=None, variables={}, groups=groups)
+        body = SelectionSetNode(selections=tuple(kept))
+        document, variables = _operation(operation, body, self.variables, [], {})
+        return dataclasses.replace(self, document=document, variables=variables, groups=groups)
+
+
+def _answers(selection: SelectionNode) -> str:
+    assert isinstance(selection, FieldNode)  # a read's root selections are plain fields
+    return _key(selection)
+
+
+async def answerable(read: EntitiesRead, state: Any, surface: RoleSurface, role_id: str):
+    """``read`` without the groups the caller's rights refuse, each judged by the pipeline's own
+    governance of the statement it comes to. A view the caller is served may read what the caller
+    is not, which refuses every read of it: REQ-259 answers its entities null, as those of a type
+    the caller cannot see, and the rest of the batch as asked. Judged before anything is read, and
+    only where a statement reads a view: a table the caller's own schema holds is not refused.
+
+    What refuses a statement for its size, or an operator's floor, refuses the request."""
+    from provisa.compiler.complexity import ComplexityLimitExceeded
+    from provisa.compiler.sql_gen import SampleRefused, compile_query
+    from provisa.core.operator_floor import OperatorFloorError
+    from provisa.core.request_context import current_session_vars
+    from provisa.mv.view_read import view_names, views_read
+    from provisa.pgwire._pipeline import _govern_compiled
+    from provisa.pgwire.governed_plan import ModelView, role_governance
+
+    view_map = state.view_sql_map
+    if read.document is None or not view_map:
+        return read
+    try:
+        fields = compile_query(read.document, surface.context, read.variables)
+    except SampleRefused as exc:
+        raise GraphQLDocumentError([str(exc)]) from exc
+    names = view_names(view_map, role_governance(state, surface, role_id).table_map)
+    refused: set[str] = set()
+    for compiled in fields:
+        statement = compiled.pipeline_statement()
+        if not views_read(statement.tree, view_map, names):
+            continue
+        view = ModelView(state, role_id, statement.text, surface)
+        try:
+            await _govern_compiled(statement, view, current_session_vars.get(), sdl_joins=True)
+        except (ComplexityLimitExceeded, OperatorFloorError):
+            raise
+        except PermissionError:
+            refused.add(compiled.root_field)
+    return read.without(refused)
 
 
 @dataclass
@@ -652,6 +736,7 @@ def _entities_read(
 
     own_types = own.types()
     groups: dict[str, _Group] = {}
+    compared: dict[str, dict[str, GraphQLInputObjectType]] = {}
     for position, rep in enumerate(representations):
         type_name = rep.get("__typename") if isinstance(rep, dict) else None
         entity = fed.types.get(type_name) if isinstance(type_name, str) else None
@@ -675,10 +760,12 @@ def _entities_read(
                 f"Representation {position} of {type_name} has no {', '.join(missing)}",
                 position=str(position),
             )
-        _require_key_values(position, entity, rep, _key_comparisons(own, entity))
+        if entity.type_name not in compared:
+            compared[entity.type_name] = _key_comparisons(own, entity)
+        _require_key_values(position, entity, rep, compared[entity.type_name])
         group = groups.setdefault(entity.type_name, _Group(f"e{len(groups)}", entity))
         group.positions.append(position)
-        group.keys.append(tuple(str(rep[k]) for k in entity.keys))
+        group.keys.append(entity.key(rep))
 
     fields: list[FieldNode] = []
     wheres: list[tuple[EntityType, ObjectValueNode]] = []
@@ -689,8 +776,11 @@ def _entities_read(
     taken = {d.variable.name.value for d in operation.variable_definitions}
     for group in groups.values():
         entity = group.type
-        reps = [representations[p] for p in group.positions]
-        comparisons = _key_comparisons(own, entity)
+        # Each key once, however often and however spelled it is asked.
+        reps = list(
+            {key: representations[p] for p, key in zip(group.positions, group.keys)}.values()
+        )
+        comparisons = compared[entity.type_name]
         where = _key_filter(group.alias, entity, reps, comparisons, values, definitions, taken)
         wheres.append((entity, where))
         distinct = len(set(group.keys))
@@ -758,33 +848,100 @@ def _require_key_values(
     rep: dict,
     comparisons: dict[str, GraphQLInputObjectType],
 ) -> None:
-    """Refuse, naming it, a key value its column cannot be compared with: anything but a boolean
-    for a boolean, and text that is no uuid for a uuid. A null is no row's key, and no error."""
+    """Refuse, naming it, a key value its column cannot be compared with (:func:`_is_value`). A
+    null is no row's key, and no error."""
     for key in entity.keys:
         value = rep[key]
         if value is None:
             continue
         boolean = get_named_type(comparisons[key].fields["eq"].type) is GraphQLBoolean
-        if (boolean and not isinstance(value, bool)) or (
-            key in entity.uuids and not _is_uuid(value)
-        ):
+        kind = "boolean" if boolean else entity.kinds.get(key)
+        if not _is_value(kind, value):
             raise ApiError(
                 400,
                 "data.entity_key_invalid",
                 f"Representation {position} of {entity.type_name}: {value!r} is no value of "
-                f"{key}, a {'boolean' if boolean else 'uuid'}",
+                f"{key}, a {kind}",
                 position=str(position),
             )
 
 
-def _is_uuid(value: Any) -> bool:
-    if not isinstance(value, str):
+#: The kinds of value a key is checked as (``ir_types``). A key of any other type is compared as
+#: it is given.
+_WHOLE = frozenset({"smallint", "integer", "bigint"})
+_NUMBERS = _WHOLE | {"numeric", "float", "double"}
+_DAYS = frozenset({"date", "timestamp", "timestamptz"})
+_TEXTS = frozenset({"text", "varchar", "character varying", "char", "character", "bpchar"})
+#: A day of any year, with a clock and an offset where they are given; and PostgreSQL's two ends
+#: of time.
+_DAY = re.compile(
+    r"(\d{4,})-(\d\d)-(\d\d)(?:[T ](\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?)"
+    r"(?:Z|[+-]\d\d(?::?\d\d)?)?)?(?: BC)?|-?infinity"
+)
+
+
+def _kind(data_type: str) -> str | None:
+    """The kind of value a column of the registered ``data_type`` holds, None for one a key is not
+    checked as."""
+    kind = to_ir(data_type)
+    if kind == "text":
+        # What names no type of the vocabulary is held as text too, and is none.
+        return kind if type_name(data_type) in _TEXTS else None
+    return kind if kind in _NUMBERS | _DAYS | {"boolean", "uuid"} else None
+
+
+def _is_value(kind: str | None, value: Any) -> bool:
+    """Whether ``value``, as JSON gives it, can be compared with a column of ``kind``."""
+    if kind is None:
+        return True
+    if kind == "boolean":
+        return isinstance(value, bool)
+    if kind in _NUMBERS and isinstance(value, (int, float)):
+        return not isinstance(value, bool)
+    if not isinstance(value, str) or "\x00" in value:
         return False
+    if kind == "text":
+        return True
+    if kind in _DAYS:
+        return _is_day(value)
     try:
-        uuid.UUID(value)
+        if kind == "uuid":
+            uuid.UUID(value)
+        elif kind in _WHOLE:
+            int(value)
+        else:
+            return Decimal(value).is_finite()
+    except (ValueError, InvalidOperation):
+        return False
+    return True
+
+
+def _is_day(value: str) -> bool:
+    found = _DAY.fullmatch(value)
+    if found is None:
+        return False
+    year, month, day, clock = found.groups()
+    if year is None:
+        return True
+    try:
+        # The calendar repeats every 400 years, and holds more of them than Python's.
+        date(2000 + int(year) % 400, int(month), int(day))
+        time.fromisoformat(clock or "00:00")
     except ValueError:
         return False
     return True
+
+
+def _same_text(kind: str | None, value: Any) -> str:
+    """``value`` of a column of ``kind`` as one text, however it is spelled."""
+    if value is None:
+        return str(value)
+    if kind == "uuid":
+        return str(uuid.UUID(str(value)))
+    if kind in _NUMBERS:
+        number = Decimal(str(value))
+        return format(number.normalize(), "f") if number.is_finite() else str(number)
+    return str(value)
 
 
 def _key_filter(
@@ -797,10 +954,11 @@ def _key_filter(
     taken: set[str],
 ) -> ObjectValueNode:
     """The ``where`` that reads exactly the rows of ``reps``' keys, its values as variables
-    typed as the role's filter types them: ``{k: {in: $..}}`` for a one-column key, an ``_or``
-    of each representation's ``{k: {eq: $..}}`` columns for a composite one, or one whose filter
-    takes no list (a boolean's). No variable is named
-    as one of the request's own (``taken``) is."""
+    typed as the role's filter types them. A column whose filter takes a list is compared with
+    all the values it has beside the same values of the other columns: ``{k: {in: $..}}`` for a
+    one-column key, for a composite one an ``_or`` of ``{a: {eq: $..}, b: {in: $..}}``, the listed
+    column the one of most values. One whose filter takes no list (a boolean's) is an ``_or`` of
+    ``{k: {eq: $..}}``. No variable is named as one of the request's own (``taken``) is."""
 
     def variable(name: str, op: str, key: str, value: Any) -> VariableNode:
         while name in taken:
@@ -816,21 +974,35 @@ def _key_filter(
         values[name] = value
         return VariableNode(name=NameNode(value=name))
 
-    if len(entity.keys) == 1 and "in" in comparisons[entity.keys[0]].fields:
-        (key,) = entity.keys
-        in_values = list({json.dumps(r[key], sort_keys=True): r[key] for r in reps}.values())
-        return _object({key: _object({"in": variable(f"{alias}_{key}", "in", key, in_values)})})
-    each = []
-    for i, rep in enumerate(reps):
-        each.append(
-            _object(
-                {
-                    k: _object({"eq": variable(f"{alias}_{i}_{k}", "eq", k, rep[k])})
-                    for k in entity.keys
-                }
-            )
+    def spelled(key: str, value: Any) -> Any:
+        # A source reads fewer spellings of a uuid than are one uuid's.
+        uuids = entity.kinds.get(key) == "uuid" and value is not None
+        return _same_text("uuid", value) if uuids else value
+
+    def values_of(key: str) -> int:
+        return len({_same_text(entity.kinds.get(key), rep[key]) for rep in reps})
+
+    lists = [k for k in entity.keys if "in" in comparisons[k].fields]
+    listed = max(lists, key=values_of, default=None)
+    rest = [k for k in entity.keys if k != listed]
+    beside: dict[tuple[str, ...], list[dict]] = {}
+    for rep in reps:
+        beside.setdefault(tuple(_same_text(entity.kinds.get(k), rep[k]) for k in rest), []).append(
+            rep
         )
-    return _object({"_or": ListValueNode(values=tuple(each))})
+    each = []
+    for i, alike in enumerate(beside.values()):
+        named = f"{alias}_{i}" if rest else alias
+        columns = {}
+        for k in entity.keys:
+            if k == listed:
+                values_in = [spelled(k, rep[k]) for rep in alike]
+                columns[k] = _object({"in": variable(f"{named}_{k}", "in", k, values_in)})
+            else:
+                given = spelled(k, alike[0][k])
+                columns[k] = _object({"eq": variable(f"{named}_{k}", "eq", k, given)})
+        each.append(_object(columns))
+    return each[0] if not rest else _object({"_or": ListValueNode(values=tuple(each))})
 
 
 def _object(fields: dict[str, Any]) -> ObjectValueNode:
@@ -866,6 +1038,7 @@ __all__ = [
     "Reader",
     "ServiceRead",
     "UNSEEN",
+    "answerable",
     "entity_types",
     "federated",
     "federation_read",

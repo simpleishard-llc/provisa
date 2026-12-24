@@ -159,7 +159,7 @@ def _read(
     masks: dict | None = None,
     member_reads: dict | None = None,
 ):
-    state = SimpleNamespace(masking_rules=masks or {})
+    state = SimpleNamespace(masking_rules=masks or {}, view_sql_map={})
     own = fed_mod.reader(state, _surface(member_reads), "partner")
     return fed_mod.federation_read(parse(query), variables, fed, own)
 
@@ -281,14 +281,23 @@ class TestEntitiesRewrite:
         reps = [
             {"__typename": "Shipments", "region": "us", "seq": 1},
             {"__typename": "Shipments", "region": "eu", "seq": 2},
+            {"__typename": "Shipments", "region": "us", "seq": 3},
+            {"__typename": "Shipments", "region": "us", "seq": 1},
         ]
         query = (
             "query ($r: [_Any!]!) { _entities(representations: $r) { ... on Shipments { seq } } }"
         )
         read = _read(fed, query, {"r": reps})
         printed = print_ast(read.document)
-        assert "_or: [{region: {eq: $e0_0_region}, seq: {eq: $e0_0_seq}}" in printed
-        assert read.variables["e0_1_region"] == "eu"
+        # The rows of one region are asked together, and each key once.
+        assert "_or: [{region: {eq: $e0_0_region}, seq: {in: $e0_0_seq}}" in printed
+        assert "limit: 3" in printed
+        assert read.variables == {
+            "e0_0_region": "us",
+            "e0_0_seq": [1, 3],
+            "e0_1_region": "eu",
+            "e0_1_seq": [2],
+        }
 
     def test_unknown_type_refused(self, fed):
         with pytest.raises(ApiError) as exc:
@@ -427,7 +436,13 @@ def _role_surface(
         wheres[name] = _where(f"{name}Where", scalars)
         roots[name.lower()] = _root(types[name], wheres[name])
         metas[name.lower()] = SimpleNamespace(
-            table_id=i, field_name=name.lower(), type_name=name, table_name=name.lower()
+            table_id=i,
+            field_name=name.lower(),
+            type_name=name,
+            table_name=name.lower(),
+            original_table_name="",
+            schema_name="public",
+            source_id="s",
         )
         keys[i] = ["id"]
         if name not in keyless:
@@ -477,6 +492,7 @@ def _routed(
     published=_PUBLISHED,
     masks=None,
     publisher=None,
+    views=None,
 ):
     surfaces = {"publisher": publisher or _role_surface(published)} if published else {}
     block = {"enabled": enabled, "sdl_role": "publisher"}
@@ -485,6 +501,7 @@ def _routed(
         surfaces=surfaces,
         active_org_id="org-a",
         masking_rules=masks or {},
+        view_sql_map=views or {},
     )
     own = caller or _role_surface(_CALLER)
     found = fed_mod.routed_read(state, own, "caller", query, variables)
@@ -570,7 +587,7 @@ class TestAKeyTheCallerReadsMasked:
         assert "customers" in print_ast(read.document)
 
     def test_the_masks_are_those_of_the_model_the_surface_was_built_for(self):
-        built_for = SimpleNamespace(masking_rules=_masked("caller", _CONSTANT))
+        built_for = SimpleNamespace(masking_rules=_masked("caller", _CONSTANT), view_sql_map={})
         made = _role_surface(_CALLER)
         caller = dataclasses.replace(made, model=built_for)
         read = _routed(self.QUERY, {"r": self.REPS}, caller=caller)
@@ -636,6 +653,14 @@ class TestAKeyTheCallersRolesReadDifferently:
         read = _routed(self.QUERY, {"r": self.REPS}, caller=caller, masks=masks)
         assert "customers" not in print_ast(read.document)
 
+    @pytest.mark.parametrize("masked", [False, True])
+    def test_a_views_key_is_asked_of_what_the_view_reads(self, masked):
+        # What it reads is followed where its SQL is put into the statement (mv.view_in_clear).
+        views = {"public.customers": "SELECT id, name FROM public.people"}
+        masks = _masked("caller", _MASK) if masked else None
+        asked = print_ast(_routed(self.QUERY, {"r": self.REPS}, masks=masks, views=views).document)
+        assert (InClear("id") in asked, "customers" in asked) == (not masked, not masked)
+
     @pytest.mark.parametrize("held", itertools.permutations([(_US, _FIRST_MASK), (_EU, _CLEAR)]))
     def test_one_column_of_a_composite_key(self, fed, held):
         query = _ENTITY_READ.format("... on Shipments { seq }")
@@ -648,12 +673,49 @@ class TestAKeyTheCallersRolesReadDifferently:
 class TestKeyValues:
     QUERY = _ENTITY_READ.format("... on Flags { label }")
 
+    GOOD = {
+        "boolean": True,
+        "uuid": "0b6f1e0e-0000-4000-8000-00000000000a",
+        "integer": "1",
+        "bigint": 2**70,
+        "numeric(10,2)": "1.50",
+        "date": "0044-03-15 BC",
+        "timestamp": "2026-01-02 03:04:05.5+02",
+        "varchar(20)": "'; --",
+    }
+
     def _asked(self, scalar, key_type, *values):
         surface = _role_surface(
             {"Flags": {"id": scalar, "label": GraphQLString}}, key_type=key_type
         )
         reps = [{"__typename": "Flags", "id": v} for v in values]
         return _routed(self.QUERY, {"r": reps}, caller=surface, publisher=surface)
+
+    @pytest.mark.parametrize(
+        "spelled",
+        [
+            "0B6F1E0E-0000-4000-8000-00000000000A",
+            "{0b6f1e0e-0000-4000-8000-00000000000a}",
+            "urn:uuid:0b6f1e0e-0000-4000-8000-00000000000a",
+            "0b6f1e0e00004000800000000000000a",
+        ],
+    )
+    def test_a_uuid_is_read_however_it_is_spelled(self, spelled):
+        held = self.GOOD["uuid"]
+        read = self._asked(GraphQLString, "uuid", spelled, held)
+        assert read.variables == {"e0_id": [held]}
+        found = read.answer({"data": {"e0": [{"id": held, "label": "u"}]}})["data"]["_entities"]
+        assert [row["label"] for row in found] == ["u", "u"]
+
+    def test_a_number_is_answered_however_it_is_spelled(self):
+        read = self._asked(GraphQLInt, "numeric(10,2)", "1.50", 1.5, 100)
+        rows = [{"id": 1.5, "label": "a"}, {"id": "100.00", "label": "b"}]
+        found = read.answer({"data": {"e0": rows}})["data"]["_entities"]
+        assert [row["label"] for row in found] == ["a", "a", "b"]
+
+    def test_a_boolean_key_is_asked_once_for_each_value(self):
+        read = self._asked(GraphQLBoolean, "boolean", *([True, False] * 50))
+        assert read.variables == {"e0_0_id": True, "e0_1_id": False}
 
     def test_a_boolean_key_is_read(self):
         read = self._asked(GraphQLBoolean, "boolean", True, False)
@@ -668,10 +730,16 @@ class TestKeyValues:
             (GraphQLBoolean, "boolean", 1),
             (GraphQLString, "uuid", "zz"),
             (GraphQLString, "uuid", 7),
+            *((GraphQLInt, "integer", v) for v in ("abc", True, [1], {"a": 1}, "")),
+            *((GraphQLInt, "bigint", v) for v in ("abc", "1.5")),
+            *((GraphQLInt, "numeric(10,2)", v) for v in ("abc", True, "NaN")),
+            *((GraphQLString, "date", v) for v in ("nonsense", 5, True, "2026-02-30", [1])),
+            *((GraphQLString, "timestamp", v) for v in ("nonsense", 5, "2026-01-02T25:00:00")),
+            *((GraphQLString, "varchar(20)", v) for v in (5, True, {"a": 1}, "a\x00")),
         ],
     )
     def test_a_value_that_is_none_of_its_type_is_the_clients_error(self, scalar, key_type, value):
-        good = True if key_type == "boolean" else "0b6f1e0e-0000-4000-8000-00000000000a"
+        good = self.GOOD[key_type]
         with pytest.raises(ApiError) as exc:
             self._asked(scalar, key_type, good, value)
         assert (exc.value.status_code, exc.value.code) == (400, "data.entity_key_invalid")
@@ -683,6 +751,24 @@ class TestKeyValues:
 
     def test_text_that_looks_like_no_uuid_is_a_text_key(self):
         assert self._asked(GraphQLString, "varchar", "zz").variables == {"e0_id": ["zz"]}
+
+
+class TestAGroupTheCallersRightsRefuse:
+    QUERY = _ENTITY_READ.format("... on Orders { region } ... on Customers { name }")
+    REPS = [{"__typename": "Customers", "id": 10}, {"__typename": "Orders", "id": 1}]
+
+    def test_is_null_and_the_others_are_read(self):
+        read = _routed(self.QUERY, {"r": self.REPS}).without({"e0"})
+        assert "customers" not in print_ast(read.document)
+        assert read.variables == {"e1_id": [1]}
+        assert read.answer({"data": {"e1": [{"id": 1, "region": "us"}]}})["data"] == {
+            "_entities": [None, {"__typename": "Orders", "id": 1, "region": "us"}]
+        }
+
+    def test_all_of_them_read_nothing(self):
+        read = _routed(self.QUERY, {"r": self.REPS}).without({"e0", "e1"})
+        assert read.document is None
+        assert read.answer({"data": {}}) == {"data": {"_entities": [None, None]}}
 
 
 class TestAFragmentIsReadOncePerSelectionSet:

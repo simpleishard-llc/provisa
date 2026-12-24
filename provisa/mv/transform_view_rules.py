@@ -651,6 +651,37 @@ def _table_name(table_id: int, gov: "GovernanceContext") -> str:
     return (qualified or names)[0]
 
 
+def read_lineage(
+    view_table_id: int,
+    definition: str,
+    gov: "GovernanceContext",
+    state: Any,
+    views: Mapping[str, str],
+    commands: Mapping[str, dict],
+) -> dict[str, Lineage]:
+    """The columns each output of a stored view is read under the reader's masks of
+    (:func:`reader_rows`): its lineage, where an output that is a given table's relationship key
+    derives from that key column only."""
+
+    def columns_of(table_id: int) -> list[str]:
+        return [name for name, _ in gov.all_columns.get(table_id, [])]
+
+    lineage = output_lineage(
+        definition,
+        gov.table_map,
+        columns_of,
+        views,
+        getattr(state, "column_transforms", None) or {},
+        commands,
+    )
+    given = command_inputs(definition, gov.table_map, commands)
+    keys = view_keys(view_table_id, given, state.relationships) if given else {}
+    for table_id, (_, input_column, view_column) in keys.items():
+        if (table_id, input_column) in lineage.get(view_column, frozenset()):
+            lineage[view_column] = frozenset({(table_id, input_column)})
+    return lineage
+
+
 def reader_rows(
     view: str,
     view_table_id: int,
@@ -788,21 +819,7 @@ def reader_rows(
                 "its stored rows carry no values of that table's columns"
             )
 
-    def columns_of(table_id: int) -> list[str]:
-        return [name for name, _ in gov.all_columns.get(table_id, [])]
-
-    lineage = output_lineage(
-        definition,
-        gov.table_map,
-        columns_of,
-        views,
-        getattr(state, "column_transforms", None) or {},
-        commands,
-    )
-    for table_id, (_, input_column, view_column) in keys.items():
-        # An output that is a given table's relationship key derives from that key column only.
-        if (table_id, input_column) in lineage.get(view_column, frozenset()):
-            lineage[view_column] = frozenset({(table_id, input_column)})
+    lineage = read_lineage(view_table_id, definition, gov, state, views, commands)
     read_views = set(view_table_ids(gov.table_map, views).values())
 
     def hidden(table_id: int, column: str) -> bool:
