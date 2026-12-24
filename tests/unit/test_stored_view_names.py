@@ -42,7 +42,7 @@ from tests.unit.test_governed_sql_engine_internals import _state
 
 pytestmark = pytest.mark.unit
 
-_DEPT, _SAID, _OTHER = 1, 2, 3
+_DEPT, _SAID, _OTHER, _INNER = 1, 2, 3, 4
 _READER = "analyst"
 _CLEAN = {
     "name": "clean",
@@ -89,17 +89,30 @@ def _table(table_id, name, columns, hidden=(), aliases=None):
 class _View:
     """``s.said``, a view over ``s.dept`` that applies a column transform or keeps its history."""
 
-    def __init__(self, monkeypatch, model, definition, *, history=False, outputs=("id", "a")):
+    def __init__(
+        self,
+        monkeypatch,
+        model,
+        definition,
+        *,
+        history=False,
+        outputs=("id", "a"),
+        inner=None,
+    ):
         self.columns, aliases = _MODELS[model]
         self.definition, self.outputs, self.history = definition, outputs, history
         self.monkeypatch, self.aliases = monkeypatch, aliases
+        self.ruled = _DEPT if inner is None else _INNER  # the table a row rule is on
+        self.inner = inner  # the aliases the columns of the plain view ``s.plain`` have
 
-    def state(self, hidden=(), masked=(), rule=None):
+    def state(self, hidden=(), masked=(), rule=None, inner_hidden=(), inner_masked=()):
         tables = [
             _table(_DEPT, "dept", ("id", *self.columns), hidden, self.aliases),
             _table(_SAID, "said", self.outputs),
             _table(_OTHER, "other", ("key", "note")),
         ]
+        if self.inner is not None:
+            tables.append(_table(_INNER, "plain", ("id", "p", "q"), inner_hidden, self.inner))
         st = _state(["*"])
         st.tables = tables
         st.roles[_READER]["capabilities"] = ["full_results", "ignore_relationships"]
@@ -134,18 +147,20 @@ class _View:
             st.rls_contexts[role] = RLSContext.empty()
         st.view_context = st.contexts[region_admin.ROLE]
         if rule is not None:
-            st.rls_contexts[_READER] = RLSContext(rules={_DEPT: as_rule(rule)})
-        rules = [] if rule is None else [(_READER, _DEPT, as_rule(rule))]
+            st.rls_contexts[_READER] = RLSContext(rules={self.ruled: as_rule(rule)})
+        rules = [] if rule is None else [(_READER, self.ruled, as_rule(rule))]
         st.role_build_inputs = {
             "withdrawn_tables": [],
             "rls_rules": [{"role_id": r, "table_id": t, "filter_expr": e} for r, t, e in rules],
             "tables": tables,
         }
         st.masking_rules = {
-            (_DEPT, _READER): {
+            (table_id, _READER): {
                 c: (MaskingRule(mask_type=MaskType.constant, value="MASK"), "varchar")
-                for c in masked
+                for c in columns
             }
+            for table_id, columns in ((_DEPT, masked), (_INNER, inner_masked))
+            if columns
         }
         st.mv_registry = MVRegistry()
         st.mv_registry.register(
@@ -163,6 +178,10 @@ class _View:
             )
         )
         st.view_sql_map = {"s.said": 'SELECT * FROM "pg"."s"."said"'}
+        if self.inner is not None:
+            published = dict(st.view_context.physical_to_sql)
+            p, q = (published[(_DEPT, c)] for c in self.columns)
+            st.view_sql_map["s.plain"] = f'SELECT id, "{p}" AS p, "{q}" AS q FROM s.dept'
         if self.history:
             st.bitemporal_view_reads = {"s.said": (None, None)}
         else:
@@ -373,3 +392,84 @@ async def test_a_row_rule_filters_by_its_own_column(engine, monkeypatch, model):
             stored = await view.build(run, rule)
             read = await view.read(run, stored, "SELECT v.id FROM s.said v", rule=rule)
             assert read == [(1,)], (definition, column)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "aliases, name",
+    [
+        ({}, "p"),
+        ({}, "q"),
+        ({"p": "r"}, "p"),
+        ({"p": "r"}, "q"),
+        ({"p": "q", "q": "p"}, "p"),
+        ({"p": "q", "q": "s"}, "q"),
+    ],
+    ids=str,
+)
+@pytest.mark.parametrize(
+    "definition, history",
+    [
+        ("SELECT id, clean({n}) FROM s.plain", False),
+        ("SELECT id, {n} AS a FROM s.plain", True),
+        ("SELECT i.id, i.{n} AS a FROM s.plain i JOIN s.other o ON o.key = i.id", True),
+        ("SELECT x.id, x.{n} AS a FROM (SELECT * FROM s.plain) x", True),
+    ],
+)
+async def test_a_column_of_a_view_it_reads_is_the_one_the_build_read(
+    engine, monkeypatch, aliases, name, definition, history
+):
+    view = _View(monkeypatch, "moved", definition.format(n=name), history=history, inner=aliases)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    held = sorted(run.execute("SELECT a FROM s.said").fetchall())
+    (column,) = {value.split("-", 1)[1] for (value,) in held}
+    own = {"title": "p", "region": "q"}
+    (other,) = set(own) - {column}
+    masked = [("MASK",), ("MASK",)]
+    if set(aliases.values()) & {"p", "q"}:
+        other = None  # a name two columns have is masked as either
+    assert await view.read(run, stored) == held
+    assert await view.read(run, stored, masked=(column,)) == masked
+    assert await view.read(run, stored, inner_masked=(own[column],)) == masked
+    if other is not None:
+        assert await view.read(run, stored, masked=(other,)) == held
+        assert await view.read(run, stored, inner_masked=(own[other],)) == held
+    for hidden in ({"hidden": (column,)}, {"inner_hidden": (own[column],)}):
+        with pytest.raises(PermissionError, match="V003"):
+            await view.read(run, stored, **hidden)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("item", ["CAST(REGION AS VARCHAR)", "(Region)", "upper(region)"])
+async def test_an_output_with_no_name_of_its_own_is_masked_as_its_column(engine, monkeypatch, item):
+    definition = f"SELECT id, {item} FROM s.dept"
+    view = _View(monkeypatch, "moved", definition, history=True)
+    run = engine(view.columns)
+    view.outputs = tuple(await view.build(run))
+    (name,) = set(view.outputs) - {"id"}
+    read = f'SELECT "{name}" FROM s.said'
+    stored = list(view.outputs)
+    assert "title" in str(await view.read(run, stored, read)).lower()
+    assert await view.read(run, stored, read, masked=("title",)) == [("MASK",), ("MASK",)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("aliases", [{}, {"p": "r"}, {"p": "q", "q": "s"}], ids=str)
+@pytest.mark.parametrize(
+    "definition, history, outputs",
+    [
+        ("SELECT id, clean(q) FROM s.plain", False, ("id", "a")),
+        ("SELECT id, p AS a FROM s.plain", True, ("id", "a")),
+        ("SELECT * FROM s.plain", True, ("id", "p", "q")),
+    ],
+)
+async def test_a_row_rule_on_a_view_it_reads_filters_by_its_own_column(
+    engine, monkeypatch, aliases, definition, history, outputs
+):
+    view = _View(monkeypatch, "moved", definition, history=history, outputs=outputs, inner=aliases)
+    run = engine(view.columns)
+    rule = "p = 'raw-title'"
+    stored = await view.build(run, rule)
+    read = await view.read(run, stored, "SELECT v.id FROM s.said v", rule=rule)
+    assert read == [(1,)]
