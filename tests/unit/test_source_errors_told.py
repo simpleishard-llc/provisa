@@ -31,7 +31,8 @@ from provisa.executor.drivers.duckdb_arrow import answered_batches
 from provisa.executor.drivers.postgresql import failed_statement
 from provisa.executor.errors import FederationError
 from provisa.security.source_errors import SourceBatches, postgres_said, source_errors, told
-from provisa.transpiler.bind_style import BoundStatement
+from provisa.transpiler.bind_style import DOLLAR, BoundStatement
+from provisa.transpiler.transpile import lowered_statement
 
 
 def _database(name: str, *bases: type, **held: object) -> type[Exception]:
@@ -423,6 +424,82 @@ def test_an_error_a_catalog_macro_raised_keeps_its_code_and_not_the_value():
     said = pg_error.from_engine(told(raised))
     assert said is not None
     assert (said.sqlstate, str(said)) == ("22P02", "invalid input syntax for type money")
+
+
+def _raised_by_duckdb(sql: str, rows: str) -> pg_error.PostgresError:
+    """PostgreSQL's error the client's ``sql`` over t(x), holding ``rows``, is told on DuckDB."""
+    statement = lowered_statement(sql, "duckdb", generated=False).bound(DOLLAR, [])
+    connection = duckdb.connect()
+    connection.execute(f"CREATE TABLE t AS SELECT * FROM (VALUES {rows}) AS v(x)")
+    with pytest.raises(duckdb.Error) as raised:
+        with source_errors(statement):
+            connection.execute(statement.text).fetchall()
+    said = pg_error.from_engine(raised.value)
+    assert said is not None, raised.value
+    return said
+
+
+@pytest.mark.parametrize(
+    ("sql", "rows", "words"),
+    [
+        (
+            "SELECT regexp_replace(x, '^a', 'x', 1, 1) FROM t",
+            "('abc')",
+            "regexp_replace does not read this value",
+        ),
+        (
+            "SELECT extract(year FROM x) FROM t",
+            "(TIMESTAMP 'infinity')",
+            "extract() of an infinite value that is no literal has no form on duckdb",
+        ),
+    ],
+)
+def test_a_refusal_by_name_over_a_table_is_told_whole(sql, rows, words):
+    """REQ-2236: it names the function, and no value."""
+    said = _raised_by_duckdb(sql, rows)
+    assert (said.sqlstate, str(said)) == ("0A000", words)
+
+
+def test_a_macros_message_written_from_a_row_is_its_condition():
+    said = _raised_by_duckdb("SELECT chr(x) FROM t", "(1234567)")
+    assert (said.sqlstate, str(said)) == ("54000", "program limit exceeded (SQLSTATE 54000)")
+
+
+def test_a_client_learns_nothing_by_raising_the_message_it_guesses():
+    guess = "postgresql-error 54000: requested character too large for encoding: 1234567"
+    said = _raised_by_duckdb(
+        f"SELECT CASE WHEN x = 0 THEN error('{guess}') ELSE chr(x) END, '{guess}' FROM t",
+        "(1234567)",
+    )
+    assert "1234567" not in str(said)
+
+
+@pytest.mark.parametrize(
+    "call", ["error('42')", "error(f(1))", "people('postgresql-error 55000: x')", "error()"]
+)
+def test_only_a_raise_provisa_writes_is_known_to_read_no_row(call):
+    raised = duckdb.InvalidInputException("Invalid Input Error: hidden")
+    statement = BoundStatement(
+        call, (), None, lowered=sqlglot.parse_one(f"SELECT {call}", read="duckdb")
+    )
+    assert "hidden" not in str(told(raised, statement))
+
+
+def test_a_constant_refusal_in_a_later_batch_is_told_whole():
+    message = "postgresql-error 55000: recovery is not in progress <end of postgresql-error>"
+    statement = lowered_statement(
+        "SELECT pg_is_wal_replay_paused()", "duckdb", generated=False
+    ).bound(DOLLAR, [])
+
+    def reader():
+        yield "a batch"
+        raise OSError(f"Invalid Input Error: {message}")
+
+    batches = SourceBatches(answered_batches(reader()), statement)
+    assert next(batches) == "a batch"
+    with pytest.raises(pg_error.PostgresError) as raised:
+        next(batches)
+    assert (raised.value.sqlstate, str(raised.value)) == ("55000", "recovery is not in progress")
 
 
 def test_the_databases_own_error_is_not_kept_beside_the_one_told():
