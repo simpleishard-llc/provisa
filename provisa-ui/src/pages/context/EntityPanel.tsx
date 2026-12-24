@@ -56,7 +56,6 @@ import {
   AliasesTitle,
   TypedAliasLabel,
 } from "../../components/entities/AliasesFields";
-import { CrosswalkLabel, CrosswalksTitle } from "../../components/entities/CrosswalkFields";
 import { Tip } from "../../components/Tip";
 import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
 import { DetailFields } from "../../components/detail/DetailFields";
@@ -73,7 +72,6 @@ import {
   type ColumnRowNames,
   type TableRowNames,
 } from "../../lib/servedNames";
-import { crosswalkPlace } from "../../components/entities/crosswalks";
 import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
 import { RecordsTab } from "./RecordsTab";
 
@@ -702,24 +700,6 @@ export function EntityPanel({
                       ) : (
                         <AliasListLabel place={a.shown} cutoff={a.cutoff} />
                       )}
-                    </List.Item>
-                  ))}
-                </List>
-              )}
-            </PanelSection>
-            {/* REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the MDM hubs'
-                cross-reference tables whose golden ids link the entity's records, edited in the
-                entity's edit form. */}
-            <PanelSection title={<CrosswalksTitle />} data-testid="entity-crosswalks-section">
-              {entity.crosswalks.length === 0 ? (
-                <Text c="dimmed" fz="sm">
-                  {t("entitiesPage.noCrosswalks")}
-                </Text>
-              ) : (
-                <List size="sm" data-testid="entity-crosswalks">
-                  {entity.crosswalks.map((d, i) => (
-                    <List.Item key={i} data-testid={`entity-crosswalk-${i}`}>
-                      <CrosswalkLabel place={crosswalkPlace(d)} />
                     </List.Item>
                   ))}
                 </List>

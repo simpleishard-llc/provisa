@@ -149,6 +149,8 @@
     "enableAggregatesDesc": "(_aggregate-rootveld beschikbaar maken in GraphQL)",
     "enableGroupByLabel": "Group by inschakelen",
     "enableGroupByDesc": "(_group_by-rootveld beschikbaar maken in GraphQL)",
+    "mdmMappingLabel": "MDM-koppeling",
+    "mdmMappingDesc": "Een extern MDM integreren betekent dat u de crosswalktabellen ervan vertaalt naar de canonieke crosswalktabel van Provisa. Provisa bouwt daarmee de koppeltabellen, die elk bronrecord met zijn hubrecord verbinden. Zo krijgt u één gekoppeld model over uw bronnen. Provisa kan helpen de vertaling te schrijven, maar niet altijd. Schakel dit in voor de canonieke MDM-crosswalktabel. De kolommen zijn entity, master_id, source, table, columns en keys, en bij het opslaan worden ontbrekende kolommen genoemd.",
     "apiEndpointLabel": "API-endpoint",
     "apiEndpointUnread": "Het API-document van de bron kon niet worden gelezen",
     "changeSignalLabel": "Wijzigingssignaal",

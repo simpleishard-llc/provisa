@@ -16,7 +16,8 @@ import { ApprovalFlagField } from "../ApprovalFlagField";
 import { ParametersPanel } from "./ParametersPanel";
 import type { UpdateEditCol } from "./tableEditTypes";
 
-/** The Query section of a table's form: its aggregates, group-by, approval flag and parameters. */
+/** The Query section of a table's form: its aggregates, group-by, MDM mapping, approval
+ * flag and parameters. */
 export function TableQuerySection({
   editingTable,
   setEditingTable,
@@ -64,6 +65,24 @@ export function TableQuerySection({
                 })
               }
               label={t("tableEditForm.enableGroupByLabel")}
+            />
+          </FormField>
+          {/* REQ-2281: the table's shape is checked by the save, which names a missing column. */}
+          <FormField
+            size="short"
+            docs="entity-resolution/#the-canonical-mdm-crosswalk-table"
+            help={t("tableEditForm.mdmMappingDesc")}
+          >
+            <Checkbox
+              checked={editingTable.mdmMapping}
+              onChange={(e) =>
+                setEditingTable({
+                  ...editingTable,
+                  mdmMapping: e.currentTarget.checked,
+                })
+              }
+              label={t("tableEditForm.mdmMappingLabel")}
+              data-testid="table-mdm-mapping"
             />
           </FormField>
         </FormChecks>

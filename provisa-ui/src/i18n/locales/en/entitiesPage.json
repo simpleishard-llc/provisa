@@ -204,27 +204,6 @@
         "mention": "Scanned text"
       }
     },
-    "definedTitle": "Defined in",
-    "crosswalksTitle": "Cross-reference tables",
-    "crosswalksHelp": "An MDM hub's cross-reference table links each source record to its golden id. Name the table, its golden-id, source-system and source-key columns, and map each source system to a registered table; rows sharing a golden id are one record.",
-    "noCrosswalks": "No cross-reference tables.",
-    "crosswalkHidden": "A cross-reference table in a domain you cannot read",
-    "crosswalkColumns": "golden id {{golden}}, system {{system}}, key {{key}}:",
-    "crosswalkMapping": "{{system}} to {{table}}",
-    "removeCrosswalk": "Remove cross-reference table",
-    "crosswalkTableLabel": "Cross-reference table",
-    "crosswalkGoldenLabel": "Golden-id column",
-    "crosswalkSystemLabel": "Source-system column",
-    "crosswalkSourceTableLabel": "Source-table column",
-    "crosswalkKeyLabel": "Source-key column",
-    "crosswalkMappingSystemLabel": "Source system",
-    "crosswalkMappingSourceTableLabel": "Source table",
-    "crosswalkMappingTableLabel": "Maps to table",
-    "crosswalkMappingColumnsLabel": "Key columns, in order",
-    "crosswalkMappingColumnsDefault": "The table's one key column",
-    "crosswalkMappingSeparatorLabel": "Separator",
-    "addCrosswalkMapping": "Add mapping",
-    "removeCrosswalkMapping": "Remove mapping",
-    "addCrosswalk": "Add cross-reference table"
+    "definedTitle": "Defined in"
   }
 }

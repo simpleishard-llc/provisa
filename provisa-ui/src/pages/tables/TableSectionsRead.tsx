@@ -383,6 +383,11 @@ export function QueryRead({
     { label: t("tableEditForm.enableAggregatesLabel"), value: yesNo(t, table.enableAggregates) },
     { label: t("tableEditForm.enableGroupByLabel"), value: yesNo(t, table.enableGroupBy) },
     {
+      label: t("tableEditForm.mdmMappingLabel"),
+      testId: "table-read-mdm-mapping",
+      value: yesNo(t, table.mdmMapping),
+    },
+    {
       label: t("approvalFlag.label"),
       testId: "table-read-approval-flag",
       value: yesNo(t, table.approvalHook),

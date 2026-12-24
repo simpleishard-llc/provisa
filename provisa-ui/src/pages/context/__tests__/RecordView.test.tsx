@@ -338,13 +338,12 @@ describe("the source records", () => {
     expect(within(user).queryByTestId("entity-record-alias")).toBeNull();
   });
 
-  it("names the cross-reference row, and says a key the reader is not served", async () => {
+  it("names the MDM crosswalk row, and says a key the reader is not served", async () => {
     const [contact] = BOB.sources;
     const reference = {
       ...place("mdm", 5, "xref", "gid"),
-      system: "WEB",
-      golden_id: "G9",
-      key_text: "007",
+      master_id: "G9",
+      keys: '["007"]',
     };
     await opened({
       ...BOB,
@@ -357,7 +356,7 @@ describe("the source records", () => {
       ],
     });
     expect(screen.getByTestId("entity-record-reference")).toHaveTextContent(
-      "Golden id G9, system WEB, key 007 in mdm.xref",
+      'Master id G9, keys ["007"] in mdm.xref',
     );
     expect(screen.getByTestId("entity-record-source-key")).toHaveTextContent(
       "Key not available to you",

@@ -35,7 +35,7 @@
     "match": "{{rule}}，分數 {{score}}",
     "stewardsAlias": "「{{alias}}」是數據管家為「{{canonical}}」設定的別名",
     "alias": "「{{alias}}」是「{{canonical}}」的別名",
-    "reference": "黃金 ID {{golden}}，系統 {{system}}，鍵 {{key}}，所在表",
+    "reference": "主 ID {{master}}，鍵 {{keys}}，所在表",
     "lineage": "血緣",
     "columnLineage": "{{view}} 的欄位血緣：",
     "related": "相關記錄",

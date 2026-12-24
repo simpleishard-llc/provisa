@@ -95,14 +95,17 @@
     "bulkAcceptTitle": "Aceitar arestas de termo sugeridas",
     "bulkAcceptEdge": "Aresta de termo",
     "bulkAcceptCovers": "Relações",
-    "crosswalkTitle": "Linhas de referência cruzada recusadas",
-    "crosswalkCount": "Linhas não ligadas",
-    "crosswalkRow": "{{entity}} em {{domain}}: {{table}}, sistema {{system}}, chave {{key}}",
+    "crosswalkTitle": "Linhas do crosswalk de MDM não aplicadas",
+    "crosswalkCount": "Linhas não aplicadas",
+    "crosswalkRow": "{{entity}} em {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
-      "no_golden_id": "Sem ID dourado",
-      "unmapped_system": "Nenhum mapeamento indica seu sistema de origem (ID dourado {{golden}})",
-      "undecodable_key": "Seu texto de chave não se decodifica na chave da tabela (ID dourado {{golden}})",
-      "no_source_row": "Nenhuma linha da tabela mapeada tem esta chave (ID dourado {{golden}})"
+      "no_master_id": "Sem ID mestre",
+      "unknown_table": "Nenhuma tabela com esse nome alimenta a entidade (ID mestre {{master}})",
+      "unknown_columns": "A tabela não tem essas colunas (ID mestre {{master}})",
+      "bad_keys": "Não é possível ler as chaves (ID mestre {{master}})",
+      "unknown_key": "Nenhuma linha tem estas chaves (ID mestre {{master}})",
+      "several_rows": "Várias linhas têm estas chaves (ID mestre {{master}})",
+      "mdms_disagree": "Os MDMs discordam sobre este registro (ID mestre {{master}})"
     }
   }
 }

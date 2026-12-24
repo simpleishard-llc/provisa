@@ -35,7 +35,7 @@
     "match": "{{rule}}, punteggio {{score}}",
     "stewardsAlias": "«{{alias}}» è un alias di «{{canonical}}» definito da uno steward",
     "alias": "«{{alias}}» è un alias di «{{canonical}}»",
-    "reference": "Golden id {{golden}}, sistema {{system}}, chiave {{key}} in",
+    "reference": "ID master {{master}}, chiavi {{keys}} in",
     "lineage": "Derivazione",
     "columnLineage": "Derivazione delle colonne di {{view}}:",
     "related": "Record correlati",

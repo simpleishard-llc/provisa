@@ -90,14 +90,17 @@
     "bulkAcceptTitle": "Voorgestelde termranden accepteren",
     "bulkAcceptEdge": "Termrand",
     "bulkAcceptCovers": "Relaties",
-    "crosswalkTitle": "Geweigerde kruisverwijzingsrijen",
-    "crosswalkCount": "Niet-gekoppelde rijen",
-    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, systeem {{system}}, sleutel {{key}}",
+    "crosswalkTitle": "Niet-toegepaste MDM-crosswalkrijen",
+    "crosswalkCount": "Niet-toegepaste rijen",
+    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
-      "no_golden_id": "Geen gouden ID",
-      "unmapped_system": "Geen toewijzing noemt het bronsysteem (gouden ID {{golden}})",
-      "undecodable_key": "De sleuteltekst laat zich niet decoderen tot de sleutel van de tabel (gouden ID {{golden}})",
-      "no_source_row": "Geen rij van de toegewezen tabel heeft deze sleutel (gouden ID {{golden}})"
+      "no_master_id": "Geen master-ID",
+      "unknown_table": "Geen tabel met die naam voedt de entiteit (master-ID {{master}})",
+      "unknown_columns": "De tabel heeft die kolommen niet (master-ID {{master}})",
+      "bad_keys": "De sleutels zijn niet leesbaar (master-ID {{master}})",
+      "unknown_key": "Geen rij heeft deze sleutels (master-ID {{master}})",
+      "several_rows": "Meerdere rijen hebben deze sleutels (master-ID {{master}})",
+      "mdms_disagree": "MDM's spreken elkaar tegen over dit record (master-ID {{master}})"
     }
   }
 }

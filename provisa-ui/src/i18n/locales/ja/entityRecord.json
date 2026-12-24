@@ -35,7 +35,7 @@
     "match": "{{rule}}、スコア {{score}}",
     "stewardsAlias": "「{{alias}}」はスチュワードが定めた「{{canonical}}」の別名です",
     "alias": "「{{alias}}」は「{{canonical}}」の別名です",
-    "reference": "ゴールデン ID {{golden}}、システム {{system}}、キー {{key}}、テーブル",
+    "reference": "マスター ID {{master}}、キー {{keys}}、テーブル",
     "lineage": "リネージ",
     "columnLineage": "{{view}} の列リネージ：",
     "related": "関連レコード",

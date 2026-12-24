@@ -22,9 +22,7 @@
 // source withdraws it, and an untouched column sends nothing. Amended 2026-12-08 (ALIAS LISTS FROM A
 // PAIR OF COLUMNS): its alias lists are added and removed here. Amended 2026-12-09 (ONE ALIASES
 // SECTION): its typed entries and alias tables are one Aliases fold (AliasesFields); the typed
-// entries an edit changes are removed and added when it is saved. Amended 2026-12-20 (THE MDM
-// ADAPTER IS BACK IN SCOPE): its cross-reference adapters are added and removed here
-// (CrosswalkFields).
+// entries an edit changes are removed and added when it is saved.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -53,8 +51,6 @@ import {
   typedAliasChanges,
   type AliasListDraft,
 } from "../../components/entities/aliasLists";
-import { CrosswalkFields, CrosswalksTitle } from "../../components/entities/CrosswalkFields";
-import { crosswalkInput, type CrosswalkDraft } from "../../components/entities/crosswalks";
 import { GroundingRolesFields } from "../../components/entities/GroundingRolesFields";
 import { IdentifierRulesFields } from "../../components/entities/IdentifierRulesFields";
 import { chosenKinds, useKindRulesRequired } from "../../components/entities/identifierRules";
@@ -133,7 +129,6 @@ export function EntityEditForm({
   );
   const [closed, setClosed] = useState(entity.closed);
   const [aliasLists, setAliasLists] = useState<AliasListDraft[]>(entity.alias_lists);
-  const [crosswalks, setCrosswalks] = useState<CrosswalkDraft[]>(entity.crosswalks);
   const [aliases, setAliases] = useState(entity.aliases);
   const held = Object.fromEntries(
     entity.groundings.map((g) => [groundingKey(g), initialChoice(g, false)]),
@@ -230,7 +225,6 @@ export function EntityEditForm({
         closed,
         attribute_survivorship: attributeRules,
         alias_lists: aliasLists.map(aliasListInput),
-        crosswalks: crosswalks.map(crosswalkInput),
       });
       const { removed, added } = typedAliasChanges(entity.aliases, aliases);
       for (const alias of removed) await removeEntityAlias(entity.name, alias);
@@ -408,17 +402,6 @@ export function EntityEditForm({
               lists={aliasLists}
               onChange={setAliasLists}
             />
-          </FormFold>
-        </FormFolds>
-        {/* REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE, THE WIZARD STAYS
-            DEFERRED): an MDM hub's cross-reference tables, declared directly. */}
-        <FormFolds id="entity-edit-crosswalks-fold">
-          <FormFold
-            value="crosswalks"
-            title={<CrosswalksTitle />}
-            defaultOpen={crosswalks.length > 0}
-          >
-            <CrosswalkFields crosswalks={crosswalks} onChange={setCrosswalks} />
           </FormFold>
         </FormFolds>
         {entity.attributes.length > 0 && (

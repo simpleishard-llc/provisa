@@ -149,6 +149,8 @@
     "enableAggregatesDesc": "(חשיפת שדה השורש _aggregate ב-GraphQL)",
     "enableGroupByLabel": "הפעלת Group By",
     "enableGroupByDesc": "(חשיפת שדה השורש _group_by ב-GraphQL)",
+    "mdmMappingLabel": "מיפוי MDM",
+    "mdmMappingDesc": "שילוב MDM חיצוני פירושו לתרגם את טבלאות ה-crosswalk שלו לטבלת ה-crosswalk הקנונית של Provisa. Provisa משתמשת בה לבניית טבלאות הקישור, שמחברות כל רשומת מקור לרשומת ה-hub שלה. כך מתקבל מודל מקושר אחד על פני כל המקורות. Provisa יכולה לעזור לכתוב את התרגום, אבל לא תמיד. יש להפעיל זאת עבור טבלת ה-crosswalk הקנונית של MDM. העמודות שלה הן entity,‏ master_id,‏ source,‏ table,‏ columns ו-keys, ובשמירה מצוין מה חסר.",
     "apiEndpointLabel": "נקודת קצה של API",
     "apiEndpointUnread": "לא ניתן היה לקרוא את מסמך ה-API של המקור שלה",
     "changeSignalLabel": "אות שינוי",

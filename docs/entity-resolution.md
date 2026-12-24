@@ -126,12 +126,12 @@ Provisa never guesses. **Context Health** lists each row it could not apply unde
 | Reason | What to fix |
 | --- | --- |
 | No master id | `master_id` is empty |
-| Unknown table | No table of that name in that source feeds the entity |
-| Unknown columns | `columns` is not an array of the table's column names |
-| Unreadable keys | `keys` is not an array with one value for each column |
-| No such row | No row holds those keys |
-| Several rows | More than one row holds those keys, so the columns don't identify one |
-| MDMs disagree | Two marked tables both know two records, and only one of them says they are the same. Neither is applied to those records |
+| No such table feeds the entity | No table of that name in that source feeds the entity |
+| No such columns in the table | `columns` is not an array of the table's column names |
+| Its keys cannot be read | `keys` is not an array with one value for each column |
+| No row has these keys | The table holds no such record |
+| Several rows have these keys | The columns do not identify one row |
+| MDMs disagree about this record | Two marked tables both know two records, and only one of them says they are the same. Neither is applied to those records |
 
 ### A worked example
 
