@@ -59,10 +59,10 @@ def _timed(client: httpx.Client, column: str) -> float:
     return elapsed
 
 
-@pytest.mark.parametrize("diag", range(8))
+@pytest.mark.parametrize("repeat", range(8))
 def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
     record_property,
-    diag,
+    repeat,
 ) -> None:
     from tests.integration.isolated_server import IsolatedServer
 
@@ -74,45 +74,18 @@ def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
             control_plane="own",
             materialize_store_url=f"duckdb:///{Path(store_dir) / 'materialize.duckdb'}",
             health="/ready",
-            app="tests.integration.diag_sampler_app:app",
-            env={"DIAG_OUT": f"{store_dir}/diag.jsonl", "DIAG_SAMPLE": str(int(diag < 4))},
         )
         server.start()
         try:
             with httpx.Client(base_url=server.base_url, timeout=60.0) as client:
                 # The connection is opened before the clock starts, so every timed request rides it.
                 assert client.get("/live").status_code == 200  # noqa: PLR2004 - HTTP OK
-                t0 = time.time()
                 first = _timed(client, "id")
-                t1 = time.time()
                 later = [_timed(client, column) for column in _LATER_COLUMNS]
                 # The same shapes again: compiled now, and no answer is cached unless asked for.
                 warm = [_timed(client, column) for column in _LATER_COLUMNS]
         finally:
-            time.sleep(5)
-            err = server.dump_stderr_debug()
             server.stop_process()
-        import json
-        from collections import Counter
-
-        rows = [json.loads(x) for x in open(f"{store_dir}/diag.jsonl") if x.endswith("\n")]
-        print("DIAG", diag, "first", _ms(first), "later", [_ms(t) for t in later])
-        print("DIAG warm", [_ms(t) for t in warm])
-        for r in rows:
-            if r[0] == "bg" and r[4] > t0 - 1.5:
-                print("DIAG bg", r[1], *(round(x - t0, 3) for x in r[2:]))
-            if r[0] == "gc" and r[3] > t0 - 1.5:
-                print("DIAG gc", r[1], *(round(x - t0, 3) for x in r[2:]))
-        got = [r[1:] for r in rows if r[0] == "s"]
-        for label, lo, hi in (("during", t0, t1), ("later", t1, t0 + 1.5)):
-            count = Counter(
-                (r[1], r[2], tuple(r[3][:3]), tuple(r[4][-3:])) for r in got if lo <= r[0] <= hi
-            )
-            for k, n in count.most_common(25):
-                print("DIAG", label, n, k)
-        for line in err.splitlines():
-            if any(w in line for w in ("phase", "build", "rebuild", "Traceback", "WARN", "ERROR")):
-                print("DIAG err", line[:260])
 
     later_first_compile = statistics.median(later)
     one_time = first - later_first_compile
@@ -123,7 +96,7 @@ def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
     record_property("one_time_startup_cost_ms", _ms(one_time))
     record_property("median_first_compile_ms", _ms(later_first_compile))
     record_property("median_warm_ms", _ms(statistics.median(warm)))
-    assert False, "DIAG"
+    print("TIMES", repeat, _ms(first), [_ms(t) for t in later], [_ms(t) for t in warm])
     assert one_time <= _BUDGET_S, (
         f"first request after ready {_ms(first)} ms; later first compiles "
         f"{[_ms(t) for t in later]} ms (median {_ms(later_first_compile)} ms)"
