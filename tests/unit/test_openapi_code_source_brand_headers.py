@@ -24,7 +24,7 @@ import httpx
 import pytest
 import respx
 
-from provisa.codesource.builtin import _openapi_code
+from provisa.codesource.builtin import _openapi_config
 from provisa.openapi import brands
 from provisa.openapi import code_source as oc
 from provisa.openapi.brands import BRANDS, Brand, brand_spec
@@ -138,7 +138,7 @@ def _saved(tmp_path, source_id: str, path: str, mapping: dict | None = None) -> 
     """The source's code as its save writes it (provisa/codesource/builtin.py), loaded as the
     code's entry module loads it."""
     directory = tmp_path / "code"
-    _openapi_code(directory, source_id, path, mapping or {}, None)
+    oc.write_code(directory, **_openapi_config(source_id, path, mapping or {}, None))
     return oc.OpenAPICode.load(directory)
 
 

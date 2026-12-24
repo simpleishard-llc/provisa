@@ -40,6 +40,7 @@ from tests.unit.test_builtin_code_source_create import (
 )
 from tests.unit.test_openapi_code_source import PETS, SPEC, _table
 from tests.helpers import engine_state
+from tests.fixtures.org_vault import none_held, stand_in
 
 pytestmark = pytest.mark.unit
 
@@ -85,7 +86,6 @@ def vault(monkeypatch):
     """The org ``acme``'s vault, which a secret is stored in and rotated in, and its reads
     audited."""
     from provisa.codesource import services
-    from provisa.core import secrets_store
 
     held: dict = {"values": {"pets_token": "tok-one"}, "audited": []}
 
@@ -95,7 +95,8 @@ def vault(monkeypatch):
     async def audit(grant, name, outcome):
         held["audited"].append((grant.source_id, name, outcome))
 
-    monkeypatch.setattr(secrets_store, "_decrypted", decrypted)
+    stand_in(monkeypatch, decrypted)
+    none_held(monkeypatch)
     monkeypatch.setattr(services, "_audit", audit)
     return held
 

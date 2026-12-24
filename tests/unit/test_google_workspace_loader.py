@@ -478,7 +478,7 @@ class TestTheLoader:
             seen.asked.append((admin_db, org_id, platform_id))
             return Configured(platform_id, "org-client-1", {}, client_secret="${secret:typed}")
 
-        async def in_vault(admin_db, org_id, value):
+        async def in_vault(admin_db, org_id, platform_id, value):
             seen.vault.append((org_id, value))
             return value.replace("${secret:", "resolved:").rstrip("}")
 

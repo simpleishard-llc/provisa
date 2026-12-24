@@ -254,6 +254,7 @@ async def test_update_source_is_held_by_the_stored_mapping(monkeypatch):
 
     import provisa.api.admin._change_feed as change_feed
     import provisa.api.admin.schema_mutation as schema_mutation
+    from provisa.api.admin import _secret_hosts
     from provisa.api.admin.schema_mutation import Mutation
     from provisa.api.admin.types import MutationResult
     from provisa.core.repositories import source as source_repo
@@ -278,6 +279,7 @@ async def test_update_source_is_held_by_the_stored_mapping(monkeypatch):
     monkeypatch.setattr(schema_mutation, "engine_unreachable", lambda *a: None)
     monkeypatch.setattr(schema_mutation, "landing_ttl_refusal", AsyncMock(return_value=None))
     monkeypatch.setattr(change_feed, "source_change_feed_refusal", AsyncMock(return_value=None))
+    monkeypatch.setattr(_secret_hosts, "source_refusal", AsyncMock(return_value=None))
     given = SourceInput(id="s", type="python", cache_ttl=5, mapping_json='{"settings": {}}')
 
     assert await Mutation().update_source(_granted(monkeypatch), given) is refusal

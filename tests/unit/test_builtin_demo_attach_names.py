@@ -72,7 +72,10 @@ def _demo_schema(monkeypatch) -> dict:
 
 
 def _petstore_manifest(directory: Path):
-    builtin._openapi_code(directory, "petstore-api", str(_PETSTORE_SPEC), {}, None)
+    from provisa.openapi.code_source import write_code
+
+    config = builtin._openapi_config("petstore-api", str(_PETSTORE_SPEC), {}, None)
+    write_code(directory, **config)
     return builtin.read_code(directory, builtin.module_of("openapi").ENTRY)
 
 

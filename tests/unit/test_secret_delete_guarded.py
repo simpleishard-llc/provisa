@@ -38,6 +38,7 @@ from provisa.encryption.runtime import configure_encryption, reset_encryption
 from provisa.core.secrets_runtime import configure_secrets, reset_secrets
 from provisa.core.secrets_store import ORG_OWNER, SecretDeleteRefused
 from tests.pg_control_plane import SCHEMA_SQL
+from tests.fixtures.org_vault import stand_in
 
 ORG = "acme"
 OTHER = "globex"
@@ -344,7 +345,7 @@ async def test_the_search_never_touches_the_vault(planes, monkeypatch):
     async def _refuse(*_a, **_k):
         raise AssertionError("the search decrypted the vault")
 
-    monkeypatch.setattr(secrets_store, "_decrypted", _refuse)
+    stand_in(monkeypatch, _refuse)
     found = await secret_references.references(
         planes.admin, ORG, "DB_PW", environments=planes.environments
     )

@@ -25,8 +25,8 @@ import pytest
 
 from provisa.codesource import attach
 from provisa.codesource.bundle import BundleRefused
-from provisa.codesource.builtin import _openapi_code
-from provisa.openapi.code_source import OpenAPICode
+from provisa.codesource.builtin import _openapi_config
+from provisa.openapi.code_source import OpenAPICode, write_code
 
 pytestmark = pytest.mark.unit
 
@@ -57,7 +57,7 @@ def _spec(tmp_path, server: str) -> str:
 
 def _written(tmp_path, server: str, base_url: str | None) -> str:
     directory = tmp_path / "code"
-    _openapi_code(directory, "om", _spec(tmp_path, server), {}, base_url)
+    write_code(directory, **_openapi_config("om", _spec(tmp_path, server), {}, base_url))
     return OpenAPICode.load(directory).base_url
 
 

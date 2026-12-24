@@ -29,7 +29,7 @@ import pytest
 from provisa.codesource import services
 from provisa.codesource.bundle import BundleRefused
 from provisa.codesource.egress import EgressProxy
-from provisa.core import secrets_store
+from tests.fixtures.org_vault import stand_in
 
 pytestmark = pytest.mark.unit
 
@@ -47,7 +47,7 @@ def vault(monkeypatch: pytest.MonkeyPatch) -> dict:
     async def audit(grant, name, outcome):
         held["audited"].append((grant.source_id, name, outcome))
 
-    monkeypatch.setattr(secrets_store, "_decrypted", decrypted)
+    stand_in(monkeypatch, decrypted)
     monkeypatch.setattr(services, "_audit", audit)
     return held
 

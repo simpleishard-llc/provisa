@@ -22,6 +22,7 @@ from provisa.core import secrets_store
 from provisa.core.request_context import current_org
 from provisa.core.secrets import resolve_secrets
 from provisa.federation.source_vault import names_org_secret, org_vault
+from tests.fixtures.org_vault import stand_in
 
 _REF = "${secret:source_src_password}"
 
@@ -42,7 +43,7 @@ def vault(monkeypatch):
         reads.append((admin_db, org_id))
         return {"source_src_password": f"pw-of-{org_id}"}
 
-    monkeypatch.setattr(secrets_store, "_decrypted", _decrypted)
+    stand_in(monkeypatch, _decrypted)
     return reads
 
 

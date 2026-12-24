@@ -27,7 +27,7 @@ import httpx
 import pytest
 import respx
 
-from provisa.codesource.builtin import _openapi_code
+from provisa.codesource.builtin import _openapi_config
 from provisa.openapi import code_source as oc
 
 pytestmark = pytest.mark.unit
@@ -112,7 +112,7 @@ def _saved(tmp_path, spec: dict, mapping: dict | None = None) -> oc.OpenAPICode:
     path = tmp_path / "spec.json"
     path.write_text(json.dumps(spec))
     directory = tmp_path / "code"
-    _openapi_code(directory, "vendor-src", str(path), mapping or {}, None)
+    oc.write_code(directory, **_openapi_config("vendor-src", str(path), mapping or {}, None))
     return oc.OpenAPICode.load(directory)
 
 

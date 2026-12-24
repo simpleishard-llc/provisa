@@ -67,7 +67,7 @@ async def list_services(input: SapServicesInput) -> list[SapServiceType]:
     found = await catalog_services(
         brand,
         input.system_url,
-        auth_headers(await read_auth(auth)),
+        auth_headers(await read_auth(auth, input.system_url)),
         client,
         CATALOG_MAX_PAGES,
     )

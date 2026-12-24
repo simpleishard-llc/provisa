@@ -410,6 +410,7 @@ async def test_a_declared_sources_subscription_opens_with_its_settings(monkeypat
     monkeypatch.setattr(secrets_store, "bound_to_request_org", _bound)
     declared = {
         "id": "k",
+        "bootstrap_servers": "b:1",
         "security_protocol": "SASL_SSL",
         "auth": {"type": "sasl_scram_512", "username": "u", "password": "p"},
     }
@@ -525,14 +526,16 @@ def test_a_declared_source_speaks_tls_when_it_says_so(engine_files):
 
 
 def test_declared_auth_alone_speaks_sasl_over_no_tls_as_it_always_has():
-    declared = {"auth": {"type": "sasl_plain", "username": "u", "password": "p"}}
+    auth = {"type": "sasl_plain", "username": "u", "password": "p"}
+    declared = {"bootstrap_servers": "b:1", "auth": auth}
     security = of_declared(declared)
     assert (security.protocol, security.mechanism) == ("SASL_PLAINTEXT", "PLAIN")
 
 
 def test_a_declared_source_with_no_auth_is_plain():
-    assert of_declared({}) == PLAINTEXT
-    assert of_declared({"auth": {"type": "none"}}) == PLAINTEXT
+    brokers = {"bootstrap_servers": "b:1"}
+    assert of_declared(brokers) == PLAINTEXT
+    assert of_declared({**brokers, "auth": {"type": "none"}}) == PLAINTEXT
     assert declared_settings({})["hints"] == {}
 
 

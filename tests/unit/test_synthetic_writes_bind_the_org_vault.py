@@ -26,6 +26,7 @@ from provisa.core import secrets_store
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.core.secrets import resolve_secrets
 from provisa.synthetic import run
+from tests.fixtures.org_vault import stand_in
 
 pytestmark = pytest.mark.unit
 
@@ -61,7 +62,7 @@ def landed(monkeypatch: pytest.MonkeyPatch) -> dict:
         return "store"
 
     monkeypatch.setattr(replica_builds, "_model_row", model_row)
-    monkeypatch.setattr(secrets_store, "_decrypted", decrypted)
+    stand_in(monkeypatch, decrypted)
     monkeypatch.setattr(residency, "resolve_landing_args", lambda s, t, platform: SimpleNamespace())
     monkeypatch.setattr(replica_parties, "StoreReadingEngine", lambda backend, state: object())
     monkeypatch.setattr(data_replicator, "data_replicator", lambda *a, **k: Job())

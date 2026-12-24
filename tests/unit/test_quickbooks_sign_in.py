@@ -33,6 +33,7 @@ from provisa.core import request_context, schema_admin, secrets_store, source_si
 from provisa.core.source_sign_in import Completed, SignInRefused, Started
 from provisa.quickbooks.settings import ACCOUNTING_SCOPE, AUTHORIZATION_URL, TOKEN_URL
 from provisa.quickbooks.sign_in import QUICKBOOKS
+from tests.fixtures.org_vault import none_held
 
 pytestmark = pytest.mark.asyncio
 
@@ -99,7 +100,8 @@ def vault(monkeypatch):
 
     resolved: list[str] = []
 
-    async def resolve(entered: str) -> str:
+    async def resolve(kind: str, entered: str) -> str:
+        assert kind == "quickbooks"
         resolved.append(entered)
         return CLIENT_SECRET if entered == ENTERED_SECRET else entered
 
@@ -356,6 +358,7 @@ def wired(monkeypatch):
         seen["resolved"].append(entered)
         return {"${secret:qb_client_id}": CLIENT_ID}.get(entered, entered)
 
+    none_held(monkeypatch, "admin-plane", ORG)
     monkeypatch.setattr(router, "require_capability_request", lambda request, capability: None)
     monkeypatch.setattr(router, "_admin_db", lambda: "admin-plane")
     monkeypatch.setattr(router, "_public_address", lambda: PUBLIC)

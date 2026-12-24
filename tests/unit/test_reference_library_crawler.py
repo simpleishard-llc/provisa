@@ -37,6 +37,7 @@ from provisa.file_source import files_glob
 from provisa.file_source.files_glob import transport_url
 from provisa.reference_library import extract, folders, library, readers, store
 from tests.unit.library_documents_double import deck, pdf_with_link
+from tests.fixtures.org_vault import none_held
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -579,6 +580,8 @@ async def test_a_crawl_s_drive_signs_in_with_its_own_secret_references(api, db, 
     from provisa.file_source import cloud_drive
 
     signed: list[dict] = []
+
+    none_held(monkeypatch, db, "default")
 
     def options(source):
         signed.append(dict(source))

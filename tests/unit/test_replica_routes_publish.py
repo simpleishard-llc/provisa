@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from provisa.core.models import Source, SourceType
 from provisa.federation import replica_routing
 from provisa.federation.engine import build_engine
+from tests.fixtures.org_vault import stand_in
 
 
 class _Runtime:
@@ -91,7 +92,7 @@ def _state(monkeypatch, runtime: _Runtime):
 
     monkeypatch.setattr(replica_routing, "_registry", _registry)
     monkeypatch.setattr("provisa.federation.registry_view.registered_sources", _sources)
-    monkeypatch.setattr("provisa.core.secrets_store._decrypted", _decrypted)
+    stand_in(monkeypatch, _decrypted)
     table = SimpleNamespace(
         source_id="pg", schema_name="public", table_name="orders", cache_ttl=None
     )

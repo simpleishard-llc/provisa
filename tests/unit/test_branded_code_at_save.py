@@ -230,7 +230,7 @@ async def _add_brand(brand_id: str, source_id: str) -> dict:
         setup=brand.setup,
         auth={"type": "bearer", "token": TOKEN},
     )
-    return await register_graphql_remote_source(cast(Any, SimpleNamespace()), body)
+    return await register_graphql_remote_source(cast(Any, SimpleNamespace(headers={})), body)
 
 
 @pytest.mark.parametrize("brand_id", sorted(BRANDS))
@@ -324,7 +324,7 @@ async def test_a_reference_entered_on_the_form_is_kept_as_the_sources_reference(
     body = GraphQLRemoteSourceRequest(
         source_id="gh-ref", brand="github", auth={"type": "bearer", "token": reference}
     )
-    await register_graphql_remote_source(cast(Any, SimpleNamespace()), body)
+    await register_graphql_remote_source(cast(Any, SimpleNamespace(headers={})), body)
     row = await _row(org, "gh-ref")
     assert row["password_ref"] == reference
     assert row["mapping"]["secrets"] == {"credential": reference}
@@ -342,7 +342,7 @@ async def test_a_plain_authenticated_remote_introspects_with_its_credential_and_
         namespace="plain",
         auth={"type": "header", "header": "X-Api-Key", "token": TOKEN},
     )
-    await register_graphql_remote_source(cast(Any, SimpleNamespace()), body)
+    await register_graphql_remote_source(cast(Any, SimpleNamespace(headers={})), body)
 
     row = await _row(org, "plain")
     reference = row["password_ref"]

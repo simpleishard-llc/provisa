@@ -39,7 +39,7 @@ from provisa.core.secret_hosts import (
     sending_to,
 )
 from provisa.core.secrets import resolve_secrets, resolve_secrets_in_dict
-from provisa.core.secrets_store import bound_to_request_org
+from provisa.core.secrets_store import bound_org_id, bound_to_request_org
 from tests.unit.test_secret_hosts import (  # noqa: F401  (fixtures)
     ORG,
     A,
@@ -842,3 +842,54 @@ def test_a_key_does_not_follow_a_redirect_to_another_host(monkeypatch, location)
     assert VALUE in f"{first.url}{first.headers}" or first.headers["x-key"] == VALUE
     assert second.url.host == B
     assert VALUE not in f"{second.url}{second.headers.raw}"
+
+
+async def test_a_sap_systems_services_are_listed_with_its_own_credential_alone(held, monkeypatch):
+    from provisa.api.admin import sap_source_admin
+    from provisa.odata_source import brands
+
+    sent: list[str] = []
+
+    async def services(brand, system, headers, client, pages):
+        sent.append(f"{system} {headers}")
+        return []
+
+    monkeypatch.setattr(brands, "catalog_services", services)
+
+    async def listed(host: str) -> None:
+        asked = sap_source_admin.SapServicesInput(
+            system_url=f"https://{host}", auth_type="header", header="APIKey", token=REF
+        )
+        assert await sap_source_admin.list_services(asked) == []
+
+    await listed(A)
+    assert VALUE in sent.pop()
+    with pytest.raises(HeldElsewhere, match=B):
+        await listed(B)
+    assert sent == []
+
+
+async def test_a_built_in_openapi_source_is_written_with_no_vault_bound(held, tmp_path):
+    """A server's start writes the code with no vault bound: the spec's server is compared with
+    the hosts the credential was saved for, and its value is not read (REQ-2267)."""
+    from provisa.codesource import builtin
+
+    mapping = {"auth": {"type": "bearer", "token": REF}}
+
+    async def write(server: str) -> dict:
+        spec = tmp_path / "spec.json"
+        operation = {"get": {"operationId": "a", "responses": {"200": {"description": "ok"}}}}
+        document = {"openapi": "3.0.0", "info": {"title": "t", "version": "1"}}
+        document |= {"servers": [{"url": f"https://{server}/v1"}], "paths": {"/a": operation}}
+        spec.write_text(json.dumps(document))
+        ctx = SimpleNamespace(admin_db=held, org_id=ORG)
+        return await builtin._generate(
+            tmp_path / server, "s", "openapi", mapping, str(spec), None, None, ctx
+        )
+
+    assert bound_org_id() is None
+    await write(A)
+    assert list((tmp_path / A).iterdir())
+    with pytest.raises(builtin.BundleRefused, match=f"{A}.*{B}"):
+        await write(B)
+    assert not (tmp_path / B).exists()

@@ -123,7 +123,13 @@ async def test_a_registration_reads_the_spec_with_the_credential_it_supplies(mon
     seen = _seen_loader(monkeypatch)
     with pytest.raises(_Read):
         await openapi_router._load_and_register(
-            "cat", "https://cat.example.com/openapi.json", "", BEARER, 300, store_auth=True
+            "cat",
+            "https://cat.example.com/openapi.json",
+            "",
+            BEARER,
+            300,
+            store_auth=True,
+            request=cast(Any, SimpleNamespace(headers={})),
         )
     assert seen == [("https://cat.example.com/openapi.json", BEARER)]
 
@@ -135,7 +141,12 @@ async def test_a_refresh_reads_the_spec_with_the_stored_credential(monkeypatch):
     seen = _seen_loader(monkeypatch)
     with pytest.raises(_Read):
         await openapi_router._load_and_register(
-            "cat", "https://cat.example.com/openapi.json", "", None, 300
+            "cat",
+            "https://cat.example.com/openapi.json",
+            "",
+            None,
+            300,
+            request=cast(Any, SimpleNamespace(headers={})),
         )
     assert seen == [("https://cat.example.com/openapi.json", BEARER)]
 

@@ -30,6 +30,7 @@ import httpx
 import pytest
 
 from provisa.codesource import service_ops, services, worker
+from tests.fixtures.org_vault import stand_in
 
 pytestmark = pytest.mark.unit
 
@@ -419,7 +420,6 @@ def test_an_event_is_posted(token, trail):
 @pytest.fixture
 def secret_holder(monkeypatch, trail):
     """A worker that read a secret declared as a reference to the deployment's environment."""
-    from provisa.core import secrets_store
 
     async def decrypted(admin_db, org_id, owner_id):
         return {}
@@ -427,7 +427,7 @@ def secret_holder(monkeypatch, trail):
     async def read_audited(grant, name, outcome):
         return None
 
-    monkeypatch.setattr(secrets_store, "_decrypted", decrypted)
+    stand_in(monkeypatch, decrypted)
     monkeypatch.setattr(services, "_audit", read_audited)
     monkeypatch.setenv("SPARK_TOKEN", _SPARK_TOKEN)
     issued = services.issue(_grant(secrets={"spark": "${env:SPARK_TOKEN}"}))

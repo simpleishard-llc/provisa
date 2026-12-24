@@ -390,7 +390,7 @@ async def test_the_token_comes_back_in_shopifys_header_after_a_restart(monkeypat
     monkeypatch.setenv("SHOP_TOKEN", "from-env")
     state = SimpleNamespace(active_org_id="org", admin_db=None)
     hints = {"brand": "shopify", "auth_type": "header", "auth_header": "X-Shopify-Access-Token"}
-    row = {"id": "my-shop", "username": "", "password_ref": "${env:SHOP_TOKEN}"}
+    row = {"id": "my-shop", "path": STORE_URL, "username": "", "password_ref": "${env:SHOP_TOKEN}"}
     assert await _graphql_remote_auth(state, {**row, "federation_hints": hints}) == {
         "type": "header",
         "header": "X-Shopify-Access-Token",

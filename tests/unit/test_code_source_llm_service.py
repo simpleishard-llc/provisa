@@ -25,7 +25,7 @@ import pytest
 from provisa.codesource import llm_service, services
 from provisa.codesource.bundle import BundleRefused
 from provisa.codesource.egress import EgressProxy
-from provisa.core import secrets_store
+from tests.fixtures.org_vault import stand_in
 
 pytestmark = pytest.mark.unit
 
@@ -103,7 +103,7 @@ def service(monkeypatch: pytest.MonkeyPatch) -> dict:
     async def meter(grant, _db, model, usage, price):
         held["metered"].append((grant.source_id, model, usage.input_tokens, usage.output_tokens))
 
-    monkeypatch.setattr(secrets_store, "_decrypted", decrypted)
+    stand_in(monkeypatch, decrypted)
     monkeypatch.setattr(llm_service, "_model_db", model_db)
     monkeypatch.setattr(llm_service, "_org_config", org_config)
     monkeypatch.setattr(llm_service, "_provider", provider)

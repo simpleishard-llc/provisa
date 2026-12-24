@@ -221,16 +221,13 @@ def _refused(refused: Exception, source_id: str) -> BundleRefused:
     )
 
 
-def _openapi_code(
-    directory: Path, source_id: str, path: str, mapping: dict, base_url: str | None
-) -> str:
+def _openapi_config(source_id: str, path: str, mapping: dict, base_url: str | None) -> dict:
+    """What an OpenAPI source's code is written from (openapi.code_source.write_code)."""
     from provisa.api_source.openapi_endpoint import api_auth
     from provisa.core.secrets import resolve_secrets
     from provisa.openapi.brands import spec_headers, spec_operation_headers
-    from provisa.openapi.code_source import write_code
     from provisa.openapi.exclusions import load_source_spec
     from provisa.openapi.loader import spec_server_url
-    from provisa.openapi.mapper import operation_servers, parse_spec
 
     auth = mapping.get("auth")
     module_of("openapi").declared_secrets(source_id, auth)  # a literal refused before any read
@@ -242,14 +239,10 @@ def _openapi_code(
     # as the spec's path is: the code runs in a host given PATH only (worker.private_environment),
     # where an ``${env:...}`` would read nothing of the server's.
     declared = resolve_secrets(base_url.strip()) if base_url else ""
-    called_at = declared or spec_server_url(spec, spec_path)
-    # REQ-2457: a spec may name a server its credential was not saved for.
-    require_sendable("openapi", auth, url=operation_servers(*parse_spec(spec), called_at))
-    return write_code(
-        directory,
+    return dict(
         source_id=source_id,
         spec=spec,
-        base_url=called_at,
+        base_url=declared or spec_server_url(spec, spec_path),
         auth=auth,
         # REQ-1874: every brand header reaches the code's calls -- the brand's beside the
         # mapping's, the brand's version prevailing, so an answer has the spec's shape.
@@ -361,6 +354,7 @@ async def _generate(
     path: str,
     limits: Any,
     base_url: str | None,
+    ctx: Context,
 ) -> dict:
     """Write the built-in's code for the source into ``directory``; its declared secrets. An OData
     source's capability settings, page bound and write settings are kept in ``mapping`` (in
@@ -368,7 +362,14 @@ async def _generate(
     try:
         if source_type == "openapi":
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
-            _openapi_code(directory, source_id, path, mapping, base_url)
+            from provisa.openapi.code_source import write_code as write_openapi
+            from provisa.openapi.mapper import operation_servers, parse_spec
+
+            config = _openapi_config(source_id, path, mapping, base_url)
+            # REQ-2457: a spec may name a server its credential was not saved for.
+            servers = operation_servers(*parse_spec(config["spec"]), config["base_url"])
+            await require_sendable(ctx.admin_db, ctx.org_id, "openapi", config["auth"], url=servers)
+            write_openapi(directory, **config)
         elif source_type == "odata":
             from provisa.odata_source.code_source import write_code as write_odata
 
@@ -419,7 +420,9 @@ async def write(
         )
     directory = code_directory(ctx.org_id, source_id)
     shutil.rmtree(directory)  # the code as this save writes it, nothing an earlier save left
-    secrets = await _generate(directory, source_id, source_type, mapping, path, limits, base_url)
+    secrets = await _generate(
+        directory, source_id, source_type, mapping, path, limits, base_url, ctx
+    )
     mapping["code"] = {"kind": BUILTIN_KIND}
     mapping["secrets"] = secrets
     mapping["content_hash"] = content_hash(directory)
@@ -464,6 +467,7 @@ async def restore(
             path,
             limits,
             base_url,
+            ctx,
         )
         generated = content_hash(staging)
         if generated != recorded:

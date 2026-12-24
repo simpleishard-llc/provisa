@@ -20,6 +20,8 @@ the table's TTL."""
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -389,7 +391,6 @@ async def test_the_keyed_loader_fetches_a_batch_a_call_and_matches_rows_by_key(r
     """row_materialize's ``load_keys`` for an OpenAPI table: the keys a batch a call through the
     table's key fetch (the lookup's maxItems is 2), each answer matched to its key by its rows'
     key, though the remote answers in reverse; only the registered columns are kept."""
-    from types import SimpleNamespace
 
     from provisa.events.source_loader import make_openapi_keyed_loader
 
@@ -422,7 +423,6 @@ async def test_the_keyed_loader_fetches_a_batch_a_call_and_matches_rows_by_key(r
 
 
 async def test_the_keyed_loader_refuses_a_table_without_a_key_fetch_by_name():
-    from types import SimpleNamespace
 
     from provisa.events.source_loader import UnsupportedSourceFetch, make_openapi_keyed_loader
 
@@ -488,7 +488,14 @@ async def test_registering_the_source_again_recomputes_its_tables_key_fetches(
     monkeypatch.setattr(app, "_rebuild_schemas", _no_rebuild)
     monkeypatch.setattr(schema_common, "_register_source_on_engine", lambda *a, **k: None)
     await openapi_router._load_and_register(
-        "api", "", "", None, 300, base_url=BASE, spec_content=json.dumps(second)
+        "api",
+        "",
+        "",
+        None,
+        300,
+        base_url=BASE,
+        spec_content=json.dumps(second),
+        request=cast(Any, SimpleNamespace(headers={})),
     )
     async with db.acquire() as conn:
         mapping = (
@@ -534,7 +541,14 @@ async def test_registering_the_source_again_refuses_a_spec_without_a_registered_
     monkeypatch.setattr(app.state, "openapi_specs", held_remote({}), raising=False)
     with pytest.raises(ApiError) as refused:
         await openapi_router._load_and_register(
-            "api", "", "", None, 300, base_url=BASE, spec_content=json.dumps(_spec())
+            "api",
+            "",
+            "",
+            None,
+            300,
+            base_url=BASE,
+            spec_content=json.dumps(_spec()),
+            request=cast(Any, SimpleNamespace(headers={})),
         )
     assert refused.value.code == "openapi.registered_table_no_operation"
     assert "lookupUsers" in str(refused.value.detail)

@@ -684,7 +684,8 @@ class StoredSecretsProvider(SecretsProvider):
         if reference not in held.org_values:
             raise KeyError(f"Organization {held.org_id!r} has no secret named {reference!r}")
         if reference in held.org_hosts:
-            require_held_to(reference, held.org_hosts[reference])  # REQ-2457 rule 4
+            written = f"${{secret:{reference}}}"
+            require_held_to(reference, written, held.org_hosts[reference])  # REQ-2457 rule 4
         return held.org_values[reference]
 
     def resolve_user(self, reference: str) -> str:

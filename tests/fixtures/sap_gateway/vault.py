@@ -15,13 +15,14 @@ these tests run without an admin plane, so the vault is this double."""
 
 from __future__ import annotations
 
+from tests.fixtures.org_vault import stand_in
+
 
 def org_vault(monkeypatch) -> list:
     """Stand the org ``acme``'s vault in for the services' credential reads. It stores nothing, so
     the ``${env:...}`` references resolve from the environment; each read is audited into the
     list returned as ``(source, name, outcome)``."""
     from provisa.codesource import services
-    from provisa.core import secrets_store
 
     audited: list = []
 
@@ -32,6 +33,6 @@ def org_vault(monkeypatch) -> list:
     async def audit(grant, name, outcome):
         audited.append((grant.source_id, name, outcome))
 
-    monkeypatch.setattr(secrets_store, "_decrypted", decrypted)
+    stand_in(monkeypatch, decrypted)
     monkeypatch.setattr(services, "_audit", audit)
     return audited

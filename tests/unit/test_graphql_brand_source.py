@@ -376,6 +376,7 @@ async def test_the_token_comes_back_from_the_sources_row(monkeypatch):
     state = SimpleNamespace(active_org_id="org", admin_db=None)
     row = {
         "id": "my-github",
+        "path": "https://api.github.com/graphql",
         "username": "",
         "password_ref": "${env:GH_PAT}",
         "federation_hints": {"brand": "github", "namespace": "gh", "auth_type": "bearer"},

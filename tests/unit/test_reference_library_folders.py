@@ -32,6 +32,7 @@ from provisa.api.admin import term_finding_router
 from provisa.api.errors import ApiError
 from provisa.core.schema_org import domains
 from provisa.reference_library import folders, library, readers, store
+from tests.fixtures.org_vault import none_held
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -586,6 +587,7 @@ async def test_the_api_adds_lists_rescans_and_removes_a_folder(api):
 
 
 async def test_the_api_adds_a_repository_by_its_address(api, monkeypatch):
+    none_held(monkeypatch, None, "default")
     added = await router.add_collection(
         {
             "kind": "github",

@@ -305,8 +305,8 @@ class HeldElsewhere(ValueError):
 
     code = "secrets.other_host"
 
-    def __init__(self, name: str, saved_for: Iterable[str], used_for: Iterable[str]) -> None:
-        self.use = OtherHost(name, f"${{secret:{name}}}", tuple(saved_for), tuple(used_for))
+    def __init__(self, use: OtherHost) -> None:
+        self.use = use
         super().__init__(
             f"{self.use.said()} Nothing was sent: save it again where it is used, which asks."
             if self.use.used_for
@@ -412,17 +412,6 @@ def resolving(written: str) -> Iterator[None]:
         yield
 
 
-def require_sendable(service: str, credential: Any, **addresses: Any) -> None:
-    """Refuse a credential whose references are held to other hosts than ``addresses`` name, found
-    while its source is prepared (a spec that names its own servers). Called with the vault bound,
-    as the call it stands for is."""
-    from provisa.core.secrets import resolve_secrets
-
-    with sending_to(service, **addresses):
-        for name in names_in(credential):
-            resolve_secrets(f"${{secret:{name}}}")
-
-
 def of_row(row: Mapping[str, Any]) -> dict[str, Any]:
     """A ``sources`` row whose references know where the source sends them, for a reader that
     makes no ``Source`` of it (whose own do)."""
@@ -472,17 +461,17 @@ def config_sent(data: Mapping[str, Any]) -> dict[str, Any]:
     return {section: said(section, held) for section, held in data.items()}
 
 
-def require_held_to(name: str, held_to: Iterable[str]) -> None:
-    """Refuse the value of ``name``, held to ``held_to``, to a use that sends it elsewhere."""
+def require_held_to(name: str, reference: str, held_to: Iterable[str]) -> None:
+    """Refuse the value of ``name`` (its ``reference``), held to ``held_to``, to a use that sends it elsewhere."""
     if _kept_here.get():
         return
     saved_for = tuple(held_to)
     going_to = {host for service, said in _going_to.get() for host in destinations(service, said)}
     if not going_to:
-        raise HeldElsewhere(name, saved_for, ())
+        raise HeldElsewhere(OtherHost(name, reference, saved_for, ()))
     others = sorted(going_to.difference(saved_for))
     if others:
-        raise HeldElsewhere(name, saved_for, others)
+        raise HeldElsewhere(OtherHost(name, reference, saved_for, tuple(others)))
 
 
 async def used_elsewhere(admin_db: "Database", org_id: str, uses: Iterable[Use]) -> list[OtherHost]:
@@ -506,3 +495,14 @@ async def used_elsewhere(admin_db: "Database", org_id: str, uses: Iterable[Use])
         OtherHost(name, held[name][0], tuple(held[name][1]), tuple(sorted(others)))
         for name, others in sorted(elsewhere.items())
     ]
+
+
+async def require_sendable(
+    admin_db: "Database", org_id: str, service: str, credential: Any, **addresses: Any
+) -> None:
+    """Refuse a credential whose references are held to other hosts than ``addresses`` name, found
+    while its source is prepared (a spec that names its own servers). No value is read."""
+    for other in await used_elsewhere(
+        admin_db, org_id, [(service, {**addresses, "auth": credential})]
+    ):
+        raise HeldElsewhere(other)
