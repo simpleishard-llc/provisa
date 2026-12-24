@@ -30,7 +30,12 @@ import pyarrow as pa
 import pyarrow.flight as flight
 
 from provisa.security.rights import SQL_CATALOG_TABLES
-from provisa.core.modeling_tags import append_modeling_tag, column_comment, tags_by_object
+from provisa.core.modeling_tags import (
+    append_modeling_tag,
+    column_comment,
+    tags_by_object,
+    with_generated_tag,
+)
 from provisa.core.parameters import describe_limits
 
 log = logging.getLogger(__name__)
@@ -112,7 +117,8 @@ async def _build_catalog_tables_async(state, role_id: str | None = None) -> list
     visible = None if role_id is None else role_visibility(state, role_id)
     async with state.model_db.acquire() as conn:
         rows = await conn.fetch(
-            "SELECT id, domain_id, table_name, description, modeling_role, modeling_history "
+            "SELECT id, domain_id, table_name, description, modeling_role, modeling_history, "
+            "generated_kind "  # REQ-1443
             # REQ-1921, REQ-2248: a withdrawn (itself or through its source) or retired table is
             # in no catalog.
             "FROM registered_tables WHERE NOT withdrawn AND NOT retired "
@@ -187,7 +193,7 @@ async def _build_catalog_tables_async(state, role_id: str | None = None) -> list
             ),
             row["modeling_role"],
             row["modeling_history"],
-            table_tags.get(table_id, ()),
+            with_generated_tag(table_tags.get(table_id, ()), row["generated_kind"]),
         )
 
         columns: list[CatalogColumn] = []
