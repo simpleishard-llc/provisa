@@ -83,7 +83,7 @@ _FAILURE_HEADER = "x-provisa-kept-failure"
 
 _PATH = "/data/graphql"
 #: The paths whose reads the adapter answers.
-_PATHS = (_PATH, "/data/sql")
+_PATHS = (_PATH, "/data/sql", "/data/cypher")
 
 #: Two values of each kind a kept read binds. A text's second is an ISO timestamp (REQ-1877,
 #: amended 2026-12-14): a place where the compiler reads a date apart from other text, a column
@@ -340,7 +340,12 @@ class _Serving:
         return _parts(own), _parts(headers_to(_ORIGIN, own))
 
     def _built(
-        self, state: Any, front: _Front, graphql: http_graphql.Answers, sql: http_graphql.Answers
+        self,
+        state: Any,
+        front: _Front,
+        graphql: http_graphql.Answers,
+        sql: http_graphql.Answers,
+        cypher: http_graphql.Answers,
     ) -> http_graphql.Front | None:
         from provisa.audit.context import ANONYMOUS_USER
         from provisa.auth import kept_principals
@@ -370,6 +375,7 @@ class _Serving:
             anonymous=ANONYMOUS_USER,
             graphql=graphql,
             sql=sql,
+            cypher=cypher,
             batch_rows=_STREAM_BATCH_ROWS,
             dated=self.facts.dated,
             access_log=self.facts.access_log,
@@ -803,7 +809,7 @@ def _rate_of(raw_request: Request, state: Any) -> tuple[str, int] | None:
 
 #: An answer's headers as the route gives them, on a kept read: JSON, and no cached answer.
 ANSWER_HEADERS = [(b"x-provisa-cache", b"MISS"), (b"content-type", b"application/json")]
-#: The same of ``/data/sql``, whose document goes whole behind its length.
+#: The same of ``/data/sql`` and ``/data/cypher``, whose document goes whole behind its length.
 SQL_ANSWER_HEADERS = [
     (b"x-provisa-cache", b"MISS"),
     (b"content-length", LENGTH),

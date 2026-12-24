@@ -132,6 +132,12 @@ impl Adapter {
         if plan.served.tracer.as_ref().is_some_and(|t| !t.ready()) {
             return Err(Short::Python);
         }
+        if let Some((sessions, schema)) = &plan.served.sessions {
+            // What its session holds is read with the model's: only Python reads it.
+            if !sessions.is_empty(schema, &caller.user_id, SystemTime::now()) {
+                return Err(Short::Python);
+            }
+        }
         if ask.headers.stats() && !plan.served.shows_stats() {
             return Err(Short::Python);
         }
