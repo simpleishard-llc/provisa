@@ -354,12 +354,13 @@ def test_the_id_of_an_untyped_hops_end_is_the_nodes(server, values):
         any_node = "MATCH (n) WHERE n.name IN ['ann', 'bo'] RETURN n.name AS n, id(n) AS i"
         ids = {r["n"]: r["i"] for r in values(server, any_node)}
         for walk in ("(a:Star)-[x]-(b)", "(a:People {id: 2})-[x]->(b)", "(a)-[x]->(b)"):
-            read = f"MATCH {walk} RETURN id(a) AS a, id(b) AS b, labels(a) AS of"
+            read = f"MATCH {walk} RETURN id(a) AS a, id(b) AS b"
             # The role holds catalog_read, so over HTTP a hop of no label and no type reads the
             # catalog's relationships too (REQ-1132); a Bolt home database is the business view.
             read_rows = values(server, read)
-            own = [r for r in read_rows if not any(name.startswith("Meta") for name in r["of"])]
-            assert [(r["a"], r["b"]) for r in own] == [(ids["bo"], ids["ann"])], (walk, read_rows)
+            assert all(type(i) is int for r in read_rows for i in r.values()), read_rows
+            own = [r for r in read_rows if values is _bolt_values or r["a"] in ids.values()]
+            assert own == [{"a": ids["bo"], "b": ids["ann"]}], (walk, read_rows)
     finally:
         assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
 
@@ -528,7 +529,9 @@ def test_a_node_of_a_large_table_is_read_by_its_key_and_registers_no_other(serve
         ids: dict[int, int] = {}
 
         def by_key(key: int) -> None:
-            (row,) = _rows(server, f"MATCH (n:Events) WHERE n.id = {key} RETURN id(n) AS id")
+            # The name too: a key alone is answered by the index, and no row of the table read.
+            read = f"MATCH (n:Events) WHERE n.id = {key} RETURN id(n) AS id, n.name AS name"
+            (row,) = _rows(server, read)
             ids[key] = row["id"]
 
         def by_id(key: int) -> None:
