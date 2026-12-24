@@ -169,7 +169,7 @@ def _sample(key: Key, bound: int) -> str:
 def _distinct(alias: str, key: Key, joined: str, named: str) -> str:
     """How many distinct values of ``alias`` (a side's sample) the rows of ``alias`` and what
     ``joined`` joins to it hold; ``named``: what a key's distinct values are counted under."""
-    values = [f"{alias}.{v}" for v in _values(key)]
+    values = [f"{alias}.{v}" if joined else v for v in _values(key)]
     if len(values) == 1:
         return f"(SELECT COUNT(DISTINCT {values[0]}) FROM {alias}{joined})"
     return (
