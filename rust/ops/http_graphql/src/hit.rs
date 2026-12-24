@@ -11,6 +11,7 @@ use crate::front::{Adapter, Cached, CachedTimes, Encoded, Served};
 use crate::json::{self, Encoding, Kept, Segment};
 use crate::core::{Client, Limits};
 use crate::sending::Sending;
+use crate::stats::provisa_stats;
 
 /// What is written of a long answer before it is sent on.
 const CHUNK: usize = 256 * 1024;
@@ -59,13 +60,15 @@ impl Owed<'_> {
 
 impl Adapter {
     /// The answer `cached` names, when the store keeps it now. Python answers the request when it
-    /// does not, and keeps the answer again.
+    /// does not, and keeps the answer again. `shown`: the answer carries its query stats (REQ-2441).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn hit<C: Client>(
         &self,
         cached: &Cached,
         served: &Served,
         caller: Caller,
         started: Instant,
+        shown: bool,
         limits: &mut Limits<'_, C>,
         sending: &mut Sending<'_>,
     ) -> Result<Read, Short> {
@@ -158,8 +161,17 @@ impl Adapter {
         let closing = sending.text.pop();
         debug_assert_eq!(closing, Some(b'}'));
         let (audit, read) = (owed.1, begun.elapsed());
-        let timings = timings(started, read.saturating_sub(audit), audit, sending.took);
-        sending.text.extend_from_slice(&[b",\"extensions\":{", timings.as_bytes(), b"}}"].concat());
+        sending.text.extend_from_slice(b",\"extensions\":{");
+        let collecting = Instant::now();
+        if shown {
+            // No statement ran: as Python's, they name none.
+            let total = started.elapsed().saturating_sub(sending.took);
+            sending.text.extend_from_slice(provisa_stats(total, &[]).as_bytes());
+            sending.text.push(b',');
+        }
+        let stats = collecting.elapsed();
+        let timings = timings(started, read.saturating_sub(audit), audit, stats, sending.took);
+        sending.text.extend_from_slice(&[timings.as_bytes(), b"}}"].concat());
         Ok(answer)
     }
 }
