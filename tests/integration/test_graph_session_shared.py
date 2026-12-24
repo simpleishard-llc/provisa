@@ -429,10 +429,18 @@ def test_a_sessions_own_node_is_found_and_written_by_its_id(server, rows):
         (made,) = rows(server, "CREATE (s:Scratch {n: 7}) RETURN id(s) AS id, s.n AS n")
         node_id = made["id"]
         assert type(node_id) is int and node_id < 0 and made["n"] == 7
-        for found in (f"id(s) = {node_id}", f"id(s) IN [{node_id}]", f"id(s) IN [{node_id}, 1]"):
+        for found in (
+            f"id(s) = {node_id}",
+            f"id(s) IN [{node_id}]",
+            f"id(s) IN [{node_id}, 999999999]",
+        ):
             read = f"MATCH (s:Scratch) WHERE {found} RETURN id(s) AS id, s.n AS n"
             assert rows(server, read) == [made], found
             assert rows(server, read.replace("(s:Scratch)", "(s)")) == [made], found
+        # With no label, a session's node and a model's are each found by its own number.
+        (bo,) = rows(server, "MATCH (p:People) WHERE p.name = 'bo' RETURN id(p) AS id")
+        both = rows(server, f"MATCH (s) WHERE id(s) IN [{node_id}, {bo['id']}] RETURN id(s) AS id")
+        assert sorted(r["id"] for r in both) == [node_id, bo["id"]]
         (node,) = _rows(server, "MATCH (s:Scratch) RETURN s")
         assert node["s"]["id"] == node_id
         write = (
