@@ -2338,6 +2338,58 @@ release_preflight() {
   fi
 }
 
+# REQ-918 (amended 2026-12-20, ONE DEPLOYMENT KEY OUTSIDE THE VMS): every VM of a slot is given
+# the deployment's master encryption key from Secret Manager (terraform/gcp-saas secrets.tf) as
+# PROVISA_ENCRYPTION_KEY, and a new slot runs on a copy of the active coordinator's control plane,
+# whose vault entries are written under the key its deployment_encryption_key row names. A slot
+# given another key refuses at start (secrets_store.require_the_deployments_key_at_start), so the
+# two are compared here, before the slot is created: the secret's key against the fingerprint the
+# active control plane records. Read-only on both. The key goes from gcloud to python on a pipe and
+# is never printed, in an argument or in a variable; only fingerprints are.
+ENCRYPTION_KEY_SECRET="provisa-encryption-key"
+
+# The fingerprint of the base64 master key on stdin, as the app computes it
+# (provisa/encryption/providers.py master_key_fingerprint): the first 16 hex of SHA-256 over the
+# raw 32 bytes. Anything else on stdin fails, naming what it is not, never what it is.
+key_fingerprint() {
+  python3 -c '
+import base64, binascii, hashlib, sys
+text = sys.stdin.read().strip()
+try:
+    raw = base64.b64decode(text, validate=True)
+except binascii.Error:
+    sys.exit("not base64")
+if len(raw) != 32:
+    sys.exit(f"{len(raw)} bytes, not a 32-byte key")
+print(hashlib.sha256(raw).hexdigest()[:16])
+'
+}
+
+# The secret's key checked against the fingerprint the control plane of $1, the active
+# coordinator, records. Nothing recorded: no secret has been stored, and the slot's first stored
+# secret records the key it is given.
+release_key_matches() {
+  local coordinator="$1" held answer recorded
+  echo "== release: the deployment's encryption key"
+  held="$(gcloud secrets versions access latest --secret="$ENCRYPTION_KEY_SECRET" --project="$PROJECT" | key_fingerprint)" \
+    || { echo "release: Secret Manager secret $ENCRYPTION_KEY_SECRET holds no 32-byte base64 key: set it to the deployment's key before the slot is created (docs/ops/release-deploy.md, \"The deployment's encryption key\")" >&2; exit 1; }
+  cat > "$STAGE/key_fingerprint.sql" <<'SQL'
+SELECT 'fingerprint=' || fingerprint AS recorded FROM public.deployment_encryption_key WHERE key_id = 'master';
+SQL
+  answer="$(NODE="$coordinator" run_sql "$STAGE/key_fingerprint.sql" key-fingerprint | tr -d '\r')" \
+    || { echo "release: the control plane on $coordinator did not answer which key it records" >&2; exit 1; }
+  recorded="$(sed -n 's/^ *fingerprint=\([0-9a-f]*\) *$/\1/p' <<<"$answer")"
+  if [ -z "$recorded" ]; then
+    echo "   encryption key: fingerprint $held; the control plane on $coordinator records none yet"
+    return 0
+  fi
+  if [ "$held" != "$recorded" ]; then
+    echo "release: the key in Secret Manager secret $ENCRYPTION_KEY_SECRET (fingerprint $held) is not the one the control plane on $coordinator records (fingerprint $recorded): the slot's VMs would refuse to start. Set the secret to the recorded key (docs/ops/release-deploy.md, \"The deployment's encryption key\"); nothing was created" >&2
+    exit 1
+  fi
+  echo "   encryption key: fingerprint $held, the one the control plane on $coordinator records"
+}
+
 # A new release's record, or the record of the release in flight, which this run goes on with.
 release_begin() {
   if [ "$TAG" = "$RELEASE_TAG" ] && [ "$PHASE" != finished ]; then
@@ -2659,6 +2711,7 @@ case "$TARGET" in
     # before every verify has passed; no delete before the rollback window has passed.
     release_preflight; release_begin
     phase_reached closed || wake_and_hold "$(slot_coordinator "$OLD_SLOT")"
+    phase_reached created || release_key_matches "$(slot_coordinator "$OLD_SLOT")"
     NODE="$(slot_coordinator "$SLOT")" SANDBOX_NODE="$(slot_sandbox "$SLOT")"
     release_create; release_configure; release_verify; release_cutover; release_verify_live; release_record
     release_wait_window

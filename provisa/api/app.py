@@ -1887,6 +1887,13 @@ async def _load_and_build(
     _apply_server_and_engine_config(
         raw_config, connect_engine=not engine_deferred, provision_engine=apply
     )
+    # REQ-918 (amended 2026-12-20): a process without the deployment's encryption key refuses here,
+    # at start, not at its first secret. After the server config: the encryption provider it
+    # configures decides whether secrets are written under the host-held key at all.
+    from provisa.core.secrets_store import require_the_deployments_key_at_start
+
+    assert state.admin_db is not None  # bound by _init_control_planes
+    await require_the_deployments_key_at_start(state.admin_db)
 
     _mark("engine-connect")
 
