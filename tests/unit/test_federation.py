@@ -79,7 +79,7 @@ class TestFederationConfig:
         cfg = FederationConfig()
         assert cfg.enabled is False
         assert cfg.subgraph_name == "provisa"
-        assert cfg.role is None
+        assert cfg.sdl_role is None
 
     def test_disabled_by_default(self):
         """Federation features absent when federation.enabled is false."""

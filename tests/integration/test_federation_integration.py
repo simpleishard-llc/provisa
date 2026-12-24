@@ -159,7 +159,7 @@ def provisa(postgres, tmp_path_factory):
     unrestricted = ["org_admin", _PUBLISHER, _AUDITOR]
     cfg = {
         "federation_engine": "pg",
-        "naming": {"domain_prefix": False, "rules": []},
+        "naming": {"convention": "snake", "domain_prefix": False, "rules": []},
         "cache": {"enabled": False},
         "domains": [{"id": "sales", "description": "Apollo subgraph e2e"}],
         # org_admin is the reserved administrative role (REQ-1349): not declared.
