@@ -233,6 +233,8 @@ _KNOWN_NODES = (
 )  # fmt: skip
 #: Calls of a function known by its name only, or whose value is of the relation it stands in.
 _CALLS_BY_NAME = (exp.Anonymous, exp.AnonymousAggFunc, exp.Columns)
+#: What DuckDB reads the items before one by: ``alias.x`` is the item named ``x``.
+_ITEMS = "alias"
 #: The name an engine gives the later of two columns of one name: it, with a number.
 _RENUMBERED = re.compile(r"[_:]\d+$")
 
@@ -273,12 +275,15 @@ class _Output:
 class _Relation:
     """The columns of what a SELECT reads from, and what each derives from. ``ordered``: they are
     in the order the engine has them. ``table_id``: of a registered table or view.
-    ``computing``: a recursive query's own rows, before what they derive from is found."""
+    ``computing``: a recursive query's own rows, before what they derive from is found.
+    ``renamed``: the columns of a registered table that a column list names anew, by the names they
+    had, which the build reads them by too where no relation beside them has one of that name."""
 
     outputs: tuple[_Output, ...]
     ordered: bool = True
     table_id: int | None = None
     computing: bool = False
+    renamed: tuple[_Output, ...] = ()
 
     @property
     def everything(self) -> Lineage:
@@ -303,7 +308,7 @@ class _Relation:
             if keys.count(key) > 1 or any(o.any_name for o in loose):
                 return self.everything, sure
         if not sure:
-            named += loose
+            named += loose + [o for o in self.renamed if _key(o.name) == _key(name)]
         return (_NOTHING.union(*(o.lineage for o in named)) if named else None), sure
 
     def of(self, *names: str) -> Lineage:
@@ -593,8 +598,14 @@ class _Lineage:
         if not found.told or len(names) > len(found.outputs):
             every = found.everything
             return _Relation((*(_Output(n, every) for n in names), *_open(every).outputs))
-        given = [_Output(n, o.lineage) for n, o in zip(names, found.outputs)]
-        return _Relation((*given, *found.outputs[len(names) :]))
+        listed = found.outputs[: len(names)]
+        given = [_Output(n, o.lineage) for n, o in zip(names, listed)]
+        renamed = [
+            _Output(name, o.lineage, certain=False)
+            for o in (listed if found.table_id is not None else ())
+            for name in {o.name, *(c for t, c in o.lineage if t == found.table_id)}
+        ]
+        return _Relation((*given, *found.outputs[len(names) :]), renamed=tuple(renamed))
 
     def _relation(
         self,
@@ -718,6 +729,8 @@ class _Lineage:
                         held, sure = self._find(relation, exp.Column(this=read.copy()))
                     found |= relation.everything if held is None else held
                     settled = settled or sure
+            if len(parts) == 2 and _key(parts[0].name) == _ITEMS:
+                found |= around.named.get(_key(parts[1].name)) or _NOTHING
             if settled and around.sure:
                 break
         if placed:
@@ -750,8 +763,7 @@ class _Lineage:
             # An item before it by that name, which some engines read before they look around.
             item = None if here else around.named.get(key)
             found |= item or _NOTHING
-            read = item is not None or (bool(rows) and key not in around.named)
-            placed = placed or here or read
+            placed = placed or here or (bool(rows) and key not in around.named)
         return frozenset(found) if placed else frozenset(found) | self._unplaced(scope)
 
     # --- expressions ---

@@ -16,6 +16,7 @@ inputs find the one column. Built and read through the pipeline, on DuckDB and P
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import duckdb
@@ -25,6 +26,7 @@ from sqlglot import exp
 
 import provisa.api.app as app_mod
 from provisa.codesource.columns_fold import _INPUT
+from provisa.compiler import stage2
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext, as_rule
@@ -615,11 +617,30 @@ _D_OF_O = "FROM s.dept d WHERE d.id = o.key"
         f"SELECT o.key AS id, (SELECT max(q.k) FROM (SELECT d.title AS note, upper(note) AS k {_D_OF_O}) q) AS a FROM s.other o",
         "SELECT o.key AS id, q.k AS a FROM s.other o, LATERAL (SELECT d.title AS note, note AS k "
         "FROM (SELECT * FROM s.dept) d WHERE d.id = o.key) q",
+        "SELECT o.key AS id, q.k AS a FROM s.other o JOIN s.other alias ON alias.key = o.key, "
+        f"LATERAL (SELECT d.title AS note, alias.note AS k {_D_OF_O}) q",
     ],
 )  # fmt: skip
 async def test_a_name_an_item_before_it_has_is_read_as_that_item_too(
     engine, monkeypatch, definition
 ):
+    ids = await _derives_from_title(engine, monkeypatch, "no alias", definition)
+    assert ids == [(1,), (2,)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "SELECT y.id, (SELECT title FROM s.dept w(t, r, l) WHERE t = y.id) AS a "
+        "FROM (SELECT key AS id, note AS title FROM s.other) y",
+        "SELECT y.id, q.k AS a FROM (SELECT key AS id, note AS title FROM s.other) y, "
+        "LATERAL (SELECT title AS k FROM s.dept w(t, r, l) WHERE t = y.id) q",
+        "SELECT q.id, q.k AS a FROM LATERAL (SELECT t AS id, t::text AS title, title AS k "
+        "FROM s.dept w(t, region, l)) q",
+    ],
+)
+async def test_a_column_named_anew_is_read_by_the_name_it_had(engine, monkeypatch, definition):
     ids = await _derives_from_title(engine, monkeypatch, "no alias", definition)
     assert ids == [(1,), (2,)]
 
@@ -674,7 +695,8 @@ def test_what_is_not_placed_derives_from_everything_in_sight(said):
 @pytest.mark.parametrize(
     "definition, derived",
     [
-        ("SELECT (SELECT max(title) FROM s.dept) AS b, b AS a FROM s.other", {(1, "title")}),
+        ("SELECT (SELECT max(title) FROM s.dept) AS b, b AS a FROM s.other",
+         {(1, "title"), (2, "key"), (2, "note")}),
         ("SELECT o.key, q.a FROM s.other o, LATERAL (SELECT (SELECT max(title) FROM s.dept) "
          "AS note, note AS a) q", {(1, "title"), (2, "note")}),
         ("SELECT upper(note) AS note, note AS a FROM s.other", {(2, "note")}),
@@ -748,6 +770,29 @@ async def test_rows_not_told_whose_they_are_are_refused_a_reader_with_rules(engi
     assert await view.read(run, stored) == [("raw-title",), ("two-title",)]
     with pytest.raises(PermissionError, match="V003"):
         await view.read(run, stored, masked=("region",))
+
+
+@pytest.mark.parametrize(
+    "joined, held",
+    [
+        ("s.other o ON true", "label"),
+        ("s.other o ON true JOIN s.wider w ON true", None),
+        ("s.other o JOIN s.wider w ON true ON true", None),
+    ],
+)
+def test_a_star_beside_a_column_gives_the_columns_of_every_table_joined(monkeypatch, joined, held):
+    """The output named as another column a star gives is not taken for the column it holds."""
+    columns = {1: ("id", "title"), 2: ("key", "note"), 3: ("a", "label")}
+    for name, does in {
+        "stored_view_names": lambda _gov, table_id: {c: c for c in columns[table_id]},
+        "stored_view_column": lambda _gov, _table_id, column: column.name,
+        "rule_column": lambda _gov, _table_id, column: column,
+        "view_table_ids": lambda _table_map, _views: {},
+    }.items():
+        monkeypatch.setattr(stage2, name, does)
+    gov = SimpleNamespace(table_map={"s.dept": 1, "s.other": 2, "s.wider": 3})
+    definition = f"SELECT *, d.title AS label FROM s.dept d JOIN {joined}"
+    assert transform_view_rules.stored_beside(definition, 1, "title", gov, {}, {}) == held
 
 
 @pytest.mark.parametrize("beside", ["SELECT * FROM s.wider", "SELECT * EXCLUDE (c) FROM s.wider"])
