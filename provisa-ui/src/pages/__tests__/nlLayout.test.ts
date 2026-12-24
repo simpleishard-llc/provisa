@@ -33,7 +33,10 @@ describe("the Ask your data page's layout", () => {
   });
 
   it("gives the queries card the height of what it holds, on a page that scrolls", () => {
-    expect(rule(".nl-queries > .result-panel")).toMatch(/flex:\s*none/);
+    // The shared panel's body fills a fixed height (flex-basis 0), which here is none at all.
+    expect(css).toMatch(
+      /\.nl-queries > \.result-panel,\s*\.nl-queries \.result-panel__body \{\s*flex: none;/,
+    );
   });
 
   it("scrolls a long result inside its card", () => {

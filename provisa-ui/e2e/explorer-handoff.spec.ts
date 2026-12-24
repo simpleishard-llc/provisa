@@ -46,6 +46,8 @@ async function openFromNl(page: Page, target: "grpc" | "openapi", query: string)
   // Each language is a tab (REQ-2427); this one is ready though another may be the one open.
   await expect(page.getByTestId(`nl-tab-state-${target}`)).toHaveAttribute("data-state", "ready");
   await page.getByTestId(`nl-tab-${target}`).click();
+  // The query is on screen in the open tab, not only in the page: its line is within the card.
+  await expect(page.getByTestId(`nl-branch-panel-${target}`)).toBeInViewport();
   await page.getByTestId(`nl-open-button-${target}`).click();
 }
 

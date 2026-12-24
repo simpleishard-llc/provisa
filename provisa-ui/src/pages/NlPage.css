@@ -67,9 +67,12 @@
 .nl-queries {
   overflow: hidden;
 }
-/* On this scrolling page the panel is as tall as what it holds. */
-.nl-queries > .result-panel {
+/* On this scrolling page the panel and its body are as tall as what they hold. */
+.nl-queries > .result-panel,
+.nl-queries .result-panel__body {
   flex: none;
+}
+.nl-queries > .result-panel {
   background: transparent;
 }
 .nl-queries .result-panel__strip {
