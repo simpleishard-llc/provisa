@@ -287,6 +287,7 @@ async def _cypher_write(p, _sql, _graphql, cypher):
         catalog=meta.catalog_name,
         props=columns,
     )
+    label_map = _label_map(node)
     plans = []
 
     async def _planned(plan, _state):
@@ -294,11 +295,11 @@ async def _cypher_write(p, _sql, _graphql, cypher):
         return SimpleNamespace(column_names=[], rows=[], rowcount=1)
 
     async def _write(statement, bound):
-        done = await governed_statement(statement, bound, "analyst", p.state)
+        done = await governed_statement(statement, bound, "analyst", p.state, label_map)
         return done.column_names, done.rows, done.rowcount
 
     p.execute(_planned)
-    translator = WriteTranslator(_label_map(node))
+    translator = WriteTranslator(label_map)
     await written(parse_cypher_write(cypher), translator, {}, AsyncMock(), _write)
     (plan,) = plans
     return plan

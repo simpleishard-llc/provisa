@@ -42,7 +42,7 @@ pub use crate::core::{
 };
 #[cfg(unix)]
 pub use front::{
-    Adapter, Answers, Cached, CachedTimes, Field, Front, LogLine, Org, Piece, Rate, Reads, Secured, Seen, Served,
+    Adapter, Answers, Cached, CachedTimes, Encoded, Field, Front, LogLine, Org, Piece, Rate, Reads, Secured, Seen, Served,
     Statement, Tracer, Written, RATE_WINDOW_S,
 };
 #[cfg(unix)]

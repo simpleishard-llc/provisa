@@ -246,7 +246,7 @@ class _Serving:
     ) -> bool:
         """Keep a read decided under ``observed.generation``, unless something has moved since.
         ``read``: the variables it binds and its fields, or of one the response cache answers,
-        that cache, the key and the fields' names and records."""
+        that cache, the key and what its front keeps such a read by (``Begun.hit_keeper``)."""
         from provisa.auth.wiring import resolve_default_org_id
 
         front = _Front(observed.generation, resolve_default_org_id(state.config), role is not None)
@@ -267,7 +267,7 @@ class _Serving:
             epochs = kept_reads.epochs(observed.generation)
             org.publish(epochs)
             asked = observed.asked
-            keep = org.keep if observed.hit is None else org.keep_cached
+            keep = org.keep if observed.hit is None else observed.hit_keeper(org)
             return keep(
                 self.adapter,
                 asked.path,
@@ -314,7 +314,7 @@ class _Serving:
         return http_graphql.Answers(
             timeout_s=request_timeout_for(transport),
             headers=self._headers_of(state, path, answer),
-            hit=self._headers_of(state, path, _hit_headers(_AGE)) if graphql else None,
+            hit=self._headers_of(state, path, hit_headers(_AGE, None if graphql else LENGTH)),
             warned=self._headers_of(state, path, answer, warned=_WARNED),
         )
 
@@ -572,6 +572,10 @@ class Begun:
     records: list[AuditRecord]
     hit: Any = None  # cache.store.CachedResult, when the response cache answered
 
+    def hit_keeper(self, org: http_graphql.Org) -> Callable[..., bool]:
+        """What of ``org`` keeps a read of this front that the response cache answers."""
+        return org.keep_cached
+
     def give(
         self,
         serving: _Serving,
@@ -693,7 +697,7 @@ class Observed(Begun):
         headers = [(k.lower(), v) for k, v in response.raw_headers]
         # How old the answer is, it said as it was found.
         age = dict(headers).get(b"x-provisa-cache-age", b"")
-        if headers != (ANSWER_HEADERS if self.hit is None else _hit_headers(age)):
+        if headers != (ANSWER_HEADERS if self.hit is None else hit_headers(age)):
             raise kept_reads.Pythons(f"its answer's headers are {headers}")
         principal = decided.role_id if self.secured else None
         if serving.settled(org_id, self.asked, principal):
@@ -703,7 +707,6 @@ class Observed(Begun):
             [f.plan for f in self.fields],
             cached=self.hit is not None,
             transport="graphql",
-            whole=False,
         )
         with refuse_from_now(serving, self, org_id, principal):
             if self.hit is not None:
@@ -759,16 +762,20 @@ class Observed(Begun):
         governed for the role, and every value given."""
         from provisa.api.json_response import dumps
 
-        store = state.response_cache_store
-        answers = None if store.url is None else serving.answers(store.url)
-        if answers is None:
-            raise kept_reads.Pythons("only Python reads the response cache's store")
         return (
-            answers,
-            store.entry_key(self.hit.key, self.hit.tenant_id),
+            *held_at(serving, state, self.hit),
             [dumps(f.compiled.root_field) + b":" for f in self.fields],
             [kept_reads.owed(record) for record in self.records[:-1]],
         )
+
+
+def held_at(serving: _Serving, state: Any, hit: Any) -> tuple[redis.Store, str]:
+    """The response cache's store as the adapter reads it, and the key ``hit`` is held at there."""
+    store = state.response_cache_store
+    answers = None if store.url is None else serving.answers(store.url)
+    if answers is None:
+        raise kept_reads.Pythons("only Python reads the response cache's store")
+    return answers, store.entry_key(hit.key, hit.tenant_id)
 
 
 def _rate_of(raw_request: Request, state: Any) -> tuple[str, int] | None:
@@ -799,11 +806,13 @@ SQL_ANSWER_HEADERS = [
 ]
 
 
-def _hit_headers(age: bytes) -> list[tuple[bytes, bytes]]:
-    """Those of an answer the response cache gave, ``age`` seconds old."""
+def hit_headers(age: bytes, length: bytes | None = None) -> list[tuple[bytes, bytes]]:
+    """Those of an answer the response cache gave, ``age`` seconds old; ``length``: a document's
+    that goes whole behind it."""
     return [
         (b"x-provisa-cache", b"HIT"),
         (b"x-provisa-cache-age", age),
+        *([] if length is None else [(b"content-length", length)]),
         (b"content-type", b"application/json"),
     ]
 

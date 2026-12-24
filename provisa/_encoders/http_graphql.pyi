@@ -248,6 +248,27 @@ class Org:
         does not. ``names`` and ``records``: each root field's ``"name":`` and AuditRecord, as
         ``Field``'s. The rest, and what is returned, as ``keep``'s."""
 
+    def keep_encoded(
+        self,
+        adapter: Adapter,
+        path: str,
+        headers: _Headers,
+        body: bytes,
+        role: str | None,
+        answers: Store,
+        entry: str,
+        field: str,
+        *,
+        epochs: Epochs,
+        role_limit_ms: int | None,
+        rate: tuple[str, int] | None,
+        record: object | None,
+        queue: Queue,
+        trace: object | None,
+    ) -> bool:
+        """``keep_cached`` for a SQL read: its answer is the one kept encoded as ``field`` beside
+        ``entry`` (provisa/cache/encoded.py), its rows, columns and types with the fact ``rows``."""
+
     def __len__(self) -> int: ...
 
 @final
@@ -276,12 +297,11 @@ class Rates:
 @final
 class Answers:
     """How one front's requests are answered: the seconds each may take, and the headers of its
-    answers, of one the response cache gave (None: it keeps no such read), and of one that says
-    something of itself. An answer whose headers state its ``length`` goes whole behind it; any
+    answers, of one the response cache gave, and of one that says something of itself. An answer whose headers state its ``length`` goes whole behind it; any
     other goes in chunks."""
 
     def __new__(
-        cls, *, timeout_s: float, headers: _Written, hit: _Written | None, warned: _Written
+        cls, *, timeout_s: float, headers: _Written, hit: _Written, warned: _Written
     ) -> Answers: ...
 
 class Front:

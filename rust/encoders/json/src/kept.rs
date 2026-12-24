@@ -13,7 +13,7 @@ use pyo3::prelude::*;
 use crate::convert::Mode;
 use crate::field::FieldWriter;
 use crate::nest::{Batch, Col};
-use crate::pgraw::{without_python, PgRead};
+use crate::pgraw::PgRead;
 use crate::pyval::Error;
 pub use crate::pyval::P as Plain;
 pub use crate::rows::Kind;
@@ -50,8 +50,7 @@ pub struct KeptField {
 /// Why rows were not written.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Unwritten {
-    /// The result is not as the plan's own was, or holds a value only Python reads: nothing of
-    /// these rows is written.
+    /// The result is not as the plan's own was: nothing of these rows is written.
     Python,
     /// Python refuses them too, in these words.
     Refused(String),
@@ -167,21 +166,19 @@ impl KeptWriter {
         !self.field.json.is_empty() && self.field.json.iter().map(long).sum::<usize>() > LONG_JSON
     }
 
-    /// Writes the next rows to `out`, at least those of every root object they complete. `python`:
-    /// the GIL may be taken for a value only Python reads, which is otherwise `Unwritten::Python`
-    /// with nothing taken in.
-    pub fn push(&mut self, rows: &Arc<RawResult>, python: bool, out: &mut Vec<u8>) -> Result<(), Unwritten> {
+    /// Writes the next rows to `out`, at least those of every root object they complete.
+    pub fn push(&mut self, rows: &Arc<RawResult>, out: &mut Vec<u8>) -> Result<(), Unwritten> {
         let count = self.field.fits(rows)?;
         if count == 0 {
             return Ok(());
         }
         match &mut self.state {
             State::Rows(writer) => {
-                let batches = self.field.read(std::slice::from_ref(rows), self.zone.as_deref(), python)?;
+                let batches = self.field.read(std::slice::from_ref(rows), self.zone.as_deref())?;
                 out.append(&mut writer.push(&batches)?);
             }
             State::One(writer, held) => {
-                let batches = self.field.read(std::slice::from_ref(rows), self.zone.as_deref(), python)?;
+                let batches = self.field.read(std::slice::from_ref(rows), self.zone.as_deref())?;
                 held.append(&mut writer.push(&batches)?);
             }
             State::Aggregate(held) => held.push(rows.clone()),
@@ -202,7 +199,7 @@ impl KeptWriter {
     }
 
     /// Writes what is left, once every row has been pushed.
-    pub fn finish(&mut self, python: bool, out: &mut Vec<u8>) -> Result<KeptRows, Unwritten> {
+    pub fn finish(&mut self, out: &mut Vec<u8>) -> Result<KeptRows, Unwritten> {
         match &mut self.state {
             State::Rows(writer) => {
                 let (mut tail, written) = writer.finish()?;
@@ -224,7 +221,7 @@ impl KeptWriter {
                 let batches = if held.is_empty() {
                     Source::Rows(std::mem::take(&mut self.values)).prepare(&self.field.spec)?
                 } else {
-                    self.field.read(held, self.zone.as_deref(), python)?
+                    self.field.read(held, self.zone.as_deref())?
                 };
                 out.append(&mut surfaces::graphql_aggregate(&batches, &self.field.spec, alias)?);
                 Ok(KeptRows::default())
@@ -247,13 +244,9 @@ impl KeptField {
     }
 
     /// The cells of `rows`, which hold them for as long as the batches are used.
-    fn read(&self, rows: &[Arc<RawResult>], zone: Option<&str>, python: bool) -> Result<Vec<Batch>, Unwritten> {
+    fn read(&self, rows: &[Arc<RawResult>], zone: Option<&str>) -> Result<Vec<Batch>, Unwritten> {
         let kinds = self.columns.iter().map(|(_, kind)| kind.clone()).collect();
         let read = PgRead::of(rows.iter().map(|r| &**r), zone, kinds).map_err(|_| Unwritten::Python)?;
-        let cells = || Source::Pg(read).prepare(&self.spec);
-        if python {
-            return Ok(cells()?);
-        }
-        without_python(cells).map_err(|_| Unwritten::Python)
+        Ok(Source::Pg(read).prepare(&self.spec)?)
     }
 }

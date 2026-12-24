@@ -14,19 +14,22 @@ Deserializes JSON columns from raw rows into typed Node, Edge, and Path objects.
 Groups path rows sharing the same _path_id into a single Path per group.
 """
 
-# Requirements: REQ-349, REQ-350, REQ-394
+# Requirements: REQ-349, REQ-350, REQ-394, REQ-778
 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
-from collections.abc import Callable
+import math
+from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, TypeVar
 
 from sqlalchemy import bindparam, select, update
 from sqlalchemy.exc import IntegrityError
 
 from provisa.core.ir_types import CalendarText, infinity_of
+from provisa.core.numeric_type import FLOAT_SPECIALS
 from provisa.core.schema_org import node_ids, rel_ids
 from provisa.gql.translator_types import CUT_COLUMN, GraphVarKind, PathDepthExceeded
 
@@ -460,12 +463,13 @@ def _assemble_with_paths(
 
 
 def _walk_for_nodes(
-    v: Any, out: dict[str, tuple[str, dict]], kept_labels: frozenset[str] = frozenset()
+    v: Any, out: dict[str, tuple[str, dict]], overlaid_labels: frozenset[str] = frozenset()
 ) -> None:
     """Recursively collect node dicts from serialized graph output.
 
     A node dict has 'id' (composite string label|pk), 'label', 'properties',
-    and no 'startNode' key. One of a label in ``kept_labels`` is not collected.
+    and no 'startNode' key. One of a label in ``overlaid_labels`` is collected by its identity
+    alone: the label and properties it was read with are a graph session's.
     """
     if isinstance(v, dict):
         if (
@@ -475,19 +479,21 @@ def _walk_for_nodes(
             and "startNode" not in v
             and isinstance(v["id"], str)
             and "|" in v["id"]
-            and v["label"] not in kept_labels
         ):
-            out[v["id"]] = (v["label"], v.get("properties") or {})
+            if v["label"] not in overlaid_labels:
+                out[v["id"]] = (v["label"], v.get("properties") or {})
+            else:
+                out.setdefault(v["id"], (v["id"].partition("|")[0], {}))
         if "startNode" in v:
-            _walk_for_nodes(v["startNode"], out, kept_labels)
+            _walk_for_nodes(v["startNode"], out, overlaid_labels)
         if "endNode" in v:
-            _walk_for_nodes(v["endNode"], out, kept_labels)
+            _walk_for_nodes(v["endNode"], out, overlaid_labels)
         for val in v.values():
             if isinstance(val, (dict, list)):
-                _walk_for_nodes(val, out, kept_labels)
+                _walk_for_nodes(val, out, overlaid_labels)
     elif isinstance(v, list):
         for item in v:
-            _walk_for_nodes(item, out, kept_labels)
+            _walk_for_nodes(item, out, overlaid_labels)
 
 
 def _apply_id_map(v: Any, id_map: dict[str, int]) -> Any:
@@ -520,32 +526,27 @@ def _apply_id_map(v: Any, id_map: dict[str, int]) -> Any:
 def _walk_for_edges(
     v: Any,
     out: dict[str, tuple[str, dict]],
-    kept_types: frozenset[str] = frozenset(),
-    kept_labels: frozenset[str] = frozenset(),
+    overlaid_types: frozenset[str] = frozenset(),
 ) -> None:
     """Recursively collect edge dicts from serialized graph output.
 
     An edge dict has 'identity' (composite string "Type:startPk-endPk"), 'type',
-    and 'startNode'. One of a type in ``kept_types``, or ending on a node of a label in
-    ``kept_labels``, is not collected.
+    and 'startNode'. One of a type in ``overlaid_types`` is collected by its identity alone: its
+    properties may be a graph session's.
     """
     if isinstance(v, dict):
-        if (
-            "identity" in v
-            and "type" in v
-            and "startNode" in v
-            and isinstance(v["identity"], str)
-            and str(v.get("type", "")) not in kept_types
-            and _end_label(v, "startNode") not in kept_labels
-            and _end_label(v, "endNode") not in kept_labels
-        ):
-            out[v["identity"]] = (str(v.get("type", "")), v.get("properties") or {})
+        if "identity" in v and "type" in v and "startNode" in v and isinstance(v["identity"], str):
+            kind = str(v.get("type", ""))
+            if kind not in overlaid_types:
+                out[v["identity"]] = (kind, v.get("properties") or {})
+            else:
+                out.setdefault(v["identity"], (kind, {}))
         for val in v.values():
             if isinstance(val, (dict, list)):
-                _walk_for_edges(val, out, kept_types, kept_labels)
+                _walk_for_edges(val, out, overlaid_types)
     elif isinstance(v, list):
         for item in v:
-            _walk_for_edges(item, out, kept_types, kept_labels)
+            _walk_for_edges(item, out, overlaid_types)
 
 
 def _apply_rel_id_map(v: Any, rel_map: dict[str, int]) -> Any:
@@ -635,24 +636,19 @@ async def _register_ids(
     return {cid: row[0] for cid, row in held.items()}
 
 
-def _end_label(edge: dict, end: str) -> Any:
-    node = edge.get(end)
-    return node.get("label") if isinstance(node, dict) else None
-
-
 async def register_rel_ids(
     serializable_rows: list[dict],
     model_db: Any,
     *,
-    kept_types: frozenset[str] = frozenset(),
-    kept_labels: frozenset[str] = frozenset(),
+    overlaid_types: frozenset[str] = frozenset(),
 ) -> None:
     """Register all graph relationships in rel_ids; replace composite edge identities with ints.
 
     Mutates serializable_rows in place.  No-op if model_db is None or no edges found.
-    Mirrors register_node_ids so relationships get durable IDs the same way nodes do. A
-    relationship of a type in ``kept_types``, or ending on a node of a label in ``kept_labels``,
-    keeps its identity: a graph session's own (REQ-2176), never registered.
+    Mirrors register_node_ids so relationships get durable IDs the same way nodes do. A graph
+    session's own relationship (REQ-2176) has its number already (``seam.identified``); one of a
+    type in ``overlaid_types``, which the session holds relationships of too, is registered by
+    its identity alone.
     """
     if model_db is None:
         return
@@ -660,7 +656,7 @@ async def register_rel_ids(
     edges: dict[str, tuple[str, dict]] = {}
     for row in serializable_rows:
         for v in row.values():
-            _walk_for_edges(v, edges, kept_types, kept_labels)
+            _walk_for_edges(v, edges, overlaid_types)
 
     if not edges:
         return
@@ -671,13 +667,14 @@ async def register_rel_ids(
 
 
 async def register_node_ids(  # REQ-394
-    serializable_rows: list[dict], model_db: Any, *, kept_labels: frozenset[str] = frozenset()
+    serializable_rows: list[dict], model_db: Any, *, overlaid_labels: frozenset[str] = frozenset()
 ) -> None:
     """Register all graph nodes in node_ids; replace composite string IDs with integers.
 
-    Mutates serializable_rows in place.  No-op if model_db is None or no nodes found. A node of
-    a label in ``kept_labels`` keeps its identity: a label a graph session overlays reads the
-    session's own nodes (REQ-2176), never registered.
+    Mutates serializable_rows in place.  No-op if model_db is None or no nodes found. A graph
+    session's own node (REQ-2176) has its number already (``seam.identified``); a model node of a
+    label in ``overlaid_labels``, which the session tags or gives properties, is registered by its
+    identity alone, never with what the session holds of it.
     """
     if model_db is None:
         return
@@ -685,7 +682,7 @@ async def register_node_ids(  # REQ-394
     nodes: dict[str, tuple[str, dict]] = {}
     for row in serializable_rows:
         for v in row.values():
-            _walk_for_nodes(v, nodes, kept_labels)
+            _walk_for_nodes(v, nodes, overlaid_labels)
 
     if not nodes:
         return
@@ -693,6 +690,74 @@ async def register_node_ids(  # REQ-394
     id_map = await _register_ids(model_db, node_ids, "label", nodes)
     for i, row in enumerate(serializable_rows):
         serializable_rows[i] = {k: _apply_id_map(v, id_map) for k, v in row.items()}
+
+
+@dataclass(frozen=True)
+class NumberTexts:  # REQ-778
+    """Where a text of an answer is a number: an engine writes a number JSON cannot carry, inside
+    JSON it builds, as a string (REQ-1908), which only the registered type tells from a text.
+    ``columns``: the answer's columns that are arrays of decimals. ``nodes`` and ``edges``: the
+    number properties of each node label and of each junction table's relationships; a label not
+    among them has none."""
+
+    columns: frozenset[str] = frozenset()
+    nodes: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    edges: Mapping[str, frozenset[str]] = field(default_factory=dict)
+
+
+def non_finite(rows: list[dict], texts: NumberTexts) -> tuple[str, str] | None:
+    """The first column of ``rows`` holding Infinity or NaN anywhere in its value, and which it is
+    (REQ-778): JSON has neither. ``texts``: where a text is a number. Read before
+    ``to_serializable``, which writes a decimal as text."""
+
+    def _held(properties: dict[str, Any], numbers: Collection[str]) -> str | None:
+        return next(
+            (v for v in (_in(p, name in numbers) for name, p in properties.items()) if v), None
+        )
+
+    def _in(value: Any, number: bool) -> str | None:
+        if isinstance(value, float):
+            if math.isfinite(value):
+                return None
+            return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
+        if isinstance(value, Decimal):
+            if value.is_finite():
+                return None
+            return "NaN" if value.is_nan() else ("Infinity" if value > 0 else "-Infinity")
+        if isinstance(value, str):
+            # Compared, never read as a number: PostgreSQL's money is a number type whose text is
+            # its currency's ("$1,234.50").
+            return value if number and value in FLOAT_SPECIALS else None
+        if isinstance(value, Node):
+            return _held(value.properties, texts.nodes.get(value.label, ()))
+        if isinstance(value, Edge):
+            of_edge = texts.edges.get(value.junction_table or "", ())
+            return (
+                _held(value.properties, of_edge)
+                or _in(value.start_node, False)
+                or _in(value.end_node, False)
+            )
+        if isinstance(value, Path):
+            held: Iterable[Any] = (*value.nodes, *value.edges)
+        elif isinstance(value, dict):
+            held = value.values()
+        elif isinstance(value, (list, tuple)):
+            held = value
+        else:
+            return None
+        return next((v for v in (_in(each, number) for each in held) if v is not None), None)
+
+    for row in rows:
+        for column, value in row.items():
+            found = _in(value, column in texts.columns)
+            if found is not None:
+                return column, found
+    return None
+
+
+def non_finite_message(column: str, value: str) -> str:  # REQ-778
+    """What a refusal of an answer holding :func:`non_finite` says, on every Cypher HTTP surface."""
+    return f"The answer holds a number JSON cannot carry: {column} is {value}"
 
 
 def to_serializable(obj: Any, *, keep_values: bool = False) -> Any:  # REQ-349, REQ-350

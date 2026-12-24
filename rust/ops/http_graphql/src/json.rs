@@ -194,6 +194,43 @@ pub fn kept(meta: &[u8]) -> Option<Kept<'_>> {
     Some(Kept { at: named("cached_at")?.parse().ok()?, reads: items(all)?, all })
 }
 
+/// A SQL answer as the response cache keeps it encoded (provisa/cache/encoded.py, `pack`).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Encoding<'a> {
+    /// How many rows it answers with.
+    pub rows: u64,
+    /// The JSON of its rows, its columns and their types.
+    pub parts: [&'a [u8]; 3],
+}
+
+/// What Python kept encoded: a header behind its length, then the parts. None for one that says
+/// something of itself, or for anything Python does not write for a SQL answer.
+pub fn encoded(data: &[u8]) -> Option<Encoding<'_>> {
+    let (size, data) = data.split_first_chunk::<4>()?;
+    let (header, data) = data.split_at_checked(u32::from_be_bytes(*size) as usize)?;
+    let object = |text| {
+        let mut at = Reader { text, at: 0 };
+        let held = at.object(0)?;
+        at.end()?;
+        Some(held)
+    };
+    let (mut lengths, mut rows) = (None, None);
+    for (name, value) in object(std::str::from_utf8(header).ok()?)? {
+        match &*name {
+            "lengths" => lengths = Some(items(value)?),
+            "facts" => rows = object(value)?.iter().find(|(name, _)| name == "rows").and_then(|(_, n)| n.parse().ok()),
+            "warnings" if items(value)?.is_empty() => {}
+            _ => return None,
+        }
+    }
+    let lengths: [&str; 3] = lengths?.try_into().ok()?;
+    let (mut parts, mut rest) = ([&b""[..]; 3], data);
+    for (part, length) in parts.iter_mut().zip(lengths) {
+        (*part, rest) = rest.split_at_checked(length.parse().ok()?)?;
+    }
+    rest.is_empty().then_some(Encoding { rows: rows?, parts })
+}
+
 fn segment(text: &str) -> Option<Segment<'_>> {
     let held = items(text)?;
     let string = |text| Reader { text, at: 0 }.string();
@@ -512,6 +549,29 @@ mod tests {
         assert_eq!(kept(meta.as_bytes()), Some(Kept { at: 1_765_650_000.25, reads, all: &all }));
         assert_eq!(kept(br#"{"cached_at": 1765650000.25, "ttl": 300}"#), None);
         assert_eq!(kept(b"{}"), None);
+    }
+
+    #[test]
+    fn an_encoded_answer_is_read_as_python_packed_it() {
+        let packed = |header: &str, parts: &str| {
+            [&(header.len() as u32).to_be_bytes()[..], header.as_bytes(), parts.as_bytes()].concat()
+        };
+        let data = packed(r#"{"lengths":[9,5,4],"facts":{"rows":1},"warnings":[]}"#, r#"[{"a":1}]["a"]null"#);
+        let parts = [&br#"[{"a":1}]"#[..], br#"["a"]"#, b"null"];
+        assert_eq!(encoded(&data), Some(Encoding { rows: 1, parts }));
+        for (header, parts) in [
+            (r#"{"lengths":[1,1,1],"facts":{},"warnings":[]}"#, "abc"),
+            (r#"{"lengths":[1,1,1],"facts":{"rows":1},"warnings":[{"code":"c"}]}"#, "abc"),
+            (r#"{"lengths":[1,1,1],"facts":{"rows":1},"warnings":[]}"#, "abcd"),
+            (r#"{"lengths":[1,1,1],"facts":{"rows":1},"warnings":[]}"#, "ab"),
+            (r#"{"lengths":[1,2],"facts":{"rows":1},"warnings":[]}"#, "abc"),
+            ("[]", ""),
+        ] {
+            assert_eq!(encoded(&packed(header, parts)), None, "{header}");
+        }
+        for short in [&b""[..], b"\0\0\0", b"\0\0\0\x09{}"] {
+            assert_eq!(encoded(short), None);
+        }
     }
 
     #[test]

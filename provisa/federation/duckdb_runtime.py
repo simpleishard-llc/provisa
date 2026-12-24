@@ -2145,9 +2145,10 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     # error would be raised here, not as that batch is read.
                     with named_write_conflict():
                         rel = cur.sql(duck_sql, params=params)
-                    reader = (
-                        rel.to_arrow_reader(_ARROW_STREAM_BATCH_ROWS) if rel.description else None
-                    )
+                    # DuckDB binds the relation again each time its description is read: read once,
+                    # here, before the result is open and an attach may be replaced (_CatalogGate).
+                    described = rel.description
+                    reader = rel.to_arrow_reader(_ARROW_STREAM_BATCH_ROWS) if described else None
             except BaseException:
                 # No stream will own the cursor: it is closed here (REQ-1905).
                 self._close_cursor(cur)
@@ -2162,7 +2163,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
                 # DuckDB's description carries each column's declared DuckDBPyType ("BIGINT",
                 # "DECIMAL(18,2)"), even for a zero-row result — the pgwire Describe relies on it.
-                types = [str(d[1]) for d in rel.description]
+                types = [str(d[1]) for d in described]
                 # REQ-2194: the engine's Arrow batches, never its DB-API rows. A consumer that reads
                 # rows has each batch turned into them as it pulls it (duckdb_arrow.engine_rows); an
                 # engine error met in a later batch is PostgreSQL's own

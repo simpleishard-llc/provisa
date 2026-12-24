@@ -90,7 +90,7 @@ mod here {
 
     use super::PyRates;
     use crate::{
-        json, Adapter, Answers, Ask, Cached, Cancel, CellEncoder, CellWriting, Connection, Connections, Encoder, Fault, Field, FileRead, Front, Judges, Org, Piece,
+        json, Adapter, Answers, Ask, Cached, Cancel, CellEncoder, CellWriting, Connection, Connections, Encoded, Encoder, Fault, Field, FileRead, Front, Judges, Org, Piece,
         Part, Pending, Rate, Reads, Recorder, Replica, Run, Said, Secured, Seen, Served, Started, Statement, Statements,
         Surface, Tracer, Unwritten, Writing,
     };
@@ -582,8 +582,8 @@ mod here {
 
     impl Writer {
         /// The rest of the answer, and what its rows said.
-        fn said(&mut self, python: bool, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
-            let said = self.rows.finish(python, out)?;
+        fn said(&mut self, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
+            let said = self.rows.finish(out)?;
             let warnings = said
                 .truncated
                 .iter()
@@ -618,7 +618,7 @@ mod here {
         }
 
         fn finish(&mut self, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
-            self.said(false, out)
+            self.said(out)
         }
     }
 
@@ -645,12 +645,12 @@ mod here {
     }
 
     impl Writing for Writer {
-        fn push(&mut self, rows: &Arc<RawResult>, python: bool, out: &mut Vec<u8>) -> Result<(), Unwritten> {
-            Ok(self.rows.push(rows, python, out)?)
+        fn push(&mut self, rows: &Arc<RawResult>, out: &mut Vec<u8>) -> Result<(), Unwritten> {
+            Ok(self.rows.push(rows, out)?)
         }
 
-        fn finish(&mut self, python: bool, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
-            self.said(python, out)
+        fn finish(&mut self, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
+            self.said(out)
         }
 
         fn is_long(&self, rows: &RawResult) -> bool {
@@ -1008,9 +1008,72 @@ mod here {
             queue: &PyQueue,
             trace: Option<Py<PyAny>>,
         ) -> PyResult<bool> {
+            let reads = Reads::Cached(Cached {
+                store: answers.0.clone(),
+                entry: entry.into(),
+                meta: format!("{entry}:meta").into(),
+                names: names.into_iter().map(Into::into).collect(),
+                recorders: records.into_iter().map(|record| recorder(py, queue, record)).collect::<PyResult<_>>()?,
+            });
+            let served = Served { reads, rate: rated(rate), recorder: recorder(py, queue, record)?, tracer: tracer(adapter, trace) };
+            Ok(self.keep_answer((path, headers, body, role), epochs, role_limit_ms, served))
+        }
+
+        /// Keeps a SQL read the response cache answers: from `answers`, encoded as `field` beside
+        /// the entry `entry`.
+        #[pyo3(signature = (adapter, path, headers, body, role, answers, entry, field, *, epochs, role_limit_ms, rate, record, queue, trace))]
+        #[allow(clippy::too_many_arguments)]
+        fn keep_encoded(
+            &self,
+            py: Python<'_>,
+            adapter: &PyAdapter,
+            path: &str,
+            headers: Vec<(String, String)>,
+            body: &[u8],
+            role: Option<&str>,
+            answers: &PyStore,
+            entry: &str,
+            field: &str,
+            epochs: &PyEpochs,
+            role_limit_ms: Option<u64>,
+            rate: Option<(String, u32)>,
+            record: Option<Py<PyAny>>,
+            queue: &PyQueue,
+            trace: Option<Py<PyAny>>,
+        ) -> PyResult<bool> {
+            let reads = Reads::Encoded(Encoded {
+                store: answers.0.clone(),
+                entry: entry.into(),
+                meta: format!("{entry}:meta").into(),
+                beside: format!("{entry}:enc").into(),
+                field: field.into(),
+            });
+            let served = Served { reads, rate: rated(rate), recorder: recorder(py, queue, record)?, tracer: tracer(adapter, trace) };
+            Ok(self.keep_answer((path, headers, body, role), epochs, role_limit_ms, served))
+        }
+
+        /// How many reads are kept.
+        fn __len__(&self) -> usize {
+            self.0.len()
+        }
+    }
+
+    /// A request as Python was sent it: its path, headers and body, and its principal's role.
+    type Sent<'a> = (&'a str, Vec<(String, String)>, &'a [u8], Option<&'a str>);
+
+    impl PyOrg {
+        /// Keeps a read `served` answers from the response cache, for requests of the same text and
+        /// values: its key there holds them all.
+        fn keep_answer(
+            &self,
+            (path, headers, body, role): Sent<'_>,
+            epochs: &PyEpochs,
+            role_limit_ms: Option<u64>,
+            served: Served,
+        ) -> bool {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
             let Some(ask) = Surface::at(path).and_then(|surface| Ask::of(surface, &headers, body)) else {
-                return Ok(false);
+                return false;
             };
             let plan = Kept {
                 epochs: epochs.0.clone(),
@@ -1018,30 +1081,11 @@ mod here {
                 // It runs no statement: the store answers, whatever the sources.
                 destination: Destination { source_id: "".into(), pool: "".into() },
                 role_limit_ms,
-                served: Served {
-                    reads: Reads::Cached(Cached {
-                        store: answers.0.clone(),
-                        entry: entry.into(),
-                        meta: format!("{entry}:meta").into(),
-                        names: names.into_iter().map(Into::into).collect(),
-                        recorders: records
-                            .into_iter()
-                            .map(|record| recorder(py, queue, record))
-                            .collect::<PyResult<_>>()?,
-                    }),
-                    rate: rated(rate),
-                    recorder: recorder(py, queue, record)?,
-                    tracer: tracer(adapter, trace),
-                },
+                served,
                 bytes: CACHED_BYTES + body.len(),
             };
             let role = role.or(ask.headers.roles).unwrap_or_default();
-            Ok(self.0.keep(&ask, role, Vec::new(), plan))
-        }
-
-        /// How many reads are kept.
-        fn __len__(&self) -> usize {
-            self.0.len()
+            self.0.keep(&ask, role, Vec::new(), plan)
         }
     }
 
@@ -1078,14 +1122,14 @@ mod here {
         fn new(
             timeout_s: f64,
             headers: (HeaderParts, HeaderParts),
-            hit: Option<(HeaderParts, HeaderParts)>,
+            hit: (HeaderParts, HeaderParts),
             warned: (HeaderParts, HeaderParts),
         ) -> PyResult<Self> {
             let written = |(own, to_origin)| PyResult::Ok(crate::Written { own: pieces(own)?, to_origin: pieces(to_origin)? });
             Ok(Self(Answers {
                 timeout: seconds("timeout_s", timeout_s)?,
                 headers: written(headers)?,
-                hit: hit.map(written).transpose()?,
+                hit: written(hit)?,
                 warned: written(warned)?,
             }))
         }

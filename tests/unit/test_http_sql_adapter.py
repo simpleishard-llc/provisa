@@ -54,11 +54,12 @@ _KINDS_TABLE = """
 CREATE TABLE public.kinds (
     id integer PRIMARY KEY, small smallint, ratio real, whole double precision, price numeric,
     tags text[], counts integer[], costs numeric(10, 2)[], parts double precision[], fare numeric(10, 2), held interval, seen timestamptz,
-    code character(4), owner text, team integer);
+    code character(4), owner text, team integer, odd numeric DEFAULT 5);
 INSERT INTO public.kinds VALUES
     (1, 7, 0.1, 1e300, 12345678901234567890.10, '{a,"b c",NULL}', '{1,2}', '{1.50}', '{5,NaN,1e-7,0.00001}', 5.00, '1 mon 2 days', '2024-01-01 00:00:00.5+00', 'ab', 'alice', 7),
     (2, NULL, NULL, '-0', NULL, NULL, NULL, NULL, '{Infinity}', 'NaN', NULL, 'infinity', NULL, 'bob', 8),
-    (3, -1, 'NaN', 5, 0, '{}', '{}', '{}', '{}', -0.10, '-3 days', '0044-03-15 12:00:00+00 BC', '', 'alice', 8)
+    (3, -1, 'NaN', 5, 0, '{}', '{}', '{}', '{}', -0.10, '-3 days', '0044-03-15 12:00:00+00 BC', '', 'alice', 8);
+UPDATE public.kinds SET odd = 'NaN' WHERE id = 2
 """
 _KINDS_COLUMNS = {
     "id": "integer",
@@ -76,6 +77,7 @@ _KINDS_COLUMNS = {
     "code": "char(4)",
     "owner": "varchar",
     "team": "integer",
+    "odd": "integer",
 }
 _ROLES = ["org_admin", "analyst", "masked", "owner", "holder", "member", "limited", "brief"]
 #: The requests a second of the role whose requests are counted.
@@ -220,11 +222,11 @@ READS: dict[str, tuple[str, list[Any] | None]] = {
         None,
     ),
     "arrays, floats and moments": (
-        f"SELECT {', '.join(c for c in _KINDS_COLUMNS if c not in ('costs', 'fare'))} "
+        f"SELECT {', '.join(c for c in _KINDS_COLUMNS if c not in ('costs', 'fare', 'odd'))} "
         "FROM sales.kinds ORDER BY id",
         None,
     ),
-    "decimals": ("SELECT id, fare FROM sales.kinds WHERE id <> 2 ORDER BY id", None),
+    "decimals, one of them a NaN": ("SELECT id, fare FROM sales.kinds ORDER BY id", None),
     "no row": ("SELECT id, region FROM sales.orders WHERE id = 99", None),
     "a bound number": ("SELECT id, region FROM sales.orders WHERE id = $1", [1]),
     "bound text": ("SELECT id, zone FROM sales.trips WHERE zone <> $1 ORDER BY id", [""]),
@@ -271,6 +273,26 @@ def test_a_kept_read_is_answered_and_recorded_as_python_does(server, records, na
     else:
         _ask(server, sql, params, role=role, **_PYTHONS)
         assert records.rest() == []
+
+
+def test_a_float_or_decimal_that_is_no_number_is_its_text_and_never_null(server):
+    """REQ-1908, REQ-2171: as GraphQL writes it, by either path, in an array too."""
+    sql = "SELECT ratio, parts, fare FROM sales.kinds ORDER BY id"
+    for answer in (_ask(server, sql, **_PYTHONS), _kept(server, sql)):
+        first, second, third = json.loads(answer.body)["data"]["sql"]
+        assert first["parts"] == [5, "NaN", 1e-7, 0.00001]
+        assert second == {"ratio": None, "parts": ["Infinity"], "fare": "NaN"}
+        assert third["ratio"] == "NaN"
+
+
+def test_a_nan_in_a_column_registered_as_an_integer_is_refused_as_python_refuses_it(server):
+    sql = "SELECT id, odd FROM sales.kinds WHERE id = $1"
+    _kept(server, sql, [1])
+    served = _state(server)["served"]
+    refused = _ask(server, sql, [2])
+    assert refused.status >= 400
+    assert refused == _ask(server, sql, [2], **_PYTHONS)
+    assert _state(server)["served"] == served
 
 
 def test_a_page_of_another_origin_reads_the_answer(server):
@@ -400,7 +422,6 @@ _ROWS = "SELECT id FROM sales.orders ORDER BY id"
         (f"{_ROWS}; {_ROWS}", None, {}),
         ("SELECT id, id FROM sales.orders ORDER BY id", None, {}),
         ("SELECT costs FROM sales.kinds ORDER BY id", None, {}),
-        ("SELECT fare FROM sales.kinds ORDER BY id", None, {}),  # a NaN: only Python reads it
         ("SELECT now() AS at", None, {}),
         ("SELECT id FROM sales.orders WHERE id = $1", [1, 2], {}),
         ("SELECT nothing FROM sales.orders", None, {}),
@@ -549,6 +570,55 @@ def test_one_callers_session_is_never_anothers(secured):
         assert time.monotonic() < deadline, "his is not answered by the adapter"
     assert _state(secured)["kept"] == kept, "his is not answered from the read alice's kept"
     assert _ids(_ask(secured, sql, role="owner", **alice)) == [1, 3]
+
+
+#: A condition that reads the session, and how many kinds it holds for, for the caller whose
+#: ``name`` is alice and ``badge`` 3 and for the one whose are bob and 2.
+_GROUPED: list[tuple[str, int, int]] = [
+    ("owner = current_setting('provisa.name')", 2, 1),
+    ("CAST(id AS text) = current_setting('provisa.badge')", 1, 1),
+    # One variable of two types, each place with its own.
+    (
+        "id <> CAST(current_setting('provisa.badge') AS INTEGER) "
+        "AND owner <> current_setting('provisa.badge')",
+        2,
+        2,
+    ),
+    ("owner = current_setting('provisa.badge') OR id = current_setting('provisa.badge')", 1, 1),
+]
+
+
+@pytest.fixture(scope="module")
+def grouping(secured) -> list[dict[str, str]]:
+    """The two callers of ``_GROUPED``."""
+    callers = []
+    for user, name, badge in (("grouping-a", "alice", "3"), ("grouping-b", "bob", "2")):
+        callers.append(_signed_in(secured, user, "analyst"))
+        for held, value in (("name", name), ("badge", badge)):
+            _write(
+                secured,
+                "INSERT INTO user_attributes (user_id, name, value) "
+                f"VALUES ('{user}', '{held}', '{value}')",
+            )
+    return callers
+
+
+@pytest.mark.parametrize("condition", range(len(_GROUPED)))
+def test_a_statement_grouped_by_a_comparison_with_the_session_is_kept(secured, grouping, condition):
+    """One value, one parameter: PostgreSQL groups by an expression only where the select list
+    holds the same one."""
+    said, *held = _GROUPED[condition]
+    sql = f"SELECT {said} AS mine, count(*) AS n FROM sales.kinds GROUP BY {said} ORDER BY 1"
+
+    def groups(answer: Answer) -> list[tuple[bool, int]]:
+        assert answer.status == 200, answer
+        return [(row["mine"], row["n"]) for row in json.loads(answer.body)["data"]["sql"]]
+
+    for who, n in zip(grouping, held, strict=True):
+        counts = [(False, 3 - n), (True, n)]
+        _until(lambda: groups(_ask(secured, sql, **who, **_PYTHONS)) == counts)
+        _stays_kept(secured, sql, **who)
+        assert groups(_ask(secured, sql, **who)) == counts
 
 
 def test_a_callers_attribute_is_read_over_the_roles_own_value(secured):
@@ -807,6 +877,7 @@ def test_a_kept_reads_span_and_metrics_are_pythons(traced):
     assert all(k.startswith("stage.") for k in differ), differ
     assert facts["db.row_count"] == pythons_facts["db.row_count"] > 0
     assert (span, counted) == (pythons_span, pythons_counted)
+    assert span["org"] == "default"  # REQ-1349: shown to the org whose request it was
 
 
 def test_a_kept_read_is_answered_while_python_holds_the_gil(server, tmp_path):
