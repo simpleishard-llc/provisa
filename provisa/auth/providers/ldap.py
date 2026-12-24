@@ -24,7 +24,8 @@ Two credential presentations, as for the local-accounts provider:
 * ``Authorization: Basic`` -- API clients, pgwire and Bolt, which carry a username and password.
 * ``Authorization: Bearer <session token>`` -- the browser, after ``POST /auth/login``. The
   account and its groups are re-read from the directory when the token comes back, so a user
-  removed from the directory, or from a group, loses that access before the token expires.
+  removed from the directory, disabled in it, or removed from a group, loses that access before
+  the token expires. No password is at hand then, so the entry itself says whether it is disabled.
 
 A refused password, an unknown user and an empty password are all ``ValueError`` (a 401). A
 directory that cannot be reached, a service account that cannot bind and a filter that matches
@@ -36,6 +37,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from ldap3 import Connection
@@ -45,6 +47,7 @@ from provisa.auth.ldap_directory import (
     LdapDirectory,
     LdapEntry,
     LdapSearchSettings,
+    LdapUnreachable,
     let_go,
     first_value,
     within_budget,
@@ -53,7 +56,26 @@ from provisa.auth.models import AuthIdentity, AuthProvider, DirectoryUnreachable
 from provisa.auth.session_token import SessionTokens
 from provisa.auth.token_check import proven_until
 
-# Requirements: REQ-1265
+# Requirements: REQ-1265, REQ-2440
+
+
+def _is_true(value: bytes) -> bool:
+    return value.lower() == b"true"
+
+
+#: What says on its own entry that an administrator disabled an account, by the attribute each
+#: directory keeps it in. A lock-out after wrong passwords is none: anyone can cause one.
+_DISABLED: Mapping[str, Callable[[bytes], bool]] = {
+    "userAccountControl": lambda flags: bool(int(flags) & 0x2),  # Active Directory
+    "msDS-UserAccountDisabled": _is_true,  # Active Directory Lightweight Directory Services
+    "nsAccountLock": _is_true,  # 389 Directory Server, FreeIPA
+    "pwdAccountLockedTime": lambda at: at == b"000001010000Z",  # OpenLDAP: locked for good
+    "loginDisabled": _is_true,  # eDirectory
+}
+
+#: The attribute every Active Directory account has, and one its administrator may keep from the
+#: service account.
+_AD_NAME, _AD_FLAGS = "sAMAccountName", "userAccountControl"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -104,9 +126,31 @@ class LdapAuthProvider(LdapDirectory, AuthProvider):  # REQ-1265
         s = self._settings
         return [a for a in (s.user_id_attribute, s.email_attribute, s.display_name_attribute) if a]
 
-    def _signing_in(self, service: Connection, username: str) -> LdapEntry:
-        user = self._find_user(service, username, self._user_attributes())
+    def _signing_in(self, service: Connection, username: str, *also: str) -> LdapEntry:
+        """The entry of ``username``, with the attributes ``also`` beside the identity's."""
+        user = self._find_user(service, username, [*self._user_attributes(), *also])
         if user is None:
+            raise ValueError("Invalid credentials")
+        return user
+
+    def _enabled(self, service: Connection, username: str) -> LdapEntry:  # REQ-2440
+        """The entry of ``username``, whom no bind proves now: refused, as a bind is, when it says
+        its account is disabled."""
+        # A directory's own schema names what it knows; ldap3 refuses to ask for anything else.
+        schema = service.server.schema
+        asked = [
+            name
+            for name in (*_DISABLED, _AD_NAME)
+            if schema is None or name in schema.attribute_types
+        ]
+        user = self._signing_in(service, username, *asked)
+        held = {name: user.raw_attributes.get(name) or [] for name in (*_DISABLED, _AD_NAME)}
+        if held[_AD_NAME] and not held[_AD_FLAGS]:
+            raise LdapUnreachable(
+                f"the directory gives the service account no {_AD_FLAGS} of {user.dn!r}, which "
+                "says whether the account is disabled: let auth.ldap.bind_dn read it"
+            )
+        if any(says(value) for name, says in _DISABLED.items() for value in held[name]):
             raise ValueError("Invalid credentials")
         return user
 
@@ -161,7 +205,7 @@ class LdapAuthProvider(LdapDirectory, AuthProvider):  # REQ-1265
     def _looked_up(self, username: str) -> AuthIdentity:
         service = self._service_connection()
         try:
-            user = self._signing_in(service, username)
+            user = self._enabled(service, username)
             return self._identity(user, username, self._groups(service, user, username))
         finally:
             let_go(service)

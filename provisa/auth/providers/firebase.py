@@ -136,7 +136,8 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
     async def reread(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812
         """The Firebase user behind ``identity``, its profile and custom claims read again through
         the Admin SDK: the ``roles`` claim an ID token carries is one of them. :class:`SignInAgain`
-        when the token carries a custom claim Provisa reads that the account does not have."""
+        when the token carries a custom claim Provisa reads that the account does not have, or has
+        with another value."""
         import asyncio
 
         try:
@@ -154,22 +155,20 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
         claims = record.custom_claims or {}
         token = identity.raw_claims if identity.token_claims is None else identity.token_claims
         said = _said_of_the_sign_in(token)
-        # REQ-2440: what a token says beyond the account (a claim taken off it since, or one only
-        # the token was ever given) cannot be asked again, and is not guessed.
-        beyond = sorted(
+        # REQ-2440: a claim changed on the account since, or taken off it, looks the same as one the
+        # token alone was given (a blocking function's sessionClaims stand over the account's). What
+        # a new token would say cannot be asked, and is not guessed.
+        others = sorted(
             name
             for name, value in token.items()
-            if name not in claims
-            and name not in said
-            and name not in _PROFILE_CLAIMS
-            and self._is_read(name, value)
+            if name not in said and self._says_other(name, value, claims)
         )
-        if beyond:
+        if others:
             log.warning(
-                "Firebase user %r must sign in again: the account's custom claims do not have %s, "
-                "which its token carries",
+                "Firebase user %r must sign in again: the account's custom claims do not have %s "
+                "as its token carries it",
                 identity.user_id,
-                ", ".join(beyond),
+                ", ".join(others),
             )
             raise SignInAgain("the account's custom claims are not those of its token")
         return AuthIdentity(
@@ -182,6 +181,14 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
             entitlements_claim=self._entitlements_claim,
             token_claims=token,
         )
+
+    def _says_other(self, name: str, value: object, claims: dict) -> bool:  # REQ-2440
+        """Whether a token's claim ``name`` is not the account's own of ``claims``, and Provisa
+        reads the one or the other: a value it reads nothing in may stand over one it does."""
+        if name not in claims:
+            return name not in _PROFILE_CLAIMS and self._is_read(name, value)
+        held = claims[name]
+        return value != held and (self._is_read(name, value) or self._is_read(name, held))
 
     def _is_read(self, name: str, value: object) -> bool:
         """Whether Provisa reads the custom claim ``name`` for a role, a list or an attribute."""

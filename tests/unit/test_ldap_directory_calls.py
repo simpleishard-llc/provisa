@@ -53,9 +53,19 @@ def _done(tag: int, code: int = _SUCCESS, *referrals: str) -> bytes:
     return _tlv(tag, _tlv(0x0A, bytes([code])), _text(""), _text(""), *to)
 
 
-def _entry(dn: str, attribute: str, *values: str) -> bytes:
-    held = _tlv(0x30, _text(attribute), _tlv(0x31, *(_text(v) for v in values)))
-    return _tlv(0x64, _text(dn), _tlv(0x30, *([held] if values else [])))
+def _entry(dn: str, attribute: str, *values: str, **more: str) -> bytes:
+    """An entry with the ``values`` of ``attribute``, and one value of each attribute in ``more``
+    (``_`` for ``-``)."""
+    named = {
+        attribute: values,
+        **{name.replace("_", "-"): (value,) for name, value in more.items()},
+    }
+    held = [
+        _tlv(0x30, _text(name), _tlv(0x31, *(_text(v) for v in its)))
+        for name, its in named.items()
+        if its
+    ]
+    return _tlv(0x64, _text(dn), _tlv(0x30, *held))
 
 
 def _read_tlv(data: bytes) -> tuple[int, bytes, bytes]:
@@ -206,6 +216,95 @@ def test_a_continuation_referral_is_not_followed_and_said_once(directories, call
     (said,) = [r.getMessage() for r in caplog.records]
     assert _GROUPS in said and "not asked" in said
     assert other.connections == 0
+
+
+# --- an account that is disabled while its entry remains -------------------------------------------
+
+
+def _alice(directory: _Directory, **attributes: str) -> None:
+    entry = _entry(f"uid=alice,{_PEOPLE}", "uid", "alice", **attributes)
+    directory.found[_PEOPLE] = [entry, _done(0x65)]
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {"sAMAccountName": "alice", "userAccountControl": "514"},
+        {"sAMAccountName": "alice", "userAccountControl": "66050"},
+        {"msDS_UserAccountDisabled": "TRUE"},
+        {"nsAccountLock": "true"},
+        {"pwdAccountLockedTime": "000001010000Z"},
+        {"loginDisabled": "TRUE"},
+    ],
+    ids=lambda attributes: "-".join(attributes),
+)
+def test_an_account_disabled_since_is_read_again_as_one_that_does_not_sign_in(
+    directory, attributes
+):
+    assert _reads_again(directory) == ["staff"]
+    _alice(directory, **attributes)
+    with pytest.raises(ValueError, match="Invalid credentials"):
+        _reads_again(directory)
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {"sAMAccountName": "alice", "userAccountControl": "512"},
+        {"sAMAccountName": "alice", "userAccountControl": "66048"},
+        {"msDS_UserAccountDisabled": "FALSE"},
+        {"nsAccountLock": "false"},
+        {"pwdAccountLockedTime": "20261224101500Z"},  # for a time, after wrong passwords
+        {"loginDisabled": "FALSE"},
+    ],
+    ids=lambda attributes: "-".join(attributes),
+)
+def test_an_account_that_is_not_disabled_is_read_again(directory, attributes):
+    _alice(directory, **attributes)
+    assert _reads_again(directory) == ["staff"]
+
+
+def test_an_account_that_cannot_be_told_enabled_is_the_directorys_error(directory):
+    """Active Directory may keep an account's flags from the service account."""
+    _alice(directory, sAMAccountName="alice")
+    assert _signs_in(directory) == ["staff"]  # its password says that it is
+    with pytest.raises(LdapUnreachable, match="no userAccountControl of"):
+        _reads_again(directory)
+
+
+@pytest.mark.parametrize(
+    ("schema", "attributes"),
+    [
+        ("slapd24.slapd_2_4_schema", {}),
+        ("ds389.ds389_1_3_3_schema", {"nsAccountLock": "true"}),
+        ("ad2012R2.ad_2012_r2_schema", {"sAMAccountName": "alice", "userAccountControl": "514"}),
+    ],
+    ids=["OpenLDAP", "389", "Active Directory"],
+)
+def test_a_directory_is_asked_for_what_its_schema_has_alone(
+    directory, monkeypatch, schema, attributes
+):
+    """The LDAP client refuses a search that names an attribute the directory's schema lacks."""
+    from importlib import import_module
+
+    from ldap3 import SchemaInfo
+
+    module, name = schema.split(".")
+    published = getattr(import_module(f"ldap3.protocol.schemas.{module}"), name)
+    connect = LdapDirectory._service_connection
+
+    def connected(self):
+        service = connect(self)
+        service.server.attach_schema_info(SchemaInfo.from_json(published))
+        return service
+
+    monkeypatch.setattr(LdapDirectory, "_service_connection", connected)
+    _alice(directory, **attributes)
+    if attributes:
+        with pytest.raises(ValueError, match="Invalid credentials"):
+            _reads_again(directory)
+    else:
+        assert _reads_again(directory) == ["staff"]
 
 
 # --- a group that cannot be named -----------------------------------------------------------------

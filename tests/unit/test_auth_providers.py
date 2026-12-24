@@ -759,8 +759,9 @@ async def test_a_firebase_project_that_cannot_be_reached_is_unreachable_not_a_re
 
 
 async def test_a_firebase_account_read_again_has_the_custom_claims_it_has_now(monkeypatch):
-    """What Firebase itself says in a token stands as it was said; a claim the account lost cannot
-    be told from one it never had, and needs a new sign-in (REQ-2440)."""
+    """What Firebase itself says in a token stands as it was said, and a claim given to the account
+    since is taken over. A claim the account lost, or has with another value, cannot be told from
+    one only the token was given, and needs a new sign-in (REQ-2440)."""
     from types import SimpleNamespace
 
     from provisa.auth.models import SignInAgain
@@ -791,19 +792,23 @@ async def test_a_firebase_account_read_again_has_the_custom_claims_it_has_now(mo
         user_id="ada",
         email=None,
         display_name=None,
-        roles=["analyst", "steward"],
-        raw_claims={
-            **said,
-            "roles": ["analyst", "steward"],
-            "groups": ["provisa:analyst:tables:hr.pay"],
-            "reach": {"analyst": {"tables": ["hr.pay"]}},
-        },
+        roles=["analyst"],
+        raw_claims={**said, **{name: now[name] for name in ("roles", "groups", "reach")}},
         entitlements_claim="reach",
     )
     again = await provider.reread(identity)
     assert (again.raw_claims, again.roles) == ({**said, **now}, ["analyst"])
     for lost in ("roles", "groups", "reach"):
         record.custom_claims = {name: value for name, value in now.items() if name != lost}
+        with pytest.raises(SignInAgain):
+            await provider.reread(again)
+    others = {
+        "roles": ["analyst", "steward"],
+        "groups": ["provisa:analyst:tables:hr.pay"],
+        "reach": {"analyst": {"tables": ["hr.pay"]}},
+    }
+    for other, value in others.items():
+        record.custom_claims = {**now, other: value}
         with pytest.raises(SignInAgain):
             await provider.reread(again)
 

@@ -14,7 +14,7 @@ again, by the provider they signed in with (REQ-2440, REQ-2404, REQ-812).
 What is read again is what a new sign-in would be given now, no more and no less. An entry taken
 away where it is held is gone: for Firebase and OIDC in the directory asked after their token, for
 LDAP in its own, for a local account in its row. With the last one gone, the list Provisa holds for
-the person or the role's default applies. A Firebase token that says what the account does not hold
+the person or the role's default applies. A Firebase token that says other than the account holds
 ends the sign-in."""
 
 # Requirements: REQ-2440, REQ-2404, REQ-812, REQ-2219, REQ-1382
@@ -339,6 +339,45 @@ def test_a_claim_the_account_does_not_have_ends_the_connection(
     assert _told(connection) == [(*code, _OUTDATED)]
 
 
+_OTHER = {
+    "a role": ({"roles": ["analyst"]}, {"roles": ["analyst", "steward"]}),
+    "an attribute": ({"area": "north"}, {"area": "south"}),
+    "an attribute the token has empty": ({"area": None}, {"area": "south"}),
+    "a list the token has empty": ({"groups": []}, {"groups": [_PAY]}),
+    "nested lists": (
+        {"reach": {"analyst": {"tables": ["hr.pay"]}}},
+        {"reach": {"analyst": {"tables": ["hr.pay", "sales.orders"]}}},
+    ),
+    "a claim a role is mapped from": ({"teams": ["fraud"]}, {"teams": ["fraud", "audit"]}),
+}
+
+
+@_firebase
+@pytest.mark.unbound
+@pytest.mark.parametrize(("said", "held"), _OTHER.values(), ids=_OTHER)
+@pytest.mark.parametrize("same", [True, False], ids=["changed since", "never the same"])
+def test_a_claim_the_account_has_otherwise_ends_the_connection(
+    plane,  # noqa: F811
+    person,
+    connect,  # noqa: F811
+    clock,
+    said,
+    held,
+    same,
+):
+    _reads_claims(person)
+    person.token.update(said)
+    if same:
+        person.record.custom_claims = {"roles": ["analyst"], **said}
+    connection = _connected(plane, person, connect)
+    if same:
+        clock[0] += 5
+        assert connection.asks() == "served"
+    person.record.custom_claims = {"roles": ["analyst"], **held}
+    clock[0] += 5
+    assert [told[-1] for told in _told(connection)] == [_OUTDATED]
+
+
 @_firebase
 @pytest.mark.unbound
 def test_a_role_claim_taken_off_the_account_ends_the_connection(plane, person, connect, clock):  # noqa: F811
@@ -351,14 +390,15 @@ def test_a_role_claim_taken_off_the_account_ends_the_connection(plane, person, c
 @_firebase
 @pytest.mark.unbound
 def test_what_no_right_rests_on_ends_nothing(plane, person, connect, clock):  # noqa: F811
-    """A claim Provisa reads for nothing, one Firebase issues itself, and one the account was given
-    after the sign-in and has lost again."""
+    """A claim Provisa reads for nothing, on the account otherwise or not at all, one Firebase
+    issues itself, and one the account was given after the sign-in and has lost again."""
     _reads_claims(person)
     person.token.update(badges=["blue"], theme={"dark": True}, provider_id="anonymous")
+    unread = {"roles": ["analyst"], "badges": ["red"]}
     person.token["firebase"] = {"sign_in_provider": "anonymous"}
     connection = _connected(plane, person, connect)
-    given = {"roles": ["analyst"], "area": "north"}
-    for claims in (given, {"roles": ["analyst"]}, given):
+    given = {**unread, "area": "north"}
+    for claims in (given, unread, given):
         person.record.custom_claims = claims
         clock[0] += 5
         assert connection.asks() == "served"
@@ -383,6 +423,26 @@ async def test_the_profile_read_again_is_the_accounts(person):
     assert (now.email, now.email_verified) == ("new@x.test", False)
     person.record.email = None
     assert "email" not in (await provider.ask_again(now)).raw_claims
+
+
+def _disabled(person: _SignIn) -> None:
+    """The person's account is disabled where it is held, and its record remains."""
+    person.record.disabled = True
+    person._ldap.given = {"uid": [WHO.encode()], "userAccountControl": [b"514"]}
+
+
+_outside = pytest.mark.parametrize("person", ["firebase", "ldap"], indirect=True)
+
+
+@_outside
+@pytest.mark.unbound
+def test_a_disabled_account_ends_the_connection(plane, person, connect, clock):  # noqa: F811
+    connection = _connected(plane, person, connect)
+    clock[0] += 5
+    assert connection.asks() == "served"
+    _disabled(person)
+    clock[0] += 5
+    assert len(_told(connection)) == 1
 
 
 _ACTS_AS_ANALYST = {"area": "north", "user_id": WHO, "role": "analyst", "acting_roles": "analyst"}
@@ -416,7 +476,7 @@ def frames_of(plane, subscribing, monkeypatch):  # noqa: F811
 @_firebase
 @pytest.mark.parametrize("source", ["claims", "provisa"])
 async def test_a_running_stream_compares_the_attributes_its_person_has(person, frames_of, source):
-    person.token["area"] = "north"
+    """The account was given the attribute after the sign-in: no token says other than it."""
     person.record.custom_claims = {"roles": ["analyst"], "area": "north"}
     frame = await frames_of(person, source)
     async with asyncio.timeout(20):
@@ -429,8 +489,12 @@ async def test_a_running_stream_compares_the_attributes_its_person_has(person, f
 
 @_firebase
 @pytest.mark.parametrize("source", ["claims", "provisa"])
-async def test_a_claim_the_account_does_not_have_ends_the_stream(person, frames_of, source):
+@pytest.mark.parametrize("held", [{}, {"area": "south"}], ids=["not at all", "otherwise"])
+async def test_a_claim_the_account_does_not_have_as_said_ends_the_stream(
+    person, frames_of, source, held
+):
     person.token["area"] = "north"
+    person.record.custom_claims = {"roles": ["analyst"], **held}
     frame = await frames_of(person, source)
     async with asyncio.timeout(20):
         while "errors" not in (last := await frame()):
@@ -438,11 +502,14 @@ async def test_a_claim_the_account_does_not_have_ends_the_stream(person, frames_
     assert last["errors"][0]["extensions"]["code"] == "subscribe.owner_sign_in_expired"
 
 
-@_firebase
-@pytest.mark.parametrize("source", ["claims", "provisa"])
+@pytest.mark.parametrize(
+    ("person", "source"),
+    [("firebase", "claims"), ("firebase", "provisa"), ("ldap", "claims")],
+    indirect=["person"],
+)
 async def test_an_account_that_no_longer_signs_in_ends_the_stream(person, frames_of, source):
     frame = await frames_of(person, source)
-    person.record.disabled = True
+    _disabled(person)
     async with asyncio.timeout(20):
         while "errors" not in (last := await frame()):
             pass
@@ -458,7 +525,6 @@ async def test_a_stream_acts_as_a_derived_role_while_its_attribute_gives_it(pers
     from provisa.security.rights import META_PREFIX
     from provisa.subscriptions.owner import ReadsAs, holds, owner_of
 
-    person.token["region"] = "eu"
     acting = f"{META_PREFIX}analyst+region+region__eu"
     state: Any = SimpleNamespace(
         auth_config={**person.config, "assignments_source": "claims"},
@@ -468,7 +534,7 @@ async def test_a_stream_acts_as_a_derived_role_while_its_attribute_gives_it(pers
         config=None,
         roles={},
         platform_roles={},
-        user_attributes={},
+        user_attributes={WHO: {"region": "eu"}},
         settings_overrides={"derived_roles": [{"attribute": "region", "description": "Region"}]},
         meta_roles={acting: ("analyst",)},
         meta_qualifiers={acting: ("region", "region__eu")},
@@ -478,5 +544,5 @@ async def test_a_stream_acts_as_a_derived_role_while_its_attribute_gives_it(pers
     with session_vars_scope({"role": acting, "region": "eu"}), entitlements_scope(identity):
         owner, reads = owner_of(request, state, acting), ReadsAs()
     state.meta_roles, state.meta_qualifiers = {}, {}
-    person.record.custom_claims = {"roles": ["analyst"], "region": region}
+    state.user_attributes = {WHO: {"region": region}}
     assert await holds(state, owner, reads) is held

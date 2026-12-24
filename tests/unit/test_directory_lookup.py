@@ -66,6 +66,7 @@ class _Ldap:
 class _Connection:
     def __init__(self, ldap: _Ldap) -> None:
         self._ldap = ldap
+        self.server = SimpleNamespace(schema=None)
         self.result: dict[str, Any] = {}
         self.response: list[dict] = []
 
