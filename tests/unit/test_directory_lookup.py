@@ -506,6 +506,31 @@ async def test_a_request_cancelled_takes_the_answer_from_no_other(slow):
     assert slow.asked == ["alice"]
 
 
+async def test_a_request_cancelled_before_the_directory_is_asked_takes_it_from_no_other(
+    slow, monkeypatch
+):
+    may_start = threading.Event()
+
+    class _Late(threading.Thread):
+        def run(self) -> None:
+            assert may_start.wait(10)
+            super().run()
+
+    late = SimpleNamespace(Thread=_Late, Lock=threading.Lock)
+    monkeypatch.setattr(directory_lookup, "threading", late)
+    slow.answers.set()
+    lookup = directory_lookup.DirectoryLookup(slow)
+    first, second = (asyncio.ensure_future(lookup.applied(_person())) for _ in range(2))
+    await asyncio.sleep(0.05)
+    first.cancel()
+    await asyncio.wait({first})
+    await asyncio.sleep(0.05)
+    may_start.set()
+    async with asyncio.timeout(5):
+        assert (await second).raw_claims == {"groups": ["fraud-analysts"]}
+    assert slow.asked == ["alice"]
+
+
 async def test_an_asking_whose_answer_no_longer_holds_serves_no_later_request(slow, clock):
     lookup = directory_lookup.DirectoryLookup(slow)
     first = asyncio.ensure_future(lookup.applied(_person()))

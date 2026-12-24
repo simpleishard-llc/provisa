@@ -155,6 +155,8 @@ class DirectoryLookup:
             if asking is not None and now < asking.ends:
                 return asking
             asking = _Asking(now + CACHE_SECONDS, Future())
+            # Before anyone waits: a running future is one no waiter that leaves can cancel.
+            asking.groups.set_running_or_notify_cancel()
             # A thread of its own, under no request's deadline: a request that ends sooner takes
             # the answer from no other. The directory's own limit (CALL_SECONDS) ends it.
             context = contextvars.copy_context()
@@ -170,7 +172,6 @@ class DirectoryLookup:
             return asking
 
     def _ask(self, subject: str, asking: _Asking) -> None:
-        asking.groups.set_running_or_notify_cancel()  # no waiter that leaves can cancel it
         groups: tuple[str, ...] = ()
         failed: BaseException | None = None
         try:
