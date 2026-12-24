@@ -70,8 +70,10 @@ def test_a_native_engines_own_work_is_recorded_without_its_values(monkeypatch, s
 def test_trinos_own_work_is_recorded_and_logged_without_its_values(monkeypatch, spans, caplog):
     from provisa.executor import trino_flight
 
-    monkeypatch.setattr(trino_flight, "_fetch_table", lambda *_a: pa.table({"n": [1]}))
-    monkeypatch.setattr(trino_flight, "column_types", lambda _schema: ["bigint"])
+    told = {"trino.type": "bigint", "trino.encoding": "arrow"}
+    told["trino.type_signature"] = '{"rawType":"bigint","arguments":[]}'
+    answer = pa.table([[1]], schema=pa.schema([pa.field("n", pa.int64(), metadata=told)]))
+    monkeypatch.setattr(trino_flight, "_fetch_table", lambda *_a: answer)
     with caplog.at_level(logging.INFO, trino_flight.__name__):
         trino_flight.execute_trino_flight(None, BoundStatement(WRITTEN, (), None))
     assert spans[0]["db.statement"] == RECORDED

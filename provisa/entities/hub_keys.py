@@ -51,7 +51,6 @@ from sqlalchemy import (
     or_,
     select,
 )
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.schema import CreateTable, DropTable
 
 from provisa.core.schema_org import (
@@ -61,7 +60,7 @@ from provisa.core.schema_org import (
     entity_row_keys,
     entity_text_edges,
 )
-from provisa.entities.failures import failure_kind
+from provisa.entities.failures import failure_kind, holds_driver_text
 from provisa.entities.text.patterns import name_identity
 
 if TYPE_CHECKING:
@@ -97,13 +96,14 @@ class KeysNotSettled(RuntimeError):
 def _untold(entity: str) -> "Iterator[None]":
     """A failure of the model store raised as :class:`KeysNotSettled`, with no trace of the
     driver's text: the driver's own spans are not made here, as a failed statement's records it."""
-    import psycopg
     from opentelemetry.instrumentation.utils import suppress_instrumentation
 
     try:
         with suppress_instrumentation():
             yield
-    except (SQLAlchemyError, psycopg.Error) as exc:
+    except Exception as exc:
+        if not holds_driver_text(exc):
+            raise
         raise KeysNotSettled(entity, failure_kind(exc)) from None
 
 

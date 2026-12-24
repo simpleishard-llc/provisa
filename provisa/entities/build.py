@@ -2260,19 +2260,26 @@ class Resolution:
         """What needs a key of ``kind`` the store does not hold (REQ-2394): each resolved row's hub
         row; each source row with a value that may link it, or (``linked``) of the links written
         aside."""
-        of_hub = kind is HUB_KEYS
-        stage = "idn" if of_hub else "placed" if linked else "obs"
-        column = "i.identity" if of_hub else "i.row_key"
+        if kind is HUB_KEYS:
+            needing, column = self._t("idn", "i"), "i.identity"
+        else:
+            needing = self._t("placed", "i") if linked else derived(self._linkable(), "i")
+            column = "i.row_key"
         keyed = query(
             [num(1)], table_as(self._held(kind), "k"), where=_by((f"k.{kind.of}", column))
         )
-        where: list[exp.Expr] = [not_(exists(keyed))]
-        if stage == "obs":
-            # An attribute's value is never a link (REQ-2281 amended 2026-12-07).
-            where.append(neq(c("i.role"), lit("attribute")))
-        return query(
-            [_as(c(column), kind.of)], self._t(stage, "i"), where=and_all(where), distinct=True
-        )
+        return query([_as(c(column), kind.of)], needing, where=not_(exists(keyed)), distinct=True)
+
+    def _linkable(self) -> exp.Query:
+        """The source rows with a value that may link them, known once the observations are staged:
+        an attribute's value is never a link (REQ-2281 amended 2026-12-07), and a suggested identity
+        relationship's is a candidate one, staged apart (:meth:`_suggested`)."""
+        rows: list[exp.Query] = [
+            query([c("row_key")], self._t("obs"), where=neq(c("role"), lit("attribute")))
+        ]
+        if self._suggests:
+            rows.append(query([c("row_key")], self._t(self.SUGGESTED_STAGE)))
+        return union_all(rows)
 
     @_all_named
     def asked(self, kind: KeyKind, *, every: bool) -> list[exp.Expr]:
