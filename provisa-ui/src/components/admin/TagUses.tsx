@@ -14,6 +14,8 @@ import { useTranslation } from "react-i18next";
 import type { ContextPlace, ContextTagUse } from "../../api/contextViews";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { EntityLink, EntityPageLink } from "../EntityLink";
+import { listedColumns, tableInSource } from "../contextPlaceTexts";
+import { ColumnsByTable } from "../detail/ColumnsByTable";
 import { FilterInput } from "./FilterInput";
 import { matchesQuery } from "../../lib/searchItems";
 import { placeSource } from "../../lib/tagUseSummary";
@@ -21,14 +23,8 @@ import { placeSource } from "../../lib/tagUseSummary";
 // REQ-2208 (amended 2026-11-26): the Tags list shows one line per tag with counts; the detail panel
 // lists where it is applied and what depends on it, grouped and collapsible, each name a link.
 
-/** The place's name within its source: ``schema.table`` or ``schema.table.column``. */
-function nameInSource(p: ContextPlace): string {
-  const inSource = p.tableRef.slice(p.tableRef.indexOf(".") + 1);
-  return p.column === null ? inSource : `${inSource}.${p.column}`;
-}
-
-/** The places of one object kind, grouped by source: the source a link, then each place a link. */
-function PlacesBySource({ places, testId }: { places: ContextPlace[]; testId: string }) {
+/** The tables of ``places``, grouped by source: the source a link, then each table a link. */
+function TablesBySource({ places, testId }: { places: ContextPlace[]; testId: string }) {
   const bySource = new Map<string, ContextPlace[]>();
   for (const p of places) {
     const source = placeSource(p);
@@ -47,21 +43,10 @@ function PlacesBySource({ places, testId }: { places: ContextPlace[]; testId: st
             </Text>
             <Group gap={8} pl="sm">
               {held.map((p) => (
-                <Text size="sm" component="span" key={nameInSource(p)}>
-                  {p.column === null ? (
-                    <EntityLink kind="table" id={p.tableId} testId={`${testId}-place`}>
-                      {nameInSource(p)}
-                    </EntityLink>
-                  ) : (
-                    <EntityLink
-                      kind="column"
-                      id={p.column}
-                      table={p.tableId}
-                      testId={`${testId}-place`}
-                    >
-                      {nameInSource(p)}
-                    </EntityLink>
-                  )}
+                <Text size="sm" component="span" key={p.tableId}>
+                  <EntityLink kind="table" id={p.tableId} testId={`${testId}-place`}>
+                    {tableInSource(p)}
+                  </EntityLink>
                 </Text>
               ))}
             </Group>
@@ -71,13 +56,13 @@ function PlacesBySource({ places, testId }: { places: ContextPlace[]; testId: st
   );
 }
 
-/** The panel's Where applied: tables, then columns, each grouped by source; those the viewer does
- * not read are counted. */
+/** The panel's Where applied: tables grouped by source, then columns by table, each table with its
+ * source; those the viewer does not read are counted. */
 export function TagWhereApplied({ tagId, use }: { tagId: string; use: ContextTagUse }) {
   const { t } = useTranslation();
   const testId = `tags-where-${tagId}`;
   const tables = use.usages.filter((p) => p.column === null);
-  const columns = use.usages.filter((p) => p.column !== null);
+  const columns = listedColumns(use.usages);
   return (
     <Stack gap="xs" data-testid={testId}>
       <Text size="sm" fw={500} c="dimmed">
@@ -97,7 +82,7 @@ export function TagWhereApplied({ tagId, use }: { tagId: string; use: ContextTag
               controlTestId={`${testId}-tables-toggle`}
               testId={`${testId}-tables`}
             >
-              <PlacesBySource places={tables} testId={`${testId}-tables`} />
+              <TablesBySource places={tables} testId={`${testId}-tables`} />
             </CollapsibleItem>
           )}
           {columns.length > 0 && (
@@ -107,7 +92,7 @@ export function TagWhereApplied({ tagId, use }: { tagId: string; use: ContextTag
               controlTestId={`${testId}-columns-toggle`}
               testId={`${testId}-columns`}
             >
-              <PlacesBySource places={columns} testId={`${testId}-columns`} />
+              <ColumnsByTable key={tagId} columns={columns} testId={`${testId}-columns-list`} />
             </CollapsibleItem>
           )}
         </Collapsibles>

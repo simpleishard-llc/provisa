@@ -8029,6 +8029,7 @@
   "ru/securityPage.json::securityPage.reachHeading": "Reach",
   "ru/securityPage.json::securityPage.restrictedColumn": "<column>{{column}}</column>, restricted to <role>{{role}}</role>",
   "ru/securityPage.json::securityPage.restrictedColumns": "Restricted columns",
+  "ru/securityPage.json::securityPage.restrictedColumnsCount": "Restricted columns ({{count}})",
   "ru/securityPage.json::securityPage.rlsHeading": "RLS Rules",
   "ru/securityPage.json::securityPage.role": "Role",
   "ru/securityPage.json::securityPage.roleDescription": "Description",
@@ -12943,5 +12944,15 @@
   "ru/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "ru/yourData.json::yourData.rest": "REST",
   "ru/yourData.json::yourData.sql": "SQL",
-  "ru/yourData.json::yourData.title": "Your data"
+  "ru/yourData.json::yourData.title": "Your data",
+  "ru/columnsByTable.json::columnsByTable.search": "Search tables and columns",
+  "ru/columnsByTable.json::columnsByTable.searchWithRole": "Search tables, columns and roles",
+  "ru/columnsByTable.json::columnsByTable.noMatch": "No column matches.",
+  "ru/columnsByTable.json::columnsByTable.open": "Show the columns of {{table}}",
+  "ru/columnsByTable.json::columnsByTable.close": "Hide the columns of {{table}}",
+  "ru/columnsByTable.json::columnsByTable.restrictedTo": "restricted to <roles></roles>",
+  "ru/columnsByTable.json::columnsByTable.count_one": "{{count}} column",
+  "ru/columnsByTable.json::columnsByTable.count_other": "{{count}} columns",
+  "ru/columnsByTable.json::columnsByTable.countFound_one": "{{found}} of {{count}} column",
+  "ru/columnsByTable.json::columnsByTable.countFound_other": "{{found}} of {{count}} columns"
 }
