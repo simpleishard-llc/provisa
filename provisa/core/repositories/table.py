@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from sqlalchemy import (
     String,
     bindparam,
+    case,
     delete as _delete,
     func as _sa_func,
     insert as _insert,
@@ -33,6 +34,7 @@ from sqlalchemy import (
 from provisa.core.paging import paging_row
 from provisa.core import domain_policy
 from provisa.core.ir_types import names_null_type, unsized_numeric_column
+from provisa.core.listed_types import ColumnKey, Listed, differs
 from provisa.core.models import Column, Table, named_in_domain
 from provisa.core.numeric_type import ReportedNumericMalformed, stored_type_of
 from provisa.core.glossary import table_business_name
@@ -136,6 +138,8 @@ _COLUMN_PROJECTION = [
     table_columns.c.element_type,
     table_columns.c.native_type,
     table_columns.c.native_platform,
+    table_columns.c.listed_type,  # REQ-2320
+    table_columns.c.listed_by,
     table_columns.c.subtype,  # REQ-2171
     table_columns.c.fake,
     table_columns.c.fake_stable,
@@ -276,6 +280,80 @@ async def stored_column_types(
         )
     )
     return {r.column_name: r.data_type for r in result.fetchall()}
+
+
+async def listed_types(  # REQ-2320
+    conn: "Connection", table: "tuple[str, str, str] | None" = None
+) -> "dict[ColumnKey, Listed]":
+    """The type recorded of each column from its source, by (source, schema, table, column): the
+    columns of ``table`` (source, schema, table), or of every table. One with none is left out."""
+    of = select(
+        registered_tables.c.source_id,
+        registered_tables.c.schema_name,
+        registered_tables.c.table_name,
+        table_columns.c.column_name,
+        table_columns.c.listed_type,
+        table_columns.c.listed_by,
+    ).select_from(
+        registered_tables.join(table_columns, table_columns.c.table_id == registered_tables.c.id)
+    )
+    if table is not None:
+        of = of.where(
+            registered_tables.c.source_id == table[0],
+            registered_tables.c.schema_name == table[1],
+            registered_tables.c.table_name == table[2],
+        )
+    rows = (await conn.execute_core(of.where(table_columns.c.listed_type.is_not(None)))).fetchall()
+    return {(r[0], r[1], r[2], r[3]): Listed(r[4], r[5]) for r in rows}
+
+
+async def record_first_listed(  # REQ-2320
+    conn: "Connection", listed: "Mapping[ColumnKey, Listed]"
+) -> None:
+    """Record each column's type at its source where none is recorded yet, never over one that is:
+    another worker's check, or a steward's save, may have recorded it since this one read. Read
+    from the source and not authored, so no change is named for it."""
+    from provisa.core.config_stamp import MODEL
+    from provisa.core.schema_org import config_stamp
+
+    by_table: dict[tuple[str, str, str], dict[str, Listed]] = {}
+    for (source_id, schema_name, table_name, column), typed in listed.items():
+        by_table.setdefault((source_id, schema_name, table_name), {})[column] = typed
+    async with conn.transaction():
+        # The model's stamp first, which every writer of the model comes to hold: one part-way
+        # through a save is waited for with no row held that it has still to write.
+        await conn.execute_core(
+            select(config_stamp.c.stamp).where(config_stamp.c.kind == MODEL).with_for_update()
+        )
+        for (source_id, schema_name, table_name), columns in by_table.items():
+            table_id = (
+                select(registered_tables.c.id)
+                .where(
+                    registered_tables.c.source_id == source_id,
+                    registered_tables.c.schema_name == schema_name,
+                    registered_tables.c.table_name == table_name,
+                )
+                .scalar_subquery()
+            )
+            name = table_columns.c.column_name
+            await conn.execute_core(
+                update(table_columns)
+                .where(
+                    table_columns.c.table_id == table_id,
+                    table_columns.c.listed_type.is_(None),
+                    name.in_(sorted(columns)),
+                )
+                .values(
+                    listed_type=case({c: t.type for c, t in columns.items()}, value=name),
+                    listed_by=case(
+                        {c: t.by for c, t in columns.items() if t.by is not None},
+                        value=name,
+                        else_=None,
+                    )
+                    if any(t.by is not None for t in columns.values())
+                    else None,
+                )
+            )
 
 
 async def registered_columns(
@@ -681,6 +759,8 @@ async def _upsert(
                 table_columns.c.element_type,
                 table_columns.c.native_type,
                 table_columns.c.native_platform,
+                table_columns.c.listed_type,
+                table_columns.c.listed_by,
                 table_columns.c.subtype,
                 table_columns.c.retired,
                 table_columns.c.alias,
@@ -934,6 +1014,20 @@ async def _upsert(
         for r in _existing_rows
         if r.native_type
     }
+    # REQ-2320: the source's own type of each column persists with the column, whatever type the
+    # model gives it: only a registration that states one (a save that asked the source, a
+    # configuration that carries it) replaces it. The attributes above are of the type they were
+    # recorded with, so they are not kept over another.
+    _listed_types = {
+        r.column_name: Listed(r.listed_type, r.listed_by) for r in _existing_rows if r.listed_type
+    }
+    for col in table.columns:
+        _was_listed = _listed_types.get(col.name)
+        if col.listed_type is None:
+            continue
+        _listed_types[col.name] = Listed(col.listed_type, col.listed_by)
+        if _was_listed is not None and differs(_was_listed, _listed_types[col.name]):
+            _existing_nested.pop(col.name, None)
     # REQ-1919: a column's foreign- and alternate-key marks are derived from the relationships
     # that are keyed on it (relationship.upsert), not declared with the table. A re-registration
     # of the table — an apply of a configuration that does not restate its relationships, or an
@@ -1152,6 +1246,8 @@ async def _upsert(
                 gql_is_list=getattr(col, "gql_is_list", False),
                 epoch_unit=getattr(col, "epoch_unit", None),
                 **_nested_attributes(col, _data_type, _existing_nested.get(col.name)),
+                listed_type=_own.type if (_own := _listed_types.get(col.name)) else None,
+                listed_by=_own.by if _own else None,
                 subtype=_subtype,  # REQ-2171
                 fake=getattr(col, "fake", None),  # REQ-1494
                 fake_stable=getattr(col, "fake_stable", False),

@@ -16,6 +16,7 @@ is registered again."""
 
 from __future__ import annotations
 
+import contextlib
 import copy
 from types import SimpleNamespace
 
@@ -28,6 +29,7 @@ from provisa.api.admin.introspect import SourceNotListable
 from provisa.api.column_drift import Drift
 from provisa.core.ir_types import column_typing
 from provisa.core.json_refusal import JsonColumnDrift
+from provisa.core.listed_types import Listed
 from provisa.compiler.drifted_columns import refuse_drifted_reads
 from tests.sql_text import lower_to_catalog_physical
 
@@ -43,6 +45,8 @@ def _column(name, native, platform="postgresql", **over):
         "native_platform": typing.native_platform,
         "array_depth": typing.array_depth,
         "element_type": typing.element_type,
+        "listed_type": typing.native_type or typing.data_type,
+        "listed_by": None if platform == "postgresql" else platform,
         "native_filter_type": None,
         "embedding": False,
         **over,
@@ -61,12 +65,30 @@ def _table(name, *columns, **over):
     }
 
 
+def recorded(tables):
+    """The types ``tables`` are recorded with, as the store gives them."""
+    return {
+        (t["source_id"], t["schema_name"], t["table_name"], c["column_name"]): Listed(
+            c["listed_type"], c["listed_by"]
+        )
+        for t in tables
+        for c in t["columns"]
+        if c["listed_type"] is not None
+    }
+
+
+async def drifts(tables, listing, held):
+    """What a check of ``tables`` as they are recorded finds to have drifted."""
+    return (await column_drift.found(tables, listing, held, recorded(tables))).drifts
+
+
 def _listed(**columns):
     """What a source lists: each column's type now, as ``(spelling, platform)``."""
     out = []
     for name, (spelling, platform) in columns.items():
         typing = column_typing(spelling, platform)
-        out.append(SimpleNamespace(name=name, **vars(typing)))
+        by = None if platform == "postgresql" else platform
+        out.append(SimpleNamespace(name=name, listed_by=by, **vars(typing)))
     return out
 
 
@@ -89,28 +111,34 @@ async def test_a_changed_type_is_found_and_an_unchanged_one_is_not():
         {"orders": _listed(tags=("integer[]", "postgresql"), nums=("int4[]", "postgresql"))}
     )
     # int4[] is integer[], spelled another way.
-    assert await column_drift.found(tables, listing, {}) == {_TAGS: Drift("text[]", "integer[]")}
+    assert await drifts(tables, listing, {}) == {_TAGS: Drift("text[]", "integer[]")}
 
 
 async def test_a_column_that_is_no_longer_nested_is_found():
     tables = [_table("orders", _column("tags", "text[]"))]
     listing = _lister({"orders": _listed(tags=("text", "postgresql"))})
-    assert await column_drift.found(tables, listing, {}) == {_TAGS: Drift("text[]", "text")}
+    assert await drifts(tables, listing, {}) == {_TAGS: Drift("text[]", "text")}
 
 
 async def test_a_listing_through_another_system_is_compared_by_the_arrays_shape():
     tables = [_table("orders", _column("tags", "text[]"))]
     same = _lister({"orders": _listed(tags=("array(varchar)", "trino"))})
-    assert await column_drift.found(tables, same, {}) == {}
-    other = _lister({"orders": _listed(tags=("array(bigint)", "trino"))})
-    assert list(await column_drift.found(tables, other, {})) == [_TAGS]
+    assert await drifts(tables, same, {}) == {}
+    other = _lister({"orders": _listed(tags=("array(array(varchar))", "trino"))})
+    assert list(await drifts(tables, other, {})) == [_TAGS]
+    # An engine may name an element by another type than the source does (numeric[] as an array of
+    # doubles): its own earlier answer tells whether it has changed.
+    element = _lister({"orders": _listed(tags=("array(bigint)", "trino"))})
+    assert await drifts(tables, element, {}) == {}
+    by_trino = _column("tags", "array(varchar)", listed_type="array(varchar)", listed_by="trino")
+    assert list(await drifts([_table("orders", by_trino)], element, {})) == [_TAGS]
 
 
 async def test_a_source_that_does_not_answer_keeps_what_was_found_and_hides_no_other():
     tables = [_table("orders", _column("tags", "text[]")), _table("b", _column("x", "text[]"))]
     held = {_TAGS: Drift("text[]", "integer[]")}
     listing = _lister({"orders": ConnectionError("down"), "b": _listed(x=("text[][]", "duckdb"))})
-    found = await column_drift.found(tables, listing, held)
+    found = await drifts(tables, listing, held)
     assert found[_TAGS] == held[_TAGS]
 
 
@@ -120,7 +148,7 @@ async def test_a_source_with_no_listing_and_a_table_of_a_query_have_nothing_to_d
         _table("q", _column("tags", "text[]"), query_template="SELECT 1"),
     ]
     listing = _lister({"orders": SourceNotListable("shop", "openapi", "duckdb", "columns")})
-    assert await column_drift.found(tables, listing, {}) == {}
+    assert await drifts(tables, listing, {}) == {}
 
 
 def test_a_column_registered_again_is_not_marked():
@@ -136,6 +164,8 @@ def test_a_column_registered_again_is_not_marked():
 async def test_the_model_is_built_again_once_with_the_column_marked(monkeypatch):
     from provisa.api import app
     from provisa.api.admin import schema_query
+    from provisa.core.repositories import table as table_repo
+    from provisa.synthetic import datasets
 
     stored = [_table("orders", _column("tags", "text[]"))]
     runtime = SimpleNamespace(tables=copy.deepcopy(stored), column_drift={})
@@ -146,13 +176,21 @@ async def test_the_model_is_built_again_once_with_the_column_marked(monkeypatch)
         runtime.tables = copy.deepcopy(stored)
         column_drift.apply(runtime.tables, runtime.column_drift)
 
+    async def held(_conn):
+        return recorded(stored)
+
+    async def bound(_conn):
+        return {}
+
     listings = {"orders": _listed(tags=("integer[]", "postgresql"))}
     monkeypatch.setattr(app, "_rebuild_schemas", build)
     monkeypatch.setattr(schema_query, "resolve_available_columns_metadata", _lister(listings))
+    monkeypatch.setattr(table_repo, "listed_types", held)
+    monkeypatch.setattr(datasets, "synthetic_sources", bound)
     state = SimpleNamespace(
         _active_runtime=lambda: runtime,
         source_types={"shop": "postgresql"},
-        federation_engine=SimpleNamespace(engine=SimpleNamespace(dialect="duckdb")),
+        model_db=SimpleNamespace(acquire=lambda: contextlib.nullcontext()),
     )
 
     await column_drift.settle_column_drift(state)

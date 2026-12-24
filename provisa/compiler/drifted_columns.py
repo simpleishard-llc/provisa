@@ -24,19 +24,12 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.native_nested import reads_any, resolve_column, scope_of
 from provisa.core.json_refusal import JsonColumnDrift
-from provisa.core.native_types import natively_nested
 
-#: What a drifted column is refused with: its table, its name, its recorded type and its type now.
+#: What a drifted column is refused with: its table, its name, its source's type as recorded and as
+#: it is now.
 Drifted = tuple[str, str, str, str]
 #: (schema, physical table) lowercased -> {column name as emitted SQL spells it, lowercased: ...}.
 DriftedColumns = dict[tuple[str, str], dict[str, Drifted]]
-
-
-def recorded_type(column: Mapping[str, Any]) -> str:
-    """The type ``column``'s row records it with: its native type where that is an array, a struct
-    or a map, which it is cast by, else its data type (REQ-1426: never absent)."""
-    native = column.get("native_type")
-    return native if natively_nested(native) else column["data_type"]
 
 
 def drifted(table_name: str, column: Mapping[str, Any]) -> Drifted | None:
@@ -44,7 +37,7 @@ def drifted(table_name: str, column: Mapping[str, Any]) -> Drifted | None:
     current = column.get("drifted_to")
     if current is None:
         return None
-    return (table_name, column["column_name"], recorded_type(column), current)
+    return (table_name, column["column_name"], column["listed_type"], current)
 
 
 def refuse_drifted_reads(tree: exp.Expr, columns: DriftedColumns) -> None:
@@ -63,4 +56,4 @@ def refuse_drifted_reads(tree: exp.Expr, columns: DriftedColumns) -> None:
             raise JsonColumnDrift(*found)
 
 
-__all__ = ["Drifted", "DriftedColumns", "drifted", "recorded_type", "refuse_drifted_reads"]
+__all__ = ["Drifted", "DriftedColumns", "drifted", "refuse_drifted_reads"]

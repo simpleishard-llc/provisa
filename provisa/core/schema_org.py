@@ -469,6 +469,10 @@ table_columns = Table(
     Column("element_type", Text),
     Column("native_type", Text),
     Column("native_platform", Text),  # whose spelling native_type is
+    # REQ-2320: the source's own type, as last recorded (data_type is the model's, which a steward
+    # may set to another), and the engine that listed it; NULL: the source itself.
+    Column("listed_type", Text),
+    Column("listed_by", Text),
     # REQ-2171: the subtype the column was registered as (inet, money, ...); data_type is its base.
     Column("subtype", Text),
     Column("fake", Text),  # REQ-1494: the column's kind of fake, as declared

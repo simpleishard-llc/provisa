@@ -8,16 +8,20 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A column whose type at its source is no longer the one recorded when it was registered
-(REQ-2320, json-columns-design section 5.4).
+"""A column whose type at its source is no longer the one recorded of it (REQ-2320,
+json-columns-design section 5.4).
 
-A column is read, cast and computed on as its recorded type. After a model build, and every
-:data:`MINUTES` minutes, the sources of the registered tables list their columns again
-(:func:`found`); where a listed type differs from the recorded one the finding is kept on the
-runtime and the model is built once more with the column marked (:func:`apply`), so every read
-that references it is refused by name (``model.json_column_drift``), as is every view and metric
-that reads it. A finding holds for the type it was recorded against: the column registered again
-at its present type is read again by that registration's own build.
+The source's own type of each column is recorded (``table_columns.listed_type``) apart from the
+type the model gives it, which a steward or a configuration may set to another. Registering or
+saving the table records it; a table loaded from a configuration states none, and the first check
+its source answers records it. A change made before that check is not seen.
+
+After a model build, and every :data:`MINUTES` minutes, the sources of the registered tables list
+their columns again (:func:`found`); where a listed type differs from the recorded one the finding
+is kept on the runtime and the model is built once more with the column marked (:func:`apply`), so
+every read that references it is refused by name (``model.json_column_drift``), as is every view
+and metric that reads it. A check never records over a recorded type: a finding holds until the
+table is registered or saved again, whose own build reads the column.
 
 The check is detached: no build or startup waits on a source. A source that does not answer says
 nothing of its columns, and what was last found of them stands."""
@@ -30,27 +34,15 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
-import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
-
-from provisa.compiler.drifted_columns import recorded_type
-from provisa.core.ir_types import is_ir_type, to_ir
-from provisa.core.native_types import natively_nested
+from provisa.core.listed_types import ColumnKey, Listed, differs, listed_of, states_types
 
 log = logging.getLogger(__name__)
 
 #: How often every source's columns are listed again, beside after each build.
 MINUTES = 15
 JOB_ID = "column_drift"
-
-#: The source types whose column listing is a fixed one offered by the registration form
-#: (``schema_query._introspect_available_columns``), and says nothing of the source.
-_LISTED_BY_THE_FORM = frozenset({"ingest", "kafka", "rss", "websocket"})
-
-#: A column, as the model names it: its source, schema, table and name.
-ColumnKey = tuple[str, str, str, str]
 
 
 @dataclass(frozen=True)
@@ -66,100 +58,58 @@ Drifts = dict[ColumnKey, Drift]
 Lister = Callable[[str, str, str], Awaitable[Iterable[Any]]]
 
 
+class Found(NamedTuple):
+    """What a check found: the columns that have drifted, and the type of each that had none
+    recorded."""
+
+    drifts: Drifts
+    first: dict[ColumnKey, Listed]
+
+
 def _checked_of(table: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """The columns of ``table`` a source states the type of. A parameter is an argument
-    (REQ-1986), an embedding stays its source's array (REQ-424), and a temporal column its source
-    stores as an epoch number (REQ-1908) is recorded as what the number means."""
+    """The columns of ``table`` a source states the type of: a parameter is an argument
+    (REQ-1986)."""
     if table.get("query_template") or table.get("view_sql"):
         return []
-    return [
-        c
-        for c in table.get("columns") or []
-        if c.get("native_filter_type") is None
-        and not c.get("embedding")
-        and not c.get("epoch_unit")
-    ]
-
-
-def _same_type(recorded: str, current: str, platform: str) -> bool:
-    """Whether two spellings of ``platform`` are one type: ``varchar[]`` is ``character
-    varying[]``."""
-    if recorded.strip().lower() == current.strip().lower():
-        return True
-    from provisa.core.source_registry import engine_dialect
-
-    dialect = engine_dialect(platform)
-    if dialect is None:
-        return False
-    try:
-        return exp.DataType.build(recorded, dialect=dialect) == exp.DataType.build(
-            current, dialect=dialect
-        )
-    except SqlglotError:
-        return False  # a type sqlglot has no node of is its spelling
-
-
-def _ir(spelling: str, platform: str | None) -> str:
-    """The IR type ``spelling`` is. A driver's listing is typed already, in the IR's own names,
-    which a platform may mean otherwise (SQL Server's ``timestamp``): those are read first."""
-    return to_ir(spelling) if is_ir_type(spelling) else to_ir(spelling, platform)
-
-
-def _drift(column: Mapping[str, Any], listed: Any, engine: str | None) -> Drift | None:
-    recorded = recorded_type(column)
-    if not natively_nested(column.get("native_type")):
-        if not listed.data_type:
-            return None  # listed untyped: the source states nothing to compare
-        # By the IR type, never the spelling or a size: a numeric's size may be measured or
-        # declared by a steward (REQ-826), and is then none its source states.
-        if _ir(recorded, engine) == _ir(listed.data_type, engine):
-            return None
-        return Drift(recorded, listed.native_type or listed.data_type)
-    if not natively_nested(listed.native_type):
-        if not listed.data_type:
-            return None  # listed untyped: the source states nothing to compare
-        return Drift(recorded, listed.native_type or listed.data_type)
-    if listed.native_platform == column.get("native_platform"):
-        if _same_type(recorded, listed.native_type, listed.native_platform or ""):
-            return None
-        return Drift(recorded, listed.native_type)
-    # Listed through another system than the one it was recorded from (the engine, where the
-    # source's driver did): the spellings do not compare, what they say of the array does.
-    shape = (column.get("array_depth") or 0, column.get("element_type"))
-    if shape == (listed.array_depth or 0, listed.element_type):
-        return None
-    return Drift(recorded, listed.native_type)
+    return [c for c in table.get("columns") or [] if c.get("native_filter_type") is None]
 
 
 async def found(
-    tables: Iterable[Mapping[str, Any]], listing: Lister, held: Drifts, engine: str | None = None
-) -> Drifts:
-    """What has drifted of ``tables``, each asked of its source; what is ``held`` of a table whose
-    source did not answer. Sources are asked beside each other, so one that is down delays no
-    other. ``engine``: the dialect of the engine, which spells the types it lists."""
+    tables: Iterable[Mapping[str, Any]],
+    listing: Lister,
+    held: Drifts,
+    recorded: Mapping[ColumnKey, Listed],
+) -> Found:
+    """What a check of ``tables`` finds, each asked of its source and compared with what is
+    ``recorded`` of it; what is ``held`` of a table whose source did not answer. Sources are asked
+    beside each other, so one that is down delays no other."""
     by_source: dict[str, list[Mapping[str, Any]]] = {}
     for table in tables:
         if _checked_of(table):
             by_source.setdefault(table["source_id"], []).append(table)
-    out: Drifts = {}
-    for drifts in await asyncio.gather(
-        *(_found_of(of_source, listing, held, engine) for of_source in by_source.values())
+    out = Found({}, {})
+    for of_source in await asyncio.gather(
+        *(_found_of(asked, listing, held, recorded) for asked in by_source.values())
     ):
-        out.update(drifts)
+        out.drifts.update(of_source.drifts)
+        out.first.update(of_source.first)
     return out
 
 
 async def _found_of(
-    tables: list[Mapping[str, Any]], listing: Lister, held: Drifts, engine: str | None
-) -> Drifts:
+    tables: list[Mapping[str, Any]],
+    listing: Lister,
+    held: Drifts,
+    recorded: Mapping[ColumnKey, Listed],
+) -> Found:
     """:func:`found` of one source's ``tables``."""
     from provisa.api.admin.introspect import SourceNotListable
 
-    out: Drifts = {}
+    out = Found({}, {})
     for table in tables:
         place = (table["source_id"], table["schema_name"], table["table_name"])
         try:
-            listed = {c.name: c for c in await listing(*place)}
+            listed = {c.name: listed_of(c) for c in await listing(*place)}
         except SourceNotListable:
             continue  # its columns are what its registration says: nothing to drift from
         except Exception:  # allow-ble: one unreachable source must not hide another's drift
@@ -169,14 +119,24 @@ async def _found_of(
             listed = {}
         if not listed:
             # No answer: an engine's listing of a source it cannot reach is empty.
-            out.update({key: drift for key, drift in held.items() if key[:3] == place})
+            out.drifts.update({key: drift for key, drift in held.items() if key[:3] == place})
             continue
         for column in _checked_of(table):
-            name = column["column_name"]
-            # A column its source no longer lists is the source's own error when it is read.
-            drift = _drift(column, listed[name], engine) if name in listed else None
-            if drift is not None:
-                out[(*place, name)] = drift
+            key = (*place, column["column_name"])
+            # A column its source no longer lists is the source's own error when it is read, and
+            # one listed untyped is stated no type to compare.
+            now = listed.get(column["column_name"])
+            if now is None:
+                continue
+            was = recorded.get(key)
+            if was is None:
+                out.first[key] = now
+                continue
+            changed = differs(was, now)
+            if changed:
+                out.drifts[key] = Drift(was.type, now.type)
+            elif changed is None and key in held:
+                out.drifts[key] = held[key]
     return out
 
 
@@ -194,7 +154,7 @@ def apply(tables: Iterable[Mapping[str, Any]], drifts: Drifts) -> None:
                 column["column_name"],
             )
             drift = drifts.get(key)
-            if drift is not None and drift.recorded == recorded_type(column):
+            if drift is not None and drift.recorded == column["listed_type"]:
                 column["drifted_to"] = drift.current
 
 
@@ -204,24 +164,32 @@ def _asked(state: Any) -> list[Mapping[str, Any]]:
     return [
         table
         for table in state._active_runtime().tables
-        if _checked_of(table) and types.get(table["source_id"]) not in _LISTED_BY_THE_FORM
+        if _checked_of(table)
+        and states_types(table["source_id"], table["schema_name"], types.get(table["source_id"]))
     ]
 
 
-def _engine(state: Any) -> str:
-    return state.federation_engine.engine.dialect
-
-
 async def settle_column_drift(state: Any) -> None:
-    """Ask the bound runtime's sources, keep what has drifted, and build the model again where
-    that is not what it was built with."""
+    """Ask the bound runtime's sources, record each type none is recorded of, keep what has
+    drifted, and build the model again where that is not what it was built with."""
     from provisa.api.admin.schema_query import resolve_available_columns_metadata
     from provisa.api.app import _rebuild_schemas
+    from provisa.core.repositories.table import listed_types, record_first_listed
+    from provisa.synthetic.datasets import synthetic_sources
 
     runtime = state._active_runtime()
-    now = await found(
-        _asked(state), resolve_available_columns_metadata, runtime.column_drift, _engine(state)
+    async with state.model_db.acquire() as conn:
+        # From the store, not the model in force: another worker's check may have recorded them.
+        recorded = await listed_types(conn)
+        # REQ-1942: a source bound to a synthetic store lists the store's types, not its own.
+        synthetic = await synthetic_sources(conn)
+    asked = [table for table in _asked(state) if table["source_id"] not in synthetic]
+    now, first = await found(
+        asked, resolve_available_columns_metadata, runtime.column_drift, recorded
     )
+    if first:
+        async with state.model_db.acquire() as conn:
+            await record_first_listed(conn, first)
     if now == runtime.column_drift:
         return
     for (source, schema, table, name), drift in now.items():

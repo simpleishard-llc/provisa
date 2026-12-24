@@ -3903,7 +3903,12 @@ async def _introspect_available_columns(
                 )
             if described:
                 return [
-                    AvailableColumnType(name=name, data_type=str(dtype).lower(), comment=None)
+                    AvailableColumnType(
+                        name=name,
+                        data_type=str(dtype).lower(),
+                        comment=None,
+                        listed_by=state.federation_engine.engine.dialect,
+                    )
                     for name, dtype in described.items()
                 ]
     catalog = state.catalog_for(source_id)
@@ -3945,7 +3950,11 @@ async def _introspect_available_columns(
         )
         cols_meta = [
             AvailableColumnType(
-                name=row[0], data_type=row[1], comment=row[2], is_primary_key=row[0] in pk_cols
+                name=row[0],
+                data_type=row[1],
+                comment=row[2],
+                is_primary_key=row[0] in pk_cols,
+                listed_by=state.federation_engine.engine.dialect,
             )
             for row in col_res.rows
         ]

@@ -25,6 +25,7 @@ from provisa.api import column_drift
 from provisa.api.admin.introspect import native_column_typings
 from provisa.api.column_drift import Drift
 from provisa.core.ir_types import base_type, subtype_named
+from provisa.core.listed_types import Listed
 from tests.integration.test_exact_numeric_duckdb_e2e import _Pool
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
@@ -74,7 +75,8 @@ def pg():
 
 
 async def _registered(conn) -> dict:
-    """The table as registration stores what its source lists: a subtype as its base."""
+    """The table as registration stores what its source lists: a subtype as its base, with the
+    source's own type."""
     typings = await native_column_typings("s", "postgresql", "shop", "orders", _Pool(conn))
     assert typings is not None
     return {
@@ -87,6 +89,7 @@ async def _registered(conn) -> dict:
                 **vars(typing),
                 "data_type": base_type(typing.data_type),
                 "subtype": subtype_named(typing.data_type),
+                "listed_type": typing.native_type or typing.data_type,
             }
             for name, typing in typings
         ],
@@ -96,40 +99,55 @@ async def _registered(conn) -> dict:
 def _listing(conn):
     async def listing(source_id, schema, table):
         typings = await native_column_typings(source_id, "postgresql", schema, table, _Pool(conn))
-        return [SimpleNamespace(name=name, **vars(typing)) for name, typing in typings or []]
+        return [
+            SimpleNamespace(name=name, listed_by=None, **vars(typing))
+            for name, typing in typings or []
+        ]
 
     return listing
+
+
+async def _drifts(table, listing, held=None) -> dict:
+    recorded = {
+        ("s", "shop", "orders", c["column_name"]): Listed(c["listed_type"])
+        for c in table["columns"]
+    }
+    return (await column_drift.found([table], listing, held or {}, recorded)).drifts
 
 
 async def test_only_an_altered_column_has_drifted(pg):
     table = await _registered(pg)
     assert [c["column_name"] for c in table["columns"]] == list(_TYPES)
     listing = _listing(pg)
-    assert await column_drift.found([table], listing, {}, "duckdb") == {}
+    assert await _drifts(table, listing) == {}
 
     with pg.cursor() as cur:
         # A value of another scale: the size measured is another, the column's type is not.
         cur.execute("INSERT INTO shop.orders (id, unsized) VALUES (2, 0.12345)")
-    assert await column_drift.found([table], listing, {}, "duckdb") == {}
+    assert await _drifts(table, listing) == {}
 
     with pg.cursor() as cur:
         cur.execute("ALTER TABLE shop.orders ALTER COLUMN wide TYPE text USING wide::text")
         cur.execute("ALTER TABLE shop.orders ALTER COLUMN at TYPE date")
         cur.execute("ALTER TABLE shop.orders ALTER COLUMN tags TYPE text USING tags::text")
-    found = await column_drift.found([table], listing, {}, "duckdb")
+        cur.execute("ALTER TABLE shop.orders ALTER COLUMN price TYPE numeric(12,4)")
+        cur.execute("ALTER TABLE shop.orders ALTER COLUMN short TYPE varchar(40)")
+    found = await _drifts(table, listing)
     assert found == {
         ("s", "shop", "orders", "wide"): Drift("bigint", "text"),
         ("s", "shop", "orders", "at"): Drift(_recorded(table, "at"), "date"),
         ("s", "shop", "orders", "tags"): Drift("text[]", "text"),
+        ("s", "shop", "orders", "price"): Drift("numeric(10,2)", "numeric(12,4)"),
+        ("s", "shop", "orders", "short"): Drift("character varying(20)", "character varying(40)"),
     }
     column_drift.apply([table], found)
     marked = {c["column_name"] for c in table["columns"] if "drifted_to" in c}
-    assert marked == {"wide", "at", "tags"}
+    assert marked == {"wide", "at", "tags", "price", "short"}
 
     again = await _registered(pg)  # registered again at its present types
-    assert await column_drift.found([again], listing, found, "duckdb") == {}
+    assert await _drifts(again, listing, found) == {}
 
 
 def _recorded(table: dict, name: str) -> str:
     [column] = [c for c in table["columns"] if c["column_name"] == name]
-    return column["data_type"]
+    return column["listed_type"]

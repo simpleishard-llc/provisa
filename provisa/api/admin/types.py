@@ -1137,6 +1137,8 @@ class AvailableColumnType:  # REQ-533
     element_type: strawberry.Private[str | None] = None
     native_type: strawberry.Private[str | None] = None
     native_platform: strawberry.Private[str | None] = None
+    # REQ-2320: the engine that listed the column; None where the source's own driver or reader did.
+    listed_by: strawberry.Private[str | None] = None
 
     @strawberry.field
     def measured_type(self) -> str | None:
