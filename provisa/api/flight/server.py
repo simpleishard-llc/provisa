@@ -2095,11 +2095,16 @@ class ProvisaFlightServer(
             record_unserved_hop,
         )
 
+        from provisa.graph_analytics import node_numbers
+
+        delivery = _ticket_delivery(request, role_id)
+        # REQ-394: a file's node ids are the engine's own column, never numbered as an answer's.
+        landed = delivery is not None and not delivery.over_threshold
         kept = TranslationRequest(
             self._state,
             role_id,
             context=ctx,
-            surface="flight",
+            surface="flight-landed" if landed else "flight",
             domain_access=None,
             cypher=query_text,
             params=params,
@@ -2144,19 +2149,38 @@ class ProvisaFlightServer(
 
             from provisa.compiler.sql_rewrite import make_semantic_sql
 
+            # REQ-394: id(n), the number every graph client knows the node by.
+            put = self._run_on_loop(
+                node_numbers.put(
+                    make_semantic_sql(sql_ast, ctx),
+                    self._state,
+                    role_id,
+                    label_map,
+                    ordered_params,
+                    params,
+                    landed=landed,
+                )
+            )
             made = CypherTranslation(
                 # REQ-913: the translator's tree, which the pipeline governs as it is.
-                semantic=make_semantic_sql(sql_ast, ctx),
-                ordered_params=tuple(ordered_params),
+                semantic=put.tree,
+                ordered_params=put.ordered_params,
                 param_names=tuple(param_names),
                 graph_vars=graph_vars,
                 left_out=left_out,  # REQ-2426
+                node_ids=put.columns,
             )
-            return made, True
+            return made, put.kept
 
         translation = kept.planned_now(translate)
 
         graph_vars = translation.graph_vars
+
+        def numbered(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:  # REQ-394
+            if not translation.node_ids:
+                return rows
+            return self._run_on_loop(node_numbers.numbered(rows, translation.node_ids, self._state))
+
         try:
             resolved_params = translation.bind(params)
         except CypherParamError as exc:
@@ -2176,7 +2200,8 @@ class ProvisaFlightServer(
                     # is routed; a Route.CACHE plan has no engine SQL and is served below.
                     serve_cached=True,
                     sdl_joins=False,
-                    deliver=_ticket_delivery(request, role_id),
+                    # A read whose node ids are numbered as it is answered is answered inline.
+                    deliver=delivery if landed or not translation.node_ids else None,
                     as_of=_ticket_as_of(request),  # REQ-1163
                 )
             )
@@ -2214,6 +2239,7 @@ class ProvisaFlightServer(
                 [dict(zip(direct.column_names, row, strict=False)) for row in direct.rows],
                 graph_vars,
                 plan.warnings,
+                numbered,
             )
         # REQ-1661: this govern-then-execute terminal never reaches _execute_plan, so its own
         # ensure_resident call is the ONLY place a MATERIALIZED source this plan reads gets landed
@@ -2277,18 +2303,21 @@ class ProvisaFlightServer(
                 _stream_answer_whole(plan, len(raw_rows))
             self._finalize_audit(plan, 200)  # REQ-074/REQ-1386
 
-        return self._cypher_stream(raw_rows, graph_vars, plan.warnings)
+        return self._cypher_stream(raw_rows, graph_vars, plan.warnings, numbered)
 
     @staticmethod
     def _cypher_stream(
-        raw_rows: list[dict[str, object]], graph_vars: dict[str, Any], warnings: list
+        raw_rows: list[dict[str, object]],
+        graph_vars: dict[str, Any],
+        warnings: list,
+        numbered: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] = lambda rows: rows,
     ) -> flight.RecordBatchStream | flight.GeneratorStream:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Assemble a Cypher result's rows into graph values and return them as an Arrow stream."""
         from provisa.gql.assembler import assemble_rows, take_overrun, to_serializable
         from provisa.gql.translator_types import GraphVarKind
 
         assembled = assemble_rows(take_overrun(raw_rows), graph_vars)
-        serialized = [to_serializable(r) for r in assembled]
+        serialized = numbered([to_serializable(r) for r in assembled])
 
         if not serialized:
             columns = [c for c, kind in graph_vars.items() if kind != GraphVarKind.CUT]

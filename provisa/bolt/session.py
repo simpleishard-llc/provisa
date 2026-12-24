@@ -2157,6 +2157,7 @@ async def _execute_cypher(
     )
     from provisa.gql.graph_rewriter import apply_graph_rewrites
     from provisa.gql.mistakes import UnservedHopRefused
+    from provisa.graph_analytics import node_numbers
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.pgwire._pipeline import _govern_and_route_compiled, _execute_plan
 
@@ -2231,11 +2232,13 @@ async def _execute_cypher(
         record_unserved_hop,
     )
 
+    # REQ-394: a file's node ids are the engine's own column, never numbered as an answer's.
+    landed = deliver is not None and not deliver.over_threshold
     kept = TranslationRequest(
         app_state,
         role_id,
         context=ctx,
-        surface="bolt-ops" if include_ops else "bolt",
+        surface=f"bolt{'-ops' if include_ops else ''}{'-landed' if landed else ''}",
         domain_access=_bolt_domain_access(app_state, role_id),
         cypher=cypher,
         params=parameters,
@@ -2351,14 +2354,25 @@ async def _execute_cypher(
             semantic = await put_command_rows(
                 semantic, role_id, app_state, [parameters.get(p) for p in ordered_params]
             )
+        # REQ-394: id(n), the number every graph client knows the node by.
+        put = await node_numbers.put(
+            semantic,
+            app_state,
+            role_id,
+            label_map,
+            ordered_params,
+            parameters,
+            landed=landed,
+        )
         made = CypherTranslation(
-            semantic=semantic,
-            ordered_params=tuple(ordered_params),
+            semantic=put.tree,
+            ordered_params=put.ordered_params,
             param_names=tuple(param_names),
             graph_vars=graph_vars,
             left_out=left_out,  # REQ-2426
+            node_ids=put.columns,
         )
-        return made, not composed
+        return made, put.kept and not composed
 
     translation = (
         (await translate(cypher, parameters))[0] if involved else await kept.planned(translate)
@@ -2383,8 +2397,9 @@ async def _execute_cypher(
     plan = await _govern_and_route_compiled(
         translation.statement(resolved_params),
         role_id,
-        deliver=deliver,
-        buffered=True,
+        # A read whose node ids are numbered as it is answered (REQ-394) is answered inline.
+        deliver=deliver if landed or not translation.node_ids else None,
+        buffered=not translation.node_ids,
         # REQ-544: the Cypher request's own `// @provisa cache` opt-in.
         cache_hint=cache_hint_for("cypher", cypher),
         # REQ-030: the statement's own `// @provisa route=...` comment.
@@ -2419,6 +2434,7 @@ async def _execute_cypher(
         if involved and temp is not None:
             # The session's own nodes as the session holds them: every label, no built-in _id.
             serializable = seam.answered(serializable, temp)
+    serializable = await node_numbers.numbered(serializable, translation.node_ids, app_state)
 
     # A read of no rows names its columns too, as Cypher over HTTP does (REQ-347).
     columns = list(raw_rows[0].keys()) if raw_rows else answered_columns(list(result.column_names))

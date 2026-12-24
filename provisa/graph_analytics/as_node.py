@@ -86,9 +86,9 @@ def _column_values(column: exp.Column, given: Sequence[Any]) -> Iterator[Any]:
         for source in _sources(select):
             if column.table and source.alias_or_name.lower() != column.table.lower():
                 continue
-            held = _held(source, column.name, given)
-            if held is not None:
-                yield from held
+            values = held(source, column.name, given)
+            if values is not None:
+                yield from values
                 return
         select = select.find_ancestor(exp.Select)
     raise _refused(
@@ -97,7 +97,7 @@ def _column_values(column: exp.Column, given: Sequence[Any]) -> Iterator[Any]:
     )
 
 
-def _held(source: exp.Expr, name: str, given: Sequence[Any]) -> list[Any] | None:
+def held(source: exp.Expr, name: str, given: Sequence[Any]) -> list[Any] | None:
     """The values of ``source``'s column ``name``; None where they are not in the statement."""
     if isinstance(source, exp.Values):
         at = _position(source, name)
@@ -115,10 +115,10 @@ def _held(source: exp.Expr, name: str, given: Sequence[Any]) -> list[Any] | None
         return None
     out: list[Any] = []
     for part in _parts(query):
-        held = _projected(part, name, given)
-        if held is None:
+        values = _projected(part, name, given)
+        if values is None:
             return None
-        out += held
+        out += values
     return out
 
 
@@ -139,9 +139,9 @@ def _projected(select: exp.Select, name: str, given: Sequence[Any]) -> list[Any]
             return list(_values_of(item.unalias(), given))
     if select.is_star:
         for source in _sources(select):
-            held = _held(source, name, given)
-            if held is not None:
-                return held
+            values = held(source, name, given)
+            if values is not None:
+                return values
     return None
 
 

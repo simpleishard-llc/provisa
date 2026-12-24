@@ -152,8 +152,25 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
 
     # REQ-913: the semantic statement stays the translator's tree, carrying its values; the
     # pipeline governs it as it is.
+    from provisa.graph_analytics import node_numbers
+
+    try:
+        put = await node_numbers.put(  # REQ-394: id(n)
+            make_semantic_sql(sql_ast, ctx),
+            state,
+            role_id,
+            label_map,
+            ordered_params,
+            body.parameters,
+        )
+    except ComplexityLimitExceeded:
+        raise  # REQ-1174: answered as 413 by the app's handler
+    except PermissionError as exc:
+        return _error_response(str(exc), "Forbidden")
+    except (ReadRefused, ApiError) as exc:
+        return _refused(exc)
     statement = entry_statement(
-        make_semantic_sql(sql_ast, ctx), [body.parameters.get(name) for name in ordered_params]
+        put.tree, [body.parameters.get(name) for name in put.ordered_params]
     )
 
     # REQ-544: the statement's `// @provisa cache` opt-in, the request's x-provisa-cache headers
@@ -198,7 +215,9 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
         return _error_response(f"Assembly failed: {exc}", "DatabaseError")
 
     columns = list(rows[0].keys()) if rows else []
-    serializable_rows = [to_serializable(r) for r in assembled]
+    serializable_rows = await node_numbers.numbered(
+        [to_serializable(r) for r in assembled], put.columns, state
+    )
 
     # REQ-1961 (amended 2026-11-24): the app's JSON response, which writes a decimal a node or
     # relationship property holds as its exact digits (REQ-2171); the standard library's

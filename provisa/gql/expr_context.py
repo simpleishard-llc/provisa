@@ -48,6 +48,8 @@ from provisa.gql.expr_ast import (
 )
 from provisa.gql.translator_types import (
     AS_NODE,
+    NODE_IDENTITY,
+    NODE_NUMBER,
     NODE_COLUMN,
     UNION_NODE,
     CypherTranslateError,
@@ -143,7 +145,6 @@ def is_list_type(registered: str) -> bool:
 # path via NotImplementedError (see _Translator._lower_expr).
 _GRAPH_FUNCTIONS = frozenset(
     {
-        "id",
         "labels",
         "keys",
         "type",
@@ -1125,8 +1126,39 @@ class TranslatorExprContext:
             raise NotImplementedError(f"graph function {name!r} unresolved for {var!r}")
         return result
 
+    def resolve_node_id(
+        self, name: str, var: str | None, lowered: exp.Expression
+    ) -> exp.Expression:
+        """id(x): the number every graph client knows the node ``x`` by (REQ-394), put in the
+        statement by ``graph_analytics.node_numbers`` for the node's graph identity;
+        elementId(x): that number as text, as Neo4j's element id is."""
+        t = self._t
+        if isinstance(lowered, exp.Null):
+            return exp.Null()
+        if var is not None and (
+            var in t._rel_var_types or var in t._all_rels_rel_vars or var in t._path_vars
+        ):
+            raise CypherTranslateError(
+                f"{name}({var}): {var} is a {'path' if var in t._path_vars else 'relationship'}; "
+                "id() takes a node"
+            )
+        identity = graph_identity(t, var) if var is not None else None
+        if identity is None:
+            # A node held as its JSON: an item of a list, startNode(r), gds.util.asNode(..).
+            identity = _anon("JSON_EXTRACT_SCALAR", lowered, exp.Literal.string("$.id"))
+            if isinstance(lowered, exp.Anonymous) and lowered.name.upper() == "JSON_OBJECT":
+                key, value = lowered.expressions[:2]
+                if key == exp.Literal.string("id"):
+                    identity = value  # the object is written here: its id as it is written
+        if name == NODE_IDENTITY.lower():
+            return identity
+        number = _anon(NODE_NUMBER, identity)
+        if name == "id":
+            return number
+        return exp.Cast(this=number, to=exp.DataType.build("VARCHAR"))
+
     def _graph_scalar_fn(self, name: str, var: str) -> exp.Expression | None:
-        """Scalar/array graph functions: length, id, labels, keys, type."""
+        """Scalar/array graph functions: length, labels, keys, type."""
         t = self._t
         nm = (t._var_table.get(var) or (None, None))[1]
         if name == "length":
@@ -1140,10 +1172,6 @@ class TranslatorExprContext:
                 if t._shortestpath_hops_col is not None or recursive
                 else exp.Literal.number(1)
             )
-        if name == "id":
-            if nm is not None:
-                return _col(nm.id_column, var)
-            return _col("__id", var) if var in t._domain_nodes else None
         if name == "labels":
             # REQ-2176: a graph session's node carries every label the session holds for it
             # (ephemeral.read), as its relation or its union names them.

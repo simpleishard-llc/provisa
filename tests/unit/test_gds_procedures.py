@@ -34,6 +34,7 @@ from sqlalchemy import select
 
 from provisa.api import graph_session
 from provisa.api.errors import ApiError
+from provisa.compiler import temp_tables
 from provisa.compiler.temp_tables import TempSession
 from provisa.core.schema_org import node_ids
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
@@ -125,10 +126,18 @@ def cypher(monkeypatch, reads, state):
     )
     from provisa.gql.graph_rewriter import apply_graph_rewrites
     from provisa.gql.translator import cypher_to_sql
+    from provisa.graph_analytics import node_numbers
     from provisa.transpiler.transpile import transpile_to_duckdb
 
     graphs = {"analyst": _graph("pets"), "dog_reader": _graph("dogs")}
     sent: list[tuple[str, str]] = []
+    answered: list[str] = []
+    internal: list[str] = []
+
+    async def rows(tree, values, role, _state):
+        sql = tree.sql(dialect="postgres")
+        internal.append(sql)
+        return reads.execute(transpile_to_duckdb(sql, generated=False), values).fetchall()
 
     def label_map(_ctx, role, include_ops, _state):
         assert include_ops
@@ -142,23 +151,31 @@ def cypher(monkeypatch, reads, state):
         sql_ast = apply_graph_rewrites(expand_functions(sql_ast, role, state), graph_vars, graph)
         if calls_commands(sql_ast):
             sql_ast = await put_command_rows(sql_ast, role, state, [params[n] for n in ordered])
+        put = await node_numbers.put(sql_ast, state, role, graph, ordered, params)
+        sql_ast, ordered = put.tree, put.ordered_params
         # DuckDB takes a list parameter as IN's right side; PostgreSQL has no such form.
         listed = [
             i for i in sql_ast.find_all(exp.In) if isinstance(i.args.get("field"), exp.Parameter)
         ]
         assert not listed, f"no PostgreSQL statement: {listed[0].sql()}"
         sql = sql_ast.sql(dialect="postgres")
+        answered.append(sql)
         cur = reads.execute(transpile_to_duckdb(sql, generated=False), [params[n] for n in ordered])
         names = [d[0] for d in cur.description]
         raw = take_overrun([dict(zip(names, r)) for r in cur.fetchall()])
         rows = [to_serializable(r, keep_values=True) for r in assemble_rows(raw, graph_vars)]
         await register_node_ids(rows, state.model_db)
+        rows = await node_numbers.numbered(rows, put.columns, state)
         columns = list(raw[0]) if raw else names
         return columns, [[r[c] for c in columns] for r in rows], None
 
     monkeypatch.setattr(session, "_bolt_label_map", label_map)
     monkeypatch.setattr(session, "_execute_cypher", execute)
-    return SimpleNamespace(sent=sent, execute=execute)
+    monkeypatch.setattr(node_numbers, "rows", rows)
+    # ``sql``: each statement run; ``internal``: each read made to number the nodes of one.
+    return SimpleNamespace(
+        sent=sent, execute=execute, sql=answered, internal=internal, graphs=graphs
+    )
 
 
 class _Engine(RendersTrees):
@@ -214,9 +231,11 @@ def session_of():
             user_id, TempSession(id=graph_session.session_id(user_id)), False, locked=True
         )
         token = graph_session._bound.set(held)  # pyright: ignore[reportPrivateUsage]
+        temp = temp_tables.bind(held.session)
         try:
             yield held
         finally:
+            temp_tables.unbind(temp)
             graph_session._bound.reset(token)  # pyright: ignore[reportPrivateUsage]
 
     return bound

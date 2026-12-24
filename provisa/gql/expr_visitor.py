@@ -66,7 +66,7 @@ from provisa.gql.expr_ast import (
 from provisa.gql import spatial, temporal
 from provisa.gql.terms import axiom_table_iri
 from provisa.gql.translator_helpers import _and_all, _json_valued
-from provisa.gql.translator_types import UNION_NODE, CypherTranslateError
+from provisa.gql.translator_types import NODE_ID_FUNCTIONS, UNION_NODE, CypherTranslateError
 
 #: A regex's leading inline flags, which PostgreSQL takes only at the regex's start.
 _REGEX_FLAGS = re.compile(r"^\(\?[a-zA-Z]+\)")
@@ -215,6 +215,12 @@ class ExprContext(Protocol):
         self, name: str, args: list[exp.Expression], *, distinct: bool
     ) -> exp.Expression:
         """A function call after its args are lowered (Cypher→engine renames/casts live here)."""
+        ...
+
+    def resolve_node_id(
+        self, name: str, var: str | None, lowered: exp.Expression
+    ) -> exp.Expression:
+        """id(), elementId() of the node ``var`` names, or of the one ``lowered`` is."""
         ...
 
     def element_list_kind(self, expr: CypherExpr) -> str | None:
@@ -1594,6 +1600,14 @@ class ExprLowering:
             and self._ctx.temporal_kind(node.args[0]) == temporal.DURATION
         ):
             return temporal.iso_text(self.lower(node.args[0]))
+        if node.name.lower() in NODE_ID_FUNCTIONS and len(node.args) == 1:
+            given = node.args[0]
+            # A variable is named, never lowered to where its row is held; one a comprehension
+            # binds is its item, read from its JSON.
+            var = given.name if isinstance(given, Variable) else None
+            if var in self._element_vars or var in self._json_vars:
+                var = None
+            return self._ctx.resolve_node_id(node.name.lower(), var, self.lower(given))
         args = [self.lower(a) for a in node.args]
         if (
             node.name.lower() == "range"

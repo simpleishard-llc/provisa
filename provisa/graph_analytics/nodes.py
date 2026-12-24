@@ -25,11 +25,15 @@ from typing import Any
 
 from sqlalchemy import select
 
+from provisa.compiler import temp_tables
 from provisa.core.schema_org import node_ids
-from provisa.ephemeral.store import NODE_ID_PREFIX, is_session_node_key, session_node_number
+from provisa.ephemeral import store
+from provisa.ephemeral.store import NODE_ID_PREFIX, is_session_node_key
 
 #: Ids read per statement, under every store's bound-parameter limit.
 _BATCH = 500
+#: The largest number the id column holds (BIGINT): a larger one is no node's.
+_LARGEST = 2**63 - 1
 
 
 def identity(label: str, compound: bool, key: Any) -> str:
@@ -40,6 +44,22 @@ def identity(label: str, compound: bool, key: Any) -> str:
     return f"{label}|{key}"
 
 
+def session_key(known_by: str) -> str | None:
+    """The key (``e:7``) of the bound session's own node known by the graph identity
+    ``known_by``: its key, or ``Label|e:7`` under a label it carries; None for a model node, whose
+    text key may be spelled so too."""
+    session = temp_tables.current()
+    if session is None:
+        return None
+    held = store.graph(session).node_keys
+    if known_by in held:
+        return known_by
+    label, _, key = known_by.rpartition("|")
+    if key not in held:
+        return None
+    return key if label in held[key] or not (label or any(held[key])) else None
+
+
 async def ids_of(state: Any, identities: Iterable[str]) -> dict[str, int]:
     """The integer id of each graph identity, a model node's registered where it has none."""
     from provisa.gql.assembler import register_node_ids
@@ -47,8 +67,9 @@ async def ids_of(state: Any, identities: Iterable[str]) -> dict[str, int]:
     out: dict[str, int] = {}
     model: list[str] = []
     for i in dict.fromkeys(identities):
-        if is_session_node_key(i):
-            out[i] = session_node_number(i)
+        own = session_key(i)
+        if own is not None:
+            out[i] = store.session_node_number(own)
         else:
             model.append(i)
     registered: list[dict] = [
@@ -56,6 +77,31 @@ async def ids_of(state: Any, identities: Iterable[str]) -> dict[str, int]:
     ]
     await register_node_ids(registered, state.model_db)
     out.update((i, row["n"]["id"]) for i, row in zip(model, registered, strict=True))
+    return out
+
+
+async def identities_of(state: Any, ids: Iterable[int]) -> dict[int, list[str]]:
+    """The graph identities each of ``ids`` is read under: a model node's one, a session node's
+    under each label it carries; none for a number that is no node."""
+    wanted = list(dict.fromkeys(ids))
+    out: dict[int, list[str]] = {i: [] for i in wanted}
+    model = [i for i in wanted if 0 < i <= _LARGEST]
+    async with state.model_db.acquire() as conn:
+        for at in range(0, len(model), _BATCH):
+            held = await conn.execute_core(
+                select(node_ids.c.id, node_ids.c.composite_id).where(
+                    node_ids.c.id.in_(model[at : at + _BATCH])
+                )
+            )
+            for row in held.fetchall():
+                out[row.id] = [row.composite_id]
+    session = temp_tables.current()
+    if session is not None:
+        labels = store.graph(session).node_keys
+        for i in wanted:
+            key = f"{NODE_ID_PREFIX}:{-i}"
+            if i < 0 and key in labels:
+                out[i] = [f"{label}|{key}" for label in (labels[key] or ("",))]
     return out
 
 
@@ -95,7 +141,6 @@ async def nodes_of(state: Any, role: str, ids: set[int]) -> dict[int, dict[str, 
     """The node each of ``ids`` is, read as ``role`` through the Cypher pipeline; an id that is no
     node, or a node ``role`` may not read, is left out."""
     from provisa.api import graph_session
-    from provisa.ephemeral import store
     from provisa.graph_analytics.projection import caller_graph, quoted
 
     out: dict[int, dict[str, Any]] = {}

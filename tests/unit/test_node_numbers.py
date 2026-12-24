@@ -1,0 +1,290 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: c81f4d07-52be-4e39-a6d3-90f7b2e41c58
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""id(n) is the node's registered number wherever a statement says it (REQ-394)."""
+
+# Requirements: REQ-394, REQ-2176, REQ-2448
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from provisa.graph_analytics import nodes
+from tests.unit.test_gds_procedures import (  # noqa: F401 -- fixtures
+    _known,
+    _node,
+    cypher,
+    reads,
+    session_of,
+    state,
+)
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+
+@pytest.fixture
+async def ask(state, cypher, reads):  # noqa: F811
+    """A read as the analyst: its rows. No node's number is its key: others are registered first."""
+    await nodes.ids_of(state, [f"Filler|{i}" for i in range(20)])
+    reads.execute("CREATE TABLE pg.public.owners (id INTEGER, name VARCHAR)")
+    reads.execute("INSERT INTO pg.public.owners VALUES (1, 'ann'), (2, 'bob')")
+    reads.execute("CREATE TABLE pg.public.codes (id VARCHAR, name VARCHAR)")
+    reads.execute("INSERT INTO pg.public.codes VALUES ('a|b', 'x'), ('e:foo', 'y'), ('7', 'z')")
+    owner = _node("Owner", "owners", 3, ["name"])
+    code = _node("Code", "codes", 4, ["name"])
+    stay = replace(
+        _node("Stay", "stays", 5, ["pet", "day", "name"]),
+        id_column="pet",
+        pk_columns=["pet", "day"],
+        key_columns=("pet", "day"),
+        properties={c: c for c in ("pet", "day", "name")},
+        property_types=(("pet", "integer"), ("day", "integer")),
+    )
+    graph = cypher.graphs["analyst"]
+    graph.nodes["Pet"].property_types = (("id", "integer"),)
+    code.property_types = (("id", "text"),)
+    graph.nodes.update(Owner=owner, Code=code, Stay=stay)
+    graph.nodes_by_table.update({k: [k] for k in graph.nodes})
+
+    async def run(query: str, role: str = "analyst", **params) -> list[dict]:
+        columns, rows, _ = await cypher.execute(query, params, role, roles=[role])
+        return [dict(zip(columns, r)) for r in rows]
+
+    return run
+
+
+async def _ids(state) -> dict[str, int]:  # noqa: F811
+    return {identity: i for i, identity in (await _known(state)).items()}
+
+
+async def _id(state, identity: str) -> int:  # noqa: F811
+    return (await nodes.ids_of(state, [identity]))[identity]
+
+
+class TestReturned:
+    @pytest.mark.parametrize("label", ["Pet", "Code", "Stay", "Owner"])
+    async def test_it_is_the_number_the_returned_node_carries(self, ask, state, label):  # noqa: F811
+        rows = await ask(f"MATCH (n:{label}) RETURN id(n) AS i, n")
+        assert rows and all(r["i"] == r["n"]["id"] for r in rows)
+        assert all(i > 20 for i in (r["i"] for r in rows))
+
+    async def test_nodes_of_two_labels_with_one_key_have_two_numbers(self, ask):
+        rows = await ask("MATCH (n) RETURN id(n) AS i, n")
+        assert all(r["i"] == r["n"]["id"] for r in rows)
+        assert len({r["i"] for r in rows}) == len(rows) == 14
+
+    async def test_a_plain_return_reads_no_other_statement(self, ask, cypher):  # noqa: F811
+        await ask("MATCH (n:Pet) RETURN id(n) AS i")
+        assert cypher.internal == []
+
+    async def test_in_a_list_a_map_and_a_comprehension(self, ask, state, cypher):  # noqa: F811
+        (row,) = await ask(
+            "MATCH p = (a:Pet {name: 'rex'})-[:TREATED_BY]->(v:Vet) "
+            "RETURN collect(id(a)) AS c, {id: id(a), name: a.name} AS m, [id(a), id(v)] AS l, "
+            "[x IN nodes(p) | id(x)] AS w, elementId(a) AS e"
+        )
+        ids = await _ids(state)
+        rex, ada = ids["Pet|1"], ids["Vet|10"]
+        assert row == {
+            "c": [rex],
+            "m": {"id": rex, "name": "rex"},
+            "l": [rex, ada],
+            "w": [rex, ada],
+            "e": str(rex),
+        }
+        assert cypher.internal == []
+
+    async def test_grouped_distinct_union_and_null(self, ask, state):  # noqa: F811
+        rows = await ask("MATCH (p:Pet)-[:TREATED_BY]->(v:Vet) RETURN id(v) AS i, count(*) AS c")
+        ids = await _ids(state)
+        assert {r["i"]: r["c"] for r in rows} == {ids["Vet|10"]: 2, ids["Vet|11"]: 2}
+        rows = await ask("MATCH (p:Pet) RETURN id(p) AS i UNION MATCH (v:Vet) RETURN id(v) AS i")
+        assert len(rows) == 6
+        rows = await ask(
+            "MATCH (p:Pet) OPTIONAL MATCH (p)-[:SEES]->(v:Vet) RETURN p.name AS n, id(v) AS i"
+        )
+        assert {r["n"]: r["i"] for r in rows} == {
+            "rex": ids["Vet|11"],
+            "fido": None,
+            "tom": None,
+            "kit": None,
+        }
+
+
+class TestCompared:
+    @pytest.mark.parametrize(
+        ("label", "identity"),
+        [("Pet", "Pet|3"), ("Code", "Code|a|b"), ("Code", "Code|e:foo"), ("Stay", "Stay|1|2")],
+    )
+    @pytest.mark.parametrize("pattern", ["(n:{})", "(n)"])
+    async def test_it_finds_the_one_node_by_its_key(
+        self,
+        ask,
+        state,  # noqa: F811
+        cypher,  # noqa: F811
+        label,
+        identity,
+        pattern,
+    ):
+        wanted = await _id(state, identity)
+        before = await _ids(state)
+        match = pattern.format(label)
+        for test in ("id(n) = $p", "$p = id(n)", "id(n) IN [$p, null, -4, 'x']", "id(n) IN $l"):
+            rows = await ask(f"MATCH {match} WHERE {test} RETURN n", p=wanted, l=[wanted, 10**30])
+            assert [r["n"]["id"] for r in rows] == [wanted], test
+        rows = await ask(f"MATCH {match} WHERE id(n) = {wanted} RETURN n")
+        assert [r["n"]["id"] for r in rows] == [wanted]
+        rows = await ask(f"MATCH {match} WHERE elementId(n) = $p RETURN n", p=str(wanted))
+        assert [r["n"]["id"] for r in rows] == [wanted]
+        assert cypher.internal == []
+        assert await _ids(state) == before  # nothing was registered to find it
+
+    async def test_each_table_is_asked_by_its_key(self, ask, state, cypher):  # noqa: F811
+        wanted = await _id(state, "Pet|3")
+        await ask("MATCH (n:Pet) WHERE id(n) = $p AND n.name <> $q RETURN n.name", p=wanted, q="x")
+        assert 'WHERE n."id" = 3 AND' in cypher.sql[-1]
+        await ask("MATCH (n) WHERE id(n) = $p RETURN id(n)", p=wanted)
+        assert 'AS _pet WHERE "id" = 3' in cypher.sql[-1]
+        assert cypher.sql[-1].count("WHERE FALSE") == 4
+
+    async def test_a_key_is_no_id(self, ask):
+        assert await ask("MATCH (n:Pet) WHERE id(n) = 1 RETURN n") == []
+        assert await ask("MATCH (n) WHERE id(n) IN [1, 2, 10] RETURN n") == []
+
+    async def test_what_is_not_the_node(self, ask, state):  # noqa: F811
+        rex = await _id(state, "Pet|1")
+        for test in ("id(n) <> $p", "NOT id(n) = $p", "NOT id(n) IN [$p, 9999]"):
+            rows = await ask(f"MATCH (n:Pet) WHERE {test} RETURN n.name AS n ORDER BY n", p=rex)
+            assert [r["n"] for r in rows] == ["fido", "kit", "tom"], test
+        assert len(await ask("MATCH (n:Pet) WHERE id(n) <> 9999 RETURN n")) == 4
+        assert await ask("MATCH (n:Pet) WHERE NOT id(n) IN [9999, null] RETURN n") == []
+        assert await ask("MATCH (n:Pet) WHERE id(n) = $p RETURN n", p=None) == []
+
+    async def test_returned_a_comparison_is_its_answer(self, ask, state):  # noqa: F811
+        rex = await _id(state, "Pet|1")
+        rows = await ask(
+            "MATCH (p:Pet) OPTIONAL MATCH (p)-[:SEES]->(v) "
+            "RETURN p.name AS n, id(p) = $p AS b, id(v) = 9999 AS v ORDER BY n",
+            p=rex,
+        )
+        assert [(r["n"], r["b"], r["v"]) for r in rows] == [
+            ("fido", False, None),
+            ("kit", False, None),
+            ("rex", True, False),
+            ("tom", False, None),
+        ]
+
+    async def test_another_nodes_id(self, ask):
+        rows = await ask("MATCH (a:Pet), (b:Pet) WHERE id(a) = id(b) RETURN a.name AS a")
+        assert len(rows) == 4
+        rows = await ask("MATCH (a:Pet), (b) WHERE id(a) = id(b) RETURN a.name AS a, b")
+        assert len(rows) == 4
+        assert len(await ask("MATCH (a:Pet), (b:Pet) WHERE id(a) <> id(b) RETURN a.name")) == 12
+
+    async def test_a_value_of_each_row(self, ask, state, cypher):  # noqa: F811
+        rex, bob = await _id(state, "Pet|1"), await _id(state, "Owner|2")
+        rows = await ask(
+            "UNWIND [1, 9999, $a, $b] AS x MATCH (n) WHERE id(n) = x RETURN n.name AS n, x",
+            a=rex,
+            b=bob,
+        )
+        assert {(r["n"], r["x"]) for r in rows} == {("rex", rex), ("bob", bob)}
+        assert cypher.internal == []
+
+    async def test_a_value_the_engine_makes(self, ask, state):  # noqa: F811
+        rex = await _id(state, "Pet|1")
+        rows = await ask("MATCH (n:Pet) WHERE id(n) = toInteger($p) + 1 RETURN n", p=str(rex - 1))
+        assert [r["n"]["id"] for r in rows] == [rex]
+
+    async def test_a_relationships_end_and_a_subquery(self, ask, state):  # noqa: F811
+        rex, bo = await _id(state, "Pet|1"), await _id(state, "Vet|11")
+        rows = await ask(
+            "MATCH (a:Pet)-[r:TREATED_BY]->(v) WHERE id(startNode(r)) = $p RETURN v.name AS v",
+            p=rex,
+        )
+        assert rows == [{"v": "ada"}]
+        rows = await ask(
+            "MATCH (n:Pet) WHERE EXISTS { MATCH (n)-[:TREATED_BY]->(v:Vet) WHERE id(v) = $p } "
+            "RETURN n.name AS n ORDER BY n",
+            p=bo,
+        )
+        assert [r["n"] for r in rows] == ["kit", "tom"]
+
+    async def test_a_node_the_caller_may_not_read(self, ask, state):  # noqa: F811
+        tom = await _id(state, "Pet|3")
+        assert await ask("MATCH (n:Pet) WHERE id(n) = $p RETURN n", "dog_reader", p=tom) == []
+        assert await ask("MATCH (n) WHERE id(n) = $p RETURN n", "dog_reader", p=tom) == []
+
+
+class TestAnywhereElse:
+    async def test_ordered_by_it(self, ask, state):  # noqa: F811
+        for name in ("Pet|4", "Vet|11", "Pet|2"):
+            await _id(state, name)
+        rows = await ask("MATCH (n:Pet) RETURN n.name AS n, id(n) AS i ORDER BY id(n)")
+        assert [r["n"] for r in rows][:2] == ["kit", "fido"]
+        assert [r["i"] for r in rows] == sorted(r["i"] for r in rows)
+        rows = await ask("MATCH (n:Pet) RETURN id(n) AS i ORDER BY i DESC LIMIT 2")
+        ids = [i for k, i in (await _ids(state)).items() if k.startswith("Pet|")]
+        assert [r["i"] for r in rows] == sorted(ids, reverse=True)[:2]
+        rows = await ask("MATCH (n:Pet) RETURN DISTINCT id(n) AS i ORDER BY id(n)")
+        assert [r["i"] for r in rows] == sorted(ids)
+        rows = await ask("MATCH (n:Pet) RETURN n.species AS s, count(*) AS c ORDER BY s")
+        assert len(rows) == 2
+        rows = await ask("MATCH (n:Pet) RETURN n, count(*) AS c ORDER BY id(n)")
+        assert [r["n"]["id"] for r in rows] == sorted(ids)
+
+    async def test_less_than_another(self, ask):
+        rows = await ask("MATCH (a:Pet), (b) WHERE id(a) < id(b) RETURN id(a) AS a, id(b) AS b")
+        assert rows and all(r["a"] < r["b"] for r in rows)
+
+    async def test_computed_and_carried(self, ask, state):  # noqa: F811
+        rows = await ask(
+            "MATCH (n:Pet) WITH n, id(n) AS x WHERE x > 0 "
+            "RETURN n, x, x + 1 AS y, toString(id(n)) + '!' AS s, [id(n), 5] AS l"
+        )
+        assert len(rows) == 4
+        for r in rows:
+            i = r["n"]["id"]
+            assert (r["x"], r["y"], r["s"], r["l"]) == (i, i + 1, f"{i}!", [i, 5])
+        (row,) = await ask("MATCH (n:Pet) RETURN max(id(n)) AS m, count(id(n)) AS c")
+        ids = [i for k, i in (await _ids(state)).items() if k.startswith("Pet|")]
+        assert row == {"m": max(ids), "c": 4}
+
+    async def test_against_a_column(self, ask, state, reads):  # noqa: F811
+        rex = await _id(state, "Pet|1")
+        reads.execute(f"UPDATE pg.public.pets SET vet_id = {rex} WHERE id = 2")
+        rows = await ask(
+            "MATCH (a:Pet), (b:Pet) WHERE id(a) = b.vet_id RETURN a.name AS a, b.name AS b"
+        )
+        assert rows == [{"a": "rex", "b": "fido"}]
+
+    async def test_every_page_of_a_capped_role(self, ask, state, cypher):  # noqa: F811
+        state.roles["analyst"]["max_rows"] = 3
+        rows = await ask("MATCH (n) RETURN id(n) + 0 AS i")
+        assert len({r["i"] for r in rows}) == len(rows) == 14
+        assert len(cypher.internal) == 5
+
+    async def test_only_a_statement_that_holds_no_number_is_kept(self, ask, cypher, state):  # noqa: F811
+        from provisa.cypher.parser import parse_cypher
+        from provisa.gql.translator import cypher_to_sql
+        from provisa.graph_analytics import node_numbers
+
+        graph = cypher.graphs["analyst"]
+        for query, kept in (
+            ("MATCH (n:Pet) RETURN id(n)", True),
+            ("MATCH (a:Pet), (b:Pet) WHERE id(a) = id(b) RETURN a", True),
+            ("MATCH (n:Pet) WHERE id(n) = $p RETURN n", False),
+            ("MATCH (n:Pet) RETURN n ORDER BY id(n)", False),
+        ):
+            tree, ordered, _ = cypher_to_sql(parse_cypher(query, graph), graph, {"p": 1})
+            put = await node_numbers.put(tree, state, "analyst", graph, ordered, {"p": 1})
+            assert put.kept is kept, query

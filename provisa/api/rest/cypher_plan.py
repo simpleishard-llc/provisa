@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Awaitable, Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -175,6 +175,8 @@ class CypherTranslation:
     # REQ-2426: the relationships the statement names that were left out for its reader
     # (gql.left_out), server-side only.
     left_out: tuple[Any, ...]
+    # REQ-394: the returned columns that hold node ids (graph_analytics.node_numbers.numbered).
+    node_ids: frozenset[str] = field(default=frozenset(), kw_only=True)
 
     def bind(self, params: dict[str, Any]) -> list[Any]:
         """This request's values in binding order; an unsupplied parameter is refused."""
@@ -232,6 +234,7 @@ class _ShapedTranslation(CypherTranslation):
             shape.left_out,
             shape,
             lifted,
+            node_ids=shape.node_ids,
         )
 
     @property
