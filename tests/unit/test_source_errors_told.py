@@ -46,6 +46,10 @@ _SAID = [
         "uq_people",
     ),
     (_Data(1366, "Incorrect integer value: 'hidden' for column 'age' at row 1"), "age"),
+    (
+        _Data(1366, "Incorrect integer value: 'hidden' for column `d`.`people`.`age` at row 1"),
+        "age",
+    ),
     (_Operational(1292, "Truncated incorrect DOUBLE value: 'hidden'"), None),
     (_Integrity(3819, "Check constraint 'ck_age' is violated."), "ck_age"),
     (
@@ -139,6 +143,11 @@ def test_each_databases_error_is_told_without_the_value(raised, names):
         duckdb.CatalogException("Catalog Error: Table with name x does not exist!"),
         _Operational(2006, "MySQL server has gone away"),
         psycopg.OperationalError("connection failed: Connection refused"),
+        FederationError(
+            "USER_ERROR",
+            "TYPE_MISMATCH",
+            "line 1:8: Cannot cast timestamp(1) with time zone to json",
+        ),
         ValueError("Provisa's own refusal of 'a value'"),
         TimeoutError("the request's time is up"),
     ],
@@ -262,6 +271,14 @@ def test_an_error_of_provisas_own_keeps_no_databases_error_as_its_cause():
     assert isinstance(raised.value.__cause__, _Integrity)
 
 
+def test_an_error_already_told_is_not_told_again():
+    first = told(_Integrity(1062, "Duplicate entry 'hidden' for key 'uq'"))
+    own = RuntimeError("the load failed")
+    own.__cause__ = first
+    assert told(first) is first
+    assert told(own) is own and own.__cause__ is first
+
+
 def test_an_error_that_is_its_own_cause_is_told_once():
     own = RuntimeError("Provisa's own")
     led = _Integrity(1062, "Duplicate entry 'hidden' for key 'uq'")
@@ -275,6 +292,12 @@ def test_a_value_of_any_size_is_read_past():
         f"Conversion Error: Could not convert string '{'cast hidden ' * 100_000}' to INT32"
     )
     assert str(told(raised)) == "Conversion Error: a value could not be converted to INT32"
+
+
+def test_the_wires_domain_is_named_as_postgresql_names_it():
+    message = 'value for domain shop.mood violates check constraint "mood_check"'
+    fields = {b"C": "23514", b"M": message, b"s": "shop", b"d": "mood", b"n": "mood_check"}
+    assert postgres_said(fields) == message
 
 
 def test_a_streams_batches_are_told_and_end_as_they_do():

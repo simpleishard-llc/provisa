@@ -561,6 +561,15 @@ def _pgexec() -> Any:  # noqa: ANN401 -- the compiled module
 _FETCH_CHUNK_ROWS = 50_000
 
 
+def condition_name(sqlstate: str) -> str | None:
+    """PostgreSQL's name for ``sqlstate`` (``InvalidTextRepresentation``), None for a code it does
+    not define."""
+    try:
+        return psycopg.errors.lookup(sqlstate).__name__
+    except KeyError:  # what lookup() answers a code PostgreSQL does not define with
+        return None
+
+
 def failed_statement(
     sqlstate: str | None, message: str, fields: list[tuple[int, bytes]]
 ) -> psycopg.Error:

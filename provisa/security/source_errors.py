@@ -80,6 +80,8 @@ _VALUE_NAMES = frozenset(
         "JDBC_ERROR",
     }
 )
+#: Trino's names of an error of the statement itself, found before it reads a row.
+_STATEMENT_NAMES = frozenset({"TYPE_MISMATCH", "SYNTAX_ERROR", "FUNCTION_NOT_FOUND"})
 #: The wordings of the same in an error whose class and code do not say (a connector's remote
 #: error, a warehouse that has one class for all).
 _SAYS_VALUE = re.compile(
@@ -173,7 +175,11 @@ _WORDED: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             r"a foreign key constraint fails \(`(?P<schema>[^`\n]+)`\.`(?P<table>[^`\n]+)`, "
             r"CONSTRAINT `(?P<constraint>[^`\n]+)`",
         ),
-        ("column_value", r"value(?:: '.*')? for column '(?P<column>[\w$]+)' at row"),
+        (
+            "column_value",
+            r"value(?:: '.*')? for column (?:(?:`(?P<schema>[^`\n]+)`\.)?`(?P<table>[^`\n]+)`\.)?"
+            r"['`](?P<column>[\w$]+)['`](?= at row|$)",
+        ),
         ("column_value", r"Data (?:too long|truncated) for column '(?P<column>[\w$]+)'"),
         # SQL Server
         (
@@ -376,7 +382,7 @@ def told_stream(result: Any, statement: BoundStatement | None) -> Any:
 def told(exc: Exception, statement: BoundStatement | None = None) -> Exception:
     """``exc`` as what a source or an engine raised running ``statement``: itself when it is not a
     database's, or no value of a row can be in it; else the error that stands for it."""
-    if isinstance(exc, _Told) or _own_values(statement):
+    if _own_values(statement):
         return exc
     said = _told_alone(exc, statement) if _of_a_database(exc) else exc
     if said is exc:
@@ -386,8 +392,9 @@ def told(exc: Exception, statement: BoundStatement | None = None) -> Exception:
 
 def _told_alone(exc: Exception, statement: BoundStatement | None) -> Exception:
     """:func:`told` of a database's own ``exc``, whatever it was raised from."""
-    given = getattr(exc, "message", None)
-    text = given if isinstance(given, str) and _is_federation(exc) else str(exc)
+    if isinstance(exc, _Told):
+        return exc
+    text = _text(exc)
     marked = from_engine(exc)
     if marked is not None:
         # An error a catalog macro raised (pg_error.raising): its mark stays, which is what tells
@@ -491,14 +498,13 @@ def _postgres_said(fields: Mapping[str, str | None], statement: BoundStatement |
         if kind is None:
             return _words_of(sqlstate)
         if kind == "check" and fields["datatype_name"] and not fields["table_name"]:
-            kind = "domain"
+            return message  # a domain's: PostgreSQL names the domain and its constraint alone
         failed = _Failed(
             kind,
             fields["schema_name"],
             fields["table_name"],
             fields["column_name"],
             fields["constraint_name"],
-            fields["datatype_name"],
         )
         return _said(_served(failed, statement))
     return _postgres_words(sqlstate, message)
@@ -521,11 +527,10 @@ def _postgres_words(sqlstate: str, message: str) -> str:
 
 def _words_of(sqlstate: str) -> str:
     """The words of a SQLSTATE's condition name (``invalid text representation``)."""
-    import psycopg.errors
+    from provisa.executor.drivers.postgresql import condition_name
 
-    try:
-        name = psycopg.errors.lookup(sqlstate).__name__
-    except KeyError:  # a code of a source's own: it names itself
+    name = condition_name(sqlstate)
+    if name is None:  # a code of a source's own: it names itself
         return f"the source refused the statement (SQLSTATE {sqlstate})"
     return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name).lower()
 
@@ -538,6 +543,16 @@ def _condition(exc: Exception, sqlstate: str | None) -> str:
     if isinstance(named, str) and named in _VALUE_NAMES:
         return named.replace("_", " ").lower()
     return "the source could not take a value the statement met"
+
+
+def _text(exc: Exception) -> str:
+    """The message of ``exc`` as its database wrote it: Trino's and a numbered error (MySQL's
+    ``(1366, "...")``) print as more than that."""
+    if _is_federation(exc):
+        return getattr(exc, "message")
+    if len(exc.args) == 2 and isinstance(exc.args[0], int) and isinstance(exc.args[1], str):
+        return exc.args[1]
+    return str(exc)
 
 
 def _is_federation(exc: Exception) -> bool:
@@ -560,6 +575,8 @@ def _caused_by_value(exc: Exception, sqlstate: str | None, text: str) -> bool:
         return True
     if any(cls.__name__ in _VALUE_ERRORS for cls in type(exc).__mro__):
         return True
+    if _is_federation(exc) and getattr(exc, "error_name") in _STATEMENT_NAMES:
+        return False
     if getattr(exc, "error_name", None) in _VALUE_NAMES:
         return True
     return _RAN.search(text) is not None or _SAYS_VALUE.search(text) is not None
@@ -614,7 +631,7 @@ def _in_names(failed: _Failed, ctx: CompilationContext) -> _Failed:
 
     meta = _table_served(failed, ctx)
     if meta is None:
-        # The type is the statement's cast, or a domain; the rest names a table the role has not.
+        # The type is the statement's cast; the rest names a table the role has not.
         return _Failed(failed.kind, type=failed.type)
     published = {
         phys.lower(): named
@@ -680,8 +697,6 @@ def _said(failed: _Failed) -> str:
         return f"duplicate key value violates {a}unique {named}{whose}"
     if failed.kind == "exclusion":
         return f"conflicting key value violates {a and 'an '}exclusion {named}{whose}"
-    if failed.kind == "domain":
-        return f"value for domain {failed.type} violates {a}check {named}"
     relation = f' for relation "{failed.table}"' if failed.table else ""
     if failed.kind == "check":
         return f"new row{relation} violates {a}check {named}"
