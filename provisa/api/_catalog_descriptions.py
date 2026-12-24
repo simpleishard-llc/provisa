@@ -235,8 +235,8 @@ _OPS_OWN = (
 # REQ-2208 (THE TAGS REPORT): the meta table tag_instances and the report over it.
 _TAG_INSTANCE_COLUMNS: dict[str, str] = {
     "id": "Identity of the row: how the tag got there, the tag, the object and the assignment",
-    "object_kind": "Kind of object: source, table, column, relationship, command, product, term, "
-    "rls_rule, role, metric, agent, document or section",
+    "object_kind": "Kind of object: source, domain, table, column, relationship, command, product, "
+    "term, rls_rule, role, metric, agent, document or section",
     "object_key": "The object's identity across kinds (kind:id)",
     "object_id": "The object's identity within its kind",
     "object_name": "How the names table of the last model build names the object; empty for a kind "
@@ -750,7 +750,8 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "id": "Assignment identifier",
         "tag_id": "Tag attached, with its parameter when it has one (e.g. entity:customer)",
         "base_tag_id": "Tag attached, parameter stripped — the registry id",
-        "object_type": "Kind of object tagged (table, column, relationship, command)",
+        "object_type": "Kind of object tagged (source, domain, table, column, relationship, "
+        "command, command_column, product, term, rls_rule, role, metric)",
         "source_id": "Source of the tagged object",
         "table_id": "Tagged table, or the table owning the tagged column",
         "column_name": "Tagged column, when the object is a column",
@@ -765,6 +766,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "tenant_id": _TENANT,
         "product_id": "Tagged data product, when the object is a data product",  # REQ-2125
         "term_id": "Tagged glossary term, when the object is a term",  # REQ-2145
+        "domain_id": "Tagged domain, when the object is a domain",  # REQ-1375
     },
     # REQ-2208
     "tag_instances": _TAG_INSTANCE_COLUMNS,
@@ -814,7 +816,8 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
     "tag_expiry": {
         "id": "Assignment identifier",
         "tag_id": "Tag attached",
-        "object_type": "Kind of object tagged (table, column, relationship, command)",
+        "object_type": "Kind of object tagged (source, domain, table, column, relationship, "
+        "command, command_column, product, term, rls_rule, role, metric)",
         "source_id": "Source of the tagged object",
         "table_id": "Tagged table, or the table owning the tagged column",
         "column_name": "Tagged column, when the object is a column",

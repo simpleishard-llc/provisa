@@ -200,13 +200,15 @@ async def _tag_assignment_readable(
 ) -> bool:  # REQ-2152
     """A tag assignment is read as the object it is on: a table's or column's as that column is
     served, a row rule's or metric's as that rule or metric is (REQ-2208), a term's as the term is
-    read (REQ-2145), and a library document's or section's as the document is: by its domains,
+    read (REQ-2145), a domain's where the caller reaches it (REQ-1375), and a library document's or section's as the document is: by its domains,
     the rule a term is read by (REQ-2185, REQ-2208)."""
     from provisa.core.repositories.glossary import term_domains
 
     kind = row["object_type"]
     if kind == "term":
         return reader.term((await term_domains(conn)).get(row["term_id"], set()))
+    if kind == "domain":  # REQ-1375
+        return reader.term({row["domain_id"]})
     if kind == "command_column":  # REQ-1159: read as the command whose output it is
         return reader.command(row["command_name"])
     if kind in ("document", "section"):

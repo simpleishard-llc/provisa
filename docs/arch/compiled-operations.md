@@ -150,13 +150,15 @@ A request with no GIL does not wait: a miss goes to Python, and Python waits.
 | Verdict | The request |
 |---|---|
 | Every replica is fresh for the reader | Answered |
-| One is past its freshness, and its refresh has been asked for | Answered from the old copy while the permission Python gave lasts (0.2 s, extended by the background reader) |
-| The same, and that refresh failed | Answered from the old copy, with the warning in `extensions.warnings` and in `X-Provisa-Warnings` |
+| One is past its freshness, and its source gives no freshness guarantee | Answered from the old copy; the worker's background reader asks for its refresh after (amended 2026-12-24) |
+| The same, and its last refresh failed | Answered from the old copy, with the warning in `extensions.warnings` and in `X-Provisa-Warnings` |
 | Anything else | Python's, which asks for the refresh |
+
+The table remembers each replica a read was answered the old copy of, whichever path judged the read (`Table::take_past`). The background reader takes those every 0.1 s, re-reads their records in one statement, and asks for a build of each one still past its freshness with none coming. A burst makes one request, and one that fails is owed until it is made. While no reader runs, no copy is published as one that may be read old, and such a read is Python's, which asks for the refresh before it answers (`ReplicaStateView.kept`) `[code]`.
 
 A new build of a replica moves no epoch by itself. The next request reads the new copy, and its audit records name the build the facts give at that moment (`provenance.answered_from`). One thing a landing does still ends kept reads on the PostgreSQL engine: it builds the copy's indexes anew, and a worker that reads them before they are built, or after, sets `source_indexes` (`read_copies`), which moves the epoch. Each kept read is then Python's once and kept again. A copy that stops fitting the model still ends the kept reads of it (`ReplicaStateView.await_definition`). Whether a copy fits is judged on every worker (amended 2026-12-23): each of Python's reads gives the table the columns its own model declares (`ReplicaStateView.model_declares`), and an entry whose copy lacks one of them, or holds it with another type, is dropped. So a worker that only answers queries, where no convergence runs, never serves a copy without a column added to the model. A table nobody has read for a minute is retired: a kept read that holds it is Python's, which keeps the read again with a new table.
 
-Four reads stay Python's, because more than the facts decides them: one of a source gated on freshness, one of a replica kept in another region, one of a table landed row by row, and one of a table read live while its replica is built (`Residency.by_facts` is None).
+Four reads stay Python's, because more than the facts decides them: one of a source gated on freshness, one of a replica kept in another region, one of a table landed row by row, and one of a table read live while its replica is first built (`Residency.by_facts` is None).
 
 What a 1-row read of a replicated table costs `[measured]`, server process only, `audit.query_log` off, on the Linux development server (2026-12-23). `tests/unit/test_http_graphql_adapter_pg_engine.py` prints it. "Before" is `main` at 4177633572:
 
@@ -403,7 +405,23 @@ Every request of these is Python's too:
 | A request for which the replica facts say neither that a copy is fresh nor that its old copy may answer | Python asks for the refresh. |
 | A read that asks for the response cache, until the cache holds its answer; every one of them when the cache is off, embedded in the process, or at a URL with options of redis-py's | Python lands an answer and keeps it. The adapter reads a Redis over TCP or TLS, by host, port, login and database. |
 | An org with a person's own entitlement lists, a sandbox, an open debug-trace window | Python narrows or records each request. |
-| A deployment with an approval hook, high security, or detailed traces | Each request passes a step Python owns. |
+| A deployment with high security, the audit level Guaranteed (section 6), or detailed traces | Each request passes a step Python owns. |
+| A read the approval hook covers, the response cache's answer to it included | Python asks the hook on every request. |
+
+### A deployment with an approval hook
+
+A hook takes from the adapter only the reads it covers (REQ-203, REQ-204) `[code]`. `check_deployment` in `provisa/api/kept_reads.py` does not look at the hook. `_approval_stage` in `provisa/pgwire/_pipeline.py` says of each statement whether the hook was asked for it, and the plan holds that as `approval_asked`. `check_answer` refuses to keep a plan that has it set, so every request of a covered read is Python's. Any other read is kept as it is without a hook, and the hook is never asked for it.
+
+The hook covers a read when one of these is true of a registered table it reads:
+
+- The table is flagged, or its source is.
+- It is a view or a Class, and a table its rows come from is flagged or is on a flagged source.
+- It is an entity table, whose values are copies, and a table they were copied from is flagged or is on a flagged source.
+- The hook's scope is `all`, which covers every registered table.
+
+Changing a flag, the scope or the hook itself moves the process generation and ends every kept read. Python then answers the next request of each, and the read is kept again only where the hook does not cover it.
+
+pgwire's own kept plans (`provisa/pgwire/served_plan.py`) are stricter `[code]`. While a hook is set, `_serves` lets no statement use or leave a kept plan, whether or not the hook covers it. The pipeline plans each one, and asks the hook for those it covers.
 
 ### A read the response cache answers
 
