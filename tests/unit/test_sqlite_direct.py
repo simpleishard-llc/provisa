@@ -1,0 +1,272 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: b2f4c1d8-96e7-4a03-8d5b-1e7c30a9f264
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A SQLite file asked directly answers as the DuckDB engine that attaches it does (REQ-1660), and
+what it would answer otherwise is the engine's (transpiler/sqlite_direct.py)."""
+
+# Requirements: REQ-1660, REQ-2404
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+
+import duckdb
+import pytest
+import sqlglot
+
+from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
+from provisa.transpiler import sqlite_direct
+from provisa.transpiler.bind_style import NAMED
+from provisa.transpiler.transpile import lowered_statement, transpile, transpile_to_duckdb
+from tests import city_rows
+from tests.nested_forms import QUERIES, answer, city, compiled
+
+ORDERS_LISTS = sqlite3.sqlite_version_info >= (3, 44)
+
+_SEED = """
+CREATE TABLE pets (id INTEGER PRIMARY KEY, name TEXT, kind VARCHAR(20), price REAL,
+    fee DECIMAL(10,2), tame BOOLEAN, loose, raw BLOB, born DATE, "Odd Name" TEXT);
+INSERT INTO pets VALUES (1, 'Ün"it\\', 'cat', 0.1, 7, 1, 7, x'00ff41', '2024-01-02', 'a');
+INSERT INTO pets VALUES (2, NULL, 'dog', 1e20, 1.5, 0, 'seven', NULL, NULL, NULL);
+INSERT INTO pets VALUES (3, '', 'cat', -2, NULL, NULL, 1.5, x'', '1999-12-31', 'b');
+INSERT INTO pets VALUES (4, 'x', NULL, NULL, -0.05, 1, NULL, x'41', NULL, 'c');
+CREATE TABLE visits (id INTEGER PRIMARY KEY, pet_id INTEGER, note TEXT);
+INSERT INTO visits VALUES (1, 1, 'a'), (2, 1, 'b"'), (3, 3, NULL);
+CREATE TABLE notes (id INTEGER, said TEXT COLLATE NOCASE);
+CREATE VIEW cats AS SELECT id, name FROM pets WHERE kind = 'cat';
+CREATE VIEW broken AS SELECT * FROM gone;
+CREATE TABLE wrong (id INTEGER, n INTEGER, r REAL, t TEXT, d NUMERIC);
+INSERT INTO wrong VALUES (1, 'word', 'word', x'41', 'word'), (2, 1, 1, 'fine', 1);
+"""
+
+
+@pytest.fixture(scope="module")
+def file(tmp_path_factory):
+    path = tmp_path_factory.mktemp("sqlite") / "pets.sqlite"
+    con = sqlite3.connect(path)
+    con.executescript(_SEED)
+    con.close()
+    return path
+
+
+def _driver(path) -> SQLAlchemyDriver:
+    driver = SQLAlchemyDriver("sqlite")
+    asyncio.run(driver.connect("", 0, str(path), "", ""))
+    return driver
+
+
+@pytest.fixture(scope="module")
+def declared(file):
+    driver = _driver(file)
+    try:
+        yield asyncio.run(driver.fetch_declared())
+    finally:
+        asyncio.run(driver.close())
+
+
+@pytest.fixture(scope="module")
+def engine(file):
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{file}' AS s (TYPE sqlite)")
+        con.execute("USE s")
+        yield con
+
+
+def _direct(file, declared, sql: str):
+    tree = sqlite_direct.mark_declared(sqlglot.parse_one(sql, read="postgres"), declared)
+    with sqlite3.connect(file) as con:
+        cur = con.execute(transpile(tree, "sqlite", generated=True))
+        return [d[0] for d in cur.description], cur.fetchall()
+
+
+def _on_engine(engine, sql: str):
+    cur = engine.execute(transpile_to_duckdb(sql, generated=True))
+    return [d[0] for d in cur.description], cur.fetchall()
+
+
+#: Statements the file answers, each in a total order.
+DIRECT = {
+    "each column it reads": 'SELECT id, name, kind, price, fee, tame, "Odd Name" FROM pets ORDER BY id',
+    "an untyped column and a blob": "SELECT p.id, p.loose, p.raw AS bytes FROM pets AS p ORDER BY p.id",
+    "a filter": "SELECT id FROM pets WHERE kind = 'cat' AND (price > 0 OR fee IS NULL) ORDER BY id",
+    "a list of values": "SELECT id FROM pets WHERE id IN (1, 2) AND NOT kind <> 'cat'",
+    "a flag": "SELECT id FROM pets WHERE tame = TRUE ORDER BY id",
+    "the order of nulls": "SELECT id, price FROM pets ORDER BY price DESC NULLS LAST, id LIMIT 3",
+    "nulls first": "SELECT name FROM pets ORDER BY name ASC NULLS FIRST LIMIT 2 OFFSET 1",
+    "PostgreSQL's own order of nulls": "SELECT id, kind FROM pets ORDER BY kind DESC, id",
+    "an aggregate": "SELECT COUNT(*) AS c, COUNT(name) AS n, MIN(fee) AS f, MAX(kind) AS k FROM pets",
+    "a count of distinct values": "SELECT COUNT(DISTINCT kind) AS c FROM pets",
+    "groups": "SELECT kind, COUNT(*) AS c FROM pets GROUP BY kind ORDER BY c DESC, kind",
+    "distinct rows": "SELECT DISTINCT fee FROM pets ORDER BY fee",
+    "a join": "SELECT p.id, v.note FROM pets p LEFT JOIN visits v ON v.pet_id = p.id ORDER BY p.id, v.id",
+    "an EXISTS": "SELECT id FROM pets p WHERE EXISTS (SELECT 1 AS one FROM visits v WHERE v.pet_id = p.id) ORDER BY id",
+    "a common table expression": "WITH c AS (SELECT id, fee FROM pets) SELECT id, fee FROM c ORDER BY id",
+    "a mask": "SELECT id, '***' AS name FROM pets ORDER BY id",
+    "a mask of some rows": "SELECT id, CASE WHEN id = 1 THEN name ELSE 'x' END AS name FROM pets ORDER BY id",
+    "a view": "SELECT id FROM cats ORDER BY id",
+}
+
+
+@pytest.mark.parametrize("name", DIRECT)
+def test_the_file_answers_as_the_engine_does(file, declared, engine, name):
+    sql = DIRECT[name]
+    assert sqlite_direct.engine_keeps(sqlglot.parse_one(sql, read="postgres"), declared) is None
+    got = _direct(file, declared, sql)
+    assert got == _on_engine(engine, sql)
+    assert [[type(v) for v in row] for row in got[1]] == [
+        [type(v) for v in row] for row in _on_engine(engine, sql)[1]
+    ]
+
+
+#: Statements the engine keeps, each with a part of the reason.
+KEPT = {
+    "SELECT born FROM pets": "the declared type of pets.born",
+    "SELECT id FROM pets WHERE born > '2024-01-01'": "the declared type of pets.born",
+    "SELECT id FROM pets WHERE loose = 7": "a value that is untyped",
+    "SELECT DISTINCT loose FROM pets": "untyped",
+    "SELECT id FROM pets ORDER BY loose": "untyped",
+    "SELECT id FROM pets WHERE name = id": "text with a number",
+    "SELECT id FROM pets WHERE name LIKE 'x%'": "Like",
+    "SELECT AVG(price) AS a FROM pets": "avg()",
+    "SELECT UPPER(name) AS u FROM pets": "upper()",
+    "SELECT id + 1 AS n FROM pets": "Add",
+    "SELECT price > 1 AS dear FROM pets": "GT",
+    "SELECT CAST(name AS INTEGER) AS n FROM pets": "a cast",
+    "SELECT id FROM notes": "a collation",
+    "SELECT id FROM broken": "what its file declares of broken",
+    "SELECT id FROM nowhere": "what its file declares of nowhere",
+    "SELECT rowid FROM pets": "column rowid",
+    "SELECT * FROM pets": "a star",
+    "SELECT q.id FROM (SELECT * FROM pets) q WHERE q.loose = 1": "untyped",
+    "SELECT id FROM pets UNION ALL SELECT id FROM visits": "a UNION",
+    "SELECT id FROM pets FULL JOIN visits USING (id)": "JOIN",
+    "SELECT JSON_OBJECT('p': price) AS j FROM pets": "a number with a fraction",
+    "SELECT JSON_OBJECT('l': loose) AS j FROM pets": "an untyped column",
+}
+
+
+@pytest.mark.parametrize("sql", KEPT)
+def test_the_engine_keeps_what_the_file_would_answer_otherwise(declared, sql):
+    why = sqlite_direct.engine_keeps(sqlglot.parse_one(sql, read="postgres"), declared)
+    assert why is not None and KEPT[sql] in why, why
+
+
+def test_a_column_registered_as_another_class_is_compared_by_the_engine(declared):
+    """A date kept as text: an engine reads a bound date's value, SQLite its text."""
+    told = sqlite_direct.as_registered(
+        declared, {"visits": {"note": sqlglot.exp.DataType.build("timestamp")}}
+    )
+
+    def why(sql: str) -> str | None:
+        return sqlite_direct.engine_keeps(sqlglot.parse_one(sql, read="postgres"), told)
+
+    assert why("SELECT note FROM visits ORDER BY note, id") is None
+    assert "registered otherwise" in str(why("SELECT id FROM visits WHERE note = $1"))
+
+
+@pytest.mark.parametrize("column", ["n", "r", "t", "d"])
+def test_a_value_its_declared_type_does_not_hold_is_refused_as_the_engine_refuses_it(
+    file, declared, engine, column
+):
+    # The engine reads the whole table to answer one row, and refuses that too.
+    assert len(_direct(file, declared, f"SELECT {column} FROM wrong WHERE id = 2")[1]) == 1
+    wrong = f"SELECT {column} FROM wrong"
+    with pytest.raises(duckdb.Error):
+        _on_engine(engine, wrong)
+    with pytest.raises(sqlite3.OperationalError, match=f"column {column} is not"):
+        _direct(file, declared, wrong)
+
+
+# -- nested reads: a list is a list of objects ------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def town(tmp_path_factory):
+    path = tmp_path_factory.mktemp("city") / "city.sqlite"
+    rows = city()
+    with sqlite3.connect(path) as con:
+        for table, columns in city_rows.TABLES.items():
+            con.execute(f"CREATE TABLE {table} ({', '.join(f'{c} INTEGER' for c in columns)})")
+            con.executemany(
+                f"INSERT INTO {table} VALUES ({', '.join('?' for _ in columns)})", rows[table]
+            )
+    driver = _driver(path)
+    told = asyncio.run(driver.fetch_declared())
+    asyncio.run(driver.close())
+    con = sqlite3.connect(path)
+    engine = duckdb.connect()
+    engine.execute(f"ATTACH '{path}' AS f (TYPE sqlite)")
+    engine.execute("CREATE SCHEMA city")
+    for table in city_rows.TABLES:
+        engine.execute(f"CREATE VIEW city.{table} AS SELECT * FROM f.{table}")
+
+    def read(tree, params):
+        if not tree.find(sqlglot.exp.JSONArrayAgg):
+            # The flat rows the nested read is held to, by the engine.
+            return engine.execute(city_rows.on_duckdb(tree), params).fetchall()
+        assert sqlite_direct.engine_keeps(tree, told) is None
+        sqlite_direct.mark_declared(tree, told)
+        sent = lowered_statement(tree, "sqlite", generated=True).bound(NAMED, params)
+        return con.execute(*sent.args(NAMED)).fetchall()
+
+    yield read
+    con.close()
+    engine.close()
+
+
+NESTED = {
+    "a list": "trips { id fare }",
+    "a list with a to-one": "trips { id driver { id grade } }",
+    "a list in a list": "trips { id stops { place } zone { id signs { colour } } }",
+}
+
+
+def _in_any_order(value):
+    if isinstance(value, dict):
+        return {name: _in_any_order(held) for name, held in value.items()}
+    if isinstance(value, list):
+        return sorted((_in_any_order(held) for held in value), key=repr)
+    return value
+
+
+@pytest.mark.parametrize("name", NESTED)
+def test_a_nested_list_is_objects(town, name):
+    query = f"{{ zones(order_by: [{{id: asc}}]) {{ id kind {NESTED[name]} }} }}"
+    nested = answer(town, query, flat=False)
+    assert all(isinstance(trip, dict) for zone in nested for trip in zone["trips"])
+    assert any(zone["trips"] == [] for zone in nested) and any(zone["trips"] for zone in nested)
+    assert _in_any_order(nested) == _in_any_order(answer(town, query, flat=True))
+
+
+@pytest.mark.parametrize("name", QUERIES)
+def test_an_ordered_list_is_the_file_s_where_its_sqlite_orders_one(town, name):
+    query = f"{{ zones(order_by: [{{id: asc}}]) {{ id kind {QUERIES[name]} }} }}"
+    if ORDERS_LISTS or "order_by" not in QUERIES[name]:
+        assert answer(town, query, flat=False) == answer(town, query, flat=True)
+        return
+    told = {
+        t: sqlite_direct.DeclaredTable(dict.fromkeys(columns, sqlite_direct.INTEGER))
+        for t, columns in city_rows.TABLES.items()
+    }
+    why = sqlite_direct.engine_keeps(compiled(query)[1], told)
+    assert why is not None and "an ordered list in SQLite" in why
+
+
+def test_text_that_reads_as_json_stays_text(file, declared):
+    """Only what the statement built is read as JSON again."""
+    with sqlite3.connect(file) as con:
+        con.execute("INSERT INTO visits VALUES (9, 4, '[1]')")
+    sql = (
+        "SELECT q.j FROM (SELECT v.pet_id, JSON_AGG(JSON_OBJECT('note': v.note)) AS j "
+        "FROM visits v GROUP BY v.pet_id) q WHERE q.pet_id = 4"
+    )
+    assert json.loads(_direct(file, declared, sql)[1][0][0]) == [{"note": "[1]"}]

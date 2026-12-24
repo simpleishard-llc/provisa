@@ -362,11 +362,14 @@ def build_adapter_loaders(state: Any, engine: Any) -> dict[str, Any]:
     # engine holds no live relation for it (native_backend._attach_registered).
     from provisa.executor.drivers.registry import has_driver
     from provisa.events.source_loader import make_floored_direct_loader
+    from provisa.core.source_type_descriptor import types_with
     from provisa.transpiler.router import API_SOURCES, VIRTUAL_SOURCES
 
     floored_direct = make_floored_direct_loader(state, engine)
+    # REQ-1660: a type its adapter fetches is landed by the adapter, a SQLite file among them.
+    own_reader = VIRTUAL_SOURCES | types_with("adapter_fetch")
     for stype in set(getattr(state, "source_types", {}).values()):
-        if stype in loaders or stype in VIRTUAL_SOURCES or stype in API_SOURCES:
+        if stype in loaders or stype in own_reader or stype in API_SOURCES:
             continue
         if has_driver(stype):
             loaders[stype] = floored_direct
@@ -472,13 +475,15 @@ def build_keyed_adapter_loaders(state: Any, engine: Any = None) -> dict[str, Any
     # own pool, in its own dialect -- the engine has no relation for it to address.
     from provisa.executor.drivers.registry import has_driver
     from provisa.events.source_loader import make_direct_keyed_loader
+    from provisa.core.source_type_descriptor import types_with
     from provisa.transpiler.router import API_SOURCES, VIRTUAL_SOURCES
 
     from provisa.core.source_registry import is_live_only
 
     direct_keyed = make_direct_keyed_loader(state, engine)
+    own_reader = VIRTUAL_SOURCES | types_with("adapter_fetch")  # as above
     for stype in set(getattr(state, "source_types", {}).values()):
-        if stype in keyed_loaders or stype in VIRTUAL_SOURCES or stype in API_SOURCES:
+        if stype in keyed_loaders or stype in own_reader or stype in API_SOURCES:
             continue
         if is_live_only(stype):
             # REQ-2000: a live-only source's tables have no replica, so no row is fetched by key.

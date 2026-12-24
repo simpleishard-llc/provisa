@@ -70,7 +70,7 @@ INSERT INTO odds VALUES
     (1, 7, 9223372036854775807, 0.1, x'00ff', '2024-01-01 10:00:00'),
     (2, 'text é "q" \\', -9223372036854775808, 1e300, x'', '2024-01-01T10:00:00'),
     (3, 2.5, 0, -0.0, NULL, NULL),
-    (4, NULL, NULL, NULL, x'61', ''),
+    (4, NULL, NULL, NULL, x'61', NULL),
     (5, 'a' || char(0) || 'b', 9007199254740993, 3.0, NULL, '2024-06-01 00:00:00');
 CREATE TABLE many (id INTEGER PRIMARY KEY, label TEXT);
 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 90000)
@@ -184,6 +184,11 @@ def server(postgres, files):  # noqa: F811
         yield boot
 
 
+def _direct(server: WorkerBoot) -> None:
+    """Once the types the files declare are read, which a build of the model leaves behind it."""
+    _until(lambda: _state(server)["declared"] == 2)
+
+
 @pytest.fixture(scope="module")
 def records(server):
     return Records(server)
@@ -252,6 +257,159 @@ def test_a_kept_read_is_answered_and_recorded_as_python_does(server, records, na
     else:
         _ask(server, query, variables, role=role, **_PYTHONS)
         assert records.rest() == []
+
+
+#: What a request that names it is answered by: the engine, as every read of the file was before it
+#: was read directly (REQ-1660).
+_ENGINES = "# @provisa route=federated\n"
+
+#: More shapes than the kept ones: each is answered alike by the file and by the engine.
+SHAPES: dict[str, tuple[str, dict[str, Any] | None]] = {
+    **{name: (query, variables) for name, (query, variables, _) in READS.items()},
+    "a list in an unordered list": ("{ pet_store_pets { id visits { id reason } } }", None),
+    "a list limited": (
+        "{ pet_store_pets(order_by: {id: asc}) { id visits(order_by: {id: desc}, limit: 1) { reason } } }",
+        None,
+    ),
+    "a list filtered": (
+        "{ pet_store_pets(order_by: {id: asc}) { id visits(where: {id: {_gt: 2}}, order_by: {id: asc}) { id } } }",
+        None,
+    ),
+    "a filter on a list": (
+        "{ pet_store_pets(where: {visits: {id: {_gt: 2}}}, order_by: {id: asc}) { id } }",
+        None,
+    ),
+    "a list of values": (
+        "query($ids: [Int!]) { pet_store_pets(where: {id: {_in: $ids}}, order_by: {id: asc}) { id price } }",
+        {"ids": [1, 3, 9999]},
+    ),
+    "a pattern": (
+        '{ pet_store_pets(where: {name: {_ilike: "%A%"}}, order_by: {id: asc}) { id name } }',
+        None,
+    ),
+    "a missing value": ("{ odd_odds(where: {at: {_is_null: true}}) { id anything } }", None),
+    "an untyped column compared": (
+        '{ odd_odds(where: {anything: {_eq: "7"}}) { id anything } }',
+        None,
+    ),
+    "an untyped column ordered by": ("{ odd_odds(order_by: {anything: asc}) { id } }", None),
+    "a fraction in an aggregate": (
+        "{ pet_store_pets_aggregate { aggregate { count sum { price } avg { price } min { price } max { price name } } nodes { id price } } }",
+        None,
+    ),
+    "a whole number summed": (
+        "{ odd_odds_aggregate { aggregate { count sum { id } avg { id } } } }",
+        None,
+    ),
+    "a page": (
+        "{ pet_store_pets(order_by: {name: desc}, limit: 3, offset: 2) { id price } }",
+        None,
+    ),
+    "an alias": ("{ pet_store_pets(order_by: {id: asc}) { of: id called: name } }", None),
+    "a column twice": ("{ pet_store_pets(order_by: {id: asc}) { id id name } }", None),
+    "a type's name": ("{ pet_store_pets(order_by: {id: asc}) { __typename id } }", None),
+}
+
+#: Those the file answers itself; the engine keeps the others (transpiler/sqlite_direct.py).
+_OF_THE_FILE = {
+    *READS,
+    "a list in an unordered list",
+    "a list limited",
+    "a list filtered",
+    "a filter on a list",
+    "a missing value",
+    "a page",
+    "an alias",
+    "a column twice",
+    "a type's name",
+}
+
+
+def _in_any_order(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {name: _in_any_order(held) for name, held in value.items()}
+    if isinstance(value, list):
+        return sorted((_in_any_order(held) for held in value), key=repr)
+    return value
+
+
+def _untimed(answer: Any) -> bytes:
+    body = json.loads(answer.body)
+    body.get("extensions", {}).pop("timings", None)
+    return json.dumps(body).encode()
+
+
+def _why(server: WorkerBoot) -> str:
+    """Why the engine was last left a read of a file, and the statement."""
+    with _connect(server) as sock:
+        reasons = json.loads(_send(sock, "GET", "/test/engines", b"", {}).body)
+    return "\n".join(reasons[-1]) if reasons else "no read of a file was left to the engine"
+
+
+def _routes(records: Records, fields: int) -> set[str]:
+    """The routes the last request's ``fields`` statements took, as the audit log has them."""
+    return {str(row["route"]) for row in records.rest()[-fields:]}
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("name", SHAPES)
+def test_the_file_answers_as_the_engine_does(server, records, name, role):
+    query, variables = SHAPES[name]
+    fields = 2 if name == "two roots" else 1
+    _query_log(server, True)
+    _direct(server)
+    records.settled()
+    engines = _ask(server, _ENGINES + query, variables, role=role, **_PYTHONS)
+    assert engines.status == 200, engines
+    routes = {"engine": _routes(records, fields)}
+    records.settled()
+    files = _ask(server, query, variables, role=role, **_PYTHONS)
+    routes["file"] = _routes(records, fields)
+    assert files.status == 200, files
+    if name == "a list in an unordered list":
+        assert _in_any_order(json.loads(files.body)["data"]) == _in_any_order(
+            json.loads(engines.body)["data"]
+        )
+    else:
+        assert _untimed(files) == _untimed(engines)
+    assert "direct" not in routes["engine"], routes
+    assert (routes["file"] == {"direct"}) == (name in _OF_THE_FILE), (routes, _why(server))
+
+
+def test_a_nested_list_is_objects(server):
+    _direct(server)
+    query = READS["a nested list"][0]
+    pets = json.loads(_ask(server, query, **_PYTHONS).body)["data"]["pet_store_pets"]
+    visits = [visit for pet in pets for visit in pet["visits"]]
+    assert visits and all(set(visit) == {"id", "reason"} for visit in visits)
+
+
+#: SQL a client sends, whose columns carry the types a PostgreSQL client is told.
+_STATEMENTS = {
+    "columns": "SELECT id, name, price, available FROM sales.pets ORDER BY id",
+    "a join": "SELECT p.id, v.reason FROM sales.pets p JOIN sales.pet_visits v ON v.pet_id = p.id ORDER BY p.id, v.id",
+    "an aggregate": "SELECT species, COUNT(*) AS n, MAX(price) AS top FROM sales.pets GROUP BY species ORDER BY species",
+    "an untyped column": "SELECT id, anything FROM sales.odds ORDER BY id",
+    "a function": "SELECT id, upper(name) AS loud FROM sales.pets ORDER BY id",
+    "constants": "SELECT id, 1.5 AS half, 'a' AS letter, NULL AS nothing FROM sales.pets ORDER BY id",
+    "nothing found": "SELECT id, price FROM sales.pets WHERE id < 0",
+}
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("name", _STATEMENTS)
+def test_the_sql_route_answers_as_the_engine_does(server, name, role):
+    _direct(server)
+
+    def sent(sql: str) -> Any:
+        body = json.dumps({"sql": sql}).encode()
+        with _connect(server) as sock:
+            return _send(sock, "POST", "/data/sql", body, {"X-Provisa-Role": role})
+
+    engines = sent("-- @provisa route=federated\n" + _STATEMENTS[name])
+    files = sent(_STATEMENTS[name])
+    assert files.status == engines.status == 200, (files, engines)
+    assert _untimed(files) == _untimed(engines)
 
 
 def test_the_masks_and_the_row_rule_hold_in_a_kept_read(server):

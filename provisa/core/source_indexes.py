@@ -43,6 +43,10 @@ NULL: an ORDER BY of one needs no key for its nulls, and so can follow an index
 (``transpiler.null_order``). No view's column counts: both families keep a view's columns as they
 were when it was made. Where they cannot be read none counts, and the log says why.
 
+A SQLite source's file is read, on the same schedule, for the types it declares, which decide what
+of it is read from the file directly (REQ-1660, ``transpiler.sqlite_direct``). Reading it wakes no
+one, so it is never quiet. A change of them is a change of the model: its routes are decided again.
+
 A source is read on the schedule only when it answered a query since it was last read (each direct
 statement of it asks its :func:`turn`, and each read of it the compiled adapter serves is counted by
 :func:`answered_in`, REQ-2404 amended 2026-12-23): one that pauses when idle and bills while awake (Azure SQL,
@@ -79,6 +83,7 @@ if TYPE_CHECKING:
     from provisa.api.org_runtime import OrgRuntime
     from provisa.executor.drivers.base import DirectDriver
     from provisa.transpiler.null_order import Required
+    from provisa.transpiler.sqlite_direct import Declared
 
 log = logging.getLogger(__name__)
 
@@ -431,6 +436,8 @@ class SourceIndexes:
     required: Mapping[str, Required] = field(default_factory=dict)
     #: source id -> why those could not be read.
     required_unread: Mapping[str, str] = field(default_factory=dict)
+    #: source id -> what a SQLite source's file declares of its tables.
+    declared: Mapping[str, Declared] = field(default_factory=dict)
     #: The indexes built on Provisa's own copies, by the copy's address in the engine's store.
     copies: Indexes = field(default_factory=dict)
     #: How many times each of these changed, by source id (``_COPIES``: the copies).
@@ -463,6 +470,12 @@ def required_of(state: Any, source_id: str) -> Required:
     """The columns of ``source_id``'s tables that hold no null, by the names the source gives
     them, where its dialect needs told (:func:`read_required`)."""
     return _held(state).required.get(source_id, {})
+
+
+def declared_of(state: Any, source_id: str) -> Declared | None:
+    """What the file of the SQLite source ``source_id`` declares of its tables; None until it is
+    read, or where it could not be."""
+    return _held(state).declared.get(source_id)
 
 
 def of_copies(state: Any) -> Indexes:
@@ -709,7 +722,11 @@ async def _read_chosen(
             failed[source_id] = str(error) or type(error).__name__
             if runtime.source_indexes.unread.get(source_id) != failed[source_id]:
                 log.warning("the indexes of source %s could not be read", source_id, exc_info=True)
+    declared, declared_present = await _read_declared(state, runtime, handles)
+    present |= declared_present
+    taken_files = declared_present  # read now, or not to be read: nothing of before is kept
     fresh = {
+        "declared": declared,
         "sources": found,
         "values": values,
         "unread": failed,
@@ -718,7 +735,7 @@ async def _read_chosen(
     }
     # What was read replaces what was held of those sources alone; a quiet one's is dropped, and so
     # is that of one no longer read here. Under the lock: another read may have landed meanwhile.
-    gone = taken | quieted
+    gone = taken | quieted | taken_files
 
     def merged(held: SourceIndexes) -> dict[str, Any]:
         use.read |= taken
@@ -735,6 +752,31 @@ async def _read_chosen(
         return out
 
     _put_from(runtime, merged)
+
+
+async def _read_declared(
+    state: Any, runtime: OrgRuntime, handles: Any
+) -> tuple[dict[str, Declared], set[str]]:
+    """What each SQLite source's file declares, and which sources those are. One that cannot be
+    read (its file is gone) keeps nothing: its reads are the engine's, which says why they fail."""
+    from provisa.core.source_type_descriptor import types_with
+    from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
+
+    by_file = types_with("direct_by_declared_types")
+    found: dict[str, Declared] = {}
+    present: set[str] = set()
+    for source_id, kind in list(runtime.source_types.items()):
+        if kind not in by_file or not state.source_pools.has(source_id):
+            continue
+        driver = handles.get(source_id)
+        if not isinstance(driver, SQLAlchemyDriver) or not driver.reads_local_file:
+            continue  # REQ-1997: a remote file is the engine's
+        present.add(source_id)
+        try:
+            found[source_id] = await driver.fetch_declared()
+        except Exception as error:  # allow-ble: REQ-1660 leaves such a source's reads to the engine, with the reason logged
+            log.warning("the file of source %s could not be read: %s", source_id, error)
+    return found, present
 
 
 async def read_copies(state: Any) -> None:
@@ -772,11 +814,20 @@ def _put_from(runtime: OrgRuntime, reading: Callable[[SourceIndexes], dict[str, 
             was = getattr(held, name)
             now = changed.get(name, was)
             moved |= {sid for sid in now.keys() | was.keys() if now.get(sid) != was.get(sid)}
+        declares = "declared" in changed
+        if declares:
+            was, now = held.declared, changed["declared"]
+            moved |= {sid for sid in now.keys() | was.keys() if now.get(sid) != was.get(sid)}
         for source_id in moved:
             turns[source_id] = turns.get(source_id, 0) + 1
         if "copies" in changed:
             turns[_COPIES] = turns.get(_COPIES, 0) + 1
         runtime.source_indexes = replace(held, **changed, turns=turns)
+    if declares:
+        # REQ-1660: a route rests on what the file declares, and is kept by the model's version.
+        from provisa.api.app import next_schema_version
+
+        next_schema_version()
 
 
 async def _read_logged(state: Any, reading: Callable[[Any], Any]) -> None:

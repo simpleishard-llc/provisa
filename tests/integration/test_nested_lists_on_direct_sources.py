@@ -130,7 +130,7 @@ def test_a_nested_list_is_objects(kind):
         for name, fields in {**QUERIES, **UNORDERED}.items():
             query = f"{{ zones(order_by: [{{id: asc}}]) {{ id kind {fields} }} }}"
             tree = compiled(query)[1]
-            why = unsupported(tree.sql("postgres"), tree, dialect)
+            why = unsupported(tree.sql("postgres"), tree, dialect, source_type=kind)
             if why is not None:
                 said.append(f"{name}: the engine's, for {why}")
                 continue

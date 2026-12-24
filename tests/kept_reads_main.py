@@ -30,6 +30,7 @@ import main
 from provisa import otel_compat
 from provisa.api import build_after_answer, http_graphql, otel_setup
 from provisa.core import egress, model_epochs
+from provisa.pgwire import _pipeline
 
 # Why a read was not kept, in the server's log.
 for _front in ("http_graphql", "http_sql"):
@@ -42,10 +43,17 @@ _usleep = ctypes.PyDLL(None).usleep
 
 
 async def _state(_request: Request) -> JSONResponse:
+    from provisa.api.app import state
+    from provisa.auth.wiring import resolve_default_org_id
+    from provisa.core import source_indexes
+    from provisa.core.request_context import current_org
+
     serving = http_graphql._serving
     assert serving is not None
+    current_org.set(resolve_default_org_id(state.config))
     return JSONResponse(
         {
+            "declared": len(source_indexes._held(state).declared),
             "served": http_graphql.served(),
             "generation": model_epochs.current(),
             "kept": sum(len(org) for org in serving._orgs.values()),
@@ -66,6 +74,25 @@ def _recorded_move() -> None:
 
 
 model_epochs.moved = _recorded_move
+
+
+#: Why the engine was left the latest reads of a SQLite file, and the statement of each (REQ-1660).
+_engines: collections.deque[tuple[str, str]] = collections.deque(maxlen=20)
+_file_keeps = _pipeline.file_keeps
+
+
+def _recorded_reason(physical: Any, state: Any, source_id: str) -> str | None:
+    why = _file_keeps(physical, state, source_id)
+    if why is not None:
+        _engines.append((why, physical.sql("postgres")))
+    return why
+
+
+_pipeline.file_keeps = _recorded_reason
+
+
+async def _left_to_the_engine(_request: Request) -> JSONResponse:
+    return JSONResponse(list(_engines))
 
 
 async def _epoch_moves(_request: Request) -> JSONResponse:
@@ -204,6 +231,7 @@ _OWN = Router(
         Route("/test/state", _state),
         Route("/test/hold", _hold),
         Route("/test/moves", _epoch_moves),
+        Route("/test/engines", _left_to_the_engine),
         Route("/test/watcher", _watcher, methods=["PUT"]),
         Route("/test/scratch", _scratch),
         Route("/test/signals", _signals),
