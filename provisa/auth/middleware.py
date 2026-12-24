@@ -32,6 +32,7 @@ from provisa.auth.models import (
     AuthIdentity,
     AuthProvider,
     RoleAssignment,
+    public_visitor_id,
     verified_email,
 )
 from provisa.auth.role_mapping import resolve_assignments, resolve_role
@@ -945,11 +946,10 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         """Bind ``request`` as ``org_id``'s public visitor.
 
         The visitor acts as the org's PUBLIC_ROLE and nothing else (REQ-1059). Its id is never
-        ``anonymous``: that is the unsecured dev principal every capability gate exempts. The colon
-        keeps it out of every account namespace (a Basic username cannot carry one).
+        ``anonymous``: that is the unsecured dev principal every capability gate exempts.
         """
         request.state.identity = AuthIdentity(
-            user_id=f"public:{org_id}",
+            user_id=public_visitor_id(org_id),
             email=None,
             display_name=PUBLIC_ROLE,
             roles=[PUBLIC_ROLE],
