@@ -22,6 +22,7 @@ is an import over a template already there."""
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import duckdb
@@ -256,3 +257,77 @@ def test_pg_dump_output_runs_inside_one_transaction():
         "SELECT pg_catalog.set_config('search_path', '', true);\n"
         "CREATE TABLE x.y (a int);\n"
     )
+
+
+async def _record_view(tenant: Database, **record) -> None:
+    schema = org_schema(ORG)
+    builds = org_metadata.tables["mv_build_state"].to_metadata(type(org_metadata)(), schema=schema)
+    async with tenant.acquire() as conn:
+        await conn.execute_core(builds.delete())
+        await conn.execute_core(
+            insert(builds).values(mv_id="view-views.view_order_margins", region="default", **record)
+        )
+
+
+_UNCONFIRMED = "SourcesUnconfirmed: the server cannot confirm its sources"
+_HELD_UNTIL = datetime.now(UTC) + timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    ("record", "why"),
+    [
+        ({"status": "stale", "last_error": _UNCONFIRMED}, _UNCONFIRMED),
+        ({"status": "refreshing", "lease_until": _HELD_UNTIL}, "being refreshed"),
+        ({"status": "refreshing", "lease_until": None}, "its refresh ended unfinished"),
+    ],
+    ids=["failed", "under-way", "abandoned"],
+)
+def test_a_template_holding_a_view_not_refreshed_is_not_exported(
+    control_plane, tmp_path, record, why
+):
+    """The 521 demo image carried the provisioning demo's template with a view whose last refresh
+    had failed, and every sandbox of it on the cloud was refused that view (2026-12-24)."""
+    platform, tenant = _planes(control_plane)
+    folder = tmp_path / "built" / ORG
+    _run(_prepared(platform, tenant, folder))
+    _run(_record_view(tenant, **record))
+    out = tmp_path / "export" / "tiny"
+    with pytest.raises(TemplateExportError) as refused:
+        _run(export_template(platform, tenant, ORG, folder, out))
+    assert ORG in str(refused.value)
+    assert "view-views.view_order_margins" in str(refused.value) and why in str(refused.value)
+    assert not out.exists()
+
+    _run(_record_view(tenant, status="fresh"))  # refreshed since
+    _run(export_template(platform, tenant, ORG, folder, out))
+
+
+def test_the_preparation_waits_for_a_failed_views_next_refresh_before_it_stops_the_tier(
+    control_plane, tmp_path, monkeypatch
+):
+    from provisa.api import demo_template_prepare as prepare
+
+    platform, tenant = _planes(control_plane)
+    _run(_prepared(platform, tenant, tmp_path / "built" / ORG))
+    engine = control_plane.engine()
+    monkeypatch.setattr("provisa.core.database.create_engine_from_url", lambda _url: engine)
+    _run(_record_view(tenant, status="stale", last_error=_UNCONFIRMED))
+    waits = []
+
+    async def refreshed(seconds: float) -> None:
+        waits.append(seconds)
+        await _record_view(tenant, status="fresh")
+
+    _run(prepare.settle_views("url", ["tiny"], 60, sleep=refreshed))
+    assert len(waits) == 1
+
+    _run(_record_view(tenant, status="stale", last_error=_UNCONFIRMED))
+    now = [0.0]
+
+    async def never(seconds: float) -> None:
+        now[0] += seconds
+
+    with pytest.raises(prepare.PrepareError) as left:
+        _run(prepare.settle_views("url", ["tiny"], 60, clock=lambda: now[0], sleep=never))
+    assert "tiny: view-views.view_order_margins" in str(left.value)
+    assert _UNCONFIRMED in str(left.value)

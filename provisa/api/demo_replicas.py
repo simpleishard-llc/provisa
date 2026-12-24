@@ -509,8 +509,9 @@ async def copy_views_to_sandbox(template_org: str, org_id: str, table_of: dict[s
     (:func:`land_refreshes`, demo_sandbox): under process-per-sandbox this one is its template's,
     whose telemetry folder the sandbox's own process never reads (REQ-862).
 
-    Each log goes with the template's record of the build that wrote it, when that record holds it
-    built: a view read from its log alone is answered only from rows its region's record says the
+    Each log goes with the template's record of the build that wrote it, when that record names a
+    finished build's definition, whatever the last refresh of it said (:func:`_log_builds`): a view
+    read from its log alone is answered only from rows its region's record says the
     definition of (view_rebuild.settle). A log carried without it was refused by name in every
     sandbox until the sandbox's own first refresh, which for a view reading a live-landed table
     waits on the feed (cloud, 2026-12-18: the provisioning demo's order_margins). The record does
@@ -532,7 +533,7 @@ async def copy_views_to_sandbox(template_org: str, org_id: str, table_of: dict[s
             sorted(table_of.values()),
         )
     )
-    builds = await _fresh_builds(template_org, [i for i, t in table_of.items() if t in copied])
+    builds = await _log_builds(template_org, [i for i, t in table_of.items() if t in copied])
     await _carry_records(org_id, builds)
 
 
@@ -664,8 +665,8 @@ async def copy_built_views_to_sandbox(
     return await _carry_records(org_id, builds)
 
 
-async def _fresh_builds(template_org: str, mv_ids: list[str]) -> list[dict]:
-    """The template's records of those of ``mv_ids`` it holds as built (``mv_build_state``)."""
+async def _recorded(template_org: str, mv_ids: list[str]) -> list[dict]:
+    """The template's records of the builds of ``mv_ids`` (``mv_build_state``)."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import mv_build_state
@@ -677,13 +678,29 @@ async def _fresh_builds(template_org: str, mv_ids: list[str]) -> list[dict]:
             dict(r._mapping)
             for r in (
                 await conn.execute_core(
-                    select(mv_build_state).where(
-                        mv_build_state.c.mv_id.in_(sorted(mv_ids)),
-                        mv_build_state.c.status == "fresh",
-                    )
+                    select(mv_build_state).where(mv_build_state.c.mv_id.in_(sorted(mv_ids)))
                 )
             ).fetchall()
         ]
+
+
+async def _fresh_builds(template_org: str, mv_ids: list[str]) -> list[dict]:
+    """The template's records of those of ``mv_ids`` it holds as built."""
+    return [b for b in await _recorded(template_org, mv_ids) if b["status"] == "fresh"]
+
+
+async def _log_builds(template_org: str, mv_ids: list[str]) -> list[dict]:
+    """The template's records of those of ``mv_ids`` whose rows a finished build wrote: held as
+    built, or left by a later refresh that wrote nothing (``coordination.names_finished_build``).
+    That refresh is the template's, so neither its error nor its being under way is carried: the
+    view is stale, and the sandbox's own landing refreshes it."""
+    from provisa.mv.coordination import names_finished_build
+
+    return [
+        b if b["status"] == "fresh" else {**b, "status": "stale", "last_error": None}
+        for b in await _recorded(template_org, mv_ids)
+        if b["status"] == "fresh" or names_finished_build(b["materialized_definition_version"])
+    ]
 
 
 async def _carry_records(org_id: str, builds: list[dict]) -> list[dict]:
