@@ -19,6 +19,7 @@
     "sessionDownload": "Scarica la sessione come script Cypher",
     "sessionLabelTip": "{{nodes}} nodi nella sessione, {{tagged}} nodi del modello etichettati",
     "sessionTypeTip": "{{count}} relazioni nella sessione",
+    "noStatement": "Niente da eseguire per {{name}}: i domini selezionati non contengono nulla che si possa leggere senza argomenti.",
     "loading": "Caricamento…",
     "noLabelsFound": "Nessuna etichetta trovata",
     "noRelTypesFound": "Nessun tipo di relazione trovato",

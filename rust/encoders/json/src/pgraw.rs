@@ -358,11 +358,19 @@ fn integer(text: &[u8]) -> Res<i128> {
 
 /// A numeric: its digits and exponent, as Decimal(text).as_tuple() gives them (pyrows::decimal).
 /// NaN and the infinities are PostgreSQL's text of them, as the row reader writes such a Decimal.
+/// PostgreSQL writes every digit; CockroachDB writes a small or a large one with an exponent.
 fn numeric(text: &'static [u8], arena: &mut Arena) -> Res<P<'static>> {
     let s = ascii(text)?;
     let (neg, body) = match s.as_bytes().first() {
         Some(b'-') => (true, &s[1..]),
         _ => (false, s),
+    };
+    let (body, power) = match body.split_once('E') {
+        Some((mantissa, power)) => match exponent(power) {
+            Some(power) => (mantissa, power),
+            None => return Err(refused(format!("not a numeric: {s:?}"))),
+        },
+        None => (body, 0),
     };
     if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
         return match s {
@@ -388,7 +396,19 @@ fn numeric(text: &'static [u8], arena: &mut Arena) -> Res<P<'static>> {
     };
     let coef = if coef.is_empty() { Cow::Borrowed("0") } else { coef };
     let neg = neg && coef != "0";
-    Ok(P::Dec(Dec { neg, coef, exp: -(frac.len() as i32) }))
+    let Some(exp) = power.checked_sub(frac.len() as i32) else {
+        return Err(refused(format!("not a numeric: {s:?}")));
+    };
+    Ok(P::Dec(Dec { neg, coef, exp }))
+}
+
+/// The exponent CockroachDB writes after a numeric's `E`: always signed.
+fn exponent(text: &str) -> Option<i32> {
+    let digits = text.strip_prefix(['+', '-'])?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 fn hex(b: u8) -> Res<u8> {
@@ -895,6 +915,26 @@ mod tests {
         }
         assert!(matches!(numeric(b"-1.50", &mut arena), Ok(P::Dec(Dec { neg: true, exp: -2, .. }))));
         for text in [&b""[..], b"-", b"-NaN", b"nan", b"1e5"] {
+            assert!(numeric(text, &mut arena).is_err(), "{text:?}");
+        }
+    }
+
+    /// CockroachDB writes a numeric below 1E-6, or of a positive exponent, in scientific notation;
+    /// each reads as Decimal(text).as_tuple() gives it.
+    #[test]
+    fn a_numeric_with_an_exponent_is_its_digits_and_exponent() {
+        let mut arena = Arena::with_capacity(64);
+        for (text, neg, coef, exp) in [
+            (&b"1.0E-9"[..], false, "10", -10),
+            (b"-1.25E-7", true, "125", -9),
+            (b"1E+20", false, "1", 20),
+            (b"1.5E+20", false, "15", 19),
+            (b"0E-10", false, "0", -10),
+        ] {
+            let Ok(P::Dec(read)) = numeric(text, &mut arena) else { panic!("{text:?}") };
+            assert_eq!((read.neg, &*read.coef, read.exp), (neg, coef, exp), "{text:?}");
+        }
+        for text in [&b"E-9"[..], b"1E", b"1E+", b"1E-", b"1E9", b"1E+-9", b"1E+9.5", b"1E+99999999999", b"NaNE+1"] {
             assert!(numeric(text, &mut arena).is_err(), "{text:?}");
         }
     }
