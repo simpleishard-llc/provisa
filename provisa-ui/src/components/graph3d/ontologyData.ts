@@ -35,6 +35,7 @@ import {
 import { COLUMN_FACTS, columnFacts, facts, type ColumnFacts } from "./columnFacts";
 import { ownersFact, PRODUCT_NAMED, type OwnerRow } from "./productFacts";
 import { COLUMN_MARK, PARAMETERS, parameterized, type Parameters } from "./tableParameters";
+import { all, columnDrawn, narrowed, tableDrawn, type Asked } from "./included";
 import { columnPassesThrough, PASSES_THROUGH, VIEW_FIELDS, viewOf } from "./tableViews";
 import type { PassesThrough, ViewFacts } from "./tableViews";
 import { TABLE_FACTS, tableFacts, type TableFacts } from "./tableFacts";
@@ -132,9 +133,6 @@ const notStatus = (st: TermStatus): Where => ({
   status: { in: TERM_STATUSES.filter((other) => other !== st) },
 });
 
-const all = (conds: Where[]): Where | undefined =>
-  conds.length === 0 ? undefined : conds.length === 1 ? conds[0] : { _and: conds };
-
 /** A row whose domain is one of ``domains``; every row when there are none. */
 export const inDomains = (domains: string[], column = "domain_id"): Where | undefined =>
   domains.length === 0 ? undefined : { [column]: { in: domains } };
@@ -155,9 +153,14 @@ const termDomains = (domains: string[]): Where =>
 /** The relationships declared from a table drawn: the Product map's, under Related tables (REQ-2174,
  * amended 2026-11-07), whatever the Term relationships filter keeps. The Ontology preset draws
  * none (REQ-2130, AN ONTOLOGY VIEW, NOT A DATA-FLOW VIEW). */
-function relationships(s: QueryScope): NonNullable<Selection["rels"]> {
+function relationships(s: Asked): NonNullable<Selection["rels"]> {
   return s.products && s.layers.has("related")
-    ? { sourceRelationships: { sel: RELATIONSHIP } }
+    ? {
+        sourceRelationships: {
+          sel: RELATIONSHIP,
+          ...narrowed(tableDrawn(s).map((targetTable) => ({ targetTable }))),
+        },
+      }
     : {};
 }
 
@@ -255,7 +258,7 @@ export function termLevels(s: Pick<QueryScope, "search" | "focus" | "depth">): n
  * ONE QUERY IS A REACH FILTER:) each term is read once with this selection, each edge's far end by
  * its id alone; an edge to a term not read has no end to draw. With neither every term is read at
  * the root, the edges leaving it. */
-function termSelection(s: QueryScope): Selection {
+function termSelection(s: Asked): Selection {
   const depth = termLevels(s);
   const kept = termKept(s);
   const rels: NonNullable<Selection["rels"]> = {};
@@ -294,7 +297,7 @@ function termSelection(s: QueryScope): Selection {
         fields: [...TABLE_NAMES, ...VIEW_FIELDS],
         rels: { ...PARAMETERS, ...(productsNamed(s) ? productOf(s) : {}) },
       },
-      where: drawnDomain(s.domains),
+      where: all([drawnDomain(s.domains), ...tableDrawn(s)]),
     };
   if (s.layers.has("domains"))
     rels.domains = { sel: { fields: ["domain_id"] }, where: termDomains(s.domains) };
@@ -332,7 +335,12 @@ function termSelection(s: QueryScope): Selection {
           },
         },
       },
-      where: drawnDomain(s.domains),
+      // A column left out takes its table and that table's product with it: they are read under it.
+      where: all([
+        drawnDomain(s.domains),
+        ...tableDrawn(s).map((registeredTable) => ({ registeredTable })),
+        ...columnDrawn(s).map((column) => ({ column })),
+      ]),
     };
   // REQ-2174: its experts, its stewards on the graph's hover card and detail panel.
   rels.experts = { sel: { fields: ["user_id", "kind"] } };
@@ -355,7 +363,7 @@ function rootWhere(s: QueryScope, reach: boolean): Where | undefined {
   ]);
 }
 
-function termsField(m: MetaReader, s: QueryScope): string | null {
+function termsField(m: MetaReader, s: Asked): string | null {
   // REQ-2174 (amended 2026-11-27): one root field, its where the reach, each term read once.
   return rootField(m, "_terms", termSelection(s), rootWhere(s, true));
 }
@@ -469,18 +477,19 @@ function memberQuality(s: QueryScope): NonNullable<Selection["rels"]> {
 /** A member table's columns: read under Columns, and always for a product's own snippet; the
  * whole Product map reads none until Columns is on (REQ-2174, amended 2026-11-12, THE PRODUCT MAP
  * OPENS ON PRODUCTS). */
-function memberColumns(s: QueryScope): NonNullable<Selection["rels"]> {
+function memberColumns(s: Asked): NonNullable<Selection["rels"]> {
   const sel = {
     fields: ["column_name", "alias", "column_key", ...COLUMN_FACTS, PASSES_THROUGH],
     rels: { glossaryRef: { sel: { fields: ["term_id"] } }, ...TAGS },
   };
   return s.focus !== null || s.layers.has("columns")
-    ? { tableColumns: { to: "table_columns", sel } }
+    ? { tableColumns: { to: "table_columns", sel, ...narrowed(columnDrawn(s)) } }
     : {};
 }
 
-function productsField(m: MetaReader, s: QueryScope): string | null {
+function productsField(m: MetaReader, s: Asked): string | null {
   const memberDomain = inDomains(s.domains);
+  const members = [...(memberDomain ? [memberDomain] : []), ...tableDrawn(s)];
   return rootField(
     m,
     "data_products",
@@ -509,7 +518,7 @@ function productsField(m: MetaReader, s: QueryScope): string | null {
               },
             },
           },
-          where: memberDomain ? { registeredTable: memberDomain } : undefined,
+          ...narrowed(members.map((registeredTable) => ({ registeredTable }))),
         },
       },
     },
@@ -542,18 +551,18 @@ export function readsTerms(s: QueryScope): boolean {
   return !whole || s.layers.has("ontology") || s.layers.has("domains");
 }
 
-/** The ontology's one query for ``s``: its terms, each with the edges leaving it under the
- * Ontology layer, what it grounds, and those tables' data products under Data, with the data
+/** The ontology's one query for ``s`` (with the Include options, the query a view opens as): its
+ * terms, each with the edges leaving it under the Ontology layer, what it grounds, and those tables' data products under Data, with the data
  * products readsProducts says; null when the role cannot read the terms. A part the role cannot
  * read is left out. Without ``terms`` (the count found none at the root)
  * it reads the products alone, and is null when it reads none. */
-export function ontologyQuery(m: MetaReader, s: QueryScope, terms = true): string | null {
+export function ontologyQuery(m: MetaReader, s: Asked, terms = true): string | null {
   const fields = ontologyFields(m, s, terms);
   return fields === null || fields.length === 0 ? null : operation("Ontology", fields);
 }
 
 /** ontologyQuery's root fields; null when the role cannot read the terms. */
-function ontologyFields(m: MetaReader, s: QueryScope, terms: boolean): string[] | null {
+function ontologyFields(m: MetaReader, s: Asked, terms: boolean): string[] | null {
   const termsRead = readsTerms(s) ? termsField(m, s) : undefined;
   if (termsRead === null) return null;
   const products = readsProducts(s) ? productsField(m, s) : null;

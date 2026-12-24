@@ -43,6 +43,7 @@ deadline, as a PostgreSQL read waits for its connection."""
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import functools
 import json
 import logging
@@ -53,6 +54,7 @@ from collections.abc import Callable, Generator
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
+from uuid import uuid4
 
 from provisa.compiler.naming import POSTGRAPHILE_OPERATORS
 from provisa._encoders import bind, http_graphql, redis
@@ -66,6 +68,7 @@ if TYPE_CHECKING:
     from starlette.requests import Request
 
     from provisa.audit.writer import AuditRecord
+    from provisa._encoders.http_graphql import _FieldStats, _StatsPiece
     from provisa.core.connection_loop import LongLived
     from provisa.core.statement_warnings import ServerWarning
 
@@ -710,7 +713,8 @@ class Observed(Begun):
         )
         with refuse_from_now(serving, self, org_id, principal):
             if self.hit is not None:
-                read, more = self._cached(serving, state), {}
+                read = self._cached(serving, state)
+                more = {"stats": _shows_stats(decided.role)}
             else:
                 read, more = self._compiled(state, request)
             self.give(
@@ -736,8 +740,9 @@ class Observed(Begun):
         binding = _Binding.of(
             request, self.decided.ctx, [f.compiled for f in self.fields], as_sent=as_sent
         )
+        shows_stats = _shows_stats(self.decided.role)
         fields = [
-            _kept_field(f, n, binding, state, record)
+            _kept_field(f, n, binding, state, record, shows_stats)
             for n, (f, record) in enumerate(zip(self.fields, self.records))
         ]
         plan = first
@@ -1117,10 +1122,113 @@ def _compared(document: Any) -> tuple[dict[str, str], set[int]]:
 # -- one root field, kept -------------------------------------------------------------------------
 
 
+def _shows_stats(role: dict[str, Any]) -> bool:
+    """REQ-2155: whether ``role`` may be shown the statements the query stats name. A request for
+    them of one that may not is Python's, which refuses it."""
+    from provisa.security.rights import Capability, has_capability
+
+    return has_capability(role, Capability.QUERY_DEVELOPMENT)
+
+
+#: The values of a field's query stats that each request has of its own.
+_StatsValue = Literal["elapsed", "elapsed whole", "rows", "joined"]
+
+
+class _StandIn(str):
+    """Stands for a value of each request's own while a field's query stats are written: rounded
+    or not, it is the text that names its place."""
+
+    __slots__ = ()
+
+    def __round__(self, digits: int | None = None) -> _StandIn:
+        return self
+
+
+def _field_stats(answered: Any, state: Any) -> _FieldStats:
+    """The field's part of the query stats (REQ-1517, REQ-2441), as Python's own path writes it,
+    with the place of each value a request of the read has of its own."""
+    from provisa.api.data.endpoint import _record_field_stats
+    from provisa.api.data.endpoint_helpers import _count_rows_per_source
+    from provisa.api.json_response import dumps
+    from provisa.executor import stats as query_stats
+
+    compiled, plan, ctx = answered.compiled, answered.plan, answered.ctx
+    # No name of the model's is one of these: each holds the token of this field alone.
+    token = uuid4().hex
+    elapsed, rows = _StandIn(f"{token}elapsed;"), _StandIn(f"{token}rows;")
+    places: dict[str, tuple[_StatsValue, list[str]]] = {
+        elapsed: ("elapsed", []),
+        rows: ("rows", []),
+    }
+
+    def recorded() -> query_stats.QueryStats:
+        held = query_stats.begin()
+        _record_field_stats(
+            compiled,
+            plan,
+            plan.route,
+            None,
+            ctx,
+            state,
+            compiled.root_field,
+            elapsed,  # pyright: ignore[reportArgumentType] -- the place of the number
+            rows,  # pyright: ignore[reportArgumentType] -- the place of the number
+        )
+        return held
+
+    # In a context of its own: the request's stats, when it has any, are not these.
+    held = contextvars.copy_context().run(recorded)
+    # A source a relationship reads counts that relationship's rows, not the field's.
+    joined: dict[str, list[str]] = {}
+    if not compiled.is_aggregate:
+        root_type = ctx.tables[compiled.canonical_field].type_name
+        for name in sorted({c.nested_in.split(".")[0] for c in compiled.columns if c.nested_in}):
+            for source in _count_rows_per_source({name: 1}, ctx, root_type):
+                joined.setdefault(source, []).append(name)
+    for number, entry in enumerate(held.entries):
+        if entry.source in joined:
+            place = _StandIn(f"{token}joined{number};")
+            places[place] = ("joined", joined[entry.source])
+            entry.rows = place  # pyright: ignore[reportAttributeAccessIssue] -- as above
+    written = held.to_dict()
+    # A place that is a value of its own is a number there: its quotes go with it.
+    split = re.compile(f'("?)({token}[a-z]+[0-9]*;)("?)')
+
+    def pieces(text: str) -> list[_StatsPiece]:
+        given: list[_StatsPiece] = []
+        parts = split.split(text)
+        for at in range(0, len(parts), 4):
+            if parts[at]:
+                given.append(("text", parts[at], []))
+            if at + 1 < len(parts):
+                opened, place, closed = parts[at + 1 : at + 4]
+                kind, names = places[place]
+                if not (opened and closed):
+                    # Within a text: the diagram's.
+                    if kind == "elapsed":
+                        kind = "elapsed whole"
+                    if opened:
+                        given.append(("text", opened, []))
+                given.append((kind, "", names))
+                if closed and not opened:
+                    given.append(("text", closed, []))
+        return given
+
+    sources = ",".join(dumps(source).decode() for source in written["sources"])
+    diagram = dumps(written["mermaid"]).decode()[1:-1] if "mermaid" in written else ""
+    return pieces(sources), pieces(diagram)
+
+
 def _kept_field(
-    answered: Any, number: int, binding: _Binding, state: Any, record: AuditRecord
+    answered: Any,
+    number: int,
+    binding: _Binding,
+    state: Any,
+    record: AuditRecord,
+    shows_stats: bool,
 ) -> http_graphql.Field:
-    """The field as the adapter answers it."""
+    """The field as the adapter answers it. ``shows_stats``: its role may be shown the query
+    stats."""
     from provisa.api.json_response import dumps
     from provisa.executor.json_encoders import plan_tuples, written_by
     from provisa.executor.serialize import to_one_truncated
@@ -1160,6 +1268,7 @@ def _kept_field(
     to_one = {path: dumps(to_one_truncated(path).as_dict()).decode() for path in nested}
     cut_at = None if plan.row_limit is None else plan.row_limit.limit
     replicas = kept_reads.judged_replicas(plan)
+    stats = _field_stats(answered, state) if shows_stats else None
     handles = None if plan.route == Route.ENGINE else plan.handles(state)  # REQ-1914
     driver = None if handles is None else handles.get(plan.source_id)
     if handles is not None and kept_reads.run_by_python(driver):
@@ -1183,6 +1292,7 @@ def _kept_field(
             cut_at=cut_at,
             replicas=replicas,
             record=kept_reads.owed(record),
+            stats=stats,
         )
     if driver is not None and kept_reads.read_from_file(driver):
         # REQ-2444: the adapter's own SQLite driver, on the statement Python's runs.
@@ -1200,6 +1310,7 @@ def _kept_field(
             cut_at=cut_at,
             replicas=replicas,
             record=kept_reads.owed(record),
+            stats=stats,
         )
     # A PostgreSQL connection the adapter drives itself: lent by the engine's read pool, or by the
     # source's own pool (REQ-1914). A source whose Python driver runs the statement lends none.
@@ -1217,6 +1328,7 @@ def _kept_field(
         cut_at=cut_at,
         replicas=replicas,
         record=kept_reads.owed(record),
+        stats=stats,
     )
 
 
@@ -1274,8 +1386,8 @@ class _DriverRead:
                     )
                     if text and not job.send(text, read):
                         return
-                tail, rows, _joined, truncated = kept_reads.writing(lambda: _encoded(writer.finish))
-                job.done(tail, read, rows, _warnings(truncated))
+                tail, rows, joined, truncated = kept_reads.writing(lambda: _encoded(writer.finish))
+                job.done(tail, read, rows, _warnings(truncated), joined)
                 return
             batches = []
             while batch := kept_reads.now(stream.fetch(_STREAM_BATCH_ROWS)):
@@ -1289,7 +1401,7 @@ class _DriverRead:
                         row_batches(batches, kinds), self.columns, alias, self.written_by
                     )
                 )
-                job.done(body, read, 0, [])
+                job.done(body, read, 0, [], {})
                 return
             answer = kept_reads.writing(
                 lambda: graphql_field(
@@ -1297,7 +1409,7 @@ class _DriverRead:
                 )
             )
             body = kept_reads.writing(lambda: single_row_body(answer))
-            job.done(body, read, answer.rows or 0, _warnings(answer.truncated))
+            job.done(body, read, answer.rows or 0, _warnings(answer.truncated), answer.joined)
         finally:
             kept_reads.now(stream.close())
 

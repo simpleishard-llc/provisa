@@ -50,6 +50,7 @@ from tests.unit.test_http_graphql_adapter import (
     _state,
     _stays_kept,
     _until,
+    _with_stats,
     postgres,  # noqa: F401 -- the fixture the servers are launched on
 )
 
@@ -260,6 +261,19 @@ def test_a_kept_read_is_answered_and_recorded_as_python_does(server, records, na
     else:
         _ask(server, query, variables, role=role, **_PYTHONS)
         assert records.rest() == []
+
+
+@pytest.mark.parametrize("name", READS)
+@pytest.mark.parametrize("role", ["analyst", "masked"])
+def test_a_files_kept_read_is_the_adapters_with_query_stats_on(server, name, role):
+    """REQ-2441: its stats are those Python gives of the same read."""
+    query, variables, fields = READS[name]
+    pythons = _with_stats(server, query, variables, role=role, **_PYTHONS)
+    assert len(pythons[1]["sources"]) >= fields, pythons
+    _kept(server, query, variables, role=role)
+    served = _state(server)["served"]
+    assert _with_stats(server, query, variables, role=role) == pythons
+    assert _state(server)["served"] == served + 1
 
 
 #: What a request that names it is answered by: the engine, as every read of the file was before it

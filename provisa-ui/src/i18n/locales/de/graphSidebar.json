@@ -16,6 +16,7 @@
     "sessionFailed": "Die Sitzung konnte nicht gelesen werden: {{error}}",
     "sessionEmpty": "In dieser Sitzung wurde nichts angelegt.",
     "sessionClear": "Sitzung leeren",
+    "sessionDownload": "Sitzung als Cypher-Skript herunterladen",
     "sessionLabelTip": "{{nodes}} Knoten in der Sitzung, {{tagged}} Modellknoten markiert",
     "sessionTypeTip": "{{count}} Beziehungen in der Sitzung",
     "loading": "Wird geladen…",

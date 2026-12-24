@@ -19,6 +19,7 @@ use crate::core::{Fault, Meter, Named, Recorder, Replica, Run, Servable};
 use crate::http::{Ask, Headers, Surface, FAILURE_HEADER};
 use crate::json::bindable;
 use crate::rate::Rates;
+use crate::stats::FieldStats;
 
 /// The most names of hosts, and failures held for Python, at a time. Past it they are learned
 /// again.
@@ -37,6 +38,9 @@ pub struct Field {
     pub replicas: Vec<Replica>,
     /// None when its record would be read by nobody.
     pub recorder: Option<Arc<dyn Recorder>>,
+    /// Its part of the query stats; None when its role may not be shown them (REQ-2155), and for a
+    /// SQL request's statement.
+    pub stats: Option<FieldStats>,
 }
 
 /// A served request as its span and its metrics have it.
@@ -83,6 +87,8 @@ pub struct Cached {
     pub names: Vec<Box<[u8]>>,
     /// Each root field's records; None when they would be read by nobody.
     pub recorders: Vec<Option<Arc<dyn Recorder>>>,
+    /// Whether its role may be shown the query stats.
+    pub stats: bool,
 }
 
 /// A SQL request's answer the response cache keeps, encoded as Python last wrote it
@@ -136,6 +142,18 @@ pub struct Served {
     pub recorder: Option<Arc<dyn Recorder>>,
     /// None when nothing is traced or counted.
     pub tracer: Option<Arc<dyn Tracer>>,
+}
+
+impl Served {
+    /// Whether a request of it that asks for the query stats is answered with them here; one that
+    /// is not is Python's, which refuses it when its role may not be shown them.
+    pub fn shows_stats(&self) -> bool {
+        match &self.reads {
+            Reads::Fields(fields) => fields.iter().all(|field| field.stats.is_some()),
+            Reads::Cached(cached) => cached.stats,
+            Reads::Statement(_) | Reads::Encoded(_) => false,
+        }
+    }
 }
 
 impl Servable for Served {
@@ -534,6 +552,7 @@ mod tests {
             cut_at: None,
             replicas: vec![replica],
             recorder: None,
+            stats: None,
         };
         let mut kept = plan();
         kept.served.reads = Reads::Fields(vec![field]);

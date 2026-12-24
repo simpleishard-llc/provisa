@@ -17,6 +17,7 @@ use crate::json;
 use crate::rate;
 use crate::sending::{warned, Http, Sending};
 use crate::sql::Values;
+use crate::stats::{provisa_stats, Ran};
 
 const BEARER: &str = "bearer ";
 
@@ -131,6 +132,9 @@ impl Adapter {
         if plan.served.tracer.as_ref().is_some_and(|t| !t.ready()) {
             return Err(Short::Python);
         }
+        if ask.headers.stats() && !plan.served.shows_stats() {
+            return Err(Short::Python);
+        }
         // Every root field's replicas, before anything of the request is counted, run or sent.
         let judged = match &plan.served.reads {
             Reads::Fields(fields) => {
@@ -191,7 +195,10 @@ impl Adapter {
                 let org = caller.org.id.clone();
                 return Ok(Read { org, whole: true, reads: vec![took], rows, cached: None, tracer });
             }
-            Reads::Cached(cached) => return self.hit(cached, &plan.served, caller, started, limits, sending).await,
+            Reads::Cached(cached) => {
+                let shown = ask.headers.stats();
+                return self.hit(cached, &plan.served, caller, started, shown, limits, sending).await;
+            }
             Reads::Encoded(kept) => return self.encoded(kept, &plan.served, caller, started, limits, sending).await,
         };
         // Its source is in use, and keeps what is known of its indexes (REQ-2404).
@@ -222,10 +229,13 @@ impl Adapter {
         heed(&mut said_first, judged.iter().flat_map(|field| field.warnings.iter().cloned()));
         sending.frame.warned = warned(&said_first);
         let mut replicas = Vec::new();
+        // REQ-2441: what the query stats say of each field read, when the request asks for them.
+        let mut ran: Vec<Ran> = Vec::new();
+        let shown = ask.headers.stats();
         let mut number = 0;
         let holds = source.hold(true);
         for (at, field) in fields.iter().enumerate().filter(|(_, field)| !field.run.is_list()) {
-            let begun = Instant::now();
+            let (begun, sent) = (Instant::now(), sending.took);
             let Judged { read: from, warnings: old } = mem::take(&mut judged[at]);
             heed(&mut warnings, old);
             heed(&mut replicas, from.iter().cloned());
@@ -239,6 +249,10 @@ impl Adapter {
             heed(&mut warnings, said.warnings);
             values[at] = Some(mem::take(&mut sending.text));
             let read = Pending { replicas: from, ..pending(&caller, begun, 200, Some(read)) };
+            if let (true, Some(stats)) = (shown, &field.stats) {
+                let elapsed = read.duration.saturating_sub(sending.took.saturating_sub(sent));
+                ran.push(Ran { stats, elapsed, rows: said.rows, joined: said.joined });
+            }
             reads[at] = Some(read.duration);
             owed.push((field.recorder.as_deref(), read));
         }
@@ -253,17 +267,20 @@ impl Adapter {
                 sending.text.extend_from_slice(&value);
                 continue;
             }
-            let begun = Instant::now();
+            let (begun, sent) = (Instant::now(), sending.took);
             let Judged { read: from, warnings: old } = mem::take(&mut judged[at]);
             heed(&mut warnings, old);
             heed(&mut replicas, from.iter().cloned());
             let start = sending.document();
             let ready = ready[at].take().expect("each field is read once");
             let answered = source.statement(&field.run, ready, field.cut_at, limits, sending).await;
+            // The rows it answered, its relationships' too, when it was read whole.
+            let mut counted = None;
             let (status, read) = match answered {
                 Ok((said, read)) => {
                     rows += said.rows;
                     heed(&mut warnings, said.warnings);
+                    counted = Some((said.rows, said.joined));
                     (200, Some(read))
                 }
                 // Python's own path fails the request at a failure before the field's first
@@ -287,6 +304,10 @@ impl Adapter {
             };
             number += 1;
             let read = Pending { replicas: from, ..pending(&caller, begun, status, read) };
+            if let (true, Some(stats), Some((rows, joined))) = (shown, &field.stats, counted) {
+                let elapsed = read.duration.saturating_sub(sending.took.saturating_sub(sent));
+                ran.push(Ran { stats, elapsed, rows, joined });
+            }
             reads[at] = Some(read.duration);
             owed.push((field.recorder.as_deref(), read));
             if !whole {
@@ -322,8 +343,15 @@ impl Adapter {
             let warnings = warnings.join(",");
             sending.text.extend_from_slice(&[b"\"warnings\":[", warnings.as_bytes(), b"],"].concat());
         }
+        let collecting = Instant::now();
+        if shown {
+            let total = started.elapsed().saturating_sub(sending.took);
+            sending.text.extend_from_slice(provisa_stats(total, &ran).as_bytes());
+            sending.text.push(b',');
+        }
+        let stats = collecting.elapsed();
         let read = reads.iter().sum();
-        sending.text.extend_from_slice(timings(started, read, audit, sending.took).as_bytes());
+        sending.text.extend_from_slice(timings(started, read, audit, stats, sending.took).as_bytes());
         sending.text.extend_from_slice(b"}}");
         let tracer = plan.served.tracer.clone();
         Ok(Read { org: caller.org.id.clone(), whole, reads, rows, cached: None, tracer })
@@ -369,18 +397,19 @@ impl Adapter {
 /// The request's time in its phases (REQ-2441), as its document's `extensions.timings` names them,
 /// in Python's order: prep is the adapter's time outside its reads and its records (finding the
 /// caller and the read, binding it, writing the document around the rows), query its reads with
-/// their rows written (`read`), audit the handing over of its records. The time the client takes
-/// to be sent the answer (`sent`, within the reads) is in none of them. No stats are collected
-/// here: a request that asks for them is Python's (http.rs).
-pub(crate) fn timings(started: Instant, read: Duration, audit: Duration, sent: Duration) -> String {
+/// their rows written (`read`), audit the handing over of its records, stats the writing of the
+/// query stats of a request that asks for them (stats.rs). The time the client takes to be sent the
+/// answer (`sent`, within the reads) is in none of them.
+pub(crate) fn timings(started: Instant, read: Duration, audit: Duration, stats: Duration, sent: Duration) -> String {
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-    let prep = started.elapsed().saturating_sub(read).saturating_sub(audit);
+    let prep = started.elapsed().saturating_sub(read).saturating_sub(audit).saturating_sub(stats);
     let query = read.saturating_sub(sent);
     format!(
-        r#""timings":{{"prep_ms":{:.3},"query_ms":{:.3},"audit_ms":{:.3},"stats_ms":0.000}}"#,
+        r#""timings":{{"prep_ms":{:.3},"query_ms":{:.3},"audit_ms":{:.3},"stats_ms":{:.3}}}"#,
         ms(prep),
         ms(query),
-        ms(audit)
+        ms(audit),
+        ms(stats)
     )
 }
 

@@ -232,7 +232,7 @@ impl Page {
         }
         self.reading.done();
         match self.writer.finish(&mut text) {
-            Ok(Said { rows, warnings }) => run.give(Part::Done { text, read: self.read, rows, warnings }, None),
+            Ok(Said { rows, warnings, joined }) => run.give(Part::Done { text, read: self.read, rows, warnings, joined }, None),
             Err(why) => run.unwritten(why),
         }
     }
@@ -274,7 +274,7 @@ mod tests {
 
         fn finish(&mut self, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
             out.push(b'.');
-            Ok(Said { rows: self.0, warnings: Vec::new() })
+            Ok(Said { rows: self.0, warnings: Vec::new(), joined: Vec::new() })
         }
     }
 

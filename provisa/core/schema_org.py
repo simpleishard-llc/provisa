@@ -3161,6 +3161,22 @@ graph_sessions = Table(
     Column("used_at", DateTime(timezone=True), nullable=False),
 )
 
+# REQ-2446: STATE, not model -- the write statements that built each principal's graph session, one
+# row each in the order they ran (``id``: they are written under the session's exclusive lock),
+# appended by the statement and deleted when the session ends. ``params``: each parameter the
+# statement names, as the Cypher literal of the value it was run with (``provisa.cypher.script``).
+# Read and written only by ``provisa.api.graph_session``; never copied to another environment
+# (``env_classes``).
+graph_session_statements = Table(
+    "graph_session_statements",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=True),
+    Column("user_id", Text, nullable=False),
+    Column("statement", Text, nullable=False),
+    Column("params", JSON, nullable=False),
+    Index("idx_graph_session_statements_user", "user_id", "id"),
+)
+
 # REQ-2448: STATE, not model -- the named graphs each principal projected in its graph session
 # (gds.graph.project), read by whichever worker a call reaches and deleted when the session ends.
 # Read and written only by ``provisa.graph_analytics.catalog``; never copied to another environment
