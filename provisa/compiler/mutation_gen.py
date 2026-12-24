@@ -47,6 +47,7 @@ from provisa.compiler.sql_where import (
     _extract_value,
     exact_decimal_value,
 )
+from provisa.core.domain_policy import STORED_NAMES
 from provisa.transpiler.native_json import NestedColumn
 
 
@@ -273,6 +274,7 @@ def _written(statement: exp.Expr, ctx: CompilationContext) -> str:
     the column's type, which its source casts it into (REQ-2320)."""
     translate_epoch_temporal_columns_tree(statement, ctx.epoch_columns)
     mark_native_nested_reads_tree(statement, ctx.nested_columns)
+    statement.meta[STORED_NAMES] = True  # REQ-039: governance binds its names as it built them
     return statement.sql(dialect="postgres")
 
 

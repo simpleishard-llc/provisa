@@ -369,7 +369,7 @@ def test_a_capped_list_beside_an_aggregate_over_a_join_answers_the_same(monkeypa
     con = duckdb.connect()
     con.execute("CREATE SCHEMA s")
     con.execute(
-        "CREATE TABLE s.emp (id INT, full_name VARCHAR, home_city VARCHAR, salary DOUBLE,"
+        'CREATE TABLE s.emp (id INT, full_name VARCHAR, "HomeCity" VARCHAR, salary DOUBLE,'
         " bonus DOUBLE, dept_id INT, ssn VARCHAR, region VARCHAR)"
     )
     con.execute("CREATE TABLE s.dept (id INT, title VARCHAR, budget DOUBLE, region VARCHAR)")

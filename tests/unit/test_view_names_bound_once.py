@@ -315,6 +315,21 @@ def test_the_star_of_an_outer_item_names_what_it_publishes(rows, in_a_view):
     assert rows(governed) == [("D-title", "D-region")]
 
 
+@pytest.mark.parametrize("name", ["region", "x.region", "x.REGION"])
+def test_a_view_body_names_one_column_whoever_reads_it(rows, name):
+    """``region`` is ``title`` as published and another column as stored. A view's body names the
+    first, NULL to a reader not served it; that reader's own statement the second."""
+    said = f"SELECT {name} AS a FROM s.dept x"
+    for sql, expected in (
+        (f'SELECT * FROM ({said}) AS "{VIEW_MARK}v"', None),
+        (said, "D-region"),
+    ):
+        governed = stage2.apply_governance(
+            sqlglot.parse_one(sql, read="postgres"), _title_not_served()
+        )
+        assert rows(governed) == [(expected,)]
+
+
 @pytest.mark.parametrize("rule", [_faked, _read_by_two_members])
 @pytest.mark.parametrize("engine", ["on_duckdb", "on_postgres"])
 def test_a_field_is_read_through_a_table_with_its_own_rules(engine, rule, request, monkeypatch):
