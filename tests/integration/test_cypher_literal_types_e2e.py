@@ -11,16 +11,17 @@
 """Integration: a Cypher filter compares a column to a value of the value's own type (issue #130).
 
 The same table — an integer key, a double, a boolean, a string and a nullable string — is reached
-on both routes a single-source statement can take, through a real isolated server (DuckDB engine,
+on each route a single-source statement can take, through a real isolated server (DuckDB engine,
 SQLite control plane):
 
 * **DIRECT** — the table lives in the stack's Postgres, so the statement runs on the source's own
   driver. Postgres has no ``integer = text`` operator: a literal or parameter the translator had
   cast to TEXT is refused here.
-* **ENGINE** — the table lives in a SQLite file the DuckDB engine attaches, so the statement runs
-  in DuckDB.
+* **DIRECT, from a file** — the table lives in a SQLite file, which SQLite reads (REQ-1660).
+* **ENGINE** — the file declares the column every read answers CLOB, a type the DuckDB engine reads,
+  so the statement runs in DuckDB.
 
-Every literal kind and every bound parameter must select the same rows on both.
+Every literal kind and every bound parameter must select the same rows on each.
 """
 
 # Requirements: REQ-345, REQ-352
@@ -127,13 +128,13 @@ def _drop_postgres_table() -> None:
         conn.execute(f"DROP TABLE IF EXISTS {_TABLE}")
 
 
-def _sqlite_source(directory: Path) -> dict:
+def _sqlite_source(directory: Path, named: str) -> dict:
     """The table in a SQLite file; returns the source that reaches it."""
     path = directory / "literal_types.sqlite"
     conn = sqlite3.connect(path)
     conn.execute(
         f"CREATE TABLE {_TABLE} (id INTEGER PRIMARY KEY, score DOUBLE, active BOOLEAN, "
-        "name TEXT, note TEXT)"
+        f"name {named}, note TEXT)"
     )
     conn.executemany(f"INSERT INTO {_TABLE} VALUES (?, ?, ?, ?, ?)", _ROWS)
     conn.commit()
@@ -141,7 +142,7 @@ def _sqlite_source(directory: Path) -> dict:
     return {"id": "lit-sqlite", "type": "sqlite", "path": str(path)}
 
 
-@pytest.fixture(scope="module", params=["direct-postgres", "engine-duckdb"])
+@pytest.fixture(scope="module", params=["direct-postgres", "direct-sqlite", "engine-duckdb"])
 def server(request):
     from tests.integration.isolated_server import IsolatedServer
 
@@ -151,7 +152,8 @@ def server(request):
     if on_postgres:
         config = _config(_postgres_source(), "public")
     else:
-        config = _config(_sqlite_source(directory), "default")
+        named = "TEXT" if request.param == "direct-sqlite" else "CLOB"
+        config = _config(_sqlite_source(directory, named), "default")
     config_path = directory / "config.yaml"
     config_path.write_text(yaml.safe_dump(config))
     srv = IsolatedServer(

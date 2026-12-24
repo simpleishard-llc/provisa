@@ -25,6 +25,7 @@ import sqlite3
 import statistics
 import threading
 import time
+import warnings
 import urllib.parse
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -657,10 +658,11 @@ def test_neither_a_write_nor_a_read_fails_for_the_other(server, files):
         for reader in readers:
             reader.join()
     torn = [labels for labels in seen if len(labels) > 1]
-    print(
+    warnings.warn(
         f"{len(refused)} of 25 writes refused, {len(failed)} of "
         f"{len(failed) + len(seen)} reads failed, {len(torn)} torn; a write took "
-        f"{statistics.median(took):.2f} s, at most {max(took):.2f} s"
+        f"{statistics.median(took):.2f} s, at most {max(took):.2f} s",
+        stacklevel=1,
     )
     assert not refused, refused[:2]
     assert not failed, failed[:2]
@@ -731,7 +733,7 @@ def _measured(boot: WorkerBoot, count: int, query: str, **headers: str) -> tuple
     return cpu / count * 1000, took / count * 1000
 
 
-def test_the_time_the_demos_pets_list_takes(server, capsys):
+def test_the_time_the_demos_pets_list_takes(server):
     """The engine's route is what every read of the file took before REQ-1660 was amended."""
     _query_log(server, True)
     engines = _measured(server, 300, _ENGINES + _PETS_LIST)
@@ -741,12 +743,15 @@ def test_the_time_the_demos_pets_list_takes(server, capsys):
     served = _state(server)["served"]
     after = _measured(server, 4000, _PETS_LIST)
     assert _state(server)["served"] == served + 4020
-    with capsys.disabled():
+    said = "; ".join(
+        f"{name}: {cpu:.3f} ms of CPU and {took:.3f} ms a request"
         for name, (cpu, took) in (
             ("the engine", engines),
             ("the file through Python", before),
             ("the file through the adapter", after),
-        ):
-            print(f"\ndemo pets list, {name}: {cpu:.3f} ms of CPU and {took:.3f} ms a request")
+        )
+    )
+    # A warning: the one thing of a test that passed under xdist that the run's log says.
+    warnings.warn(f"demo pets list, {said}", stacklevel=1)
     assert after[0] < before[0] / 2
     assert before[0] < engines[0]
