@@ -29210,7 +29210,7 @@ Maintainer 2026-12-21 (relates to [REQ-1387](#REQ-1387), [REQ-1591](#REQ-1591), 
 
 **Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
 
-Maintainer 2026-12-21 (relates to [REQ-1317](#REQ-1317), [REQ-1318](#REQ-1318)). METRICS COMPILE AT EVERY MODEL BUILD: every metric is compiled against the model in the same build step that compiles every view (at startup and at every reload), and a metric that no longer compiles fails the build the same way a broken view does. Metrics keep compiling on edit and at query-time expansion as today.
+Maintainer 2026-12-21 (relates to [REQ-1317](#REQ-1317), [REQ-1318](#REQ-1318)). METRICS COMPILE AT EVERY MODEL BUILD: every metric is compiled against the model in the same build step that compiles every view (at startup and at every reload), and a metric that no longer compiles fails the build the same way a broken view does. Metrics keep compiling on edit and at query-time expansion as today. (Amended 2026-12-24, lead's decision while the maintainer had asked for no questions; open to their review: A RENAME NEVER STORES A BROKEN METRIC:) A rename of a table or column that a metric names is refused by name, saying which metric, where a view's rename is only reported: a metric that does not compile is never stored. The metric is first rewritten to the physical name, and the rename then goes through. A deletion or a change of a relationship a metric joins over is refused the same way.
 
 **Code:** —
 
