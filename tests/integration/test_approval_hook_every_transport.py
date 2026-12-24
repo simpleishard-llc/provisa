@@ -69,6 +69,9 @@ _PAYMENTS = {
     "domain_id": "sales",
     "schema": "public",
     "table": "payments",
+    # Held in memory (a small table's default, REQ-236) partway through a read asked three times, it
+    # would change the plan, and with it the order of rows nobody asked to be ordered.
+    "hot": False,
     "columns": [
         {"name": "order_id", "data_type": "integer", "visible_to": [_ROLE]},
         {"name": "amount", "data_type": "integer", "visible_to": [_ROLE]},
