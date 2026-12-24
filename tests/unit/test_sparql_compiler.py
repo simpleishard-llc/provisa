@@ -188,6 +188,13 @@ def test_a_filter_on_a_typed_literal(con):
     assert sorted(r["n"] for r in rows) == ["Ann", "Bo"]
 
 
+def test_a_negated_conjunction_negates_both_its_sides(con):
+    rows = _answer(
+        con, 'SELECT ?n WHERE { ?s p:name ?n ; p:age ?a FILTER(!(?a > 30 && ?n != "Ann")) }'
+    )
+    assert sorted(r["n"] for r in rows) == ["Ann", "Cy"]
+
+
 def test_a_required_property_drops_a_row_without_it_and_optional_keeps_it(con):
     required = _answer(con, "SELECT ?n ?a WHERE { ?s p:name ?n ; p:age ?a }")
     assert "Di" not in {r["n"] for r in required}

@@ -83,6 +83,7 @@ import { OpenAsQuery, type CypherOf } from "./OpenAsQuery";
 import type { QueryLanguage, ViewCypher } from "./useOntology";
 import { focusOptions, type FocusOption } from "./useFocusCatalog";
 import { termNode } from "./ontologyData";
+import type { Included } from "./included";
 import { nodeHref } from "./nodeHref";
 import { LayersMenu, TermsMenu } from "./OntologyMenus";
 import { SidePanel } from "../collapsible/SidePanel";
@@ -173,7 +174,8 @@ export function GraphExplorer({
   query?: {
     all: GraphData;
     onScope: (s: QueryScope) => void;
-    text: string | null;
+    /** The query the view opens as, by its Include options; null while there is none. */
+    text: ((include: Included) => string) | null;
     /** The language ``text`` is written in: GraphQL, or Cypher for All hops (REQ-2174, amended
      * 2026-11-26); null while there is no text. */
     language: QueryLanguage | null;
@@ -542,6 +544,18 @@ export function GraphExplorer({
   // REQ-2136, REQ-2174: the view opens as its own Cypher in every state: the walk its read states,
   // or -- a focus drawing a neighbourhood the read does not state -- the terms drawn.
   const viewCypher = query?.cypher ?? null;
+  // REQ-2174: it answers what the graph draws, so its Include options are in it.
+  const centresKey = [...new Set(centres)].sort().join("\n");
+  const [includeParameterized] = options.parameterized;
+  const [includeViews] = options.views;
+  const include = useMemo(
+    (): Included => ({
+      parameterized: includeParameterized,
+      views: includeViews,
+      centres: centresKey === "" ? [] : centresKey.split("\n"),
+    }),
+    [includeParameterized, includeViews, centresKey],
+  );
   const drawnTerms = focused
     ? shown.nodes
         .filter((n) => n.type === "term" && n.id.startsWith(TERM_NODE))
@@ -551,10 +565,11 @@ export function GraphExplorer({
     : null;
   const cypherOf = useMemo((): CypherOf | null => {
     if (viewCypher === null) return null;
-    if (drawnTerms === null) return { key: viewCypher.key, build: viewCypher.walk };
+    const key = `${viewCypher.key}|${JSON.stringify(include)}`;
+    if (drawnTerms === null) return { key, build: () => viewCypher.walk(include) };
     const terms = drawnTerms === "" ? [] : drawnTerms.split(",").map(Number);
-    return { key: `${viewCypher.key}|${drawnTerms}`, build: () => viewCypher.drawn(terms) };
-  }, [viewCypher, drawnTerms]);
+    return { key: `${key}|${drawnTerms}`, build: () => viewCypher.drawn(terms, include) };
+  }, [viewCypher, drawnTerms, include]);
   // REQ-2174 (amended 2026-11-07): in 3D a table's columns tied to no term drawn are one node.
   const folded = useMemo(
     () => foldUnbound(shown, expanded, (count) => t("graph3d.moreColumns", { count })),
@@ -857,7 +872,7 @@ export function GraphExplorer({
         />
         {query && (
           <OpenAsQuery
-            query={query.text}
+            query={query.text === null ? null : query.text(include)}
             language={query.language}
             focused={focused}
             cypher={cypherOf}
