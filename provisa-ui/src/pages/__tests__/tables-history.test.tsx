@@ -350,11 +350,9 @@ describe("the views Provisa generates", () => {
     ["party", "crm_entity_links", "crm_library_documents", "x_entity_links"].filter(
       (name) => within(list).queryByText(name) !== null,
     );
-  const choose = async (tag: string) => {
+  const choose = async (name: string) => {
     await userEvent.click(screen.getByTestId("tables-tag-filter"));
-    await userEvent.click(
-      await screen.findByRole("option", { name: t(`tablesPage.tagName.${tag}`), hidden: true }),
-    );
+    await userEvent.click(await screen.findByRole("menuitemradio", { name, hidden: true }));
   };
 
   beforeEach(() => {
@@ -384,10 +382,15 @@ describe("the views Provisa generates", () => {
     render(<TablesPage viewsOnly />);
     const list = await screen.findByTestId("tables-list");
     expect(names(list)).toHaveLength(4);
-    await choose("not_generated");
+    await choose("Not generated");
     await waitFor(() => expect(names(list)).toEqual(["party", "x_entity_links"]));
+    expect(screen.getByTestId("tables-tag-filter")).toHaveAccessibleName(
+      "Derived tag: Not generated",
+    );
     await choose("library");
     await waitFor(() => expect(names(list)).toEqual(["crm_library_documents"]));
+    await choose("All");
+    await waitFor(() => expect(names(list)).toHaveLength(4));
   });
 
   it("offer the filter only where a table of the list carries a tag", async () => {

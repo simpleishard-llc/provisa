@@ -27,15 +27,12 @@ from provisa.api._meta_views import _META_TABLE_VIEWS
 from provisa.api.admin.db_queries import fetch_tables
 from provisa.api.flight.catalog import _build_catalog_tables_async
 from provisa.api.metadata_export.builder import build_snapshot
-from provisa.core import store_config
 from provisa.core.derived_tags import derived_tags_for_table
 from provisa.core.modeling_tags import attach_tags
 from provisa.core.models import (
     DERIVED_SOURCE_ID,
     DERIVED_TAG_IDS,
     Column,
-    Domain,
-    ProvisaConfig,
     Table,
 )
 from provisa.core.repositories import table as table_repo
@@ -240,31 +237,49 @@ async def test_the_meta_views_and_the_catalogs_list_the_same_tags(control_plane,
 
 
 @pytest.mark.asyncio
-async def test_a_catalog_publish_carries_them_as_it_does_fact(control_plane, generated):
+async def test_a_catalog_publish_carries_them_as_it_does_fact(
+    control_plane, generated, monkeypatch
+):
+    """Read through the model a publish and a report are built from, off the store's records."""
+    from provisa.api.admin import config_export, schema_helpers
+    from provisa.api.app import state
+    from provisa.api.metadata_export.publishing import _model_for_export
+
     async with _conn(control_plane) as conn:
         await generated(conn)
-        kinds = await store_config.generated_kinds(conn)
         rows = [r for r in await table_repo.list_all(conn) if r["source_id"] == DERIVED_SOURCE_ID]
-    config = ProvisaConfig(
-        sources=[],
-        domains=[Domain(id="crm", description="CRM")],
-        roles=[],
-        tables=[
-            Table(
-                source_id=r["source_id"],
-                domain_id=r["domain_id"],
-                schema_name=r["schema_name"],
-                table_name=r["table_name"],
-                alias=r["alias"],
-                view_sql="SELECT 1 AS id",
-                columns=[Column(name="id", data_type="integer", visible_to=[])],
-            )
-            for r in rows
-        ],
-    )
-    config._generated_kinds = kinds
+
+    async def live_config() -> dict:
+        return {
+            "sources": [],
+            "domains": [{"id": "crm", "description": "CRM"}],
+            "roles": [],
+            "tables": [
+                {
+                    "source_id": r["source_id"],
+                    "domain_id": r["domain_id"],
+                    "schema": r["schema_name"],
+                    "table": r["table_name"],
+                    "alias": r["alias"],
+                    "view_sql": "SELECT 1 AS id",
+                    "columns": [{"name": "id", "data_type": "integer", "visible_to": []}],
+                }
+                for r in rows
+            ],
+        }
+
+    async def pool():
+        return control_plane.org()
+
+    monkeypatch.setattr(config_export, "build_live_config", live_config)
+    monkeypatch.setattr(schema_helpers, "_get_pool", pool)
+    monkeypatch.setattr(state, "config", None)
     snapshot = build_snapshot(
-        config, org_id="default", dialect="postgres", contexts={}, data_products_only=False
+        await _model_for_export(),
+        org_id="default",
+        dialect="postgres",
+        contexts={},
+        data_products_only=False,
     )
     names = {(r["schema_name"], r["table_name"]): _name(r) for r in rows}
     published = {

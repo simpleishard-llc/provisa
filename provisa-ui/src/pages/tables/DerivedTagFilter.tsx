@@ -9,10 +9,12 @@
 // permission from the copyright holder.
 
 // REQ-1443 (amended 2026-12-23): the Tables and Views lists' filter by derived tag (derivedTags.ts),
-// on the filter box's line. Absent while no table of the list carries one.
+// on the filter box's line: an icon opening a menu, so the page's named actions keep their room,
+// filled while a tag is chosen. Absent while no table of the list carries one.
 
+import { ActionIcon, Menu } from "@mantine/core";
+import { Check, Tags } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Select } from "../../components/Select";
 import type { RegisteredTable } from "../../types/admin";
 import { tagChoices } from "./derivedTags";
 
@@ -30,18 +32,37 @@ export function DerivedTagFilter({
   const { t } = useTranslation();
   const choices = tagChoices(tables, value);
   if (choices.length === 0) return null;
+  const nameOf = (tag: string) =>
+    tag === "" ? t("countStrip.all") : t(`tablesPage.tagName.${tag}`);
+  const label =
+    value === "" ? t("tablesPage.tagFilter") : `${t("tablesPage.tagFilter")}: ${nameOf(value)}`;
   return (
-    <Select
-      size="xs"
-      style={{ flex: "0 0 8.5rem" }}
-      placeholder={t("tablesPage.tagFilter")}
-      aria-label={t("tablesPage.tagFilter")}
-      data={choices.map((tag) => ({ value: tag, label: t(`tablesPage.tagName.${tag}`) }))}
-      value={value === "" ? null : value}
-      onChange={(tag) => onChange(tag === null ? "" : tag)}
-      clearable
-      comboboxProps={{ withinPortal: true, width: "max-content" }}
-      data-testid="tables-tag-filter"
-    />
+    <Menu withinPortal position="bottom-start">
+      <Menu.Target>
+        <ActionIcon
+          variant={value === "" ? "subtle" : "filled"}
+          size="md"
+          title={label}
+          aria-label={label}
+          data-testid="tables-tag-filter"
+        >
+          <Tags size={16} />
+        </ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label>{t("tablesPage.tagFilter")}</Menu.Label>
+        {["", ...choices].map((tag) => (
+          <Menu.Item
+            key={tag}
+            role="menuitemradio"
+            aria-checked={tag === value}
+            rightSection={tag === value ? <Check size={14} /> : null}
+            onClick={() => onChange(tag)}
+          >
+            {nameOf(tag)}
+          </Menu.Item>
+        ))}
+      </Menu.Dropdown>
+    </Menu>
   );
 }
