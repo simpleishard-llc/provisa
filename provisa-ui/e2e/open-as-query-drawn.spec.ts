@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 import { test, expect, type Page } from "./coverage";
-import type { Route } from "@playwright/test";
+import type { APIRequestContext, Route } from "@playwright/test";
 import { modelColumnLabel, modelTableLabel, type SqlNamedTable } from "../src/naming";
 
 /**
@@ -37,17 +37,21 @@ const TERM = "pet";
 
 type Settings = { parameterized: boolean; views: boolean };
 
-async function admin(page: Page, query: string, variables: Record<string, unknown> = {}) {
-  const res = await page.request.post("/admin/graphql", { data: { query, variables } });
+async function admin(
+  request: APIRequestContext,
+  query: string,
+  variables: Record<string, unknown> = {},
+) {
+  const res = await request.post("/admin/graphql", { data: { query, variables } });
   expect(res.ok(), await res.text()).toBeTruthy();
   const body = await res.json();
   expect(body.errors ?? [], JSON.stringify(body.errors)).toEqual([]);
   return body.data;
 }
 
-async function setMembers(page: Page, id: string, tableIds: number[]) {
+async function setMembers(request: APIRequestContext, id: string, tableIds: number[]) {
   const { setDataProductMembers: held } = await admin(
-    page,
+    request,
     "mutation($id: String!, $tableIds: [Int!]!) { setDataProductMembers(id: $id, " +
       "tableIds: $tableIds, commandNames: []) { success message } }",
     { id, tableIds },
@@ -286,7 +290,7 @@ async function drawnNodes(page: Page, asked: Asked[], set: Settings): Promise<st
 
 /** Every column's column_key ({table id}:{column name}) by its id. */
 async function columnKeysById(page: Page): Promise<Map<string, string>> {
-  const { tables } = (await admin(page, "{ tables { id columns { id columnName } } }")) as {
+  const { tables } = (await admin(page.request, "{ tables { id columns { id columnName } } }")) as {
     tables: { id: number; columns: { id: number; columnName: string }[] }[];
   };
   return new Map(
@@ -341,8 +345,10 @@ test.describe("a term's graph draws what its query answers", () => {
 
   const tableIds = new Map<string, number>();
 
-  test.beforeEach(async ({ page }) => {
-    const { tables } = (await admin(page, "{ tables { id tableName domainId } }")) as {
+  // Once for the file: each change of a product's members rebuilds the org's whole schema.
+  test.beforeAll(async ({ request }) => {
+    test.setTimeout(180_000);
+    const { tables } = (await admin(request, "{ tables { id tableName domainId } }")) as {
       tables: { id: number; tableName: string; domainId: string }[];
     };
     const registered = (table: string) => {
@@ -356,20 +362,21 @@ test.describe("a term's graph draws what its query answers", () => {
     for (const { table, id } of PRODUCTS) {
       const { id: tableId, domainId } = registered(table);
       const made = await admin(
-        page,
+        request,
         "mutation($input: DataProductInput!) { createDataProduct(input: $input) { success message } }",
         { input: { id, domainId, name: id, purpose: "" } },
       );
       expect(made.createDataProduct.success, made.createDataProduct.message).toBe(true);
-      await setMembers(page, id, [tableId]);
+      await setMembers(request, id, [tableId]);
     }
   });
 
-  test.afterEach(async ({ page }) => {
+  test.afterAll(async ({ request }) => {
+    test.setTimeout(180_000);
     for (const { id } of PRODUCTS) {
-      await setMembers(page, id, []); // a product with members is not deleted (REQ-1918)
+      await setMembers(request, id, []); // a product with members is not deleted (REQ-1918)
       const { deleteDataProduct: gone } = await admin(
-        page,
+        request,
         "mutation($id: String!) { deleteDataProduct(id: $id) { success message } }",
         { id },
       );
