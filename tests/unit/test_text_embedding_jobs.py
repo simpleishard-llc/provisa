@@ -139,6 +139,20 @@ def org(monkeypatch, control_plane):
     reset_current_org(token)
 
 
+@pytest.fixture(autouse=True)
+def _stalled(monkeypatch):
+    """Reproduction only: the process stops for 1.5s where the CI runner's did."""
+    import time
+
+    read = text_embedding.embedded_hashes
+
+    async def stalled(*args, **kw):
+        time.sleep(1.5)
+        return await read(*args, **kw)
+
+    monkeypatch.setattr(text_embedding, "embedded_hashes", stalled)
+
+
 class TestRecord:
     async def test_a_refresh_records_what_it_added_changed_and_removed(self, org):
         assert {s.state for s in (await org.status()).values()} == {text_runs.WAITING}
