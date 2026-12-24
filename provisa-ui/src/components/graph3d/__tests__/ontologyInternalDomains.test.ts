@@ -17,6 +17,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { allHopsCypher, type TermsGraph } from "../ontologyCypher";
+import { EVERY_TABLE } from "../included";
 import { overviewGraph } from "../ontologyData";
 import type { GraphData, LayerId, QueryScope } from "../graphModel";
 import { INTERNAL_DOMAIN_IDS } from "../../../lib/internalDomains";
@@ -200,7 +201,13 @@ describe("the domain filter holds for everything drawn", () => {
 });
 
 describe("Open as query states the same bound", () => {
-  const EVERY = { tables: true, columns: true, products: true, domains: true };
+  const EVERY = {
+    tables: true,
+    columns: true,
+    products: true,
+    domains: true,
+    include: EVERY_TABLE,
+  };
   const internal = `[${[...INTERNAL_DOMAIN_IDS]
     .sort()
     .map((d) => `'${d}'`)

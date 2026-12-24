@@ -1017,6 +1017,10 @@ class ExprLowering:
     def _lower_Unary(self, node: Unary) -> exp.Expression:
         operand = self.lower(node.operand)
         if node.op == "NOT":
+            # A built tree (SPARQL's !(a && b)) holds no Paren of its own: rendered bare, the NOT
+            # would bind to the first side alone.
+            if isinstance(operand, exp.Connector):
+                operand = exp.Paren(this=operand)
             return exp.Not(this=operand)
         if self._json_item(node.operand):
             zero = Literal(value=0, kind="number")
