@@ -34,6 +34,8 @@ from decimal import Decimal
 from typing import Any
 
 from provisa.api.errors import ApiError
+from provisa.compiler import temp_tables
+from provisa.ephemeral import seam
 from provisa.graph_analytics import nodes
 from provisa.graph_analytics.path_values import path_of
 from provisa.graph_analytics.projection import caller_graph, configured, quoted, read
@@ -107,11 +109,13 @@ class Reading:
     async def expand(self, ids: Collection[int]) -> list[int]:
         """Read the steps out of each of ``ids``; the nodes they lead to that were not read
         before."""
-        graph = caller_graph(self.state, self.role)
+        # With the relationships of the caller's graph session, each between two labels it holds.
+        graph = seam.label_map(caller_graph(self.state, self.role), temp_tables.current())
         by_label: dict[str, list[int]] = defaultdict(list)
         for i in ids:
             self.steps[i] = []
-            by_label[self.nodes[i]["id"].partition("|")[0]].append(i)
+            for label in _read_under(self.nodes[i]):
+                by_label[label].append(i)
         found: list[tuple[bool, dict[str, Any]]] = []
         either_way: set[str] = set()
         for rm in graph.relationships.values():
@@ -168,7 +172,7 @@ class Reading:
         rows = await read(
             self.state,
             self.role,
-            f"MATCH (a:{quoted(ends[0])})-[r:{quoted(kind)}]->(b:{quoted(ends[1])}) "
+            f"MATCH (a{_labelled(ends[0])})-[r:{quoted(kind)}]->(b{_labelled(ends[1])}) "
             f"WHERE id({'a' if outward else 'b'}) IN [{', '.join(f'${p}' for p in params)}] "
             f"RETURN id(a) AS source, id(b) AS target, r, {'b' if outward else 'a'} AS n",
             params,
@@ -196,6 +200,18 @@ class Reading:
         return path_of(
             [self.nodes[start], *(self.nodes[s.end] for s in steps)], [s.edge for s in steps]
         )
+
+
+def _read_under(node: dict[str, Any]) -> list[str]:
+    """The labels a relationship of ``node`` may name it by: a session node's own, ``""`` for one
+    with none; a model node's one, which its graph identity starts with."""
+    if "labels" in node:
+        return node["labels"] or [""]
+    return [node["id"].partition("|")[0]]
+
+
+def _labelled(label: str) -> str:
+    return f":{quoted(label)}" if label else ""
 
 
 def _whole(procedure: str, key: str, value: Any, least: int) -> int:
@@ -390,7 +406,8 @@ async def spanning_tree(args: dict, state: Any, role: str) -> list[dict]:
     reading = Reading(procedure, state, role, _directions(procedure, config["relationshipFilter"]))
 
     def labels_of(node: int) -> frozenset[str]:
-        return frozenset(reading.nodes[node]["id"].partition("|")[0].split(":"))
+        held = _read_under(reading.nodes[node])
+        return frozenset(name for label in held for name in label.split(":") if name)
 
     verdict = _tree_verdicts(procedure, config, labels_of)
     await reading.begin(starts)

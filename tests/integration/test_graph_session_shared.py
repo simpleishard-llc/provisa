@@ -678,7 +678,11 @@ def test_a_path_column_is_a_path(server, values):
             "CREATE (a:Stop {name: 'a'})-[:ROAD {dist: 1.5}]->(b:Stop {name: 'b'}), "
             "(b)-[:ROAD {dist: 2.0}]->(c:Stop {name: 'c'}), (a)-[:ROAD {dist: 9.0}]->(c)",
         )
-        values(server, "CALL gds.graph.project('stops', 'Stop', 'ROAD')")
+        values(
+            server,
+            "CALL gds.graph.project.cypher('stops', 'MATCH (n:Stop) RETURN id(n) AS id', "
+            "'MATCH (a:Stop)-[:ROAD]->(b:Stop) RETURN id(a) AS source, id(b) AS target')",
+        )
         ((path, cost),) = [
             tuple(r.values())
             for r in values(
