@@ -44,7 +44,7 @@ from provisa.core.schema_org import (
     table_columns,
 )
 from provisa.entities import groundings, record_view, store
-from provisa.entities.crosswalk import Crosswalk, CrosswalkMapping
+from provisa.entities.crosswalk import COLUMNS
 from provisa.entities.governance import (
     held_inputs,
     link_inputs,
@@ -349,7 +349,9 @@ async def customer(monkeypatch, control_plane):
     [(key,)] = con.execute(
         "SELECT hub_key FROM hub_customer WHERE display_name = 'Bob Martinez'"
     ).fetchall()
-    return types.SimpleNamespace(key=key, ids=ids, con=con, read=read, db=db)
+    return types.SimpleNamespace(
+        key=key, ids=ids, con=con, read=read, db=db, tables=tables, governance=governance
+    )
 
 
 async def _record(customer, role: str) -> dict:
@@ -521,7 +523,7 @@ async def test_a_record_needs_the_entities_domain_and_is_refused_by_name(custome
         assert (unknown.value.status_code, unknown.value.code) == (404, code)
 
 
-# --- a row matched by a column's alias, and by a cross-reference row ------------------------------
+# --- a row matched by a column's alias, and by an MDM crosswalk row -------------------------------
 
 
 def _link(**given) -> RowLink:
@@ -570,29 +572,79 @@ async def test_a_columns_alias_names_its_column_only_for_the_name_it_stands_for(
     assert router._alias(reader, [own], matched, judge) is None
 
 
-async def test_a_cross_reference_row_is_told_to_a_role_served_its_columns(customer):
-    customer.con.execute("CREATE TABLE xref (gid VARCHAR, sys VARCHAR, src VARCHAR)")
-    customer.con.execute("INSERT INTO xref VALUES ('G9', 'WEB', '007'), ('G8', 'WEB', '8')")
-    walk = Crosswalk(
-        domain_id="crm",
-        table_name="xref",
-        table_ref=sqlglot.exp.table_("xref"),
-        golden_column="gid",
-        system_column="sys",
-        key_column="src",
-        mappings=(),
+MARKED_ID = 9100
+
+
+def _matched_by_crosswalk(customer, *rows: tuple, hidden: str | None = None) -> None:
+    """The users row matched by a row of ``crm.mdm_rows``, a table marked as an MDM mapping that
+    holds ``rows`` for it; ``hidden`` is a column of it no role is served."""
+    declared = ", ".join(f'"{c}" VARCHAR' for c in COLUMNS)
+    customer.con.execute(f"CREATE TABLE crm.mdm_rows ({declared})")
+    customer.con.executemany(
+        "INSERT INTO crm.mdm_rows VALUES ('customer', ?, 'pg', 'users', ?, ?)", list(rows)
     )
-    mapping = CrosswalkMapping(
-        system="WEB",
-        source_table=None,
-        domain_id="sales",
-        table_name="users",
-        table_ref=sqlglot.exp.table_("users"),
-        columns=(("id", "integer"),),
+    customer.con.execute(
+        "UPDATE links_sales SET rung = 'locator', rung_key_space = 'crosswalk:crm.mdm_rows'"
     )
-    sql = transpile(record_view.crosswalk_row_sql(walk, mapping, ["7"]), "duckdb", generated=False)
-    # The key text decodes as the build decodes it: 007 is row 7.
-    assert customer.con.execute(sql).fetchall() == [("G9", "007")]
+    customer.tables.append(
+        {
+            "id": MARKED_ID,
+            "source_id": DERIVED_SOURCE_ID,
+            "domain_id": "crm",
+            "schema_name": "views",
+            "table_name": "mdm_rows",
+            "alias": None,
+            "columns": [{"column_name": c, "alias": None, "visible_to": _ALL} for c in COLUMNS],
+        }
+    )
+    for gov in customer.governance.values():
+        gov.table_map["crm.mdm_rows"] = MARKED_ID
+        gov.all_columns[MARKED_ID] = [(c, "varchar") for c in COLUMNS]
+        gov.visible_columns[MARKED_ID] = frozenset(c for c in COLUMNS if c != hidden)
+
+
+async def _user_reference(customer, role: str) -> dict | None:
+    shown = await _record(customer, role)
+    [user] = [r for r in shown["sources"] if r["table_name"] == "users"]
+    assert user["evidence"]["rung"] == "locator"
+    return user["evidence"]["reference"]
+
+
+@pytest.mark.parametrize("keys", ["[7]", '["7"]', '["007"]'])
+async def test_a_crosswalk_row_is_told_to_a_role_served_its_columns(customer, keys):
+    _matched_by_crosswalk(customer, ("M-8", '["id"]', "[17]"), ("M-9", '["id"]', keys))
+    told = await _user_reference(customer, "steward")
+    assert told is not None
+    # The key is compared as the build compares it: 007 is row 7, and 17 is another.
+    assert (told["master_id"], told["keys"]) == ("M-9", keys)
+    assert (told["domain_id"], told["table_name"], told["column_name"]) == (
+        "crm",
+        "mdm_rows",
+        "master_id",
+    )
+
+
+async def test_a_crosswalk_row_may_name_its_record_by_columns_that_feed_nothing(customer):
+    _matched_by_crosswalk(
+        customer,
+        ("M-8", '["name","city"]', '["Bob Martinez","Waco"]'),
+        ("M-9", '["name","city"]', '["Bob Martinez","Austin"]'),
+    )
+    told = await _user_reference(customer, "steward")
+    assert told is not None and told["master_id"] == "M-9"
+    # What was read only to find it is no value of the record.
+    [user] = [
+        r for r in (await _record(customer, "steward"))["sources"] if r["table_name"] == "users"
+    ]
+    assert "city" not in {v["column_name"] for v in user["values"]}
+
+
+@pytest.mark.parametrize("hidden", [None, "keys"])
+async def test_a_crosswalk_row_is_not_told_to_a_role_not_served_its_columns(customer, hidden):
+    _matched_by_crosswalk(customer, ("M-9", '["id"]', "[7]"), hidden=hidden)
+    role = "no_crm" if hidden is None else "steward"
+    assert await _user_reference(customer, role) is None
+    assert "M-9" not in json.dumps(await _record(customer, role))
 
 
 async def test_a_match_space_naming_an_unserved_column_is_not_told(customer):

@@ -792,6 +792,7 @@ The core table registration input. Key fields beyond the basics:
 | `gqlNamingConvention` | Per-table GraphQL naming convention; `null` inherits. Left out, a new table inherits and an update keeps the stored one |
 | `roleTtl` | The whole role-to-TTL list, `[{ role, ttl }]` |
 | `replicate` | When the table is served from its replica; `null` inherits the source's value |
+| `mdmMapping` | The table is a [canonical MDM crosswalk table](entity-resolution.md#the-canonical-mdm-crosswalk-table), read by every entity it names. A save without one of its columns is refused, naming the column |
 | `writeGrants` | The table's whole set of write restrictions; requires `masking_config` |
 | `draft` | `false` releases the table; a registration otherwise starts as draft |
 | `cacheTtl` | The table's own Cache TTL; `null` has none of its own |

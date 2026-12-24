@@ -60,7 +60,7 @@ A role is shown a hub row's name only when it reads the source the name came fro
 
 An entity is **open** by default: any source's rows can mint a hub row. Switch on **Closed** and only the canonical sources mint hub rows. Every other source's rows link to a hub row from a canonical source, or are listed as unmatched.
 
-[GLEIF and Wikidata](entities-gleif-wikidata.md) shows both registers set up as canonical sources of a company entity. An MDM's master table is set up [the same way](entity-resolution.md#with-an-external-mdm).
+[GLEIF and Wikidata](entities-gleif-wikidata.md) shows both registers set up as canonical sources of a company entity. An MDM's master table is set up [the same way](entity-resolution.md#use-the-mdms-names), and its crosswalk is translated into the [canonical MDM crosswalk table](entity-resolution.md#the-canonical-mdm-crosswalk-table).
 
 ### Identifier kinds and foreign keys
 

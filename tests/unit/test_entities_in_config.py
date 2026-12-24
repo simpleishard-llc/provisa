@@ -37,6 +37,7 @@ from provisa.core.schema_org import (
     sources,
 )
 from provisa.entities import store
+from provisa.entities.crosswalk import COLUMNS
 from tests.unit.gate_identity import serve_every_column
 
 pytestmark = pytest.mark.asyncio
@@ -850,150 +851,117 @@ async def test_an_environment_tree_carries_an_alias_list_by_its_table_path_and_a
         assert _blocks(await store_model(conn)) == written
 
 
-# -- REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): cross-reference adapters -----
+# -- REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): the mark on a table or a view --------
 
-#: An Informatica-style cross-reference table in billing mapping its CRM system to the customers.
-CROSSWALKS: list[dict[str, Any]] = [
-    {
-        "table": "billing.party_xref",
-        "golden_column": "rowid_object",
-        "system_column": "rowid_system",
-        "key_column": "pkey_src_object",
-        # A source table, a separator: none, as written back (each unset).
-        "mappings": [{"system": "CRM", "table": "sales.customers", "columns": ["id"]}],
-    }
-]
+XREF_SQL = (
+    "SELECT 'party' AS entity, rowid_object AS master_id, 'crm' AS source, 'customers' AS \"table\","
+    " '[\"id\"]' AS columns, '[' || pkey_src_object || ']' AS keys FROM billing.party_xref"
+)
 
 
-def _crosswalk_raw(crosswalks: list[dict[str, Any]]) -> dict[str, Any]:
-    """A configuration whose ``party`` entity is the customers' full name with ``crosswalks``, the
-    billing domain holding a cross-reference table."""
-    raw = _raw({"groundings": [ENTITY["groundings"][2]], "crosswalks": crosswalks})
-    raw["tables"].append(
-        _table("billing", "party_xref", ["rowid_object", "rowid_system", "pkey_src_object"])
-    )
+def _marked_raw(columns: tuple[str, ...] = COLUMNS, **column: Any) -> dict[str, Any]:
+    """A configuration whose billing domain holds an MDM's cross-reference table and a view of it
+    marked as an MDM mapping, with ``columns``."""
+    raw = _raw({"groundings": [ENTITY["groundings"][2]]})
+    raw["tables"].append(_table("billing", "party_xref", ["rowid_object", "pkey_src_object"]))
+    raw["views"] = [
+        {
+            "id": "party_crosswalk",
+            "domain_id": "billing",
+            "sql": XREF_SQL,
+            "mdm_mapping": True,
+            "columns": [
+                {"name": c, "data_type": "varchar", "visible_to": ["r"], **column} for c in columns
+            ],
+        }
+    ]
     return raw
 
 
-async def test_a_declared_crosswalk_is_stored_written_back_and_a_reapply_holds(
+async def _derived_source(conn) -> None:
+    """The source a view is a table of, seeded in every org."""
+    await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
+
+
+def _config(raw: dict[str, Any]) -> dict[str, Any]:
+    from provisa.core.config_loader import views_as_tables
+
+    return views_as_tables(raw)
+
+
+async def _marks(conn) -> dict[str, bool]:
+    rows = await conn.execute_core(
+        select(registered_tables.c.table_name, registered_tables.c.mdm_mapping)
+    )
+    return {r.table_name: r.mdm_mapping for r in rows.fetchall()}
+
+
+async def test_a_view_marked_as_an_mdm_mapping_is_stored_written_back_and_a_reapply_holds(
     control_plane, monkeypatch
 ):
     from provisa.core.store_config import store_model, with_store_model
+    from provisa.entities.crosswalk_store import marked_tables
 
     async with _store(control_plane, monkeypatch) as conn:
-        raw = _crosswalk_raw(CROSSWALKS)
+        await _derived_source(conn)
+        raw = _config(_marked_raw())
         await _apply(conn, raw)
-        stored = [
-            {
-                "table_id": await _table_id(conn, "party_xref"),
-                "golden_column": "rowid_object",
-                "system_column": "rowid_system",
-                "source_table_column": None,
-                "key_column": "pkey_src_object",
-                "mappings": [
-                    {
-                        "system": "CRM",
-                        "source_table": None,
-                        "table_id": await _table_id(conn, "customers"),
-                        "separator": None,
-                        "columns": ["id"],
-                    }
-                ],
-            }
-        ]
-        entity = await store.get_entity(conn, "party")
-        assert entity is not None
-        assert entity["crosswalks"] == stored
+        assert await _marks(conn) == {
+            "customers": False,
+            "accounts": False,
+            "party_xref": False,
+            "view_party_crosswalk": True,
+        }
+        [marked] = await marked_tables(conn)
+        assert (marked.domain_id, marked.table_name) == ("billing", "view_party_crosswalk")
+        assert marked.columns == COLUMNS
         model = await store_model(conn)
-        [block] = _blocks(model)
-        assert block["crosswalks"] == CROSSWALKS
+        assert {
+            t.get("table_name", t.get("table")) for t in model["tables"] if t.get("mdm_mapping")
+        } == {"view_party_crosswalk"}
         await _apply(conn, with_store_model(raw, model))
-        entity = await store.get_entity(conn, "party")
-        assert entity is not None
-        assert entity["crosswalks"] == stored
+        assert (await _marks(conn))["view_party_crosswalk"] is True
 
 
-def _mapped(**changes: Any) -> list[dict[str, Any]]:
-    [walk] = CROSSWALKS
-    [mapping] = walk["mappings"]
-    return [{**walk, "mappings": [{**mapping, **changes}]}]
-
-
-@pytest.mark.parametrize(
-    ("crosswalks", "named"),
-    [
-        (
-            [{**CROSSWALKS[0], "table": "billing.nowhere"}],
-            "entity 'party': No table 'billing.nowhere' you can read",
-        ),
-        (
-            [{**CROSSWALKS[0], "golden_column": "nothing"}],
-            "entity 'party': Table billing.party_xref has no column 'nothing'",
-        ),
-        (
-            [{**CROSSWALKS[0], "golden_column": "rowid_system"}],
-            "entity 'party': A cross-reference adapter's golden-id, source-system",
-        ),
-        (
-            _mapped(columns=["full_name"]),
-            "entity 'party': Table sales.customers's key is id",
-        ),
-        (
-            _mapped(source_table="CUSTOMER"),
-            "entity 'party': A mapping names a source-table value exactly when",
-        ),
-        (
-            _mapped(separator=""),
-            "entity 'party': A separator is text that is not empty",
-        ),
-        (
-            [{**CROSSWALKS[0], "mappings": CROSSWALKS[0]["mappings"] * 2}],
-            "entity 'party': Source system 'CRM' is mapped twice",
-        ),
-        (
-            CROSSWALKS * 2,
-            "entity 'party': Entity 'party' is given one cross-reference table twice",
-        ),
-    ],
-)
-async def test_a_crosswalk_the_store_refuses_is_refused_by_name(
-    control_plane, monkeypatch, crosswalks, named
+@pytest.mark.parametrize("missing", COLUMNS)
+async def test_a_mark_on_a_table_missing_a_canonical_column_is_refused_naming_it(
+    control_plane, monkeypatch, missing
 ):
+    raw = _config(_marked_raw(tuple(c for c in COLUMNS if c != missing)))
     async with _store(control_plane, monkeypatch) as conn:
-        with pytest.raises(ValueError, match=named):
-            await _apply(conn, _crosswalk_raw(crosswalks))
+        await _derived_source(conn)
+        with pytest.raises(
+            ValueError,
+            match=f"billing.view_party_crosswalk cannot be an MDM mapping: it has no column {missing}",
+        ):
+            await _apply(conn, raw)
 
 
-async def test_an_environment_tree_carries_a_crosswalk_by_its_table_paths_and_a_deploy_writes_it_back(
+async def test_an_entity_block_declares_no_crosswalk(control_plane, monkeypatch):
+    raw = _raw({**ENTITY, "crosswalks": []})
+    async with _store(control_plane, monkeypatch) as conn:
+        with pytest.raises(ValueError, match="crosswalks"):
+            await _apply(conn, raw)
+
+
+async def test_an_environment_tree_carries_the_mark_and_a_deploy_writes_it_back(
     control_plane, monkeypatch
 ):
-    from sqlalchemy import delete
+    from sqlalchemy import update
 
     from provisa.core.env_deploy import deploy_tree
     from provisa.core.env_project import project
-    from provisa.core.schema_org import entities, entity_aliases
-    from provisa.core.store_config import store_model
 
     async with _store(control_plane, monkeypatch) as conn:
-        await _apply(conn, _crosswalk_raw(CROSSWALKS))
-        written = _blocks(await store_model(conn))
-        held = (await store.get_entity(conn, "party") or {})["crosswalks"]
+        await _derived_source(conn)
+        await _apply(conn, _config(_marked_raw()))
         tree = await project(conn, "org_default")
-    [body] = tree["terms/party.yaml"]["entity"]
-    [walk] = body["crosswalks"]
-    # Its tables by their paths, never their serials.
-    assert walk["table"] == "billing/tables/party_xref.yaml"
-    assert [m["table"] for m in walk["mappings"]] == ["sales/tables/customers.yaml"]
-    assert "table_id" not in walk and "table_id" not in walk["mappings"][0]
+    [path] = [p for p in tree if "view_party_crosswalk" in p]
+    assert tree[path]["mdm_mapping"] is True
 
     db = control_plane.org()
     async with db.acquire() as conn:
-        await conn.execute_core(delete(entity_aliases))
-        await conn.execute_core(delete(entity_groundings))
-        await conn.execute_core(delete(entities))
+        await conn.execute_core(update(registered_tables).values(mdm_mapping=False))
     await deploy_tree(db, "default", None, tree, ref="test")
     async with _store(control_plane, monkeypatch) as conn:
-        entity = await store.get_entity(conn, "party")
-        assert entity is not None
-        assert entity["crosswalks"] == held
-        assert _blocks(await store_model(conn)) == written
+        assert (await _marks(conn))["view_party_crosswalk"] is True

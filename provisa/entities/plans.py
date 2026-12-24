@@ -327,7 +327,7 @@ async def load_plans(
     sources = await entity_sources(conn)
     listed = await store.list_entities(conn)
     marked = await marked_tables(conn)
-    mapped = await mapped_tables(conn, sources, table_node) if marked else {}
+    mapped = await mapped_tables(conn, sources, table_node)
     closures = {row["name"]: await kind_of_closure(conn, row["term_id"]) for row in listed}
     plans: list[EntityPlan] = []
     for row in listed:

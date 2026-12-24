@@ -682,7 +682,7 @@ async def test_a_veto_names_no_node_matched_through_an_alias_list_the_steward_do
     assert [p["joined_by"] for p in shown] == [None] and shown[0]["rows"]
 
 
-# --- REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): refused cross-reference rows
+# --- REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): crosswalk rows that are not applied ---
 
 
 def _hook_on(monkeypatch, table_id: int, hook: _Hook) -> _Hook:
@@ -706,7 +706,7 @@ async def test_a_steward_shown_refused_crosswalk_rows_is_asked_for_their_table(
     serve_as(monkeypatch, refused_rows.ids)
     hook = _hook_on(monkeypatch, xref, _Hook())
     out = await entities_router.crosswalk_refusals(_request("entity_steward"))
-    assert [r["key_text"] for r in out["refusals"]] == ["99"]
+    assert [r["master_id"] for r in out["refusals"]] == ["M-4"]
     [asked] = hook.asked
     assert str(xref) in asked.tables
     assert (asked.user, asked.roles, asked.operation) == (PERSON, ["entity_steward"], "query")
@@ -737,9 +737,9 @@ async def test_refused_crosswalk_rows_a_steward_does_not_read_as_they_are_are_co
     xref = refused_rows.ids["party_xref"]
     rules = _HELD_BACK[case](xref)
     if case == "a mask":
-        rules = {"masking_rules": {(xref, "pkey_src_object"): ("rule", "varchar")}}
+        rules = {"masking_rules": {(xref, "keys"): ("rule", "varchar")}}
     if case == "a column it is not served":
-        rules = {"visible_columns": {xref: frozenset({"rowid_object"})}}
+        rules = {"visible_columns": {xref: frozenset({"master_id"})}}
     serve_as(monkeypatch, refused_rows.ids, **rules)
     hook = _hook_on(monkeypatch, xref, _Hook())
     out = await entities_router.crosswalk_refusals(_request("entity_steward"))
