@@ -1734,6 +1734,21 @@ def _transitive_needs(jobs: dict, job: str) -> set[str]:
     return seen
 
 
+def _pushes_release_image(step: dict, image: str) -> bool:
+    """Whether a step pushes ``image`` under the release's version: a build-push-action step, or a
+    `docker push` of an image an earlier step of its job tagged."""
+    ref = f"ghcr.io/simpleishard-llc/{image}"
+    if "uses" in step:
+        return (
+            step["uses"].startswith("docker/build-push-action@")
+            and step["with"]["tags"] == f"{ref}:${{{{ inputs.version }}}}"
+        )
+    return (
+        step["run"].strip() == f'docker push "{ref}:$TAG"'
+        and step["env"]["TAG"] == "${{ inputs.version }}"
+    )
+
+
 def test_no_path_publishes_a_release_without_its_engine_and_zaychik_images():
     """Every step of any workflow that undrafts a release or marks it latest runs only after a job
     of its own workflow has pushed (or found already pushed) the engine and zaychik images of that
@@ -1753,10 +1768,7 @@ def test_no_path_publishes_a_release_without_its_engine_and_zaychik_images():
                         need
                         for need in before
                         if any(
-                            "build-push-action" in str(s.get("uses", ""))
-                            and str(s.get("with", {}).get("tags", ""))
-                            == f"ghcr.io/simpleishard-llc/{image}:${{{{ inputs.version }}}}"
-                            for s in jobs[need].get("steps") or []
+                            _pushes_release_image(s, image) for s in jobs[need].get("steps") or []
                         )
                     ]
                     assert pushers, f"{path.name}:{name} publishes without the {image} image"
@@ -3816,10 +3828,12 @@ def test_mains_zaychik_image_is_in_the_registry_before_a_branch_or_a_release_ask
     assert shipped == {"ubuntu-latest", "ubuntu-24.04-arm"}
 
 
-def test_every_job_that_gets_the_zaychik_image_can_push_an_absent_one():
-    """The first run to need a content the registry has none of pushes it, whichever run it is, so
-    no later one builds it. ci-leaf-check.yml reads no secret by design (its header): its image is
-    built and not pushed, as a fork's is."""
+def test_the_jobs_that_get_the_zaychik_image_push_an_absent_one():
+    """The first run to need a content the registry has none of pushes it, so no later one builds
+    it. Two workflows are given no token that pushes, and build an absent image without pushing, as
+    a fork does: ci-leaf-check.yml reads no secret by design (its header), and the secrets the
+    integration lanes are passed are a fixed set."""
+    tokenless = {"ci-leaf-check.yml", "integration-suite-lanes.yml"}
     seen = set()
     for path in WORKFLOWS:
         for job, body in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
@@ -3828,13 +3842,11 @@ def test_every_job_that_gets_the_zaychik_image_can_push_an_absent_one():
                 if step.get("uses") != _ZAYCHIK_ACTION or given["phase"] == "restore":
                     continue
                 seen.add(path.name)
-                want = None if path.name == "ci-leaf-check.yml" else "${{ secrets.GHCR }}"
+                want = None if path.name in tokenless else "${{ secrets.GHCR }}"
                 assert given.get("push-token") == want, f"{path.name}:{job}"
                 # A dry run fills the registry for the release it rehearses.
                 assert "publish" not in str(step.get("if", "")), f"{path.name}:{job}"
-    assert {"release-prebuilt.yml", "release-publish.yml", "integration-suite-lanes.yml"} <= seen
-    suite = yaml.safe_load((REPO / ".github" / "workflows" / "integration-suite.yml").read_text())
-    assert suite["jobs"]["lanes"]["secrets"]["GHCR"] == "${{ secrets.GHCR }}"
+    assert tokenless | {"release-prebuilt.yml", "release-publish.yml", "zaychik-image.yml"} <= seen
     legs = yaml.safe_load(_RELEASE.read_text())["jobs"]
     assert legs["prebuilt"]["secrets"]["GHCR"] == "${{ secrets.GHCR }}"
 

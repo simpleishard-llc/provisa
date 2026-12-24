@@ -586,7 +586,7 @@ def test_the_compose_zaychik_service_is_the_image_the_action_builds():
 def test_the_lanes_workflow_primes_the_zaychik_image_in_the_priming_job():
     prime = _lanes_workflow()["jobs"]["trino-plugins"]
     (step,) = [s for s in prime["steps"] if s.get("uses") == "./.github/actions/zaychik-image"]
-    assert step["with"] == {"phase": "prime", "push-token": "${{ secrets.GHCR }}"}
+    assert step["with"] == {"phase": "prime"}
 
 
 @pytest.mark.parametrize(

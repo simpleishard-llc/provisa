@@ -997,7 +997,7 @@ def _step(job: dict, name: str) -> dict:
 _CORE_JOBS = {
     "arm64": (
         "pull-images-core",
-        "Pull core images and build zaychik",
+        "Pull core images and build provisa",
         "Upload core image tarballs",
         "package-core-images",
         "Download core image tarballs",
@@ -1005,7 +1005,7 @@ _CORE_JOBS = {
     ),
     "amd64": (
         "pull-images-core-amd64",
-        "Pull core images (amd64), build zaychik and provisa",
+        "Pull core images (amd64) and build provisa",
         "Upload amd64 core image tarballs",
         "package-core-images-amd64",
         "Download amd64 core image tarballs",
@@ -1023,14 +1023,14 @@ def _core_assets(tmp_path: Path, arch: str, zaychik: bytes, part_bytes: int | No
     jobs = _prebuilt_jobs()
     core = jobs[pull_job]
     build = _step(core, build_step)["run"]
-    zaychik_build = _step(core, "Build the zaychik image")
-    assert zaychik_build["uses"].startswith("docker/build-push-action@")
-    assert zaychik_build["with"]["context"] == "./zaychik"
-    assert zaychik_build["with"]["platforms"] == f"linux/{arch}"
-    assert zaychik_build["with"]["tags"] == "provisa/zaychik:local"
-    assert zaychik_build["with"]["load"] is True
+    zaychik_image = _step(core, "Zaychik image")
+    assert zaychik_image["uses"] == "./.github/actions/zaychik-image"
+    assert zaychik_image["with"]["phase"] == "keep"
+    assert zaychik_image["with"]["tag"] == "provisa/zaychik:local"
+    # The action gets the image of the runner's own platform.
+    assert core["runs-on"] == {"amd64": "ubuntu-latest", "arm64": "ubuntu-24.04-arm"}[arch]
     names = [s.get("name") for s in core["steps"]]
-    assert names.index("Build the zaychik image") < names.index(build_step)
+    assert names.index("Zaychik image") < names.index(build_step)
     assert (
         f"docker save --platform linux/{arch} provisa/zaychik:local | gzip -9 > "
         "images/zaychik-local.tar.gz"
