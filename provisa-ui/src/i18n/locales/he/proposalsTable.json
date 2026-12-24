@@ -11,6 +11,11 @@
     "colNote": "הערה",
     "colNotAgain": "לעולם לא להציע",
     "notAgainAria": "לעולם לא להציע שוב את {{name}}",
+    "check": {
+      "passed": "עברה",
+      "failed": "נכשלה",
+      "not_checked": "לא נבדקה"
+    },
     "kind": {
       "foreign_keys": "אילוץ",
       "semantics": "סמנטי",

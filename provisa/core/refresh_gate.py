@@ -17,14 +17,15 @@ that refusal and was recorded as the view's failure. So the stop closes this gat
 refresh starts from then on, what asked for one stays queued for the next process, and those under
 way are waited for while their sources can still be read."""
 
-# Requirements: REQ-1914, REQ-2006
+# Requirements: REQ-1905, REQ-1914, REQ-2006
 
 from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager
+
+from provisa.core import request_deadline
 
 log = logging.getLogger(__name__)
 
@@ -36,21 +37,25 @@ _open = True
 _under_way = 0
 
 
-@contextmanager
-def refresh() -> Iterator[bool]:
-    """One refresh: False when the process is stopping, and it must not start."""
+def refresh() -> AbstractContextManager[bool]:
+    """One refresh: False when the process is stopping, and it must not start. A refresh a request
+    asked for that its deadline ends is not left counted as under way (REQ-1905)."""
+    return request_deadline.holding(_begin, _end)
+
+
+def _begin() -> bool:
     global _under_way
     with _changed:
-        admitted = _open
-        if admitted:
+        if _open:
             _under_way += 1
-    try:
-        yield admitted
-    finally:
-        if admitted:
-            with _changed:
-                _under_way -= 1
-                _changed.notify_all()
+        return _open
+
+
+def _end() -> None:
+    global _under_way
+    with _changed:
+        _under_way -= 1
+        _changed.notify_all()
 
 
 def close(timeout: float = _STOP_S) -> None:
