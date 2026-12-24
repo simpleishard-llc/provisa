@@ -11,6 +11,11 @@
     "colNote": "टिप्पणी",
     "colNotAgain": "कभी न सुझाएँ",
     "notAgainAria": "{{name}} को फिर कभी न सुझाएँ",
+    "check": {
+      "passed": "सफल",
+      "failed": "विफल",
+      "not_checked": "जाँचा नहीं गया"
+    },
     "kind": {
       "foreign_keys": "कंस्ट्रेंट",
       "semantics": "सिमेंटिक",

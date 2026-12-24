@@ -40,13 +40,14 @@ _CONTEXT = {"filters": [{"column": "id", "op": "in", "value": [1, 3]}], "columns
 class _Worker:
     """The source's worker: each call it is asked counted, its rows two IPC batches."""
 
-    def __init__(self) -> None:
+    def __init__(self, second: bytes = b"batch-2") -> None:
         self.calls: list[tuple] = []
+        self.second = second
 
     def batches(self, export, kind, args, names, *, schema, takes, context):
         self.calls.append((export, kind, args, names, context))
         yield b"batch-1:" + json.dumps(context).encode()
-        yield b"batch-2"
+        yield self.second
 
 
 @pytest.fixture
@@ -89,7 +90,13 @@ def _call(call_id: int, export: str, context: dict = _CONTEXT, kind: str = "tabl
 class _Sidecar:
     """The sidecar's end of one connection: sends calls, reads each one's answer to its end."""
 
-    def __init__(self, worker: _Worker, source_id: str, content_hash: str = "h1") -> None:
+    def __init__(
+        self,
+        worker: _Worker,
+        source_id: str,
+        content_hash: str = "h1",
+        reads_with: str = "account-a",
+    ) -> None:
         self.mine, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         self.bridge = _Bridge(
             theirs,
@@ -97,7 +104,7 @@ class _Sidecar:
             {"op": "hello"},
             "test-bridge",
             lambda: {},
-            FetchCache("acme", source_id, _TYPES[source_id], content_hash),
+            FetchCache("acme", source_id, _TYPES[source_id], content_hash, reads_with),
         )
         assert json.loads(front.read_body(self.mine)[1:])["op"] == "hello"
 
@@ -148,7 +155,9 @@ def test_another_pushed_request_is_its_own_entry(state, worker):
 
 
 def test_the_entry_is_held_for_the_tables_ttl_in_the_orgs_place(state):
-    kept = FetchCache("acme", "hasura", _TYPES["hasura"], "h1").plan(_call(1, "albums"))
+    kept = FetchCache("acme", "hasura", _TYPES["hasura"], "h1", "account-a").plan(
+        _call(1, "albums")
+    )
     assert kept is not None
     assert kept.ttl == 300
     assert kept.tenant.startswith("acme")
@@ -168,12 +177,17 @@ def test_a_table_with_no_ttl_asks_its_code_every_read(state, worker):
 def test_a_code_source_not_built_in_is_not_kept(state):
     """Only the built-in types the amendment names (openapi, graphql_remote) are kept."""
     assert fetch_cache.FETCH_CACHED_TYPES == frozenset({"openapi", "graphql_remote"})
-    assert FetchCache("acme", "shop", _TYPES["shop"], "h1").plan(_call(1, "orders")) is None
+    assert (
+        FetchCache("acme", "shop", _TYPES["shop"], "h1", "account-a").plan(_call(1, "orders"))
+        is None
+    )
 
 
 def test_a_stream_call_is_not_kept(state):
     assert (
-        FetchCache("acme", "hasura", _TYPES["hasura"], "h1").plan(_call(1, "albums", kind="stream"))
+        FetchCache("acme", "hasura", _TYPES["hasura"], "h1", "account-a").plan(
+            _call(1, "albums", kind="stream")
+        )
         is None
     )
 
@@ -221,6 +235,24 @@ def test_the_code_changed_reads_a_new_entry(state, worker):
         first.close()
         second.close()
     assert len(worker.calls) == 2
+
+
+def test_the_credential_changed_reads_a_new_entry(state):
+    """The same code called as another account: the rows kept of the one before never answer it,
+    and the first account's read within the TTL still finds its own."""
+    old, new = _Worker(b"account-a"), _Worker(b"account-b")
+    first = _Sidecar(old, "hasura", reads_with="account-a")
+    second = _Sidecar(new, "hasura", reads_with="account-b")
+    try:
+        before = first.ask(_call(1, "albums"))
+        after = second.ask(_call(2, "albums"))
+        assert first.ask(_call(3, "albums")) == before
+        assert second.ask(_call(4, "albums")) == after
+    finally:
+        first.close()
+        second.close()
+    assert before[1] == b"account-a" and after[1] == b"account-b"
+    assert len(old.calls) == len(new.calls) == 1
 
 
 def test_encode_and_decode_keep_each_batch():

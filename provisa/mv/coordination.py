@@ -78,9 +78,10 @@ def _definition(mv: "MVDefinition") -> dict[str, Any]:
     }
 
 
-async def defined(conn: "Connection") -> set[str]:
-    """The ids of the views whose definition row the model holds."""
-    return {r.id for r in (await conn.execute_core(select(_definitions.c.id))).fetchall()}
+async def defined(conn: "Connection") -> dict[str, dict[str, Any]]:
+    """The definition rows the model holds, by view id."""
+    rows = (await conn.execute_core(select(_definitions))).fetchall()
+    return {r.id: dict(r._mapping) for r in rows}
 
 
 async def register_definitions(conn: "Connection", mvs: list["MVDefinition"]) -> None:
@@ -89,6 +90,15 @@ async def register_definitions(conn: "Connection", mvs: list["MVDefinition"]) ->
     for mv in mvs:
         # No column updated: a row already there, or written by another worker, is kept.
         await conn.upsert(_definitions, _definition(mv), index_elements=["id"], update_columns=[])
+
+
+async def redefine(conn: "Connection", held: dict[str, Any], stated: dict[str, Any]) -> None:
+    """Bring the definition row ``held`` in step with what its view now states, on ``conn``: the
+    integrity checks read the tables a view names from this row (REQ-1918), so one left at an
+    earlier definition refuses deleting a table the view no longer reads. A row that already says
+    it is not written: any write advances the model stamp (REQ-1914)."""
+    if any(held[column] != value for column, value in stated.items()):
+        await conn.upsert(_definitions, {"id": held["id"], **stated}, index_elements=["id"])
 
 
 async def ensure_mv_row(model: "Database", state: "Database", mv: "MVDefinition") -> None:
@@ -478,11 +488,14 @@ async def stored_version(store: Database, mv_id: str) -> str | None:
 def finished_build_of_another(version: str | None, definition_version: str) -> bool:
     """Whether a record naming ``version`` holds the finished build of another definition than
     ``definition_version``."""
-    return (
-        version is not None
-        and version != definition_version
-        and not version.startswith((_BUILDING, _UNFINISHED))
-    )
+    return version != definition_version and names_finished_build(version)
+
+
+def names_finished_build(version: str | None) -> bool:
+    """Whether a record naming ``version`` says its stored rows are a finished build's, whatever
+    its last refresh said: one that failed having written nothing leaves it (:func:`release_refresh`).
+    Not so while a build replaces them, nor once one has written them and failed."""
+    return version is not None and not version.startswith((_BUILDING, _UNFINISHED))
 
 
 async def model_current(model: Database) -> bool:

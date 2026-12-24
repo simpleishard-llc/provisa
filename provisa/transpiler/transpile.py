@@ -33,6 +33,7 @@ from provisa.compiler.cte_utils import (
 from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
     bigquery_lists,
+    bound_lists,
     clickhouse_case_fold,
     clickhouse_quantified,
     dialects,
@@ -1973,6 +1974,27 @@ def _pg_null_list(values: exp.Expression, listed: exp.Expression) -> exp.Express
     )
 
 
+def postgres_json_text_lists(tree: exp.Expr) -> exp.Expr:  # REQ-2176
+    """A JSON list read as a list of texts (a node's labels, read from its JSON):
+    ``CAST(JSON_EXTRACT(v, path) AS VARCHAR[])``, or the JSON_EXTRACT_PATH the PostgreSQL writer
+    made of it, in parentheses; Trino and DuckDB cast it as written.
+    PostgreSQL casts no json to an array: there it is the list's elements' texts, null for none."""
+
+    def _listed(node: exp.Expr) -> exp.Expr:
+        if not (
+            isinstance(node, exp.Cast)
+            and isinstance(node.this.unnest(), exp.JSONExtract)
+            and node.to.this == exp.DataType.Type.ARRAY
+            and node.to.expressions[0].this in exp.DataType.TEXT_TYPES
+        ):
+            return node
+        value = node.this.unnest()
+        texts = exp.Anonymous(this="json_array_elements_text", expressions=[_pg_json(value)])
+        return _pg_null_list(value, exp.Array(expressions=[exp.select(texts)]))
+
+    return tree.transform(_listed)
+
+
 def _pg_reduced(node: exp.Reduce) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
     """reduce(l, init, (acc, x) -> step, acc -> acc), a fold over a list, on PostgreSQL: a
     recursive scalar subquery from ``init``, each row the next item folded in, the last row's
@@ -2540,6 +2562,18 @@ class Lowered:  # REQ-913
                 style, values, wrap=outer if inner is None else (lambda t: outer(inner(t)))
             )
 
+        listed = _with_elements(self.tree, self.dialect, values)
+        if listed is not None:
+            tree, given = listed
+            if wrap is not None:
+                tree = wrap(tree)
+            bound = dataclasses.replace(
+                bound_text(tree, self.dialect, self.identify, style, given),
+                rerender=rerender,
+                lowered=tree,
+            )
+            _traced(self.dialect, bound.text)
+            return bound
         wrap = _with_lists_told(self.tree, self.dialect, values, wrap)
         if wrap is None or wrap is execute_immediate:
             written, wrapped = _written_once(
@@ -2561,7 +2595,10 @@ class Lowered:  # REQ-913
     def numbered(self, count: int) -> Written:
         """The statement written once with its ``count`` values as ``$1``, ``$2`` ..., as
         PostgreSQL itself takes them: what a kept read binds each request's values into
-        (REQ-2404)."""
+        (REQ-2404). A statement written for each list bound to it (``bound_lists``) has no such
+        form: a TypeError, as of a value the compiled binder does not hold."""
+        if self.dialect in bound_lists.WITHOUT_LISTS and _lists_of(self.tree):
+            raise TypeError(f"a comparison with a bound list, written for each on {self.dialect}")
         return _written_once(self.tree, self.dialect, self.identify, DOLLAR, count, None)[0]
 
     def edited(self, edit: Callable[[exp.Expr], exp.Expr | None]) -> "Lowered | None":
@@ -2576,7 +2613,21 @@ _QUANTIFIED = {
     "bigquery": bigquery_lists,
     "clickhouse": clickhouse_quantified,
     "duckdb": duckdb_quantified,
+    **dict.fromkeys(bound_lists.WITHOUT_LISTS, bound_lists),
 }
+
+
+def _with_elements(
+    tree: exp.Expr,
+    dialect: str,
+    values: Sequence[object],  # object-ok: the statement's bound values, of any bindable type
+) -> tuple[exp.Expr, tuple[object, ...]] | None:
+    """A copy of ``tree`` written of the elements of the lists bound to it, and what it then binds,
+    where ``dialect`` compares with no list (:func:`bound_lists.with_elements`); None for every
+    other statement."""
+    if dialect not in bound_lists.WITHOUT_LISTS or not _lists_of(tree):
+        return None
+    return bound_lists.with_elements(tree, values)
 
 
 def _with_lists_told(
@@ -2588,7 +2639,7 @@ def _with_lists_told(
     """``wrap`` after ``tree``'s comparisons with a bound list whose values change their form (one
     that holds none, most of all) are written as it is of them (REQ-913); ``wrap`` itself for every
     other statement, whose one text is kept."""
-    if dialect not in _QUANTIFIED:
+    if dialect not in _QUANTIFIED or dialect in bound_lists.WITHOUT_LISTS:
         return wrap
     told = _QUANTIFIED[dialect].without_values(values)
     if told is None or not _lists_of(tree).intersection(range(1, len(values) + 1)):
@@ -2700,6 +2751,9 @@ def transpile_bound(
         engine_kind=engine_kind,
         json_build_object=json_build_object,
     )
+    listed = _with_elements(tree, target_dialect, values)
+    if listed is not None:
+        tree, values = listed
     wrap = _with_lists_told(tree, target_dialect, values, wrap)
     if wrap is not None:
         # The wrapper becomes the root, so a root a step lifted out of its parent is wrapped as
@@ -2976,6 +3030,8 @@ def _postgres_forms(said: str, tree: exp.Expr) -> exp.Expr:
         tree = postgres_maps(tree)
     if _PG_LIST_CALLED.search(said):
         tree = postgres_list_functions(tree)
+    if "JSON_EXTRACT" in said.upper():
+        tree = postgres_json_text_lists(tree)
     if "ARRAY[]" in said.upper():
         tree = postgres_empty_arrays(tree)
     if distinct_rows.DISTINCT_ROWS in said:

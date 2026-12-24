@@ -15,6 +15,7 @@ import { useNavPayload } from "../hooks/useNavPayload";
 import { useBringDomains, useSelectionNarrows } from "../hooks/useQueryDomains";
 import { cypherNames } from "../lib/queryNames/cypher";
 import { sparqlNames } from "../lib/queryNames/sparql";
+import { Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { useViewDomains } from "../lib/viewDomains";
@@ -78,6 +79,7 @@ import {
   allRelsQuery,
   propertyKeyQuery,
   relTypeQuery,
+  sessionRelTypeQuery,
 } from "../components/graph/sidebarQueries";
 import { useFramePaths, usePathScope } from "./use-frame-paths";
 import { getStored, getStoredJson, removeStored, setStored } from "../lib/browserStorage";
@@ -99,6 +101,8 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
   const sparql = language === "sparql";
   // The last run had no statement in the editor: the stream says so.
   const [noQuery, setNoQuery] = useState(false);
+  // The pill last clicked, when no statement could be made for it: the stream says so.
+  const [noStatementFor, setNoStatementFor] = useState<string | null>(null);
   const { role, selectedRoles, loading: authLoading } = useAuth();
   // REQ-1620: under "Role: All" the acting set is every active role, sent as one
   // comma-separated X-Provisa-Role so the server unions their domain_access — sending only
@@ -470,6 +474,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
 
   const runQuery = useCallback(
     async (typed: string, view?: FrameView, frameId?: string) => {
+      setNoStatementFor(null);
       // No statement in the editor (blank, or comments alone): said in the stream, nothing sent.
       if (hasNoStatement(typed, language)) {
         setNoQuery(true);
@@ -792,13 +797,19 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
     },
     [runQuery],
   );
+  /** Run what a pill's click made; null, no statement, is said in the stream. */
+  const runPill = useCallback(
+    (name: string, query: string | null) => {
+      if (query === null) setNoStatementFor(name);
+      else runQuery(query);
+    },
+    [runQuery],
+  );
   const handleLabelClick = useCallback(
     (compoundLabel: string) => {
       if (compoundLabel === "*") {
         // REQ-2376: every label the view draws, named; the chip is disabled when there is none.
-        const all = allNodesQuery(visibleNodeLabels);
-        if (all === null) throw new Error("the view draws no label for the * chip to match");
-        runQuery(all);
+        runPill("*", allNodesQuery(visibleNodeLabels));
         return;
       }
       const node = schemaNodeLabels.find((n) => {
@@ -820,32 +831,36 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
         runQuery(`MATCH (n:${compoundLabel}) RETURN n LIMIT 25`);
       }
     },
-    [runQuery, schemaNodeLabels, visibleNodeLabels],
+    [runQuery, runPill, schemaNodeLabels, visibleNodeLabels],
   );
 
   const handleRelClick = useCallback(
     (type: string) => {
       // REQ-2376: each relationship by its type and its ends' labels, from what the view draws;
       // a chip with none is disabled.
-      const q =
+      runPill(
+        type,
         type === "*"
           ? allRelsQuery(visibleNodeLabels, visibleSchemaRels)
-          : relTypeQuery(type, visibleNodeLabels, visibleSchemaRels);
-      if (q === null) throw new Error(`the view draws no relationship for the ${type} chip`);
-      runQuery(q);
+          : relTypeQuery(type, visibleNodeLabels, visibleSchemaRels),
+      );
     },
-    [runQuery, visibleNodeLabels, visibleSchemaRels],
+    [runPill, visibleNodeLabels, visibleSchemaRels],
+  );
+
+  // REQ-2176: a session type's relationships, which the model's schema does not list.
+  const handleSessionRelClick = useCallback(
+    (type: string) => runPill(type, sessionRelTypeQuery(type, schemaRels)),
+    [runPill, schemaRels],
   );
 
   const handlePropertyKeyClick = useCallback(
     (key: string) => {
       // REQ-2376: each label and relationship the view draws that holds the key, named; a key
       // none holds has no chip to click.
-      const q = propertyKeyQuery(key, visibleNodeLabels, visibleSchemaRels);
-      if (q === null) throw new Error(`the view draws nothing holding the property ${key}`);
-      runQuery(q);
+      runPill(key, propertyKeyQuery(key, visibleNodeLabels, visibleSchemaRels));
     },
-    [runQuery, visibleNodeLabels, visibleSchemaRels],
+    [runPill, visibleNodeLabels, visibleSchemaRels],
   );
 
   const handleNfConfirm = useCallback(
@@ -925,7 +940,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
               roleHeader={roleHeaderValue}
               changed={sessionChanges}
               onLabelClick={handleLabelClick}
-              onRelClick={handleRelClick}
+              onRelClick={handleSessionRelClick}
             />
           )
         }
@@ -984,7 +999,14 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
             data-handoff-status={frames.find((f) => f.id === handoffFrameId)?.status}
           >
             {noQuery && <NoQueryMessage testId="graph-no-query" />}
-            {frames.length === 0 && !noQuery && <GraphStreamEmpty sparql={sparql} />}
+            {noStatementFor !== null && (
+              <Text role="alert" size="sm" p="sm" data-testid="graph-no-statement">
+                {t("graphSidebar.noStatement", { name: noStatementFor })}
+              </Text>
+            )}
+            {frames.length === 0 && !noQuery && noStatementFor === null && (
+              <GraphStreamEmpty sparql={sparql} />
+            )}
             {[...frames]
               .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0))
               .map((frame) => (
