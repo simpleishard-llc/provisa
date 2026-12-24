@@ -12,7 +12,7 @@
 connection holds statements, portals and cursors (REQ-2440, REQ-2219, REQ-589).
 
 The server, the token check, the directory lookup, the sign-in and governance are the product's.
-The rows are the test's: what a governed plan would have run is not run."""
+What the governed plan says is run is run, on a DuckDB standing in for the source."""
 
 # Requirements: REQ-2440, REQ-2219, REQ-589
 
@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import asyncpg
+import duckdb
 import pytest
 
 from provisa.auth import directory_lookup, standing
@@ -38,7 +39,7 @@ from tests.unit.test_req_913_one_parse import _state
 pytestmark = pytest.mark.unbound
 
 _ORDERS, _CUSTOMERS = (f"provisa:analyst:tables:sales.{t}" for t in ("orders", "customers"))
-_READ = "SELECT c.id, c.name FROM sales.customers c"
+_READ = "SELECT c.id, c.name FROM sales.customers c ORDER BY c.id"
 _ROWS = [(n, f"name {n}") for n in range(1, 6)]
 
 
@@ -114,14 +115,19 @@ def served(model, monkeypatch, idp, ldap):  # noqa: F811
 
     # No control plane is here to suspend anyone's token access.
     monkeypatch.setattr(role_probe, "suspended", AsyncMock(return_value=False))
+    source = duckdb.connect()
+    source.execute("CREATE SCHEMA sales")
+    source.execute("CREATE TABLE sales.customers (id INTEGER, name VARCHAR, region VARCHAR)")
+    source.executemany("INSERT INTO sales.customers VALUES (?, ?, 'EU')", _ROWS)
+    source.execute("INSERT INTO sales.customers VALUES (6, 'name 6', 'US')")  # no row of the role's
     for name in ("plan_pgwire_statement", "govern_pgwire_plan"):
         planned = getattr(_pipeline, name)
 
         def _answers(planned=planned):
             async def _plan(*args, **kwargs):
-                await planned(*args, **kwargs)  # refuses what the person may not read
+                plan = await planned(*args, **kwargs)  # refuses what the person may not read
                 return QueryResult(
-                    rows=list(_ROWS),
+                    rows=source.cursor().execute(plan.sql, plan.exec_params or []).fetchall(),
                     column_names=["id", "name"],
                     column_types=["integer", "varchar(100)"],
                 )
@@ -138,6 +144,7 @@ def served(model, monkeypatch, idp, ldap):  # noqa: F811
     server = _make_server(port)
     yield _Served(port, idp, ldap, clock)
     server.shutdown()
+    source.close()
 
 
 @pytest.fixture
