@@ -348,6 +348,7 @@ def test_a_client_that_leaves_part_way_ends_the_statement(server, records):
             assert sock.recv(4096)
             assert len(_reading(watch)) == 1
         _until(lambda: not _reading(watch))
+    _until(lambda: bool(records.rest()))
     assert [row["status_code"] for row in records.rest()][:1] == [500]
     records.settled()
     assert _ask(server, "{ zones { id } }", role="reader").status == 200
@@ -490,6 +491,7 @@ def test_the_deadline_part_way_ends_the_answer_unfinished(server, records):
             while more := sock.recv(1 << 20):
                 got = got[-64:] + more
         assert not got.endswith(b"0\r\n\r\n")
+        _until(lambda: bool(records.rest()))
         assert [r["status_code"] for r in records.rest()][:1] == [500]
         records.settled()
         assert _ask(server, "{ zones { id } }", role="reader").status == 200
