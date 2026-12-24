@@ -23,6 +23,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
@@ -33,6 +35,37 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 NlTarget = Literal["cypher", "graphql", "sql", "grpc", "jsonapi", "openapi"]
+
+
+@dataclass
+class BranchRun:  # REQ-2427
+    """What the run of one branch's query took: the routes its statements were answered by."""
+
+    routes: list[str] = field(default_factory=list)
+
+    def route(self) -> str | None:
+        """``direct``, ``engine`` or ``cache``; several, comma-separated, when its statements took
+        different ones. None: no governed plan of this module answered it (a JSON:API or OpenAPI
+        row read runs through its own endpoint)."""
+        return ",".join(dict.fromkeys(self.routes)) or None
+
+
+_current_run: ContextVar[BranchRun | None] = ContextVar("provisa_nl_branch_run", default=None)
+
+
+def bind_run() -> BranchRun:
+    """Bind a fresh :class:`BranchRun` for the query about to run, and return it."""
+    run = BranchRun()
+    _current_run.set(run)
+    return run
+
+
+def _note_run(plan: Any, result: "QueryResult") -> None:
+    """Note the route ``plan``'s ``result`` was answered by, as its audit row names it."""
+    run = _current_run.get()
+    if run is not None:
+        hit = result.cache_entry is not None
+        run.routes.append("cache" if hit else plan.route.name.lower())
 
 
 class _Delivered(Exception):
@@ -143,6 +176,7 @@ async def _execute_cypher(
         sdl_joins=False,
     )
     result = await _execute_plan(plan, app_state)
+    _note_run(plan, result)
     if result.redirect is not None:
         raise _Delivered(result.redirect)
     # REQ-2171: money is a number, typed by the compiled statement's result shape (or the engine's
@@ -208,6 +242,7 @@ async def _compile_and_execute_graphql(
             sdl_joins=True,
         )
         result = await _execute_plan(plan, app_state)
+        _note_run(plan, result)
         if result.redirect is not None:
             raise _Delivered(result.redirect)
         out.append((cq, result))
@@ -252,7 +287,9 @@ async def _execute_sql(query: str, role: str, app_state: Any, deliver: "Delivery
     # and cache rewrites all apply exactly as they do for Explore/SQL running the same query text.
     from provisa.pgwire._pipeline import execute_sql_batch
 
-    result = await execute_sql_batch(query, role, app_state, deliver=deliver, buffered=True)
+    result = await execute_sql_batch(
+        query, role, app_state, deliver=deliver, buffered=True, answered=_note_run
+    )
     return await _sql_answer(result)
 
 
@@ -279,6 +316,7 @@ async def execute_own_sql(
         hints=hint_lines(shown),
     )
     result = await _execute_plan(plan, app_state)
+    _note_run(plan, result)
     result.result_shape = plan.result_shape
     return await _sql_answer(result)
 

@@ -1251,7 +1251,9 @@ def lowered_to_physical(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  #
 def _physical_reads_marked(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-913
     """``tree``, in physical table names, with the reads its context types by the model marked,
     in place: an epoch-stored temporal (REQ-1908), a subtyped column's operations and reads and an
-    instant in JSON (REQ-2171), a natively nested column (REQ-1965)."""
+    instant in JSON (REQ-2171), a natively nested column (REQ-1965). A read of a column whose type
+    at its source is no longer the recorded one is refused (REQ-2320)."""
+    from provisa.compiler.drifted_columns import refuse_drifted_reads
     from provisa.compiler.json_instants import state_json_instants_tree
     from provisa.compiler.native_nested import mark_native_nested_reads_tree
     from provisa.compiler.native_subtype import (
@@ -1260,6 +1262,7 @@ def _physical_reads_marked(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:
         mark_subtype_reads_tree,
     )
 
+    refuse_drifted_reads(tree, ctx.drifted_columns)
     translate_epoch_temporal_columns_tree(tree, ctx.epoch_columns)
     mark_subtype_operations_tree(tree, ctx.subtype_columns)
     mark_subtype_comparisons_tree(tree, ctx.read_columns)

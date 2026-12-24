@@ -122,6 +122,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         "live, push_debounce_quiet, push_debounce_max_delay, cache_ttl, "  # REQ-1733, REQ-1730
         "row_materialize, role_ttl, replicate, load_protected, region, "  # REQ-1865/1907/826/1141/1921
         "log, "  # REQ-2451: the log it holds, NULL = none of its own
+        "generated_kind, "  # REQ-1443: what Provisa generated it as, NULL = it did not
         "root_fields, "  # REQ-194, REQ-627: the custom root fields a Hasura import kept
         f"{WITHDRAWN_TABLE} AS withdrawn, "  # REQ-1921: the table's or its source's
         f"{WITHDRAWN_SOURCE} AS source_withdrawn, "  # REQ-1921: its source's alone
@@ -159,6 +160,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         "epoch_unit, fake, fake_stable, fake_stable_version, synthetic_rule, "  # REQ-1908, REQ-1494
         "fake_why, "  # REQ-2094
         "array_depth, element_type, native_type, native_platform, "  # REQ-1965
+        "listed_type, listed_by, "  # REQ-2320
         "subtype, "  # REQ-2171
         "scope, "  # REQ-1959: who is served the column is decided from it (rights.column_served)
         "gql_selection, "  # REQ-308: how a remote GraphQL column is read, when not by its name
@@ -211,6 +213,8 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
                 "element_type": r.get("element_type"),
                 "native_type": r.get("native_type"),
                 "native_platform": r.get("native_platform"),
+                "listed_type": r["listed_type"],  # REQ-2320
+                "listed_by": r["listed_by"],
                 "subtype": r.get("subtype"),  # REQ-2171
                 "fake": r.get("fake"),  # REQ-1494
                 "fake_stable": bool(r.get("fake_stable") or False),

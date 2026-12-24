@@ -76,6 +76,9 @@ import { ListedNamesBlock } from "./tables/ListedNamesBlock";
 import { SuggestionsBadge, TableSuggestionsModal } from "./tables/TableSuggestions";
 import { useDialogParam } from "../components/modal/useDialogParam";
 import { ParameterizedBadge } from "./tables/ParameterizedBadge";
+import { DerivedTagFilter } from "./tables/DerivedTagFilter";
+import { generatedTagsOf, TAG_PARAM, tagNarrowing } from "./tables/derivedTags";
+import { useUrlFilter } from "../components/list/useUrlFilter";
 import {
   countOf,
   SUGGESTIONS_PARAM,
@@ -236,6 +239,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       t.tableName,
       t.withdrawn || t.sourceWithdrawn ? translate("tablesPage.withdrawn") : "",
       t.modelingRole ? translate(`tablesPage.modelingRole.${t.modelingRole}`) : "",
+      ...generatedTagsOf(t).map((tag) => translate(`tablesPage.tagName.${tag}`)),
       t.businessKey.length > 0 ? translate("tablesPage.history.badge") : "",
       checker === "soda" || checker === "great_expectations"
         ? translate(`tablesPage.checker.${checker}`)
@@ -252,6 +256,8 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
   };
   // REQ-2277 rule 9: a table is open only while the list -- the domains in view, the search --
   // shows its row. The ERD in the list's place shows every table the list holds.
+  // REQ-1443: one derived tag, or every table but the generated views, named in the URL.
+  const [tableTag, setTableTag] = useUrlFilter(TAG_PARAM);
   const tableNarrowings = [
     domainNarrowing<RegisteredTable>(
       translate,
@@ -265,6 +271,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       () => setTableSearch(""),
       tableRowTexts,
     ),
+    tagNarrowing<RegisteredTable>(translate, tableTag, () => setTableTag("")),
   ];
   // REQ-2277 (amended 2026-12-20): the count strip's status chip narrows the list, named in the URL.
   const [tableStatus, setTableStatus] = useStatusFilter();
@@ -1278,19 +1285,26 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
           }
           counts={
             !erd.on && (
-              <CountStrip
-                items={countedTables}
-                status={{
-                  of: tableStatusOf,
-                  values: [
-                    { value: "active", label: translate("tablesPage.active") },
-                    { value: "withdrawn", label: translate("tablesPage.withdrawn"), color: "gray" },
-                  ],
-                  active: tableStatus,
-                  onSelect: setTableStatus,
-                }}
-                testId="tables-counts"
-              />
+              <>
+                <CountStrip
+                  items={countedTables}
+                  status={{
+                    of: tableStatusOf,
+                    values: [
+                      { value: "active", label: translate("tablesPage.active") },
+                      {
+                        value: "withdrawn",
+                        label: translate("tablesPage.withdrawn"),
+                        color: "gray",
+                      },
+                    ],
+                    active: tableStatus,
+                    onSelect: setTableStatus,
+                  }}
+                  testId="tables-counts"
+                />
+                <DerivedTagFilter tables={listableTables} value={tableTag} onChange={setTableTag} />
+              </>
             )
           }
         />
@@ -1639,6 +1653,19 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                                     {translate(`tablesPage.modelingRole.${t.modelingRole}`)}
                                   </Badge>
                                 )}
+                                {/* REQ-1443: a view Provisa generated for its domain. */}
+                                {generatedTagsOf(t).map((tag) => (
+                                  <Badge
+                                    key={tag}
+                                    size="xs"
+                                    variant="light"
+                                    color="gray"
+                                    title={translate(`tablesPage.generatedTitle.${tag}`)}
+                                    data-testid={`tables-derived-tag-${t.tableName}`}
+                                  >
+                                    {translate(`tablesPage.tagName.${tag}`)}
+                                  </Badge>
+                                ))}
                                 {/* REQ-2109: a table or view that keeps its versions. */}
                                 {t.businessKey.length > 0 && (
                                   <Badge

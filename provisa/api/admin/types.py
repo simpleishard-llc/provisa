@@ -674,6 +674,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     mv_business_day_grain: bool = False  # REQ-962: gate windows to business days
     modeling_role: str | None = None  # REQ-1320: "dimension" | "fact" | None
     modeling_history: str | None = None  # REQ-1320: "scd2" | "snapshot" | None
+    # REQ-1443: what the table already is, by core.derived_tags: never assigned, stored or edited.
+    derived_tags: list[str] = strawberry.field(default_factory=list)
     # REQ-1634: the products the table is a member of; read through the product_ids resolver.
     stored_product_ids: strawberry.Private[list[str] | None] = None
     # What the fields resolved below read beside the row, shared by the tables of one listing.
@@ -1137,6 +1139,8 @@ class AvailableColumnType:  # REQ-533
     element_type: strawberry.Private[str | None] = None
     native_type: strawberry.Private[str | None] = None
     native_platform: strawberry.Private[str | None] = None
+    # REQ-2320: the engine that listed the column; None where the source's own driver or reader did.
+    listed_by: strawberry.Private[str | None] = None
 
     @strawberry.field
     def measured_type(self) -> str | None:
