@@ -144,3 +144,41 @@ async def test_a_templates_entities_are_built_on_the_model_its_seeds_stored(refr
     assert sorted(s[1] for s in steps[:reload] if s[0] == "seed") == sorted(refresh.ids)
     assert sorted(s[1] for s in steps[reload:] if s[0] == "build") == sorted(refresh.ids)
     assert not any(s[0] == "build" for s in steps[:reload])
+
+
+async def test_a_view_refused_for_a_change_stored_meanwhile_is_built_on_the_model_reloaded(
+    refresh, monkeypatch
+):
+    """A detached write to the model (a column's type first recorded, REQ-2320) lands after the
+    worker was made current: the hub's refresh is refused, the model loaded and the hub, as that
+    model registers it, built."""
+    import dataclasses
+
+    from provisa.api import app
+    from provisa.entities import views
+    from provisa.mv.refresh import MODEL_BEHIND
+
+    registry, hub = app.state.mv_registry, refresh.ids[1]
+    behind, built = [True], []
+
+    async def refresh_mv(_state, mv) -> bool:
+        if mv.id == hub and behind[0]:
+            registry.mark_refresh_failed(mv.id, MODEL_BEHIND)
+            return False
+        built.append(mv)
+        return True
+
+    async def rebuild(**kwargs) -> bool:
+        refresh.steps.append(("rebuild", kwargs))
+        if registry.get(hub).last_error is None and refresh.steps.count(refresh.steps[-1]) > 1:
+            registry.register(dataclasses.replace(registry.get(hub), sql="SELECT 2"))
+            behind[0] = False
+        return False
+
+    monkeypatch.setattr(views, "_refresh", refresh_mv)
+    monkeypatch.setattr(app, "_rebuild_schemas", rebuild)
+    await refresh.tables.refresh_entities({"party"}, edges=False)
+    assert [mv.id for mv in built] == refresh.ids
+    assert built[1].sql == "SELECT 2"
+    reload = ("rebuild", {"announce": False, "if_stale": True})
+    assert [s for s in refresh.steps if s[0] == "rebuild"] == [reload, reload]

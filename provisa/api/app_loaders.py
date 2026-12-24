@@ -450,11 +450,15 @@ def takes_pool(source: Source) -> bool:
     """Whether ``source`` is given a direct connection pool: a type with a driver, unless it is
     reached only through the engine's attach (a flat file and a code source are virtual and have
     a driver all the same)."""
+    return kind_takes_pool(source.type.value)
+
+
+def kind_takes_pool(kind: str) -> bool:
+    """:func:`takes_pool` of a source of type ``kind``."""
     from provisa.compiler.sql_rewrite import FLAT_NAMESPACE_SOURCES
     from provisa.executor.drivers.registry import has_driver
     from provisa.transpiler.router import CODE_SOURCES, VIRTUAL_SOURCES
 
-    kind = source.type.value
     return has_driver(kind) and (
         kind not in VIRTUAL_SOURCES or kind in FLAT_NAMESPACE_SOURCES or kind in CODE_SOURCES
     )

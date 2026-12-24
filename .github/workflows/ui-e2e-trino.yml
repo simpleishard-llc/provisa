@@ -48,6 +48,9 @@ on:
     secrets:
       SP_CERT_P12_BASE64:
         required: false
+      # Pushes the zaychik image's content tag when it is absent (.github/actions/zaychik-image).
+      GHCR:
+        required: false
 
 permissions:
   contents: read
@@ -72,6 +75,7 @@ jobs:
       - uses: ./.github/actions/zaychik-image
         with:
           phase: prime
+          push-token: ${{ secrets.GHCR }}
 
   # The pgwire-sharepoint and pgwire-splunk bundles trino-stack-prepare.sh stages (REQ-294) are
   # asked of Maven Central once per pin, here, and cached by their pins

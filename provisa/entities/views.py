@@ -877,6 +877,30 @@ async def _refresh(state: Any, mv: "MVDefinition") -> bool:
             await asyncio.sleep(CLAIM_POLL_S)
 
 
+async def _refresh_on_stored_model(
+    state: Any, view: ServedTable, mv: "MVDefinition"
+) -> tuple["MVDefinition", bool]:
+    """:func:`_refresh` of ``view``, whose build ``mv`` is; again on the model as stored each time
+    it is refused for a change stored since this worker loaded its own (``mv.refresh.MODEL_BEHIND``):
+    another worker's save, or a detached write (a column's type first recorded, REQ-2320), may land
+    between any two views' builds. The build refreshed last, as that model registers it, and
+    whether it ran."""
+    from provisa.api.app import _rebuild_schemas
+    from provisa.entities.runner import EntityRefreshFailed
+    from provisa.mv.refresh import MODEL_BEHIND, refresh_failure
+
+    while True:
+        built = await _refresh(state, mv)
+        if built or refresh_failure(mv) != MODEL_BEHIND:
+            return mv, built
+        mv.last_error = None  # answered by the refresh below, whose own outcome is read next
+        await _rebuild_schemas(announce=False, if_stale=True)
+        registered_now = state.mv_registry.get(mv.id)
+        if registered_now is None:
+            raise EntityRefreshFailed(view.key, f"view {mv.id} is no longer registered")
+        mv = registered_now
+
+
 async def _claim_holder(state: Any, mv: "MVDefinition") -> str | None:
     """The writer holding a live claim to refresh ``mv`` in this region (its build row in the
     state store: refreshing, its lease not run out), or None."""
@@ -1045,7 +1069,7 @@ async def refresh(state: Any, names: set[str] | None, *, edges: bool) -> set[str
     newly: set[str] = set()
     for view, mv in wanted:
         stood = view.kind != HUB or await store.exists(view)
-        built = await _refresh(state, mv)
+        mv, built = await _refresh_on_stored_model(state, view, mv)
         _answer(view, mv, book)
         if not built:
             # A refresh answers for its views' builds: one the machinery returned from with
