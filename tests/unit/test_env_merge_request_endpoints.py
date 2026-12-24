@@ -471,7 +471,7 @@ class TestRetiringTheSourceOfAMerge:
 
         landed: list[tuple] = []
 
-        async def merge_model(db, org_id, source, target, *, removals, selection):
+        async def merge_model(db, org_id, source, target, *, removals, selection, agent_right):
             landed.append((source, target, removals, selection))
             return _Report()
 

@@ -92,7 +92,7 @@ def wired(monkeypatch):
         calls["plan"].append((org_id, env, ref, seed))
         return _report(env, ref, seed)
 
-    async def deploy_tree(db, org_id, env, tree, *, ref, seed=False):
+    async def deploy_tree(db, org_id, env, tree, *, ref, seed=False, agent_right=None):
         calls["deploy"].append((org_id, env, ref, seed))
         return _report(env, ref, seed)
 
@@ -243,7 +243,7 @@ class TestSeeding:
 
 class TestATreeThatDoesNotHold:
     async def test_it_is_refused_as_a_status_a_caller_can_render(self, wired, monkeypatch):
-        async def deploy_tree(db, org_id, env, tree, *, ref, seed=False):
+        async def deploy_tree(db, org_id, env, tree, *, ref, seed=False, agent_right=None):
             raise DeployError("'x.yaml' names 'gone.yaml' as its target")
 
         monkeypatch.setattr(er, "deploy_tree", deploy_tree)
@@ -265,7 +265,7 @@ class TestATreeThatDoesNotHold:
         assert exc.value.status_code == 422
 
     async def test_a_refused_load_is_not_audited(self, wired, monkeypatch):
-        async def deploy_tree(db, org_id, env, tree, *, ref, seed=False):
+        async def deploy_tree(db, org_id, env, tree, *, ref, seed=False, agent_right=None):
             raise DeployError("nope")
 
         monkeypatch.setattr(er, "deploy_tree", deploy_tree)

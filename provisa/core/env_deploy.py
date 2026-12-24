@@ -38,6 +38,7 @@ because the file is the whole statement of what they are.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -85,6 +86,11 @@ def _rights_in_two_rules(rules: list[dict[str, Any]]) -> list[str]:  # REQ-2188
                 )
             seen.add((*scope, right))
     return problems
+
+
+#: REQ-2465: asks the person a load is made by for the right to define the agent it names, in the
+#: domains it is changed in, and raises the refusal of one who does not hold it.
+AgentChangeRight = Callable[[str, frozenset[str]], None]
 
 
 class DeployError(Exception):
@@ -243,6 +249,7 @@ async def deploy_tree(
     ref: str,
     seed: bool = False,
     base_sha: str | None = None,
+    agent_right: AgentChangeRight | None = None,
 ) -> DeployReport:
     """Make ``tree`` the model of ``env``. One transaction: it holds whole or not at all.
 
@@ -250,9 +257,13 @@ async def deploy_tree(
     the conflict report (REQ-1556). Passed by the pull and by nothing else; the comparison runs on
     this connection inside this transaction, BEFORE the apply, because afterwards the environment
     holds the incoming model and there is nothing left to notice.
+
+    ``agent_right`` is asked for every agent the load changes (:func:`_ask_for_agents`).
     """
     async with db.acquire() as conn, conn.transaction():
-        return await _load(conn, org_id, env, tree, ref, seed, base_sha, apply=True)
+        return await _load(
+            conn, org_id, env, tree, ref, seed, base_sha, apply=True, agent_right=agent_right
+        )
 
 
 async def _load(
@@ -265,6 +276,7 @@ async def _load(
     base_sha: str | None,
     *,
     apply: bool,
+    agent_right: AgentChangeRight | None = None,
 ) -> DeployReport:
     schema = org_schema(org_id, env)
     scope = PROJECTED if seed else PROJECTED - SEEDED_AT_CREATION
@@ -273,7 +285,38 @@ async def _load(
     # REQ-1557: a tree a fetch or a caller brought is text a member may have written, and this
     # load writes the model as a whole, which the write seam does not hold to a person.
     _refuse_brought(org_id, ref, incoming, current)
-    return await land(conn, org_id, env, incoming, current, ref, seed, base_sha, apply=apply)
+    return await land(
+        conn,
+        org_id,
+        env,
+        incoming,
+        current,
+        ref,
+        seed,
+        base_sha,
+        apply=apply,
+        agent_right=agent_right,
+    )
+
+
+def _ask_for_agents(
+    incoming: dict[str, dict[str, Any]],
+    current: dict[str, dict[str, Any]],
+    agent_right: AgentChangeRight | None,
+) -> None:  # REQ-2465
+    """Ask for the right to define each agent this load creates, changes or removes, in its domain;
+    one it moves, in both. A load that changes an agent and was handed nobody's right is a defect
+    of its caller, and writes nothing."""
+    for path in sorted(p for p in {*incoming, *current} if table_of(p) == "agents"):
+        sides = (current.get(path), incoming.get(path))
+        if sides[0] == sides[1]:
+            continue
+        if agent_right is None:
+            raise RuntimeError(
+                f"a load that changes {path!r} was not handed its caller's right to define agents"
+            )
+        domains = frozenset(side["domain_id"] for side in sides if side is not None)
+        agent_right(_name_of(path)[0], domains)
 
 
 def _refuse_brought(
@@ -313,6 +356,7 @@ async def land(
     base_sha: str | None,
     *,
     apply: bool,
+    agent_right: AgentChangeRight | None = None,
 ) -> DeployReport:
     """THE ONE WAY A MODEL IS WRITTEN INTO AN ENVIRONMENT (REQ-1548): validate ``incoming`` whole,
     report what it does to ``current``, and -- when ``apply`` -- make it the environment's model.
@@ -343,6 +387,7 @@ async def land(
         rows["tag_assignments"].extend(await _role_tags_here(conn, schema))
     if not apply:
         return DeployReport(env or "prod", ref, seed, delta, base_sha, conflicts)
+    _ask_for_agents(incoming, current, agent_right)
 
     # REQ-2190: the catalog's views apply a naming rule too, in PostgreSQL's regex engine.
     names = [row["table_name"] for row in rows.get("registered_tables", [])]

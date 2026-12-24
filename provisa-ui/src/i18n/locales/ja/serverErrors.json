@@ -1077,7 +1077,8 @@
       "database_unavailable": "コントロールプレーンに接続できません",
       "not_found": "{{name}} という名前のエージェントはありません",
       "invalid": "エージェントが無効です: {{reason}}",
-      "unknown_reference": "エージェントが存在しない項目 ({{kind}}) を指定しています: {{names}}"
+      "unknown_reference": "エージェントが存在しない項目 ({{kind}}) を指定しています: {{names}}",
+      "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です"
     },
     "column_rules": {
       "database_unavailable": "コントロールプレーンに接続できません",

@@ -14,12 +14,17 @@ It sits in one domain and is written only with ``agent_rw`` there. A role not gr
 no such agent; one that is granted it is offered what of its domains and commands it may itself use.
 It travels in a configuration and an environment's tree, carries tags, and what it names is kept: a
 rename moves the name in it, and a removal is refused naming it. An import shows its text first.
+
+It is offered to a person: an org's public visitor is refused as anyone not signed in is. A load
+into an environment that creates, changes or removes one asks ``agent_rw`` in its domain.
 """
 
 # Requirements: REQ-2465
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import types
 from typing import Any
 
@@ -29,20 +34,28 @@ from pydantic import ValidationError
 from sqlalchemy import delete, insert, select
 
 import provisa.api.app as appmod
-from provisa.api.admin import agents_admin, schema_mutation
+from provisa.api.admin import agents_admin, environments_router, schema_mutation
 from provisa.api.admin.schema_query import Query
 from provisa.api.admin.types import TagAssignmentInput
+from provisa.api.demo_sandbox import visitor_user_id
 from provisa.api.errors import ApiError
+from provisa.auth.models import public_visitor_id
+from provisa.core import env_approvals, env_repo
 from provisa.core.builtin_commands import shipped_kinds
+from provisa.core.env_deploy import deploy_tree
+from provisa.core.env_merge import merge_model
+from provisa.core.env_project import project
 from provisa.core.models import Agent, TagAssignment
 from provisa.core.repositories import agent as agent_repo
 from provisa.core.repositories import integrity
 from provisa.core.repositories import tag as tag_repo
 from provisa.core.repositories.integrity import ObjectRef
 from provisa.core.schema_org import agents, domains, roles, tag_assignments, tags, tracked_webhooks
+from provisa.security.rights import PUBLIC_ROLE
 from tests.unit import test_apply_writes_org_naming as apply_tests
 from tests.unit.test_admin_deletes_need_the_domain import plane  # noqa: F401
 from tests.unit.test_apply_writes_org_naming import db, runtime  # noqa: F401
+from tests.unit.test_library_tags_stay_with_their_environment import envs  # noqa: F401
 
 SCHEMA = "org_default"
 SHIPPED = sorted(shipped_kinds())[0]
@@ -62,6 +75,7 @@ ROLES = {
     },
     "table_editor": {"capabilities": ["table_registration"], "domain_access": ["*"]},
     "outsider": {"capabilities": ["command_execution"], "domain_access": ["*"]},
+    PUBLIC_ROLE: {"capabilities": ["query_development"], "domain_access": ["sales"]},
 }
 DESK: dict[str, Any] = {
     "domain_id": "sales",
@@ -76,10 +90,11 @@ DESK: dict[str, Any] = {
 }
 
 
-def _request(role_id: str) -> Any:
-    identity = types.SimpleNamespace(user_id="u1", roles=[role_id], acting_roles=[role_id])
+def _request(role_id: str, user_id: str = "u1") -> Any:
+    identity = types.SimpleNamespace(user_id=user_id, roles=[role_id], acting_roles=[role_id])
     return types.SimpleNamespace(
-        state=types.SimpleNamespace(identity=identity, active_org_id="acme", role=role_id)
+        headers={},
+        state=types.SimpleNamespace(identity=identity, active_org_id="acme", role=role_id),
     )
 
 
@@ -91,6 +106,11 @@ def _command(name: str, domain_id: str) -> dict[str, Any]:
     return {"name": name, "domain_id": domain_id, "visible_to": ["seller", "outsider"]}
 
 
+def _serve_roles(monkeypatch) -> None:
+    held = {k: {"id": k, **v, "own_domain_access": v["domain_access"]} for k, v in ROLES.items()}
+    monkeypatch.setattr(appmod.state, "roles", held, raising=False)
+
+
 @pytest.fixture
 async def org(plane, monkeypatch):  # noqa: F811
     """The plane's sales and finance domains and their commands, and the roles above."""
@@ -99,12 +119,7 @@ async def org(plane, monkeypatch):  # noqa: F811
         return None
 
     monkeypatch.setattr(schema_mutation, "_refresh_config_tags", _refresh)
-    monkeypatch.setattr(
-        appmod.state,
-        "roles",
-        {k: {"id": k, **v, "own_domain_access": v["domain_access"]} for k, v in ROLES.items()},
-        raising=False,
-    )
+    _serve_roles(monkeypatch)
     monkeypatch.setattr(
         appmod.state,
         "tracked_functions",
@@ -119,7 +134,7 @@ async def org(plane, monkeypatch):  # noqa: F811
         raising=False,
     )
     async with plane.acquire() as conn:
-        for role_id in ROLES:
+        for role_id in ROLES.keys() - {PUBLIC_ROLE}:  # the schema seeds that one
             await conn.execute_core(insert(roles).values(id=role_id, description=role_id))
     return plane
 
@@ -253,6 +268,33 @@ async def test_a_role_not_granted_it_does_not_see_it_and_is_refused_its_address(
             await agents_admin.get_agent(_request(role_id), "no_such")
         assert (ungranted.value.status_code, ungranted.value.code) == (404, "agents.not_found")
         assert absent.value.code == ungranted.value.code
+
+
+async def test_a_public_visitor_is_refused_though_its_role_is_granted_it(org):
+    await _save("sales_steward", roles=[PUBLIC_ROLE])
+    visitor = _request(PUBLIC_ROLE, public_visitor_id("acme"))
+    for asked in (
+        agents_admin.list_agents(visitor),
+        agents_admin.get_agent(visitor, "sales_desk"),
+        agents_admin.get_agent(visitor, "no_such"),
+    ):
+        with pytest.raises(ApiError) as refused:
+            await asked
+        assert (refused.value.status_code, refused.value.code) == (401, "auth.required")
+    # The same role held by a person who signed in.
+    [offer] = (await agents_admin.list_agents(_request(PUBLIC_ROLE)))["agents"]
+    assert offer["name"] == "sales_desk"
+
+
+@pytest.mark.parametrize(
+    "user_id", [visitor_user_id("acme"), "anonymous"], ids=["sandbox visitor", "no sign-in"]
+)
+async def test_a_sandbox_visitor_and_a_deployment_with_no_sign_in_are_offered_theirs(org, user_id):
+    await _save("sales_steward")
+    [offer] = (await agents_admin.list_agents(_request("seller", user_id)))["agents"]
+    assert offer["name"] == "sales_desk"
+    assert await agents_admin.get_agent(_request("seller", user_id), "sales_desk") == offer
+    assert await agents_admin.list_agents(_request("outsider", user_id)) == {"agents": []}
 
 
 async def test_a_granted_role_is_offered_only_what_it_may_itself_use(org):
@@ -413,7 +455,6 @@ async def test_a_configuration_carries_it_and_its_tags(control_plane, monkeypatc
 
 async def test_an_environments_tree_carries_it_and_a_deploy_reads_it_back(org):
     from provisa.core.env_deploy import DeployError, _decompose, _existing_ids, _roles_after
-    from provisa.core.env_project import project
 
     await _save("sales_steward")
     async with org.acquire() as conn:
@@ -441,8 +482,6 @@ async def test_a_promoted_agent_is_the_same_in_the_target_and_undone_with_it(
     """A deploy of the source's tree gives the target the agent and its tag as they were; a deploy
     of the tree it held before, which is what an undo loads, takes them away again."""
     from provisa.core.config_loader import apply_config, parse_config_dict
-    from provisa.core.env_deploy import deploy_tree
-    from provisa.core.env_project import project
     from tests.unit.test_column_rules_in_config import _store
 
     raw = _config()
@@ -454,16 +493,228 @@ async def test_a_promoted_agent_is_the_same_in_the_target_and_undone_with_it(
         held = await agent_repo.get(conn, "sales_desk")
         promoted = await project(conn, SCHEMA)
     target = control_plane.org()
+    _serve_roles(monkeypatch)
+    right = agents_admin.agent_change_right(_request("sales_steward"))
     for tree, agent, tagged in (
         (before, None, []),
         (promoted, held, ["agent:sales_desk"]),
         (before, None, []),
     ):
-        await deploy_tree(target, "default", None, tree, ref="test")
+        await deploy_tree(target, "default", None, tree, ref="test", agent_right=right)
         async with target.acquire() as conn:
             assert await agent_repo.get(conn, "sales_desk") == agent
             keys = await conn.execute_core(select(tag_assignments.c.object_key))
             assert [k for (k,) in keys.fetchall()] == tagged
+
+
+async def _load_model(store, monkeypatch, **changed: Any) -> dict[str, dict[str, Any]]:
+    """``store`` holds the configuration, its agent and tags as ``changed`` says; its tree."""
+    from provisa.core.config_loader import apply_config, parse_config_dict
+
+    schema = store.search_path
+    async with _unbound_secrets(monkeypatch), store.acquire() as conn:
+        await apply_config(parse_config_dict({**_config(), "tag_assignments": [], **changed}), conn)
+        return await project(conn, schema)
+
+
+@contextlib.asynccontextmanager
+async def _unbound_secrets(monkeypatch):
+    from provisa.core import secrets_providers, secrets_store
+
+    @contextlib.asynccontextmanager
+    async def _unbound():
+        yield
+
+    monkeypatch.setattr(secrets_providers, "_many_organisations", lambda: False)
+    monkeypatch.setattr(secrets_store, "bound_to_request_org", _unbound)
+    yield
+
+
+def _refuses(refused: Any) -> None:
+    assert (refused.value.status_code, refused.value.code) == (403, "agents.change_not_permitted")
+    assert refused.value.params["name"] == "sales_desk"
+    assert "sales_desk" in str(refused.value)
+
+
+async def test_a_load_that_changes_one_asks_agent_rw_in_its_domain(control_plane, monkeypatch):
+    """Created, changed, moved and removed by a deploy, which is what an undo and a pull are."""
+    _serve_roles(monkeypatch)
+    store = control_plane.org()
+    [desk] = _config()["agents"]
+    absent = await _load_model(store, monkeypatch, agents=[])
+    held = await _load_model(store, monkeypatch)
+    path = "agents/sales_desk.yaml"
+    edited = {**held, path: {**held[path], "instructions": "Answer in dollars."}}
+    moved = {**held, path: {**held[path], "domain_id": "finance", "other_domains": []}}
+    assert held[path]["instructions"] == desk["instructions"]
+
+    async def _deploy(tree: dict, role_id: str | None) -> None:
+        right = None if role_id is None else agents_admin.agent_change_right(_request(role_id))
+        await deploy_tree(
+            store, "default", None, copy.deepcopy(tree), ref="test", agent_right=right
+        )
+
+    for tree, refused_to, allowed_to in (
+        (edited, ("finance_steward", "table_editor"), "sales_steward"),
+        (absent, ("finance_steward", "table_editor"), "sales_steward"),
+        (held, ("finance_steward", "table_editor"), "sales_steward"),
+        # Moved: the domain it leaves and the one it joins.
+        (moved, ("finance_steward", "sales_steward"), "steward"),
+    ):
+        before = await _held(store)
+        for role_id in refused_to:
+            with pytest.raises(ApiError) as refused:
+                await _deploy(tree, role_id)
+            _refuses(refused)
+        # A caller that hands over nobody's right writes nothing either.
+        with pytest.raises(RuntimeError, match="sales_desk"):
+            await _deploy(tree, None)
+        assert await _held(store) == before
+        await _deploy(tree, allowed_to)
+        assert await _held(store) != before
+        # As it stands now, the same tree changes no agent and asks nothing.
+        await _deploy(tree, "table_editor")
+        await _deploy(tree, None)
+
+
+async def test_a_merge_that_changes_one_asks_agent_rw_in_its_domain(envs, monkeypatch):  # noqa: F811
+    _serve_roles(monkeypatch)
+    prod, dev = envs
+    await _load_model(prod, monkeypatch, agents=[])
+    await _load_model(dev, monkeypatch)
+
+    async def _merge(role_id: str, source: str | None, target: str | None) -> None:
+        right = agents_admin.agent_change_right(_request(role_id))
+        await merge_model(prod, "default", source, target, removals=True, agent_right=right)
+
+    # Into prod it creates the agent; from prod, emptied again, it removes dev's.
+    with pytest.raises(ApiError) as refused:
+        await _merge("finance_steward", "dev", None)
+    _refuses(refused)
+    assert await _held(prod) is None
+    await _merge("sales_steward", "dev", None)
+    assert await _held(prod) == await _held(dev)
+    async with prod.acquire() as conn:
+        await agent_repo.delete(conn, "sales_desk")
+    with pytest.raises(ApiError) as refused:
+        await _merge("finance_steward", None, "dev")
+    _refuses(refused)
+    assert await _held(dev) is not None
+    await _merge("sales_steward", None, "dev")
+    assert await _held(dev) is None
+
+
+async def test_approving_a_merge_that_changes_one_asks_the_approver(
+    control_plane,
+    envs,  # noqa: F811
+    monkeypatch,
+):
+    """The approval is the write (REQ-1504): one the approver may not make leaves it waiting."""
+    _serve_roles(monkeypatch)
+    prod, dev = envs
+    await _load_model(prod, monkeypatch, agents=[])
+    await _load_model(dev, monkeypatch)
+    platform = control_plane.platform
+    asked = await env_approvals.request_merge(
+        platform, prod, "default", source_env="dev", target_env="prod", requested_by="dev"
+    )
+
+    async def _approve(role_id: str) -> dict:
+        return await env_approvals.decide(
+            platform,
+            prod,
+            "default",
+            asked["id"],
+            approve=True,
+            decided_by="reviewer",
+            agent_right=agents_admin.agent_change_right(_request(role_id)),
+        )
+
+    with pytest.raises(ApiError) as refused:
+        await _approve("finance_steward")
+    _refuses(refused)
+    waiting = await env_approvals.get_request(platform, "default", asked["id"])
+    assert waiting is not None and waiting["state"] == env_approvals.REQUESTED
+    assert await _held(prod) is None
+    assert (await _approve("sales_steward"))["state"] == env_approvals.APPLIED
+    assert await _held(prod) is not None
+
+
+class _Applied(Exception):
+    """The apply was reached and its caller held the right."""
+
+
+@pytest.mark.parametrize("door", ["deploy", "undo", "redo", "pull", "merge", "approve"])
+async def test_every_door_of_a_load_hands_over_its_callers_right(monkeypatch, door):
+    er = environments_router
+    _serve_roles(monkeypatch)
+    row = {"deployed_sha": "b" * 40, "redo_sha": "c" * 40, "origin_sha": None}
+    waiting = {
+        "source_env": "dev",
+        "target_env": "prod",
+        "source_ref": None,
+        "retire_source": False,
+    }
+
+    def _answers(value: Any) -> Any:
+        async def _answer(*_args: Any, **_kwargs: Any) -> Any:
+            return value
+
+        return _answer
+
+    async def _apply(*_args: Any, agent_right: Any, **_kwargs: Any) -> None:
+        agent_right("sales_desk", frozenset({"sales"}))
+        raise _Applied
+
+    for name, value in (
+        ("_guard", "u1"),
+        ("_guard_within", "u1"),
+        ("_confined", None),
+        ("_known", row),
+        ("_member_count", 1),
+        ("_remote_of", "https://git.example/acme.git"),
+        ("_remotely", None),
+        ("_request_or_404", waiting),
+    ):
+        monkeypatch.setattr(er, name, _answers(value))
+    monkeypatch.setattr(er, "_admin_pool", lambda: "platform")
+    for name in ("deploy_tree", "merge_model"):
+        monkeypatch.setattr(er, name, _apply)
+    monkeypatch.setattr(env_approvals, "decide", _apply)
+    monkeypatch.setattr(env_approvals, "is_protected", _answers(False))
+    monkeypatch.setattr("provisa.api.admin.orgs_router._org_model_db", _answers("model"))
+    synced = {"local": "b" * 40, "remote": "d" * 40, "behind": 1, "diverged": False}
+    for name, value in (
+        ("resolve_sha", "a" * 40),
+        ("files_at", {}),
+        ("parent_of", "a" * 40),
+        ("step_toward", "c" * 40),
+        ("merge_base", "b" * 40),
+        ("sync_state", synced),
+    ):
+        monkeypatch.setattr(env_repo, name, lambda *_a, _value=value: _value)
+
+    async def _through(role_id: str) -> None:
+        request = _request(role_id)
+        if door == "deploy":
+            await er.deploy_into_environment(request, "acme", "dev", er.DeployBody(ref="dev"))
+        elif door == "undo":
+            await er.undo_environment(request, "acme", "dev")
+        elif door == "redo":
+            await er.redo_environment(request, "acme", "dev")
+        elif door == "pull":
+            await er.pull_environment(request, "acme", "dev")
+        elif door == "merge":
+            body = er.MergeBody(from_env="dev", message="done")
+            await er.merge_into_environment(request, "acme", "prod", body)
+        else:
+            await er.decide_merge_request(request, "acme", 7, er.DecideBody(approve=True))
+
+    with pytest.raises(ApiError) as refused:
+        await _through("finance_steward")
+    _refuses(refused)
+    with pytest.raises(_Applied):
+        await _through("sales_steward")
 
 
 async def test_rebuilding_a_model_from_its_configuration_takes_the_agents_first(org):

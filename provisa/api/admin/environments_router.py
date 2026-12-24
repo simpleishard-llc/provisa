@@ -74,6 +74,7 @@ from provisa.core.env_store import (
 from provisa.core.environments import PROD, EnvironmentNameError, EnvironmentNameTaken
 from provisa.core.schema_admin import user_org_memberships, user_profiles
 from provisa.api.admin._platform_guard import require_deployment_settings
+from provisa.api.admin.agents_admin import agent_change_right
 
 log = logging.getLogger(__name__)
 
@@ -943,10 +944,20 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
         # REQ-1548: the landing half of a merge is the ONE apply. ``merge_model`` decides what the
         # target's model becomes and hands that tree to the same validation and the same write a
         # deploy goes through; a row new to the target arrives unbound (REQ-1942).
-        run = plan_merge if body.dry_run else merge_model
-        report = await run(
-            db, org_id, body.from_env, name, removals=body.removals, selection=body.selection
-        )
+        if body.dry_run:
+            report = await plan_merge(
+                db, org_id, body.from_env, name, removals=body.removals, selection=body.selection
+            )
+        else:
+            report = await merge_model(
+                db,
+                org_id,
+                body.from_env,
+                name,
+                removals=body.removals,
+                selection=body.selection,
+                agent_right=agent_change_right(request),
+            )
     except (MergeSelectionError, DeployError) as exc:
         raise _unmergeable(org_id, name, body.from_env, exc) from exc
     retired = None
@@ -1230,8 +1241,12 @@ async def deploy_into_environment(
             )
             if proposed is not None:
                 return proposed
-        run = plan_deploy if body.dry_run else deploy_tree
-        report = await run(db, org_id, name, tree, ref=sha)
+        if body.dry_run:
+            report = await plan_deploy(db, org_id, name, tree, ref=sha)
+        else:
+            report = await deploy_tree(
+                db, org_id, name, tree, ref=sha, agent_right=agent_change_right(request)
+            )
     except DeployError as exc:
         # REQ-1496: a tree that does not hold is refused WHOLE. Nothing partial has landed -- the
         # decomposition raises before a statement is issued -- so the environment is untouched.
@@ -1373,7 +1388,9 @@ async def _move(
         )
         if proposed is not None:
             return proposed
-        report = await deploy_tree(db, org_id, name, tree, ref=target)
+        report = await deploy_tree(
+            db, org_id, name, tree, ref=target, agent_right=agent_change_right(request)
+        )
     except DeployError as exc:
         raise ApiError(
             422,
@@ -1505,6 +1522,7 @@ async def _decide_merge_request(
             approve=body.approve,
             decided_by=actor or "anonymous",
             note=body.note,
+            agent_right=agent_change_right(request),
         )
     except env_approvals.MergeRequestError as exc:
         raise ApiError(
@@ -2135,7 +2153,15 @@ async def pull_environment(request: Request, org_id: str, name: str) -> dict:
         )
         if proposed is not None:
             return {**proposed, "sync": state}
-        report = await deploy_tree(db, org_id, name, tree, ref=sha, base_sha=base_sha)
+        report = await deploy_tree(
+            db,
+            org_id,
+            name,
+            tree,
+            ref=sha,
+            base_sha=base_sha,
+            agent_right=agent_change_right(request),
+        )
     except DeployError as exc:
         raise ApiError(
             422,

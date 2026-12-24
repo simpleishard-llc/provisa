@@ -23,7 +23,12 @@ What their owners define, for a holder of ``agent_rw`` in the agent's domain:
 * ``PUT    /admin/agent-definitions/{name}`` -- create the agent, or replace its definition.
 * ``DELETE /admin/agent-definitions/{name}``
 
+An agent is offered to a signed-in person, since it acts for whoever starts it. An org's public
+visitor is refused as anyone not signed in is; a deployment with no sign-in answers its one caller.
+
 A grant to use an agent gives no right to data, and the right to define one gives no use of it.
+An environment deploy, merge or undo that changes an agent asks for ``agent_rw`` too
+(:func:`agent_change_right`).
 """
 
 # Requirements: REQ-2465
@@ -43,7 +48,9 @@ from provisa.api.admin.capabilities import (
     acting_role_of_request,
     allowed_domains_request,
     require_capability_request,
+    require_person,
     require_right_in_domains_request,
+    right_domain_refusal,
     right_reach,
 )
 from provisa.api.errors import ApiError
@@ -52,6 +59,7 @@ from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
+    from provisa.core.env_deploy import AgentChangeRight
     from provisa.core.models import ProvisaConfig
 
 router = APIRouter(prefix="/admin", tags=["admin", "agents"])
@@ -117,10 +125,17 @@ def _reach(request: Request) -> Reach:
     )
 
 
+def _require_user(request: Request) -> None:
+    """An agent is offered to a person. ``anonymous`` is the one caller of a deployment with no
+    sign-in; the auth middleware binds it nowhere else."""
+    require_person(request, "auth.required", "Authentication required", unsecured="anonymous")
+
+
 @router.get("/agents")
 async def list_agents(request: Request) -> dict:
     from provisa.core.repositories import agent as agent_repo
 
+    _require_user(request)
     reach = _reach(request)
     async with _db().acquire() as conn:
         held = await agent_repo.list_all(conn)
@@ -131,6 +146,7 @@ async def list_agents(request: Request) -> dict:
 async def get_agent(request: Request, name: str) -> dict:
     from provisa.core.repositories import agent as agent_repo
 
+    _require_user(request)
     async with _db().acquire() as conn:
         held = await agent_repo.get(conn, name)
     offer = None if held is None else offered(held, _reach(request))
@@ -226,3 +242,25 @@ async def require_agents_importable(
             touched |= {agent.domain_id} | (set() if held is None else {held["domain_id"]})
     if touched:
         require_right_in_domains_request(request, AGENT_RW, touched)
+
+
+def agent_change_right(request: Request) -> "AgentChangeRight":
+    """What a load into an environment asks of ``request``'s caller for each agent it creates,
+    changes or removes: ``agent_rw`` in the agent's domain, as saving it does. Refused naming it."""
+    from provisa.api.app import state
+
+    identity = getattr(request.state, "identity", None)
+
+    def _ask(name: str, domains: frozenset[str]) -> None:
+        refusal = right_domain_refusal(identity, state, AGENT_RW, domains)
+        if refusal is not None:
+            raise ApiError(
+                403,
+                "agents.change_not_permitted",
+                f"This would change the agent {name!r}: {refusal}",
+                name=name,
+                right=AGENT_RW,
+                domains=", ".join(sorted(domains)),
+            )
+
+    return _ask

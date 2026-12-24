@@ -1077,7 +1077,8 @@
       "database_unavailable": "Il control plane non è raggiungibile",
       "not_found": "Nessun agente di nome {{name}}",
       "invalid": "L'agente non è valido: {{reason}}",
-      "unknown_reference": "L'agente nomina un elemento ({{kind}}) che non esiste: {{names}}"
+      "unknown_reference": "L'agente nomina un elemento ({{kind}}) che non esiste: {{names}}",
+      "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}"
     },
     "column_rules": {
       "database_unavailable": "Il control plane non è raggiungibile",
