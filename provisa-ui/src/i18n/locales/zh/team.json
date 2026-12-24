@@ -97,6 +97,10 @@
     "accessTab": "访问",
     "filterPlaceholder": "筛选成员",
     "inviteButton": "邀请",
-    "closeInvite": "关闭邀请表单"
+    "closeInvite": "关闭邀请表单",
+    "gitId": {
+      "label": "Git 托管平台用户名",
+      "hint": "其在 GitHub 或 GitLab 上的用户名，其负责的域的审查会在该平台上请求。"
+    }
   }
 }

@@ -83,6 +83,25 @@ export interface GlossaryTermSummary {
   retire_on: string | null;
 }
 
+/** A table or a column of it (``column_name`` null for the table itself) a term is grounded to. */
+export interface GroundedTo {
+  table_id: number;
+  table_name: string;
+  alias: string | null;
+  domain_id: string;
+  column_name: string | null;
+  column_alias: string | null;
+}
+
+/** REQ-2277 (amended 2026-12-23): a term as the term list reads it, every column in one request. */
+export interface ListedGlossaryTerm extends GlossaryTermSummary {
+  /** The first table or column the term is grounded to that the caller is served; null where it has
+   * none of its own (it may still be grounded through other terms, REQ-1387). */
+  grounded_to: GroundedTo | null;
+  /** The relationships it is on, either end, as its detail lists them (rejected ones left out). */
+  relationships: number;
+}
+
 export interface GlossaryRef {
   table_id: number;
   column_name: string;
@@ -191,7 +210,7 @@ export async function listGlossaryTerms(
   q: string,
   includeDeprecated: boolean,
   domains: string[] | null = null,
-): Promise<GlossaryTermSummary[]> {
+): Promise<ListedGlossaryTerm[]> {
   const params = new URLSearchParams({ include_deprecated: String(includeDeprecated) });
   if (q) params.set("q", q);
   if (domains) for (const d of domains) params.append("domains", d);

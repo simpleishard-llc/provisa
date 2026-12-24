@@ -466,7 +466,7 @@
       },
       "endpoint": {
         "label": "Endpoint de télémétrie",
-        "help": "La destination des traces et des métriques."
+        "help": "La destination des traces, des métriques et des journaux. Si elle n'est pas définie, les traces sont conservées dans des fichiers Parquet sur ce serveur, et les métriques et les journaux ne sont pas envoyés."
       },
       "protocol": {
         "label": "Protocole de télémétrie",
@@ -666,49 +666,49 @@
       "cloudops": {
         "bundle_dir": {
           "label": "Dossier du paquet serveur Cloud Inventory",
-          "help": "Un dossier contenant un paquet serveur Cloud Inventory construit pour cet hôte, avec son lanceur sous bin/. Vide, la version épinglée est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
+          "help": "Un dossier contenant un paquet serveur Cloud Inventory construit pour cet hôte, avec son lanceur sous bin/. Vide, la version fixée par Provisa est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
         }
       },
       "file": {
         "bundle_dir": {
           "label": "Dossier du paquet serveur File Crawler",
-          "help": "Un dossier contenant un paquet serveur File Crawler construit pour cet hôte, avec son lanceur sous bin/. Vide, la version épinglée est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
+          "help": "Un dossier contenant un paquet serveur File Crawler construit pour cet hôte, avec son lanceur sous bin/. Vide, la version fixée par Provisa est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
         }
       },
       "govdata": {
         "bundle_dir": {
           "label": "Dossier du paquet serveur AskAmerica",
-          "help": "Un dossier contenant un paquet serveur AskAmerica construit pour cet hôte, avec son lanceur sous bin/. Vide, la version épinglée est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
+          "help": "Un dossier contenant un paquet serveur AskAmerica construit pour cet hôte, avec son lanceur sous bin/. Vide, la version fixée par Provisa est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
         }
       },
       "jira": {
         "bundle_dir": {
           "label": "Dossier du paquet serveur Jira",
-          "help": "Un dossier contenant un paquet serveur Jira construit pour cet hôte, avec son lanceur sous bin/. Vide, la version épinglée est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
+          "help": "Un dossier contenant un paquet serveur Jira construit pour cet hôte, avec son lanceur sous bin/. Vide, la version fixée par Provisa est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
         }
       },
       "salesforce": {
         "bundle_dir": {
           "label": "Dossier du paquet serveur Salesforce",
-          "help": "Un dossier contenant un paquet serveur Salesforce construit pour cet hôte, avec son lanceur sous bin/. Vide, la version épinglée est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
+          "help": "Un dossier contenant un paquet serveur Salesforce construit pour cet hôte, avec son lanceur sous bin/. Vide, la version fixée par Provisa est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
         }
       },
       "servicenow": {
         "bundle_dir": {
           "label": "Dossier du paquet serveur ServiceNow",
-          "help": "Un dossier contenant un paquet serveur ServiceNow construit pour cet hôte, avec son lanceur sous bin/. Vide, la version épinglée est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
+          "help": "Un dossier contenant un paquet serveur ServiceNow construit pour cet hôte, avec son lanceur sous bin/. Vide, la version fixée par Provisa est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
         }
       },
       "sharepoint": {
         "bundle_dir": {
           "label": "Dossier du paquet serveur SharePoint",
-          "help": "Un dossier contenant un paquet serveur SharePoint construit pour cet hôte, avec son lanceur sous bin/. Vide, la version épinglée est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
+          "help": "Un dossier contenant un paquet serveur SharePoint construit pour cet hôte, avec son lanceur sous bin/. Vide, la version fixée par Provisa est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
         }
       },
       "splunk": {
         "bundle_dir": {
           "label": "Dossier du paquet serveur Splunk",
-          "help": "Un dossier contenant un paquet serveur Splunk construit pour cet hôte, avec son lanceur sous bin/. Vide, la version épinglée est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
+          "help": "Un dossier contenant un paquet serveur Splunk construit pour cet hôte, avec son lanceur sous bin/. Vide, la version fixée par Provisa est utilisée. Un dossier sans lanceur empêche le serveur de démarrer et nomme ce paramètre."
         }
       }
     },

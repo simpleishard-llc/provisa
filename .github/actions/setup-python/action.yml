@@ -29,6 +29,9 @@ runs:
       uses: astral-sh/setup-uv@v6
       with:
         version: "0.13.9"
+        # setup-uv caches on GitHub's runners unless told otherwise. A run on a tag restores and
+        # saves none, here and below: no other ref can read a tag's entry.
+        save-cache: ${{ github.ref_type != 'tag' }}
 
     - name: Install uv (cached)
       id: uv-cached
@@ -38,6 +41,7 @@ runs:
         version: "0.13.9"
         enable-cache: true
         cache-dependency-glob: uv.lock
+        save-cache: ${{ github.ref_type != 'tag' }}
 
     - name: Name the uv install failure
       if: failure() && (steps.uv.outcome == 'failure' || steps.uv-cached.outcome == 'failure')
@@ -62,9 +66,10 @@ runs:
         fi
 
     # REQ-294: the runtime never installs a DuckDB extension, so a checkout stages them first.
-    - name: Cache DuckDB extensions
+    - name: Restore DuckDB extensions
+      id: duckdb-ext
       if: inputs.sync == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: ~/.duckdb/extensions
         key: duckdb-ext-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock') }}
@@ -78,3 +83,10 @@ runs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
       run: uv run --no-sync python scripts/stage_duckdb_extensions.py
+
+    - name: Cache DuckDB extensions
+      if: github.ref_type != 'tag' && inputs.sync == 'true' && steps.duckdb-ext.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.duckdb/extensions
+        key: duckdb-ext-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock') }}

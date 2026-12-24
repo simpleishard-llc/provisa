@@ -19,13 +19,18 @@ export type TermOption = { value: string; label: string; name: string; domains: 
 
 /** ``shown`` as picker options, each labelled as it reads among ``shown``. */
 export function termOptions(shown: Named[]): TermOption[] {
+  const count = new Map<string, number>();
+  for (const term of shown) count.set(term.name, (count.get(term.name) ?? 0) + 1);
   return shown.map((term) => ({
     value: String(term.id),
-    label: termLabel(term, shown),
+    label: count.get(term.name) === 1 ? term.name : labelWithDomains(term),
     name: term.name,
     domains: term.domains,
   }));
 }
+
+const labelWithDomains = (term: Named): string =>
+  `${term.name} (${term.domains.length > 0 ? term.domains.join(", ") : "—"})`;
 
 /** A term's domains as the ontology schema states them, ``|a|b|``. */
 export function pipedDomains(piped: string | null | undefined): string[] {
@@ -35,6 +40,5 @@ export function pipedDomains(piped: string | null | undefined): string[] {
 /** ``term``'s name, followed by its domains when another of ``terms`` shares the name. */
 export function termLabel(term: Named, terms: Named[]): string {
   const shared = terms.some((o) => o.id !== term.id && o.name === term.name);
-  if (!shared) return term.name;
-  return `${term.name} (${term.domains.length > 0 ? term.domains.join(", ") : "—"})`;
+  return shared ? labelWithDomains(term) : term.name;
 }

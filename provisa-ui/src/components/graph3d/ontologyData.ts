@@ -739,8 +739,7 @@ export interface TermEdgeRow {
   fromTermId: number;
   toTermId: number;
   relType: string;
-  /** REQ-2281 rule 3 (amended 2026-12-03): a PART_OF or RELATED_TO edge's optional entity edge
-   * name, which the entity map labels it by. */
+  /** A PART_OF or RELATED_TO edge's optional name in the glossary. */
   alias?: string | null;
 }
 

@@ -1022,8 +1022,8 @@ async def ensure_resident(
             return True
         node = _node(table)
         key_ = (source.id, table.schema_name, table.table_name)
-        # A standing replica that can no longer answer the model (convergence found a column
-        # added or retyped) is one never built, until a build of the model's definition lands.
+        # A standing replica that can no longer answer the model (a column was added or
+        # retyped) is one never built, until a build of the model's definition lands.
         state_ = _freshness_state(record, _store()) if view.serves(org_id, key_, record) else None
         is_stale = is_stale_of(
             [source], {source.id: [table]}, {node: state_}, time.time(), reader_role=reader_role
@@ -1195,6 +1195,8 @@ async def ensure_resident(
             require_landing_ttl(t, source)
         for t in tables:
             key = (source.id, t.schema_name, t.table_name)
+            # Before the replica is judged: whether its copy fits is judged by this read's model.
+            view.model_declares(org_id, key, t, platform=backend.dialect, stamp=state.model_stamp)
             rule = replica_rule(source, t, reader_role)
             if source.freshness_gate:
                 facts_decide = False  # judged by its own predicate, on every read (REQ-860)
@@ -1328,7 +1330,10 @@ async def ensure_resident(
                     view.read(org_id, key, record)
                     if record is not None and record.build_state == replica_state.FAILED:
                         raise replica_state.ReplicaBuildFailed(".".join(key), record.last_error)
-                    if _stale(source, t, record) and not _landed_since(record, asked_at):
+                    # A landing answers the read whatever its TTL, but not one that lacks what the
+                    # model asks: a build that began before the node running it loaded the model.
+                    landed = _landed_since(record, asked_at) and view.serves(org_id, key, record)
+                    if _stale(source, t, record) and not landed:
                         if not _build_coming(record) and not never_expires(t, source):
                             # The build this read joined landed before the read began (its
                             # copy of the record was a moment old): none is coming, so it asks.

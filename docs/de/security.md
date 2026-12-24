@@ -448,7 +448,63 @@ Eine Zeile hält `tenant_id` (die Organisation), `user_id`, `role_id`, einen SHA
 
 Das Log ist in der Datenbank selbst nur anhängbar: PostgreSQL-Regeln machen `DELETE` und `UPDATE` auf `query_audit_log` wirkungslos. Zwei Indizes, `(tenant_id, logged_at)` und `(user_id, logged_at)`, halten organisationsweite und benutzerbezogene Compliance-Abfragen über einen Zeitraum schnell.
 
-Zeilen bleiben dauerhaft erhalten. Provisa hat keine Aufbewahrungseinstellung und bereinigt das Log nie, und da `DELETE` nichts bewirkt, heißt alte Zeilen entfernen, dass ein Betreiber die Daten der Tabelle außerhalb von Provisa löscht oder archiviert.
+### Wenn ein Datensatz nicht gespeichert werden kann {: #when-a-record-cannot-be-saved }
+
+Die Einstellung `audit.failure_level` legt fest, was eine Anweisung tut, wenn ihr Audit-Datensatz nicht gespeichert werden kann. Sie steht auf der Einstellungsseite in der Karte „Sicherheit“, in der Einstellungs-API und in der Konfigurationsdatei als `audit.failure_level` (`PROVISA_AUDIT_FAILURE_LEVEL` in der Umgebung). Nur ein Plattform-Administrator kann sie ändern. Jede dort vorgenommene Änderung wird im administrativen Protokoll festgehalten, ebenso eine Änderung der Stufe, die aus dem Sicherheitsmodus oder aus einer hochgeladenen Konfiguration stammt.
+
+| | Bestmöglich (Standard) | Garantiert |
+|---|---|---|
+| Wann der Datensatz entsteht | Wenn die Anweisung endet, im Arbeitsspeicher. Ein Hintergrund-Schreiber speichert ihn, meist innerhalb einer Zwanzigstelsekunde. | Bevor die Anweisung läuft. Wer, was und wann werden gespeichert, und die Anfrage wartet darauf. Das Ergebnis (Status, Zeilen, Dauer) folgt im Hintergrund. |
+| Der Audit-Speicher ist ausgefallen | Anweisungen laufen weiter. Bis zu 10.000 Datensätze des Logs jeder Organisation warten im Arbeitsspeicher jedes Workers, spätere werden verworfen und gezählt. | Anweisungen werden sofort mit dem Fehler `query.audit_unavailable` abgewiesen. Sie laufen wieder, sobald der Speicher zurück ist. |
+| Wie Sie davon erfahren | Ein Fehler im Log des Servers, die Metrik `provisa.audit.records_dropped` und eine Warnung in `/health` und in der Admin-Übersicht. Ist der Speicher zurück, erhält das Log einen Lückeneintrag: wann die Lücke begann und endete und wie viele Datensätze fehlen. | Ein Fehler im Log des Servers, die Metrik `provisa.audit.statements_refused` und eine Warnung in `/health` und in der Admin-Übersicht. |
+| Ein Server wird geordnet gestoppt oder neu gestartet | Provisa schreibt zuerst, was im Arbeitsspeicher liegt. Ist der Speicher noch ausgefallen, werden die Zahl der fehlenden Datensätze und alle nicht gespeicherten Ablehnungen im Datenordner des Servers aufbewahrt. Sie werden nach dem Neustart geschrieben, sobald die Organisation in Gebrauch ist. | Dasselbe, für Ergebnisse, die nicht gespeichert werden konnten. Der Start einer Anweisung, die gelaufen ist, wartet nie im Arbeitsspeicher. |
+| Ein Serverprozess wird abgebrochen | Die Datensätze, die noch im Arbeitsspeicher liegen, gehen verloren, ebenso seine Zählung der verworfenen Datensätze. Kein Lückeneintrag weist darauf hin. | Jede Anweisung, die gelaufen ist, steht im Log. Eine, deren Ergebnis nicht gespeichert wurde, zeigt „Ergebnis unbekannt“. |
+
+Beide Stufen erfassen Lesezugriffe, Schreibzugriffe, jede Anweisung einer Anfrage, die mehrere enthält, und Antworten aus dem Cache, auf jedem Protokoll.
+
+„Garantiert“ fügt jeder Anweisung die Zeit eines Commits hinzu. Anweisungen, die gleichzeitig eintreffen, teilen sich einen Commit. Wenn der Speicher hängt, statt einen Fehler zu melden, warten die ersten Anweisungen bis zu 6 Sekunden, bevor sie abgewiesen werden, und spätere werden sofort abgewiesen. Provisa fragt einen ausgefallenen Speicher einmal pro Sekunde, ob er wieder Datensätze annimmt, und die Warnung verschwindet, sobald er es tut. Der Speicher jeder Organisation wird für sich beurteilt, sodass ein hängender nur die Anweisungen seiner eigenen Organisation abweist. Ergebnisse, Ablehnungen und Lückeneinträge sind auf dieselbe Weise getrennt: Das Log jeder Organisation hat seine eigene Warteschlange und seinen eigenen Hintergrund-Schreiber. Ein Aufruf an einen Speicher, der nie antwortet, wird nach 30 Sekunden samt seiner Verbindung beendet und erneut versucht. Wurde er während des Commits beendet, fragt Provisa den Speicher zuerst, ob der Commit erfolgt ist, sodass kein Datensatz doppelt gespeichert wird. Bis der Speicher diesen Commit beendet hat, wird nichts Weiteres in dieses Log geschrieben.
+
+Gespeichert heißt: per Commit in der Datenbank festgeschrieben, die das Audit-Log der Organisation hält. Ein festgeschriebener Datensatz ist so dauerhaft, wie diese Datenbank eingerichtet ist: Ein PostgreSQL-Server mit ausgeschaltetem `synchronous_commit` oder ein Replikat, das hochgestuft wurde, bevor es den Commit hatte, kann ihn verlieren.
+
+Bei „Garantiert“ hält das Log eine Anweisung in zwei Zeilen mit gemeinsamer ID: ihren Start in `query_audit_start` und ihr Ergebnis in `query_audit_log`. Keine der beiden Zeilen wird je geändert, das Log bleibt also nur anhängbar. Die Ops-Tabellen `query_audit_log` und `queries` verknüpfen sie für Sie. Ihre Spalte `outcome` zeigt `recorded` oder, für eine Anweisung, deren Ergebnis nicht im Log steht, `unknown`: Sie läuft noch, oder ihr Prozess endete vorher. Lückeneinträge stehen in der Ops-Tabelle `query_audit_gap`.
+
+Einige wenige Anweisungen können im Log stehen, ohne gelaufen zu sein. Gibt eine Anfrage auf, während ihr Start gespeichert wird, ist das Ergebnis die Abweisung mit Status 503. Gibt eine Anfrage vorher auf, enthält das Log keinen Start. Eine Anfrage kann auch zwischen ihrem Start und der Quelle scheitern. Ein solcher Start hat ein Ergebnis, wenn Provisa sagen konnte, wie er endete, und zeigt sonst `unknown`. Das gilt auch für einen Start, dessen Commit der Speicher nie bestätigt hat.
+
+Der Hochsicherheitsmodus bedeutet „Garantiert“. Die Stufe ist dort „Garantiert“, wenn keine gesetzt wurde, und ein ausdrückliches „Bestmöglich“ wird mit namentlicher Nennung abgewiesen. „Garantiert“ braucht ein eingeschaltetes Abfrage-Audit-Log, daher wird das Ausschalten von `audit.query_log` abgewiesen, solange die Stufe „Garantiert“ ist. Dieselbe Prüfung gilt auf jeder Seite und in einer hochgeladenen Konfiguration. Der Modus ändert sich bei einem Neustart und die Stufe sofort, sodass der Hochsicherheitsmodus dazwischen nie mit „Bestmöglich“ läuft. Das gilt auch in einer Flotte: Ein Server, der noch im Hochsicherheitsmodus läuft, bleibt bis zu seinem Neustart bei „Garantiert“, was auch immer seither gespeichert wurde. Um den Modus zu verlassen, wenn die Stufe auf „Garantiert“ gesetzt ist, ändern Sie den Modus, starten neu und senken dann die Stufe.
+
+Ablehnungen und das Engine-SQL, das ein Administrator ausführt, werden auf keiner der beiden Stufen verworfen. Solange die Warteschlange voll ist, wartet ihre Anfrage. Scheitert sie dann, wird der Datensatz im Lückeneintrag gezählt, sodass das Log sagt, dass etwas fehlt. Die noch im Arbeitsspeicher liegenden werden, wenn ein Server bei ausgefallenem Speicher stoppt, vollständig im Datenordner des Servers aufbewahrt und später ins Log geschrieben, sodass kein Lückeneintrag sie zählt. Bei „Garantiert“ wird das Engine-SQL eines Administrators wie jede andere Anweisung vor der Ausführung aufgezeichnet, und sein Ergebnis wartet auf nichts. Provisas Nutzungszählungen werden getrennt vom Log geführt. Können sie nicht gespeichert werden, hält das keine Anweisung auf.
+
+### Was ein stoppender Server aufbewahrt {: #what-a-stopping-server-keeps }
+
+Ein Server, der geordnet stoppt, während ein Audit-Speicher ausgefallen ist, bewahrt zwei Dinge im Ordner `audit-gaps` seines Datenordners auf: die Zahl der fehlenden Datensätze und die Ablehnungen, die er nicht speichern konnte. Eine Ablehnung wird als die Zeile aufbewahrt, die das Log enthalten würde. Ihr Text ist geschwärzt und mit demselben Schlüssel verschlüsselt wie der des Logs. Ein Deployment ohne Verschlüsselungsanbieter hält den Text dort unverschlüsselt, wie es auch sein Log tut. Die Dateien kann nur das Konto lesen, unter dem der Server läuft.
+
+Die Dateien werden geschrieben, sobald der Server zum Stoppen aufgefordert wird, vor jedem Schritt, der eine Datenbank braucht, und erneut, wenn sich die Datensätze ändern. Sie sind auch dann vollständig, wenn eine Datenbank ausgefallen ist oder hängt oder wenn eine offene Anfrage oder ein Abonnement das Stoppen aufhält, bis der Server abgebrochen wird.
+
+Während er auf offene Anfragen wartet, kann ein stoppender Server noch Anweisungen annehmen. Er hält nicht mehr ihrer Datensätze im Arbeitsspeicher als sonst: Anweisungen darüber hinaus werden als fehlend gezählt, und Ablehnungen warten auf Platz, wie sie es bei voller Warteschlange tun.
+
+Eine Ablehnung wird als fehlend gezählt, bis ihr Text verschlüsselt ist. Antwortet der Schlüsseldienst der Organisation nicht, bleibt die Ablehnung in der Zählung. Die Datensätze anderer Organisationen werden trotzdem aufbewahrt, und das Stoppen kommt dennoch zum Ende.
+
+Jeder Server, der denselben Ordner nutzt, holt die Dateien ab, beim Start und danach alle paar Sekunden. Eine Datei wird erst übernommen, wenn der Server, der sie geschrieben hat, beendet ist, und nur von einem Server. Kommt ein Speicher zurück, während Server laufen, ist kein Neustart nötig. Auch eine von einer älteren Version aufbewahrte Datei wird eingetragen, und eine von einer neueren Version aufbewahrte wartet auf einen Server dieser Version.
+
+`/health` und die Admin-Übersicht zeigen eine Warnung, wenn aufbewahrte Datensätze Aufmerksamkeit brauchen. Das Log des Servers nennt den Grund:
+
+- Der Ordner kann nicht gelesen werden, oder es kann nichts hineingeschrieben werden, weil er schreibgeschützt oder voll ist. Provisa versucht dies beim Start und danach alle paar Sekunden.
+- Eine Datei ist beschädigt, oder ihr Schreiben wurde abgebrochen. Sie wird umbenannt und endet dann auf `.damaged`. Die Warnung bleibt, bis Sie die Datei wegräumen.
+- Eine Datei gehört zu einer Organisation, die dieser Server nicht bedient. Sie wird eingetragen, wenn die Organisation das nächste Mal genutzt wird.
+
+Wurde das Konto einer Person entfernt, nachdem eine Datei aufbewahrt wurde, werden ihre Ablehnungen unter demselben `deleted-user-`-Token eingetragen wie ihre übrigen Datensätze.
+
+Ein Server, der während seines Stoppens abgebrochen wird, kann einen Lückeneintrag hinterlassen, der einige Datensätze zu viel zählt: jene, die nach der letzten Aufbewahrung der Zählung gespeichert wurden. Dasselbe gilt für einen Server, dessen letzten Commit der Speicher nie bestätigt hat. Eine Ablehnung wird selbst dann nur einmal eingetragen: Bevor ein Commit angefordert wird, nennt die Datei dessen Transaktion, und nichts aus der Datei wird eingetragen, bis der Speicher sie beendet hat. Ein Server, der abgebrochen wird, während er die Datei zum ersten Mal schreibt, hinterlässt eine abgeschnittene Datei, und was sie gezählt hätte, ist nicht bekannt.
+
+Unter Kubernetes verschwindet die eigene Festplatte eines Pods mit dem Pod. Das Helm-Chart legt den Ordner daher auf ein persistentes Volume (`provisa.auditGaps.volume`), das standardmäßig eingeschaltet ist, weil es das Abfrage-Audit-Log auch ist. Bei einem API-Replikat ist das Volume `ReadWriteOnce`, was jede Storage-Klasse bietet. Bei mehreren, dem Standard, ist es `ReadWriteMany` und braucht Speicher, der Dateisperren zwischen Knoten unterstützt, etwa NFSv4. Hat Ihr Cluster keine solche Storage-Klasse, geben Sie einen Claim an oder schalten Sie das Volume aus. Ist es ausgeschaltet, verliert ein Pod, der bei ausgefallenem Speicher ersetzt wird, die Zählung und die nicht gespeicherten Ablehnungen.
+
+Wird eine Organisation oder Umgebung gelöscht, werden Datensätze verworfen, die noch auf ihr Log warten. Das Log des Servers meldet das einmal je Server, mit der Anzahl.
+
+### Das Log aufbewahren {: #keeping-the-log }
+
+Zeilen bleiben dauerhaft erhalten. Provisa hat keine Aufbewahrungseinstellung und bereinigt das Log nie, und da `DELETE` nichts bewirkt, heißt alte Zeilen entfernen, dass ein Betreiber die Daten der Tabellen außerhalb von Provisa löscht oder archiviert.
+
+Das Log besteht aus zwei Tabellen, `query_audit_log` und `query_audit_start`. Bei „Garantiert“ hat jede Anweisung in beiden eine Zeile, das Log wächst also etwa doppelt so schnell. Archivieren Sie beide zusammen und ordnen Sie ihre Zeilen über `id` einander zu. Archivieren Sie nur `query_audit_log`, zeigt jede Anweisung, deren Start zurückbleibt, in den Berichten „Ergebnis unbekannt“.
 
 ## Schwärzung {: #redaction }
 

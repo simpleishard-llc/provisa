@@ -66,8 +66,9 @@ jobs:
       # script's (the script names the Maven image, whose release fixes the default plugin
       # versions), so the build does not resolve every plugin from Maven Central afresh: the
       # JDBC build that did got HTTP 429 (packaging dry run 48420799558).
-      - name: Maven repository cache
-        uses: actions/cache@v4
+      - name: Maven repository
+        id: maven
+        uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository
           key: maven-trino-functions-${{ hashFiles('trino-functions/pom.xml', 'scripts/build_trino_functions.sh') }}
@@ -87,6 +88,13 @@ jobs:
           phase: prime
           # The prime phase uploads the verified plugins as this run's `trino-plugins` artifact,
           # which package-plugins downloads. A second upload under that name here was a 409.
+
+      - name: Save the Maven repository
+        if: github.ref_type != 'tag' && steps.maven.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-trino-functions-${{ hashFiles('trino-functions/pom.xml', 'scripts/build_trino_functions.sh') }}
 
   package-plugins:
     name: Package Trino plugins tarball for release
@@ -219,7 +227,8 @@ jobs:
           load: true
           provenance: false
           cache-from: type=gha,scope=zaychik-image-arm64
-          cache-to: type=gha,scope=zaychik-image-arm64,mode=max
+          # A tag's entry is one no other ref can read: it saves none.
+          cache-to: ${{ github.ref_type != 'tag' && 'type=gha,scope=zaychik-image-arm64,mode=max' || '' }}
           tags: provisa/zaychik:local
 
       - name: Pull core images and build zaychik
@@ -394,7 +403,8 @@ jobs:
           load: true
           provenance: false
           cache-from: type=gha,scope=zaychik-image
-          cache-to: type=gha,scope=zaychik-image,mode=max
+          # A tag's entry is one no other ref can read: it saves none.
+          cache-to: ${{ github.ref_type != 'tag' && 'type=gha,scope=zaychik-image,mode=max' || '' }}
           tags: provisa/zaychik:local
 
       - name: Pull core images (amd64), build zaychik and provisa
@@ -581,6 +591,8 @@ jobs:
         uses: docker/setup-qemu-action@v3
         with:
           platforms: arm64
+          # It keeps its image in the Actions cache; a tag's entry no other ref can read.
+          cache-image: ${{ github.ref_type != 'tag' }}
 
       - name: Pull obs images
         run: |
@@ -623,6 +635,8 @@ jobs:
         uses: docker/setup-qemu-action@v3
         with:
           platforms: arm64
+          # It keeps its image in the Actions cache; a tag's entry no other ref can read.
+          cache-image: ${{ github.ref_type != 'tag' }}
 
       - name: Build demo images (all Python — no Java petstore)
         run: |

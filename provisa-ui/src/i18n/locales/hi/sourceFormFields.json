@@ -79,7 +79,7 @@
     "accessKey": "एक्सेस कुंजी",
     "sasToken": "SAS टोकन",
     "exasolTrustStoreDefault": "कोई नहीं (ट्रस्टस्टोर के विरुद्ध सत्यापित करें)",
-    "exasolTlsFingerprintPin": "TLS फ़िंगरप्रिंट पिन",
+    "exasolTlsFingerprintPin": "TLS फ़िंगरप्रिंट",
     "tlsFingerprint": "TLS फ़िंगरप्रिंट (SHA-256)",
     "sqlserverCertTrust": "प्रमाणपत्र ट्रस्ट",
     "sqlserverTrustStoreDefault": "कोई नहीं (ट्रस्टस्टोर के विरुद्ध सत्यापित करें)",

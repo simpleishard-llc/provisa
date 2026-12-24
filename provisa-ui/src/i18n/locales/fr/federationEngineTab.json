@@ -6,7 +6,7 @@
     "current": " (en cours d'exécution)",
     "unavailable": " (indisponible : {{reason}})",
     "pendingSelection": "Sélection enregistrée : {{engine}}. Le service exécute toujours {{running}}.",
-    "envPinned": "Épinglé sur {{engine}} par $PROVISA_ENGINE. Une sélection enregistrée ici est conservée, mais l'épinglage l'emporte au redémarrage.",
+    "envPinned": "Fixé sur {{engine}} par $PROVISA_ENGINE. Une sélection enregistrée ici est conservée, mais $PROVISA_ENGINE l'emporte au redémarrage.",
     "saveButton": "Enregistrer la sélection du moteur",
     "saved": "Enregistré.",
     "savedRestartRequired": "Enregistré. Redémarrez le service pour appliquer le nouveau moteur de fédération."

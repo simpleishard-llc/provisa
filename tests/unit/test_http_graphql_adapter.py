@@ -102,6 +102,7 @@ def _launched(
     setup: str = _TRIPS_TABLE,
     columns: tuple[dict[str, Any], ...] = (),
     tables: tuple[dict[str, Any], ...] = (),
+    workers: int = 1,
     **more: Any,
 ) -> Iterator[WorkerBoot]:
     config = _config("127.0.0.1", postgres.port, database)
@@ -137,7 +138,7 @@ def _launched(
         + [{**column, "visible_to": ["org_admin", "analyst", "masked"]} for column in columns],
     }
     boot = WorkerBoot(
-        1,
+        workers,
         pg_host="127.0.0.1",
         pg_port=postgres.port,
         pg_user=ROLE,
@@ -1226,6 +1227,25 @@ def test_each_caller_reads_as_the_role_they_hold(secured):
     nobody = _ask(secured, query)
     assert nobody.status == 401
     assert nobody == _ask(secured, query, **_PYTHONS)
+
+
+def test_a_decimal_that_is_no_number_is_the_adapters_to_answer(server):
+    """REQ-2404, REQ-2171: written as its text, by the statement's one run."""
+    query = "{ trips(order_by: {id: asc}) { id fare } }"
+    engine = sa.create_engine(server.url, isolation_level="AUTOCOMMIT")
+    with engine.connect() as conn:
+        (held,) = conn.execute(sa.text("SELECT fare FROM public.trips WHERE id = 1")).one()
+        conn.execute(sa.text("UPDATE public.trips SET fare = 'NaN' WHERE id = 1"))
+        try:
+            _kept(server, query)
+            served = _state(server)["served"]
+            answer = _ask(server, query)
+            assert _state(server)["served"] == served + 1
+            assert json.loads(answer.body)["data"]["trips"][0] == {"id": 1, "fare": "NaN"}
+            assert answer == _ask(server, query, **_PYTHONS)
+        finally:
+            conn.execute(sa.text("UPDATE public.trips SET fare = :f WHERE id = 1"), {"f": held})
+    engine.dispose()
 
 
 @pytest.mark.parametrize(

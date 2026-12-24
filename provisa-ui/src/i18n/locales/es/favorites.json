@@ -1,0 +1,21 @@
+{
+  "favorites": {
+    "add": "Agregar a favoritos",
+    "added": "{{label}} agregado a favoritos",
+    "title": "Favoritos",
+    "empty": "Aún no hay favoritos. Agregue una consulta, vista, métrica o informe con su botón de estrella.",
+    "kind": {
+      "query": "Consultas",
+      "view": "Vistas",
+      "metric": "Métricas",
+      "report": "Informes"
+    },
+    "unavailable": "No disponible",
+    "unavailableHint": "Ya no puede abrir esto: se eliminó o está fuera de su acceso.",
+    "rename": "Cambiar nombre",
+    "remove": "Quitar",
+    "renameTitle": "Cambiar nombre del favorito",
+    "label": "Etiqueta",
+    "copyFailed": "Algunos favoritos guardados en este navegador no se guardaron en el servidor. Se conservan aquí y se volverá a intentar en su próxima visita. {{reason}}"
+  }
+}

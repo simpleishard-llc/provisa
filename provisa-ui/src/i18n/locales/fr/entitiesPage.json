@@ -154,7 +154,7 @@
     "edgesTitle": "Arêtes",
     "edgesIntro": "Les relations enregistrées qui déclarent les arêtes de cette entité. Les arêtes découlent des types de relation ; modifiez-les sur la page Relations.",
     "noEdges": "Aucune relation ne déclare d'arête de cette entité.",
-    "hiddenEdges": "Dans des domaines que vous ne pouvez pas lire : {{count}}",
+    "hiddenEdges": "Arêtes que vous ne pouvez pas lire : {{count}}",
     "saved": "Enregistré.",
     "savedRequested_one": "Enregistré. {{count}} changement de rôle a été envoyé aux intendants de son domaine.",
     "savedRequested_other": "Enregistré. {{count}} changements de rôle ont été envoyés aux intendants de leurs domaines.",

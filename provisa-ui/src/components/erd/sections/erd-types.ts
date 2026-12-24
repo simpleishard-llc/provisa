@@ -11,6 +11,7 @@
 import type { MutableRefObject, ReactNode } from "react";
 import type { ListedTable, Relationship, Domain } from "../../../types/admin";
 import type { SavedLayout } from "../../../api/erdLayouts";
+import type { ErdOpens } from "../useErdOpens";
 import type { ErdPlaces } from "../erd-saved-layout";
 import type { ShowWithdrawn } from "../../provisa-graph/GraphOptionsBar";
 
@@ -31,6 +32,8 @@ export interface ErdPanelProps {
   // The page's filter box: what matches is marked and the rest dimmed, nothing rebuilt.
   search?: string;
   page?: "tables" | "relationships";
+  // What a click opens for this reader (useErdOpens): the diagram offers no click on the rest.
+  opens: ErdOpens;
   onTableClick: (tableId: number, tableName: string) => void;
   // A line in the diagram clicked: a host with no use for it leaves it out.
   onRelationshipClick?: (relationshipId: string) => void;

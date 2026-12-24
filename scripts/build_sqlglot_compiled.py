@@ -165,6 +165,23 @@ setup(
 """
 
 
+#: The build's mypy settings. mypyc reads every Provisa module the compiled ones import, directly or
+#: not, for its types only (REQ-2404), so what mypy finds in one is not the build's to refuse:
+#: ``follow_imports = silent`` says so of a source, and of a stub only with this setting, which has
+#: no command-line flag. protoc writes a stub mypy refuses (FlightSql_pb2.pyi: a module's ClassVar).
+_MYPY_SETTINGS = """[mypy]
+follow_imports = silent
+follow_imports_for_stubs = True
+ignore_missing_imports = True
+"""
+
+
+def _write_setup(out: Path, sources: list[str]) -> None:
+    """The ``setup.py`` of ``out`` that compiles ``sources``, and the mypy settings it names."""
+    (out / "mypy.ini").write_text(_MYPY_SETTINGS)
+    (out / "setup.py").write_text(_SETUP.format(paths=[*sources, "--config-file=mypy.ini"]))
+
+
 def _locked_sqlglot() -> str:
     packages = tomllib.loads((REPO / "uv.lock").read_text())["package"]
     [version] = [p["version"] for p in packages if p["name"] == "sqlglot"]
@@ -269,14 +286,7 @@ def build(out: Path) -> None:
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
     sources = [f"sqlglot/{s}" for s in _sqlglotc_sources(sqlglotc_src, out / "sqlglot")]
-    paths = [
-        *sources,
-        *PROVISA_COMPILED,
-        # Provisa's modules the compiled ones import are read for their types only.
-        "--follow-imports=silent",
-        "--ignore-missing-imports",
-    ]
-    (out / "setup.py").write_text(_SETUP.format(paths=paths))
+    _write_setup(out, [*sources, *PROVISA_COMPILED])
     subprocess.run(
         [sys.executable, "setup.py", "build_ext", "--inplace", "-j", str(os.cpu_count() or 1)],
         cwd=out,
@@ -284,6 +294,7 @@ def build(out: Path) -> None:
     )
     shutil.rmtree(out / "build")
     (out / "setup.py").unlink()
+    (out / "mypy.ini").unlink()
     shutil.rmtree(work)
     modules = [_dotted(source) for source in [*sources, *PROVISA_COMPILED]]
     (out / MANIFEST).write_text(json.dumps({"key": made_from, "modules": modules}, indent=1) + "\n")

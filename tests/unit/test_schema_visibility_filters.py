@@ -27,7 +27,12 @@ from provisa.core.models import Source
 
 
 def _table(table_name: str, domain_id: str, source_id: str = "pg-main") -> dict:
-    return {"table_name": table_name, "domain_id": domain_id, "source_id": source_id}
+    return {
+        "table_name": table_name,
+        "schema_name": "public",
+        "domain_id": domain_id,
+        "source_id": source_id,
+    }
 
 
 def _ops_tables() -> list[dict]:

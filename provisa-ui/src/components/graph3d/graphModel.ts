@@ -177,8 +177,7 @@ export interface GraphEdge {
   b: string;
   kind: EdgeKind;
   label?: string;
-  /** REQ-2281 rule 3 (amended 2026-12-03): a term edge's optional entity edge name; the entity map
-   * names the line by it in place of the type. */
+  /** A term edge's optional name in the glossary. */
   alias?: string;
   /** How many paths the edge stands for (REQ-2126's path count). */
   paths?: number;

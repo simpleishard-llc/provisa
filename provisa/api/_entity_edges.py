@@ -30,10 +30,20 @@ from sqlglot import exp
 from provisa.entities.graph import row_expr
 
 if TYPE_CHECKING:
+    from provisa.api.admin.read_rights import DependentsReader
     from provisa.core.database import Connection
 
 #: The most edges one request describes (the instance graph lists a page at a time).
 EDGES_READ = 100
+
+
+def readable(reader: "DependentsReader", rows: Iterable[Mapping[str, Any]]) -> list[dict]:
+    """The declarations among ``rows`` (``mention_edges.stating`` rows) whose edges ``reader`` may
+    read: those stated by a table it is served every stating column of, as the rows themselves are
+    withheld (``governance.edge_inputs``)."""
+    return [
+        dict(r) for r in rows if all(reader.column(r["table_id"], c) for c in r["stated_columns"])
+    ]
 
 
 def attribute_columns(
@@ -119,7 +129,7 @@ async def describe(
         out.append(
             {
                 "relationship_id": None if found is None else found["relationship_id"],
-                "relationship": None if found is None else found["relationship_alias"],
+                "relationship": None if found is None else found["edge_type"],
                 "attributes": read.get((e["source_ref"], e["source_row"]), []),
             }
         )

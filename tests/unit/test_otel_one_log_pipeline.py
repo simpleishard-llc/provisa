@@ -26,6 +26,7 @@ import threading
 from fastapi import FastAPI
 
 from provisa.api import otel_setup
+from provisa.core import settings_registry
 
 
 def _otel_handlers() -> list:
@@ -77,6 +78,35 @@ def test_an_endpoint_change_replaces_the_log_pipeline():
 
     otel_setup.shutdown_otel()
     assert _otel_handlers() == []
+
+
+def _collector_log(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "no collector" in r.getMessage()]
+
+
+def test_starting_with_no_collector_says_the_traces_are_kept(monkeypatch, caplog, tmp_path):
+    """REQ-2442: with no endpoint the traces are written to the trace store, not dropped."""
+    config = tmp_path / "config" / "provisa.yaml"  # the session's config names a collector
+    config.parent.mkdir()
+    config.write_text("observability: {}\n")
+    monkeypatch.setenv("PROVISA_CONFIG", str(config))
+    monkeypatch.setattr(settings_registry, "_config", {})
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+    with caplog.at_level(logging.DEBUG, logger=otel_setup.__name__):
+        otel_setup.setup_otel(FastAPI())
+    otel_setup.shutdown_otel()
+    (said,) = _collector_log(caplog)
+    assert "dropped" not in said
+    assert "Parquet" in said
+
+
+def test_starting_with_a_collector_does_not_say_there_is_none(monkeypatch, caplog):
+    """The support endpoint is unset too: it is not the collector."""
+    monkeypatch.delenv("PROVISA_SUPPORT_OTLP_ENDPOINT", raising=False)
+    with caplog.at_level(logging.DEBUG, logger=otel_setup.__name__):
+        otel_setup.setup_otel(FastAPI())
+    otel_setup.shutdown_otel()
+    assert _collector_log(caplog) == []
 
 
 def _export_threads() -> dict[str, int]:

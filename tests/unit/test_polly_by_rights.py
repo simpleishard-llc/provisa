@@ -50,7 +50,7 @@ async def _org_settings(request: Request) -> dict:
 @pytest.fixture(scope="module")
 def app():
     app = FastAPI()
-    app.get("/admin/pins")(_open)
+    app.get("/admin/favorites")(_open)
     app.put("/admin/org-things/{name}")(_org_settings)
     return app
 
@@ -152,7 +152,7 @@ async def test_a_tool_of_many_actions_names_only_the_person_s(
         assert set(named) == admin_rights.fields_of(kind, rights)
     assert ("createSource" in tools["admin_mutation"]["description"]) is (role == "org_admin")
     areas = tools["admin_request"]["description"]
-    assert "/admin/pins (GET)" in areas
+    assert "/admin/favorites (GET)" in areas
     assert ("/admin/org-things (PUT)" in areas) is ("org_settings" in rights)
 
 
@@ -174,7 +174,7 @@ async def test_reading_the_admin_api_names_only_the_person_s_actions(app):
     assert mutations == admin_rights.fields_of(
         "mutation", frozenset(STANDARD_ROLE_RIGHTS["viewer"])
     )
-    assert [r["path"] for r in await read("admin_rest_routes", {})] == ["/admin/pins"]
+    assert [r["path"] for r in await read("admin_rest_routes", {})] == ["/admin/favorites"]
 
 
 def test_a_deployment_with_no_sign_in_offers_everything(app):

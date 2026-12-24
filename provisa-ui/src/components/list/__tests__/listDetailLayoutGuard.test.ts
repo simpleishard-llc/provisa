@@ -36,7 +36,7 @@ const NOT_YET_CONVERTED: Readonly<Record<string, "closes" | "own-layout">> = {
   "components/admin/ContainerRegistriesTab.tsx": "closes",
   "components/admin/DomainsTab.tsx": "closes",
   "components/admin/EnvironmentsTab.tsx": "closes",
-  "components/admin/GlossaryTab.tsx": "own-layout",
+  "components/admin/GlossaryTab.tsx": "closes",
   "components/admin/GrantEditor.tsx": "closes",
   "components/admin/OrgsTab.tsx": "closes",
   "components/admin/PackageRegistriesTab.tsx": "closes",

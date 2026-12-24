@@ -4,7 +4,6 @@
     "searchPlaceholder": "Begriffe suchen…",
     "empty": "Keine Begriffe.",
     "deprecated": "Veraltet",
-    "selectTerm": "Begriff auswählen.",
     "newTerm": "Begriff",
     "newTermTitle": "Neues Konzept",
     "newTermHint": "Ein Konzept ist eine fachliche Idee, die noch keine Spalte oder Tabelle benennt. Verknüpfen Sie es über Beziehungen mit anderen Begriffen.",
@@ -215,7 +214,6 @@
     "impactTablesLost_other": "Agents verlieren ihren Pfad zu {{count}} Tabellen.",
     "impactNone": "Die Verankerung keines Begriffs ändert sich, und Agents erreichen dieselben Tabellen.",
     "impactLoading": "Ermittle, was sich dadurch ändert…",
-    "noTermHint": "Geöffneten Begriff schließen",
     "stewardshipOnHealth": "Die Stewardship-Übersicht befindet sich unter Kontextzustand",
     "stewardshipTitle": "Stewardship-Übersicht",
     "agentVisibleTitle": "Begriffe, die Agents sehen können",
@@ -298,6 +296,12 @@
     "rejectedEdges": "Abgelehnt",
     "restoreEdge": "Wiederherstellen",
     "definedTitle": "Definiert in",
-    "measuredByLabel": "Gemessen durch"
+    "measuredByLabel": "Gemessen durch",
+    "colTerm": "Begriff",
+    "colGroundedTo": "Verankert in",
+    "backToTerm": "Zurück zu {{name}}",
+    "noMatch": "Keine Begriffe entsprechen der Suche und den Filtern.",
+    "emptyReadOnly": "Wer die Berechtigung glossary_rw hat, kann Begriffe hinzufügen.",
+    "detailPanel": "Begriffsdetails"
   }
 }

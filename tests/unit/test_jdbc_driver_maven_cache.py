@@ -15,9 +15,11 @@ The core lanes once restored setup-java's `cache: maven` entry there, which the 
 `mvn test jdbc-driver` saves under the same key: it holds no package- or verify-phase plugin, and
 a lane never saves over an exact hit, so every run fetched maven-jar, maven-shade and failsafe's
 JUnit provider from Maven Central beside the other lanes and was refused with HTTP 429 (release 520
-run 51126072038). These guards hold the fix: one job fills the repository by running `verify` as
-the test runs it, and each core lane needs that job and restores exactly its entry, failing on a
-miss instead of asking Maven Central."""
+run 51126072038). These guards hold the fix (.github/actions/jdbc-driver-maven): one job of a run
+fills the repository by running `verify` as the test runs it, and each core lane needs that job and
+takes its artifact. Only main saves the cache entry, where every branch reads it: each branch once
+saved its own, and a run whose copy was evicted downloaded the whole repository again and was
+refused (run 51467634294: HTTP 429 for maven-failsafe-plugin)."""
 
 from __future__ import annotations
 
@@ -31,21 +33,20 @@ WORKFLOWS = REPO / ".github" / "workflows"
 _M2 = "~/.m2/repository"
 
 
+_ACTION = "./.github/actions/jdbc-driver-maven"
+
+
 def _load(name: str) -> dict:
     return yaml.safe_load((WORKFLOWS / name).read_text())
 
 
-def _cache_steps(steps: list[dict], action: str) -> list[dict]:
-    return [
-        step
-        for step in steps
-        if str(step.get("uses", "")).startswith(f"actions/cache/{action}@")
-        and (step.get("with") or {}).get("path") == _M2
-    ]
+def _action_steps() -> dict[str, dict]:
+    action = yaml.safe_load((REPO / _ACTION / "action.yml").read_text())
+    return {step["name"]: step for step in action["runs"]["steps"]}
 
 
-def _prime() -> dict:
-    return _load("integration-suite-lanes.yml")["jobs"]["jdbc-driver-maven"]
+def _phases(job: dict) -> list[str]:
+    return [s["with"]["phase"] for s in job["steps"] if s.get("uses") == _ACTION]
 
 
 def _lane_steps() -> list[dict]:
@@ -53,38 +54,59 @@ def _lane_steps() -> list[dict]:
 
 
 def test_the_suite_lanes_need_the_job_that_fills_the_repository():
-    suite = _load("integration-suite-lanes.yml")["jobs"]["suite"]
-    assert "jdbc-driver-maven" in suite["needs"]
+    jobs = _load("integration-suite-lanes.yml")["jobs"]
+    assert _phases(jobs["jdbc-driver-maven"]) == ["prime"]
+    assert "jdbc-driver-maven" in jobs["suite"]["needs"]
     # The lanes that run the JDBC test (the core lanes, which get Java) restore it.
-    assert suite["with"]["jdbc-driver-maven"] == suite["with"]["java"]
+    assert jobs["suite"]["with"]["jdbc-driver-maven"] == jobs["suite"]["with"]["java"]
 
 
-def test_the_fill_runs_verify_as_the_test_does_and_saves_under_the_pom_hash():
-    steps = _prime()["steps"]
-    restores = _cache_steps(steps, "restore")
-    saves = _cache_steps(steps, "save")
-    assert len(restores) == 1 and len(saves) == 1
-    key = restores[0]["with"]["key"]
-    assert key == saves[0]["with"]["key"]
-    assert "hashFiles('jdbc-driver/pom.xml')" in key
-    runs = " ".join(str(step.get("run", "")) for step in steps)
-    assert re.search(r"\bmvn\b.*-f jdbc-driver/pom\.xml verify\b", runs), runs
-    # Into ~/.m2/repository itself, which is what the cache saves.
-    assert "maven.repo.local" not in runs
+def test_the_fill_runs_verify_as_the_test_does_only_when_mains_entry_is_not_there():
+    fill = _action_steps()["Resolve what the JDBC driver's verify needs"]
+    assert fill["if"] == ("inputs.phase != 'restore' && steps.restore.outputs.cache-hit != 'true'")
+    # A refused fetch fails the job: nothing stands in for it.
+    assert "continue-on-error" not in fill
+    assert re.search(r"\bmvn\b.*-f jdbc-driver/pom\.xml verify\b", fill["run"]), fill["run"]
+    # Into ~/.m2/repository itself, which is what the cache and the artifact hold.
+    assert "maven.repo.local" not in fill["run"]
     # failsafe's provider is resolved only when an IT runs: the filter names one that exists.
-    it = re.search(r"-Dit\.test=(\w+)#(\w+)", runs)
-    assert it, runs
+    it = re.search(r"-Dit\.test=(\w+)#(\w+)", fill["run"])
+    assert it, fill["run"]
     source = REPO / "jdbc-driver" / "src" / "test" / "java" / "io" / "provisa" / "jdbc"
     assert f"void {it.group(2)}(" in (source / f"{it.group(1)}.java").read_text()
 
 
-def test_a_lane_restores_exactly_that_entry_and_fails_on_a_miss():
-    restores = _cache_steps(_lane_steps(), "restore")
-    assert len(restores) == 1
-    step = restores[0]
-    assert step["if"] == "inputs.jdbc-driver-maven"
-    assert step["with"]["key"] == _cache_steps(_prime()["steps"], "restore")[0]["with"]["key"]
-    assert step["with"]["fail-on-cache-miss"] is True
+def test_only_main_saves_the_entry_every_branch_restores():
+    steps = _action_steps()
+    restore = steps["Restore the JDBC driver's Maven repository"]
+    save = steps["Cache the JDBC driver's Maven repository"]
+    assert restore["with"]["path"] == save["with"]["path"] == _M2
+    assert restore["with"]["key"] == save["with"]["key"]
+    assert "hashFiles('jdbc-driver/pom.xml')" in save["with"]["key"]
+    # A pom main does not have starts from main's newest entry.
+    assert save["with"]["key"].startswith(restore["with"]["restore-keys"])
+    assert "github.ref == 'refs/heads/main'" in save["if"].split(" && ")
+    keeper = _load("pgwire-bundle-cache.yml")
+    assert _phases(keeper["jobs"]["keep-jdbc-driver-maven"]) == ["keep"]
+    assert {"jdbc-driver/pom.xml", ".github/actions/jdbc-driver-maven/**"} <= set(
+        keeper[True]["push"]["paths"]
+    )
+
+
+def test_a_lane_takes_the_repository_from_the_runs_artifact_and_looks_in_no_cache():
+    (lane,) = [s for s in _lane_steps() if s.get("uses") == _ACTION]
+    assert lane["if"] == "inputs.jdbc-driver-maven"
+    assert lane["with"] == {"phase": "restore"}
+    steps = _action_steps()
+    for step in steps.values():
+        if str(step.get("uses", "")).startswith("actions/cache"):
+            assert "inputs.phase != 'restore'" in step["if"].split(" && "), step["name"]
+    upload = steps["Upload the run's JDBC driver Maven repository"]
+    download = steps["Download the run's JDBC driver Maven repository"]
+    assert upload["if"] == "inputs.phase == 'prime'"
+    assert download["if"] == "inputs.phase == 'restore'"
+    assert upload["with"]["name"] == download["with"]["name"]
+    assert upload["with"]["if-no-files-found"] == "error"
 
 
 def test_a_lane_restores_no_setup_java_maven_cache():

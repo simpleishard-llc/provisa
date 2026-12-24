@@ -34,6 +34,7 @@ from provisa.gql.label_map import (
     SESSION_REL_ID,
     NodeMapping,
     RelationshipMapping,
+    own_id_column,
 )
 from provisa.gql.select_builder import NODE_KEY_PROPERTY, node_identity, node_key
 from provisa.gql.expr_ast import (
@@ -47,6 +48,7 @@ from provisa.gql.expr_ast import (
     Variable,
 )
 from provisa.gql.translator_types import (
+    AS_NODE,
     NODE_COLUMN,
     UNION_NODE,
     CypherTranslateError,
@@ -396,6 +398,18 @@ class TranslatorExprContext:
             return _col(name, alias)
         return exp.column(alias)
 
+    def _json_node_property(
+        self, node: exp.Expression, name: str, labels: list[str]
+    ) -> exp.Expression:
+        """Property ``name`` of ``node``, a node's JSON object: of the one type the ``labels`` it
+        is drawn from give it, else its text."""
+        from provisa.gql.translator_union import union_type
+
+        path = exp.Literal.string("$.properties." + json.dumps(name))
+        value = _anon("JSON_EXTRACT_SCALAR", node.copy(), path)
+        held = union_type(name, labels, self._t._lm)
+        return value if held is None else exp.Cast(this=value, to=held)
+
     def resolve_property(self, obj: exp.Expression, name: str) -> exp.Expression:
         # Only a simple ``var.prop`` resolves against the symbol tables; anything else (nested access,
         # a computed object) falls through to a quoted member access on the lowered object.
@@ -405,6 +419,23 @@ class TranslatorExprContext:
         if endpoint is not None:
             # startNode(r).name, endNode(r).name: the end's own column, null where r is absent.
             return endpoint(name)
+        if isinstance(obj, exp.Anonymous) and obj.name.lower() == AS_NODE.lower():
+            # gds.util.asNode(id).name (REQ-2448): a property of the node's JSON object.
+            labels = list(t._lm.nodes)
+            if self._as_node_type(name) is not None:
+                return self._json_node_property(obj, name, labels)
+            # Of no one type (labels differ, or a graph session's own property): its JSON value,
+            # null where the node has none.
+            path = exp.Literal.string("$.properties." + json.dumps(name))
+            text = _anon("JSON_EXTRACT_SCALAR", obj.copy(), path)
+            held = exp.Not(this=exp.Is(this=text, expression=exp.Null()))
+            value = _anon("JSON_EXTRACT", obj.copy(), path.copy())
+            return exp.Case(ifs=[exp.If(this=held, true=value)])
+        if isinstance(obj, exp.Column) and self._holds_json_map(obj.name):
+            # A map a command answered (REQ-2448): its key, as JSON, which the answer decodes.
+            from provisa.gql.expr_visitor import _element_or_map_key
+
+            return exp.Paren(this=_element_or_map_key(obj, name))
         if (
             isinstance(obj, exp.Column)
             and obj.table
@@ -413,15 +444,7 @@ class TranslatorExprContext:
         ):
             # A node a WITH carries as its JSON object (WITH startNode(r) AS s): its property,
             # of the one type the labels it is drawn from give it.
-            from provisa.gql.translator_union import union_type
-
-            value = _anon(
-                "JSON_EXTRACT_SCALAR",
-                obj.copy(),
-                exp.Literal.string("$.properties." + json.dumps(name)),
-            )
-            held = union_type(name, t._element_list_labels.get(obj.name, []), t._lm)
-            return value if held is None else exp.Cast(this=value, to=held)
+            return self._json_node_property(obj, name, t._element_list_labels.get(obj.name, []))
         # A union's node or edge a WITH carries is read as a column of that WITH's rows.
         carried_in = (
             obj.table
@@ -470,6 +493,16 @@ class TranslatorExprContext:
                 from provisa.gql.translator_union import held_by_any, union_type
 
                 ends = t._all_rels_ends.get(var, [])
+                if name == NODE_KEY_PROPERTY and var in t._keyed_ends:
+                    # The end's ``_id``, of its key's type where every table names it by one.
+                    value = _anon(
+                        "JSON_EXTRACT_SCALAR",
+                        exp.column(var, table=carried_in),
+                        exp.Literal.string(f"$.properties.{name}"),
+                    )
+                    key, *others = t._keyed_ends[var]
+                    held = None if others or key is None else union_type(key, ends, t._lm)
+                    return value if held is None else exp.Cast(this=value, to=held)
                 if ends and not held_by_any(name, ends, t._lm):
                     # No label the node may have holds the property: null, of no type -- read
                     # from its JSON it is text, which an aggregate of numbers refuses.
@@ -855,6 +888,18 @@ class TranslatorExprContext:
         labels = self._t._element_list_types(expr)
         return union_type(name, labels, self._t._lm) if labels else None
 
+    def _as_node_type(self, name: str) -> exp.DataType | None:
+        """The one type property ``name`` of the node an id is (REQ-2448) has, whichever label it
+        is of; None where there is none."""
+        from provisa.gql.translator_union import union_type
+
+        return union_type(name, list(self._t._lm.nodes), self._t._lm)
+
+    def _holds_json_map(self, var: str) -> bool:
+        """Whether ``var`` is held as one JSON value whose keys are read from that JSON: not an
+        UNWIND's map, whose keys are read by their own types."""
+        return var in self._t._json_value_vars and var not in self._t._map_unwind_vars
+
     def is_json_value(self, expr: CypherExpr) -> bool:
         from provisa.gql.expr_ast import Index, Paren
 
@@ -871,6 +916,14 @@ class TranslatorExprContext:
         ):
             # A key of a map a WITH carries out of collected maps (resolve_property): its JSON.
             return True
+        if isinstance(expr, Property):
+            if self._t._is_as_node(expr.obj):
+                return self._as_node_type(expr.name) is None
+            # A key of a map a command answered, at any depth: its JSON.
+            inner = expr.obj
+            while isinstance(inner, Property):
+                inner = inner.obj
+            return isinstance(inner, Variable) and self._holds_json_map(inner.name)
         return isinstance(expr, Variable) and expr.name in self._t._json_value_vars
 
     def holds_list_items(self, expr: CypherExpr) -> bool:
@@ -1047,7 +1100,7 @@ class TranslatorExprContext:
         info = t._var_table.get(var)
         nm = info[1] if info else None
         if info and nm is not None:
-            return _col(nm.id_column, info[0]), self.resolve_graph_element(var)
+            return _col(own_id_column(nm), info[0]), self.resolve_graph_element(var)
         if var in t._domain_nodes or var in t._union_columns:
             # A node of a union of labels' rows: its identity, null where an OPTIONAL MATCH found
             # none, and its JSON, the union's node column.
@@ -1100,7 +1153,11 @@ class TranslatorExprContext:
             )
         if name == "id":
             if nm is not None:
-                return _col(nm.id_column, var)
+                return _col(own_id_column(nm), var)
+            if var in t._all_rels_node_vars:
+                # An end of a read of every relationship: the id its value holds, the one id() of
+                # a node of any label is.
+                return graph_identity(t, var)
             return _col("__id", var) if var in t._domain_nodes else None
         if name == "labels":
             # REQ-2176: a graph session's node carries every label the session holds for it
@@ -1431,7 +1488,7 @@ class TranslatorExprContext:
         if var is None or info is None:
             return None
         if var in self._t._all_rels_node_vars:
-            if self._t._lm.session_walk is None:
+            if self._t._lm.session_walk is None and not self._t._lm.read_as:
                 return None
             # A node read as its JSON value: the labels it names, else the one its type is.
             named = exp.Cast(
@@ -1604,7 +1661,10 @@ class TranslatorExprContext:
             return UNION_NODE, [_col("__id", alias)]
         if nm is None:
             return None
-        kind = ("node", nm.catalog_name, nm.schema_name, nm.table_name)
+        # A node a session's label names is that label's, held as its type's or not (held_part).
+        held = t._lm.parts.get(nm.table_name)
+        read = nm if held is None or held[0].label is None else t._lm.nodes[held[0].label]
+        kind = ("node", nm.catalog_name, nm.schema_name, read.table_name)
         return kind, [node_key(alias, nm)]
 
     def resolve_node_graph_identity(self, name: str) -> exp.Expression | None:
@@ -1954,6 +2014,7 @@ class TranslatorExprContext:
         inner_ast = copy.deepcopy(body)
         _rename_variables(inner_ast, drawn)
         inner_tr = _Translator(inner_ast, outer._lm, outer._params)
+        inner_tr._all_rels_name = outer._embedded_rels_name()
         # The outer nodes it matches under names of its own are bound where it reads them.
         inner_tr._drawn_vars = set(drawn.values()) | outer._drawn_vars
         # Each such name's outer identity, and those the outer statement was handed and binds

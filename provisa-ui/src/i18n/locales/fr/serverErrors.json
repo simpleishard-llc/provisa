@@ -1175,12 +1175,12 @@
       "read_only": "Ce document n'est pas modifié ici : {{reason}}",
       "source_changed": "{{address}} a changé à sa source depuis son ouverture pour modification ; il n'a pas été écrasé : rouvrez-le pour modifier ce qu'il contient maintenant"
     },
-    "pin": {
-      "database_unavailable": "Le stockage des épingles est indisponible",
-      "label_required": "Une épingle doit avoir un libellé",
-      "not_found": "Vous n'avez pas cette épingle",
-      "sign_in_required": "Connectez-vous pour garder des épingles",
-      "target_invalid": "Une épingle de requête garde un langage et son texte ; une épingle de vue, de métrique ou de rapport nomme ce qu'elle garde",
+    "favorite": {
+      "database_unavailable": "Le stockage des favoris est indisponible",
+      "label_required": "Un favori doit avoir un libellé",
+      "not_found": "Vous n'avez pas ce favori",
+      "sign_in_required": "Connectez-vous pour garder des favoris",
+      "target_invalid": "Un favori de requête garde un langage et son texte ; un favori de vue, de métrique ou de rapport nomme ce qu'il garde",
       "target_not_found": "Aucun objet ({{kind}}) de ce nom que vous puissiez lire"
     }
   }

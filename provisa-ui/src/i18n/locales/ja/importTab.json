@@ -49,7 +49,7 @@
     "username": "ユーザー名",
     "password": "パスワード",
     "textProposalsHeading": "提案された自然言語の列 ({{count}})",
-    "textProposalsHelp": "このインポートで初めて登録された各テーブルのサンプルから、どのテキスト列が自然言語として読めるかを提案します。これによってタグ付けされるものはありません。列のテキストを埋め込んで検索できるようにするには、そのテーブルで列に natural_language タグを付けてください。",
+    "textProposalsHelp": "初めて登録された各テーブルのサンプルから、どのテキスト列が自然言語として読めるかを提案します。これによってタグ付けされるものはありません。列のテキストを埋め込んで検索できるようにするには、そのテーブルで列に natural_language タグを付けてください。",
     "textProposalTable": "テーブル",
     "textProposalColumns": "自然言語の列",
     "textProposalFailed": "サンプルを読み取れませんでした: {{error}}",

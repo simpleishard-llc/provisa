@@ -218,9 +218,6 @@ def test_a_lone_surrogate_is_refused_by_name():
         (1e15, b"1000000000000000.0"),
         (1e16, b"1e+16"),
         (1.7976931348623157e308, b"1.7976931348623157e+308"),
-        (float("nan"), b"null"),
-        (float("inf"), b"null"),
-        (float("-inf"), b"null"),
     ],
 )
 def test_a_float_is_spelled_as_orjson_spelled_it(value, written):
@@ -230,8 +227,29 @@ def test_a_float_is_spelled_as_orjson_spelled_it(value, written):
     assert dumps({value: 1}) == b'{"' + written + b'":1}'
 
 
+@pytest.mark.parametrize(
+    ("text", "written"),
+    [("nan", "NaN"), ("inf", "Infinity"), ("-inf", "-Infinity")],
+)
+def test_a_float_that_is_no_number_is_postgresqls_text_of_it(text, written):
+    """REQ-1908, REQ-2171: never null, at any depth, whichever kind of float holds it."""
+    import numpy as np
+
+    from provisa.api.json_response import dumps
+
+    value = float(text)
+    quoted = b'"' + written.encode() + b'"'
+    for held in (value, np.float64(text), np.float32(text), np.float16(text)):
+        assert dumps(held) == quoted, type(held)
+        assert dumps({"rows": [[held]]}) == b'{"rows":[[' + quoted + b"]]}"
+    for width in (np.float64, np.float32):
+        assert dumps(np.array([value, 1.5], dtype=width)) == b"[" + quoted + b",1.5]"
+    assert dumps({value: 1}) == b"{" + quoted + b":1}"
+
+
 def test_floats_match_orjson_digit_for_digit():
     """A float row value, flat (no array for orjson to close), written as orjson writes it."""
+    import math
     import random
     import struct
 
@@ -242,7 +260,7 @@ def test_floats_match_orjson_digit_for_digit():
     rng = random.Random(4406)
     values = [struct.unpack("d", rng.getrandbits(64).to_bytes(8, "little"))[0] for _ in range(5000)]
     values += [rng.uniform(-1, 1) * 10 ** rng.randint(-12, 22) for _ in range(5000)]
-    for value in values:
+    for value in filter(math.isfinite, values):
         assert dumps(value) == orjson.dumps(value), repr(value)
 
 
@@ -256,7 +274,7 @@ def test_numpy_values_match_orjson():
 
     rng = random.Random(4406)
     scalars = [np.float32(rng.uniform(-1, 1) * 10 ** rng.randint(-12, 30)) for _ in range(3000)]
-    scalars += [np.float16(0.1), np.float32("nan"), np.int8(-3), np.uint64(2**64 - 1)]
+    scalars += [np.float16(0.1), np.int8(-3), np.uint64(2**64 - 1)]
     scalars += [np.bool_(True), np.datetime64("2020-01-01T01:02:03.123456789")]
     for value in scalars:
         assert dumps(value) == orjson.dumps(value, option=orjson.OPT_SERIALIZE_NUMPY), repr(value)

@@ -519,10 +519,13 @@ def _in_image(
     ).returncode
 
 
-def open_every_demo(prepared_work: Path, image: str, work: Path, timeout: float) -> list[str]:
+def open_every_demo(
+    prepared_work: Path, image: str, work: Path, timeout: float, only: list[str] | None = None
+) -> list[str]:
     """Open a sandbox of every demo the demo image ``image`` prepared, in the image, on a fresh
     control plane and data directory, and read its stores there. Refused by name when any demo does
-    not open, or a read of it is not answered.
+    not open, or a read of it is not answered. ``only``: these alone, in this order, one named more
+    than once opened as often; one the image does not hold is refused by name.
 
     The stores ``prepare`` left up are first moved, each to another port (:func:`move_stores`), as
     a node's are never where the build's were. Opened on the build's own, at the ports its
@@ -537,6 +540,15 @@ def open_every_demo(prepared_work: Path, image: str, work: Path, timeout: float)
         "open": prepared_demos(staged),
         "open-regions": prepared_demos(staged, REGIONS_TIER_LIST),
     }
+    if only is not None:
+        held = {name for demos in tiers.values() for name in demos}
+        if unknown := sorted(set(only) - held):
+            raise StageError(f"the image holds no demo {', '.join(unknown)}")
+        tiers = {
+            command: chosen
+            for command, demos in tiers.items()
+            if (chosen := [name for name in only if name in demos])
+        }
     move_stores(bundles, staged)
     shutil.copytree(bundles, work / "data" / "demo-bundles")
     (work / "home").mkdir()
@@ -583,10 +595,17 @@ def main(argv: list[str] | None = None) -> int:
     o.add_argument("--image", required=True, help="the demo image")
     o.add_argument("--work", type=Path, required=True)
     o.add_argument("--timeout", type=float, default=900.0)
+    o.add_argument(
+        "--demos",
+        type=lambda said: [name for name in said.split(",") if name] or None,
+        help="open these alone, comma-separated (every demo when empty or not given)",
+    )
     args = parser.parse_args(argv)
     if args.command == "open":
         try:
-            demos = open_every_demo(args.prepared_work, args.image, args.work, args.timeout)
+            demos = open_every_demo(
+                args.prepared_work, args.image, args.work, args.timeout, args.demos
+            )
         except StageError as refused:
             print(f"ERROR: {refused}", file=sys.stderr)
             return 2

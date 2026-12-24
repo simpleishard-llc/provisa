@@ -404,7 +404,7 @@ def entity_edge_declarations(
     sources: list[dict],
     term_ids: dict[str, int],
 ) -> list[dict]:
-    """REQ-2281 rule 3: each declaration stating entity edges, as
+    """REQ-2281 (amended 2026-12-23): each declaration stating entity edges, as
     ``edge_derivation.stating_relationships`` reads it from the model store, derived from the
     demo's config: its hierarchical and related relationships from one column to one column,
     directly or through a junction table, as ``edge_derivation.association_relationships`` lists
@@ -436,6 +436,7 @@ def entity_edge_declarations(
             "via_target_column": far,
             "via_type_column": r.get("via_type_column"),
             "via_type_value": r.get("via_type_value"),
+            "via_label_source": r.get("via_label_source"),
             "via_table_name": via.get("table_name"),
             "via_source_id": via.get("source_id"),
             "via_schema_name": via.get("schema_name"),
@@ -458,7 +459,10 @@ def entity_edge_declarations(
             "source_id": by_id[r["source_table_id"]]["source_id"],
             "schema_name": by_id[r["source_table_id"]]["schema_name"],
             "domain_id": by_id[r["source_table_id"]]["domain_id"],
-            "target_table_name": by_id[r["target_table_id"]]["table_name"],
+            **{
+                f"target_{c}": by_id[r["target_table_id"]][c]
+                for c in ("table_name", "source_id", "schema_name", "domain_id")
+            },
             **through(r),
         }
         for r in relationships
@@ -1702,9 +1706,8 @@ def test_an_entity_step_off_its_page_or_naming_no_entity_is_refused(steps):
 @pytest.fixture
 def parented(tmp_path):
     """The realcustomers demo with a customer hierarchy: each CRM record may name its parent
-    record (``parent_customer_id``, a hierarchical relationship to the record's key), and the
-    confirmed PART_OF term edge from customer to itself, CHILD_OF, so the CRM domain states entity
-    edges (REQ-2281 rule 3, ``provisa.entities.edge_derivation``)."""
+    record (``parent_customer_id``, a hierarchical relationship to the record's key, REPORTS_TO), so
+    the CRM domain states entity edges (REQ-2281, ``provisa.entities.edge_derivation``)."""
     import shutil
 
     home = tmp_path / "realcustomers"
@@ -1719,7 +1722,7 @@ def parented(tmp_path):
             "id": "customer-parent",
             "relation_kind": "hierarchical",
             "relation_kind_confirmed": True,
-            "alias": "PARENT_RECORD",
+            "alias": "REPORTS_TO",
             "cardinality": "many-to-one",
             "source_table_id": "customers",
             "source_column": "parent_customer_id",
@@ -1727,16 +1730,14 @@ def parented(tmp_path):
             "target_column": "customer_id",
         }
     )
-    [customer] = [t for t in config["glossary_terms"] if t["name"] == "customer"]
-    customer["edges"] = [{"to": "customer", "rel_type": "PART_OF", "alias": "CHILD_OF"}]
     (home / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
     return home
 
 
 def test_a_step_walks_or_reads_the_entity_graph_s_edges(parented):
-    """REQ-2281: the edges a domain's relationships state under a confirmed term edge are served
-    as the server serves them (``served.edge_relationships``): the domain's edge table is read in SQL
-    and the term edge's alias is walked between hubs in Cypher."""
+    """REQ-2281: the edges a domain's relationships state are served as the server serves them
+    (``served.edge_relationships``): the domain's edge table is read in SQL and the relationship's
+    name is walked between hubs in Cypher."""
     _check_steps(
         parented,
         [
@@ -1744,7 +1745,7 @@ def test_a_step_walks_or_reads_the_entity_graph_s_edges(parented):
                 "key": "c",
                 "route": "/graph",
                 "capability": "query_development",
-                "cypher": "MATCH (c:Entities:Customer)-[r:CHILD_OF]->(p:Entities:Customer) "
+                "cypher": "MATCH (c:Entities:Customer)-[r:REPORTS_TO]->(p:Entities:Customer) "
                 "RETURN c, r, p",
             },
             {
@@ -1777,7 +1778,7 @@ def test_a_step_walks_or_reads_the_entity_graph_s_edges(parented):
     ids=["cypher", "sql"],
 )
 def test_a_step_naming_an_entity_edge_no_domain_states_is_refused(parented, step):
-    """A term edge no confirmed edge is aliased as, and the edge table of a domain that states no
+    """A name no relationship between entities has, and the edge table of a domain that states no
     edge, are refused as any unserved relationship or relation is."""
     refused = "relationships {'PARENT_OF'}" if "cypher" in step else "billing.billing_entity_edges"
     with pytest.raises(AssertionError, match=re.escape(refused)):

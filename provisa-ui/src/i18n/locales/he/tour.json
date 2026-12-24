@@ -626,7 +626,7 @@
       },
       "vulnerabilitiesAlerts": {
         "title": "התראות Dependabot",
-        "description": "התראה אחת לכל גרסת חבילה מוצמדת עם הודעת אבטחה שפורסמה, עם המאגר, החבילה, ה-CVE, הגרסה שמתקנת אותה, והאם ההתראה פתוחה, תוקנה או נדחתה."
+        "description": "התראה אחת לכל גרסת חבילה נעולה עם הודעת אבטחה שפורסמה, עם המאגר, החבילה, ה-CVE, הגרסה שמתקנת אותה, והאם ההתראה פתוחה, תוקנה או נדחתה."
       },
       "vulnerabilitiesNvd": {
         "title": "רשומות ה-CVE, נטענות דרך מסנן",
@@ -2145,7 +2145,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "חברות האם לפי GLEIF",
-        "description": "<strong>CONSOLIDATED_BY</strong> מחבר כל ישות של GLEIF לישות שמאחדת אותה ישירות, מה-LEI של הבת ל-LEI של האם. סוגו היררכיה: HSBC Bank USA מתגלגל דרך HSBC USA Inc. ושתי חברות אחזקה עד HSBC Holdings plc."
+        "description": "<strong>CHILD_OF</strong> מחבר כל ישות של GLEIF לישות שמאחדת אותה ישירות, מה-LEI של הבת ל-LEI של האם. סוגו היררכיה: HSBC Bank USA מתגלגל דרך HSBC USA Inc. ושתי חברות אחזקה עד HSBC Holdings plc."
       },
       "realcustomersGlobalId": {
         "title": "ה-LEI, מזהה גלובלי",

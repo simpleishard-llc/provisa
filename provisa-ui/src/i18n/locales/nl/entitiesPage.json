@@ -154,7 +154,7 @@
     "edgesTitle": "Randen",
     "edgesIntro": "De geregistreerde relaties die de randen van deze entiteit vastleggen. Randen volgen uit relatiesoorten; wijzig ze op de pagina Relaties.",
     "noEdges": "Geen relatie legt een rand van deze entiteit vast.",
-    "hiddenEdges": "In domeinen die u niet kunt lezen: {{count}}",
+    "hiddenEdges": "Randen die u niet kunt lezen: {{count}}",
     "saved": "Opgeslagen.",
     "savedRequested_one": "Opgeslagen. {{count}} rolwijziging is naar de stewards van het domein gestuurd.",
     "savedRequested_other": "Opgeslagen. {{count}} rolwijzigingen zijn naar de stewards van hun domeinen gestuurd.",

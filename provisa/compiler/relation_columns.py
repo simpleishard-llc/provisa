@@ -27,7 +27,7 @@ from provisa.compiler.cte_utils import (
     folded,
     folded_identifier,
     relation_named,
-    relations_of,
+    relations_starred,
 )
 from provisa.compiler.naming import table_id_of
 from provisa.transpiler.node_names import pg_call_name
@@ -89,8 +89,9 @@ UNKNOWN = Columns()
 
 def model_columns(gov_ctx: GovernanceContext) -> RegisteredColumns:  # REQ-2204
     """The columns of each table a statement names, as the role is served them: under their
-    physical and published names, in order. A column not served, and one served with every table,
-    has no place among them; its own rule judges it. None for a name of no registered table."""
+    physical and published names, in order. A column not served, one served with every table, and a
+    parameter (an argument of the read, REQ-2099) has no place among them; its own rule judges
+    it. None for a name of no registered table."""
     from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE  # sql_where reads this module
     from provisa.compiler.stage2 import exposed_names  # stage2 reads this module
 
@@ -115,6 +116,7 @@ def model_columns(gov_ctx: GovernanceContext) -> RegisteredColumns:  # REQ-2204
                     folded(n)
                     for n in (
                         *SERVED_WITH_EVERY_TABLE,
+                        *(name for name, _ in gov_ctx.parameter_columns.get(table_id, [])),
                         *chain.from_iterable(names[c] for c in hidden),
                     )
                 ),
@@ -172,13 +174,21 @@ def _outputs(query: exp.Expr, registered: RegisteredColumns, read: frozenset[int
         else:
             star = projection.this if isinstance(projection, exp.Column) else projection
             one = relation_named(projection) if isinstance(projection, exp.Column) else None
-            stood_for = [one] if isinstance(projection, exp.Column) else relations_of(query)
+            stood_for = [one] if isinstance(projection, exp.Column) else relations_starred(query)
             whole = whole and not any(star.args.values())  # ``* EXCLUDE`` and the like
             for relation in stood_for:
                 given = UNKNOWN if relation is None else columns_given(relation, registered, read)
-                named += given.named
+                named += [n for n in given.named if not _left_out(star, n)]
                 whole, other = whole and given.whole, other | given.other
     return Columns(tuple(named), whole, other)
+
+
+def _left_out(star: exp.Expr, names: frozenset[str]) -> bool:
+    """Whether ``star`` leaves out the column of ``names``: ``* EXCLUDE (c)``, or its name alone,
+    ``* RENAME (c AS d)``, compared without letter case, as DuckDB reads them."""
+    said = [*(star.args.get("except_") or []), *(star.args.get("rename") or [])]
+    left = {folded((s.this if isinstance(s, exp.Alias) else s).name) for s in said}
+    return any(folded(n) in left for n in names)
 
 
 def _value_columns(values: exp.Values) -> Columns:

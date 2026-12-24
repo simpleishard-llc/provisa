@@ -387,6 +387,34 @@ jobs:
           print(f"{len(maven_jars.JARS)} jars restored, none downloaded")
           EOF
 
+  # The suite's priming job (main's entry or Maven Central, then the run's artifact), then a lane's
+  # restore on a runner without the repository: the driver's verify runs from it with Maven offline.
+  jdbc-driver-maven:
+    name: action / jdbc-driver-maven (prime, then a restore the driver's verify runs from offline)
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prime
+        uses: ./.github/actions/jdbc-driver-maven
+        with:
+          phase: prime
+      - name: Remove the local repository
+        run: rm -r ~/.m2/repository
+      - name: Restore
+        uses: ./.github/actions/jdbc-driver-maven
+        with:
+          phase: restore
+      - name: The driver's verify asks Maven Central for nothing
+        run: >-
+          mvn -B -o -f jdbc-driver/pom.xml verify
+          -Dit.test=FlightTransportIT#aRoleTheUserDoesNotHoldIsRefusedWithoutSayingWhetherItExists
+
   # The real key, not one of this run's own: what the action keeps is the pinned files themselves,
   # each checked against its recorded sha256, so a save from here is the entry any job would save.
   # A miss downloads them (the one request to Pyodide's CDN per pin); a hit asks it for nothing.
@@ -705,6 +733,7 @@ jobs:
       - zaychik-image
       - duckdb-ext-wheels
       - maven-jars
+      - jdbc-driver-maven
       - pyodide-downloads
       - python-runtime-wheels
       - local-pip-index
@@ -931,6 +960,7 @@ jobs:
       - zaychik-image
       - duckdb-ext-wheels
       - maven-jars
+      - jdbc-driver-maven
       - pyodide-downloads
       - python-runtime-wheels
       - local-pip-index

@@ -1,0 +1,188 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: a83f6c15-2e94-4b7d-8d01-5c6e9f4b2a37
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Favorites over REST (REQ-2425), for the signed-in person:
+
+- ``GET /admin/favorites``: my favorites, each marked whether I can still open it.
+- ``POST /admin/favorites``: keep a query (its language and text) or a view, metric or report.
+- ``PATCH /admin/favorites/{id}``: rename my favorite.
+- ``DELETE /admin/favorites/{id}``: remove my favorite.
+
+The person is the signed-in identity, or the dev where sign-in is off; no parameter names another,
+so the only favorites a request reaches are the caller's own. A favorite grants nothing: whether it
+opens is decided by what the caller reads now (``read_rights.reader_for_request``), and one that no
+longer opens is listed as unavailable, naming nothing of its target.
+"""
+
+# Requirements: REQ-2425
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from provisa.api.admin.capabilities import is_public_visitor
+from provisa.api.errors import ApiError
+from provisa.core.repositories import favorite as favorite_repo
+
+router = APIRouter(prefix="/admin/favorites", tags=["favorites"])
+
+_ANONYMOUS = "anonymous"
+# The one person of a deployment that signs nobody in, for favorites only (REQ-2425 amended 2026-12-21).
+_DEV = "dev"
+
+
+class CreateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["query", "view", "metric", "report"]
+    label: str = Field(min_length=1)
+    language: Literal["sql", "graphql", "cypher", "sparql"] | None = None
+    text: str | None = None
+    objectId: str | None = None
+    # The id a browser kept this favorite under, when it is copied from there.
+    copiedFrom: str | None = Field(default=None, min_length=1)
+
+
+class RenameBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1)
+
+
+def _db() -> Any:
+    from provisa.api.app import state
+
+    if state.model_db is None:
+        raise ApiError(503, "favorite.database_unavailable", "Database unavailable")
+    return state.model_db
+
+
+def _signs_nobody_in() -> bool:
+    """Whether this deployment has sign-in off: no auth section, as AuthMiddleware's wiring reads it
+    (``provisa.auth.wiring._resolve_auth_settings``)."""
+    from provisa.api.app import state
+
+    return state.auth_config is None
+
+
+def _favorite_person(request: Request) -> str:
+    """Whose favorites a request reaches: a favorite is a person's.
+
+    With sign-in on, the signed-in person; an anonymous caller is refused, and so is the org's
+    public visitor (REQ-1058), one identity shared by everyone who presents no credential.
+    With sign-in off there is one person, the dev (REQ-2425 amended 2026-12-21): the server-wide anonymous identity keeps its
+    favorites under ``dev``. Only the favorites are kept under that name; the request's identity, and every
+    other route that reads it, stay anonymous."""
+    user_id = getattr(getattr(request.state, "identity", None), "user_id", None)
+    if user_id == _ANONYMOUS and _signs_nobody_in():
+        return _DEV
+    if user_id is None or user_id == _ANONYMOUS or is_public_visitor(request):
+        raise ApiError(401, "favorite.sign_in_required", "sign in to keep favorites")
+    return user_id
+
+
+def _reader(request: Request) -> favorite_repo.FavoriteReader:
+    """What the caller reads, by the rule every admin answer is narrowed by (REQ-2152)."""
+    from provisa.api.admin.read_rights import reader_for_request
+
+    reader = reader_for_request(request)
+    return favorite_repo.FavoriteReader(
+        table=lambda table_id: reader.column(table_id, None), metric=reader.metric
+    )
+
+
+_STATUS = {
+    "favorite.not_found": 404,
+    "favorite.target_not_found": 404,
+    "favorite.label_required": 422,
+    "favorite.target_invalid": 422,
+}
+
+
+def _refused(exc: favorite_repo.FavoriteRefused) -> ApiError:
+    return ApiError(_STATUS[exc.code], exc.code, str(exc), **exc.params)
+
+
+def _answer(favorite: favorite_repo.Favorite, opens: dict[int, str]) -> dict[str, Any]:
+    available = favorite.id in opens
+    return {
+        "id": favorite.id,
+        "kind": favorite.kind,
+        "label": favorite.label,
+        "language": favorite.language,
+        "text": favorite.text,
+        "objectId": favorite.object_id,
+        "createdAt": favorite.created_at.isoformat(),
+        "available": available,
+        # What the favorite opens, by name (a view's or report's table, a metric); only while it opens.
+        "target": opens[favorite.id]
+        if available and favorite.kind != favorite_repo.QUERY
+        else None,
+    }
+
+
+@router.get("")
+async def my_favorites(request: Request) -> dict[str, Any]:
+    person = _favorite_person(request)
+    async with _db().acquire() as conn:
+        held = await favorite_repo.mine(conn, person)
+        opens = await favorite_repo.targets(conn, held, _reader(request))
+    return {"favorites": [_answer(p, opens) for p in held]}
+
+
+@router.post("")
+async def create_favorite(body: CreateBody, request: Request) -> dict[str, Any]:
+    person = _favorite_person(request)
+    try:
+        async with _db().acquire() as conn:
+            async with conn.transaction():
+                favorite = await favorite_repo.create(
+                    conn,
+                    person,
+                    body.kind,
+                    body.label,
+                    language=body.language,
+                    text=body.text,
+                    object_id=body.objectId,
+                    copied_from=body.copiedFrom,
+                    reader=_reader(request),
+                )
+            opens = await favorite_repo.targets(conn, [favorite], _reader(request))
+    except favorite_repo.FavoriteRefused as refused:
+        raise _refused(refused) from refused
+    return _answer(favorite, opens)
+
+
+@router.patch("/{favorite_id}")
+async def rename_favorite(favorite_id: int, body: RenameBody, request: Request) -> dict[str, Any]:
+    person = _favorite_person(request)
+    try:
+        async with _db().acquire() as conn:
+            async with conn.transaction():
+                favorite = await favorite_repo.rename(conn, person, favorite_id, body.label)
+            opens = await favorite_repo.targets(conn, [favorite], _reader(request))
+    except favorite_repo.FavoriteRefused as refused:
+        raise _refused(refused) from refused
+    return _answer(favorite, opens)
+
+
+@router.delete("/{favorite_id}")
+async def delete_favorite(favorite_id: int, request: Request) -> dict[str, Any]:
+    person = _favorite_person(request)
+    try:
+        async with _db().acquire() as conn:
+            async with conn.transaction():
+                await favorite_repo.remove(conn, person, favorite_id)
+    except favorite_repo.FavoriteRefused as refused:
+        raise _refused(refused) from refused
+    return {"deleted": favorite_id}

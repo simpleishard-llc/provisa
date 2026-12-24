@@ -31,7 +31,7 @@ impl<'a> Http<'a> {
     fn headers(&self) -> &'a [Piece] {
         let answers = self.answers;
         let written = match (self.cache_age, &self.warned) {
-            (Some(_), _) => answers.hit.as_ref().expect("a front that keeps cached answers has their headers"),
+            (Some(_), _) => &answers.hit,
             (None, Some(_)) => &answers.warned,
             (None, None) => &answers.headers,
         };

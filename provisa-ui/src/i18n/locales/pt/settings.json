@@ -466,7 +466,7 @@
       },
       "endpoint": {
         "label": "Endpoint de telemetria",
-        "help": "Para onde os rastreamentos e as métricas são enviados."
+        "help": "Para onde os rastreamentos, as métricas e os logs são enviados. Se não for definido, os rastreamentos são mantidos em arquivos Parquet neste servidor, e as métricas e os logs não são enviados."
       },
       "protocol": {
         "label": "Protocolo de telemetria",

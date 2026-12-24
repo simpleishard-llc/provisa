@@ -67,6 +67,8 @@ runs:
         save=true
         case "$GITHUB_REF" in
         refs/heads/main | refs/heads/release/*) ;;
+        # A tag saves none: no other ref can read its entry.
+        refs/tags/*) save=false ;;
         *)
           ours="$(git rev-parse HEAD:zaychik)"
           mains="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/main" --jq '.tree[] | select(.path == "zaychik") | .sha')"

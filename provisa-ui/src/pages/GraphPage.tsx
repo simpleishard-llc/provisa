@@ -63,7 +63,7 @@ import {
   SparqlVocabularyPanel,
   type VocabularyPick,
 } from "../components/graph/SparqlVocabularyPanel";
-import type { Favorite } from "../components/graph/graph-persistence";
+import { useGraphFavorites } from "../components/graph/useGraphFavorites";
 import type { CypherSchema, GraphCounts } from "../components/graph/graph-schema-types";
 import { Sidebar } from "../components/graph/GraphSidebar";
 import { SessionPills } from "../components/graph/SessionPills";
@@ -154,7 +154,8 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
       const seq = ++handOffsRef.current;
       setHandedQuery({ query, seq });
       // REQ-1159: a handed query runs, once per navigation, unless it is held (a command that
-      // writes, or parameter placeholders to fill): then it fills the editor, waiting for Run.
+      // writes, parameter placeholders to fill, or a favorite opened): then it fills the editor,
+      // waiting for Run.
       if (payload.hold) setHistoryQuery(query);
       else {
         setForwarded({ query, seq, view });
@@ -178,7 +179,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
   const [sidebarWidth, setSidebarWidth] = useLocalStorage<number>(
     settingKey(language, "sidebarWidth"),
     // SPARQL's vocabulary carries more than Cypher's labels: nested sections, and prefixed names.
-    sparql ? 340 : 240,
+    sparql ? 332 : 232,
   );
   const [activeLabel, setActiveLabel] = useState<string | null>(null);
   // How many statements said they changed the graph session (REQ-2176).
@@ -207,10 +208,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
     settingKey(language, "autoImpute"),
     false,
   );
-  const [favorites, setFavorites] = useLocalStorage<Favorite[]>(
-    settingKey(language, "favorites"),
-    [],
-  );
+  const favorites = useGraphFavorites(language);
   const [relLineOverrides, setRelLineOverrides] = useLocalStorage<Record<string, RelLineOverride>>(
     settingKey(language, "relLineOverrides"),
     {},
@@ -251,34 +249,6 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
       setNumericPropsByLabel(Object.fromEntries(Object.entries(acc).map(([k, v]) => [k, [...v]])));
     },
     [],
-  );
-
-  const handleAddFavorite = useCallback(
-    (query: string) => {
-      const trimmed = query.trim();
-      setFavorites((prev) => {
-        const existing = prev.find((f) => f.query === trimmed);
-        if (existing) return prev.filter((f) => f.query !== trimmed);
-        const label = trimmed.split("\n")[0].slice(0, 50);
-        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        return [...prev, { id, query: trimmed, label, ts: Date.now() }];
-      });
-    },
-    [setFavorites],
-  );
-
-  const handleFavoriteDelete = useCallback(
-    (id: string) => {
-      setFavorites((prev) => prev.filter((f) => f.id !== id));
-    },
-    [setFavorites],
-  );
-
-  const isFavorited = useCallback(
-    (query: string) => {
-      return favorites.some((f) => f.query === query.trim());
-    },
-    [favorites],
   );
 
   // REQ-2135: what a frame's expansion or drop merges changes that frame.
@@ -919,16 +889,15 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
         relLineOverrides={relLineOverrides}
         relationships={sparql ? [] : adminRels}
         onHistorySelect={handleHistorySelect}
-        favorites={favorites}
+        favorites={favorites.favorites}
+        favoritesError={favorites.error}
         onFavoriteSelect={(q) => setHistoryQuery(q)}
-        onFavoriteDelete={handleFavoriteDelete}
+        onFavoriteDelete={(id) => void favorites.remove(id)}
         onFavoriteRun={(q) => {
           setHistoryQuery(q);
           runQuery(q);
         }}
-        onFavoriteRename={(id, name) =>
-          setFavorites((prev) => prev.map((f) => (f.id === id ? { ...f, label: name } : f)))
-        }
+        onFavoriteRename={(id, name) => void favorites.rename(id, name)}
         onLabelClick={handleLabelClick}
         onDomainClick={handleDomainClick}
         onRelClick={handleRelClick}
@@ -1057,8 +1026,9 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
                   onSaveEdgeAlias={handleSaveEdgeAlias}
                   onSelectedLabelChange={setActiveLabel}
                   onEffectiveDataChange={onEffectiveDataChange}
-                  onAddFavorite={handleAddFavorite}
-                  isFavorited={isFavorited}
+                  onAddFavorite={(q) => void favorites.toggle(q)}
+                  isFavorited={favorites.isFavorited}
+                  favoriteReady={favorites.ready}
                   onPin={handlePin}
                   onStatement={showStatement}
                 />
