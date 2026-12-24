@@ -403,7 +403,23 @@ Every request of these is Python's too:
 | A request for which the replica facts say neither that a copy is fresh nor that its old copy may answer | Python asks for the refresh. |
 | A read that asks for the response cache, until the cache holds its answer; every one of them when the cache is off, embedded in the process, or at a URL with options of redis-py's | Python lands an answer and keeps it. The adapter reads a Redis over TCP or TLS, by host, port, login and database. |
 | An org with a person's own entitlement lists, a sandbox, an open debug-trace window | Python narrows or records each request. |
-| A deployment with an approval hook, high security, or detailed traces | Each request passes a step Python owns. |
+| A deployment with high security, the audit level Guaranteed (section 6), or detailed traces | Each request passes a step Python owns. |
+| A read the approval hook covers, the response cache's answer to it included | Python asks the hook on every request. |
+
+### A deployment with an approval hook
+
+A hook takes from the adapter only the reads it covers (REQ-203, REQ-204) `[code]`. `check_deployment` in `provisa/api/kept_reads.py` does not look at the hook. `_approval_stage` in `provisa/pgwire/_pipeline.py` says of each statement whether the hook was asked for it, and the plan holds that as `approval_asked`. `check_answer` refuses to keep a plan that has it set, so every request of a covered read is Python's. Any other read is kept as it is without a hook, and the hook is never asked for it.
+
+The hook covers a read when one of these is true of a registered table it reads:
+
+- The table is flagged, or its source is.
+- It is a view or a Class, and a table its rows come from is flagged or is on a flagged source.
+- It is an entity table, whose values are copies, and a table they were copied from is flagged or is on a flagged source.
+- The hook's scope is `all`, which covers every registered table.
+
+Changing a flag, the scope or the hook itself moves the process generation and ends every kept read. Python then answers the next request of each, and the read is kept again only where the hook does not cover it.
+
+pgwire's own kept plans (`provisa/pgwire/served_plan.py`) are stricter `[code]`. While a hook is set, `_serves` lets no statement use or leave a kept plan, whether or not the hook covers it. The pipeline plans each one, and asks the hook for those it covers.
 
 ### A read the response cache answers
 

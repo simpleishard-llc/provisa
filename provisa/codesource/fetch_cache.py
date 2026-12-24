@@ -16,16 +16,17 @@ An engine reads an attached OpenAPI or remote GraphQL table through the source's
 (codesource/pgwire_sidecar.py), whose every call is run here: the call's request -- its function,
 its arguments and what the statement pushed into it (filters, order, limit, columns) -- is what
 the code sends its remote. The call's answer, the Arrow IPC batches its worker gave, is kept in
-the existing cache store (Redis, REQ-544) keyed by the source, the code that answered it and the
-pushed request, and held for the table's ``cache_ttl``: a read within the TTL sends no remote
-request. The rows kept are the source's before governance, which the engine applies on every read.
+the existing cache store (Redis, REQ-544) keyed by the source, the code that answered it, what
+that code reads with and the pushed request, and held for the table's ``cache_ttl``: a read within
+the TTL sends no remote request. The rows kept are the source's before governance, which the engine applies on every read.
 
 The entry is kept under the acting org's place (``cache.tenancy.cache_place``: org, environment
 and region), not its loaded model: the model stamp advances with writes a read itself makes, so an
 entry scoped to it would be missed by the very next read. What decides the answer is in the key
 instead -- the code that answers it (its content hash, changed with the source's spec or code),
-the pushed request (the table's columns among it) and the TTL held -- so a table whose columns or
-TTL change reads a new entry; an entry lives no longer than its TTL. A cache store that keeps
+the credential it calls its remote with (REQ-1914: ``services.reads_with``, a reference the code
+never holds, so another account's rows are another entry), the pushed request (the table's
+columns among it) and the TTL held -- so a table whose columns or TTL change reads a new entry; an entry lives no longer than its TTL. A cache store that keeps
 nothing (caching disabled) keeps no answer.
 
 Which reads are kept. A table call (not a stream's) of a source of :data:`FETCH_CACHED_TYPES`,
@@ -61,13 +62,14 @@ class Kept:
     ttl: int
 
 
-def request_key(source_id: str, content_hash: str, ttl: int, message: dict) -> str:
-    """The key of a sidecar ``call`` message's answer: the source, the code answering it, the TTL
-    it is held for, and the request -- function, kind, arguments and the pushed read context -- as
-    the sidecar sent it."""
+def request_key(source_id: str, content_hash: str, reads_with: str, ttl: int, message: dict) -> str:
+    """The key of a sidecar ``call`` message's answer: the source, the code answering it, what
+    that code reads with (``services.reads_with``), the TTL it is held for, and the request --
+    function, kind, arguments and the pushed read context -- as the sidecar sent it."""
     request = [
         source_id,
         content_hash,
+        reads_with,
         ttl,
         message["export"],
         message["kind"],
@@ -106,13 +108,18 @@ def _table_ttl(state: Any, table: dict) -> int | None:
 
 
 class FetchCache:
-    """The fetch cache of one dev-mode source's sidecar, in the org it was prepared for."""
+    """The fetch cache of one dev-mode source's sidecar, in the org it was prepared for.
+    ``reads_with`` is the sidecar's own (``Prepared.reads_with``), not the source's as stored now:
+    a sidecar still answering as the account before keeps its answers under that account."""
 
-    def __init__(self, org_id: str, source_id: str, source_type: str, content_hash: str) -> None:
+    def __init__(
+        self, org_id: str, source_id: str, source_type: str, content_hash: str, reads_with: str
+    ) -> None:
         self.org_id = org_id
         self.source_id = source_id
         self.source_type = source_type
         self.content_hash = content_hash
+        self.reads_with = reads_with
 
     def _bound(self, work: Callable[[Any], Any]) -> Any:
         """``work(state)`` with this sidecar's org bound: a sidecar call runs on a thread of its
@@ -149,7 +156,7 @@ class FetchCache:
             return None
         ttl = min(ttl for ttl in ttls if ttl is not None)
         return Kept(
-            key=request_key(self.source_id, self.content_hash, ttl, message),
+            key=request_key(self.source_id, self.content_hash, self.reads_with, ttl, message),
             tenant=cache_place(state),
             ttl=ttl,
         )
