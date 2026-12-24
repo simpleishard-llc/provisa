@@ -466,7 +466,7 @@
       },
       "endpoint": {
         "label": "Endpoint de telemetría",
-        "help": "Adónde se envían las trazas y las métricas."
+        "help": "Adónde se envían las trazas, las métricas y los registros. Si no se define, las trazas se conservan en archivos Parquet en este servidor, y las métricas y los registros no se envían."
       },
       "protocol": {
         "label": "Protocolo de telemetría",
@@ -841,6 +841,14 @@
       "query_log": {
         "label": "Registro de auditoría de consultas",
         "help": "Activado: cada sentencia gobernada añade una fila al registro de auditoría de consultas, que leen los informes de operaciones. Desactivado: las sentencias no añaden ninguna fila, las denegaciones se siguen registrando y un informe de operaciones que lee el registro indica que no tiene datos. Activado de forma predeterminada; requiere confirmación al guardar."
+      },
+      "failure_level": {
+        "label": "Cuando no se puede guardar un registro de auditoría",
+        "help": "Mejor esfuerzo: una consulta nunca espera al registro de auditoría. Una entrada que no se puede guardar se descarta, se emite una alerta y el registro muestra cuántas faltan. Garantizado: cada consulta espera hasta que se guarda la entrada de su inicio y se rechaza mientras no sea posible. El modo de alta seguridad funciona en Garantizado.",
+        "choices": {
+          "best_effort": "Mejor esfuerzo",
+          "guaranteed": "Garantizado"
+        }
       }
     },
     "commands": {

@@ -18,8 +18,11 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
+import sqlglot
 
 from provisa.compiler import temp_tables
+from provisa.compiler.cte_utils import unregistered
+from provisa.compiler.name_binding import bind_written_columns
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.gql.label_map import RelationshipMapping
@@ -313,3 +316,42 @@ def test_the_reads_pass_governance(s, walk):
         assert validate_sql(s.sql(walk), ctx, gov, role, keyed) == []
     finally:
         temp_tables.unbind(token)
+
+
+_READ_INSIDE = [
+    "MATCH (Z)-->(b) WITH [p = (z)-->() | p] AS ps, count(b) AS c RETURN ps, c",
+    "MATCH (Z)-->(b) RETURN [p = (z)-->() | p] AS ps, count(b) AS c",
+    "MATCH (Z)-->(b) RETURN [(z)-->(x) | x.name] AS ps",
+    "MATCH (Z)-[:OWNS]->(b) RETURN [(z)-[:OWNS]->(x) | x.name] AS ps",
+    "MATCH (Z)-->(b) RETURN [(z)-->(x) | [(x)-->() | 1]] AS ps",
+    "MATCH (Z)-->(b) WHERE EXISTS { MATCH (z)-->(x) } RETURN count(b) AS c",
+    "MATCH (Z)-->(b) WHERE EXISTS { MATCH (z)-[:OWNS]->(x) } RETURN count(b) AS c",
+    "MATCH (Z) MATCH (z)-->(b) RETURN [(b)<--(x) | x.name] AS xs",
+    "MATCH (Z) MATCH (z)-[:OWNS]->(b) RETURN [(b)<-[:OWNS]-(x) | x.name] AS xs",
+    "MATCH (Z)-[:REPORTS_TO]->(b) RETURN [(b)-->(x) | x.name] AS xs",
+    "MATCH (Z) MATCH (z)-->(b) WHERE EXISTS { MATCH (b)<--(x) } RETURN count(b) AS c",
+]
+
+
+@pytest.mark.parametrize("query", _READ_INSIDE)
+def test_a_statement_read_inside_names_its_own_union_of_an_added_label(s, query):
+    """REQ-347: the outer node is read of the outer statement's union, by a name the inner
+    statement's union does not take. Bound as PostgreSQL binds, since DuckDB looks further out."""
+    s.run("MATCH (p:Person {id: 1}) SET p:Star")
+    read = query.replace("(Z)", "(z:Star)")
+    bind_written_columns(sqlglot.parse_one(s.sql(read), read="postgres"), unregistered)
+    own = s.run(query.replace("(Z)", "(z:Person {id: 1})"))
+    assert own
+    # A comprehension's list is in no order.
+    found, expected = (
+        [{k: _bag(v) if isinstance(v, list) else v for k, v in r.items()} for r in rows]
+        for rows in (s.run(read), own)
+    )
+    assert _bag(found) == _bag(expected)
+
+
+def test_a_statement_read_inside_reaches_a_node_by_an_added_label(s):
+    s.run("MATCH (p:Person {id: 2}) SET p:Star")
+    read = "MATCH (n:Person {id: 1})-->(b) RETURN [(n)-->(x:Star) | x.name] AS xs"
+    bind_written_columns(sqlglot.parse_one(s.sql(read), read="postgres"), unregistered)
+    assert s.run(read) == [{"xs": ["Bo"]}, {"xs": ["Bo"]}]

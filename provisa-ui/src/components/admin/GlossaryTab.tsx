@@ -14,29 +14,13 @@
 // experts, abstract terms and their typed edges.
 
 import { PageTitle } from "../PageTitle";
-import { GlossaryNoTerm } from "./GlossaryNoTerm";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  ActionIcon,
-  Alert,
-  Badge,
-  Button,
-  Checkbox,
-  Group,
-  Loader,
-  Menu,
-  NavLink,
-  Stack,
-  Text,
-  TextInput,
-  Textarea,
-} from "@mantine/core";
-import { DataMultiSelect as MultiSelect, Select } from "../Select";
+import { ActionIcon, Alert, Badge, Button, Group, Loader, Menu, Stack, Table } from "@mantine/core";
 import { ModalLayout } from "../modal/ModalLayout";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { notifications } from "@mantine/notifications";
-import { BadgeCheck, BookOpen, ClipboardList, Sparkles } from "lucide-react";
+import { ArrowLeft, BadgeCheck, BookOpen, ClipboardList, Sparkles } from "lucide-react";
 import { useScreenInputs } from "../../mcp/screenState";
 import { OntologyToggle, OntologyView } from "../graph3d/OntologyGraph";
 import { FilterInput } from "./FilterInput";
@@ -44,18 +28,21 @@ import { TermEditForm } from "./TermEditForm";
 import { TermDetailTabs } from "./TermEntityTab";
 import { TermReadView } from "./TermReadView";
 import { TermHeadActions } from "./TermHeadActions";
-import { TermPanel } from "./TermPanel";
-import { TermListBadges } from "./TermRoleBadge";
-import { TermStatusStrip } from "./TermStatusStrip";
+import { definitionLine, groundedLabel, termTexts } from "./termListText";
+import { NewTermDialog, type NewTermSeed } from "./NewTermDialog";
+import { TermRow } from "./TermRow";
+import { RelatedToHint, RelatedToReviewModal } from "./relTypeGuide";
+import { TermFilterControls } from "./TermFilterControls";
+import { useListPlace } from "./useListPlace";
 import { FilterLine } from "../list/FilterLine";
 import { TermToReview, type FindingFix } from "./TermToReview";
 import { TermImpactPreview } from "./TermImpactPreview";
 import { defaultFindDomains, unlinkedTablesFixes, valueFindingFix } from "./termFindings";
-import { RelatedToFilter, RelatedToHint, RelatedToReviewModal } from "./relTypeGuide";
 import {
   linkedTermFilters,
   matchesTermFilters,
   TERM_FILTERS,
+  TERM_STATUSES,
   withTermFilters,
   type TermListFilters,
 } from "./termListFilters";
@@ -74,7 +61,6 @@ import {
   GLOSSARY_EXPERT_KINDS,
   GLOSSARY_REL_TYPES,
   approveGlossaryTerm,
-  createGlossaryTerm,
   deleteGlossaryTerm,
   fetchGlossaryTerm,
   GlossaryTermGone,
@@ -84,7 +70,6 @@ import {
   type GlossaryFinding,
 } from "../../api/glossary";
 import { useAuth } from "../../context/AuthContext";
-import { useRequiredFields } from "../form/useRequiredFields";
 import {
   ENTERPRISE_DOMAIN,
   onlyRelatedTo,
@@ -97,17 +82,28 @@ import { useDomainFilter } from "../../context/DomainFilterContext";
 import { useViewDomains } from "../../lib/viewDomains";
 import type {
   GlossaryTermDetail,
-  GlossaryTermSummary,
+  ListedGlossaryTerm,
   TermGrounding,
   TermStatus,
 } from "../../api/glossary";
-import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
-import { Tip } from "../Tip";
-import { DetailOutOfList } from "../list/DetailOutOfList";
-import { domainNarrowing, filterNarrowing, leftOutOf, type Narrowing } from "../list/leftOut";
-import { usePanelDeleting } from "../list/panelActions";
-import { ListPager } from "../list/ListTable";
-import { TermListColumn } from "./TermListColumn";
+import { FormFooter } from "../form/FormLayout";
+import {
+  domainNarrowing,
+  filterNarrowing,
+  leftOutOf,
+  searchNarrowing,
+  type Narrowing,
+} from "../list/leftOut";
+import { CountStrip } from "../list/CountStrip";
+import { matchesQuery } from "../../lib/searchItems";
+import { STATUS_COLOUR } from "../../types/lifecycle";
+import { ListEmpty, ListHead, ListItems, ListPager, ListTable } from "../list/ListTable";
+import { SplitPane } from "../list/SplitPane";
+import { usePanelLeave } from "../list/panelLeave";
+import { EmptyState } from "../list/EmptyState";
+import { undoNarrowingAction } from "../list/emptyStateAction";
+import { pageLink } from "../../lib/entityHref";
+import { useTermTrail } from "./useTermTrail";
 import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 import {
   readStoredBool,
@@ -121,7 +117,10 @@ import { assignableDomainIds } from "../../lib/internalDomains";
 import { termLabel, termOptions } from "./termLabel";
 import { CreateButton } from "../CreateButton";
 
-const NO_TERM_COLUMNS: ListColumn<GlossaryTermSummary>[] = [];
+/** The most room the definition column asks for: its first line fills what the others leave. */
+const DEFINITION_CAP_PX = 720;
+/** Where the stewardship summary (REQ-2144) is (REQ-2259). */
+const STEWARDSHIP_PAGE = "/context/health";
 
 export function GlossaryTab() {
   const { t } = useTranslation();
@@ -138,7 +137,7 @@ export function GlossaryTab() {
   // REQ-1592: the org's glossary owner. It is what admits a term to the enterprise scope ("*"),
   // so the option is offered only to a holder — the server refuses it to anyone else.
   const isOrgGlossaryOwner = useCapability("org_glossary_rw");
-  const { activeOrgId } = useAuth();
+  const { activeOrgId, capabilities } = useAuth();
   const {
     domains: filterDomains,
     domainsEnabled,
@@ -149,8 +148,8 @@ export function GlossaryTab() {
   // the server intersects it with role authority and can never widen (useViewDomains, the rule the
   // Ontology View follows too).
   const viewDomains = useViewDomains();
-  const [terms, setTerms] = useState<GlossaryTermSummary[]>([]);
-  // The search and domains `terms` were read for: until they are the page's, the list is not yet
+  const [terms, setTerms] = useState<ListedGlossaryTerm[]>([]);
+  // The domains `terms` were read for: until they are the page's, the list is not yet
   // the one in view.
   const [termsScope, setTermsScope] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(true);
@@ -187,13 +186,16 @@ export function GlossaryTab() {
   const [relatedToOnly, setRelatedToOnlyState] = useState(() =>
     linked ? linked.relatedTo : readStoredBool("glossary.relatedTo", false),
   );
-  const filters: TermListFilters = {
-    status: statusFilter,
-    grounding: groundingFilter,
-    agentVisible: agentVisibleOnly,
-    toReview: toReviewOnly,
-    relatedTo: relatedToOnly,
-  };
+  const filters = useMemo<TermListFilters>(
+    () => ({
+      status: statusFilter,
+      grounding: groundingFilter,
+      agentVisible: agentVisibleOnly,
+      toReview: toReviewOnly,
+      relatedTo: relatedToOnly,
+    }),
+    [statusFilter, groundingFilter, agentVisibleOnly, toReviewOnly, relatedToOnly],
+  );
   const relink = (change: Partial<TermListFilters>) => {
     if (linked !== null) {
       setSearchParams((p) => withTermFilters(p, change), { replace: true });
@@ -229,20 +231,58 @@ export function GlossaryTab() {
   // The RELATED_TO edges the assistant just added, each with the shapes that may resolve it.
   const [review, setReview] = useState<RelatedToReview[]>([]);
 
-  // REQ-2277 rule 9: a term is open only while it is a row of the list shown -- read for the search
-  // and the domains in view, then narrowed by the filters.
-  const displayedTerms = terms.filter((term) => matchesTermFilters(term, filters));
+  // The page's search, as on every list page, finds a term by every text its row shows (REQ-2143's
+  // one syntax), over the terms already read.
+  const searchedTerms = useMemo(
+    () => terms.filter((term) => matchesQuery(termTexts(term, t), query)),
+    [terms, query, t],
+  );
+  // REQ-2277 rule 9: a term is open only while it is a row of the list shown -- read for the
+  // domains in view, then narrowed by the search and the filters.
+  const displayedTerms = useMemo(
+    () => searchedTerms.filter((term) => matchesTermFilters(term, filters)),
+    [searchedTerms, filters],
+  );
+  // REQ-2277 (amended 2026-12-23): the list's columns. Beside an open term it draws the name alone,
+  // under the same sort, grouping and page, so closing the term finds the list as it was.
+  const termColumns = useMemo<ListColumn<ListedGlossaryTerm>[]>(
+    () => [
+      { key: "name", label: t("glossaryTab.colTerm"), sortValue: (term) => term.name },
+      {
+        key: "definition",
+        label: t("glossaryTab.definitionLabel"),
+        sortValue: (term) => definitionLine(term),
+      },
+      {
+        key: "status",
+        label: t("glossaryTab.statusLabel"),
+        sortValue: (term) => t(`glossaryTab.status_${term.status}`),
+        groupValue: (term) => t(`glossaryTab.status_${term.status}`),
+      },
+      {
+        key: "grounded",
+        label: t("glossaryTab.colGroundedTo"),
+        sortValue: (term) => groundedLabel(term, t),
+        groupValue: (term) => t(`glossaryTab.groundingValue_${term.grounding}`),
+      },
+      {
+        key: "relationships",
+        label: t("glossaryTab.relationshipsTitle"),
+        sortValue: (term) => term.relationships,
+      },
+    ],
+    [t],
+  );
   // REQ-2367: the term list pages like every list; filters act on every term, not the page shown.
-  const termList = useListSortGroup(displayedTerms, NO_TERM_COLUMNS, "glossary-terms");
-  const listScope = JSON.stringify([query, viewDomains && [...viewDomains]]);
+  const termList = useListSortGroup(displayedTerms, termColumns, "glossary-terms");
+  const listScope = JSON.stringify(viewDomains && [...viewDomains]);
   // An enterprise term is in every domain's view.
-  const domainNarrowed = domainNarrowing<GlossaryTermSummary>(
+  const domainNarrowed = domainNarrowing<ListedGlossaryTerm>(
     t,
     viewDomains,
     ensureDomainChecked,
     (term) => term.domains.filter((d) => d !== ENTERPRISE_DOMAIN),
   );
-  const readFor = new Set(terms.map((term) => term.id));
   const filterLabels: Record<keyof TermListFilters, string> = {
     status: t("glossaryTab.filterStatus"),
     grounding: t("glossaryTab.filterGrounding"),
@@ -259,7 +299,7 @@ export function GlossaryTab() {
   };
   const termFilterNarrowings = (Object.keys(TERM_FILTERS) as (keyof TermListFilters)[]).map(
     (name) =>
-      filterNarrowing<GlossaryTermSummary>(
+      filterNarrowing<ListedGlossaryTerm>(
         t,
         TERM_FILTERS[name].on(filters),
         filterLabels[name],
@@ -267,28 +307,24 @@ export function GlossaryTab() {
         clearFilter[name],
       ),
   );
-  const termNarrowings: (Narrowing<GlossaryTermSummary> | null)[] = [
+  const termNarrowings: (Narrowing<ListedGlossaryTerm> | null)[] = [
     domainNarrowed,
-    // The server reads the search: a term it did not answer, and no domain hides, the search left out.
-    query.trim() === ""
-      ? null
-      : {
-          hides: (term) => !readFor.has(term.id) && !(domainNarrowed?.hides(term) ?? false),
-          reason: () => t("detailInList.bySearch", { search: query }),
-          action: () => t("detailInList.clearSearch"),
-          bringIn: () => setQuery(""),
-        },
+    searchNarrowing<ListedGlossaryTerm>(
+      t,
+      query,
+      () => setQuery(""),
+      (term) => termTexts(term, t),
+    ),
     // REQ-2259: each list filter, a link's included, is a reason a term is left out.
     ...termFilterNarrowings,
   ];
+  // Until the terms read are those of the domains in view, the list is not yet the page's.
+  const listPending = listLoading || termsScope !== listScope;
   const { ontology, setOntology, selectedId, setSelectedId, editing, setEditing, outOfList } =
     useGlossaryPanel(
       canEdit,
       {
-        shown:
-          listLoading || termsScope !== listScope
-            ? null
-            : displayedTerms.map((term) => String(term.id)),
+        shown: listPending ? null : displayedTerms.map((term) => String(term.id)),
         leftOut: leftOutOf(
           t,
           readableTerms,
@@ -329,32 +365,34 @@ export function GlossaryTab() {
   });
 
   const [actionError, setActionError] = useState("");
-  // REQ-2198: a term's Delete works like a save. While it runs the detail is locked and the term's
-  // item in the list is marked as being deleted; once it is done the detail closes, the list
-  // already read again without the term. What a failed delete says is put under the panel's head.
-  const deleting = usePanelDeleting(detail !== null, () => {
-    setSelectedId(null);
+  // REQ-2277 (amended 2026-12-23): a related term clicked opens in the panel, with a way back to
+  // the one before it. A term picked in the list starts afresh.
+  const trail = useTermTrail(shown, setSelectedId);
+  const { clear: clearTrail, follow } = trail;
+  // Both leave the open term, so its form's unsaved changes are asked about first.
+  const leave = usePanelLeave();
+  const { guard } = leave;
+  const navigateToTerm = useCallback(
+    (termId: number) => guard(() => follow(termId)),
+    [guard, follow],
+  );
+  const listPlace = useListPlace(selectedId !== null, termList.page);
+  const pickTerm = (id: number | null) => {
+    clearTrail();
+    setSelectedId(id);
+  };
+  // The panel's close, and (REQ-2198) the end of a delete, the list already read again.
+  const closePanel = () => {
+    pickTerm(null);
     setDetail(null);
-  });
+  };
 
   // REQ-1592: an expert is PICKED from the org's members, not typed. Naming an author decides who
   // may change the term from then on, so a typo would hand it to nobody.
   const [members, setMembers] = useState<AttributablePerson[]>([]);
 
-  // New concept modal
-  const [addOpen, setAddOpen] = useState(false);
-  const [addName, setAddName] = useState("");
-  const [addDefinition, setAddDefinition] = useState("");
-  // REQ-1591: an abstract term holds no refs, so nothing derives its scope — the declaration is
-  // the whole answer, and the server requires at least one domain in multi-domain mode.
-  const [addDomains, setAddDomainsRaw] = useState<string[]>([]);
-  const [addSaving, setAddSaving] = useState(false);
-  const [addError, setAddError] = useState("");
-  // REQ-1968: the name, and a domain when domains are on, are checked when Create is pressed.
-  const addRequired = useRequiredFields({
-    name: addName,
-    ...(domainsEnabled ? { domains: addDomains } : {}),
-  });
+  // The new-term form, open while it holds what the form starts from.
+  const [newTerm, setNewTerm] = useState<NewTermSeed | null>(null);
 
   const refreshList = useCallback(async () => {
     // REQ-2277 (amended 2026-12-16): until the role's domains are answered the domains in view are
@@ -362,18 +400,18 @@ export function GlossaryTab() {
     if (domainsPending) return;
     setListLoading(true);
     try {
-      // Every status is fetched: the Status filter narrows the list in the browser.
+      // Every status is fetched: the search and the filters narrow the list in the browser.
       const domains = viewDomains && [...viewDomains];
-      setTerms(await readTerms(query, domains));
-      setTermsScope(JSON.stringify([query, domains]));
+      setTerms(await readTerms(domains));
+      setTermsScope(JSON.stringify(domains));
     } finally {
       setListLoading(false);
     }
-  }, [query, viewDomains, readTerms, domainsPending]);
+  }, [viewDomains, readTerms, domainsPending]);
 
   useEffect(() => {
     // Deferred so the loading flag is never set synchronously inside the effect body
-    // (react-hooks/set-state-in-effect); doubles as a keystroke debounce for the search.
+    // (react-hooks/set-state-in-effect).
     const timer = window.setTimeout(() => void refreshList(), 100);
     return () => window.clearTimeout(timer);
   }, [refreshList]);
@@ -437,10 +475,6 @@ export function GlossaryTab() {
     return () => window.clearTimeout(timer);
   }, [selectedId, loadDetail, setSelectedId]);
 
-  // A relationship's target term is a deep link, not just a value: click it and the detail panel
-  // and the URL both switch to that term, the same as picking it from the list would.
-  const navigateToTerm = useCallback((termId: number) => setSelectedId(termId), [setSelectedId]);
-
   // REQ-1592: the org's members are the people a term can be attributed to. Loaded once for the
   // whole surface rather than per term — the roster does not change while the page is open — and
   // only for a curator, since a reader has no picker to fill. Read from the glossary's own roster,
@@ -476,18 +510,6 @@ export function GlossaryTab() {
         : assignableDomainIds(filterDomains),
     [isOrgGlossaryOwner, filterDomains, t],
   );
-  const setAddDomains = (next: string[]) => {
-    if (next.includes(ENTERPRISE_DOMAIN)) {
-      setAddDomainsRaw(
-        addDomains.includes(ENTERPRISE_DOMAIN)
-          ? next.filter((d) => d !== ENTERPRISE_DOMAIN)
-          : [ENTERPRISE_DOMAIN],
-      );
-      return;
-    }
-    setAddDomainsRaw(next);
-  };
-
   // Runs a mutation, then refreshes the detail panel and the list (names,
   // ref counts and deprecation flags all change server-side).
   const act = async (fn: () => Promise<void>, successMessage?: string) => {
@@ -503,51 +525,16 @@ export function GlossaryTab() {
   };
 
   // "+ New term" opens the form empty, whatever term is open or was duplicated and cancelled.
-  const openNewTerm = () => {
-    setAddName("");
-    setAddDefinition("");
-    setAddDomainsRaw([]);
-    setAddError("");
-    setAddOpen(true);
-  };
+  const openNewTerm = () => setNewTerm({ name: "", definition: "", domains: [] });
   // Duplicate, from a term's panel: the same form filled with the term's definition and domains
   // under "<name>-copy" (editable; a name that exists is refused on save by the create). Not
   // copied: its links (columns, tables, relationships) and its reviews.
-  const openDuplicateTerm = (term: GlossaryTermDetail) => {
-    setAddName(`${term.name}-copy`);
-    setAddDefinition(term.definition ?? "");
-    setAddDomainsRaw([...term.domains]);
-    setAddError("");
-    setAddOpen(true);
-  };
-
-  const handleCreate = async () => {
-    if (!addRequired.validate()) return;
-    setAddSaving(true);
-    setAddError("");
-    try {
-      const { id } = await createGlossaryTerm({
-        name: addName.trim(),
-        ...(addDefinition.trim() ? { definition: addDefinition.trim() } : {}),
-        ...(domainsEnabled ? { domains: addDomains } : {}),
-      });
-      notifications.show({
-        color: "green",
-        message: t("glossaryTab.created", { name: addName.trim() }),
-      });
-      setAddOpen(false);
-      setAddName("");
-      setAddDefinition("");
-      setAddDomains([]);
-      addRequired.reset();
-      await refreshList();
-      setSelectedId(id);
-    } catch (e) {
-      setAddError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setAddSaving(false);
-    }
-  };
+  const openDuplicateTerm = (term: GlossaryTermDetail) =>
+    setNewTerm({
+      name: `${term.name}-copy`,
+      definition: term.definition ?? "",
+      domains: [...term.domains],
+    });
 
   // Resolves once the term is deleted and the list read again; rejects with the server's reason.
   const deleteTerm = async (term: GlossaryTermDetail) => {
@@ -609,23 +596,34 @@ export function GlossaryTab() {
       options.find((o) => o.value === relType)?.label ?? relType,
     [],
   );
-  const otherTermOptions = termOptions(terms.filter((term) => term.id !== detail?.id));
+  const detailId = detail?.id;
+  const otherTermOptions = useMemo(
+    () => termOptions(terms.filter((term) => term.id !== detailId)),
+    [terms, detailId],
+  );
   // REQ-2141 (amended 2026-12-07): the class terms, which an identifier column may move to.
-  const classTermIds = new Set(terms.filter((term) => termRole(term) === "class").map((x) => x.id));
-  const statusOptions = (["draft", "approved", "deprecated", "retired"] as const).map((st) => ({
-    value: st,
-    label: t(`glossaryTab.status_${st}`),
-  }));
-  const groundingOptions = (["grounded", "grounded_pending", "not_grounded"] as const).map((g) => ({
-    value: g,
-    label: t(`glossaryTab.groundingValue_${g}`),
-  }));
+  const classTermIds = useMemo(
+    () => new Set(terms.filter((term) => termRole(term) === "class").map((x) => x.id)),
+    [terms],
+  );
+  const stewardshipHref = pageLink(capabilities, STEWARDSHIP_PAGE);
+  // The open term's row, or once read the term itself: it names the panel while it is read.
+  const opened =
+    selectedId === null ? undefined : (shown ?? terms.find((term) => term.id === selectedId));
+  // Beside an open term the list is its names alone (REQ-2277, amended 2026-12-23).
+  const namesOnly = selectedId !== null;
+  const listColumns = namesOnly ? 1 : termColumns.length;
+  // The terms the viewer may read that a filter, the search or the domains in view leave out: what
+  // an empty list's button brings back.
+  const narrowedOut =
+    displayedTerms.length > 0 || readableTerms === null
+      ? []
+      : readableTerms.filter((term) => termNarrowings.some((n) => n !== null && n.hides(term)));
 
   return (
-    <Stack gap="md" style={{ height: "100%", minHeight: 420 }}>
+    <>
       {/* The standard page header: title (with the page's one (?) help), filter, and the commands,
-          which move into the (...) menu when the header is too narrow for them (PageActions). The
-          list/detail split below it is this page's own layout. */}
+          which move into the (...) menu when the header is too narrow for them (PageActions). */}
       <div className="page-header">
         <PageTitle icon={BookOpen}>{t("glossaryTab.title")}</PageTitle>
         {/* REQ-2277: the status strip drives the Status filter (amended 2026-12-20) and sits on
@@ -643,7 +641,25 @@ export function GlossaryTab() {
           counts={
             !(imports && canEdit) &&
             !ontology && (
-              <TermStatusStrip terms={terms} filters={filters} onSelect={setStatusFilter} />
+              // REQ-2277 (amended 2026-12-20, A LIST'S STATUS COUNTS): the terms under the search
+              // and every filter but Status, and a chip is the Status filter. Several statuses
+              // picked in the filter check no chip.
+              <CountStrip
+                items={searchedTerms.filter((term) =>
+                  matchesTermFilters(term, { ...filters, status: [] }),
+                )}
+                status={{
+                  of: (term) => term.status,
+                  values: TERM_STATUSES.map((st) => ({
+                    value: st,
+                    label: t(`glossaryTab.status_${st}`),
+                    color: STATUS_COLOUR[st],
+                  })),
+                  active: filters.status.join(","),
+                  onSelect: (status) => setStatusFilter(status ? [status as TermStatus] : []),
+                }}
+                testId="glossary-counts"
+              />
             )
           }
         />
@@ -660,25 +676,23 @@ export function GlossaryTab() {
               />
             </PageCommand>
           )}
-          <PageCommand
-            description={t("pageCommands.termStewardship")}
-            docs="ontology/#stewardship-summary"
-          >
-            <ActionIcon
-              size="input-sm"
-              variant={!ontology && selectedId === null ? "light" : "subtle"}
-              aria-label={t("glossaryTab.noTermHint")}
-              onClick={() => {
-                setOntology(false);
-                setImports(false);
-                setSelectedId(null);
-                setDetail(null);
-              }}
-              data-testid="glossary-stewardship-btn"
+          {stewardshipHref !== undefined && (
+            <PageCommand
+              description={t("pageCommands.termStewardship")}
+              docs="ontology/#stewardship-summary"
             >
-              <ClipboardList size={16} aria-hidden />
-            </ActionIcon>
-          </PageCommand>
+              <ActionIcon
+                component={Link}
+                to={stewardshipHref}
+                size="input-sm"
+                variant="subtle"
+                aria-label={t("glossaryTab.stewardshipOnHealth")}
+                data-testid="glossary-health-link"
+              >
+                <ClipboardList size={16} aria-hidden />
+              </ActionIcon>
+            </PageCommand>
+          )}
           <PageCommand
             description={t("pageCommands.ontologyView")}
             docs="ontology/#working-with-the-ontology"
@@ -764,115 +778,133 @@ export function GlossaryTab() {
         <OntologyView search={query} />
       ) : (
         <>
-          <DetailOutOfList outOfList={outOfList} />
-          <div style={{ display: "flex", gap: "0.75rem", flex: 1, minHeight: 0 }}>
-            <TermListColumn>
-              {/* Each filter's label on one line; the filters wrap where a language's labels are long. */}
-              <Group gap="sm" px="xs" pb={6} wrap="wrap">
-                <Checkbox
-                  size="xs"
-                  label={t("glossaryTab.toReview")}
-                  checked={toReviewOnly}
-                  onChange={(e) => setToReviewOnly(e.currentTarget.checked)}
-                  styles={{ label: { whiteSpace: "nowrap" } }}
-                  data-testid="glossary-to-review-only"
-                />
-                <Checkbox
-                  size="xs"
-                  label={t("glossaryTab.agentVisibleOnly")}
-                  checked={agentVisibleOnly}
-                  onChange={(e) => setAgentVisibleOnly(e.currentTarget.checked)}
-                  styles={{ label: { whiteSpace: "nowrap" } }}
-                  data-testid="glossary-agent-visible-only"
-                />
-                <RelatedToFilter checked={relatedToOnly} onChange={setRelatedToOnly} />
-              </Group>
-              {/* Status on a line of its own: its picked statuses need the column's width. */}
-              <Stack gap={6} px="xs" pb={6}>
-                <Tip text={t("glossaryTab.filterStatusHint")}>
-                  <div>
-                    <MultiSelect
-                      size="xs"
-                      placeholder={
-                        statusFilter.length === 0 ? t("glossaryTab.filterStatus") : undefined
+          {/* REQ-2277 (amended 2026-12-23): the filters on one line above the list and its panel. */}
+          <TermFilterControls
+            filters={filters}
+            onStatus={setStatusFilter}
+            onGrounding={setGroundingFilter}
+            onToReview={setToReviewOnly}
+            onAgentVisible={setAgentVisibleOnly}
+            onRelatedTo={setRelatedToOnly}
+          />
+          {/* With no term open there is no panel to say it in. */}
+          {actionError && selectedId === null && (
+            <Alert color="red" mb="xs" data-testid="glossary-error">
+              {actionError}
+            </Alert>
+          )}
+          <SplitPane
+            outOfList={outOfList}
+            leave={leave}
+            testId="glossary-panel"
+            storageKey="provisa.ontology.detailWidth"
+            title={opened?.name}
+            onClose={closePanel}
+            // Escape closes a term that is only being read; it never drops what is typed.
+            closeOnEscape={!editing}
+            labels={{
+              panel: t("glossaryTab.detailPanel"),
+              resize: t("tablesPage.resizeDetail"),
+              expand: t("tablesPage.expandDetail"),
+              restore: t("tablesPage.restoreDetail"),
+              close: t("tablesPage.closeDetail"),
+              backToList: t("tablesPage.backToList"),
+            }}
+            list={
+              listPending && displayedTerms.length === 0 ? (
+                <Group justify="center" py="md" data-testid="glossary-list-loading">
+                  <Loader size="xs" />
+                </Group>
+              ) : (
+                <>
+                  <ListTable testId="glossary-list">
+                    <ListHead
+                      sortGroup={termList}
+                      // Beside Polly in a narrow window the definition, already cut short, gives way first.
+                      columns={
+                        namesOnly
+                          ? [{ col: "name" }]
+                          : [
+                              { col: "name" },
+                              { col: "definition", cap: DEFINITION_CAP_PX, hide: 1 },
+                              { col: "status" },
+                              { col: "grounded" },
+                              { col: "relationships", width: "1%", hide: 2 },
+                            ]
                       }
-                      aria-label={t("glossaryTab.filterStatus")}
-                      data={statusOptions}
-                      value={statusFilter}
-                      onChange={(v) => setStatusFilter(v as TermStatus[])}
-                      clearable
-                      comboboxProps={{ withinPortal: true, width: "max-content" }}
-                      data-testid="glossary-status-filter"
                     />
-                  </div>
-                </Tip>
-                <Select
-                  size="xs"
-                  placeholder={t("glossaryTab.filterGrounding")}
-                  aria-label={t("glossaryTab.filterGrounding")}
-                  data={groundingOptions}
-                  value={groundingFilter}
-                  onChange={(v) => setGroundingFilter(v as TermGrounding | null)}
-                  clearable
-                  comboboxProps={{ withinPortal: true, width: "max-content" }}
-                  data-testid="glossary-grounding-filter"
-                />
-              </Stack>
-              <div style={{ flex: 1, overflow: "auto" }}>
-                {listLoading && terms.length === 0 ? (
+                    <Table.Tbody>
+                      {displayedTerms.length === 0 && (
+                        <ListEmpty colSpan={listColumns} testId="glossary-empty">
+                          {narrowedOut.length > 0 ? (
+                            <EmptyState
+                              message={t("glossaryTab.noMatch")}
+                              action={undoNarrowingAction(t, narrowedOut, termNarrowings)}
+                              testId="glossary-empty-state"
+                            />
+                          ) : canEdit ? (
+                            <EmptyState
+                              message={t("glossaryTab.empty")}
+                              action={{
+                                label: t("glossaryTab.newTermTitle"),
+                                onClick: openNewTerm,
+                              }}
+                              testId="glossary-empty-state"
+                            />
+                          ) : (
+                            <EmptyState
+                              message={t("glossaryTab.empty")}
+                              readOnlyReason={t("glossaryTab.emptyReadOnly")}
+                              testId="glossary-empty-state"
+                            />
+                          )}
+                        </ListEmpty>
+                      )}
+                      {/* A row opens its term in the panel, swaps it, or closes it. */}
+                      <ListItems
+                        state={termList}
+                        colSpan={listColumns}
+                        rowKey={(term) => term.id}
+                        render={(term) => (
+                          <TermRow
+                            term={term}
+                            label={termLabel(term, terms)}
+                            namesOnly={namesOnly}
+                            selected={term.id === selectedId}
+                            onClickCapture={listPlace.keep}
+                            onClick={() =>
+                              term.id === selectedId ? closePanel() : pickTerm(term.id)
+                            }
+                          />
+                        )}
+                      />
+                    </Table.Tbody>
+                  </ListTable>
+                  <ListPager state={termList} />
+                </>
+              )
+            }
+          >
+            {selectedId === null ? null : (
+              // REQ-2010: the term the detail shows, for a demo tour's step to anchor on.
+              <div data-testid="glossary-detail" data-glossary-open={shown?.name}>
+                {trail.before !== null && (
+                  <Button
+                    variant="subtle"
+                    size="compact-sm"
+                    mb="xs"
+                    leftSection={<ArrowLeft size={14} />}
+                    onClick={() => guard(trail.back)}
+                    data-testid="glossary-back-to-term"
+                  >
+                    {t("glossaryTab.backToTerm", { name: trail.before.name })}
+                  </Button>
+                )}
+                {detailLoading || detail === null || detail.id !== selectedId ? (
                   <Group justify="center" py="md">
                     <Loader size="xs" />
                   </Group>
-                ) : displayedTerms.length === 0 ? (
-                  <Text size="xs" c="dimmed" px="xs" py="sm">
-                    {t("glossaryTab.empty")}
-                  </Text>
                 ) : (
-                  termList.paged.map((item) => {
-                    if (item.type !== "row") return null;
-                    const term = item.row;
-                    // REQ-2198: a term being deleted is offered for nothing.
-                    const termDeleting = deleting.deleting.has(String(term.id));
-                    return (
-                      <NavLink
-                        key={term.id}
-                        active={term.id === selectedId}
-                        label={termLabel(term, terms)}
-                        onClick={termDeleting ? undefined : () => setSelectedId(term.id)}
-                        disabled={termDeleting}
-                        data-deleting={termDeleting || undefined}
-                        aria-disabled={termDeleting || undefined}
-                        aria-busy={termDeleting || undefined}
-                        inert={termDeleting}
-                        title={termDeleting ? t("common.deleting") : undefined}
-                        data-testid={`glossary-item-${term.id}`}
-                        // REQ-2010: a demo's tour opens a term by its name.
-                        data-glossary-term={term.name}
-                        rightSection={<TermListBadges term={term} />}
-                      />
-                    );
-                  })
-                )}
-                <ListPager state={termList} />
-              </div>
-            </TermListColumn>
-
-            <div
-              style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}
-              data-testid="glossary-detail"
-              // REQ-2010: the term the detail shows, for a demo tour's step to anchor on.
-              data-glossary-open={shown?.name}
-            >
-              {detailLoading ? (
-                <Group justify="center" py="md">
-                  <Loader size="xs" />
-                </Group>
-              ) : !detail || detail.id !== selectedId ? (
-                // REQ-2259: the stewardship summary (REQ-2144) is on Context Health. A term the list
-                // does not show is not open (REQ-2277 rule 9), whatever was last read.
-                <GlossaryNoTerm />
-              ) : (
-                <TermPanel name={detail.name} host={deleting}>
                   <TermHeadActions
                     detail={detail}
                     canEdit={canEdit}
@@ -1002,80 +1034,26 @@ export function GlossaryTab() {
                       )}
                     </TermDetailTabs>
                   </TermHeadActions>
-                </TermPanel>
-              )}
-            </div>
-          </div>
+                )}
+              </div>
+            )}
+          </SplitPane>
         </>
       )}
 
-      <ModalLayout
-        opened={addOpen}
-        onClose={() => setAddOpen(false)}
-        title={t("glossaryTab.newTermTitle")}
-        size="lg"
-      >
-        <FormLayout>
-          <FormField size="full">
-            <Text size="xs" c="dimmed">
-              {t("glossaryTab.newTermHint")}
-            </Text>
-          </FormField>
-          <FormIdentifiers>
-            <FormField size="medium">
-              <TextInput
-                label={t("glossaryTab.nameLabel")}
-                {...addRequired.field("name")}
-                value={addName}
-                onChange={(e) => setAddName(e.currentTarget.value)}
-                data-testid="glossary-add-name-input"
-              />
-            </FormField>
-          </FormIdentifiers>
-          <FormField size="full">
-            <Textarea
-              label={t("glossaryTab.definitionLabel")}
-              value={addDefinition}
-              onChange={(e) => setAddDefinition(e.currentTarget.value)}
-              autosize
-              minRows={3}
-              data-testid="glossary-add-definition-input"
-            />
-          </FormField>
-          {domainsEnabled && (
-            <FormField size="long" docs="ontology/#concepts" help={t("glossaryTab.domainsHint")}>
-              <MultiSelect
-                label={t("glossaryTab.domainsLabel")}
-                data={addDomainOptions}
-                value={addDomains}
-                onChange={setAddDomains}
-                data-testid="glossary-add-domains-input"
-                {...addRequired.field("domains")}
-              />
-            </FormField>
-          )}
-          {addError && (
-            <FormField size="full">
-              <Alert color="red" data-testid="glossary-add-error">
-                {addError}
-              </Alert>
-            </FormField>
-          )}
-          {/* Create keeps its word, first; Cancel follows. */}
-          <FormFooter
-            onCancel={() => setAddOpen(false)}
-            action={
-              <Button
-                onClick={() => void handleCreate()}
-                loading={addSaving}
-                data-testid="glossary-add-save-btn"
-              >
-                {t("glossaryTab.create")}
-              </Button>
-            }
-          />
-        </FormLayout>
-      </ModalLayout>
+      {newTerm !== null && (
+        <NewTermDialog
+          from={newTerm}
+          domainOptions={addDomainOptions}
+          domainsEnabled={domainsEnabled}
+          onClose={() => setNewTerm(null)}
+          onCreated={async (id) => {
+            setNewTerm(null);
+            await refreshList();
+            setSelectedId(id);
+          }}
+        />
+      )}
 
       {findTermsOpen && (
         <FindTermsDialog
@@ -1148,6 +1126,6 @@ export function GlossaryTab() {
           navigateToTerm(termId);
         }}
       />
-    </Stack>
+    </>
   );
 }

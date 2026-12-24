@@ -32,6 +32,7 @@ from pathlib import Path
 from fastapi import FastAPI, Response
 from starlette.requests import HTTPConnection
 
+from provisa.audit.writer import audit_records_kept, keep_audit_records
 from provisa.api.engine_error_names import client_text
 from provisa.federation.colocation import colocation_key
 from provisa.federation.registry_view import read_registry
@@ -5244,6 +5245,7 @@ async def boot_sandbox_tier(log: logging.Logger, platform_url: str) -> None:  # 
             await _deployment_boot(log)
 
 
+@audit_records_kept  # REQ-2410: whatever becomes of the shutdown below
 @asynccontextmanager
 async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, reportUnusedVariable]
     """App lifespan: load config and build schemas at startup."""
@@ -5438,7 +5440,9 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     from provisa.api import http_graphql
 
     await http_graphql.start(state)
-    with expire_on_stop_signals():
+    # REQ-2410: what the audit log lacks is kept from the signal on. The steps after the yield are
+    # reached only once every connection is done.
+    with expire_on_stop_signals(keep_audit_records):
         yield
 
     # REQ-1900: stop accepting on this worker's own HTTP socket and let its in-flight requests
@@ -6900,9 +6904,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.channels_router import router as channels_router
 
     app.include_router(channels_router)  # REQ-2411
-    from provisa.api.admin.pins_router import router as pins_router
+    from provisa.api.admin.favorites_router import router as favorites_router
 
-    app.include_router(pins_router)  # REQ-2425
+    app.include_router(favorites_router)  # REQ-2425
     from provisa.api.auth_router import router as auth_router
 
     app.include_router(auth_router)

@@ -358,7 +358,7 @@ describe("EnvironmentsTab", () => {
     fireEvent.click(await screen.findByTestId("env-delete-run"));
 
     expect(await screen.findByText("Cannot delete dev yet")).toBeInTheDocument();
-    expect(screen.getByTestId("dependents-membership")).toHaveTextContent("Members pinned to it");
+    expect(screen.getByTestId("dependents-membership")).toHaveTextContent("Members bound to it");
     expect(screen.getByTestId("dependents-membership")).toHaveTextContent("viv");
     expect(screen.getByTestId("dependents-environment")).toHaveTextContent("feature-x");
   });
@@ -815,7 +815,13 @@ describe("EnvironmentsTab", () => {
     // REQ-1551: where the target branch is governed by pull requests, an approval recorded here
     // decides nothing — the review has to happen where the push will be refused.
     mockReview.mockResolvedValue({
-      pull_request: { url: "https://github.com/acme/model/pull/4", number: 4, new: true },
+      pull_request: {
+        url: "https://github.com/acme/model/pull/4",
+        number: 4,
+        new: true,
+        reviewers: ["ann-gh"],
+      },
+      reviewers: { sales: ["ann-gh"] },
       pushed: "abc123",
       sync: {
         local: "abc123",

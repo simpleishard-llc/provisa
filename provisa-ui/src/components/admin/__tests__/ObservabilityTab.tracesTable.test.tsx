@@ -75,12 +75,12 @@ const asked = (fetchMock: ReturnType<typeof serve>) =>
 afterEach(() => vi.unstubAllGlobals());
 
 describe("ObservabilityTab status line", () => {
-  it("says traces are kept for the page when no endpoint is set", () => {
+  it("says traces are kept on the server when no endpoint is set", () => {
     serve({ tracked: true, latest: null, age_seconds: null, stale_after_seconds: 600 });
     render(<ObservabilityTab settings={makeSettings("")} setSettings={vi.fn()} />);
 
     expect(
-      screen.getByText("Active (traces are kept for this page, not exported)"),
+      screen.getByText("Active (traces are kept on this server, not exported)"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/spans dropped/)).toBeNull();
   });

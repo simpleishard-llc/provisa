@@ -132,6 +132,44 @@ def test_a_refused_close_fails_the_demo_by_name():
     assert failed == ["weblogs: close answered 403 " + '{"code": "sandbox.not_its_visitor"}']
 
 
+def test_a_failed_opens_traceback_is_shown_whatever_the_tier_logs_after_it(tmp_path, capsys):
+    """Docker Image run 51394797013: opioids answered 500 RuntimeError, and the 200 lines of the
+    tier's log the run ended with began seven demos later."""
+    log = tmp_path / "open.log"
+    log.write_text("ERROR:    of a demo opened before\nTraceback (most recent call last):\n")
+
+    class Refuses(FakeTier):
+        def handle(self, request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            if request.method != "POST" or not path.startswith("/public/demos/"):
+                return super().handle(request)
+            name = path.rsplit("/", 1)[1]
+            with log.open("a") as out:
+                if name == "opioids":
+                    out.write(
+                        "WARNING:  its schema took 0.8s\n"
+                        "ERROR:    demo sandbox sbx1 of opioids could not be opened; removing it\n"
+                        "Traceback (most recent call last):\n"
+                        '  File "/app/provisa/api/demo_replicas.py", line 1, in it\n'
+                        "RuntimeError: what was raised\n"
+                    )
+                out.writelines(f"INFO:     of {name}, line {i}\n" for i in range(300))
+            if name == "opioids":
+                return httpx.Response(500, json={"type": "RuntimeError"})
+            return super().handle(request)
+
+    with _client(Refuses()) as client:
+        failed = open_each(
+            client, ["reproduce", "opioids", "pharma"], 60, log=log, sleep=lambda _s: None
+        )
+    assert len(failed) == 1 and failed[0].startswith("opioids: 500")
+    said = capsys.readouterr().out
+    assert "RuntimeError: what was raised" in said
+    assert "demo_replicas.py" in said
+    assert "of a demo opened before" not in said
+    assert "its schema took" not in said and "line 1\n" not in said.replace("line 1, in it", "")
+
+
 # -- the read of an opened demo's stores (REQ-2006, 2026-12-12) ------------------------------------
 
 _NAMED = Path(__file__).resolve().parents[2] / "demo" / "named"

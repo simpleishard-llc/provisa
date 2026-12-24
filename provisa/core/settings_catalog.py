@@ -37,6 +37,13 @@ def _flight_stream_default() -> int:
     return flight_stream_default_limit()
 
 
+def _audit_failure_level_default() -> str:
+    """REQ-2410: high security mode means Guaranteed."""
+    from provisa.core.settings_registry import value
+
+    return "guaranteed" if value("security.mode") == "high" else "best_effort"
+
+
 DECLARED: list[Setting] = [
     # --- Server limits ---------------------------------------------------------------------------
     Setting(
@@ -702,6 +709,20 @@ DECLARED: list[Setting] = [
         req="REQ-596",
         env="PROVISA_AUDIT_QUERY_LOG",
         default=True,
+        guard="confirm",
+    ),
+    Setting(
+        key="audit.failure_level",
+        card="security",
+        type="enum",
+        effect="live",  # read as each statement's audit record is opened
+        # REQ-2410: high security mode is Guaranteed unless the level is set, and refuses an
+        # explicit Best effort; Guaranteed refuses audit.query_log off (settings_registry.check_pairs).
+        req="REQ-2410",
+        env="PROVISA_AUDIT_FAILURE_LEVEL",
+        config_path=("audit", "failure_level"),
+        default_fn=_audit_failure_level_default,
+        choices=("best_effort", "guaranteed"),
         guard="confirm",
     ),
     Setting(

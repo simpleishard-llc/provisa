@@ -1921,6 +1921,37 @@ class ReviewBody(BaseModel):
     message: str = ""
 
 
+async def _reviewers(
+    org_id: str, name: str, target: str, remote: str, *, user_id: str | None
+) -> dict[str, list[str]]:
+    """REQ-1551: who the host is asked to have review ``name`` into ``target``: for each domain the
+    branch's changes touch, the git ids of its stewards who have one.
+
+    The remote is FETCHED first: the changes under review are those since the branch last shared a
+    commit with the target as the HOST holds it, which this repository knows only by asking.
+    """
+    from provisa.api.admin.orgs_router import _org_model_db
+    from provisa.core import env_review
+    from provisa.core.env_repo import remote_branches
+
+    try:
+        await _remotely(org_id, env_ci.fetch, org_id, remote, user_id=user_id)
+    except _remote_failures() as exc:
+        raise ApiError(400, "environments.remote_unreadable", str(exc), org=org_id) from exc
+    held = remote_branches(org_id)
+    if target not in held:
+        raise ApiError(
+            404,
+            "environments.no_remote_branch",
+            f"The remote has no branch named {target!r}.",
+            org=org_id,
+            env=target,
+        )
+    domains = await asyncio.to_thread(env_review.branch_domains, org_id, held[name], held[target])
+    async with (await _org_model_db(org_id)).acquire() as conn:
+        return await env_review.reviewers(_admin_pool(), conn, domains)
+
+
 @router.post("/{name}/review")
 async def request_review(request: Request, org_id: str, name: str, body: ReviewBody) -> dict:
     """Open a pull request on the org's git host for this environment's branch (REQ-1551).
@@ -1933,6 +1964,9 @@ async def request_review(request: Request, org_id: str, name: str, body: ReviewB
     The branch is PUSHED FIRST, in this call, because a host cannot review refs it has never
     received and a review request that found nothing to review would be reported as a host error
     rather than as the missing push it is.
+
+    The reviewers asked for on the host are the stewards, with a git id, of every domain the
+    branch's changes touch (:func:`_reviewers`); the answer's ``reviewers`` names them by domain.
     """
     from provisa.core.env_remote import RemoteError, open_pull_request
     from provisa.core.env_repo import sync_state, tip
@@ -1979,6 +2013,7 @@ async def request_review(request: Request, org_id: str, name: str, body: ReviewB
     pushed = tip(org_id, name)
     if pushed is not None:
         _track_pushed(org_id, name, pushed)
+    asked = await _reviewers(org_id, name, target, remote, user_id=_caller_user_id(request))
     try:
         # REQ-1557: opening the request resolves the remote's secret references, as the push
         # above did, so the org and the acting person are bound around it too.
@@ -1991,6 +2026,7 @@ async def request_review(request: Request, org_id: str, name: str, body: ReviewB
             base=target,
             title=f"{name} -> {target}",
             body=body.message.strip(),
+            reviewers=sorted({git_id for ids in asked.values() for git_id in ids}),
         )
     except RemoteError as exc:
         raise ApiError(
@@ -2001,9 +2037,14 @@ async def request_review(request: Request, org_id: str, name: str, body: ReviewB
         actor,
         "environment.review_requested",
         name,
-        {"into": target, "sha": pushed, **pull_request},
+        {"into": target, "sha": pushed, "domains": asked, **pull_request},
     )
-    return {"pull_request": pull_request, "pushed": pushed, "sync": sync_state(org_id, name)}
+    return {
+        "pull_request": pull_request,
+        "reviewers": asked,
+        "pushed": pushed,
+        "sync": sync_state(org_id, name),
+    }
 
 
 @router.post("/{name}/pull")

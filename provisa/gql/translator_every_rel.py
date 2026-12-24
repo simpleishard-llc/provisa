@@ -107,6 +107,7 @@ class _EveryRelMixin:  # mixin for _Translator
 
         def _typed_rel_value(self, name: str) -> exp.Expression: ...  # pyright: ignore[reportPrivateImportUsage]
 
+        _all_rels_name: str
         _all_rels_alias: str | None
         _all_rels_src_col: str | None
         _all_rels_rel_col: str | None
@@ -123,7 +124,7 @@ class _EveryRelMixin:  # mixin for _Translator
             src_type: str | None = None,
             tgt_type: str | None = None,
             rel_type: str | None = None,
-            alias: str = "_all_rels",
+            alias: str | None = None,
             undirected: bool = False,
             src_props_of: str | None = None,
             tgt_props_of: str | None = None,
@@ -153,6 +154,11 @@ class _EveryRelMixin:  # mixin for _Translator
         #: The hops of the clause being read, and the union columns they introduced.
         self._every_rel_hops: list[_Hop] = getattr(self, "_every_rel_hops", [])
         self._every_rel_clause_cols: set[str] = getattr(self, "_every_rel_clause_cols", set())
+
+    def _embedded_rels_name(self) -> str:
+        """The name a statement read inside this one gives its unions of every relationship: never
+        one of this statement's, whose columns the inner statement reads by that name."""
+        return f"{self._all_rels_name}_in"
 
     def _hold_union_path(self, path_var: str, hop: tuple[str, str, str]) -> None:
         """The path ``path_var`` of one hop, read from the statement's one union of every
@@ -390,7 +396,7 @@ class _EveryRelMixin:  # mixin for _Translator
                 "read one type at a time"
             )
         self._every_rel_count += 1
-        alias = f"_all_rels_{self._every_rel_count}"
+        alias = f"{self._all_rels_name}_{self._every_rel_count}"
         # The union's source end is the pattern's first node, or its last where it reads backward.
         backward = rel.direction == "left"
         # A self-loop's last node is its first: one row on both ends of the edge (the union's
@@ -597,7 +603,7 @@ class _EveryRelMixin:  # mixin for _Translator
         if hops[0].inner:
             body = body.where(exp.and_(*hops[0].inner))
         self._every_rel_count += 1
-        alias = f"_all_rels_{self._every_rel_count}"
+        alias = f"{self._all_rels_name}_{self._every_rel_count}"
         for col in list(self._all_rels_var_alias):
             if col in self._every_rel_clause_cols:
                 self._all_rels_var_alias[col] = alias

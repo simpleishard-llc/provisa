@@ -41,6 +41,7 @@ import { Tip } from "../Tip";
 import { SortGroupTable } from "../list/SortGroupTable";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
+import { GitIdField } from "./GitIdField";
 import { MemberAccessForm } from "./MemberAccessForm";
 import { CreateButton } from "../CreateButton";
 
@@ -323,6 +324,7 @@ export function LocalUsersTab({ allRoles, allDomains }: LocalUsersTabProps) {
                 />
                 <Collapse in={expanded}>
                   <Stack gap="xs" pl="md" py="sm">
+                    {expanded && <GitIdField userId={u.id} />}
                     <Text fw={600} fz="sm">
                       {t("localUsers.assignmentsHeading")}
                     </Text>

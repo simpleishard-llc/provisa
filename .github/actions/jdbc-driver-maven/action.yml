@@ -1,0 +1,89 @@
+name: JDBC driver Maven repository
+description: >-
+  The Maven repository tests/integration/test_jdbc_driver_e2e.py builds and verifies the JDBC driver
+  from (its read-only tail, ~/.m2/repository), filled by one job of a run and handed to its lanes as
+  the run's artifact. It needs Java 21 (setup-java, without its `cache: maven`) first.
+
+  `phase: keep` restores main's entry, kept by the driver's pom, and on a miss runs the driver's
+  `verify`, which fetches what is missing from Maven Central. Only main saves the entry
+  (.github/workflows/pgwire-bundle-cache.yml runs this phase every hour), where every branch reads
+  it: branches each held a 96 MB copy of one repository, and once those were evicted each branch's
+  run downloaded all of it again (Integration suite run 51467634294: HTTP 429 for
+  maven-failsafe-plugin). A pom main does not have starts from main's newest entry, so its run
+  fetches only what differs.
+  `phase: prime` is `keep` that also uploads the repository as the run's artifact: one job per run,
+  which every lane that restores it `needs:`.
+  `phase: restore` is each lane's: it takes that artifact and looks in no cache. The lanes once
+  restored the entry the priming job had saved, and GitHub evicted it between the two (Integration
+  suite run 51464088022).
+inputs:
+  phase:
+    description: prime | keep | restore
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: JDBC driver Maven repository phase
+      shell: bash
+      env:
+        PHASE: ${{ inputs.phase }}
+      run: |
+        if [ "$PHASE" != prime ] && [ "$PHASE" != keep ] && [ "$PHASE" != restore ]; then
+          echo "::error::phase must be prime, keep or restore, not '$PHASE'"; exit 1
+        fi
+
+    - name: Restore the JDBC driver's Maven repository
+      id: restore
+      if: inputs.phase != 'restore'
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.m2/repository
+        key: jdbc-driver-verify-m2-${{ hashFiles('jdbc-driver/pom.xml') }}
+        restore-keys: jdbc-driver-verify-m2-
+
+    # `verify` as the test runs it: the unit tests (stubs, seconds) resolve surefire's JUnit
+    # provider, and one IT that skips itself without a server (no -Dprovisa.unheldRole)
+    # resolves failsafe's. A filter that matches no test resolves neither.
+    - name: Resolve what the JDBC driver's verify needs
+      if: inputs.phase != 'restore' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: >-
+        mvn -B -f jdbc-driver/pom.xml verify
+        -Dit.test=FlightTransportIT#aRoleTheUserDoesNotHoldIsRefusedWithoutSayingWhetherItExists
+
+    - name: Cache the JDBC driver's Maven repository
+      if: inputs.phase != 'restore' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.m2/repository
+        key: jdbc-driver-verify-m2-${{ hashFiles('jdbc-driver/pom.xml') }}
+
+    - name: Pack the run's JDBC driver Maven repository
+      if: inputs.phase == 'prime'
+      shell: bash
+      run: tar -C "$HOME/.m2" -cf "$RUNNER_TEMP/jdbc-driver-maven.tar" repository
+
+    - name: Upload the run's JDBC driver Maven repository
+      if: inputs.phase == 'prime'
+      uses: actions/upload-artifact@v4
+      with:
+        name: jdbc-driver-maven
+        path: ${{ runner.temp }}/jdbc-driver-maven.tar
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 1
+
+    - name: Download the run's JDBC driver Maven repository
+      if: inputs.phase == 'restore'
+      uses: actions/download-artifact@v4
+      with:
+        name: jdbc-driver-maven
+        path: ${{ runner.temp }}/jdbc-driver-maven
+
+    - name: Unpack the run's JDBC driver Maven repository
+      if: inputs.phase == 'restore'
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.m2"
+        tar -C "$HOME/.m2" -xf "$RUNNER_TEMP/jdbc-driver-maven/jdbc-driver-maven.tar"
+        rm -f "$RUNNER_TEMP/jdbc-driver-maven/jdbc-driver-maven.tar"

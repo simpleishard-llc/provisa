@@ -341,7 +341,8 @@
     "query": {
       "catalog_view_refused": "{{view}} è una vista di catalogo del dominio meta e non può essere letta in un'unica istruzione con una tabella di un'origine dati: leggile in due istruzioni.",
       "engine_starting": "Il motore di query {{engine}} è ancora in fase di avvio e questa query ne ha bisogno. Riprova tra poco.",
-      "function_unsupported": "{{function}}() non ha un equivalente su {{dialect}}."
+      "function_unsupported": "{{function}}() non ha un equivalente su {{dialect}}.",
+      "audit_unavailable": "La query non è stata eseguita: il suo record di audit non è stato salvato e questa distribuzione non esegue alcuna query senza di esso. Riprova tra poco."
     },
     "replication": {
       "answer_not_json": "La risposta letta per la replica di {{table}} non è JSON valido: [{{content_type}}] {{cause}} (nei {{kib}} KiB prima del byte {{before_byte}} della risposta).",
@@ -514,12 +515,6 @@
       "parameter_set_by_source": "Un parametro di '{{table}}' mantiene ciò che la sua origine dice di lui: non si possono cambiare il modo in cui raggiunge l'origine né il fatto che l'origine lo richieda. Uno steward rende obbligatorio un parametro con il suo interruttore Obbligatorio.",
       "logs_invalid": "Sorgente Logs {{source}}: {{error}}",
       "logs_path_refused": "Sorgente Logs {{source}}: {{reason}}",
-      "logs_saved_with_notes": "Sorgente '{{source}}' salvata: {{notes}}",
-      "log_invalid": "Il log dell'origine {{source}}: {{error}}",
-      "log_path_refused": "Il log dell'origine {{source}}: {{reason}}",
-      "log_not_attached": "Il log non è stato collegato all'origine {{source}}: {{reason}}",
-      "log_attached": "Il log di {{logs_source}} appartiene ora all'origine {{source}}",
-      "table_log_invalid": "Tabella '{{table}}': {{reason}}",
       "file_path_leaves_org": "Sorgente {{source}}: {{path}} esce dalla cartella dell'organizzazione.",
       "relationship_alias_taken": "L'alias '{{alias}}' è già l'alias della relazione '{{relationship}}' da '{{table}}'",
       "relationship_ambiguous_table": "Il nome di tabella '{{table}}' ({{end}}) indica una tabella in più di una sorgente ({{sources}})",
@@ -578,7 +573,6 @@
       "incremental_no_change": "L'origine di codice non ha alcuna funzione @change per {{table}}. Dichiarane una con @change table={{table}}.",
       "incremental_needs_rebuild_every": "{{table}} è mantenuta in modo incrementale, quindi viene ricostruita per intero a orario. Indica ogni quanto, in secondi, in \"Ricostruzione completa ogni\".",
       "table_derived_from_function": "La tabella '{{name}}' è derivata da una funzione: viene rimossa disattivando la tabella della funzione, e le sue colonne e i suoi parametri si modificano sulla funzione",
-      "table_is_a_sources_log": "La tabella '{{name}}' è il log dell'origine {{source}}: disattiva il log in quell'origine",
       "table_withdrawn": "Tabella {{table}} ritirata",
       "table_put_back": "Tabella {{table}} ripristinata",
       "source_withdrawn": "Origine {{source}} ritirata",
@@ -613,7 +607,14 @@
       "tags_at_registration": "Colonna {{column}}: i tag si mettono quando si registra una tabella. Su una tabella registrata, metta o tolga invece il singolo tag.",
       "source_setting_null": "{{setting}} non può essere null: omettilo per mantenere il valore dell'origine",
       "name_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Usa un altro nome.",
-      "source_column_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Per registrare una colonna di origine con quel nome, assegna un alias alla colonna."
+      "source_column_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Per registrare una colonna di origine con quel nome, assegna un alias alla colonna.",
+      "logs_saved_with_notes": "Sorgente '{{source}}' salvata: {{notes}}",
+      "table_log_invalid": "Tabella '{{table}}': {{reason}}",
+      "log_invalid": "Il log dell'origine {{source}}: {{error}}",
+      "log_path_refused": "Il log dell'origine {{source}}: {{reason}}",
+      "log_not_attached": "Il log non è stato collegato all'origine {{source}}: {{reason}}",
+      "log_attached": "Il log di {{logs_source}} appartiene ora all'origine {{source}}",
+      "table_is_a_sources_log": "La tabella '{{name}}' è il log dell'origine {{source}}: disattiva il log in quell'origine"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -1174,12 +1175,12 @@
       "read_only": "Questo documento non si modifica qui: {{reason}}",
       "source_changed": "{{address}} è cambiato alla fonte da quando è stato aperto per la modifica; non è stato sovrascritto: riaprilo per modificare ciò che contiene ora"
     },
-    "pin": {
-      "database_unavailable": "L'archivio dei pin non è disponibile",
-      "label_required": "Un pin richiede un'etichetta",
-      "not_found": "Non hai questo pin",
-      "sign_in_required": "Accedi per conservare i pin",
-      "target_invalid": "Un pin di query conserva un linguaggio e il suo testo; un pin di vista, metrica o report indica ciò che conserva",
+    "favorite": {
+      "database_unavailable": "L'archivio dei preferiti non è disponibile",
+      "label_required": "Un preferito richiede un'etichetta",
+      "not_found": "Non hai questo preferito",
+      "sign_in_required": "Accedi per conservare i preferiti",
+      "target_invalid": "Un preferito di query conserva un linguaggio e il suo testo; un preferito di vista, metrica o report indica ciò che conserva",
       "target_not_found": "Non esiste un oggetto ({{kind}}) di questo tipo che puoi leggere"
     }
   }

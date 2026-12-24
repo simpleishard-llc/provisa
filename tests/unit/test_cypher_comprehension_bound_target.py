@@ -19,7 +19,10 @@ tables joined by a foreign key."""
 from __future__ import annotations
 
 import pytest
+import sqlglot
 
+from provisa.compiler.name_binding import bind_written_columns
+from provisa.compiler.cte_utils import unregistered
 from provisa.gql.label_map import RelationshipMapping
 from tests.unit.ephemeral_harness import Session
 
@@ -141,3 +144,43 @@ def test_a_hop_to_an_unlabelled_target_reads_the_relationship_of_its_type(monkey
         {"id": 10, "was": ["south"], "now": ["east"]},
         {"id": 11, "was": ["north"], "now": ["north"]},
     ]
+
+
+def _bound(sql: str) -> None:
+    """``sql``'s columns bound as PostgreSQL binds them: refused where the nearest relation of a
+    qualifier's name has no such column (DuckDB looks further out, so it answers either way)."""
+    bind_written_columns(sqlglot.parse_one(sql, read="postgres"), unregistered)
+
+
+_COUNTED = "MATCH (n)-->(b) WITH [p = (n)-->() | p] AS ps, count(b) AS c RETURN ps, c"
+_READ_INSIDE = [
+    _COUNTED,
+    "MATCH (n)-->(b) RETURN [p = (n)-->() | p] AS ps, count(b) AS c",
+    "MATCH (n)-->(b) RETURN [p = (n)-->() | p] AS ps",
+    "MATCH (n)-->(b) RETURN [(n)-->(x) | [(x)-->() | 1]] AS ps",
+    "MATCH (n)-->(b) WHERE EXISTS { MATCH (n)-->(x) } RETURN count(b) AS c",
+]
+
+
+def test_a_comprehension_beside_a_count_reads_the_node_matched(monkeypatch):
+    """openCypher Pattern2 [8]."""
+    s = Session(monkeypatch, {})
+    s.run("CREATE (a:A), (b:B) CREATE (a)-[:T]->(b), (b)-[:T]->(:C)")
+    rows = s.run(_COUNTED)
+    assert [(len(r["ps"]), r["c"]) for r in rows] == [(1, 1), (1, 1)]
+
+
+@pytest.mark.parametrize("query", _READ_INSIDE)
+def test_a_statement_read_inside_names_its_own_union_in_a_session(monkeypatch, query):
+    """The outer node is read of the outer statement's union, by a name the inner statement's
+    union does not take."""
+    s = Session(monkeypatch, {})
+    s.run("CREATE (a:A), (b:B) CREATE (a)-[:T]->(b), (b)-[:T]->(:C)")
+    _bound(s.sql(query))
+
+
+@pytest.mark.parametrize("query", _READ_INSIDE)
+def test_a_statement_read_inside_names_its_own_union_over_the_model(monkeypatch, query):
+    s = Session(monkeypatch, _STAFF, relationships=[_BOSS])
+    _bound(s.sql(query))
+    assert s.run(query)

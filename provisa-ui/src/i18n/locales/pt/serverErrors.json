@@ -341,7 +341,8 @@
     "query": {
       "catalog_view_refused": "{{view}} é uma exibição de catálogo do domínio meta e não pode ser lida em uma instrução junto com uma tabela de uma fonte de dados: leia-as em duas instruções.",
       "engine_starting": "O mecanismo de consulta {{engine}} ainda está iniciando e esta consulta precisa dele. Tente novamente em breve.",
-      "function_unsupported": "{{function}}() não tem equivalente em {{dialect}}."
+      "function_unsupported": "{{function}}() não tem equivalente em {{dialect}}.",
+      "audit_unavailable": "A consulta não foi executada: não foi possível salvar seu registro de auditoria, e esta implantação não executa nenhuma consulta sem ele. Tente novamente em breve."
     },
     "replication": {
       "answer_not_json": "A resposta lida para a réplica de {{table}} não é JSON válido: [{{content_type}}] {{cause}} (nos {{kib}} KiB anteriores ao byte {{before_byte}} da resposta).",
@@ -514,12 +515,6 @@
       "parameter_set_by_source": "Um parâmetro de '{{table}}' mantém o que sua origem diz dele: não é possível mudar como ele chega à origem nem se a origem o exige. Um responsável torna um parâmetro obrigatório com o seu interruptor de obrigatório.",
       "logs_invalid": "Fonte Logs {{source}}: {{error}}",
       "logs_path_refused": "Fonte Logs {{source}}: {{reason}}",
-      "logs_saved_with_notes": "Fonte '{{source}}' salva: {{notes}}",
-      "log_invalid": "O log da fonte {{source}}: {{error}}",
-      "log_path_refused": "O log da fonte {{source}}: {{reason}}",
-      "log_not_attached": "O log não foi anexado à fonte {{source}}: {{reason}}",
-      "log_attached": "O log de {{logs_source}} agora pertence à fonte {{source}}",
-      "table_log_invalid": "Tabela '{{table}}': {{reason}}",
       "file_path_leaves_org": "Fonte {{source}}: {{path}} sai da pasta da organização.",
       "relationship_alias_taken": "O alias '{{alias}}' já é o alias do relacionamento '{{relationship}}' a partir de '{{table}}'",
       "relationship_ambiguous_table": "O nome de tabela '{{table}}' ({{end}}) designa uma tabela em mais de uma origem ({{sources}})",
@@ -578,7 +573,6 @@
       "incremental_no_change": "A fonte de código não tem nenhuma função @change para {{table}}. Declare uma com @change table={{table}}.",
       "incremental_needs_rebuild_every": "{{table}} é mantida de forma incremental, portanto é recompilada por inteiro por relógio. Defina a frequência, em segundos, em \"Recompilação completa a cada\".",
       "table_derived_from_function": "A tabela '{{name}}' é derivada de uma função: é removida desativando a tabela da função, e as suas colunas e parâmetros são editados na função",
-      "table_is_a_sources_log": "A tabela '{{name}}' é o log da fonte {{source}}: desative o log nessa fonte",
       "table_withdrawn": "Tabela {{table}} retirada",
       "table_put_back": "Tabela {{table}} reposta",
       "source_withdrawn": "Fonte {{source}} retirada",
@@ -613,7 +607,14 @@
       "tags_at_registration": "Coluna {{column}}: as tags são colocadas ao registrar uma tabela. Em uma tabela registrada, coloque ou retire a tag diretamente.",
       "source_setting_null": "{{setting}} não pode ser null: omita-o para manter o valor da fonte",
       "name_reserved_prefix": "O nome '{{table}}' é reservado: nomes que começam com _provisa_ são do próprio Provisa. Use outro nome.",
-      "source_column_reserved_prefix": "O nome '{{table}}' é reservado: nomes que começam com _provisa_ são do próprio Provisa. Para registrar uma coluna de origem com esse nome, dê um alias à coluna."
+      "source_column_reserved_prefix": "O nome '{{table}}' é reservado: nomes que começam com _provisa_ são do próprio Provisa. Para registrar uma coluna de origem com esse nome, dê um alias à coluna.",
+      "logs_saved_with_notes": "Fonte '{{source}}' salva: {{notes}}",
+      "table_log_invalid": "Tabela '{{table}}': {{reason}}",
+      "log_invalid": "O log da fonte {{source}}: {{error}}",
+      "log_path_refused": "O log da fonte {{source}}: {{reason}}",
+      "log_not_attached": "O log não foi anexado à fonte {{source}}: {{reason}}",
+      "log_attached": "O log de {{logs_source}} agora pertence à fonte {{source}}",
+      "table_is_a_sources_log": "A tabela '{{name}}' é o log da fonte {{source}}: desative o log nessa fonte"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",
@@ -1174,12 +1175,12 @@
       "read_only": "Este documento não é editado aqui: {{reason}}",
       "source_changed": "{{address}} mudou na origem desde que foi aberto para edição; não foi substituído: abra-o novamente para editar o que contém agora"
     },
-    "pin": {
-      "database_unavailable": "O armazenamento de fixados não está disponível",
-      "label_required": "Um fixado precisa de um rótulo",
-      "not_found": "Você não tem esse fixado",
-      "sign_in_required": "Entre para guardar fixados",
-      "target_invalid": "Um fixado de consulta guarda uma linguagem e seu texto; um de visão, métrica ou relatório indica o que guarda",
+    "favorite": {
+      "database_unavailable": "O armazenamento de favoritos não está disponível",
+      "label_required": "Um favorito precisa de um rótulo",
+      "not_found": "Você não tem esse favorito",
+      "sign_in_required": "Entre para guardar favoritos",
+      "target_invalid": "Um favorito de consulta guarda uma linguagem e seu texto; um de visão, métrica ou relatório indica o que guarda",
       "target_not_found": "Não existe esse objeto ({{kind}}) que você possa ler"
     }
   }

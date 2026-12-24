@@ -210,7 +210,7 @@ async def test_the_command_executor_leaves_the_after_write_to_the_pipeline(monke
     fn = {**_fn_dict(), "writes_table": "kb.docs", "kind": "mutation"}
     state = SimpleNamespace(tracked_functions={"embed_tickets": fn})
     monkeypatch.setattr(action_exec, "admit_command", lambda *_a, **_k: {"id": "ops"})
-    monkeypatch.setattr(action_exec, "_record_call", lambda *_a, **_k: None)
+    monkeypatch.setattr(action_exec, "_open_call", lambda *_a: None)
     monkeypatch.setattr(
         action_exec, "dispatch_function", AsyncMock(return_value=[{"rows_affected": 1}])
     )

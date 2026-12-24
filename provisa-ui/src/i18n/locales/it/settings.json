@@ -466,7 +466,7 @@
       },
       "endpoint": {
         "label": "Endpoint di telemetria",
-        "help": "Dove vengono inviate trace e metriche."
+        "help": "Dove vengono inviati trace, metriche e log. Se non è impostato, le trace sono conservate in file Parquet su questo server, e metriche e log non vengono inviati."
       },
       "protocol": {
         "label": "Protocollo di telemetria",
@@ -841,6 +841,14 @@
       "query_log": {
         "label": "Log di audit delle query",
         "help": "Attivo: ogni istruzione governata aggiunge una riga al log di audit delle query, letto dai report operativi. Disattivo: le istruzioni non aggiungono righe, i dinieghi vengono comunque registrati e un report operativo che legge il log segnala di non avere dati. Attivo per impostazione predefinita; protetto da conferma."
+      },
+      "failure_level": {
+        "label": "Quando un record di audit non può essere salvato",
+        "help": "Massimo impegno: una query non attende mai il log di audit. Un record che non può essere salvato viene scartato, viene generato un avviso e il log mostra quanti ne mancano. Garantito: ogni query attende che il record del suo avvio sia salvato e viene rifiutata finché non è possibile. La modalità ad alta sicurezza funziona al livello Garantito.",
+        "choices": {
+          "best_effort": "Massimo impegno",
+          "guaranteed": "Garantito"
+        }
       }
     },
     "commands": {

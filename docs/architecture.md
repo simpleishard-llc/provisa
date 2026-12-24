@@ -51,9 +51,9 @@ Multiple endpoints under the same port, distinguished by path:
 | `POST /data/graphql` | GraphQL | Reads and mutations; APQ hash accepted via `extensions.persistedQuery` |
 | `POST /data/sql` | SQL | Read-only; no capability gate, governed by object visibility + RLS + masking |
 | `POST /data/query` | Cypher | Read-only; standard role |
-| `GET /data/nl` | Natural language | Translates to SQL/GraphQL/Cypher based on source type |
+| `POST /query/nl` | Natural language | Translates to SQL/GraphQL/Cypher based on source type |
 | `GET /data/subscribe/{table}` | GraphQL | SSE subscription stream |
-| `GET /neo4j/...` | Cypher (Neo4j compat) | Neo4j HTTP API compatibility shim |
+| `POST /db/{database}/query/v2` | Cypher (Neo4j compat) | Neo4j HTTP API compatibility shim |
 | `POST /admin/graphql` | GraphQL | Admin API (superuser/admin role required) |
 
 All paths return JSON by default. `Accept: text/csv`, `application/vnd.apache.parquet`, `application/vnd.apache.arrow.stream`, and `application/octet-stream` (raw binary) are supported via content negotiation. Results exceeding the configured size threshold are automatically redirected to a signed S3 URL.
@@ -621,7 +621,7 @@ Settings are **org-scoped**: each org's choices sit on top of the deployment con
 | `table_selection` | Choosing which tables to include in the NL prompt |
 | `mcp_chat` | The chat assistant panel's tool-use loop |
 | `glossary_term_finding` | Find terms. It has no default: a scan is refused until one is chosen |
-| `library_pdf_structure` | Reading an unstructured PDF in the reference library. It has no default: see [Reading an unstructured PDF](#reading-an-unstructured-pdf) |
+| `library_pdf_structure` | Reading an unstructured PDF or plain-text document in the reference library. It has no default: see [Reading an unstructured PDF](#reading-an-unstructured-pdf) |
 
 The vendor field accepts any `aisuite`-compatible vendor (`anthropic`, `openai`, `groq`, `mistral`, `cohere`, and others) or a local endpoint (`ollama`, `lmstudio`). Blank model string removes the org's override and reverts to the deployment default.
 
@@ -649,7 +649,7 @@ The profile is kept with the document by its content, so an unchanged file is ne
 Two settings on **Admin → AI Models** turn it on:
 
 - a model for `library_pdf_structure`, which has no default;
-- **Read the structure of unstructured PDFs with this model** (`library.pdf_structure_by_model` in `PUT /admin/ai-models`), off by default.
+- **Read the structure of unstructured PDFs and plain text with this model** (`library.pdf_structure_by_model` in `PUT /admin/ai-models`), off by default.
 
 The model is asked only about a PDF the rules find no structure in, and only while both are set. Otherwise the rules read the document alone.
 

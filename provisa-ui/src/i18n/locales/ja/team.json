@@ -97,6 +97,10 @@
     "accessTab": "アクセス",
     "filterPlaceholder": "メンバーを絞り込む",
     "inviteButton": "招待",
-    "closeInvite": "招待フォームを閉じる"
+    "closeInvite": "招待フォームを閉じる",
+    "gitId": {
+      "label": "Git ホストのユーザー名",
+      "hint": "GitHub または GitLab のユーザー名。担当ドメインのレビューはそこで依頼されます。"
+    }
   }
 }

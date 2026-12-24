@@ -473,6 +473,8 @@ export interface PullRequest {
   url: string;
   number: number;
   new: boolean;
+  /** The git ids asked to review it: the touched domains' stewards who have one. */
+  reviewers: string[];
 }
 
 /**
@@ -486,7 +488,13 @@ export async function requestReview(
   orgId: string,
   name: string,
   body: { message: string; into?: string | null },
-): Promise<{ pull_request: PullRequest; pushed: string | null; sync: BranchSync }> {
+): Promise<{
+  pull_request: PullRequest;
+  /** By domain the branch touches; empty for one with nobody to ask. */
+  reviewers: Record<string, string[]>;
+  pushed: string | null;
+  sync: BranchSync;
+}> {
   const res = await fetch(`${base(orgId)}/${encodeURIComponent(name)}/review`, json("POST", body));
   return ok(res, "requestReview");
 }

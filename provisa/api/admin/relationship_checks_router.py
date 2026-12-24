@@ -237,8 +237,8 @@ def readable_ids(request: Request, model: "Model") -> set[str]:
 
 
 async def _entity_inputs(conn: "Connection") -> tuple[dict[int, str], set[tuple[int, int, str]]]:
-    """Each entity's term and kind, and the term edges a table relationship states entity edges
-    under (:mod:`provisa.entities.edge_derivation`)."""
+    """Each entity's term and kind, and the term edges a table relationship stating entity
+    edges is behind (:mod:`provisa.entities.edge_derivation`)."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import entities
@@ -253,8 +253,9 @@ async def _entity_inputs(conn: "Connection") -> tuple[dict[int, str], set[tuple[
         ).fetchall()
     }
     stated = {
-        (d.term_edge.from_term_id, d.term_edge.to_term_id, d.term_edge.rel_type)
+        (e.from_term_id, e.to_term_id, e.rel_type)
         for d in await edge_derivation.derived_relationships(conn)
+        for e in d.term_edges
     }
     return kinds, stated
 

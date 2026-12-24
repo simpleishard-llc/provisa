@@ -79,7 +79,7 @@
     "accessKey": "存取金鑰",
     "sasToken": "SAS 權杖",
     "exasolTrustStoreDefault": "無（依信任存放區驗證）",
-    "exasolTlsFingerprintPin": "TLS 指紋釘選",
+    "exasolTlsFingerprintPin": "TLS 指紋",
     "tlsFingerprint": "TLS 指紋 (SHA-256)",
     "sqlserverCertTrust": "憑證信任",
     "sqlserverTrustStoreDefault": "無（依信任存放區驗證）",

@@ -47,10 +47,10 @@ async fn within<C: Client, T>(
 struct Owed<'a>(Vec<(&'a dyn Recorder, Pending)>, Duration);
 
 impl Owed<'_> {
-    async fn settle(&mut self, until: Instant) -> Result<(), Short> {
+    fn settle(&mut self) -> Result<(), Short> {
         let begun = Instant::now();
         for (recorder, pending) in self.0.drain(..) {
-            record(recorder, pending, until).await?;
+            record(recorder, pending)?;
         }
         self.1 += begun.elapsed();
         Ok(())
@@ -152,7 +152,7 @@ impl Adapter {
             }
         }
         let answer = answered(true, sending);
-        owed.settle(limits.until).await?;
+        owed.settle()?;
         lent.give_back();
         // REQ-2441: the kept document's closing brace, its last text's and not yet sent, follows its
         // time, as Python writes it after the answer the store gave it (StreamedDocument).
@@ -195,7 +195,7 @@ async fn list<C: Client>(
                 Err(why) => return Ok(Err(why)),
             }
             if sending.text.len() >= CHUNK {
-                owed.settle(limits.until).await?;
+                owed.settle()?;
                 if sending.send(limits).await.is_err() {
                     return Ok(Err(Broken::Over));
                 }

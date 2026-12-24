@@ -725,6 +725,14 @@ class TestBindings:
 
         check_names(declared())
 
+    async def test_the_relationship_query_s_description_says_which_types_have_an_index(self):
+        from provisa.bolt.fulltext import relationship_index_name
+
+        (shipped,) = [f for f in declared() if f["name"] == "db_index_fulltext_query_relationships"]
+        assert "No relationship type has" not in shipped["description"]
+        assert "junction table" in shipped["description"]
+        assert relationship_index_name("<TYPE>") in shipped["description"]
+
     async def test_another_command_under_neo4j_s_name_is_still_refused(self):
         from provisa.core.command_bindings import CommandBindingRefused, check_names
 

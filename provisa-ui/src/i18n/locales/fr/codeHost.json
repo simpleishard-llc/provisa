@@ -34,8 +34,8 @@
     "notAnswering": "L'hôte distant ne répond pas : {{error}}",
     "health_healthy": "Sain",
     "health_unhealthy": "Défaillant",
-    "otherCode": "L'hôte distant exécute un autre code ({{reported}}) que celui auquel cette source est épinglée ({{pinned}}). Ses lectures sont refusées jusqu'à ce que vous examiniez le code et le réépingliez.",
-    "repin": "Réépingler au code de l'hôte",
+    "otherCode": "L'hôte distant exécute un autre code ({{reported}}) que celui fixé pour cette source ({{pinned}}). Ses lectures sont refusées jusqu'à ce que vous examiniez le code et le fixiez de nouveau.",
+    "repin": "Fixer au code de l'hôte",
     "refresh": "Vérifier à nouveau",
     "toDev": "Revenir en dev"
   }

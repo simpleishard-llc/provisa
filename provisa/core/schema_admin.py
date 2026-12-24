@@ -193,6 +193,9 @@ user_profiles = Table(
     # because Firebase/OIDC ID tokens do not carry a first/last split.
     Column("given_name", Text),
     Column("family_name", Text),
+    # REQ-1551: the person's username on the org's git host, set on the Team page. Only a person
+    # with one is an eligible approver there. Like the names above, never written by the mirror.
+    Column("git_id", Text),
     Column("provider", Text),
     Column("last_seen", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
@@ -314,6 +317,17 @@ superadmin_bootstrap = Table(
     Column("user_id", Text, nullable=False),
     Column("claimed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     CheckConstraint("id = 1", name="superadmin_bootstrap_singleton"),
+)
+
+# REQ-1312: the accounts that were removed, by the tombstone that stands for each, and when. What
+# is written after a removal of what was recorded before it (an audit record a stopped server kept,
+# REQ-2410) takes the tombstone from here. A person who registers again is recorded as themselves
+# from then on.
+erased_accounts = Table(
+    "erased_accounts",
+    metadata,
+    Column("tombstone", Text, primary_key=True),
+    Column("erased_at", DateTime(timezone=True), nullable=False),
 )
 
 org_invites = Table(
@@ -1132,6 +1146,7 @@ REGISTRY_TABLES = [
     org_invites,
     org_join_requests,
     superadmin_bootstrap,
+    erased_accounts,
     environments,
     env_merge_requests,
     org_config,

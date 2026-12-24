@@ -18,7 +18,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "../test-utils/render";
 import { expectHoldsNoneOf } from "../test-utils/createForm";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import type { GlossaryTermDetail, GlossaryTermSummary } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
 vi.mock("../components/graph3d/OntologyGraph", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../components/graph3d/OntologyGraph")>()),
@@ -91,7 +91,13 @@ async function openTerm() {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(listGlossaryTerms).mockResolvedValue([
-    { id: 1, name: "net revenue", status: "approved" } as GlossaryTermSummary,
+    {
+      id: 1,
+      name: "net revenue",
+      status: "approved",
+      grounded_to: null,
+      relationships: 0,
+    } as ListedGlossaryTerm,
   ]);
   vi.mocked(fetchGlossaryTerm).mockResolvedValue(TERM);
   vi.mocked(createGlossaryTerm).mockResolvedValue({ id: 9 });

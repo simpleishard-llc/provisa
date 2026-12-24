@@ -4,7 +4,6 @@
     "searchPlaceholder": "搜尋詞彙…",
     "empty": "沒有詞彙。",
     "deprecated": "已棄用",
-    "selectTerm": "請選擇一個詞彙。",
     "newTerm": "詞彙",
     "newTermTitle": "新增概念",
     "newTermHint": "概念是尚未指代任何欄或表的業務概念。透過關係將其與其他術語連結。",
@@ -215,7 +214,6 @@
     "impactTablesLost_other": "智能體失去通往 {{count}} 張表的路徑。",
     "impactNone": "沒有術語的錨定改變，智能體到達的表也相同。",
     "impactLoading": "正在計算此操作的影響…",
-    "noTermHint": "關閉已打開的術語",
     "stewardshipOnHealth": "數據管理概要位於「上下文健康狀況」",
     "stewardshipTitle": "數據管理概要",
     "agentVisibleTitle": "智能體能看到的術語",
@@ -298,6 +296,12 @@
     "rejectedEdges": "已拒絕",
     "restoreEdge": "還原",
     "definedTitle": "定義於",
-    "measuredByLabel": "由以下指標衡量"
+    "measuredByLabel": "由以下指標衡量",
+    "colTerm": "詞彙",
+    "colGroundedTo": "錨定至",
+    "backToTerm": "返回 {{name}}",
+    "noMatch": "沒有符合搜尋及篩選條件的詞彙。",
+    "emptyReadOnly": "擁有 glossary_rw 能力的人可以新增詞彙。",
+    "detailPanel": "詞彙詳情"
   }
 }

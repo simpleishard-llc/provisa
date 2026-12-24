@@ -153,7 +153,7 @@ A request with no GIL does not wait: a miss goes to Python, and Python waits.
 | The same, and that refresh failed | Answered from the old copy, with the warning in `extensions.warnings` and in `X-Provisa-Warnings` |
 | Anything else | Python's, which asks for the refresh |
 
-A new build of a replica moves no epoch by itself. The next request reads the new copy, and its audit records name the build the facts give at that moment (`provenance.answered_from`). One thing a landing does still ends kept reads on the PostgreSQL engine: it builds the copy's indexes anew, and a worker that reads them before they are built, or after, sets `source_indexes` (`read_copies`), which moves the epoch. Each kept read is then Python's once and kept again. A copy that stops fitting the model still ends the kept reads of it (`ReplicaStateView.await_definition`). A table nobody has read for a minute is retired: a kept read that holds it is Python's, which keeps the read again with a new table.
+A new build of a replica moves no epoch by itself. The next request reads the new copy, and its audit records name the build the facts give at that moment (`provenance.answered_from`). One thing a landing does still ends kept reads on the PostgreSQL engine: it builds the copy's indexes anew, and a worker that reads them before they are built, or after, sets `source_indexes` (`read_copies`), which moves the epoch. Each kept read is then Python's once and kept again. A copy that stops fitting the model still ends the kept reads of it (`ReplicaStateView.await_definition`). Whether a copy fits is judged on every worker (amended 2026-12-23): each of Python's reads gives the table the columns its own model declares (`ReplicaStateView.model_declares`), and an entry whose copy lacks one of them, or holds it with another type, is dropped. So a worker that only answers queries, where no convergence runs, never serves a copy without a column added to the model. A table nobody has read for a minute is retired: a kept read that holds it is Python's, which keeps the read again with a new table.
 
 Four reads stay Python's, because more than the facts decides them: one of a source gated on freshness, one of a replica kept in another region, one of a table landed row by row, and one of a table read live while its replica is built (`Residency.by_facts` is None).
 
@@ -287,8 +287,10 @@ A kept request enqueues `Record::Parts`: the shared constant and an `Event` of u
 **Rules.**
 
 - Records leave in the order they were accepted, across both kinds and all callers.
-- A full queue holds the caller until its deadline, or 30 s without one, then refuses with today's text. The statement fails with it.
-- An event loop must not block, so the adapter calls `try_enqueue`. When the queue is full it waits on a worker thread with the request's deadline.
+- A full queue drops a statement's own record and counts it (`audit.failure_level` at Best effort). The writer adds the count to a gap entry in the log once the store is back.
+- A denial's record and an admin's engine SQL are not dropped. A full queue holds their caller until its deadline, or 30 s without one, then refuses with `AuditQueueFull`, and the statement fails with it.
+- The adapter calls `accept_or_drop`, which never waits. What it drops is tallied in the queue by plan, user and whether it was served, and the writer takes the tally with its next batch (`take_dropped`).
+- At Guaranteed no read is kept. Python commits each statement's start before it runs (`audit/start.py`), so every request is Python's.
 - The record is accepted before the first byte of the answer is sent, as now, except in an answer streamed as its rows are read: the compiled adapter hands its records over once every root field is read, after the part of the document already sent (section 7).
 - `accepted` and `settled` count as they do in the writer. `flush`, `close`, the shutdown budget, the retry of held rows and the exit hook keep their meaning.
 - The writer's thread opens the queue before it reads and closes it before its last drain. A record is accepted before that drain and written, or refused with `NotRunning`. A caller held by a full queue when it closes is refused too.

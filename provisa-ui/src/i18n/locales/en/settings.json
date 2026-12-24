@@ -128,7 +128,7 @@
       },
       "trino_coordinator_ip": {
         "label": "Coordinator address",
-        "help": "The coordinator's pinned address on the engine network, in its lower half: Trino finds its coordinator by IP alone when traffic between nodes is encrypted. Applies at the next start."
+        "help": "The coordinator's fixed address on the engine network, in its lower half: Trino finds its coordinator by IP alone when traffic between nodes is encrypted. Applies at the next start."
       }
     },
     "ui": {
@@ -466,7 +466,7 @@
       },
       "endpoint": {
         "label": "Telemetry endpoint",
-        "help": "Where traces and metrics are sent."
+        "help": "Where traces, metrics and logs are sent. When this is not set, traces are kept in Parquet files on this server, and metrics and logs are not sent."
       },
       "protocol": {
         "label": "Telemetry protocol",
@@ -666,49 +666,49 @@
       "cloudops": {
         "bundle_dir": {
           "label": "Cloud Inventory server bundle folder",
-          "help": "A folder holding a Cloud Inventory server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a Cloud Inventory server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       },
       "file": {
         "bundle_dir": {
           "label": "File Crawler server bundle folder",
-          "help": "A folder holding a File Crawler server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a File Crawler server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       },
       "govdata": {
         "bundle_dir": {
           "label": "AskAmerica server bundle folder",
-          "help": "A folder holding a AskAmerica server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a AskAmerica server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       },
       "jira": {
         "bundle_dir": {
           "label": "Jira server bundle folder",
-          "help": "A folder holding a Jira server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a Jira server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       },
       "salesforce": {
         "bundle_dir": {
           "label": "Salesforce server bundle folder",
-          "help": "A folder holding a Salesforce server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a Salesforce server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       },
       "servicenow": {
         "bundle_dir": {
           "label": "ServiceNow server bundle folder",
-          "help": "A folder holding a ServiceNow server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a ServiceNow server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       },
       "sharepoint": {
         "bundle_dir": {
           "label": "SharePoint server bundle folder",
-          "help": "A folder holding a SharePoint server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a SharePoint server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       },
       "splunk": {
         "bundle_dir": {
           "label": "Splunk server bundle folder",
-          "help": "A folder holding a Splunk server bundle built for this host, with its launcher under bin/. Empty uses the pinned release. A folder without the launcher stops the server from starting, naming this setting."
+          "help": "A folder holding a Splunk server bundle built for this host, with its launcher under bin/. Empty uses the release Provisa sets. A folder without the launcher stops the server from starting, naming this setting."
         }
       }
     },
@@ -841,6 +841,14 @@
       "query_log": {
         "label": "Query audit log",
         "help": "On: every governed statement appends a row to the query audit log, which the ops reports read. Off: statements append no row, denials are still logged, and an ops report that reads the log says it has no data. On by default; guarded."
+      },
+      "failure_level": {
+        "label": "When an audit record cannot be saved",
+        "help": "Best effort: a query never waits for the audit log. A record that cannot be saved is dropped, an alert is raised, and the log shows how many are missing. Guaranteed: each query waits until the record that it started is saved, and is refused while it cannot be. High security mode runs at Guaranteed.",
+        "choices": {
+          "best_effort": "Best effort",
+          "guaranteed": "Guaranteed"
+        }
       }
     },
     "commands": {

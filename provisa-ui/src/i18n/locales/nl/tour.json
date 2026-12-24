@@ -625,7 +625,7 @@
       },
       "vulnerabilitiesAlerts": {
         "title": "De Dependabot-meldingen",
-        "description": "Eén melding per vastgepinde pakketversie met een gepubliceerd advisory, met de repository, het pakket, de CVE, de versie die het oplost, en of de melding open, opgelost of afgewezen is."
+        "description": "Eén melding per vastgelegde pakketversie met een gepubliceerd advisory, met de repository, het pakket, de CVE, de versie die het oplost, en of de melding open, opgelost of afgewezen is."
       },
       "vulnerabilitiesNvd": {
         "title": "De CVE-records, via een filter geladen",
@@ -2144,7 +2144,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "De moedermaatschappijen volgens GLEIF",
-        "description": "<strong>CONSOLIDATED_BY</strong> koppelt elke GLEIF-entiteit aan de entiteit die haar direct consolideert, van de LEI van de dochter naar de LEI van de moeder. De soort is hiërarchie: HSBC Bank USA loopt via HSBC USA Inc. en twee holdings op naar HSBC Holdings plc."
+        "description": "<strong>CHILD_OF</strong> koppelt elke GLEIF-entiteit aan de entiteit die haar direct consolideert, van de LEI van de dochter naar de LEI van de moeder. De soort is hiërarchie: HSBC Bank USA loopt via HSBC USA Inc. en twee holdings op naar HSBC Holdings plc."
       },
       "realcustomersGlobalId": {
         "title": "De LEI, een globale identificatie",

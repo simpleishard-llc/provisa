@@ -234,7 +234,7 @@ X-Provisa-Redirect-Threshold: 1000
 
 所有查询语言共用一个端点。它接受 GraphQL、SQL 或 Cypher，并自动识别收到的是哪一种。
 
-Cypher 查询也可以提交到仅支持 Cypher 的 `POST /query/cypher` 端点。
+Cypher 查询也可以提交到仅支持 Cypher 的 `POST /data/cypher` 端点。
 
 **请求体：**
 
@@ -366,7 +366,7 @@ OpenAPI 浏览器页面（`/app/openapi`）在沙箱化的 iframe 中嵌入 Swag
 3. 名为 `id` 的列。
 4. 该资源在响应中的位置。
 
-只有当 id 是真正的标识符（前三项之一）而不是位置时，才提供单资源查找（`GET /{type}/{id}`）。仅靠位置标识的表会应答列表请求和 include，但不应答单资源查找。
+只有当 id 是真正的标识符（前三项之一）而不是位置时，才提供单资源查找（`GET /data/jsonapi/{domain_id}/{table_name}/{id}`）。仅靠位置标识的表会应答列表请求和 include，但不应答单资源查找。
 
 对于 `include`，通过多对一关系到达的资源由该关系所指向的列标识。通过一对多关系到达的资源在声明了主键时由其主键标识，否则由它在其父资源所包含资源中的位置标识。每个子行仍是各自独立的资源。
 

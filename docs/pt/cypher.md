@@ -210,7 +210,57 @@ Cypher alcança o mesmo pipeline governado através de dois transportes:
 
 ### Análise de Grafo (Graph Analytics) {: #graph-analytics }
 
-`POST /data/graph-analytics` roda uma consulta Cypher, constrói um grafo NetworkX em memória a partir dos nós e arestas resultantes, executa um algoritmo nomeado, e mescla um dict `_analytics` em cada nó e aresta antes de retorná-los como JSON com um campo `elapsed_ms`. As chaves de `_analytics` variam por algoritmo: centralidade produz `score`; detecção de comunidade produz `cluster`; k-core produz `core_number`; centralidade de grau adiciona `in_degree` e `out_degree`. O endpoint rejeita grafos acima de um tamanho configurável (padrão 10.000 nós / 50.000 arestas) com HTTP 413; Girvan-Newman é limitado a 500 nós a menos que o chamador passe `force=true`.
+Os algoritmos de grafo rodam com os procedimentos da biblioteca Graph Data Science do Neo4j, chamados com `CALL` por HTTP ou Bolt com seus nomes do Neo4j. Projete um grafo nomeado, execute um algoritmo sobre ele e depois associe a resposta aos seus nós.
+
+| Procedimento | O que faz |
+| --- | --- |
+| [`gds.graph.project.cypher`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project-cypher-legacy/) | Projeta um grafo a partir de duas consultas Cypher: uma retorna o `id` de cada nó, a outra o `source` e o `target` de cada relacionamento |
+| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | Projeta todos os nós dos rótulos indicados e os relacionamentos dos tipos indicados entre eles. Escreva o rótulo com seu domínio, como em `'PetStore:Pets'` |
+| [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Lista seus grafos projetados |
+| [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Remove um grafo projetado |
+| [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Pontua cada nó pelos relacionamentos que chegam a ele |
+| [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Encontra os componentes fracamente conexos: grupos de nós sem relacionamento entre um grupo e outro |
+| `gds.util.asNode` | Retorna o nó que um `nodeId` representa |
+
+Cada algoritmo tem três modos. `gds.pageRank.stream` retorna uma linha por nó, `gds.pageRank.stats` retorna um resumo da execução e `gds.pageRank.mutate` grava o resultado como propriedade no grafo projetado. `gds.wcc` tem os mesmos três. Um procedimento GDS que não está na tabela é recusado pelo nome.
+
+Este exemplo classifica os pets da demo por seus companheiros. Envie cada instrução separadamente. Primeiro, projete o grafo:
+
+```cypher
+CALL gds.graph.project.cypher(
+  'companions',
+  'MATCH (p:PetStore:Pets) RETURN id(p) AS id',
+  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN id(a) AS source, id(b) AS target'
+)
+YIELD graphName, nodeCount, relationshipCount
+```
+
+A resposta traz 7 nós e 6 relacionamentos. Leia as pontuações:
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+```
+
+`nodeId` é um inteiro: o mesmo id que os clientes Neo4j recebem para o nó. Nas duas consultas, `id(p)` o representa. As pontuações seguem a fórmula do Neo4j, portanto não são escaladas para somar 1. Passe `nodeId` para `gds.util.asNode` para ler os próprios pets:
+
+```cypher
+CALL gds.pageRank.stream('companions') YIELD nodeId, score
+RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
+```
+
+| name | score |
+| --- | --- |
+| Rabbit 1 | 0.478 |
+| Lion 3 | 0.395 |
+| Dog 1 | 0.386 |
+
+Remova o grafo quando terminar:
+
+```cypher
+CALL gds.graph.drop('companions') YIELD graphName
+```
+
+Uma projeção é lida com a sua função, portanto contém apenas os nós e relacionamentos que você pode ver. Ela pertence só a você e dura tanto quanto a sua [sessão de grafo](#graph-session). Ela contém a estrutura do grafo: pesos de relacionamentos, propriedades de semente e PageRank personalizado (`sourceNodes`) são recusados.
 
 ---
 

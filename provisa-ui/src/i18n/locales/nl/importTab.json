@@ -49,7 +49,7 @@
     "username": "Gebruikersnaam",
     "password": "Wachtwoord",
     "textProposalsHeading": "Voorgestelde kolommen in natuurlijke taal ({{count}})",
-    "textProposalsHelp": "Een steekproef van elke tabel die deze import voor het eerst heeft geregistreerd, stelt voor welke van haar tekstkolommen als natuurlijke taal lezen. Er wordt niets mee getagd: tag een kolom in haar tabel met natural_language om haar tekst te laten embedden en doorzoeken.",
+    "textProposalsHelp": "Een steekproef van elke tabel die voor het eerst is geregistreerd, stelt voor welke van haar tekstkolommen als natuurlijke taal lezen. Er wordt niets mee getagd: tag een kolom in haar tabel met natural_language om haar tekst te laten embedden en doorzoeken.",
     "textProposalTable": "Tabel",
     "textProposalColumns": "Kolommen in natuurlijke taal",
     "textProposalFailed": "De steekproef kon niet worden gelezen: {{error}}",

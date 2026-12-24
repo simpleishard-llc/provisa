@@ -4,7 +4,6 @@
     "searchPlaceholder": "Search terms…",
     "empty": "No terms.",
     "deprecated": "Deprecated",
-    "selectTerm": "Select a term.",
     "newTerm": "Term",
     "newTermTitle": "New concept",
     "newTermHint": "A concept is a business idea that names no column or table yet. Link it to other terms with relationships.",
@@ -215,7 +214,6 @@
     "impactTablesLost_other": "Agents lose their path to {{count}} tables.",
     "impactNone": "No term's grounding changes, and agents reach the same tables.",
     "impactLoading": "Working out what this changes…",
-    "noTermHint": "Close the open term",
     "stewardshipOnHealth": "The stewardship summary is on Context Health",
     "stewardshipTitle": "Stewardship summary",
     "agentVisibleTitle": "Terms agents can see",
@@ -298,6 +296,12 @@
     "rejectedEdges": "Rejected",
     "restoreEdge": "Restore",
     "definedTitle": "Defined in",
-    "measuredByLabel": "Measured by"
+    "measuredByLabel": "Measured by",
+    "colTerm": "Term",
+    "colGroundedTo": "Grounded to",
+    "backToTerm": "Back to {{name}}",
+    "noMatch": "No terms match the search and filters.",
+    "emptyReadOnly": "Someone with the glossary_rw capability can add terms.",
+    "detailPanel": "Term detail"
   }
 }

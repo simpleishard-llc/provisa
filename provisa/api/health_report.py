@@ -14,14 +14,14 @@ surfaces that are not HTTP (Arrow Flight's ``healthcheck`` action).
 The shape is ``/health``'s: ``status``, the ``dependencies`` it reaches (``postgres``), the
 launch's ``workers`` roll call (ready / expected, REQ-1900) and the ``config`` stamps this worker
 has loaded beside the ones stored (REQ-1914), and the deployment's standing ``warnings`` (REQ-2291:
-the single platform administrator).
+the single platform administrator; REQ-2410: this worker's audit store not taking records).
 
 The probe answers fast and says why: each control-plane read it makes waits for a free
 connection only ``_PROBE_WAIT_S`` (:func:`provisa.core.database.checkout_wait`). A pool with
 none free is the dependency's state, ``busy``; any dependency not ``ok`` makes the report
 ``degraded``, and what needed a connection is reported as not read (None), never as read."""
 
-# Requirements: REQ-1900, REQ-1914, REQ-2291
+# Requirements: REQ-1900, REQ-1914, REQ-2291, REQ-2410
 
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from provisa.audit.alerts import audit_warnings
 from provisa.core.database import PoolBusy, checkout_wait
 
 #: How long each control-plane read of the probe waits for a free connection.
@@ -81,6 +82,8 @@ async def _deployment_health(state: Any) -> dict[str, Any]:
     # declares regions), so an operator sees whether any node does coordinator work.
     nodes = await _read(lambda: cluster_nodes.live(state.platform_state_db))
     warnings = await _read(lambda: deployment_warnings(state)) if pg_status == "ok" else None
+    # REQ-2410: this worker's own, so said while the control plane, which it reports on, is down.
+    audit = audit_warnings()
     busy = (
         ready is None
         or (pg_status == "ok" and (config is None or warnings is None))
@@ -94,7 +97,8 @@ async def _deployment_health(state: Any) -> dict[str, Any]:
         "workers": {"ready": ready, "expected": expected_workers()},
         "config": config,
         "nodes": None if nodes is None else [_node_view(n) for n in nodes],
-        "warnings": warnings,
+        # None: the deployment's could not be read and there is nothing else to say.
+        "warnings": [*audit, *(warnings or [])] if audit else warnings,
     }
 
 

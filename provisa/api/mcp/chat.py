@@ -45,7 +45,7 @@ import json
 import logging
 import re
 from importlib import resources
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Collection, Mapping
 from typing import Any
 
 from provisa.api.mcp import (
@@ -71,6 +71,7 @@ from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.mcp.polly_person import Person, person_of, profile
 from provisa.api.mcp.prompt_guide import CUT, Guide, about, whole
 from provisa.api.mcp.sql_quoting import quote_identifiers
+from provisa.api.mcp.statement_changes import refuse_change, refuse_changing_arguments
 from provisa.nl.scope import Scope
 from provisa.core.org_secrets import (
     NO_KEY,
@@ -381,7 +382,8 @@ _TOOLS: list[Any] = [
     {
         "name": "run_sql",
         "description": (
-            "Execute SQL through the governed pipeline; returns row-capped JSON rows. Set "
+            "Run a SQL query through the governed pipeline; returns row-capped JSON rows. It only "
+            "reads: a write, or a call of a command of kind mutation, is refused. Set "
             "file_format only when the user asked for the data as a file (CSV or Parquet): the "
             "result is then also delivered as a file the user downloads in the chat, and you "
             "still get its first rows. A result with more rows than the cap, asked for without a "
@@ -415,7 +417,10 @@ _TOOLS: list[Any] = [
             "Call a command the user's role is served, by the name of its MCP tool (mcp in "
             "list_commands) or, when it has none, the name its Cypher CALL takes (cypher there, "
             "e.g. gds.pageRank.stream), with its arguments by name (an empty object when it takes "
-            "none), as the user and in the user's own graph session; returns its rows."
+            "none), as the user and in the user's own graph session; returns its rows. A command "
+            "of kind mutation is shown to the user in the chat and sent by their own browser "
+            "session only when they confirm there; the result is then its answer, or 'Cancelled "
+            "by the user.' One that changes only their graph session runs at once."
         ),
         "input_schema": {
             "type": "object",
@@ -1040,7 +1045,8 @@ _CLIENT_TOOLS: list[Any] = [
             "as soon as they open, with no autoRun, unless state.hold holds it unrun for the user "
             'to press Run: "write" for a statement that writes (a CREATE, MERGE, SET, REMOVE or DELETE on the graph session of the user, or a CALL of a command that writes), '
             '"parameters" for one that still carries placeholders the user must fill. The other '
-            "surfaces run it immediately when state.autoRun is true. See the system prompt's "
+            "surfaces run it immediately when state.autoRun is true, which a statement that writes is "
+            "refused with. See the system prompt's "
             "section on the query surfaces for which tool to call first to get each surface's real field/name identifiers before "
             "building the query. Explore's Python tab (/python) and Notebook tab (/notebook) run "
             "Python in the user's browser as the user, reading Provisa through provisa_client "
@@ -1619,7 +1625,11 @@ _GUIDANCE = (
     "make it with gds.graph.project first (each label as cypher_field_names gives it, e.g. "
     '"Shop:Orders", and the relationship types it lists), or with gds.graph.project.cypher '
     "from a node query and a relationship query, then call the algorithm with that graphName. A "
-    "command of kind mutation runs at once: call it only when the user asked for that change. "
+    "command of kind mutation is a change: call_command shows it to the user and waits for them "
+    "to confirm it, so never ask a separate yes/no first, never run it through SQL or Cypher "
+    "instead, and say it ran only when its result does. A statement that writes rows (INSERT, "
+    "UPDATE, DELETE, MERGE, a GraphQL mutation, a SPARQL update) is never run by a tool or on "
+    "opening a page: open it unrun on its page for the user to press Run. "
     "Never invent table, column, or schema names — discover them with the tools. If a "
     "tool returns an error or empty result, say so plainly. Keep answers concise and lead with the "
     "answer. Never narrate your steps ('Let me look at...', 'I'll check...') before or between "
@@ -2239,6 +2249,38 @@ def _users_graph_session(state: Any, request: Any) -> Any:
     return graph_session.session_for(state, user_id, claims, writes=False)
 
 
+async def _run_command(state: Any, role: str, name: str, arguments: dict, *, request: Any) -> dict:
+    """The rows of the command ``name`` (call_command's names), run as ``role`` now."""
+    if name in command_tools.cypher_only(state, role):
+        # As its Cypher CALL runs: in the user's graph session, which holds its projections.
+        async with _users_graph_session(state, request):
+            ran = await command_tools.call_cypher_only(state, role, name, arguments)
+    else:
+        ran = await command_tools.call_served(state, role, name, arguments)
+    # Capped at run_sql's row ceiling (mcp.max_rows) with run_sql's summary.
+    return mcp_tools.capped_rows(ran["rows"], mcp_tools._max_rows())
+
+
+async def run_confirmed_command(
+    state: Any,
+    role: str,
+    name: str,
+    arguments: dict,
+    *,
+    domains: list[str] | None,
+    request: Any,
+) -> dict:
+    """A command call_command proposed, run as the person who confirmed it (REQ-2114), within the
+    ``domains`` its turn worked within (REQ-2253), None for no selection."""
+    from provisa.nl.scope import selected_scope
+    from provisa.security.rights import require_role as _role_of
+    from provisa.security.selected_domains import within
+
+    scope = None if domains is None else selected_scope(_role_of(state.roles, role), domains)
+    with within(scope):
+        return await _run_command(state, role, name, arguments, request=request)
+
+
 async def _render_graph(state: Any, role: str, cypher: str, layout: str, *, request: Any) -> dict:
     """render_graph for the chat: the statement checked as a Graph page navigate is, run under
     the role, and drawn as a PNG the chat panel shows with its download and its way to the Graph
@@ -2250,6 +2292,7 @@ async def _render_graph(state: Any, role: str, cypher: str, layout: str, *, requ
 
     from provisa.api import graph_session
 
+    refuse_change(state, role, "cypher", cypher)
     async with _users_graph_session(state, request):
         read = await check_graph_read(state, role, cypher)
         if read.problem is not None:
@@ -2312,6 +2355,7 @@ async def _offer_download(state: Any, role: str, args: dict, *, request: Any) ->
         if fmt not in ("csv", "xlsx"):
             raise ValueError(f"format {fmt!r} is not csv or xlsx")
         quoted, _quote_error = quote_identifiers(sql)
+        refuse_change(state, role, "sql", quoted)
         result = await mcp_tools.run_sql(state, role, quoted)
         if result["truncated"]:
             raise ValueError(
@@ -2496,25 +2540,28 @@ async def _dispatch_tool(
         # Polly's SQL runs with every identifier quoted; SQL that does not parse runs as written,
         # and the result says why it was not quoted.
         sql, quote_error = quote_identifiers(args["sql"])
+        refuse_change(state, role, "sql", sql)  # REQ-2114
         result = await _run_sql(state, role, sql, args)
         if quote_error is not None:
             result["sql_note"] = _unquoted_note(quote_error)
         return result
     if name == "call_command":  # REQ-2246
-        called, given = args["name"], args["arguments"]
-        if called in command_tools.cypher_only(state, role):
-            # As its Cypher CALL runs: in the user's graph session, which holds its projections.
-            async with _users_graph_session(state, request):
-                ran = await command_tools.call_cypher_only(state, role, called, given)
-        else:
-            ran = await command_tools.call_served(state, role, called, given)
-        # Capped at run_sql's row ceiling (mcp.max_rows) with run_sql's summary.
-        return mcp_tools.capped_rows(ran["rows"], mcp_tools._max_rows())
+        if command_tools.change(state, role, args["name"]) is not None:  # REQ-2114
+            raise ValueError(
+                f"{args['name']} changes data, so the chat does not run it: it is shown to the "
+                "user, who must confirm it in their browser before it runs"
+            )
+        called = command_tools.served(state, role, args["name"])
+        if called is not None:
+            refuse_changing_arguments(state, role, called, args["arguments"])
+        return await _run_command(state, role, args["name"], args["arguments"], request=request)
     if name == "render_graph":
         return await _render_graph(
             state, role, args["cypher"], args.get("layout", "force"), request=request
         )
     if name == "explain_sql":
+        # Planning a statement runs the commands composed in it (REQ-1159).
+        refuse_change(state, role, "sql", args["sql"])
         return await mcp_tools.explain_sql(state, role, args["sql"])
     # REQ-2114: the admin API the UI uses, read and run as the user behind this chat.
     if name == "admin_schema":
@@ -2801,7 +2848,11 @@ def _unquoted_note(error: str) -> str:
 
 
 def _prepare_client_call(
-    call: dict, confirmation: str | None = None, *, org_id: str | None = None
+    call: dict,
+    confirmation: str | None = None,
+    *,
+    org_id: str | None = None,
+    command: dict | None = None,
 ) -> tuple[dict, str | None]:
     """A client tool call as the browser receives it, and a note for the user when there is one.
 
@@ -2810,8 +2861,11 @@ def _prepare_client_call(
     A ``confirmation`` -- what the navigate's result can confirm -- travels with the call, and the
     browser adds it to the result it returns. An upload_code call is handed as the admin_request
     that keeps its code in ``org_id``, the request's active organization (_refused_client_calls
-    has refused it when there is none).
+    has refused it when there is none). ``command`` is the admin_request a call_command that
+    changes data is handed as (_proposed_commands).
     """
+    if command is not None:
+        return {**call, "name": "admin_request", "input": command}, None
     if confirmation is not None:
         call = {**call, "confirmation": confirmation}
     if call["name"] == UPLOAD_CODE:
@@ -2943,10 +2997,43 @@ def _active_org(request: Any) -> str | None:
     return None if request is None else getattr(request.state, "active_org_id", None)
 
 
-def _refused_client_calls(calls: list[dict], request: Any) -> dict[str, str]:
+#: The pages a navigate hands a statement to: its language, the state key it is under, and
+#: whether the page runs it unless held (else only with autoRun).
+_STATEMENT_PAGES = {
+    "/sql": ("sql", "sql", False),
+    "/query": ("graphql", "query", False),
+    "/graph": ("cypher", "query", True),
+    "/sparql": ("sparql", "query", True),
+}
+
+
+def _refused_runs(state: Any, role: str, calls: list[dict]) -> dict[str, str]:
+    """REQ-2114: each navigate whose page would at once run a statement that changes something, by
+    call id, with why. One opened unrun waits for the user's Run, and is let through."""
+    refused: dict[str, str] = {}
+    for call in calls:
+        handed = call["input"].get("state")
+        if call["name"] != "navigate" or not isinstance(handed, dict):
+            continue
+        page = str(call["input"].get("route") or "").partition("?")[0].rstrip("/")
+        if page not in _STATEMENT_PAGES:
+            continue
+        language, key, runs_unless_held = _STATEMENT_PAGES[page]
+        runs = not handed.get("hold") if runs_unless_held else handed.get("autoRun") is True
+        if not runs or not isinstance(handed.get(key), str):
+            continue
+        try:
+            refuse_change(state, role, language, handed[key])
+        except ValueError as why:
+            refused[call["id"]] = client_text(f"Not navigated: {why}")
+    return refused
+
+
+def _refused_client_calls(state: Any, role: str, calls: list[dict], request: Any) -> dict[str, str]:
     """Each client call that cannot be put to the person, by call id, with why: a tag edit
-    _refused_tag_edits refuses, or an upload_code with no organization or no usable files."""
-    refused = _refused_tag_edits(calls)
+    _refused_tag_edits refuses, a navigate _refused_runs refuses, or an upload_code with no
+    organization or no usable files."""
+    refused = _refused_tag_edits(calls) | _refused_runs(state, role, calls)
     for call in calls:
         if call["name"] == UPLOAD_CODE:
             why = code_upload.refusal(call["input"], _active_org(request))
@@ -2955,10 +3042,42 @@ def _refused_client_calls(calls: list[dict], request: Any) -> dict[str, str]:
     return refused
 
 
-def _split_tool_calls(calls: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Normalized {id, name, input} tool calls -> (client_calls, server_calls)."""
-    client_calls = [c for c in calls if c["name"] in _CLIENT_TOOL_NAMES]
-    server_calls = [c for c in calls if c["name"] not in _CLIENT_TOOL_NAMES]
+def _proposed_commands(
+    state: Any, role: str, calls: list[dict], scope: Scope
+) -> tuple[dict[str, dict], dict[str, str]]:
+    """REQ-2114: each call_command that changes data, by call id: the admin_request the person
+    confirms, or why it cannot be put to them. Any other call is in neither and runs at once."""
+    proposed: dict[str, dict] = {}
+    refused: dict[str, str] = {}
+    for call in calls:
+        given = call["input"]
+        # A call missing its name or arguments is answered as a failed tool call, below.
+        if call["name"] != "call_command" or "arguments" not in given:
+            continue
+        if not isinstance(given.get("name"), str):
+            continue
+        command = command_tools.change(state, role, given["name"])
+        if command is None:
+            continue
+        try:
+            proposed[call["id"]] = command_tools.as_admin_request(
+                command, given["name"], given["arguments"], scope
+            )
+        except ValueError as problem:
+            refused[call["id"]] = client_text(f"Not proposed: {problem}")
+    return proposed, refused
+
+
+def _split_tool_calls(
+    calls: list[dict], confirmed_first: Collection[str] = ()
+) -> tuple[list[dict], list[dict]]:
+    """Normalized {id, name, input} tool calls -> (client_calls, server_calls). The ids in
+    ``confirmed_first`` are commands the person confirms (_proposed_commands), so the browser's."""
+    client_calls: list[dict] = []
+    server_calls: list[dict] = []
+    for call in calls:
+        browser = call["name"] in _CLIENT_TOOL_NAMES or call["id"] in confirmed_first
+        (client_calls if browser else server_calls).append(call)
     return client_calls, server_calls
 
 
@@ -3386,8 +3505,12 @@ async def _run_chat_anthropic(
             break
 
         tool_use_blocks = [b for b in resp.content if b.type == "tool_use"]
-        client_blocks = [b for b in tool_use_blocks if b.name in _CLIENT_TOOL_NAMES]
-        server_blocks = [b for b in tool_use_blocks if b.name not in _CLIENT_TOOL_NAMES]
+        raw_calls = [{"id": b.id, "name": b.name, "input": b.input} for b in tool_use_blocks]
+        proposed, unproposed = _proposed_commands(state, role, raw_calls, scope)
+        raw_blocks, _ = _split_tool_calls(raw_calls, {*proposed, *unproposed})
+        client_ids = {c["id"] for c in raw_blocks}
+        client_blocks = [b for b in tool_use_blocks if b.id in client_ids]
+        server_blocks = [b for b in tool_use_blocks if b.id not in client_ids]
 
         tool_results = []
         # REQ-2455: a plan is shown before the work stated beside it, and is no tool of the strip.
@@ -3428,11 +3551,11 @@ async def _run_chat_anthropic(
                 }
             )
 
-        raw_blocks = [{"id": b.id, "name": b.name, "input": b.input} for b in client_blocks]
         refused, confirmed = await _checked_graph_navigates(
             state, role, raw_blocks, scope=scope, request=request
         )
-        refused |= _refused_client_calls(raw_blocks, request)
+        # A graph the check refused keeps that reason: it names what is wrong with the drawing.
+        refused = _refused_client_calls(state, role, raw_blocks, request) | refused | unproposed
         for block in client_blocks:
             if block.id in refused:
                 yield {"type": "tool_result", "name": block.name, "is_error": True}
@@ -3455,6 +3578,7 @@ async def _run_chat_anthropic(
                     {"id": block.id, "name": block.name, "input": block.input},
                     confirmed.get(block.id),
                     org_id=_active_org(request) if block.name == UPLOAD_CODE else None,
+                    command=proposed.get(block.id),
                 )
                 if note is not None:
                     yield {"type": "text", "text": f"\n\n{note}"}
@@ -3738,7 +3862,8 @@ async def _run_chat_aisuite(
             yield _STEPS_SPENT
             break
 
-        client_calls, server_calls = _split_tool_calls(calls)
+        proposed, unproposed = _proposed_commands(state, role, calls, scope)
+        client_calls, server_calls = _split_tool_calls(calls, {*proposed, *unproposed})
 
         tool_results = []
         # REQ-2455: the plan first, and never in the strip (see the Anthropic loop).
@@ -3782,7 +3907,8 @@ async def _run_chat_aisuite(
         refused, confirmed = await _checked_graph_navigates(
             state, role, client_calls, scope=scope, request=request
         )
-        refused |= _refused_client_calls(client_calls, request)
+        # A graph the check refused keeps that reason: it names what is wrong with the drawing.
+        refused = _refused_client_calls(state, role, client_calls, request) | refused | unproposed
         for call in client_calls:
             if call["id"] in refused:
                 yield {"type": "tool_result", "name": call["name"], "is_error": True}
@@ -3802,6 +3928,7 @@ async def _run_chat_aisuite(
                     raw_call,
                     confirmed.get(raw_call["id"]),
                     org_id=_active_org(request) if raw_call["name"] == UPLOAD_CODE else None,
+                    command=proposed.get(raw_call["id"]),
                 )
                 if note is not None:
                     yield {"type": "text", "text": f"\n\n{note}"}

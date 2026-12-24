@@ -9,6 +9,7 @@
 // permission from the copyright holder.
 
 import type { Role, RoleAssignment, OrgMembership, DerivedRole } from "../types/auth";
+import type { ImportTextProposal } from "./importer";
 import type { ViewerRequest } from "../components/nativeParams";
 import type { Paging, PagingKind } from "../types/admin";
 import { ORG_HEADER } from "../lib/authFetch";
@@ -1313,7 +1314,13 @@ export async function downloadConfigPatch(revised: string): Promise<string> {
   return resp.text();
 }
 
-export async function uploadConfig(yaml: string): Promise<{ success: boolean; message: string }> {
+/** What PUT /admin/config answers: an applied file's proposals, one for each table it registered
+ *  for the first time (REQ-2282), or why it was not applied. */
+export type ConfigUploaded =
+  | { success: true; message: string; text_proposals: ImportTextProposal[] }
+  | { success: false; message: string };
+
+export async function uploadConfig(yaml: string): Promise<ConfigUploaded> {
   const resp = await fetch(`${API_BASE_RAW}/admin/config`, {
     method: "PUT",
     headers: { "Content-Type": "application/x-yaml" },
@@ -2927,6 +2934,27 @@ export async function deleteMemberAttribute(userId: string, name: string): Promi
   }
 }
 
+/** REQ-1551: a person's username on the organization's git host; null when none is recorded. */
+export async function fetchGitId(userId: string): Promise<string | null> {
+  const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(userId)}/git-id`);
+  if (!res.ok) throw httpError("fetch git id", res.status);
+  return ((await res.json()) as { git_id: string | null }).git_id;
+}
+
+/** Record it, or clear it with null; what was stored. */
+export async function setGitId(userId: string, gitId: string | null): Promise<string | null> {
+  const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(userId)}/git-id`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ git_id: gitId }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(serverMessage(data, requestFailed("set git id", res.status)));
+  }
+  return ((await res.json()) as { git_id: string | null }).git_id;
+}
+
 export interface OrgInvite {
   token: string;
   org_id: string;
@@ -3425,7 +3453,8 @@ export interface SettingsCatalog {
 
 /** platform_admin only: a 403 carries `status` so the page can show that state, not an empty one. */
 /** REQ-2291: a standing warning the deployment carries on `GET /health` — while exactly one
- *  platform administrator exists, `single_platform_admin`. */
+ *  platform administrator exists, `single_platform_admin`; REQ-2410: while the audit store takes no
+ *  record, `audit_store_down`, `audit_records_missing` or `audit_kept_records`. */
 export interface DeploymentWarning {
   code: string;
   message: string;

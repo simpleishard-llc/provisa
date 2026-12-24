@@ -349,11 +349,9 @@ def test_a_by_source_condition_is_carried_to_the_delete(pg):
 
 
 def test_a_column_the_role_is_not_served_never_reaches_the_merge(pg):
-    from tests.governed_pg import Refused
-
     # The USING read is the governed relation, which holds no secret: a WHEN naming it names a
-    # column the rows read do not have, and the target refuses the statement.
-    with pytest.raises(Refused, match="secret"):
+    # column the rows read do not have, and governance refuses the statement.
+    with pytest.raises(PermissionError, match=r"V003\] nothing says 'm.secret' is a column"):
         _replace(pg, _RAW.replace("SET org = m.org", "SET org = m.secret"))
 
 

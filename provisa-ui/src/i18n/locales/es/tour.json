@@ -2145,7 +2145,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "Las matrices según GLEIF",
-        "description": "<strong>CONSOLIDATED_BY</strong> une cada entidad de GLEIF con la entidad que la consolida directamente, del LEI de la filial al LEI de la matriz. Su tipo es jerarquía: HSBC Bank USA asciende por HSBC USA Inc. y dos sociedades de cartera hasta HSBC Holdings plc."
+        "description": "<strong>CHILD_OF</strong> une cada entidad de GLEIF con la entidad que la consolida directamente, del LEI de la filial al LEI de la matriz. Su tipo es jerarquía: HSBC Bank USA asciende por HSBC USA Inc. y dos sociedades de cartera hasta HSBC Holdings plc."
       },
       "realcustomersGlobalId": {
         "title": "El LEI, un identificador global",

@@ -125,10 +125,10 @@ runs:
       shell: bash
       run: scripts/build_trino_functions.sh
 
-    # Saved by any ref that built it: main's entry answers every branch that did not change it, and
+    # Saved by any branch that built it, by no tag: main's entry answers every branch that did not change it, and
     # a copy is 5 MiB.
     - name: Cache the provisa-functions plugin
-      if: inputs.phase != 'restore' && steps.provisa-functions.outputs.cache-hit != 'true'
+      if: github.ref_type != 'tag' && inputs.phase != 'restore' && steps.provisa-functions.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: trino/plugins/provisa-functions

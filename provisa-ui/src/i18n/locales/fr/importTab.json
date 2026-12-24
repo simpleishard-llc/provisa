@@ -49,7 +49,7 @@
     "username": "Nom d'utilisateur",
     "password": "Mot de passe",
     "textProposalsHeading": "Colonnes en langage naturel proposées ({{count}})",
-    "textProposalsHelp": "Un échantillon de chaque table que cet import a enregistrée pour la première fois propose lesquelles de ses colonnes de texte se lisent comme du langage naturel. Rien n'est étiqueté par là : étiquetez une colonne natural_language dans sa table pour que son texte soit vectorisé et recherché.",
+    "textProposalsHelp": "Un échantillon de chaque table enregistrée pour la première fois propose lesquelles de ses colonnes de texte se lisent comme du langage naturel. Rien n'est étiqueté par là : étiquetez une colonne natural_language dans sa table pour que son texte soit vectorisé et recherché.",
     "textProposalTable": "Table",
     "textProposalColumns": "Colonnes en langage naturel",
     "textProposalFailed": "L'échantillon n'a pas pu être lu : {{error}}",

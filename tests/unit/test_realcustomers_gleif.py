@@ -30,7 +30,7 @@ from pathlib import Path
 import yaml
 
 from provisa.core.models import EntityBlockConfig, GlossaryTermConfig
-from provisa.entities.edge_derivation import TermEdge, derive
+from provisa.entities.edge_derivation import derive
 from provisa.entities.graph import EdgeType
 
 _DEMO = Path(__file__).resolve().parents[2] / "demo" / "named" / "realcustomers"
@@ -152,11 +152,14 @@ def test_gleifs_parents_state_child_of_edges_between_customers():
         "table_id": tables[rel["source_table_id"]],
         "target_table_id": tables[rel["target_table_id"]],
         "via_table_id": None,
+        "via_label_source": None,
+        "via_type_value": None,
+        "via_table_name": None,
     }
     [d] = derive(
         [row],
         sources,
-        [TermEdge(customer_term, customer_term, "PART_OF", "CHILD_OF")],
+        [],
         {customer_term: frozenset(term_ids.values())},
         {"customer": customer_term},
     )

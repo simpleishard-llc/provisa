@@ -154,7 +154,7 @@
     "edgesTitle": "Arestas",
     "edgesIntro": "Os relacionamentos registrados que declaram as arestas desta entidade. As arestas decorrem dos tipos de relacionamento; altere-as na página Relacionamentos.",
     "noEdges": "Nenhum relacionamento declara uma aresta desta entidade.",
-    "hiddenEdges": "Em domínios que você não pode ler: {{count}}",
+    "hiddenEdges": "Arestas que você não pode ler: {{count}}",
     "saved": "Salvo.",
     "savedRequested_one": "Salvo. {{count}} alteração de papel foi enviada aos stewards do seu domínio.",
     "savedRequested_other": "Salvo. {{count}} alterações de papel foram enviadas aos stewards dos seus domínios.",

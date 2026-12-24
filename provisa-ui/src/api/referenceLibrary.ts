@@ -75,11 +75,14 @@ export interface LibraryDocumentDetail extends LibraryDocument {
    * folder's Markdown file on a mount Provisa writes to -- and, when not, why. */
   editable: boolean;
   read_only_reason: string | null;
-  /** REQ-2389 (amended 2026-12-19): how a PDF's structure was read; null for any other format. */
+  /** REQ-2389 (amended 2026-12-19): how a PDF's or plain text's structure was read; null for any
+   * other format. */
   reading: LibraryReading | null;
 }
 
-/** One heading level's style in a PDF's reading profile: a field left out says nothing. */
+/** One heading level's style in a reading profile: a field left out says nothing. A PDF's level
+ * names size, bold, italic, caps, numbered and font; plain text's names the cues it carries: caps,
+ * numbered, underline, alone, lead and words. */
 export interface HeadingStyle {
   size?: number;
   bold?: boolean;
@@ -88,6 +91,14 @@ export interface HeadingStyle {
   /** An example of the level's heading number: 1.2, A., (a), Article 1. */
   numbered?: string;
   font?: string;
+  /** The row of characters on the line under it. */
+  underline?: "=" | "-";
+  /** It stands alone between blank lines. */
+  alone?: boolean;
+  /** It ends in a colon over an indented block. */
+  lead?: boolean;
+  /** The most words a heading of the level has. */
+  words?: number;
 }
 
 /** The pages (from 1) a PDF's table of contents or index runs over. */
@@ -96,15 +107,25 @@ export interface PageSpan {
   last_page: number;
 }
 
-/** REQ-2389 (amended 2026-12-19): how a PDF is read: where its table of contents and index run,
+/** The lines (from 1, blank lines and underline rows not counted) a plain text's table of contents
+ * or index runs over. */
+export interface LineSpan {
+  first_line: number;
+  last_line: number;
+}
+
+/** A PDF is placed by page, plain text by line. */
+export type ReadingSpan = PageSpan | LineSpan;
+
+/** REQ-2389 (amended 2026-12-19): how a PDF or plain text is read: where its table of contents and index run,
  * and the style of each heading level, outermost first. */
 export interface ReadingProfile {
-  contents: PageSpan | null;
-  index: PageSpan | null;
+  contents: ReadingSpan | null;
+  index: ReadingSpan | null;
   levels: HeadingStyle[];
 }
 
-/** How a PDF's structure was read: by what its author declared, its heading numbers, the lines
+/** How a PDF's or plain text's structure was read: by what its author declared, its heading numbers, the lines
  * set apart from its body text, a reading profile, or position alone. */
 export type ReadingStructure = "declared" | "numbered" | "visual" | "profile" | "position";
 
@@ -119,7 +140,8 @@ export interface LibraryReading {
     refused?: string | null;
     by?: string | null;
   } | null;
-  /** Whether a steward may correct its profile: a PDF the rules found no structure in. */
+  /** Whether a steward may correct its profile: a PDF or plain text the rules found no
+   * structure in. */
   correctable: boolean;
 }
 
@@ -316,7 +338,8 @@ export async function uploadLibraryVersion(id: number, file: File): Promise<Libr
   );
 }
 
-/** REQ-2389 (amended 2026-12-19): a steward's correction of a PDF's reading profile. */
+/** REQ-2389 (amended 2026-12-19): a steward's correction of a PDF's or plain text's reading
+ * profile. */
 export async function correctReadingProfile(
   id: number,
   profile: ReadingProfile,

@@ -253,6 +253,12 @@ def is_session_node_key(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and value.startswith(f"{NODE_ID_PREFIX}:")
 
 
+def session_node_number(key: str) -> int:
+    """The integer id a graph client is given for the ephemeral node ``key`` (``e:7``): its number
+    in the session, negated (-7), so it is no model node's registered id (REQ-394, REQ-2448)."""
+    return -int(key.partition(":")[2])
+
+
 @dataclass
 class Graph:
     """What the session's graph holds, kept beside its tables so a statement is planned without

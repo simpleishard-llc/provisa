@@ -127,12 +127,12 @@ Todas las rutas están bajo `/admin/orgs/{org_id}`. La bóveda de la organizaci�
 
 | Método | Ruta | Qué hace |
 | -------- | ------ | ------------- |
-| `GET` | `/secrets` | Lista los nombres y las referencias de la bóveda de la organización |
-| `PUT` | `/secrets/{name}` | Crea o reemplaza un secreto de la organización |
-| `DELETE` | `/secrets/{name}` | Elimina un secreto de la organización |
-| `GET` | `/my-secrets` | Lista los nombres y las referencias personales de quien llama |
-| `PUT` | `/my-secrets/{name}` | Crea o reemplaza uno de los secretos de quien llama |
-| `DELETE` | `/my-secrets/{name}` | Elimina uno de los secretos de quien llama |
+| `GET` | `/admin/orgs/{org_id}/secrets` | Lista los nombres y las referencias de la bóveda de la organización |
+| `PUT` | `/admin/orgs/{org_id}/secrets/{name}` | Crea o reemplaza un secreto de la organización |
+| `DELETE` | `/admin/orgs/{org_id}/secrets/{name}` | Elimina un secreto de la organización |
+| `GET` | `/admin/orgs/{org_id}/my-secrets` | Lista los nombres y las referencias personales de quien llama |
+| `PUT` | `/admin/orgs/{org_id}/my-secrets/{name}` | Crea o reemplaza uno de los secretos de quien llama |
+| `DELETE` | `/admin/orgs/{org_id}/my-secrets/{name}` | Elimina uno de los secretos de quien llama |
 
 Cada respuesta devuelve metadatos y nunca el valor: el nombre, la descripción, `updated_at`, `updated_by` y la cadena `reference` para pegar. El cuerpo del `PUT` lleva `value` (obligatorio) y `description` (opcional). Reemplazar es la misma llamada que crear, porque el nombre es la identidad y no hay un ID aparte.
 

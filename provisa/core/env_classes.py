@@ -183,6 +183,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "node_ids",
         "rel_ids",
         "query_audit_log",
+        "query_audit_start",  # REQ-2410: the statements started, at Guaranteed
+        "query_audit_gap",  # REQ-2410: the periods the log lacks records for
         "sla_breach_log",
         "source_catalog_cache",
         "events",
@@ -193,6 +195,7 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "replica_state",
         "session_temp_schemas",  # REQ-1926: the schemas sessions hold temporary tables in
         "graph_sessions",  # REQ-2176: each principal's ephemeral graph session
+        "graph_projections",  # REQ-2448: the graphs projected in those sessions
         "replica_build_log",  # the builds that ended, of those replicas
         # REQ-1923: where this environment's replicas of a mail source were read to.
         "mail_sync_state",
@@ -206,8 +209,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         # REQ-2266: the access reviews of this environment's grants, and their decisions.
         "access_reviews",
         "access_review_rows",
-        # REQ-2425: each person's pins in this environment, naming its own tables and metrics.
-        "pins",
+        # REQ-2425: each person's favorites in this environment, naming its own tables and metrics.
+        "favorites",
         # REQ-2411: this environment's shared channels: members, invitations and posts.
         "channels",
         "channel_members",

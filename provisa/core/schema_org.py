@@ -2805,6 +2805,42 @@ query_audit_log = Table(
     Column("stage", Text),
 )
 
+# REQ-2410, at Guaranteed: the record that a statement started, committed before it runs. Append-only
+# like query_audit_log, and its other half: the statement's outcome is a whole query_audit_log row
+# under the same id (both draw from query_audit_log's sequence), so neither is ever updated. A start
+# with no such row is a statement whose outcome is unknown.
+query_audit_start = Table(
+    "query_audit_start",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=False),
+    Column("tenant_id", Text),
+    Column("user_id", Text, nullable=False),
+    Column("role_id", Text, nullable=False),
+    Column("query_hash", Text, nullable=False),
+    Column("query_text_enc", LargeBinary),
+    Column("table_ids", JSON, nullable=False),
+    Column("table_names", JSON, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("region", Text, nullable=False),
+    Column("model_stamp", BigInteger),
+    Column("trace_id", Text),
+    Column("started_at", DateTime(timezone=True), nullable=False),
+)
+
+# REQ-2410, at Best effort: a period query_audit_log holds no record of some statements for, because
+# the store could not take them, and how many. Written once the store is back; append-only.
+query_audit_gap = Table(
+    "query_audit_gap",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=True),
+    Column("tenant_id", Text),
+    Column("region", Text, nullable=False),
+    Column("started_at", DateTime(timezone=True), nullable=False),
+    Column("ended_at", DateTime(timezone=True), nullable=False),
+    Column("missing", BigInteger(), nullable=False),
+    Column("recorded_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
 # Service-level breaches (REQ-506). A row is opened when a measure goes past its limit and closed
 # when it comes back; the per-query record the measures are computed from is query_audit_log.
 sla_breach_log = Table(
@@ -3123,6 +3159,21 @@ graph_sessions = Table(
     Column("assigned", JSON, nullable=False),  # of those, the ones the org assigned it
     Column("rights", Text, nullable=False),  # the fingerprint of its rights then
     Column("used_at", DateTime(timezone=True), nullable=False),
+)
+
+# REQ-2448: STATE, not model -- the named graphs each principal projected in its graph session
+# (gds.graph.project), read by whichever worker a call reaches and deleted when the session ends.
+# Read and written only by ``provisa.graph_analytics.catalog``; never copied to another environment
+# (``env_classes``).
+graph_projections = Table(
+    "graph_projections",
+    metadata,
+    Column("user_id", Text, primary_key=True),
+    Column("name", Text, primary_key=True),
+    Column("described", JSON, nullable=False),  # how it was projected, and its configuration
+    Column("graph", LargeBinary, nullable=False),  # its nodes and relationships
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("modified_at", DateTime(timezone=True), nullable=False),
 )
 
 # The replica builds that ended: one row a build that completed or failed, appended as its
@@ -3823,9 +3874,9 @@ access_review_rows = Table(
     UniqueConstraint("review_id", "user_id", "role_id", "domain_id"),
 )
 
-# REQ-2425: pins, each person's favorites. See the matching block in schema.sql.
-pins = Table(
-    "pins",
+# REQ-2425: favorites, each person's own. See the matching block in schema.sql.
+favorites = Table(
+    "favorites",
     metadata,
     Column("id", BigInteger(), primary_key=True, autoincrement=True),
     Column("user_id", Text, nullable=False),
@@ -3834,8 +3885,10 @@ pins = Table(
     Column("language", Text),
     Column("text", Text),
     Column("object_id", Text),
+    Column("copied_from", Text),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
-    Index("pins_user", "user_id"),
+    UniqueConstraint("user_id", "copied_from"),
+    Index("favorites_user", "user_id"),
 )
 
 # REQ-2411: shared channels, their members, invitations and posts. See the matching block in

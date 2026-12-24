@@ -495,7 +495,8 @@ def test_the_plugin_cache_action_builds_provisa_functions_once_and_every_lane_re
     built = by_name["Build the provisa-functions plugin"]
     assert built["if"] == miss and built["run"] == "scripts/build_trino_functions.sh"
     saved = by_name["Cache the provisa-functions plugin"]
-    assert saved["if"] == miss and saved["uses"] == "actions/cache/save@v4"
+    assert saved["if"] == f"github.ref_type != 'tag' && {miss}"
+    assert saved["uses"] == "actions/cache/save@v4"
     assert saved["with"] == {"path": restored["with"]["path"], "key": restored["with"]["key"]}
     verify = by_name["Verify the provisa-functions plugin"]
     assert "if" not in verify

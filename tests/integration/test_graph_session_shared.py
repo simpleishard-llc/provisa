@@ -16,7 +16,7 @@ over both workers: every one of them sees the node the first made, the Cypher pa
 session's label with its count, and clearing it ends it for every connection.
 """
 
-# Requirements: REQ-350, REQ-2176
+# Requirements: REQ-350, REQ-2176, REQ-2448
 
 from __future__ import annotations
 
@@ -79,7 +79,9 @@ def server():
                 {
                     "description": "Test role.",
                     "id": _ROLE,
-                    "capabilities": ["query_development", "full_results"],
+                    "capabilities": ["query_development", "full_results", "catalog_read"],
+                    # The gds procedures are meta commands granted to viewer, developer's parent.
+                    "parents": ["developer", "data_writer"],
                     "domain_access": ["*"],
                 }
             ],
@@ -282,3 +284,90 @@ def test_the_id_of_an_untyped_hops_end_is_the_nodes(server, values):
             assert values(server, read) == [{"a": ids["bo"], "b": ids["ann"]}], walk
     finally:
         assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
+
+
+def _rows(boot, statement: str) -> list[dict]:
+    status, answer = _cypher(boot, statement)
+    assert status == 200, answer
+    return [
+        r if isinstance(r, dict) else dict(zip(answer["columns"], r, strict=True))
+        for r in answer["rows"]
+    ]
+
+
+def test_a_projection_is_held_for_every_worker_and_a_clear_ends_it(server):
+    """REQ-2448: what one worker projects every worker reads, and the session's end is its end."""
+    (made,) = _rows(
+        server,
+        "CALL gds.graph.project.cypher('people', 'MATCH (p:People) RETURN id(p) AS id', "
+        "'MATCH (p:People) WHERE false RETURN id(p) AS source, id(p) AS target')",
+    )
+    assert (made["graphName"], made["nodeCount"]) == ("people", 2)
+    for _ in range(8):
+        (listed,) = _rows(server, "CALL gds.graph.list()")
+        assert listed["graphName"] == "people"
+        assert isinstance(listed["schema"], dict)
+        ranked = _rows(
+            server,
+            "CALL gds.pageRank.stream('people') YIELD nodeId, score "
+            "RETURN gds.util.asNode(nodeId).name AS name, nodeId, score ORDER BY name",
+        )
+        assert [r["name"] for r in ranked] == ["ann", "bo"]
+        assert [r["score"] for r in ranked] == pytest.approx([0.15, 0.15])
+        assert all(type(r["nodeId"]) is int for r in ranked)
+    assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+    for _ in range(8):
+        assert _rows(server, "CALL gds.graph.list()") == []
+
+
+def test_a_sessions_own_node_is_projected_and_found_by_its_id(server):
+    """REQ-2448: a node of the graph session itself has an id no model node has."""
+    status, made = _cypher(server, "CREATE (:Scratch {n: 7})")
+    assert status == 200, made
+    try:
+        _rows(
+            server,
+            "CALL gds.graph.project.cypher('notes', 'MATCH (s:Scratch) RETURN id(s) AS id', "
+            "'MATCH (s:Scratch) WHERE false RETURN id(s) AS source, id(s) AS target')",
+        )
+        (row,) = _rows(
+            server,
+            "CALL gds.wcc.stream('notes') YIELD nodeId "
+            "RETURN nodeId, gds.util.asNode(nodeId).n AS n",
+        )
+        assert row["nodeId"] < 0
+        assert row["n"] == 7
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
+def test_a_node_id_is_the_id_a_neo4j_driver_reads_on_the_node(server):
+    """REQ-2448: nodeId, gds.util.asNode(nodeId) and the node a MATCH answers are one id over Bolt,
+    for a model node and for a node of the graph session."""
+    from neo4j import GraphDatabase
+
+    with GraphDatabase.driver(
+        f"bolt://127.0.0.1:{server.ports['bolt']}", auth=(_ROLE, "")
+    ) as driver:
+        with driver.session() as session:
+            try:
+                session.run("CREATE (:Scratch {n: 7})").consume()
+                for name, label, count in (("people", "People", 2), ("notes", "Scratch", 1)):
+                    session.run(
+                        f"CALL gds.graph.project.cypher('{name}', "
+                        f"'MATCH (p:{label}) RETURN id(p) AS id', "
+                        f"'MATCH (p:{label}) WHERE false RETURN id(p) AS source, id(p) AS target')"
+                    ).consume()
+                    found = session.run(
+                        f"CALL gds.pageRank.stream('{name}') YIELD nodeId "
+                        "RETURN nodeId, gds.util.asNode(nodeId) AS n"
+                    )
+                    nodes = {r["nodeId"]: r["n"] for r in found}
+                    read = {r["p"].id: r["p"] for r in session.run(f"MATCH (p:{label}) RETURN p")}
+                    assert len(nodes) == count
+                    assert nodes.keys() == read.keys() == {n.id for n in nodes.values()}
+                    for node_id, node in nodes.items():
+                        assert node.labels == read[node_id].labels
+                        assert dict(node) == dict(read[node_id])
+            finally:
+                assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})

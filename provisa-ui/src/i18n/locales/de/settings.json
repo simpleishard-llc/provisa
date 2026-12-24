@@ -466,7 +466,7 @@
       },
       "endpoint": {
         "label": "Telemetrie-Endpunkt",
-        "help": "Wohin Traces und Metriken gesendet werden."
+        "help": "Wohin Traces, Metriken und Logs gesendet werden. Ist nichts angegeben, werden Traces in Parquet-Dateien auf diesem Server aufbewahrt und Metriken und Logs nicht gesendet."
       },
       "protocol": {
         "label": "Telemetrie-Protokoll",
@@ -841,6 +841,14 @@
       "query_log": {
         "label": "Abfrage-Audit-Log",
         "help": "Ein: Jede gesteuerte Anweisung fügt dem Abfrage-Audit-Log eine Zeile hinzu, aus dem die Ops-Berichte lesen. Aus: Anweisungen fügen keine Zeile hinzu, Ablehnungen werden weiterhin protokolliert, und ein Ops-Bericht, der das Log liest, meldet, dass er keine Daten hat. Standardmäßig ein; bestätigungspflichtig."
+      },
+      "failure_level": {
+        "label": "Wenn ein Audit-Datensatz nicht gespeichert werden kann",
+        "help": "Bestmöglich: Eine Abfrage wartet nie auf das Audit-Log. Ein Datensatz, der nicht gespeichert werden kann, wird verworfen, es wird eine Warnung ausgegeben, und das Log zeigt, wie viele fehlen. Garantiert: Jede Abfrage wartet, bis der Datensatz über ihren Start gespeichert ist, und wird abgewiesen, solange das nicht möglich ist. Der Hochsicherheitsmodus läuft mit „Garantiert“.",
+        "choices": {
+          "best_effort": "Bestmöglich",
+          "guaranteed": "Garantiert"
+        }
       }
     },
     "commands": {

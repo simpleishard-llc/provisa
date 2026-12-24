@@ -24,7 +24,7 @@ graph into a Neo4j server.
 
 # Requirements: REQ-027, REQ-219, REQ-222, REQ-331, REQ-345, REQ-414, REQ-536, REQ-537, REQ-539,
 # Requirements: REQ-594, REQ-598, REQ-670, REQ-713, REQ-717, REQ-719, REQ-720, REQ-750, REQ-777,
-# Requirements: REQ-797, REQ-1924, REQ-1986, REQ-2163
+# Requirements: REQ-797, REQ-1924, REQ-1986, REQ-2163, REQ-2448
 
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ import re
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -255,6 +256,24 @@ def test_a_class_is_read_without_its_parameterized_table(instance):
         "Class 'user' has no table that is read without a parameter: "
         "pet_store.user_by_name requires username"
     )
+
+
+# --- Graph algorithms (REQ-2448) ---------------------------------------------------------------------
+
+
+def test_the_graph_analytics_example_in_the_docs_answers_what_the_page_says(instance):
+    """REQ-2448: the statements of docs/cypher.md's Graph Analytics section, sent as written."""
+    page = (Path(__file__).resolve().parents[2] / "docs" / "cypher.md").read_text(encoding="utf-8")
+    section = page.split("\n### Graph Analytics\n", 1)[1].split("\n---\n", 1)[0]
+    statements = re.findall(r"```cypher\n(.*?)```", section, re.DOTALL)
+    project, stream, read_back, drop = (_cypher_ok(instance, s)["rows"] for s in statements)
+    assert project == [{"graphName": "companions", "nodeCount": 7, "relationshipCount": 6}]
+    assert all(type(r["nodeId"]) is int for r in stream)
+    assert len({r["nodeId"] for r in stream}) == 7
+    answered = [f"| {r['name']} | {r['score']:.3f} |" for r in read_back]
+    assert "\n".join(["| name | score |", "| --- | --- |", *answered]) in section
+    assert len(answered) == 3
+    assert drop == [{"graphName": "companions"}]
 
 
 # --- Cypher writes and their counts (REQ-670) ----------------------------------------------------

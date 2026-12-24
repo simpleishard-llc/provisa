@@ -625,7 +625,7 @@
       },
       "vulnerabilitiesAlerts": {
         "title": "Dependabot अलर्ट",
-        "description": "प्रकाशित एडवाइज़री वाले हर पिन किए गए पैकेज संस्करण के लिए एक अलर्ट, जिसमें रिपॉज़िटरी, पैकेज, CVE, उसे ठीक करने वाला संस्करण, और अलर्ट खुला, ठीक या खारिज है, यह बताया गया है।"
+        "description": "प्रकाशित एडवाइज़री वाले हर लॉक किए गए पैकेज संस्करण के लिए एक अलर्ट, जिसमें रिपॉज़िटरी, पैकेज, CVE, उसे ठीक करने वाला संस्करण, और अलर्ट खुला, ठीक या खारिज है, यह बताया गया है।"
       },
       "vulnerabilitiesNvd": {
         "title": "CVE रिकॉर्ड, एक फ़िल्टर से लोड किए गए",
@@ -2144,7 +2144,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "GLEIF के अनुसार मूल कंपनियाँ",
-        "description": "<strong>CONSOLIDATED_BY</strong> हर GLEIF संस्था को उस संस्था से जोड़ता है जो उसे सीधे समेकित करती है, सहायक के LEI से मूल के LEI तक। इसका प्रकार पदानुक्रम है: HSBC Bank USA, HSBC USA Inc. और दो होल्डिंग कंपनियों से होते हुए HSBC Holdings plc तक जाता है।"
+        "description": "<strong>CHILD_OF</strong> हर GLEIF संस्था को उस संस्था से जोड़ता है जो उसे सीधे समेकित करती है, सहायक के LEI से मूल के LEI तक। इसका प्रकार पदानुक्रम है: HSBC Bank USA, HSBC USA Inc. और दो होल्डिंग कंपनियों से होते हुए HSBC Holdings plc तक जाता है।"
       },
       "realcustomersGlobalId": {
         "title": "LEI, एक वैश्विक पहचानकर्ता",

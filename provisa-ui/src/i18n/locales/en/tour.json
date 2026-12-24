@@ -625,7 +625,7 @@
       },
       "vulnerabilitiesAlerts": {
         "title": "The Dependabot alerts",
-        "description": "One alert for each pinned package version with a published advisory, naming the repository, the package, the CVE, the version that fixes it, and whether the alert is open, fixed or dismissed."
+        "description": "One alert for each locked package version with a published advisory, naming the repository, the package, the CVE, the version that fixes it, and whether the alert is open, fixed or dismissed."
       },
       "vulnerabilitiesNvd": {
         "title": "The CVE records, landed through a filter",
@@ -1467,7 +1467,7 @@
       },
       "churnprodPackage": {
         "title": "The model, as a source",
-        "description": "The model's package is a source. It carries the fitted model and a lockfile that pins scikit-learn."
+        "description": "The model's package is a source. It carries the fitted model and a lockfile that fixes the scikit-learn version."
       },
       "churnprodColumns": {
         "title": "Columns from the function's types",
@@ -1503,7 +1503,7 @@
       },
       "churnprodRecap": {
         "title": "What you saw",
-        "description": "A data scientist's model went to production with no service of its own to run. Its package is pinned. A join feeds its function, which reads as a table, and the masks and row rules every table has govern what it returns. SQL, GraphQL and every other way in read it the same way."
+        "description": "A data scientist's model went to production with no service of its own to run. Its package is locked. A join feeds its function, which reads as a table, and the masks and row rules every table has govern what it returns. SQL, GraphQL and every other way in read it the same way."
       },
       "worldcupIntro": {
         "title": "Four public sources, one World Cup",
@@ -2144,7 +2144,7 @@
       },
       "realcustomersGleifHierarchy": {
         "title": "GLEIF's parents",
-        "description": "<strong>CONSOLIDATED_BY</strong> joins each GLEIF entity to the entity that directly consolidates it, child LEI to parent LEI. Its kind is hierarchy: HSBC Bank USA rolls up through HSBC USA Inc. and two holding companies to HSBC Holdings plc."
+        "description": "<strong>CHILD_OF</strong> joins each GLEIF entity to the entity that directly consolidates it, child LEI to parent LEI. Its kind is hierarchy: HSBC Bank USA rolls up through HSBC USA Inc. and two holding companies to HSBC Holdings plc."
       },
       "realcustomersGlobalId": {
         "title": "The LEI, a global identifier",
