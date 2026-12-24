@@ -952,6 +952,28 @@ class MemberReads:  # REQ-1620
             return treatments[group[0]]
         return None
 
+    def in_clear(self, column: str) -> bool | None:  # REQ-259
+        """Whether every row reads ``column`` in clear (:func:`read_in_clear`), or none does; None
+        when it depends on the row. A treatment behind one held by a member that admits every row
+        is read by no row."""
+        treatments = self.columns[column]
+        reached: set[bool] = set()
+        for rank in sorted({t[0] for t in treatments}):
+            group = [i for i, t in enumerate(treatments) if t[0] == rank]
+            reached.add(read_in_clear(treatments[group[0]]))
+            if any(every_row(self.flags[i]) for i in group):
+                break
+        return reached.pop() if len(reached) == 1 else None
+
+
+def read_in_clear(treatment: tuple[int, Any, str]) -> bool:  # REQ-259
+    """Whether a member's ``treatment`` of a column (:class:`MemberReads`) serves a value a
+    condition may read: neither hidden nor under a mask that bars conditions on it."""
+    from provisa.security.masking import bars_conditions
+
+    rank, rule, _ = treatment
+    return rank != HIDDEN and (rule is None or not bars_conditions(rule))
+
 
 @dataclass
 class RLSContext:

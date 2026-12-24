@@ -31,7 +31,8 @@ cannot see is refused, as it is outside the router.
 rewritten into an ordinary query of that type's table, filtered to the representations' keys and
 selecting what the router asked of the type. A representation whose row, type or key the caller
 cannot see resolves to null; so does one whose key the caller reads masked, for no condition may
-read the value under a mask.
+read the value under a mask. A caller acting as several roles may read a key masked on some rows and
+in clear on others: the rows read in clear are the ones asked (``sql_where.InClear``).
 """
 
 # Requirements: REQ-259
@@ -39,6 +40,7 @@ read the value under a mask.
 from __future__ import annotations
 
 import json
+import uuid
 import weakref
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -46,10 +48,12 @@ from typing import Any
 
 from graphql import (
     ArgumentNode,
+    BooleanValueNode,
     DocumentNode,
     FieldNode,
     FragmentDefinitionNode,
     FragmentSpreadNode,
+    GraphQLBoolean,
     GraphQLError,
     GraphQLIncludeDirective,
     GraphQLInputObjectType,
@@ -89,6 +93,7 @@ from provisa.compiler.parser import (
     coerce_variable_defaults,
     parse_query,
 )
+from provisa.compiler.sql_where import InClear, text_cast
 from provisa.core.models import FederationConfig
 from provisa.security.masking import MaskingRule, bars_conditions
 from provisa.security.rights import ListedOnly, MissingDomainCapability
@@ -115,21 +120,25 @@ def subgraph(state: Any) -> FederationConfig:
 @dataclass(frozen=True)
 class EntityType:
     """A type the subgraph resolves by key: its table's list field and its designated primary
-    key, as the type's field names."""
+    key, as the type's field names; ``by_row``, those of them the caller reads in clear on some
+    rows and masked on others; ``uuids``, those that hold a uuid."""
 
     type_name: str
     root_field: str
     keys: tuple[str, ...]
+    by_row: tuple[str, ...] = ()
+    uuids: frozenset[str] = frozenset()
 
 
 def entity_types(
     schema: GraphQLSchema,
     ctx: Any,
-    barred: Callable[[int, str], bool] = lambda _table_id, _column: False,
+    in_clear: Callable[[int, str], bool | None] = lambda _table_id, _column: True,
 ) -> dict[str, EntityType]:
     """Each table of the role's surface with a designated primary key (REQ-393) whose key fields
     the role sees, by type name. A table whose key the role cannot see is not an entity of it, nor
-    is one with a key column (table id, column) that is ``barred``."""
+    is one with a key column (table id, column) it reads ``in_clear`` on no row; None says it
+    depends on the row."""
     found: dict[str, EntityType] = {}
     for field_name, meta in ctx.tables.items():
         if field_name != meta.field_name or meta.type_name in found:
@@ -138,11 +147,19 @@ def entity_types(
         gql_type = schema.type_map.get(meta.type_name)
         if not designated or not isinstance(gql_type, GraphQLObjectType):
             continue
-        if any(barred(meta.table_id, col) for col in designated):
+        clear = {col: in_clear(meta.table_id, col) for col in designated}
+        if False in clear.values():
             continue
-        keys = tuple(ctx.physical_to_gql.get((meta.table_id, col)) for col in designated)
-        if all(k is not None and k in gql_type.fields for k in keys):
-            found[meta.type_name] = EntityType(meta.type_name, field_name, keys)  # type: ignore[arg-type]
+        keys = {col: ctx.physical_to_gql.get((meta.table_id, col)) for col in designated}
+        if all(k is not None and k in gql_type.fields for k in keys.values()):
+            types = dict(ctx.aggregate_columns[meta.table_id])
+            found[meta.type_name] = EntityType(
+                meta.type_name,
+                field_name,
+                tuple(keys.values()),
+                by_row=tuple(k for col, k in keys.items() if clear[col] is None),
+                uuids=frozenset(k for col, k in keys.items() if text_cast(types[col]) == "UUID"),
+            )
     return found
 
 
@@ -156,14 +173,19 @@ class Reader:
     masks: Mapping[tuple[int, str], Mapping[str, tuple[MaskingRule, str]]]
 
     def types(self) -> dict[str, EntityType]:
-        """The types the caller can be answered by key. One whose key the caller reads masked is
-        not among them: a condition on a masked column is refused (V005)."""
+        """The types the caller can be answered by key. One whose key the caller reads masked on
+        every row is not among them: a condition on a masked column is refused (V005)."""
+        return entity_types(self.surface.schema, self.surface.context, self._in_clear)
 
-        def masked(table_id: int, column: str) -> bool:
-            held = self.masks.get((table_id, self.role_id), {}).get(column)
-            return held is not None and bars_conditions(held[0])
-
-        return entity_types(self.surface.schema, self.surface.context, masked)
+    def _in_clear(self, table_id: int, column: str) -> bool | None:
+        """Whether the caller reads ``column`` in clear, None where it depends on the row: by its
+        roles' own reads of the table where it acts as several, which the governed read takes in
+        place of the masks (``stage2._with_member_reads``), else by its masks."""
+        reads = self.surface.rls.member_reads.get(table_id)
+        if reads is not None and column in reads.columns:
+            return reads.in_clear(column)
+        held = self.masks.get((table_id, self.role_id), {}).get(column)
+        return held is None or not bars_conditions(held[0])
 
 
 def reader(state: Any, surface: RoleSurface, role_id: str) -> Reader:
@@ -194,6 +216,13 @@ def federated(surface: RoleSurface, org_id: str | None, role_id: str) -> Federat
     if kept is not None and kept[0]() is surface:
         return kept[1]
     base = surface.schema
+    if base.query_type is None:
+        raise ApiError(
+            400,
+            "data.subgraph_role_reads_nothing",
+            f"The subgraph publishes the schema of role {role_id!r}, which has no query fields",
+            role=role_id,
+        )
     types = entity_types(base, surface.context)
     tables = [{"id": i, "_type_name": t.type_name} for i, t in enumerate(types.values())]
     keys = {i: list(t.keys) for i, t in enumerate(types.values())}
@@ -290,25 +319,35 @@ class _Seen:
         """The fields ``selections`` ask of an object of the ``published`` type, by response key,
         in the order asked."""
         found: dict[str, list[FieldNode]] = {}
-        self._fields(selections, published, found)
+        self._fields(selections, published, found, set())
         return found
 
     def _fields(
-        self, selections: Any, published: GraphQLObjectType, found: dict[str, list[FieldNode]]
+        self,
+        selections: Any,
+        published: GraphQLObjectType,
+        found: dict[str, list[FieldNode]],
+        read: set[str],
     ) -> None:
+        """``read``: the named fragments this selection set has read, each read once however often
+        it is spread, as GraphQL collects a selection set's fields."""
         for sel in selections:
             if not self._included(sel):
                 continue
             if isinstance(sel, FieldNode):
                 found.setdefault(_key(sel), []).append(sel)
                 continue
+            if isinstance(sel, FragmentSpreadNode):
+                if sel.name.value in read:
+                    continue
+                read.add(sel.name.value)
             fragment = (
                 self._fragments[sel.name.value] if isinstance(sel, FragmentSpreadNode) else sel
             )
             assert isinstance(fragment, (FragmentDefinitionNode, InlineFragmentNode))
             condition = fragment.type_condition
             if condition is None or self._applies(condition.name.value, published):
-                self._fields(fragment.selection_set.selections, published, found)
+                self._fields(fragment.selection_set.selections, published, found, read)
 
     def of(
         self, selections: Any, published: GraphQLObjectType, own_type: GraphQLObjectType
@@ -401,6 +440,7 @@ class _Group:
     alias: str
     type: EntityType
     hidden: Hidden = field(default_factory=Hidden)
+    typenames: list[str] = field(default_factory=list)  # the response keys __typename is asked by
     positions: list[int] = field(default_factory=list)
     keys: list[tuple[str, ...]] = field(default_factory=list)
 
@@ -430,9 +470,10 @@ class EntitiesRead:
             for position, key in zip(group.positions, group.keys):
                 row = by_key.get(key)
                 if row is not None:
+                    named = dict.fromkeys(group.typenames, group.type.type_name)
                     results[position] = {
                         "__typename": group.type.type_name,
-                        **group.hidden.filled(row),
+                        **group.hidden.filled({**row, **named}),
                     }
         return {"data": {self.alias: results}}
 
@@ -477,6 +518,8 @@ def routed_read(
         return None
     if published is None:
         return None  # the declared role is no longer one of the org's: nothing is published
+    if published.schema.query_type is None:
+        return None  # it reads nothing: nothing is published, and that is not this caller's error
     org_id = state.active_org_id
     fed = federated(published, org_id, declared.sdl_role)
     try:
@@ -631,11 +674,13 @@ def _entities_read(
                 f"Representation {position} of {type_name} has no {', '.join(missing)}",
                 position=str(position),
             )
+        _require_key_values(position, entity, rep, _key_comparisons(own, entity))
         group = groups.setdefault(entity.type_name, _Group(f"e{len(groups)}", entity))
         group.positions.append(position)
         group.keys.append(tuple(str(rep[k]) for k in entity.keys))
 
     fields: list[FieldNode] = []
+    wheres: list[tuple[EntityType, ObjectValueNode]] = []
     values: dict[str, Any] = {}
     definitions: list[VariableDefinitionNode] = []
     schema = own.surface.schema
@@ -643,17 +688,17 @@ def _entities_read(
     taken = {d.variable.name.value for d in operation.variable_definitions}
     for group in groups.values():
         entity = group.type
-        root_field = schema.query_type.fields[entity.root_field]
-        where_type = get_named_type(root_field.args["where"].type)
-        assert isinstance(where_type, GraphQLInputObjectType)
         reps = [representations[p] for p in group.positions]
-        where = _key_filter(group.alias, entity, reps, where_type, values, definitions, taken)
+        comparisons = _key_comparisons(own, entity)
+        where = _key_filter(group.alias, entity, reps, comparisons, values, definitions, taken)
+        wheres.append((entity, where))
         distinct = len(set(group.keys))
         published = fed.schema.type_map[entity.type_name]
         own_type = schema.type_map[entity.type_name]
         assert isinstance(published, GraphQLObjectType) and isinstance(own_type, GraphQLObjectType)
         # What the router asks of the type: the fragments on it, and those on the union it is of.
         kept, group.hidden = seen.of(root.selection_set.selections, published, own_type)
+        group.typenames = [_key(s) for s in kept if s.name.value == "__typename"]
         selections = [s for s in kept if s.name.value != "__typename"]
         selected = {s.name.value for s in selections if not s.alias}
         selections += [_field(k) for k in entity.keys if k not in selected]
@@ -684,29 +729,82 @@ def _entities_read(
             "The entities asked for cannot be read as this role: "
             + "; ".join(e.message for e in errors),
         )
+    for entity, where in wheres:
+        # Provisa's own condition, which no schema declares: written once the read is validated.
+        where.fields = (
+            *where.fields,
+            *(
+                ObjectFieldNode(name=NameNode(value=InClear(k)), value=BooleanValueNode(value=True))
+                for k in entity.by_row
+            ),
+        )
     return EntitiesRead(alias, rewritten, values, list(groups.values()), len(representations))
+
+
+def _key_comparisons(own: Reader, entity: EntityType) -> dict[str, GraphQLInputObjectType]:
+    """How the caller's schema compares each key field of ``entity``."""
+    where_type = get_named_type(
+        own.surface.schema.query_type.fields[entity.root_field].args["where"].type
+    )
+    assert isinstance(where_type, GraphQLInputObjectType)
+    compared = {k: get_named_type(where_type.fields[k].type) for k in entity.keys}
+    return {k: t for k, t in compared.items() if isinstance(t, GraphQLInputObjectType)}
+
+
+def _require_key_values(
+    position: int,
+    entity: EntityType,
+    rep: dict,
+    comparisons: dict[str, GraphQLInputObjectType],
+) -> None:
+    """Refuse, naming it, a key value its column cannot be compared with: anything but a boolean
+    for a boolean, and text that is no uuid for a uuid. A null is no row's key, and no error."""
+    for key in entity.keys:
+        value = rep[key]
+        if value is None:
+            continue
+        boolean = get_named_type(comparisons[key].fields["eq"].type) is GraphQLBoolean
+        if (boolean and not isinstance(value, bool)) or (
+            key in entity.uuids and not _is_uuid(value)
+        ):
+            raise ApiError(
+                400,
+                "data.entity_key_invalid",
+                f"Representation {position} of {entity.type_name}: {value!r} is no value of "
+                f"{key}, a {'boolean' if boolean else 'uuid'}",
+                position=str(position),
+            )
+
+
+def _is_uuid(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
 
 
 def _key_filter(
     alias: str,
     entity: EntityType,
     reps: list[dict],
-    where_type: GraphQLInputObjectType,
+    comparisons: dict[str, GraphQLInputObjectType],
     values: dict[str, Any],
     definitions: list[VariableDefinitionNode],
     taken: set[str],
 ) -> ObjectValueNode:
     """The ``where`` that reads exactly the rows of ``reps``' keys, its values as variables
     typed as the role's filter types them: ``{k: {in: $..}}`` for a one-column key, an ``_or``
-    of each representation's ``{k: {eq: $..}}`` columns for a composite one. No variable is named
+    of each representation's ``{k: {eq: $..}}`` columns for a composite one, or one whose filter
+    takes no list (a boolean's). No variable is named
     as one of the request's own (``taken``) is."""
 
     def variable(name: str, op: str, key: str, value: Any) -> VariableNode:
         while name in taken:
             name = f"_{name}"
-        comparison = get_named_type(where_type.fields[key].type)
-        assert isinstance(comparison, GraphQLInputObjectType)
-        gql_type = comparison.fields[op].type
+        gql_type = comparisons[key].fields[op].type
         definitions.append(
             VariableDefinitionNode(
                 variable=VariableNode(name=NameNode(value=name)),
@@ -717,7 +815,7 @@ def _key_filter(
         values[name] = value
         return VariableNode(name=NameNode(value=name))
 
-    if len(entity.keys) == 1:
+    if len(entity.keys) == 1 and "in" in comparisons[entity.keys[0]].fields:
         (key,) = entity.keys
         in_values = list({json.dumps(r[key], sort_keys=True): r[key] for r in reps}.values())
         return _object({key: _object({"in": variable(f"{alias}_{key}", "in", key, in_values)})})

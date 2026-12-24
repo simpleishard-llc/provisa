@@ -1,0 +1,31 @@
+# serializer version: 1
+# name: test_a_statement_not_asking_what_is_read_in_clear[one role-SELECT * FROM t AS a WHERE a.code IN ('E-1', 'XX') LIMIT 2]
+  'SELECT * FROM (SELECT \'XX\' AS "code", "_provisa_source"."region" AS "region", "_provisa_source"."n" AS "n" FROM t AS "_provisa_source" WHERE ("_provisa_source"."region" = \'us\') OR ("_provisa_source"."region" = \'eu\')) AS a WHERE a.code IN (\'E-1\', \'XX\') LIMIT 2'
+# ---
+# name: test_a_statement_not_asking_what_is_read_in_clear[one role-SELECT a.n FROM t AS a JOIN t AS b ON a.n = b.n WHERE a.code = 'E-1']
+  'SELECT a.n FROM (SELECT \'XX\' AS "code", "_provisa_source"."n" AS "n" FROM t AS "_provisa_source" WHERE ("_provisa_source"."region" = \'us\') OR ("_provisa_source"."region" = \'eu\')) AS a JOIN (SELECT "_provisa_source"."n" AS "n" FROM t AS "_provisa_source" WHERE ("_provisa_source"."region" = \'us\') OR ("_provisa_source"."region" = \'eu\')) AS b ON a.n = b.n WHERE a.code = \'E-1\''
+# ---
+# name: test_a_statement_not_asking_what_is_read_in_clear[one role-SELECT code, n FROM t]
+  'SELECT code, n FROM (SELECT \'XX\' AS "code", "_provisa_source"."n" AS "n" FROM t AS "_provisa_source" WHERE ("_provisa_source"."region" = \'us\') OR ("_provisa_source"."region" = \'eu\')) AS t'
+# ---
+# name: test_a_statement_not_asking_what_is_read_in_clear[one role-SELECT row_to_json(a) FROM t AS a]
+  'SELECT ROW_TO_JSON(a) FROM (SELECT \'XX\' AS "code", "_provisa_source"."region" AS "region", "_provisa_source"."n" AS "n" FROM t AS "_provisa_source" WHERE ("_provisa_source"."region" = \'us\') OR ("_provisa_source"."region" = \'eu\')) AS a'
+# ---
+# name: test_a_statement_not_asking_what_is_read_in_clear[one role-WITH w AS (SELECT code FROM t) SELECT count(*) FROM w]
+  'WITH w AS (SELECT code FROM (SELECT \'XX\' AS "code" FROM t AS "_provisa_source" WHERE ("_provisa_source"."region" = \'us\') OR ("_provisa_source"."region" = \'eu\')) AS t) SELECT COUNT(*) FROM w'
+# ---
+# name: test_a_statement_not_asking_what_is_read_in_clear[several roles-SELECT * FROM t AS a WHERE a.code IN ('E-1', 'XX') LIMIT 2]
+  'SELECT * FROM (SELECT "_provisa_source"."code" AS "code", "_provisa_source"."region" AS "region", "_provisa_source"."n" AS "n" FROM (SELECT CASE WHEN "__m_1" THEN "__real_code" WHEN "__m_0" THEN \'XX\' ELSE NULL END AS "code", "region", "n" FROM (SELECT "_provisa_source"."region", "_provisa_source"."n", ("_provisa_source"."region" = \'us\') AS "__m_0", ("_provisa_source"."region" = \'eu\') AS "__m_1", "_provisa_source"."code" AS "__real_code" FROM t AS "_provisa_source" WHERE ("_provisa_source"."region" = \'us\') OR ("_provisa_source"."region" = \'eu\')) AS "_provisa_source") AS "_provisa_source") AS a WHERE a.code IN (\'E-1\', \'XX\') LIMIT 2'
+# ---
+# name: test_a_statement_not_asking_what_is_read_in_clear[several roles-SELECT a.n FROM t AS a JOIN t AS b ON a.n = b.n WHERE a.code = 'E-1']
+  'SELECT a.n FROM (SELECT "_provisa_source"."code" AS "code", "_provisa_source"."n" AS "n" FROM (SELECT CASE WHEN "__m_1" THEN "__real_code" WHEN "__m_0" THEN \'XX\' ELSE NULL END AS "code", "n" FROM (SELECT "_provisa_source"."n", ("_provisa_source"."region" = \'us\') AS "__m_0", ("_provisa_source"."region" = \'eu\') AS "__m_1", "_provisa_source"."code" AS "__real_code" FROM t AS "_provisa_source" WHERE ("_provisa_source"."region" = \'us\') OR ("_provisa_source"."region" = \'eu\')) AS "_provisa_source") AS "_provisa_source") AS a JOIN (SELECT "_provisa_source"."n" AS "n" FROM (SELECT "n" FROM (SELECT "_provisa_source"."n" FROM t AS "_provisa_source" WHERE ("_provisa_source"."region" = \'us\') OR ("_provisa_source"."region" = \'eu\')) AS "_provisa_source") AS "_provisa_source") AS b ON a.n = b.n WHERE a.code = \'E-1\''
+# ---
+# name: test_a_statement_not_asking_what_is_read_in_clear[several roles-SELECT code, n FROM t]
+  'SELECT code, n FROM (SELECT "_provisa_source"."code" AS "code", "_provisa_source"."n" AS "n" FROM (SELECT CASE WHEN "__m_1" THEN "__real_code" WHEN "__m_0" THEN \'XX\' ELSE NULL END AS "code", "n" FROM (SELECT "_provisa_source"."n", ("_provisa_source"."region" = \'us\') AS "__m_0", ("_provisa_source"."region" = \'eu\') AS "__m_1", "_provisa_source"."code" AS "__real_code" FROM t AS "_provisa_source" WHERE ("_provisa_source"."region" = \'us\') OR ("_provisa_source"."region" = \'eu\')) AS "_provisa_source") AS "_provisa_source") AS t'
+# ---
+# name: test_a_statement_not_asking_what_is_read_in_clear[several roles-SELECT row_to_json(a) FROM t AS a]
+  'SELECT ROW_TO_JSON(a) FROM (SELECT "_provisa_source"."code" AS "code", "_provisa_source"."region" AS "region", "_provisa_source"."n" AS "n" FROM (SELECT CASE WHEN "__m_1" THEN "__real_code" WHEN "__m_0" THEN \'XX\' ELSE NULL END AS "code", "region", "n" FROM (SELECT "_provisa_source"."region", "_provisa_source"."n", ("_provisa_source"."region" = \'us\') AS "__m_0", ("_provisa_source"."region" = \'eu\') AS "__m_1", "_provisa_source"."code" AS "__real_code" FROM t AS "_provisa_source" WHERE ("_provisa_source"."region" = \'us\') OR ("_provisa_source"."region" = \'eu\')) AS "_provisa_source") AS "_provisa_source") AS a'
+# ---
+# name: test_a_statement_not_asking_what_is_read_in_clear[several roles-WITH w AS (SELECT code FROM t) SELECT count(*) FROM w]
+  'WITH w AS (SELECT code FROM (SELECT "_provisa_source"."code" AS "code" FROM (SELECT CASE WHEN "__m_1" THEN "__real_code" WHEN "__m_0" THEN \'XX\' ELSE NULL END AS "code" FROM (SELECT ("_provisa_source"."region" = \'us\') AS "__m_0", ("_provisa_source"."region" = \'eu\') AS "__m_1", "_provisa_source"."code" AS "__real_code" FROM t AS "_provisa_source" WHERE ("_provisa_source"."region" = \'us\') OR ("_provisa_source"."region" = \'eu\')) AS "_provisa_source") AS "_provisa_source") AS t) SELECT COUNT(*) FROM w'
+# ---

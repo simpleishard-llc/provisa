@@ -68,6 +68,7 @@ from provisa.compiler.sql_types import (
     key_list,
 )
 from provisa.compiler.sql_rewrite import join_equality, join_operand
+from provisa.core.domain_policy import KEY_MARK, trusted_mark
 
 #: meta.registered_tables' virtual column: each registration's table name as queried, the value
 #: its table's _name_ holds (compiler.context._register_meta_synthetic_joins).
@@ -75,6 +76,32 @@ META_QUERY_NAME = "table_query_name"
 #: The virtual columns: served with a table to every role that reads it, as GraphQL serves them,
 #: and answered by the lowering (sql_rewrite._lower_virtual_columns), never by the source.
 SERVED_WITH_EVERY_TABLE = _VIRTUAL_COLS | {META_QUERY_NAME}
+
+
+#: The mark on the condition :func:`in_clear` writes, by which governance knows it (REQ-259).
+IN_CLEAR = trusted_mark("provisa_in_clear")
+
+
+class InClear(str):  # REQ-259
+    """The name of a where field that keeps the rows whose ``field`` the reader reads in clear.
+    Provisa's own reads write it (``api.data.federation``), after the document is validated. It is
+    known by this type, never by its text, so no name a client sends is one."""
+
+    field: str
+
+    def __new__(cls, field: str) -> InClear:
+        made = super().__new__(cls, f"in clear {field}")
+        made.field = field
+        return made
+
+
+def in_clear(column: exp.Column) -> exp.Expr:  # REQ-259
+    """The condition that a row reads ``column`` in clear, for governance to answer
+    (``stage2._clear_reads``). Its text carries this process's key mark, so the statement is never
+    kept as one a client could write."""
+    condition = exp.EQ(this=column, expression=exp.Literal.string(f"{KEY_MARK}in_clear"))
+    condition.meta[IN_CLEAR] = True
+    return condition
 
 
 def _parameter_column_of(argument: str, names: Mapping[str, str]) -> str:  # REQ-1986
@@ -978,6 +1005,10 @@ def _where_parts(
 
     combines_by_name = table_id in postgraphile_tables
     for key, value in where_obj.items():
+        if isinstance(key, InClear):
+            assert table_id is not None  # a root field's where, of a registered table
+            parts.append(in_clear(col(_e2p.get((table_id, key.field), key.field), alias)))
+            continue
         if combines_by_name:
             key = compiled_logical(key)  # REQ-2398: PostGraphile's and is _and
         if key in ("_and", "_or"):

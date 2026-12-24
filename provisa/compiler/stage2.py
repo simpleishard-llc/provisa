@@ -60,7 +60,7 @@ from provisa.compiler.rls import (
 )
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
-from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
+from provisa.compiler.sql_where import IN_CLEAR, SERVED_WITH_EVERY_TABLE
 from provisa.core.domain_policy import KEY_MARK, reserved_name_message, trusted_mark
 from provisa.security.masking import mask_expression
 
@@ -1609,6 +1609,14 @@ def _key_name(physical: str) -> str:
     return f"{KEY_MARK}{apply_sql_name(physical)}"
 
 
+def _clear_name(physical: str) -> str:  # REQ-259
+    """The internal name a governed relation carries, under it, whether a row reads the column
+    ``physical`` in clear (:func:`_clear_reads`)."""
+    from provisa.compiler.naming import apply_sql_name
+
+    return f"{KEY_MARK}clear__{apply_sql_name(physical)}"
+
+
 def _key_identifier(name: str) -> exp.Identifier:
     """A reference to the carried key ``name``, marked as governance's own: what tells it from a
     name a statement writes is the mark on the tree, never the name (:func:`_refuse_unserved`)."""
@@ -1703,6 +1711,7 @@ def _governed_relation(
     view_body: bool = False,
     keys: set[str] | frozenset[str] = frozenset(),
     reads: StatementReads | None = None,
+    clear: set[str] | frozenset[str] = frozenset(),
 ) -> exp.Subquery:  # REQ-039, REQ-040, REQ-603, REQ-1494, REQ-1620, REQ-1942
     """Put the role's governed relation of ``tbl`` in its place, under the alias the statement
     gave it (or its own name): a derived table exposing only the columns the role is served, each
@@ -1719,7 +1728,8 @@ def _governed_relation(
     statement reads the real value of in an approved join (REQ-603) or as a write's key, carried
     under their internal names (:data:`KEY_MARK`), which no star, whole-row read, NATURAL or USING
     join ever includes. ``reads``: what the statement reads, where only the columns it reads are
-    to be projected (:func:`_columns_read`); None projects them all."""
+    to be projected (:func:`_columns_read`); None projects them all. ``clear``: the columns the
+    statement asks whether a row reads in clear (:func:`_clear_reads`), carried as the keys are."""
     from provisa.compiler.naming import apply_sql_name
 
     alias = _alias_for(tbl)
@@ -1744,7 +1754,7 @@ def _governed_relation(
     if tid in gov_ctx.kept:
         current = _project_kept(stand, current, tid, gov_ctx, members)
     if members is not None:
-        current = _project_members(stand, current, tid, members, gov_ctx, carried)
+        current = _project_members(stand, current, tid, members, gov_ctx, carried, clear)
     source = holder.args["from_"].this
 
     projections: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
@@ -1837,6 +1847,19 @@ def _governed_relation(
             exp.alias_(
                 exp.column(real, table=SOURCE_NAME, quoted=True),
                 _key_name(physical),
+                quoted=True,
+                copy=False,
+            )
+        )
+    for physical in sorted(clear):
+        name = _clear_name(physical)
+        carried_keys[name] = name
+        projections.append(
+            exp.alias_(
+                exp.column(name, table=SOURCE_NAME, quoted=True)
+                if members is not None and physical in members
+                else exp.Literal.number(int(not _barred(gov_ctx, tid, physical))),
+                name,
                 quoted=True,
                 copy=False,
             )
@@ -2096,6 +2119,46 @@ def _approved_keys(
     return needed, refs
 
 
+def _barred(gov_ctx: GovernanceContext, tid: int, physical: str) -> bool:  # REQ-259
+    """Whether a mask every row reads ``physical`` under bars a condition on it."""
+    from provisa.security.masking import bars_conditions
+
+    entry = gov_ctx.masking_rules.get((tid, physical))
+    return entry is not None and bars_conditions(entry[0])
+
+
+def _clear_reads(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    gov_ctx: GovernanceContext,
+) -> tuple[dict[int, set[str]], list[tuple[exp.EQ, str]]]:  # REQ-259
+    """The conditions of the statement asking whether a row reads a column in clear
+    (``sql_where.in_clear``), each with the column's physical name; and per table node, the
+    columns asked of. One whose table is not read here as a registered table is refused: nothing
+    else can answer it."""
+    needed: dict[int, set[str]] = {}
+    found: list[tuple[exp.EQ, str]] = []
+    for condition in list(tree.find_all(exp.EQ)):
+        if IN_CLEAR not in condition.meta:
+            continue
+        column = condition.this
+        select = condition.find_ancestor(exp.Select)
+        assert select is not None  # written in a root read's WHERE
+        read = (
+            _table_node_in_scope(column.table, select, gov_ctx)
+            if column.table
+            else next(
+                ((t, i) for t, i in _get_tables_from_select(select, gov_ctx) if i is not None),
+                None,
+            )
+        )
+        if read is None:
+            raise PermissionError(f"[V005] Column {column.name!r} is read masked on some rows")
+        physical = registered_name(gov_ctx, read[1], column.name)
+        needed.setdefault(id(read[0]), set()).add(physical)
+        found.append((condition, physical))
+    return needed, found
+
+
 def _table_node_in_scope(
     alias: str, select: exp.Select, gov_ctx: GovernanceContext
 ) -> tuple[exp.Table, int] | None:
@@ -2124,6 +2187,7 @@ def _govern_relations(
     table a write writes (``_govern_write`` governs it). ``only_read``: each relation projects
     only the columns ``tree`` reads of it (REQ-2403), where ``tree`` is the whole statement."""
     needed, refs = _approved_keys(tree, gov_ctx)
+    clear, conditions = _clear_reads(tree, gov_ctx)
     reads = StatementReads(tree) if only_read else None
     # A table inside another's clauses (a query in its TABLESAMPLE) comes first: the relation
     # that takes the other's place holds a copy of them.
@@ -2140,7 +2204,13 @@ def _govern_relations(
             view_body=_in_view_body(tbl),
             keys=needed.get(id(tbl), set()),
             reads=reads,
+            clear=clear.get(id(tbl), frozenset()),
         )
+    for condition, physical in conditions:
+        condition.this.set("this", _key_identifier(_clear_name(physical)))
+        condition.this.meta[_GOVERNED] = True
+        condition.set("expression", exp.Literal.number(1))
+        del condition.meta[IN_CLEAR]
     for col, _tbl, physical in refs:
         # The approved join reads the real key the relation carries under its internal name.
         col.set("this", _key_identifier(_key_name(physical)))
@@ -2897,6 +2967,7 @@ def _project_members(
     differing: list[str],
     gov_ctx: GovernanceContext,
     carried: dict[str, tuple[exp.Expr, exp.Expr]] | None,
+    clear: set[str] | frozenset[str] = frozenset(),
 ) -> exp.Subquery:  # REQ-1620
     """Put ``tbl`` -- or ``current``, the faked or kept projection already in its place, which
     carries the member flags and real values (:func:`_member_carried`) -- read row by row as the
@@ -2911,9 +2982,10 @@ def _project_members(
     not served (NULL) -- so a row is never read through a mask or grant of a member that did not
     admit it. A faked treatment reads the faked value; any other reads the real one. Masks are
     applied here, at the table, before any join or aggregate reads the column; an approved join
-    reads the real key (REQ-603)."""
+    reads the real key (REQ-603). ``clear``: the columns the statement asks whether a row reads in
+    clear, each carried as 1 or 0 by the branch the row's value is read by (REQ-259)."""
     from provisa.compiler.naming import apply_sql_name
-    from provisa.compiler.rls import HIDDEN
+    from provisa.compiler.rls import HIDDEN, read_in_clear
     from provisa.security.masking import MaskType
 
     reads = gov_ctx.member_reads[tid]
@@ -2967,6 +3039,16 @@ def _project_members(
         projections.append(exp.alias_(case, sql_name, quoted=True))
         if name in keys:
             projections.append(exp.alias_(exp.column(real, quoted=True), real, quoted=True))
+        if name in clear:
+
+            def _flag(member: int, treatments: Any = treatments) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+                return exp.Literal.number(int(read_in_clear(treatments[member])))
+
+            asked = case.copy()
+            for branch, (_, member) in zip(asked.args["ifs"], whens, strict=True):
+                branch.set("true", _flag(member))
+            asked.set("default", exp.Literal.number(0) if rest is None else _flag(rest))
+            projections.append(exp.alias_(asked, _clear_name(name), quoted=True))
     subquery = _derived(exp.select(*projections).from_(_derived(scan, alias)), alias)
     (current if current is not None else tbl).replace(subquery)
     return subquery
