@@ -3714,7 +3714,7 @@ Hot tables stored as a single JSON blob in Redis and injected as a VALUES CTE; c
 
 **Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
-Hot table refresh follows MV pattern: TTL-based via `refresh_interval` (default: `materialized_views.default_ttl`), background refresh loop, stale fallback to live query. Mutations to the source table trigger immediate invalidation + async reload.
+Hot table refresh follows MV pattern: TTL-based via `refresh_interval` (default: `materialized_views.default_ttl`), background refresh loop, stale fallback to live query. Mutations to the source table trigger immediate invalidation + async reload. (Amended 2026-12-24, lead:) EVERY WORKER ANSWERS WITH CURRENT HOT ROWS. Each held table has a write mark, kept in Redis when one is configured and in the control plane otherwise. A write through Provisa moves the mark; a worker whose rows carry an older mark reads the source and reloads in the background, and no worker waits for another. Each worker refreshes or drops its own rows at the interval, so a change made outside Provisa shows within refresh_interval. A table whose mark cannot be stored is not held.
 
 **Use case:** TTL-based hot table refresh keeps cached lookup data current without manual cache invalidation.
 
@@ -3776,7 +3776,7 @@ Auto-materialized aggregate views must have a size guard, `materialized_views.ma
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-A table is auto-hot if it is the target of a many-to-one relationship OR its row count is <= `auto_threshold` (SELECT COUNT(*) at schema build via `detect_hot_tables_by_count`).
+A table is auto-hot if it is the target of a many-to-one relationship OR its row count is <= `auto_threshold` (SELECT COUNT(*) at schema build via `detect_hot_tables_by_count`). (Amended 2026-12-24, lead:) A READ PROMOTES A TABLE ONLY WHEN THE ENGINE READS IT, for example joined to another source. A small table read by a statement that goes straight to its own source is not held for it, so that read keeps its compiled route ([REQ-2404](#REQ-2404)) and the current rows. hot: true holds a table for every read, and hot: false never holds it.
 
 **Use case:** Auto-detection of small lookups and relationship targets caches them in Redis without explicit config.
 
