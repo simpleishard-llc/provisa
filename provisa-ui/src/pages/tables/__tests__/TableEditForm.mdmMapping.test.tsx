@@ -1,5 +1,5 @@
-// Copyright (c) 2026 Kenneth Stott
-// Canary: 9c4e2a71-3b8d-4f05-a6e2-1d7f0b5c8e39
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: 4e7cb880-a4c5-466d-9bec-4c7208dde879
 //
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE, AND EVERY EXTERNAL MDM IS MAPPED INTO IT):
-// a table is marked as an MDM mapping in its Query section, explained there and sent by the save.
+// a table is marked as an MDM mapping in its API section, explained there and sent by the save.
 
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "../../../test-utils/render";

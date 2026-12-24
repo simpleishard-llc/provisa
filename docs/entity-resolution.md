@@ -106,12 +106,12 @@ The canonical MDM crosswalk table has one row for each source record the MDM kno
 | --- | --- |
 | `entity` | The entity's name, such as `company` |
 | `master_id` | The MDM's id for the real thing |
-| `source` | The id of the source the record is in |
+| `source` | The id of the source the record is in, or `__derived__` for a record of a view |
 | `table` | The table's name, as you write it in SQL |
 | `columns` | The columns that identify the row, as a JSON array of names |
 | `keys` | Their values in the same order, as a JSON array |
 
-You usually write it as a view over the MDM's own crosswalk. On the **Tables** page, open the view and switch on **MDM mapping** in its **Query** section. In `config.yaml`, set `mdm_mapping: true` on the view. Provisa checks the columns when you save, and names any that are missing.
+You usually write it as a view over the MDM's own crosswalk. On the **Tables** page, open the view, edit it, and switch on **MDM mapping** in its **API** section. In `config.yaml`, set `mdm_mapping: true` on the view. Provisa checks the columns when you save, and names any that are missing.
 
 You can mark more than one table, for example one per MDM. Nothing is declared on the entity: each marked table is read for every entity its rows name.
 
@@ -121,7 +121,7 @@ Write text keys with the characters themselves. Inside a string, only `\"`, `\\`
 
 ### Rows that are not applied
 
-Provisa never guesses. **Context Health** lists each row it could not apply under **MDM crosswalk rows not applied**, with one of these reasons:
+Provisa never guesses. **Context Health** lists each of an entity's rows it could not apply under **MDM crosswalk rows not applied**, with one of these reasons:
 
 | Reason | What to fix |
 | --- | --- |
@@ -132,6 +132,8 @@ Provisa never guesses. **Context Health** lists each row it could not apply unde
 | No row has these keys | The table holds no such record |
 | Several rows have these keys | The columns do not identify one row |
 | MDMs disagree about this record | Two marked tables both know two records, and only one of them says they are the same. Neither is applied to those records |
+
+A row belongs to the entity it names. If `entity` is empty or misspelled, the row belongs to none, so it is neither applied nor listed.
 
 ### A worked example
 
@@ -194,7 +196,15 @@ Some MDMs store a hash of the key, here in `mdm.customer_xref_hashed`:
 | --- | --- | --- |
 | M-1 | netsuite | c507080a1d6b28c7ce037b30381ca208 |
 
-A hash cannot be turned back into the key. If you know how the MDM makes it, make the same hash from your own rows and match on it. Give `vendors` a computed column `mdm_hash` with the expression `md5(country || '|' || vendor_no)`, and register a relationship from `record_hash` to it. Then the view reads the key from `vendors` itself:
+A hash cannot be turned back into the key. If you know how the MDM makes it, make the same hash from your own rows and match on it. First add a view, `vendor_hashes`, in the `erp` domain:
+
+```sql
+SELECT v.country, v.vendor_no,
+       md5(v.country || '|' || v.vendor_no) AS record_hash
+FROM "erp"."vendors" AS v
+```
+
+Then register a relationship from `customer_xref_hashed.record_hash` to `vendor_hashes.record_hash`, because Provisa joins tables only along [registered relationships](admin.md#relationship-editor). The view you mark reads each key from `vendor_hashes`:
 
 ```sql
 SELECT 'company' AS entity, x.master_id,
@@ -202,7 +212,7 @@ SELECT 'company' AS entity, x.master_id,
        '["country","vendor_no"]' AS "columns",
        '["' || v.country || '",' || v.vendor_no || ']' AS "keys"
 FROM "mdm"."customer_xref_hashed" AS x
-JOIN "erp"."vendors" AS v ON v.mdm_hash = x.record_hash
+JOIN "erp"."vendor_hashes" AS v ON v.record_hash = x.record_hash
 WHERE x.system = 'netsuite'
 ```
 

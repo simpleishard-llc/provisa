@@ -31,11 +31,14 @@ from sqlglot import exp
 
 from sqlalchemy import insert, select
 
+from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
+from provisa.compiler.stage2 import GovernanceContext
 from provisa.core.config_loader import apply_config, parse_config_dict
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import sources
 from provisa.entities.crosswalk import COLUMNS
 from provisa.transpiler.transpile import transpile
+from tests.sql_text import validate_sql
 
 _ROOT = Path(__file__).resolve().parents[2]
 _DOCS = _ROOT / "docs"
@@ -65,9 +68,8 @@ _DOMAIN = {
 }
 _SOURCES = tuple(dict.fromkeys(_DOMAIN.values()))
 _KEYS = {"accounts": ("id",), "vendors": ("country", "vendor_no")}
-#: The computed column the hashed key is matched on, as the page gives it.
-_COMPUTED = {"vendors": ("mdm_hash", "md5(country || '|' || vendor_no)")}
-
+#: The columns of the page's view the hashed key is matched on.
+_HASHES = ("country", "vendor_no", "record_hash")
 
 #: The view marked as an MDM mapping, by its registered name.
 VIEW = "view_company_crosswalk"
@@ -101,12 +103,18 @@ def _config(crosswalk: str | None) -> dict[str, Any]:
                     }
                     for name, kind in columns
                 ],
-                "computed_columns": [
-                    {"name": n, "expression": e} for t, (n, e) in _COMPUTED.items() if t == table
-                ],
             }
         )
     views = [
+        {
+            "id": "vendor_hashes",
+            "alias": "vendor_hashes",
+            "domain_id": "erp",
+            "sql": _queries()[2],
+            "columns": [
+                {"name": c, "data_type": "varchar", "visible_to": ["org_admin"]} for c in _HASHES
+            ],
+        },
         {
             "id": VIEW.removeprefix("view_"),
             "domain_id": "mdm",
@@ -115,7 +123,7 @@ def _config(crosswalk: str | None) -> dict[str, Any]:
             "columns": [
                 {"name": c, "data_type": "varchar", "visible_to": ["org_admin"]} for c in COLUMNS
             ],
-        }
+        },
     ]
     return {
         "naming": {"use_domains": True},
@@ -133,9 +141,20 @@ def _config(crosswalk: str | None) -> dict[str, Any]:
             for d in _SOURCES
         ],
         "tables": tables,
-        "views": [] if crosswalk is None else views,
+        "views": views[:1] if crosswalk is None else views,
         "glossary_terms": terms,
         "roles": [],
+        # The one the page has the reader register for the hashed key.
+        "relationships": [
+            {
+                "id": "hashed-to-vendor-hashes",
+                "source_table_id": "customer_xref_hashed",
+                "target_table_id": "vendor_hashes",
+                "source_column": "record_hash",
+                "target_column": "record_hash",
+                "cardinality": "many-to-one",
+            }
+        ],
     }
 
 
@@ -166,6 +185,11 @@ async def _plan(control_plane, monkeypatch, crosswalk: str | None):
     return plan, served, golden.record_sql("company", columns)
 
 
+def _as_read(sql: str) -> str:
+    """The page's ``sql`` as the engine reads it."""
+    return transpile(sqlglot.parse_one(sql, read="postgres"), "duckdb", generated=False)
+
+
 def _source_db() -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
     for name, (columns, rows) in ROWS.items():
@@ -175,8 +199,8 @@ def _source_db() -> duckdb.DuckDBPyConnection:
     for domain in _SOURCES:
         con.execute(f"CREATE SCHEMA {domain}")
     for table, domain in _DOMAIN.items():
-        computed = f", {_COMPUTED[table][1]} AS {_COMPUTED[table][0]}" if table in _COMPUTED else ""
-        con.execute(f"CREATE VIEW {domain}.{table} AS SELECT *{computed} FROM src.{table}")
+        con.execute(f"CREATE VIEW {domain}.{table} AS SELECT * FROM src.{table}")
+    con.execute(f"CREATE VIEW erp.vendor_hashes AS {_as_read(_queries()[2])}")
     con.execute("CREATE SCHEMA sales")
     con.execute("CREATE SCHEMA entities")
     return con
@@ -212,8 +236,7 @@ class _Built:
 
     def mark(self, sql: str) -> None:
         """The view ``sql``, as the engine reads it."""
-        written = transpile(sqlglot.parse_one(sql, read="postgres"), "duckdb", generated=False)
-        self.con.execute(f"CREATE OR REPLACE VIEW src.{VIEW} AS {written}")
+        self.con.execute(f"CREATE OR REPLACE VIEW src.{VIEW} AS {_as_read(sql)}")
 
 
 def _shown(first: str) -> list[list[tuple[str, ...]]]:
@@ -247,11 +270,12 @@ async def example(control_plane, monkeypatch):
     return built
 
 
-def _queries() -> tuple[str, str, str, str]:
+def _queries() -> tuple[str, str, str, str, str]:
     """The page's SQL: the golden record of a source row, the view over an encoded key, the view
-    over a hashed key, and the source records with their hub rows."""
-    golden, encoded, hashed, records = _blocks("sql")
-    return golden, encoded, hashed, records
+    making the vendors' hashes, the view over a hashed key, and the source records with their hub
+    rows."""
+    golden, encoded, hashes, hashed, records = _blocks("sql")
+    return golden, encoded, hashes, hashed, records
 
 
 async def test_the_pages_query_gives_the_tables_it_shows_before_and_after(example):
@@ -315,7 +339,7 @@ def test_the_page_shows_the_crosswalks_the_example_is_built_from():
 
 
 async def test_the_encoded_keys_view_gives_the_canonical_table_the_page_shows(example):
-    _, encoded, _, _ = _queries()
+    _, encoded, *_ = _queries()
     example.mark(encoded)
     [canonical] = _shown("entity")
     assert example.read(f"SELECT * FROM src.{VIEW} ORDER BY source") == canonical
@@ -324,7 +348,7 @@ async def test_the_encoded_keys_view_gives_the_canonical_table_the_page_shows(ex
 async def test_the_hashed_keys_view_finds_the_same_vendor(example):
     """With the encoded view's account row, it joins the same two records; its rows are those of
     the vendor the hash is of."""
-    _, encoded, hashed, records = _queries()
+    _, encoded, _, hashed, records = _queries()
     example.mark(hashed)
     [canonical] = _shown("entity")
     assert example.read(f"SELECT * FROM src.{VIEW}") == [canonical[1]]
@@ -333,9 +357,80 @@ async def test_the_hashed_keys_view_finds_the_same_vendor(example):
     assert example.read(records) == _shown("source_ref")[1]
 
 
-def test_the_page_states_the_hashs_own_expression():
-    [(name, expression)] = _COMPUTED.values()
-    assert f"`{name}` with the expression `{expression}`" in _PAGE.read_text()
+def _refused(sql: str, *, related: bool) -> list[str]:
+    """What the validator says of ``sql``'s joins (REQ-603), over the example's tables, with or
+    without the relationship the page registers."""
+    ctx, gov = CompilationContext(), GovernanceContext()
+    served = {t: [c.split()[0] for c in ROWS[t][0].split(", ")] for t in _DOMAIN}
+    served["vendor_hashes"] = list(_HASHES)
+    for i, (table, named) in enumerate(served.items(), 1):
+        domain = {**_DOMAIN, "vendor_hashes": "erp"}[table]
+        ctx.tables[table] = TableMeta(
+            table_id=i,
+            field_name=table,
+            type_name=table,
+            source_id=domain,
+            catalog_name=domain,
+            schema_name=domain,
+            table_name=table,
+            domain_id=domain,
+            source_type="postgresql",
+        )
+        gov.table_map[f"{domain}.{table}"] = i
+        gov.all_columns[i] = [(c, "varchar") for c in named]
+        gov.visible_columns[i] = None
+    if related:
+        ctx.joins = {
+            ("customer_xref_hashed", "vendor_hashes"): JoinMeta(
+                source_column="record_hash",
+                target_column="record_hash",
+                source_column_type="varchar",
+                target_column_type="varchar",
+                target=ctx.tables["vendor_hashes"],
+                cardinality="many-to-one",
+            )
+        }
+    role = {"id": "steward", "capabilities": [], "domain_access": ["*"]}
+    return [v.code for v in validate_sql(sql, ctx, gov, role, [])]
+
+
+def test_the_hashed_keys_view_needs_the_relationship_the_page_registers():
+    _, encoded, hashes, hashed, _ = _queries()
+    assert _refused(encoded, related=False) == _refused(hashes, related=False) == []
+    assert _refused(hashed, related=False) == ["V002"]
+    assert _refused(hashed, related=True) == []
+
+
+async def test_the_registered_relationship_approves_the_hashed_keys_view(
+    control_plane, monkeypatch
+):
+    """As a save of the view, materialized, asks: over the model the page's config registers."""
+    from provisa.core.repositories import relationship, table
+    from provisa.mv.relationship_gate import evaluate_gate
+
+    *_, hashed, _ = _queries()
+    await _plan(control_plane, monkeypatch, hashed)
+    async with control_plane.org().acquire() as conn:
+
+        async def table_id(name: str) -> int | None:
+            found = await table.find_by_table_name(conn, name)
+            return None if found is None else found["id"]
+
+        async def columns_of(held: int) -> list[tuple[str, str | None]]:
+            return [(c["column_name"], c["alias"]) for c in await table.load_columns(conn, held)]
+
+        async def missing(relationships: list[dict]) -> list[tuple[str, str]]:
+            decision = await evaluate_gate(
+                view_sql=hashed,
+                dialect=None,
+                relationships=relationships,
+                resolve_table_id=table_id,
+                columns_of=columns_of,
+            )
+            return [(m.dep.left_column, m.dep.right_column) for m in decision.missing]
+
+        assert await missing(await relationship.list_all(conn)) == []
+        assert await missing([]) == [("record_hash", "record_hash")]
 
 
 def test_the_page_lists_the_canonical_columns_and_every_reason():

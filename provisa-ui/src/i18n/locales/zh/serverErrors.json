@@ -1132,7 +1132,7 @@
       "record_not_found": "没有 {{name}} 记录 {{key}}，或者您无权读取它。",
       "library_table_source": "表 {{table}} 是资料库表，因此列 {{column}} 不能作为实体来源：它不包含该术语的记录。",
       "library_grounding_only": "术语 {{term}} 仅关联到资料库表（{{tables}}）：这些表不包含它的记录，因此它不能成为实体。请先将它关联到包含其记录的表。",
-      "mdm_mapping_missing_column": "{{table}} 不能作为 MDM 映射：缺少列 {{missing}}。规范 MDM 交叉对照表的列为 {{columns}}。",
+      "mdm_mapping_missing_column": "{{table}} 不能作为 MDM 映射：缺少列 {{missing}}。规范 MDM 对照表的列为 {{columns}}。",
       "mdm_mapping_parameterized": "{{table}} 不能作为 MDM 映射：读取它需要提供 {{parameters}}。",
       "mdm_mapping_withdrawn": "{{table}} 已标记为 MDM 映射，但已撤回。请恢复它或清除标记。"
     },

@@ -90,7 +90,7 @@
     "bulkAcceptTitle": "接受建議的術語邊",
     "bulkAcceptEdge": "術語邊",
     "bulkAcceptCovers": "關係",
-    "crosswalkTitle": "未套用的 MDM 交叉對照列",
+    "crosswalkTitle": "未套用的 MDM 對照列",
     "crosswalkCount": "未套用的列",
     "crosswalkRow": "{{domain}} 中的 {{entity}}：{{table}}，{{record}}",
     "crosswalkReason": {

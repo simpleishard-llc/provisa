@@ -100,7 +100,7 @@
     "bulkAcceptTitle": "Принять предложенные рёбра терминов",
     "bulkAcceptEdge": "Ребро термина",
     "bulkAcceptCovers": "Связи",
-    "crosswalkTitle": "Неприменённые строки кросс-таблицы MDM",
+    "crosswalkTitle": "Неприменённые строки crosswalk MDM",
     "crosswalkCount": "Неприменённые строки",
     "crosswalkRow": "{{entity}} в {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
