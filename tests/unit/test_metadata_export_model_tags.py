@@ -323,8 +323,8 @@ def test_table_asset_carries_the_declared_primary_key_even_when_a_key_column_is_
     assert [c.name for c in orders.columns] == ["id", "total"]
 
 
-def test_a_domains_tags_ship_on_the_domain_in_every_catalog_that_carries_it():
-    # REQ-1377: the tag is the domain's, so it rides where each catalog names a table's domain;
+def test_a_domains_tags_ship_on_the_domain_to_atlas_datahub_and_openlineage():
+    # REQ-1377: the tag is the domain's, so it rides where each of these names a table's domain;
     # no table is reported to carry it, and an untagged domain publishes as it did.
     import json
     from datetime import UTC, datetime

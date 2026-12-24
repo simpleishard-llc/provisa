@@ -15,12 +15,16 @@ domains, offered on one, assigned, listed, read in meta.tag_assignments, and rem
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from sqlalchemy import text
 
+import provisa.api.app as appmod
 from provisa.api._meta_seed import META_RELATIONSHIPS
 from provisa.api._meta_views import _META_TABLE_VIEWS
 from provisa.api.admin import schema_mutation
+from provisa.api.admin.context_views_router import tags_in_context
 from provisa.api.admin.read_rights import DependentsReader, tag_assignment_readable
 from provisa.api.admin.schema_query import Query
 from provisa.api.admin.types import TagAssignmentInput, TagInput, TagTargetInput
@@ -28,6 +32,23 @@ from tests.unit.test_admin_deletes_need_the_domain import plane  # noqa: F401
 from tests.unit.test_technical_tag_assignment_api import _info, governed  # noqa: F401
 
 ON_SALES = {"tag_id": "restricted", "object_type": "domain", "domain_id": "sales"}
+
+
+def _reader(domains: list[str]) -> dict:
+    return {
+        "id": "reader",
+        "capabilities": ["glossary_read"],
+        "domain_access": domains,
+        "own_domain_access": domains,
+    }
+
+
+async def _where_applied(monkeypatch, domains: list[str]) -> dict:
+    """The Context Tags page's answer for the restricted tag, to a reader of ``domains``."""
+    monkeypatch.setitem(appmod.state.roles, "reader", _reader(domains))
+    answer = await tags_in_context(_info("reader").context["request"])
+    [use] = [t for t in answer["tags"] if t["id"] == "restricted"]
+    return use
 
 
 async def _meta_rows(db) -> list[tuple]:
@@ -39,7 +60,7 @@ async def _meta_rows(db) -> list[tuple]:
         return [tuple(r) for r in rows.fetchall()]
 
 
-async def test_a_custom_tag_on_a_domain_from_creation_to_removal(governed):  # noqa: F811
+async def test_a_custom_tag_on_a_domain_from_creation_to_removal(governed, monkeypatch):  # noqa: F811
     db, _orders = governed
     mutation = schema_mutation.Mutation()
     admin = _info("domain_admin")
@@ -50,6 +71,12 @@ async def test_a_custom_tag_on_a_domain_from_creation_to_removal(governed):  # n
     assert created.success, created.message
     [tag] = [t for t in await Query().tags(admin) if t.id == "restricted"]
     assert tag.applies_to == ["domain"]
+    async with db.acquire() as conn:
+        await conn.execute_core(text(_META_TABLE_VIEWS["tags"]))
+        applies_to = await conn.execute_core(
+            text("SELECT applies_to FROM tags_meta WHERE id = 'restricted'")
+        )
+        assert json.loads(applies_to.scalar_one()) == ["domain"]
 
     target = TagTargetInput(object_type="domain", domain_id="sales")
     assert "restricted" in await Query().offered_tags(admin, target)
@@ -63,6 +90,11 @@ async def test_a_custom_tag_on_a_domain_from_creation_to_removal(governed):  # n
     # A caller reaching no domain of it is not told of it.
     assert await Query().tag_assignments(_info("outsider")) == []
     assert await _meta_rows(db) == [("restricted", "domain", "domain:sales", "sales")]
+    # Where applied names the domain to a reader who reaches it, and counts it to one who does not.
+    named = await _where_applied(monkeypatch, ["sales"])
+    assert (named["domains"], named["hiddenUsages"]) == (["sales"], 0)
+    counted = await _where_applied(monkeypatch, ["elsewhere"])
+    assert (counted["domains"], counted["hiddenUsages"]) == ([], 1)
 
     result = await mutation.unassign_tag(admin, TagAssignmentInput(**ON_SALES))
     assert result.success, result.message
