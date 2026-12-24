@@ -52,7 +52,16 @@ Some evidence is too weak to merge on. Set a fuzzy-match threshold and similar n
 
 Different identifiers keep records apart. When two records of one domain hold different values of the same identifier kind, they stay separate whatever else they share, a cross-reference row included. **Context Health** lists each pair under **Identifier conflicts**.
 
-Each link keeps the evidence that placed it. The `rung` column reads `locator` for an identity relationship or a cross-reference table, then `identifier` or `name` for the steps after it. A record that matched nothing reads `unresolved` and has a hub row of its own.
+Each link keeps the evidence that placed it, in its `rung` column:
+
+| `rung` | The link was placed by |
+| --- | --- |
+| `locator` | An identity relationship or a cross-reference table |
+| `identifier` | An equal identifier |
+| `key` | The authoritative key of a [keyed entity](ontology.md#resolved-and-keyed-entities) |
+| `name` | A name or alias |
+| `probabilistic` | A score only. The link is a candidate and nothing was merged |
+| `unresolved` | Nothing. The record stands alone, or is unmatched in a closed entity |
 
 ## What a steward controls
 
@@ -87,7 +96,7 @@ An MDM gives Provisa two inputs, and you can use either alone. Register its data
 | Its master table | A [canonical source](ontology.md#closed-entities-and-canonical-sources) of names, with its [aliases](ontology.md#alias-columns) | By name |
 | Its crosswalk | A cross-reference table on the entity | By each system's own key, before anything else is tried |
 
-Provisa only reads the MDM. It never writes to it.
+Provisa reads the MDM and never writes to it.
 
 ### Declare a cross-reference table
 
@@ -125,7 +134,10 @@ glossary_terms:
       key_column: record_key
       mappings:
       - { system: salesforce, table: crm.accounts }
-      - { system: netsuite, table: erp.vendors, separator: "|", columns: [country, vendor_no] }
+      - system: netsuite
+        table: erp.vendors
+        separator: "|"
+        columns: [country, vendor_no]
 ```
 
 This query lists each source record with its key, shortened here to eight characters:
