@@ -233,7 +233,7 @@
     "apolloSubgraphName": "Subgraph-Name",
     "apolloSubgraphNameHint": "Der Name, unter dem der Supergraph diesen Subgraph kennt.",
     "apolloSubgraphRole": "Schema der Rolle",
-    "apolloSubgraphRoleHint": "Der Subgraph veröffentlicht das Schema dieser Rolle, sodass der Router gegen ein stabiles Schema plant. Keine Anfrage läuft unter dieser Rolle: Der Router leitet das eigene Token jedes Benutzers weiter, und dessen Zeilenregeln, Masken und Sichtbarkeit bestimmen, was zurückgegeben wird.",
+    "apolloSubgraphRoleHint": "Der Subgraph veröffentlicht das Schema dieser Rolle, sodass der Router gegen ein stabiles Schema plant. Keine Anfrage läuft unter dieser Rolle: Der Router leitet das eigene Token jedes Benutzers weiter, und dessen Zeilenregeln, Masken und Sichtbarkeit bestimmen, was zurückgegeben wird. Jeder angemeldete Benutzer kann durch Abfragen herausfinden, dass eine Tabelle, Spalte oder Beziehung existiert, die diese Rolle sieht, nicht aber, was sie enthält. Diese Rolle sollte daher nicht mehr sehen, als der Supergraph veröffentlichen soll.",
     "stewardsHint": "Personen, die für die Domäne verantwortlich sind; jede braucht eine Rolle mit domain_steward.",
     "domainsFilterPlaceholder": "Domänen filtern",
     "closeForm": "Formular schließen",

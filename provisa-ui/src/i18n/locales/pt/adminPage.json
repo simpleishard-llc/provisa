@@ -233,7 +233,7 @@
     "apolloSubgraphName": "Nome do subgrafo",
     "apolloSubgraphNameHint": "O nome pelo qual o supergrafo conhece este subgrafo.",
     "apolloSubgraphRole": "Esquema da função",
-    "apolloSubgraphRoleHint": "O subgraph publica o esquema desta função, então o roteador planeja com base em um único esquema estável. Nenhuma solicitação é executada com esta função: o roteador encaminha o token de cada usuário, e as regras de linha, máscaras e visibilidade desse usuário regem o que é retornado.",
+    "apolloSubgraphRoleHint": "O subgraph publica o esquema desta função, então o roteador planeja com base em um único esquema estável. Nenhuma solicitação é executada com esta função: o roteador encaminha o token de cada usuário, e as regras de linha, máscaras e visibilidade desse usuário regem o que é retornado. Qualquer usuário conectado pode descobrir, consultando, que existe uma tabela, coluna ou relacionamento que esta função vê, mas não o que contém; por isso, esta função não deve ver mais do que o supergraph deve publicar.",
     "stewardsHint": "Pessoas que respondem pelo domínio; cada uma precisa de uma função com domain_steward.",
     "domainsFilterPlaceholder": "Filtrar domínios",
     "closeForm": "Fechar o formulário",

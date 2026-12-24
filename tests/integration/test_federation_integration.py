@@ -17,7 +17,8 @@ supergraph, sees every row and column unmasked, and must never be who a request 
 
 The supergraph is Provisa plus a second subgraph, ``reviews``, whose reviews each point at an
 order by key and resolve none of its fields. Asking the router for a review's order makes it fetch
-the order from Provisa's ``_entities``. Two users ask, in different roles: ``partner`` reads no
+the order from Provisa's ``_entities``. Its ``subjects`` are orders and badges in one list, so the
+router fetches both in one batch; ``partner`` reads a badge's key masked. Two users ask, in different roles: ``partner`` reads no
 ``eu`` order, reads ``customer`` as ``***`` and sees neither ``internal_note`` nor the ``payouts``
 table; ``auditor`` reads no order under 200, reads ``customer`` as ``[held]`` and sees both.
 
@@ -84,6 +85,8 @@ _ORDERS = [
 ]
 # review body -> the order it is about
 _REVIEWS = [("fast", 1), ("late", 2), ("fine", 3)]
+# code, label
+_BADGES = [("B-1", "gold"), ("B-2", "silver")]
 
 # On Linux (CI) the containers share the host's network, so they reach the servers this module
 # binds on loopback directly; Docker Desktop reaches the host's loopback as host.docker.internal.
@@ -139,8 +142,10 @@ class _Postgres:
             )
             conn.execute("CREATE TABLE public.payouts (id integer PRIMARY KEY, total integer)")
             conn.execute("INSERT INTO public.payouts VALUES (7, 70)")
+            conn.execute("CREATE TABLE public.badges (code varchar PRIMARY KEY, label varchar)")
             with conn.cursor() as cur:
                 cur.executemany("INSERT INTO public.orders VALUES (%s, %s, %s, %s, %s)", _ORDERS)
+                cur.executemany("INSERT INTO public.badges VALUES (%s, %s)", _BADGES)
 
     def stop(self) -> None:
         subprocess.run(["docker", "rm", "-f", self._name], capture_output=True)
@@ -231,6 +236,25 @@ def provisa(postgres, tmp_path_factory):
                     {"name": "total", "data_type": "integer", "visible_to": unrestricted},
                 ],
             },
+            {
+                "source_id": "fed-pg",
+                "domain_id": "sales",
+                "schema": "public",
+                "table": "badges",
+                "columns": [
+                    {
+                        "name": "code",
+                        "data_type": "varchar",
+                        "is_primary_key": True,
+                        "visible_to": every,
+                        "masks": [
+                            {"to": unrestricted, "mask": None},
+                            {"mask": {"type": "constant", "value": "***"}},
+                        ],
+                    },
+                    {"name": "label", "data_type": "varchar", "visible_to": every},
+                ],
+            },
         ],
         "rls_rules": [
             {
@@ -304,55 +328,78 @@ def provisa_sdl(provisa, tokens) -> str:
     return resp.json()["data"]["_service"]["sdl"]
 
 
+def _entity(sdl: str, root_field: str, key: str) -> tuple[str, str]:
+    """An entity's type name and its key field's type, as the subgraph's SDL has them: the type
+    ``root_field`` answers (the role reads other keyed tables too, the meta domain's among them)."""
+    root = re.search(rf"^  {root_field}(?:\(.*?\))?: \[(\w+)!\]", sdl, re.M | re.S)
+    assert root, sdl[-4000:]
+    type_name = root.group(1)
+    match = re.search(rf'type {type_name} @key\(fields: "{key}"\) \{{\n(.*?)\n\}}', sdl, re.S)
+    assert match, f'{type_name} has no @key(fields: "{key}")'
+    (key_type,) = re.findall(rf"^\s+{key}: (\S+)$", match.group(1), re.M)
+    return type_name, key_type
+
+
 @pytest.fixture(scope="module")
 def order_type(provisa_sdl) -> tuple[str, str]:
-    """The orders entity's type name and its key field's type, as the subgraph's SDL has them: the
-    type the ``orders`` root field answers (the role reads other keyed tables too, the meta
-    domain's among them)."""
-    root = re.search(r"^  orders(?:\(.*?\))?: \[(\w+)!\]", provisa_sdl, re.M | re.S)
-    assert root, provisa_sdl[-4000:]
-    type_name = root.group(1)
-    match = re.search(rf'type {type_name} @key\(fields: "id"\) \{{\n(.*?)\n\}}', provisa_sdl, re.S)
-    assert match, f'{type_name} has no @key(fields: "id")'
-    (id_type,) = re.findall(r"^\s+id: (\S+)$", match.group(1), re.M)
-    return type_name, id_type
+    return _entity(provisa_sdl, "orders", "id")
+
+
+@pytest.fixture(scope="module")
+def badge_type(provisa_sdl) -> tuple[str, str]:
+    return _entity(provisa_sdl, "badges", "code")
 
 
 # -- the reviews subgraph: reviews that point at an order by key ------------------------------
 
 
-def _reviews_sdl(type_name: str, id_type: str) -> str:
-    return f"""
-extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])
+def _reviews_types(order: tuple[str, str], badge: tuple[str, str], keyed: bool) -> str:
+    def key(field: str) -> str:
+        return f'@key(fields: "{field}", resolvable: false) ' if keyed else ""
 
+    return f"""
 type Query {{
   partnerReviews: [Review!]!
+  subjects: [Subject]!
 }}
 
 type Review {{
   body: String!
-  order: {type_name}
+  order: {order[0]}
 }}
 
-type {type_name} @key(fields: "id", resolvable: false) {{
-  id: {id_type}
+union Subject = {order[0]} | {badge[0]}
+
+type {order[0]} {key("id")}{{
+  id: {order[1]}
+}}
+
+type {badge[0]} {key("code")}{{
+  code: {badge[1]}
 }}
 """
 
 
-def _reviews_app(type_name: str, id_type: str):
+def _reviews_sdl(order: tuple[str, str], badge: tuple[str, str]) -> str:
+    link = 'extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])'
+    return link + "\n" + _reviews_types(order, badge, keyed=True)
+
+
+def _reviews_app(order: tuple[str, str], badge: tuple[str, str]):
     from graphql import build_schema, graphql_sync
     from starlette.applications import Starlette
     from starlette.requests import Request
     from starlette.responses import JSONResponse
     from starlette.routing import Route
 
-    schema = build_schema(
-        f"type Query {{ partnerReviews: [Review!]! }}\n"
-        f"type Review {{ body: String! order: {type_name} }}\n"
-        f"type {type_name} {{ id: {id_type} }}"
-    )
-    root = {"partnerReviews": [{"body": b, "order": {"id": o}} for b, o in _REVIEWS]}
+    schema = build_schema(_reviews_types(order, badge, keyed=False))
+    root = {
+        "partnerReviews": [{"body": b, "order": {"id": o}} for b, o in _REVIEWS],
+        "subjects": [
+            {"__typename": order[0], "id": 3},
+            {"__typename": badge[0], "code": "B-1"},
+        ],
+    }
 
     async def endpoint(request: Request) -> JSONResponse:
         body = await request.json()
@@ -368,14 +415,16 @@ def _reviews_app(type_name: str, id_type: str):
 
 
 @pytest.fixture(scope="module")
-def reviews(order_type):
+def reviews(order_type, badge_type):
     import uvicorn
 
     from provisa.core.port_lease import lease_ports
 
     (port,) = lease_ports(1)
     server = uvicorn.Server(
-        uvicorn.Config(_reviews_app(*order_type), host="127.0.0.1", port=port, log_level="warning")
+        uvicorn.Config(
+            _reviews_app(order_type, badge_type), host="127.0.0.1", port=port, log_level="warning"
+        )
     )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -433,7 +482,7 @@ def _compose(workdir: Path, subgraphs: list[dict]) -> None:
 
 
 @pytest.fixture(scope="module")
-def router(provisa, provisa_sdl, order_type, reviews, tmp_path_factory):
+def router(provisa, provisa_sdl, order_type, badge_type, reviews, tmp_path_factory):
     from provisa.core.port_lease import lease_ports
 
     workdir = tmp_path_factory.mktemp("supergraph")
@@ -448,7 +497,7 @@ def router(provisa, provisa_sdl, order_type, reviews, tmp_path_factory):
             {
                 "name": "reviews",
                 "url": f"http://{_HOST_FROM_CONTAINER}:{reviews}/",
-                "sdl": _reviews_sdl(*order_type),
+                "sdl": _reviews_sdl(order_type, badge_type),
             },
         ],
     )
@@ -579,6 +628,35 @@ def test_entities_hold_each_callers_row_rule_mask_and_visibility(provisa, tokens
     assert entities(_PARTNER) == partner  # nothing of the auditor's answer is kept for it
 
 
+def test_an_entity_whose_key_the_caller_reads_masked_is_null_beside_the_rest(
+    provisa, tokens, order_type, badge_type
+):
+    order, badge = order_type[0], badge_type[0]
+    query = (
+        "query ($r: [_Any!]!) { _entities(representations: $r) {"
+        f" ... on {badge} {{ label }} ... on {order} {{ region }} }} }}"
+    )
+    # The real key, the masked one, one of no row, and none: all alike to who reads it masked.
+    badges = [{"code": "B-1"}, {"code": "***"}, {"code": "none"}, {}]
+    reps = [{"__typename": order, "id": 3}] + [{"__typename": badge, **b} for b in badges]
+    resp = _graphql(provisa, tokens[_PARTNER], query, {"r": reps})
+    assert resp.status_code == 200, resp.text
+    found = resp.json()["data"]["_entities"]
+    assert (found[0]["region"], found[1:]) == ("us", [None] * 4)
+
+    resp = _graphql(provisa, tokens[_AUDITOR], query, {"r": reps[:4]})
+    assert resp.status_code == 200, resp.text
+    found = resp.json()["data"]["_entities"]
+    assert (found[0]["region"], found[1]["label"], found[2:]) == ("us", "gold", [None, None])
+
+
+def test_a_directives_missing_variable_is_the_clients_error(provisa, tokens):
+    query = "query ($a: Boolean!) { orders { id internal_note @include(if: $a) } }"
+    resp = _graphql(provisa, tokens[_PARTNER], query)
+    assert resp.status_code == 200, resp.text
+    assert "$a" in resp.json()["errors"][0]["message"], resp.text
+
+
 def test_a_condition_on_a_field_the_caller_cannot_see_is_refused(provisa, tokens):
     query = '{ orders(where: {internal_note: {eq: "n1"}}) { id internal_note } }'
     body = _graphql(provisa, tokens[_PARTNER], query).json()
@@ -645,6 +723,22 @@ def test_router_fetches_entities_as_each_caller(router, tokens):
         **{"id": 3, "region": "us", "amount": 300},
         **{"customer": "[held]", "internal_note": "n3"},
     }
+
+
+def test_router_reads_a_batch_with_a_key_its_caller_reads_masked(
+    router, tokens, order_type, badge_type
+):
+    query = f"{{ subjects {{ ... on {order_type[0]} {{ region }} ... on {badge_type[0]} {{ label }} }} }}"
+
+    def subjects(user: str) -> list:
+        body = _ask(router, tokens[user], query)
+        assert "errors" not in body, body
+        return body["data"]["subjects"]
+
+    order, badge = subjects(_PARTNER)
+    assert order == {"region": "us"}
+    assert badge is None or badge == {"label": None}
+    assert subjects(_AUDITOR) == [{"region": "us"}, {"label": "gold"}]
 
 
 def test_router_reads_root_fields_as_each_caller(router, tokens):

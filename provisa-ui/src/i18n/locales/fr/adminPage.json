@@ -233,7 +233,7 @@
     "apolloSubgraphName": "Nom du sous-graphe",
     "apolloSubgraphNameHint": "Le nom sous lequel le supergraphe connaît ce sous-graphe.",
     "apolloSubgraphRole": "Schéma du rôle",
-    "apolloSubgraphRoleHint": "Le sous-graphe publie le schéma de ce rôle : le routeur planifie donc sur un schéma unique et stable. Aucune requête ne s'exécute avec ce rôle : le routeur transmet le jeton de chaque utilisateur, et les règles de ligne, masques et visibilité de cet utilisateur régissent ce qui est renvoyé.",
+    "apolloSubgraphRoleHint": "Le sous-graphe publie le schéma de ce rôle : le routeur planifie donc sur un schéma unique et stable. Aucune requête ne s'exécute avec ce rôle : le routeur transmet le jeton de chaque utilisateur, et les règles de ligne, masques et visibilité de cet utilisateur régissent ce qui est renvoyé. Tout utilisateur connecté peut découvrir, en interrogeant, qu'une table, une colonne ou une relation visible par ce rôle existe, mais pas ce qu'elle contient : ce rôle ne doit donc pas voir plus que ce que le supergraphe doit publier.",
     "stewardsHint": "Personnes qui répondent du domaine ; chacune doit avoir un rôle avec domain_steward.",
     "domainsFilterPlaceholder": "Filtrer les domaines",
     "closeForm": "Fermer le formulaire",

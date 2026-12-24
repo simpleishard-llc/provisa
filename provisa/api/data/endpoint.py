@@ -579,7 +579,7 @@ async def _answer_graphql(
                 document,
                 effective_variables,
                 fed,
-                _federation.reader(surface, state.active_org_id, role_id),
+                _federation.reader(state, surface, role_id),
             )
             if isinstance(fed_read, _federation.ServiceRead):
                 return JSONResponse(fed_read.answer(fed.sdl))

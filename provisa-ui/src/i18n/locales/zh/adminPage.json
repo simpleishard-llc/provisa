@@ -233,7 +233,7 @@
     "apolloSubgraphName": "子图名称",
     "apolloSubgraphNameHint": "超图识别此子图所用的名称。",
     "apolloSubgraphRole": "发布其架构的角色",
-    "apolloSubgraphRoleHint": "子图发布此角色的架构，因此路由器依据一个稳定的架构进行规划。没有任何请求以此角色运行：路由器转发每位用户自己的令牌，返回的内容由该用户的行规则、脱敏和可见性决定。",
+    "apolloSubgraphRoleHint": "子图发布此角色的架构，因此路由器依据一个稳定的架构进行规划。没有任何请求以此角色运行：路由器转发每位用户自己的令牌，返回的内容由该用户的行规则、脱敏和可见性决定。任何已登录的用户都可以通过查询得知此角色可见的表、列或关系确实存在，但无法得知其内容，因此此角色可见的范围不应超出超图应发布的内容。",
     "stewardsHint": "对该域负责的人员；每人都需要拥有 domain_steward 的角色。",
     "domainsFilterPlaceholder": "筛选域",
     "closeForm": "关闭表单",

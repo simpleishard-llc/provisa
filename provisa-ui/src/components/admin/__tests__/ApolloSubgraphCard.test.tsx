@@ -45,6 +45,14 @@ describe("ApolloSubgraphCard", () => {
     } as unknown as Awaited<ReturnType<typeof api.updateSettings>>);
   });
 
+  it("says that every name the role sees can be found out by any user", async () => {
+    render(<ApolloSubgraphCard />);
+    const role = await screen.findByRole("combobox", { name: /schema of role/i });
+    expect(role).toHaveAccessibleDescription(
+      /any signed-in user can find out by asking that a table, column or relationship this role sees exists/i,
+    );
+  });
+
   it("saves the org's federation block alone, with its declared role", async () => {
     render(<ApolloSubgraphCard />);
     fireEvent.click(await screen.findByTestId("apollo-subgraph-enabled"));

@@ -16,6 +16,8 @@ through the governed pipeline as that role; these tests hold the rewrite and the
 
 from __future__ import annotations
 
+import gc
+import weakref
 from types import SimpleNamespace
 
 import pytest
@@ -35,8 +37,11 @@ from graphql import (
 )
 
 from provisa.api.data import federation as fed_mod
+from provisa.api.data.graphql_http import GraphQLDocumentError
 from provisa.api.errors import ApiError
+from provisa.api.role_surface import LazySurface, RoleSurface
 from provisa.core.models import FederationConfig
+from provisa.security.masking import MaskingRule, MaskType
 
 
 def _comparison(name: str, scalar) -> GraphQLInputObjectType:
@@ -117,16 +122,21 @@ def _surface():
             (3, "seq"): "seq",
         },
     )
-    return SimpleNamespace(schema=GraphQLSchema(query=query), context=ctx)
+    return RoleSurface(schema=GraphQLSchema(query=query), context=ctx)
+
+
+@pytest.fixture(scope="module")
+def surface():
+    return _surface()
 
 
 @pytest.fixture
-def fed():
-    return fed_mod.federated(_surface(), "org-a", "partner")
+def fed(surface):
+    return fed_mod.federated(surface, "org-a", "partner")
 
 
-def _read(fed, query: str, variables: dict | None = None):
-    own = fed_mod.reader(fed.surface, "org-a", "partner")
+def _read(fed, query: str, variables: dict | None = None, masks: dict | None = None):
+    own = fed_mod.reader(SimpleNamespace(masking_rules=masks or {}), _surface(), "partner")
     return fed_mod.federation_read(parse(query), variables, fed, own)
 
 
@@ -167,8 +177,26 @@ class TestFederatedCache:
         assert fed_mod.federated(surface, "o", "r") is fed_mod.federated(surface, "o", "r")
 
     def test_new_surface_rebuilds(self):
-        first = fed_mod.federated(_surface(), "o", "r")
-        assert fed_mod.federated(_surface(), "o", "r") is not first
+        old, new = _surface(), _surface()
+        first = fed_mod.federated(old, "o", "r")
+        assert fed_mod.federated(new, "o", "r") is not first
+
+    def test_a_surface_the_runtime_dropped_is_freed_with_its_form(self):
+        surface = _surface()
+        fed_mod.federated(surface, "o", "dropped")
+        held = weakref.ref(surface)
+        del surface
+        gc.collect()
+        assert held() is None
+        assert ("o", "dropped") not in fed_mod._federated
+
+    def test_dropping_the_old_surface_keeps_the_new_ones_form(self):
+        old, new = _surface(), _surface()
+        fed_mod.federated(old, "o", "rebuilt")
+        form = fed_mod.federated(new, "o", "rebuilt")
+        del old
+        gc.collect()
+        assert fed_mod.federated(new, "o", "rebuilt") is form
 
 
 class TestService:
@@ -239,6 +267,40 @@ class TestEntitiesRewrite:
             _read(fed, ENTITIES, {"representations": [{"__typename": "Orders"}]})
         assert exc.value.code == "data.entity_key_missing"
 
+    @pytest.mark.parametrize("variables", [{}, {"representations": None}])
+    def test_no_representations_is_the_clients_error(self, fed, variables):
+        with pytest.raises(GraphQLDocumentError) as exc:
+            _read(fed, ENTITIES, variables)
+        assert "representations" in exc.value.messages[0]
+
+    def test_a_fragment_on_the_entity_union_is_read(self, fed):
+        query = """query ($r: [_Any!]!) { _entities(representations: $r) {
+                     ... on _Entity { ... on Orders { region } ... on Customers { name } } } }"""
+        read = _read(fed, query, {"r": [{"__typename": "Orders", "id": 1}]})
+        printed = print_ast(read.document)
+        assert "region" in printed and "name" not in printed
+
+    def test_a_skipped_fragment_is_not_read(self, fed):
+        query = """query ($r: [_Any!]!) { _entities(representations: $r) {
+                     ... on Orders @skip(if: true) { region } ... on Orders { amount } } }"""
+        read = _read(fed, query, {"r": [{"__typename": "Orders", "id": 1}]})
+        printed = print_ast(read.document)
+        assert "amount" in printed and "region" not in printed
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "query { ...Q } fragment Q on Query { _service { sdl } }",
+            "query { ... { _service { sdl } } }",
+            """query ($r: [_Any!]!) { ...Q }
+               fragment Q on Query { _entities(representations: $r) { __typename } }""",
+        ],
+    )
+    def test_a_federation_field_in_a_root_fragment_is_refused(self, fed, query):
+        with pytest.raises(ApiError) as exc:
+            _read(fed, query, {"r": [{"__typename": "Orders", "id": 1}]})
+        assert exc.value.code == "data.federation_field_alone"
+
 
 class TestEntitiesAnswer:
     def test_in_order_with_typename_and_null_for_unseen_rows(self, fed):
@@ -295,14 +357,20 @@ def _root(gql_type, where):
     )
 
 
+def _related(gql_type, where):
+    return GraphQLField(gql_type, args={"where": GraphQLArgument(where)})
+
+
 def _role_surface(tables: dict[str, dict], keyless: tuple[str, ...] = ()):
     """A role's surface of ``tables`` (type name -> its fields), each keyed by ``id``; a field
     whose value names another type is a relationship to it."""
     types: dict = {}
+    wheres: dict = {}
 
     def fields(columns):
         return lambda: {
-            c: GraphQLField(types[t] if isinstance(t, str) else t) for c, t in columns.items()
+            c: _related(types[t], wheres[t]) if isinstance(t, str) else GraphQLField(t)
+            for c, t in columns.items()
         }
 
     for name, columns in tables.items():
@@ -311,7 +379,8 @@ def _role_surface(tables: dict[str, dict], keyless: tuple[str, ...] = ()):
     roots, metas, keys, names = {}, {}, {}, {}
     for i, (name, columns) in enumerate(tables.items()):
         scalars = {c: comparisons[t] for c, t in columns.items() if not isinstance(t, str)}
-        roots[name.lower()] = _root(types[name], _where(f"{name}Where", scalars))
+        wheres[name] = _where(f"{name}Where", scalars)
+        roots[name.lower()] = _root(types[name], wheres[name])
         metas[name.lower()] = SimpleNamespace(
             table_id=i, field_name=name.lower(), type_name=name, table_name=name.lower()
         )
@@ -327,7 +396,7 @@ def _role_surface(tables: dict[str, dict], keyless: tuple[str, ...] = ()):
         listed_only={},
         role_id="r",
     )
-    return SimpleNamespace(
+    return RoleSurface(
         schema=GraphQLSchema(query=GraphQLObjectType("Query", roots)), context=context
     )
 
@@ -348,11 +417,23 @@ _CALLER = {
 }
 
 
-def _routed(query: str, variables=None, *, caller=None, enabled=True, published=_PUBLISHED):
-    surfaces = {"publisher": _role_surface(published)} if published else {}
+def _routed(
+    query: str,
+    variables=None,
+    *,
+    caller=None,
+    enabled=True,
+    published=_PUBLISHED,
+    masks=None,
+    publisher=None,
+):
+    surfaces = {"publisher": publisher or _role_surface(published)} if published else {}
     block = {"enabled": enabled, "sdl_role": "publisher"}
     state = SimpleNamespace(
-        settings_overrides={"federation": block}, surfaces=surfaces, active_org_id="org-a"
+        settings_overrides={"federation": block},
+        surfaces=surfaces,
+        active_org_id="org-a",
+        masking_rules=masks or {},
     )
     own = caller or _role_surface(_CALLER)
     found = fed_mod.routed_read(state, own, "caller", query, variables)
@@ -409,7 +490,114 @@ class TestEntitiesAsTheCaller:
         assert exc.value.code == "data.entity_type_unknown"
 
 
+def _masked(role: str, rule: MaskingRule) -> dict:
+    """``role`` reads Customers' key (table 1) under ``rule``."""
+    return {(1, role): {"id": (rule, "integer")}}
+
+
+_CONSTANT = MaskingRule(mask_type=MaskType.constant, value=None)
+
+
+class TestAKeyTheCallerReadsMasked:
+    QUERY = _ENTITY_READ.format("... on Orders { region } ... on Customers { name }")
+    REPS = [{"__typename": "Customers", "id": 10}, {"__typename": "Orders", "id": 1}]
+
+    def test_its_entities_are_null_and_the_rest_of_the_batch_is_read(self):
+        read = _routed(self.QUERY, {"r": self.REPS}, masks=_masked("caller", _CONSTANT))
+        assert "customers" not in print_ast(read.document)
+        assert read.answer({"data": {"e0": [{"id": 1, "region": "us"}]}})["data"] == {
+            "_entities": [None, {"__typename": "Orders", "id": 1, "region": "us"}]
+        }
+
+    def test_only_the_callers_own_masks_count(self):
+        read = _routed(self.QUERY, {"r": self.REPS}, masks=_masked("publisher", _CONSTANT))
+        assert "customers" in print_ast(read.document)
+
+    def test_a_faked_key_is_read(self):
+        fake = MaskingRule(mask_type=MaskType.fake)
+        read = _routed(self.QUERY, {"r": self.REPS}, masks=_masked("caller", fake))
+        assert "customers" in print_ast(read.document)
+
+    def test_the_masks_are_those_of_the_model_the_surface_was_built_for(self):
+        built_for = SimpleNamespace(masking_rules=_masked("caller", _CONSTANT))
+        made = _role_surface(_CALLER)
+        caller = RoleSurface(schema=made.schema, context=made.context, model=built_for)
+        read = _routed(self.QUERY, {"r": self.REPS}, caller=caller)
+        assert "customers" not in print_ast(read.document)
+
+    def test_one_masked_column_of_a_composite_key(self, fed):
+        query = _ENTITY_READ.format("... on Shipments { seq }")
+        reps = [{"__typename": "Shipments", "region": "us", "seq": 1}]
+        masks = {(3, "partner"): {"region": (_CONSTANT, "varchar")}}
+        read = _read(fed, query, {"r": reps}, masks)
+        assert read.document is None
+        assert read.answer({"data": {}}) == {"data": {"_entities": [None]}}
+
+
+class TestAnErrorNamesNoKeyTheCallerCannotSee:
+    @pytest.mark.parametrize(
+        ("type_name", "caller", "masks"),
+        [
+            ("Payouts", None, None),
+            ("Orders", ({"Orders": {"region": GraphQLString}}, ("Orders",)), None),
+            ("Customers", None, _masked("caller", _CONSTANT)),
+        ],
+        ids=["type unseen", "key unseen", "key masked"],
+    )
+    def test_representation_with_no_key_is_null(self, type_name, caller, masks):
+        read = _routed(
+            _ENTITY_READ.format("__typename"),
+            {"r": [{"__typename": type_name}]},
+            caller=_role_surface(*caller) if caller else None,
+            masks=masks,
+        )
+        assert read.answer({"data": {}}) == {"data": {"_entities": [None]}}
+
+
+class TestTheRequestsOwnVariableNames:
+    REPS = [{"__typename": "Orders", "id": 1}]
+
+    def _asked(self, declared: str, condition: str, given):
+        query = (
+            f"query ($r: [_Any!]!, $e0_id: {declared}) {{ _entities(representations: $r) {{"
+            f" ... on Orders {{ customer(where: {{id: {{{condition}: $e0_id}}}}) {{ name }} }} }} }}"
+        )
+        return _routed(query, {"r": self.REPS, "e0_id": given})
+
+    def test_of_the_key_lists_own_type(self):
+        read = self._asked("[Int!]", "in", [99])
+        assert read.variables == {"e0_id": [99], "_e0_id": [1]}
+        printed = print_ast(read.document)
+        assert "orders(where: {id: {in: $_e0_id}}" in printed
+        assert "customer(where: {id: {in: $e0_id}})" in printed
+
+    def test_of_another_type(self):
+        read = self._asked("Int", "eq", 99)
+        assert read.variables == {"e0_id": 99, "_e0_id": [1]}
+
+
 class TestRootFieldsAsTheCaller:
+    def test_answered_in_the_order_asked(self):
+        read = _routed("{ orders { note id customer { email name } region } payouts { id } }")
+        row = {"id": 1, "customer": {"name": "Ada"}, "region": "us"}
+        data = read.answer({"data": {"orders": [row]}})["data"]
+        assert list(data) == ["orders", "payouts"]
+        assert list(data["orders"][0]) == ["note", "id", "customer", "region"]
+        assert list(data["orders"][0]["customer"]) == ["email", "name"]
+
+    def test_a_fragment_on_another_type_asks_nothing(self):
+        read = _routed("{ orders { note ... on _Entity { ... on Customers { name email } } } }")
+        assert "name" not in print_ast(read.document).replace("__typename", "")
+        answer = read.answer({"data": {"orders": [{"__typename": "Orders"}]}})
+        assert answer == {"data": {"orders": [{"note": None}]}}
+
+    @pytest.mark.parametrize("directive", ["include", "skip"])
+    def test_a_directives_missing_variable_is_the_clients_error(self, directive):
+        query = f"query ($a: Boolean!) {{ orders {{ id note @{directive}(if: $a) }} }}"
+        with pytest.raises(GraphQLDocumentError) as exc:
+            _routed(query)
+        assert "$a" in exc.value.messages[0]
+
     def test_unseen_fields_at_every_depth_are_null(self):
         read = _routed("{ o: orders { id n: note customer { name email } } }")
         printed = print_ast(read.document)
@@ -486,8 +674,24 @@ class TestWhatIsNoRoutersRead:
         monkeypatch.setattr(fed_mod, "parse_query", lambda *a, **k: pytest.fail("asked"))
         assert _routed("mutation { insert_payouts(object: {total: 1}) { id } }") is None
 
-    def test_introspection_beside_data(self):
-        assert _routed("{ __typename orders { note } }") is None
+    @pytest.mark.parametrize(
+        "asked",
+        [
+            "__typename",
+            "__schema { queryType { name } }",
+            '__type(name: "Payouts") { name }',
+            "... { __schema { queryType { name } } }",
+        ],
+    )
+    def test_introspection_beside_data(self, asked):
+        assert _routed(f"{{ {asked} orders {{ note }} }}") is None
+
+    def test_declared_role_whose_surface_does_not_build(self):
+        def fails():
+            raise RuntimeError("no such column")
+
+        unbuilt = LazySurface("publisher", fails)
+        assert _routed("{ orders { id note } }", publisher=unbuilt) is None
 
     def test_several_operations(self):
         assert _routed("query A { orders { note } } query B { orders { id } }") is None

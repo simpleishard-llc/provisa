@@ -1814,9 +1814,9 @@ def _filters_plaintext(gov_ctx: GovernanceContext, tid: int, col_name: str) -> b
     entry = gov_ctx.masking_rules.get((tid, registered_name(gov_ctx, tid, col_name)))
     if entry is None:
         return False
-    from provisa.security.masking import MaskType, withholds
+    from provisa.security.masking import bars_conditions
 
-    return entry[0].mask_type != MaskType.fake and not withholds(entry[0])
+    return bars_conditions(entry[0])
 
 
 def _check_xml_mappings(tree: exp.Expr) -> list[ValidationViolation]:  # REQ-2167

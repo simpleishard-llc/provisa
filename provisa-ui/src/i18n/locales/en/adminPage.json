@@ -233,7 +233,7 @@
     "apolloSubgraphName": "Subgraph name",
     "apolloSubgraphNameHint": "The name the supergraph knows this subgraph by.",
     "apolloSubgraphRole": "Schema of role",
-    "apolloSubgraphRoleHint": "The subgraph publishes this role's schema, so the router plans against one stable schema. No request runs as this role: the router forwards each user's own token, and that user's row rules, masks and visibility govern what is returned.",
+    "apolloSubgraphRoleHint": "The subgraph publishes this role's schema, so the router plans against one stable schema. No request runs as this role: the router forwards each user's own token, and that user's row rules, masks and visibility govern what is returned. Any signed-in user can find out by asking that a table, column or relationship this role sees exists, though not what it holds, so let this role see no more than the supergraph should publish.",
     "stewardsHint": "People who answer for the domain; each must hold a role with domain_steward.",
     "domainsFilterPlaceholder": "Filter domains",
     "closeForm": "Close the form",

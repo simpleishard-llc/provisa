@@ -233,7 +233,7 @@
     "apolloSubgraphName": "Naam van de subgraaf",
     "apolloSubgraphNameHint": "De naam waaronder de supergraaf deze subgraaf kent.",
     "apolloSubgraphRole": "Schema van rol",
-    "apolloSubgraphRoleHint": "De subgraph publiceert het schema van deze rol, zodat de router plant op basis van één stabiel schema. Geen enkel verzoek wordt als deze rol uitgevoerd: de router stuurt het eigen token van elke gebruiker door, en de rijregels, maskers en zichtbaarheid van die gebruiker bepalen wat wordt teruggegeven.",
+    "apolloSubgraphRoleHint": "De subgraph publiceert het schema van deze rol, zodat de router plant op basis van één stabiel schema. Geen enkel verzoek wordt als deze rol uitgevoerd: de router stuurt het eigen token van elke gebruiker door, en de rijregels, maskers en zichtbaarheid van die gebruiker bepalen wat wordt teruggegeven. Elke aangemelde gebruiker kan door te bevragen ontdekken dat een tabel, kolom of relatie die deze rol ziet bestaat, maar niet wat die bevat. Laat deze rol daarom niet meer zien dan de supergraph moet publiceren.",
     "stewardsHint": "Mensen die verantwoordelijk zijn voor het domein; elk heeft een rol met domain_steward nodig.",
     "domainsFilterPlaceholder": "Domeinen filteren",
     "closeForm": "Formulier sluiten",

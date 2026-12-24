@@ -222,7 +222,7 @@
   "fr/adminPage.json::adminPage.apolloSubgraphName": "Subgraph name",
   "fr/adminPage.json::adminPage.apolloSubgraphNameHint": "The name the supergraph knows this subgraph by.",
   "fr/adminPage.json::adminPage.apolloSubgraphRole": "Schema of role",
-  "fr/adminPage.json::adminPage.apolloSubgraphRoleHint": "The subgraph publishes this role's schema, so the router plans against one stable schema. No request runs as this role: the router forwards each user's own token, and that user's row rules, masks and visibility govern what is returned.",
+  "fr/adminPage.json::adminPage.apolloSubgraphRoleHint": "The subgraph publishes this role's schema, so the router plans against one stable schema. No request runs as this role: the router forwards each user's own token, and that user's row rules, masks and visibility govern what is returned. Any signed-in user can find out by asking that a table, column or relationship this role sees exists, though not what it holds, so let this role see no more than the supergraph should publish.",
   "fr/adminPage.json::adminPage.applyRevised": "Apply Revised",
   "fr/adminPage.json::adminPage.applying": "Applying...",
   "fr/adminPage.json::adminPage.cache": "Cache",
