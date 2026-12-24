@@ -53,7 +53,7 @@ from tests import source_login
 pytestmark = [pytest.mark.integration]
 
 _PUBLISHER, _PARTNER, _AUDITOR = "publisher", "partner", "auditor"
-_CLERK, _AGENT, _ARCHIVIST, _BARE = "clerk", "agent", "archivist", "bare"
+_CLERK, _AGENT, _ARCHIVIST = "clerk", "agent", "archivist"
 _ROLES = (_PUBLISHER, _PARTNER, _AUDITOR, _CLERK, _AGENT, _ARCHIVIST)
 # A user acting as several roles, in every order they can be given in.
 _HELD = {
@@ -62,7 +62,7 @@ _HELD = {
     for held in itertools.permutations((_CLERK, _AGENT, _ARCHIVIST), some)
     if _CLERK in held and _AGENT in held
 }
-_USERS = {**{role: [role] for role in (*_ROLES, _BARE)}, **_HELD}
+_USERS = {**{role: [role] for role in _ROLES}, **_HELD}
 _PASSWORD = "apollo-subgraph-password"
 _AUTH = {
     "provider": "simple",
@@ -71,8 +71,7 @@ _AUTH = {
     "default_role": _PARTNER,
     # A user's token names their role, and nothing else of the request does.
     "role_mapping": [
-        {"type": "contains", "claim": "roles", "value": role, "role": role}
-        for role in (*_ROLES, _BARE)
+        {"type": "contains", "claim": "roles", "value": role, "role": role} for role in _ROLES
     ],
     "simple": {
         # One user per role, each named as the role is, and one per _HELD.
@@ -235,19 +234,16 @@ def provisa(postgres, tmp_path_factory):
         "federation_engine": "pg",
         "naming": {"convention": "snake", "domain_prefix": False, "rules": []},
         "cache": {"enabled": False},
-        "domains": [
-            {"id": "sales", "description": "Apollo subgraph e2e"},
-            {"id": "empty", "description": "No table is in it."},
-        ],
+        "domains": [{"id": "sales", "description": "Apollo subgraph e2e"}],
         # org_admin is the reserved administrative role (REQ-1349): not declared.
         "roles": [
             {
                 "id": role,
                 "description": "Apollo subgraph e2e role.",
                 "capabilities": ["query_development"],
-                "domain_access": ["empty"] if role == _BARE else ["*"],
+                "domain_access": ["*"],
             }
-            for role in (*_ROLES, _BARE)
+            for role in _ROLES
         ],
         "sources": [
             {
