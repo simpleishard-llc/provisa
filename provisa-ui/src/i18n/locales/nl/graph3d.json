@@ -167,6 +167,7 @@
     "section_other": "Overig",
     "refersTo": "VERWIJST NAAR",
     "sourceTable": "Bron",
-    "sourcesUnread": "Tabellen die een entiteit voeden, worden niet onderscheiden van tabellen die ernaar verwijzen: {{error}}"
+    "sourcesUnread": "Tabellen die een entiteit voeden, worden niet onderscheiden van tabellen die ernaar verwijzen: {{error}}",
+    "sourcesHidden": "Sommige bronnen van de entiteit staan in domeinen die u niet kunt lezen. Een tabel die er een van kan zijn, is niet gemarkeerd."
   }
 }

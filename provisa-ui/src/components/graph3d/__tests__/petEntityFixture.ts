@@ -13,10 +13,17 @@
 // vets feeds the entity vet; visits only refers to both; clinics is reached by a plain term alone.
 
 import type { EntitySource } from "../../../api/entities";
-import type { GraphData } from "../graphModel";
+import type { GraphData, GraphNode } from "../graphModel";
 
-const table = (id: number, label: string) =>
-  ({ id: `t:${id}`, type: "table", label, registered: label, stored: true }) as const;
+const table = (id: number, label: string): GraphNode => ({
+  id: `t:${id}`,
+  type: "table",
+  label,
+  registered: label,
+  stored: true,
+  domains: ["pets"],
+  info: { source: "petstore" },
+});
 const column = (t: number, name: string) =>
   ({ id: `c:${t}:${name}`, type: "column", label: name, parent: `t:${t}` }) as const;
 const has = (t: number, name: string) =>
@@ -72,6 +79,19 @@ export const PETS: GraphData = {
   ],
 };
 
+/** The same with the product that holds pets, here a view, and visits, by the Product map's rules. */
+export const PET_PRODUCT: GraphData = {
+  nodes: [
+    ...PETS.nodes.map((n) => (n.id === "t:10" ? { ...n, view: "pet_store.pets" } : n)),
+    { id: "p:9", type: "product", label: "Pet care", domains: ["pets"] },
+  ],
+  edges: [
+    ...PETS.edges,
+    { id: "m:10", a: "p:9", b: "t:10", kind: "member" },
+    { id: "m:20", a: "p:9", b: "t:20", kind: "member" },
+  ],
+};
+
 const source = (
   table_id: number,
   column_name: string,
@@ -98,6 +118,7 @@ export const ENTITIES = [
       source(10, "name", 1, "name"),
       source(10, "breed", 3, "attribute"),
     ],
+    hidden_sources: 0,
   },
-  { term_id: 2, sources: [source(11, "license", 2, "identifier")] },
+  { term_id: 2, sources: [source(11, "license", 2, "identifier")], hidden_sources: 0 },
 ];

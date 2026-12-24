@@ -12992,5 +12992,6 @@
   "it/graph3d.json::graph3d.sourcesUnread": "Tables that feed an entity are not told apart from tables that refer to it: {{error}}",
   "it/provisaGraph.json::provisaGraph.standing.source": "Source of the entity",
   "it/provisaGraph.json::provisaGraph.standing.reference": "Refers to the entity",
-  "it/groundingRoles.json::groundingRoles.role.locator": "Identity relationship"
+  "it/groundingRoles.json::groundingRoles.role.locator": "Identity relationship",
+  "it/graph3d.json::graph3d.sourcesHidden": "Some of the entity’s sources are in domains you cannot read. A table that may be one of them is not marked."
 }

@@ -823,9 +823,12 @@ export function GraphExplorer({
     />
   );
 
-  const sourcesNote = sourcesError !== null && (
-    <Text size="xs" c="orange" role="status" data-testid={`${testId}-sources-error`}>
-      {t("graph3d.sourcesUnread", { error: sourcesError })}
+  const sourcesHidden = drawn.nodes.some((n) => (sources?.get(n.id)?.hidden ?? 0) > 0);
+  const sourcesNote = (sourcesError !== null || sourcesHidden) && (
+    <Text size="xs" c="orange" role="status" data-testid={`${testId}-sources-note`}>
+      {sourcesError !== null
+        ? t("graph3d.sourcesUnread", { error: sourcesError })
+        : t("graph3d.sourcesHidden")}
     </Text>
   );
 

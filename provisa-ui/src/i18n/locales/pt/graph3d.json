@@ -170,6 +170,7 @@
     "section_other": "Outras",
     "refersTo": "FAZ REFERÊNCIA A",
     "sourceTable": "Fonte",
-    "sourcesUnread": "As tabelas que alimentam uma entidade não são distinguidas das que fazem referência a ela: {{error}}"
+    "sourcesUnread": "As tabelas que alimentam uma entidade não são distinguidas das que fazem referência a ela: {{error}}",
+    "sourcesHidden": "Algumas fontes da entidade estão em domínios que você não pode ler. Uma tabela que pode ser uma delas não é marcada."
   }
 }

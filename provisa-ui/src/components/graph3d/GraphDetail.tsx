@@ -120,7 +120,7 @@ export function GraphDetail({
   const isHere = useIsHere();
   // REQ-2459 (amended 2026-12-24): an entity's columns are listed in two groups, its sources, each
   // by its role, then what refers to it; everything else it joins comes before them.
-  const own = node ? sources?.get(node.id) : undefined;
+  const own = node ? sources?.get(node.id)?.named : undefined;
   const joined: Connection[] = [];
   const feeding: Connection[] = [];
   const referring: Connection[] = [];

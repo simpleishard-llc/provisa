@@ -167,6 +167,7 @@
     "section_other": "其他",
     "refersTo": "引用",
     "sourceTable": "来源",
-    "sourcesUnread": "无法区分为实体提供数据的表与引用该实体的表：{{error}}"
+    "sourcesUnread": "无法区分为实体提供数据的表与引用该实体的表：{{error}}",
+    "sourcesHidden": "该实体的部分来源位于您无权读取的域中。可能属于这些来源的表未作标记。"
   }
 }

@@ -167,6 +167,7 @@
     "section_other": "Sonstige",
     "refersTo": "VERWEIST AUF",
     "sourceTable": "Quelle",
-    "sourcesUnread": "Tabellen, die eine Entität speisen, werden nicht von Tabellen unterschieden, die auf sie verweisen: {{error}}"
+    "sourcesUnread": "Tabellen, die eine Entität speisen, werden nicht von Tabellen unterschieden, die auf sie verweisen: {{error}}",
+    "sourcesHidden": "Einige Quellen der Entität liegen in Domänen, die Sie nicht lesen können. Eine Tabelle, die eine davon sein könnte, ist nicht markiert."
   }
 }

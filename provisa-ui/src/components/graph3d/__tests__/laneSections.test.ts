@@ -102,8 +102,22 @@ describe("what a table is to an entity", () => {
   });
 
   it("is never guessed from a name: a table no source names only refers", () => {
-    const d = diagram(true, ["term:1"], sourcesByEntity([{ term_id: 1, sources: [] }]));
+    const d = diagram(
+      true,
+      ["term:1"],
+      sourcesByEntity([{ term_id: 1, sources: [], hidden_sources: 0 }]),
+    );
     expect(d.section.get("t:10")).toBe("reference");
+  });
+
+  it("is not told of a table that may be a source the reader is not shown", () => {
+    const hidden = ENTITIES.map((e) => (e.term_id === 1 ? { ...e, hidden_sources: 1 } : e));
+    const pet = diagram(true, ["term:1"], sourcesByEntity(hidden));
+    expect(pet.section.get("t:10")).toBe("source");
+    expect(pet.section.get("t:20")).toBe("other");
+    expect(standingsDrawn(spec(pet))).toEqual(["source"]);
+    // visits refers to the vet for certain, and may still feed the pet: it is not called a reference.
+    expect(diagram(false, [], sourcesByEntity(hidden)).section.get("t:20")).toBe("other");
   });
 
   it("is not told while the sources are not read", () => {

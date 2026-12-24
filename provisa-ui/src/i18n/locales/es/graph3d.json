@@ -170,6 +170,7 @@
     "section_other": "Otras",
     "refersTo": "HACE REFERENCIA A",
     "sourceTable": "Origen",
-    "sourcesUnread": "Las tablas que alimentan una entidad no se distinguen de las que hacen referencia a ella: {{error}}"
+    "sourcesUnread": "Las tablas que alimentan una entidad no se distinguen de las que hacen referencia a ella: {{error}}",
+    "sourcesHidden": "Algunos orígenes de la entidad están en dominios que no puede leer. Una tabla que podría ser uno de ellos no se marca."
   }
 }

@@ -167,6 +167,7 @@
     "section_other": "其他",
     "refersTo": "參照",
     "sourceTable": "來源",
-    "sourcesUnread": "無法區分為實體提供資料的資料表與參照該實體的資料表：{{error}}"
+    "sourcesUnread": "無法區分為實體提供資料的資料表與參照該實體的資料表：{{error}}",
+    "sourcesHidden": "該實體的部分來源位於您無權讀取的網域中。可能屬於這些來源的資料表未作標記。"
   }
 }

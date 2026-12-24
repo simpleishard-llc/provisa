@@ -170,6 +170,7 @@
     "section_other": "Autres",
     "refersTo": "FAIT RÉFÉRENCE À",
     "sourceTable": "Source",
-    "sourcesUnread": "Les tables qui alimentent une entité ne sont pas distinguées de celles qui y font référence : {{error}}"
+    "sourcesUnread": "Les tables qui alimentent une entité ne sont pas distinguées de celles qui y font référence : {{error}}",
+    "sourcesHidden": "Certaines sources de l’entité se trouvent dans des domaines que vous ne pouvez pas lire. Une table qui pourrait en être une n’est pas marquée."
   }
 }
