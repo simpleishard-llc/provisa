@@ -385,10 +385,10 @@ def _resolve_all(store: Any) -> None:
         _resolve_case(case, store)
 
 
-#: The statements every case's resolution sends.
+#: The statements every case's resolution sends: no key is given, and no source row is gone.
 TREE_STATEMENTS = (
     sum(len(BUILT[k]) for k in BUILT if not k.endswith(("/step", "/changed", "/advance")))
-    + len(CASES) * (-2 * GIVEN)
+    - len(CASES) * (2 * GIVEN + 1)
     + len(CASES) * 6 * len(BUILT["plain/step"] + BUILT["plain/changed"] + BUILT["plain/advance"])
 )
 
