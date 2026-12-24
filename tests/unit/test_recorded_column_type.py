@@ -227,7 +227,7 @@ async def test_a_first_check_before_the_sources_driver_is_up_records_nothing(pla
     assert _refused(worker) == {"amount": "numeric(12,4)"}
 
 
-async def test_the_first_record_is_no_edit_of_the_table_and_no_reason_to_build(plane) -> None:
+async def test_the_first_record_is_no_edit_of_the_table_and_is_made_once(plane) -> None:
     async def version() -> tuple[int, int]:
         from sqlalchemy import select
 
@@ -241,9 +241,15 @@ async def test_the_first_record_is_no_edit_of_the_table_and_no_reason_to_build(p
 
     table_id, read_at = await version()
     build = (await config_stamp.read(plane.db))[config_stamp.BUILD]
-    await plane.check(await plane.worker())
+    worker = await plane.worker()
+    await plane.check(worker)
     assert await plane.recorded()
-    assert (await config_stamp.read(plane.db))[config_stamp.BUILD] == build
+    # Every worker's model takes it up; the check of the build that does writes nothing more.
+    recorded = (await config_stamp.read(plane.db))[config_stamp.BUILD]
+    assert recorded > build
+    await plane.build(worker)
+    await plane.check(worker)
+    assert (await config_stamp.read(plane.db))[config_stamp.BUILD] == recorded
     async with plane.db.acquire() as conn:
         await require_current(conn, TABLE, table_id, read_at)
 

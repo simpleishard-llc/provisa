@@ -200,9 +200,6 @@ LATER_ONLY: dict[str, str] = {"environments": "expires_at"}
 # REQ-2219); its status is read from the store by the admin surfaces, the catalog exports and the
 # meta view.
 NOT_READ_BY_THE_BUILD: dict[str, tuple[str, ...]] = {
-    # REQ-2320: written alone only where none was recorded, by a drift check, which reads what is
-    # recorded from the store. A save, which may clear a drift, writes the whole row.
-    "table_columns": ("listed_type", "listed_by"),
     # REQ-2282: the build reads a found edge's target alone (its kind and key).
     "entity_text_edges": (
         "score",
