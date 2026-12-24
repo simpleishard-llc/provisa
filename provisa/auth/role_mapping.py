@@ -12,7 +12,12 @@
 
 from __future__ import annotations
 
-from provisa.auth.models import AuthIdentity, RoleAssignment
+from provisa.auth.models import (
+    DIRECTORY_GROUPS_CLAIM,
+    GROUPS_CLAIM,
+    AuthIdentity,
+    RoleAssignment,
+)
 
 # Requirements: REQ-120, REQ-551
 
@@ -27,13 +32,23 @@ def resolve_role(  # REQ-120, REQ-551
     Rule types:
       - exact: claim == value
       - contains: value in claim_list
+
+    REQ-2440: a directory's groups are listed for a ``contains`` rule on ``groups`` whatever the
+    token's own ``groups`` claim is; an ``exact`` rule reads the token's claim alone.
     """
+    beside = (
+        identity.raw_claims.get(DIRECTORY_GROUPS_CLAIM, ())
+        if identity.before_directory is not None
+        else ()
+    )
     for rule in mapping_rules:
         rule_type = rule.get("type", "exact")
         claim_key = rule["claim"]
         expected = rule["value"]
         role_id = rule["role"]
 
+        if rule_type == "contains" and claim_key == GROUPS_CLAIM and expected in beside:
+            return role_id
         claim_value = identity.raw_claims.get(claim_key)
         if claim_value is None:
             continue

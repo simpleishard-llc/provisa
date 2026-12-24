@@ -88,7 +88,18 @@ class AuthIdentity:  # REQ-120
     # its claims; None where none was asked. What a later answer is joined to, so a group taken
     # away in the directory is gone from it.
     before_directory: AuthIdentity | None = field(default=None, repr=False)
+    # REQ-2404: ``time.monotonic()`` when the directory was asked for the groups joined. An open
+    # connection counts its 5 seconds from here, not from its sign-in (provisa.auth.standing).
+    directory_asked_at: float | None = field(default=None, compare=False, repr=False)
 
+
+#: The claim a directory's groups are read as: the one the LDAP sign-in gives its own.
+GROUPS_CLAIM = "groups"
+
+#: REQ-2440: where a directory's groups stand when the token's own groups claim is not a list: that
+#: claim stays what the token said. Only the lookup writes it; a token's claim of this name is
+#: dropped, and it is read as groups only of an identity a directory was asked for.
+DIRECTORY_GROUPS_CLAIM = "provisa_directory_groups"
 
 #: REQ-2404: ``proven_until`` of a credential with no end of its own.
 NO_END = 2**62
@@ -168,7 +179,11 @@ class AuthProvider(ABC):  # REQ-120
         now = identity.before_directory or identity
         if self.rereads:
             now = await self.reread(now)
-        return now if self.directory is None else await self.directory.applied(now, ask_again=True)
+        # The directory is asked of an identity provider's subject, as at sign-in: the break-glass
+        # account is no one's entry in it.
+        if self.directory is None or now.credential != "idp":
+            return now
+        return await self.directory.applied(now, ask_again=True)
 
     @abstractmethod
     async def validate_token(self, token: str) -> AuthIdentity:  # REQ-486

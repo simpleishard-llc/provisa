@@ -28,10 +28,16 @@ that holds the rest::
       role_mapping:
         - {type: contains, claim: groups, value: fraud-analysts, role: analyst}
 
-The groups found join the token's own ``groups`` claim, and from there on nothing tells them
-apart: ``role_mapping`` reads them (provisa/auth/role_mapping.py), and a group named
+The subject is the person the directory's entry names only where the entry's own value of the
+attribute ``user_filter`` compares is the subject exactly: a directory compares names without regard
+to case, spacing or Unicode form, and an identity provider's subjects differ by them.
+
+The groups found join the list in the token's own ``groups`` claim, and from there on nothing tells
+them apart: ``role_mapping`` reads them (provisa/auth/role_mapping.py), and a group named
 ``provisa:<role>:<kind>:<identifier>`` is an entry of an entitlement list
-(provisa/entitlements/lists.py). A group no rule maps gives no role, whatever its name.
+(provisa/entitlements/lists.py). A ``groups`` claim that is not a list stays what the token said,
+for every rule and for the session attribute it is, and the directory's groups are read beside it.
+A group no rule maps gives no role, whatever its name.
 
 A directory that cannot be asked raises ``DirectoryUnreachable``, and each transport refuses the
 request by name: what the person holds is unknown, so no default role stands in for it. It says so
@@ -50,12 +56,15 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from provisa.auth.ldap_directory import LdapDirectory, LdapSearchSettings
-from provisa.auth.models import DIRECTORY_NOT_ASKED, AuthIdentity, DirectoryUnreachable
+from provisa.auth.models import (
+    DIRECTORY_GROUPS_CLAIM,
+    DIRECTORY_NOT_ASKED,
+    GROUPS_CLAIM,
+    AuthIdentity,
+    DirectoryUnreachable,
+)
 
 log = logging.getLogger(__name__)
-
-#: The claim the groups join: the one the LDAP sign-in gives its own.
-GROUPS_CLAIM = "groups"
 
 #: How long an answer holds: an access change holds within 5 seconds (REQ-2404).
 CACHE_SECONDS = 5.0
@@ -76,6 +85,11 @@ class DirectoryLdapSettings(LdapSearchSettings):
             raise ValueError(
                 f"{self.block} needs group_base_dn, group_filter and group_name_attribute: "
                 "the groups are what it is asked for"
+            )
+        if not self.compared:
+            raise ValueError(
+                f"{self.block}.user_filter must compare an attribute with {{username}} whole, as "
+                "in (uid={username}): the entry's own value is held to the token's subject"
             )
 
 
@@ -117,6 +131,7 @@ class DirectoryLookup:
             raw_claims=_joined(identity.raw_claims, answer.groups),
             proven_until=proven,
             before_directory=identity,
+            directory_asked_at=answer.ends - CACHE_SECONDS,
         )
 
     def _kept(self, subject: str) -> _Answer | None:
@@ -136,12 +151,16 @@ class DirectoryLookup:
 
 
 def _joined(claims: dict, groups: tuple[str, ...]) -> dict:
-    """``claims`` with ``groups`` beside those its own groups claim lists."""
+    """``claims`` with ``groups`` among those its own groups claim lists; beside it, under
+    :data:`DIRECTORY_GROUPS_CLAIM`, where that claim is not a list."""
+    said = {name: value for name, value in claims.items() if name != DIRECTORY_GROUPS_CLAIM}
     if not groups:
-        return claims
-    own = claims.get(GROUPS_CLAIM)
-    held = [] if own is None else own if isinstance(own, list) else [own]
-    return {**claims, GROUPS_CLAIM: [*held, *(g for g in groups if g not in held)]}
+        return said
+    own = said.get(GROUPS_CLAIM)
+    if own is not None and not isinstance(own, list):
+        return {**said, DIRECTORY_GROUPS_CLAIM: list(groups)}
+    held = own or []
+    return {**said, GROUPS_CLAIM: [*held, *(g for g in groups if g not in held)]}
 
 
 @lru_cache(maxsize=4)

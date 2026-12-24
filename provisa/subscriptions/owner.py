@@ -22,7 +22,12 @@ identity was signed in with are not read again by ``held_assignments``, so the s
 (``AuthProvider.rereads``: basic, simple, LDAP, Firebase) is asked; one that cannot (OAuth/OIDC,
 Keycloak, SAML: a signed token or assertion, with no back channel to ask again) is trusted only
 until the sign-in's token expires, and then the sink or stream ends. The groups a directory holds
-for its subject (``auth.directory``, REQ-2440) are asked for again meanwhile.
+for its subject (``auth.directory``, REQ-2440) are asked for again meanwhile, wherever the roles are
+held.
+
+What is asked again may name other entitlement lists than the request carried (REQ-2219). The reads
+of a sink or stream are made as its :class:`ReadsAs`, which the same check brings up to date: the
+next read is narrowed by the lists held now.
 """
 
 # Requirements: REQ-812, REQ-2440
@@ -31,9 +36,13 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from typing import Any, TypeVar
+
+from provisa.entitlements.lists import idp_lists_hash, parse_idp_entitlements
+from provisa.entitlements.runtime import bound_request, bound_request_scope
 
 # How long a sink or stream may run on a role check: the most a removed role is outlived by.
 RECHECK = 30.0
@@ -108,8 +117,31 @@ def owner_of(raw_request: Any, state: Any, role_id: str) -> Owner:
     )
 
 
-async def holds(state: Any, owner: Owner) -> bool:
-    """Whether ``owner`` still holds every role it acts as."""
+class ReadsAs:  # REQ-2219, REQ-2440
+    """The person bound to the request that starts a sink or stream, whose entitlement lists narrow
+    each of its reads. Held rather than left to the context: a read waiting for changes runs in the
+    context of when it began, which the check cannot reach."""
+
+    def __init__(self) -> None:
+        self._person = bound_request()
+
+    def now(self, identity: Any) -> None:
+        """The lists are ``identity``'s from the next read on."""
+        if self._person is None:
+            return
+        lists = parse_idp_entitlements(identity.raw_claims, identity.entitlements_claim)
+        self._person = replace(self._person, idp=lists, idp_hash=idp_lists_hash(lists))
+
+    @contextmanager
+    def scope(self) -> Iterator[None]:
+        """Bind the person for one read."""
+        with bound_request_scope(self._person):
+            yield
+
+
+async def holds(state: Any, owner: Owner, reads: ReadsAs | None = None) -> bool:
+    """Whether ``owner`` still holds every role it acts as; ``reads`` is narrowed by the lists the
+    sign-in names now, where it was asked again."""
     from provisa.auth.bearer import auth_active
 
     if not auth_active(state, "subscriptions"):
@@ -120,14 +152,25 @@ async def holds(state: Any, owner: Owner) -> bool:
     from provisa.core.assignments_source import CLAIMS
 
     identity = owner.identity
-    # The default is held_assignments' own: the source every sign-in's roles are read from.
-    if (
-        state.auth_config.get("assignments_source", CLAIMS) == CLAIMS
-        and token_scopes(identity) is None
-    ):
-        identity = await _sign_in_now(state, owner)
+    if token_scopes(identity) is None:
+        # The default is held_assignments' own: the source every sign-in's roles are read from.
+        if state.auth_config.get("assignments_source", CLAIMS) == CLAIMS:
+            identity = await _sign_in_now(state, owner)
+        elif identity.before_directory is not None:
+            # REQ-2440: the control plane holds the roles, and the directory the lists.
+            identity = await _provider(state).ask_again(identity)
     held = {a.role_id for a in await held_assignments(state, identity, owner.org_id)}
-    return set(owner.roles) <= held
+    if not set(owner.roles) <= held:
+        return False
+    if reads is not None and identity is not owner.identity:
+        reads.now(identity)
+    return True
+
+
+def _provider(state: Any) -> Any:
+    from provisa.auth.wiring import build_auth_provider
+
+    return build_auth_provider(state.auth_config, admin_pool=getattr(state, "admin_db", None))
 
 
 async def _sign_in_now(state: Any, owner: Owner) -> Any:
@@ -145,9 +188,7 @@ async def _sign_in_now(state: Any, owner: Owner) -> Any:
         if configured is None or configured["username"] != identity.user_id:
             raise OwnerRoleLost(owner.roles)
         return identity
-    from provisa.auth.wiring import build_auth_provider
-
-    provider = build_auth_provider(state.auth_config, admin_pool=getattr(state, "admin_db", None))
+    provider = _provider(state)
     if provider.rereads:
         try:
             return await provider.ask_again(identity)
@@ -162,10 +203,11 @@ async def _sign_in_now(state: Any, owner: Owner) -> Any:
     return identity
 
 
-async def ensure_held(state: Any, owner: Owner) -> None:
+async def ensure_held(state: Any, owner: Owner, reads: ReadsAs | None = None) -> None:
     """Raise :class:`OwnerRoleLost` unless ``owner`` still holds every role it acts as, or
-    :class:`OwnerSignInExpired` once a sign-in that cannot be read again has expired."""
-    if not await holds(state, owner):
+    :class:`OwnerSignInExpired` once a sign-in that cannot be read again has expired. ``reads`` as
+    for :func:`holds`."""
+    if not await holds(state, owner, reads):
         raise OwnerRoleLost(owner.roles)
 
 

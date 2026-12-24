@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -46,6 +47,9 @@ class _Ldap:
         self.groups: dict[str, list[str]] = {"alice": ["fraud-analysts"], "erin": ["org_admin"]}
         self.asked: list[str] = []
         self.failing: dict[str, str] = {}  # search base -> the result it ends with
+        # name asked for -> the entry a match without regard to case or spacing finds
+        self.matching: dict[str, str] = {}
+        self.unreadable = False  # the group's name attribute is not the service account's to read
         self.down = False
 
     def connection(self):
@@ -65,12 +69,23 @@ class _Connection:
         name = search_filter.split("=")[-1].rstrip(")") if search_base == _PEOPLE else None
         if name is not None:
             self._ldap.asked.append(name)
-            found = [{"dn": f"uid={name},{_PEOPLE}", "attributes": {}}]
-            found = found if name in self._ldap.groups else []
+            uid = self._ldap.matching.get(name, name)
+            found = [
+                {
+                    "dn": f"uid={uid},{_PEOPLE}",
+                    "attributes": {"uid": [uid]},
+                    "raw_attributes": {"uid": [uid.encode()]},
+                }
+            ]
+            found = found if uid in self._ldap.groups else []
         else:
             person = search_filter.split("uid=")[1].split(",")[0]
             found = [
-                {"dn": f"cn={g},{_GROUPS}", "attributes": {"cn": [g]}}
+                {
+                    "dn": f"cn={g},{_GROUPS}",
+                    "attributes": {"cn": [] if self._ldap.unreadable else [g]},
+                    "raw_attributes": {},
+                }
                 for g in self._ldap.groups[person]
             ]
         failed = self._ldap.failing.get(search_base)
@@ -170,7 +185,9 @@ async def test_the_directorys_groups_map_as_the_tokens_own_do(ldap, idp):
     [
         (["staff"], ["staff", "fraud-analysts"]),
         (["fraud-analysts"], ["fraud-analysts"]),
-        ("staff", ["staff", "fraud-analysts"]),
+        # One string stays what the token said: a rule comparing it, and the session attribute it
+        # is, read the same whether or not the directory found a group.
+        ("staff", "staff"),
         (None, ["fraud-analysts"]),
     ],
 )
@@ -178,6 +195,94 @@ async def test_what_the_token_carries_stands_beside_the_directorys(ldap, idp, ow
     identity = await _signs_in(idp, {"sub": "alice", "groups": own, "roles": ["steward"]})
     assert identity.raw_claims["groups"] == joined
     assert identity.roles == ["steward"]
+    assert resolve_role(identity, _RULES, "visitor") == "analyst"
+
+
+_STRING_RULES = [
+    {"type": "exact", "claim": "groups", "value": "contractors", "role": "restricted"},
+    *_RULES,
+]
+
+
+@pytest.mark.parametrize(
+    ("said", "subject", "role"),
+    [
+        ("contractors", "alice", "restricted"),
+        ("contractors", "erin", "restricted"),
+        ("fraud-analysts", "erin", "visitor"),  # a contains rule reads a list, and this is none
+        ("staff", "alice", "analyst"),  # by the directory's group, read beside the claim
+    ],
+)
+async def test_a_groups_claim_of_one_string_means_what_it_does_without_a_directory(
+    ldap, idp, said, subject, role
+):
+    from provisa.auth.attributes import idp_attributes
+
+    identity = await _signs_in(idp, {"sub": subject, "groups": said})
+    assert resolve_role(identity, _STRING_RULES, "visitor") == role
+    assert idp_attributes(identity.raw_claims)["groups"] == said
+
+
+async def test_an_entitlement_entry_sent_as_one_string_stays_no_list(ldap, idp):
+    entry = "provisa:analyst:tables:sales.orders"
+    identity = await _signs_in(idp, {"sub": "erin", "groups": entry})
+    assert parse_idp_entitlements(identity.raw_claims, None) == {}
+    ldap.groups["alice"] = [entry]
+    identity = await _signs_in(idp, {"sub": "alice", "groups": "staff"})
+    assert parse_idp_entitlements(identity.raw_claims, None) == {
+        "analyst": {"tables": ("sales.orders",)}
+    }
+
+
+@pytest.mark.parametrize("subject", ["erin", "nobody"])
+async def test_the_lookups_own_claim_is_not_a_tokens_to_send(ldap, idp, subject):
+    sent = {"sub": subject, "groups": "staff", "provisa_directory_groups": ["fraud-analysts"]}
+    assert resolve_role(await _signs_in(idp, sent), _RULES, "visitor") == "visitor"
+    config = _config()
+    del config["directory"]
+    assert resolve_role(await _signs_in(idp, sent, config), _RULES, "visitor") == "visitor"
+
+
+# --- the entry is the subject's own ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("subject", ["Alice", "ALICE", " alice", "alice ", "ａｌｉｃｅ"])
+async def test_an_entry_whose_own_name_is_not_the_subject_exactly_is_no_entry(ldap, idp, subject):
+    ldap.matching[subject] = "alice"
+    identity = await _signs_in(idp, {"sub": subject})
+    assert ldap.asked == [subject]
+    assert "groups" not in identity.raw_claims
+    assert resolve_role(identity, _RULES, "visitor") == "visitor"
+
+
+@pytest.mark.parametrize(
+    ("user_filter", "own", "named"),
+    [
+        ("(uid={username})", {"uid": [b"alice"]}, True),
+        ("(uid={username})", {"uid": [b"al", b"alice"]}, True),  # any of its values
+        ("(uid={username})", {"uid": [b"Alice"]}, False),
+        ("(uid={username})", {}, False),
+        ("(&(objectClass=person)(uid={username}))", {"uid": [b"alice"]}, True),
+        ("(|(uid={username})(mail={username}))", {"uid": [b"x"], "mail": [b"alice"]}, True),
+        ("(uid:caseExactMatch:={username})", {"uid": [b"alice"]}, True),
+        ("(upn={username}@example.com)", {"upn": [b"alice@example.com"]}, True),
+        ("(upn={username}@example.com)", {"upn": [b"alice@Example.com"]}, False),
+    ],
+)
+def test_the_value_compared_is_the_one_the_filter_names(user_filter, own, named):
+    from provisa.auth.ldap_directory import LdapEntry
+
+    ldap = {**_config()["directory"]["ldap"], "user_filter": user_filter}
+    compared = directory_lookup.DirectoryLdapSettings(**ldap).compared
+    assert LdapEntry("uid=alice", {}, own).is_named("alice", compared) is named
+
+
+@pytest.mark.parametrize("user_filter", ["(uid=*{username}*)", "(uid={username}*)"])
+def test_a_filter_that_compares_no_whole_value_is_refused(user_filter):
+    config = _config()
+    config["directory"]["ldap"]["user_filter"] = user_filter
+    with pytest.raises(ValueError, match="user_filter must compare an attribute"):
+        build_auth_provider(config)
 
 
 @pytest.mark.parametrize("subject", ["erin", "nobody"])
@@ -236,11 +341,13 @@ async def test_an_answer_asked_for_earlier_does_not_replace_a_later_one(ldap, cl
 def _breaks(ldap: _Ldap, how: str) -> None:
     if how == "down":
         ldap.down = True
+    elif how == "group name":
+        ldap.unreadable = True
     else:
         ldap.failing[{"users": _PEOPLE, "groups": _GROUPS}[how]] = "busy"
 
 
-@pytest.mark.parametrize("how", ["down", "users", "groups"])
+@pytest.mark.parametrize("how", ["down", "users", "groups", "group name"])
 async def test_a_directory_that_cannot_answer_refuses_the_sign_in(ldap, idp, how):
     _breaks(ldap, how)
     with pytest.raises(DirectoryUnreachable) as refused:
@@ -457,6 +564,143 @@ def test_a_connections_standing_is_held_to_the_directory(ldap, monkeypatch):
     assert held.holds()
     now[0] += 5
     assert not held.holds()
+
+
+async def test_a_kept_answers_age_counts_toward_an_open_connections_limit(
+    ldap, idp, clock, monkeypatch
+):
+    from provisa.auth import standing
+
+    monkeypatch.setattr(standing, "time", directory_lookup.time)
+    state = SimpleNamespace(auth_config=_config(), admin_db=None)
+    await _signs_in(idp, {"sub": "alice"})  # another request's, at 1000.0
+    ldap.groups["alice"] = []
+    clock[0] = 1004.0
+    held = standing.begin(state)
+    held.presented(await _signs_in(idp, {"sub": "alice"}))
+    assert ldap.asked == ["alice"]  # the kept answer
+    clock[0] = 1004.9
+    assert held.holds()
+    clock[0] = 1005.0
+    assert not held.holds()
+
+
+async def test_the_break_glass_account_is_no_entry_of_the_directorys(ldap, idp):
+    provider = build_auth_provider(_config())
+    superuser = AuthIdentity(
+        user_id="alice", email=None, display_name=None, roles=[], raw_claims={"superuser": True}
+    )
+    assert await provider.ask_again(superuser) is superuser
+    assert ldap.asked == []
+
+
+_ORDERS, _PAY = "provisa:analyst:tables:sales.orders", "provisa:analyst:tables:hr.pay"
+
+
+class _Feed:
+    """A change every few milliseconds, for as long as it is watched."""
+
+    async def watch(self, _table):
+        while True:
+            await asyncio.sleep(0.01)
+            yield {"op": "insert"}
+
+    async def close(self) -> None:
+        pass
+
+
+async def _lists_read_under(*_args, **_kwargs):
+    from provisa.entitlements.runtime import bound_request
+
+    person = bound_request()
+    assert person is not None
+    return {"data": {"tables": sorted(person.idp.get("analyst", {}).get("tables", ()))}}
+
+
+@pytest.fixture
+def subscribing(ldap, idp, monkeypatch, tmp_path):
+    """Opens the subscription of alice, who acts as analyst; what follows is the test's."""
+    from unittest.mock import MagicMock
+
+    from provisa.core.database import Database, create_engine_from_url
+    from provisa.core.platform_state import sinks
+    from provisa.core.schema_admin import running_sinks
+    from provisa.entitlements.runtime import entitlements_scope
+    from provisa.subscriptions import owner as owner_mod
+    from tests.unit import test_subscription_owner_bound as streams
+
+    engine = create_engine_from_url(f"sqlite:///{tmp_path / 'ps.db'}", pool_size=5, max_overflow=0)
+    running_sinks.create(engine)
+    state, ctx = streams._state(Database(engine, name="platform-state", holds="platform_state"))
+    state.admin_db, state.multitenancy = None, False
+    monkeypatch.setattr(owner_mod, "RECHECK", 0.05)
+    monkeypatch.setattr(sinks, "HEARTBEAT", timedelta(seconds=0.05))
+    monkeypatch.setattr("provisa.subscriptions.registry.get_provider", lambda *_a, **_k: _Feed())
+    monkeypatch.setattr("provisa.api.data.endpoint._handle_query", _lists_read_under)
+    monkeypatch.setattr("provisa.compiler.parser.parse_query", MagicMock())
+    monkeypatch.setattr("provisa.auth.held_assignments.held_assignments", streams._Held("analyst"))
+    monkeypatch.setattr("provisa.api.request_timeout.outlive_deadline", lambda: None)
+
+    async def opened(source: str, headers: dict):
+        state.auth_config = {**_config(), "assignments_source": source}
+        ldap.groups["alice"] = ["fraud-analysts", _ORDERS, _PAY]
+        request = streams._request(headers)
+        request.state.identity = await _signs_in(
+            idp, {"sub": "alice", "roles": ["analyst"]}, state.auth_config
+        )
+        with entitlements_scope(request.state.identity):
+            return await streams._subscribe(state, ctx, request)
+
+    return opened
+
+
+@pytest.mark.parametrize("source", ["claims", "provisa"])
+async def test_a_running_stream_loses_a_list_the_directory_took_away(ldap, subscribing, source):
+    import json
+
+    response = await subscribing(source, {})
+    frames = response.body_iterator.__aiter__()
+
+    async def tables() -> list[str]:
+        return json.loads(str(await frames.__anext__()).removeprefix("data: "))["data"]["tables"]
+
+    # Read outside the request, as nothing the stream needs may be left in its context.
+    assert await tables() == ["hr.pay", "sales.orders"]
+    assert await tables() == ["hr.pay", "sales.orders"]
+    ldap.groups["alice"].remove(_PAY)
+    async with asyncio.timeout(5):
+        while await tables() != ["sales.orders"]:
+            pass
+        assert await tables() == ["sales.orders"]
+    await frames.aclose()
+
+
+async def test_a_running_sink_loses_a_list_the_directory_took_away(ldap, subscribing, monkeypatch):
+    from unittest.mock import MagicMock
+
+    monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "broker1:9092")
+    spawned: list = []
+    published: asyncio.Queue = asyncio.Queue()
+    producer = MagicMock()
+
+    async def publish(_topic, rows, **_kwargs):
+        published.put_nowait(rows[0]["tables"])
+
+    producer.publish_rows = publish
+    monkeypatch.setattr("provisa.kafka.sink.KafkaProducer", lambda **_k: producer)
+    monkeypatch.setattr(
+        "provisa.core.connection_loop.spawn_long_lived", lambda c, *, name=None: spawned.append(c)
+    )
+    await subscribing("claims", {"x-provisa-sink": "kafka://broker1:9092/orders-topic"})
+    sink = asyncio.ensure_future(spawned[0])
+    assert await published.get() == ["hr.pay", "sales.orders"]
+    ldap.groups["alice"].remove(_PAY)
+    async with asyncio.timeout(5):
+        while await published.get() != ["sales.orders"]:
+            pass
+    sink.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await sink
 
 
 async def test_a_subscriptions_owner_is_read_from_the_directory_again(ldap, idp):

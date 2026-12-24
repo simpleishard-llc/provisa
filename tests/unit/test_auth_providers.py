@@ -787,7 +787,7 @@ async def test_an_ldap_service_account_that_cannot_bind_is_unreachable_not_a_ref
     provider = object.__new__(LdapAuthProvider)
     provider._settings = SimpleNamespace(bind_dn="cn=svc,dc=test", bind_password="x")
     provider._connect = lambda _dn, _password: SimpleNamespace(  # type: ignore[method-assign]
-        bound=False, result={"description": "invalidCredentials"}
+        bound=False, result={"description": "invalidCredentials"}, unbind=lambda: None
     )
     identity = AuthIdentity(
         user_id="ada", email=None, display_name=None, roles=[], raw_claims={"username": "ada"}

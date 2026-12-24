@@ -45,7 +45,9 @@ from provisa.auth.ldap_directory import (
     LdapDirectory,
     LdapEntry,
     LdapSearchSettings,
+    let_go,
     first_value,
+    within_budget,
 )
 from provisa.auth.models import AuthIdentity, AuthProvider, DirectoryUnreachable
 from provisa.auth.session_token import SessionTokens
@@ -103,7 +105,7 @@ class LdapAuthProvider(LdapDirectory, AuthProvider):  # REQ-1265
         return [a for a in (s.user_id_attribute, s.email_attribute, s.display_name_attribute) if a]
 
     def _signing_in(self, service: Connection, username: str) -> LdapEntry:
-        user = self._find_user(service, username)
+        user = self._find_user(service, username, self._user_attributes())
         if user is None:
             raise ValueError("Invalid credentials")
         return user
@@ -133,6 +135,9 @@ class LdapAuthProvider(LdapDirectory, AuthProvider):  # REQ-1265
         )
 
     def _authenticate_blocking(self, username: str, password: str) -> AuthIdentity:
+        return within_budget(lambda: self._authenticated(username, password))
+
+    def _authenticated(self, username: str, password: str) -> AuthIdentity:
         # RFC 4513 5.1.2: a bind with a DN and an empty password is an "unauthenticated bind",
         # which a directory may accept. It proves nothing about the user, so it never reaches one.
         if not username or not password:
@@ -145,18 +150,21 @@ class LdapAuthProvider(LdapDirectory, AuthProvider):  # REQ-1265
                 if not as_user.bound:
                     raise ValueError("Invalid credentials")
             finally:
-                as_user.unbind()
+                let_go(as_user)
             return self._identity(user, username, self._groups(service, user, username))
         finally:
-            service.unbind()
+            let_go(service)
 
     def _lookup_blocking(self, username: str) -> AuthIdentity:
+        return within_budget(lambda: self._looked_up(username))
+
+    def _looked_up(self, username: str) -> AuthIdentity:
         service = self._service_connection()
         try:
             user = self._signing_in(service, username)
             return self._identity(user, username, self._groups(service, user, username))
         finally:
-            service.unbind()
+            let_go(service)
 
     # -- the provider interface ---------------------------------------------------------------
 

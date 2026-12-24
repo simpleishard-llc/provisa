@@ -30,8 +30,8 @@ as each HTTP request does, each statement renews an idle expiry (REQ-1600): a se
 its environment.
 
 A statement already running finishes under the rights it began with. An account an outside directory
-holds (LDAP, Firebase), or whose groups one does (REQ-2440), moves no stamp here when it changes there: the directory is asked again
-(:func:`again`) by the first statement once 5 seconds have passed since it was last asked, the
+holds (LDAP, Firebase), or whose groups one does (REQ-2440), moves no stamp here when it changes
+there: the directory is asked again (:func:`again`) by the first statement once 5 seconds have passed since it was last asked, the
 5 seconds within which an access change holds. One it cannot be asked refuses the statement and
 keeps the connection, as a control plane that cannot be read does. What only an issuer's signed
 token says (OIDC, SAML) cannot be asked again; it holds until the token ends."""
@@ -117,6 +117,9 @@ class Standing:
     def presented(self, identity: AuthIdentity) -> None:
         """The credential the connection signed in with: called once it is checked."""
         self._credential_ends = identity.credential_ends
+        if identity.directory_asked_at is not None:
+            # REQ-2440: a kept answer has aged already, and its age counts toward the 5 seconds.
+            self._asked_at = min(self._asked_at, identity.directory_asked_at)
         # A personal access token is Provisa's own: its row is watched like any write here.
         self._asks_outside = self._outside and identity.credential != "pat"
 
