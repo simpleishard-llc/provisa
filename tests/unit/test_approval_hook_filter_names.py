@@ -122,6 +122,7 @@ async def test_a_source_with_no_schemas_reads_the_filters_table(
     predicate,  # noqa: F811
 ):
     """SQLite's statements name no schema, where a CTE would be read for the table."""
+    from provisa.core.source_indexes import SourceIndexes
     from provisa.transpiler.router import Route, RouteDecision
 
     async def _to_sqlite(exec_sql, *_args, **_named):
@@ -130,6 +131,7 @@ async def test_a_source_with_no_schemas_reads_the_filters_table(
 
     two.mod._optimize_and_route.side_effect = _to_sqlite
     two.state.source_types = {**two.state.source_types, "pg": "sqlite"}
+    two.state.source_indexes = SourceIndexes(declared={"pg": {}})  # REQ-1660: read, of no types
     _install(two.state, _Hook(additional_filter=predicate), (1,))
     assert _rows(await _PATHS[path](two, _SHADOWED[shadow]), schema="main") == [1]
 
