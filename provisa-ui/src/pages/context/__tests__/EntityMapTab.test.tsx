@@ -174,6 +174,13 @@ describe("finding a record", () => {
     await waitFor(() => expect(api.findHubRows).toHaveBeenCalledWith("company", ""));
   });
 
+  it("opens the map on the entity chosen in the box above it", async () => {
+    at("");
+    await userEvent.click(await screen.findByTestId("entity-instance-entity"));
+    await userEvent.click(await screen.findByRole("option", { name: "customer", hidden: true }));
+    expect(screen.getByTestId("entity-map-stub")).toHaveTextContent(/^customer$/);
+  });
+
   it("offers the search in the detail of the entity picked on the map, and opens the record", async () => {
     finds([ACME]);
     at("");

@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { Alert, Button, Group, Stack } from "@mantine/core";
@@ -27,8 +28,9 @@ const ROW = "row";
 
 /** REQ-2281 (amended 2026-12-03): the map tab, opened on the entity the address names (?focus=,
  * as an entity term's link in the ontology graph opens it), every entity otherwise. REQ-2450: an
- * entity picked on the map, or in the box above it, is searched for a record there and in its detail
- * on the map, and the record picked opens its record view in the map's place. It is the
+ * entity picked on the map, or in the box above it (which opens the map on it), has its detail beside
+ * the map, which searches it for a record as the box above does, and the record picked opens its
+ * record view in the map's place. It is the
  * Entities page's embedded work surface (REQ-2277 rule 1, lib/workSurfaces.ts): the ontology graph
  * flipped, so the page around it keeps the standard anatomy. */
 export function EntityMapTab() {
@@ -45,6 +47,7 @@ export function EntityMapTab() {
       return n;
     });
   const focus = params.get("focus");
+  const [asked, setAsked] = useState(0);
   const hubs = (graph?.hubs ?? []).filter((h) => inViewDomains(within, h.domains));
   const named = params.get(OF) ?? focus;
   const entity = hubs.some((h) => h.entity === named) ? named : null;
@@ -73,7 +76,10 @@ export function EntityMapTab() {
             clearable
             data={hubs.map((h) => h.entity)}
             value={entity}
-            onChange={(name) => change({ [OF]: name, [ROW]: null })}
+            onChange={(name) => {
+              change({ focus: name, [OF]: name, [ROW]: null });
+              setAsked((n) => n + 1);
+            }}
             data-testid="entity-instance-entity"
           />
           {entity !== null && (
@@ -110,6 +116,8 @@ export function EntityMapTab() {
       ) : (
         <EntityMap
           focus={focus}
+          entity={named}
+          asked={asked}
           onEntity={(name) => change({ [OF]: name })}
           recordsOf={(name) =>
             hubs.some((h) => h.entity === name) ? (

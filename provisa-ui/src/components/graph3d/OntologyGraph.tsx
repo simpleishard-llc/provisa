@@ -382,10 +382,16 @@ function useEntityRelationships() {
  * ``onEntity`` is told each entity picked on it, whose records the instance graph shows. */
 export function EntityMap({
   focus,
+  entity,
+  asked,
   onEntity,
   recordsOf,
 }: {
   focus: string | null;
+  /** The entity whose detail it opens with (REQ-2450), by its term's name; none for no detail. */
+  entity: string | null;
+  /** Counts the entities chosen outside the map, each opening it afresh. */
+  asked: number;
   onEntity: (name: string) => void;
   /** The search for a record of the entity picked, drawn in its detail (REQ-2450). */
   recordsOf: (name: string) => ReactNode;
@@ -405,10 +411,11 @@ export function EntityMap({
     return <ReadState read={{ all: null, error: problem, done: true }} testId="entity-map" />;
   if (read.error || all === null) return <ReadState read={read} testId="entity-map" />;
   if (links === null) return <ReadState read={{ ...read, done: false }} testId="entity-map" />;
-  const focused =
-    focus === null
+  const nodeOf = (name: string | null) =>
+    name === null
       ? null
-      : (all.nodes.find((n) => n.type === "term" && n.entity && n.label === focus)?.id ?? null);
+      : (all.nodes.find((n) => n.type === "term" && n.entity && n.label === name)?.id ?? null);
+  const focused = nodeOf(focus);
   return (
     <div
       data-testid="entity-map-view"
@@ -416,12 +423,13 @@ export function EntityMap({
     >
       <GraphExplorer
         // A new focus is a new opening: the graph opens on it.
-        key={focused ?? ""}
+        key={`${asked}:${focused ?? ""}`}
         data={drawn}
         query={{ ...query(all), catalog: catalog.options }}
         scope={scopeOf(WHOLE)}
         preset="ontology"
         focus={focused}
+        selected={nodeOf(entity)}
         depth={focused === null ? WHOLE.depth : TERM_GRAPH_DEPTH}
         settingsKey={ENTITY_MAP_SETTINGS}
         exportName="entities"

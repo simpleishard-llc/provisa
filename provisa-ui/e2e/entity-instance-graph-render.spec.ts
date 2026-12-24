@@ -228,6 +228,56 @@ function answer(query: string): Record<string, unknown>[] {
   throw new Error(`no answer for ${query}`);
 }
 
+interface TermRow {
+  id: number;
+  name: string;
+  entityKind?: string | null;
+  retired?: boolean;
+  deprecated?: boolean;
+}
+
+/** Two of the glossary's own terms read as the terms of the two entities, so the map draws them. */
+async function mapped(page: Page) {
+  const names = new Map<number, string>();
+  await page.route(
+    (url) => url.pathname === "/data/graphql",
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { data?: { _terms?: TermRow[] } };
+      const terms = body.data?._terms;
+      if (!Array.isArray(terms)) return route.fulfill({ response });
+      const live = terms.filter((t) => "entityKind" in t && !t.retired && !t.deprecated);
+      if (names.size === 0 && live.length > 1) {
+        names.set(live[0].id, "customer");
+        names.set(live[1].id, "company");
+      }
+      const read = terms.map((t) => {
+        const name = names.get(t.id);
+        if (name === undefined) return t;
+        return { ...t, name, ...("entityKind" in t ? { entityKind: "resolved" } : {}) };
+      });
+      await route.fulfill({ response, json: { ...body, data: { ...body.data, _terms: read } } });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === "/admin/entity-graph/stating",
+    (route) =>
+      route.fulfill({
+        json: {
+          hidden_count: 0,
+          relationships: [
+            {
+              edge_type: "WORKS_AT",
+              from_entity: "customer",
+              to_entity: "company",
+              hierarchical: false,
+            },
+          ],
+        },
+      }),
+  );
+}
+
 /** What the page reads of the two entities, their records and the reader's graph. */
 async function served(page: Page) {
   await page.route(
@@ -337,6 +387,7 @@ for (const width of [1280, 1900]) {
 
   test(`one record's graph is found from the map at ${width}px`, async ({ page }, testInfo) => {
     await served(page);
+    await mapped(page);
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/entities?tab=map");
     const shot = shooter(page, testInfo, width);
@@ -344,8 +395,12 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("entity-instance-entity").click();
     await page.getByRole("option", { name: "company" }).click();
     await expect(page.getByTestId("entity-instance-record")).toBeVisible();
+    // The map opens on the entity chosen, and its detail beside it searches for a record too.
+    const find = page.getByTestId("entity-map-side-panel").getByTestId("entity-map-record");
+    await expect(find).toBeVisible();
+    await page.waitForTimeout(1500);
     await shot("entity-map-search");
-    await page.getByTestId("entity-instance-record").fill("acme");
+    await find.fill("acme");
     await page.getByRole("option", { name: "Acme Manufacturing Holdings" }).click();
     const graph = page.getByTestId("entity-instances-graph");
     await expect(graph).toBeVisible();
@@ -354,5 +409,6 @@ for (const width of [1280, 1900]) {
     expect(box?.height, "the graph has room to read").toBeGreaterThan(400);
     await page.getByTestId("entity-instance-on-map").click();
     await expect(page.getByTestId("entity-map")).toBeVisible();
+    await expect(find).toBeVisible();
   });
 }

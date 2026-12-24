@@ -46,7 +46,15 @@ vi.mock("../GraphExplorer", () => ({
 import { EntityMap } from "../OntologyGraph";
 
 const show = () =>
-  render(<EntityMap focus={null} onEntity={() => undefined} recordsOf={() => null} />);
+  render(
+    <EntityMap
+      focus={null}
+      entity={null}
+      asked={0}
+      onEntity={() => undefined}
+      recordsOf={() => null}
+    />,
+  );
 
 beforeEach(() => vi.clearAllMocks());
 
