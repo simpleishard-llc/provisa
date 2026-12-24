@@ -355,7 +355,7 @@ def wired(monkeypatch):
         seen["completed"].append(given)
         return Completed("books", REALM)
 
-    async def resolved(entered: str) -> str:
+    async def resolved(kind_id: str, entered: str) -> str:
         seen["resolved"].append(entered)
         return {"${secret:qb_client_id}": CLIENT_ID}.get(entered, entered)
 
