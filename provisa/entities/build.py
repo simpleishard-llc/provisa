@@ -142,8 +142,8 @@ of the entity and the component's least node) and a source row by its locator
   the one holding its least node keeps its key, and each other part has its own identity's; a hub
   row whose least node changes has the new identity's key, and its old row is retired. A retired
   key is given to no other identity: only the same identity, returning, has it again.
-* A source row that is gone loses its row key at the refresh that finds it gone
-  (:meth:`Resolution.gone_rows`); one that returns is given a new one.
+* A source row that is gone keeps its row key, in the org's store and in the region's: one that
+  returns has it again, whichever regions refreshed in between.
 
 HUB AND VALUES. One hub table per entity, one row per resolved instance, refreshed in place: a key
 present is kept or added (first seen when added, last seen now), a key absent is retired and never
@@ -2346,27 +2346,6 @@ class Resolution:
             joins=[join(self._t(f"given_{HUB_KEYS.name}", "g"), _by(("g.place", "a.place")))],
             where=is_not_null(c("a.held")),
         )
-
-    def gone_rows(self) -> exp.Select:
-        """The locators the store holds a row key for whose source row no source the entity is
-        built from holds any more (REQ-2394): read before the stage tables are dropped."""
-        held = [self._t("raw")]
-        if self._suggests:
-            held.append(self._t(self.SUGGESTED_STAGE))
-        kept = [
-            not_(exists(query([num(1)], table_as(t, "r"), where=_by(("r.row_key", "k.locator")))))
-            for t in held
-        ]
-        return query(
-            [_as(c("k.locator"), ROW_KEYS.of)],
-            table_as(self._held(ROW_KEYS), "k"),
-            where=and_all(kept),
-            distinct=True,
-        )
-
-    def gone_rows_forgotten(self) -> exp.Delete:
-        """The store's row keys of :meth:`gone_rows` removed."""
-        return delete(self._held(ROW_KEYS), in_query(col(ROW_KEYS.of), self.gone_rows()))
 
     def cleared(self) -> list[exp.Expr]:
         """The stage tables dropped, once the links are in place."""

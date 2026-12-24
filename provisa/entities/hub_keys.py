@@ -16,9 +16,9 @@ key of: a hub row's identity (``build.identity_expr``), a source row's locator
 (``sql_tree.row_key_expr``). It is derived from no value and no secret. Kept once for the org: a hub
 is built in each region's own store, a store may be built again from nothing, a text scan runs
 beside a build, and a steward's exclusion names a hub row by its key in all of them, so each asks
-here. The first to ask for an identity's key gives it one; everyone after is answered that key. A
-hub row's key is never removed, and a source row's is once the row is gone (:func:`forget_rows`).
-None is given to a second identity.
+here. The first to ask for an identity's key gives it one; everyone after is answered that key. No
+key is removed, a gone source row's included, so one that returns has its key again in every region;
+none is given to a second identity.
 
 An identity and a locator are digests of values, so neither is in a statement, a parameter or an
 error raised here: they go to the store as COPY data, and a failure is raised as
@@ -239,38 +239,6 @@ async def settle(
     differing.sort()
     keys = pa.array([key for _, key in differing], pa.large_string())
     return call_function("replace_with_mask", [offered, pa.array(replaced), keys])
-
-
-async def forget_rows(conn: "Connection", entity: str, locators: "pa.Array") -> None:
-    """The keys of the source rows ``locators`` of ``entity`` removed: the rows are gone, and one
-    that returns is given a new key. Another store that still holds such a row's key offers it
-    (:func:`settle`)."""
-    import numpy as np
-    import pyarrow as pa
-
-    count = len(locators)
-    if not count:
-        return
-    table = entity_row_keys
-    named = np.frombuffer(_octets(locators.cast(pa.large_string())), "V16")
-    with _untold(entity):
-        async with conn.transaction():
-            schema = (await conn.execute_core(select(func.current_schema()))).scalar_one()
-            await conn.advisory_xact_lock(_lock(schema, ROW, entity))
-            gone = Table(
-                f"gone_rows_{uuid.uuid4().hex}",
-                MetaData(),
-                Column("locator", Uuid(as_uuid=False), nullable=False),
-                prefixes=["TEMPORARY"],
-                postgresql_on_commit="DROP",
-            )
-            await conn.execute_core(CreateTable(gone))
-            await conn.copy_binary(gone, ["locator"], _records(count, named))
-            listed = select(gone.c.locator)
-            await conn.execute_core(
-                table.delete().where(table.c.entity == entity, table.c.locator.in_(listed))
-            )
-            await conn.execute_core(DropTable(gone))
 
 
 def _lock(schema: str, kind: str, entity: str) -> int:

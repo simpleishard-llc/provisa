@@ -692,29 +692,24 @@ async def _plans(state: Any, book: Any, failing: Sequence[str]) -> list["EntityP
             raise
 
 
-class _ModelKeys:
-    """REQ-2394: the org's keys, kept once in its model store ``db`` for every region's build."""
+def _org_keys(state: Any) -> "OrgKeys":
+    """REQ-2394: the org's keys, kept once in its model store for every region's build."""
 
-    def __init__(self, db: Any) -> None:
-        self._db = db
-
-    async def __call__(
-        self, kind: str, entity: str, of: "pa.Array", held: "pa.Array", /
-    ) -> "pa.Array":
+    async def keys(kind: str, entity: str, of: "pa.Array", held: "pa.Array") -> "pa.Array":
         from provisa.entities import hub_keys
 
-        async with self._db.acquire() as conn:
+        async with state.model_db.acquire() as conn:
             return await hub_keys.settle(conn, kind, entity, of, held)
 
-    async def forget_rows(self, entity: str, locators: "pa.Array") -> None:
-        from provisa.entities import hub_keys
-
-        async with self._db.acquire() as conn:
-            await hub_keys.forget_rows(conn, entity, locators)
+    return keys
 
 
-def _org_keys(state: Any) -> "OrgKeys":
-    return _ModelKeys(state.model_db)
+def _feeding(state: Any, plans: Iterable["EntityPlan"]) -> dict[str, set[str]]:
+    """The entities feeding each domain whose link view is registered: none, for one the text
+    scans alone write to."""
+    linked = [view.key for view, _mv in _registered_builds(state) if view.kind == LINKS]
+    plans = list(plans)
+    return {d: {p.entity.name for p in plans if d in p.domains} for d in linked}
 
 
 async def _record_sources(state: Any, name: str, held: Iterable[str]) -> None:
@@ -734,6 +729,7 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
     from provisa.entities.model import EntityRefused
     from provisa.entities.runner import (
         EntityRefreshFailed,
+        clear_former_links,
         clear_former_mentions,
         held_sources,
         map_broader,
@@ -751,7 +747,10 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
         await _ensure(store, view)
         # The mentions of an entity no longer built go with its domain's, as no hub's build is.
         await clear_former_mentions(store, [key], book=book)
-        for plan in await _plans(state, book, ()):
+        plans = await _plans(state, book, ())
+        fed = {plan.entity.name for plan in plans if key in plan.domains}
+        await clear_former_links(store, {key: fed}, book=book)
+        for plan in plans:
             if key not in plan.domains:
                 continue
             name = plan.entity.name
@@ -788,6 +787,10 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
             # REQ-2281 (amended 2026-12-14): the columns it reads values from, recorded before
             # they are read, where they moved since the views were registered (:func:`sync`).
             await _record_sources(state, key, ())
+            feeding = _feeding(state, plans)
+            # Every served domain's: a refresh of every entity builds no link view of a domain that
+            # nothing feeds.
+            await clear_former_links(store, feeding, book=book)
             await refresh_plan(
                 plan,
                 store,
@@ -795,7 +798,7 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
                 now=now,
                 signals=signals,
                 keys=_org_keys(state),
-                scanned={v.key for v, _mv in _registered_builds(state) if v.kind == LINKS},
+                scanned=feeding,
             )
             # And every source its rows name, a retired row's included, that none of those is.
             await _record_sources(state, key, await held_sources(store, key))

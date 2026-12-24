@@ -41,8 +41,10 @@ from collections.abc import (
     AsyncGenerator,
     Awaitable,
     Callable,
+    Collection,
     Coroutine,
     Iterable,
+    Mapping,
     Sequence,
 )
 from contextlib import asynccontextmanager
@@ -142,17 +144,10 @@ Signals = Callable[
 ]
 
 
-class OrgKeys(Protocol):
-    """REQ-2394: the org's keys, in its model store (:mod:`provisa.entities.hub_keys`)."""
-
-    async def __call__(self, kind: str, entity: str, of: pa.Array, held: pa.Array, /) -> pa.Array:
-        """For a kind of key and an entity, the key of each identity or locator, given with the
-        key the store holds for it (NULL where it holds none)."""
-        ...
-
-    async def forget_rows(self, entity: str, locators: pa.Array) -> None:
-        """The keys of the entity's source rows that are gone, removed."""
-        ...
+#: REQ-2394: the org's keys, in its model store (:mod:`provisa.entities.hub_keys`): for a kind of key
+#: and an entity, the key of each identity or locator, given with the key the store holds for it
+#: (NULL where it holds none).
+OrgKeys = Callable[[str, str, "pa.Array", "pa.Array"], Awaitable["pa.Array"]]
 
 
 #: How many keys one INSERT writes to a store that takes no Arrow batch, and one load otherwise.
@@ -657,6 +652,9 @@ class ScanBook:
     #: REQ-2394: the domains whose tables this process has found with no mention under a key made
     #: of its value, as a build of before keys were random left them.
     cleared: set[str] = field(default_factory=set)
+    #: REQ-2394: the entities that fed each domain when its link table was last cleared of the
+    #: other entities' links under such a key (:func:`clear_former_links`).
+    cleared_links: dict[str, frozenset[str]] = field(default_factory=dict)
     fed: dict[str, set[str]] = field(default_factory=dict)
     #: REQ-2281 (amended 2026-11-30): the entity graph's last refresh, the token each domain's
     #: edges were last built at, and the domains whose edge tables it wrote.
@@ -897,7 +895,6 @@ async def _resolve(
     replaced = await _replaced_mentions(resolution, store, scanned) if every else []
     await store.publish([*resolution.served(), *replaced], [*resolution.placed(), *gone])
     book.keyed.add(name)
-    await _forget_gone_rows(resolution, store, keys)
     await _run(store, resolution.cleared())
 
 
@@ -919,18 +916,6 @@ async def _replaced_mentions(
                 mentions_table=_node(store, mentions) if await store.exists(mentions) else None,
             )
     return out
-
-
-async def _forget_gone_rows(resolution: Resolution, store: EntityStore, keys: OrgKeys) -> None:
-    """REQ-2394: the keys of source rows that are gone removed, the org's first: a refresh that
-    ends between the two finds them again."""
-    import pyarrow as pa
-
-    gone = await store.read_table(resolution.gone_rows())
-    if not gone.num_rows:
-        return
-    await keys.forget_rows(resolution.entity.name, _whole(gone.column(0), pa.large_string()))
-    await store.run(resolution.gone_rows_forgotten())
 
 
 async def clear_former_mentions(
@@ -956,6 +941,26 @@ async def clear_former_mentions(
             if await store.exists(table):
                 await store.run(removed(_node(store, table)))
         book.cleared.add(domain_id)
+
+
+async def clear_former_links(
+    store: EntityStore, feeding: Mapping[str, Collection[str]], *, book: ScanBook
+) -> None:
+    """REQ-2394: the value links under a key made of a value, as a build of before keys were random
+    wrote them, removed from the link table of each domain of ``feeding`` (the entities that feed
+    it, by domain) where they are of an entity that feeds it no more: no build replaces those. One
+    that feeds it keeps its links until its own build does. Once in this process, and again when
+    the entities that feed the domain change."""
+    from provisa.entities.text.mentions import former_links_removed
+
+    for domain_id, names in sorted(feeding.items()):
+        fed = frozenset(names)
+        if book.cleared_links.get(domain_id) == fed:
+            continue
+        links = link_table(domain_id)
+        if await store.exists(links):
+            await store.run(former_links_removed(_node(store, links), fed))
+        book.cleared_links[domain_id] = fed
 
 
 async def refresh_observations(

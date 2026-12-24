@@ -385,10 +385,10 @@ def _resolve_all(store: Any) -> None:
         _resolve_case(case, store)
 
 
-#: The statements every case's resolution sends: no key is given, and no source row is gone.
+#: The statements every case's resolution sends: no key is given.
 TREE_STATEMENTS = (
     sum(len(BUILT[k]) for k in BUILT if not k.endswith(("/step", "/changed", "/advance")))
-    - len(CASES) * (2 * GIVEN + 1)
+    - len(CASES) * 2 * GIVEN
     + len(CASES) * 6 * len(BUILT["plain/step"] + BUILT["plain/changed"] + BUILT["plain/advance"])
 )
 
@@ -415,19 +415,6 @@ def _given_statements(finish: list[exp.Expr]) -> list[exp.Expr]:
     return found
 
 
-def _forgetting(finish: list[exp.Expr]) -> exp.Expr:
-    """The statement of ``finish`` that removes the keys of source rows that are gone."""
-    [found] = [
-        s
-        for s in finish
-        if isinstance(s, exp.Delete)
-        and s.find(exp.Table).name.startswith("row_keys")
-        and "given_" not in s.sql()
-        and "raw" in s.sql()
-    ]
-    return found
-
-
 def _case_statements(name: str, *, until_refused: str | None = None) -> int:
     """How many statements case ``name``'s resolution sends: all of them, or those before the
     first one engine ``until_refused`` refuses."""
@@ -437,9 +424,9 @@ def _case_statements(name: str, *, until_refused: str | None = None) -> int:
         for k in BUILT
         if k.startswith(f"{name}/") and not k.endswith(("/step", "/changed", "/advance", "/finish"))
     )
-    # No key is asked for and no source row is gone, so none is written and none removed.
+    # No key is asked for, so none is written.
     every = BUILT[f"{name}/finish"]
-    unsent = {id(s) for s in (*_given_statements(every), _forgetting(every))}
+    unsent = {id(s) for s in _given_statements(every)}
     finish = [s for s in every if id(s) not in unsent]
     if until_refused is not None:
         runtime = _runtime(until_refused)

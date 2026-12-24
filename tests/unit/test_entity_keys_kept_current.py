@@ -7,7 +7,7 @@
 """REQ-2394 THE KEYS OF HUB ROWS AND LINKED ROWS, over time: a store an earlier release built holds
 no key of that release after one refresh, its text mentions among them, and the scanner's next
 writes stand; a mention no hub row stands for states no edge; and the key of a source row that is
-gone is held no longer.
+gone is kept, so the row has it again when it returns.
 
 ``req_2394_fixtures/former_store.json`` is what that release's own statements left in a store: one
 refresh of an entity, a scan of a text column of its domain and of one of a domain that grounds
@@ -24,11 +24,9 @@ import uuid
 from pathlib import Path
 
 import duckdb
-import pyarrow as pa
 import pytest
 from sqlglot import exp
 
-from provisa.entities import hub_keys
 from provisa.entities.build import Resolution
 from provisa.entities.graph import MentionSource
 from provisa.entities.plans import DeclaredEdges, DocumentTexts, EdgePlan, EntityPlan
@@ -65,7 +63,6 @@ from tests.unit.test_entity_keys_random import (
     _of,
     _org_keys,
     _rows,
-    _settled,
     _store,
 )
 
@@ -287,44 +284,54 @@ def _row_keys(con, store) -> set[str]:
     return {k for (k,) in _rows(con, store, row_keys_table("company"), "row_key")}
 
 
-def test_the_key_of_a_source_row_that_is_gone_is_held_no_longer(con):
-    keys, store = HubKeyring(), _store(con)
-    _refresh(store, keys)
+def test_a_source_row_that_returns_has_its_key_again(con):
+    keys, store, book = HubKeyring(), _store(con), ScanBook()
+    _refresh(store, keys, book=book)
     before = _links(con, store)
-    gone = before["code", "I-1"][1]
     con.execute("DELETE FROM src.companies WHERE id = 3")
-    _refresh(store, keys)
-    kept = {row for (_, value), (_, row) in before.items() if value not in ("I-1", "Initech")}
-    assert _row_keys(con, store) == set(keys.rows.values()) == kept
-    # One that returns is given a key of its own, and the rows that stayed keep theirs.
+    _refresh(store, keys, book=book)
+    assert _links(con, store) == {k: v for k, v in before.items() if k[1] not in ("I-1", "Initech")}
+    assert _row_keys(con, store) == set(keys.rows.values()) == {row for _, row in before.values()}
     con.execute("INSERT INTO src.companies VALUES (3, 'Initech', 'I-1', 1, 'x')")
-    _refresh(store, keys)
-    after = _links(con, store)
-    assert after["code", "I-1"][1] not in {gone, *kept}
-    assert {k: v for k, v in after.items() if v[1] in kept} == {
-        k: v for k, v in before.items() if v[1] in kept
-    }
-    assert _row_keys(con, store) == set(keys.rows.values())
+    _refresh(store, keys, book=book)
+    assert _links(con, store) == before
 
 
-def test_the_org_removes_the_keys_of_gone_rows_and_no_others(con, control_plane):
+def test_a_row_away_for_one_regions_refresh_has_one_key_in_both(con):
+    """Emptied and loaded again: one region refreshed in between, the other did not."""
+    keys, here, there = HubKeyring(), ScanBook(), ScanBook()
+    with duckdb.connect() as other:
+        other.execute("CREATE SCHEMA src")
+        rows = con.execute("SELECT * FROM src.companies").fetchall()
+        other.execute(
+            "CREATE TABLE src.companies "
+            "(id INTEGER, name VARCHAR, code VARCHAR, owner INTEGER, body VARCHAR)"
+        )
+        other.executemany("INSERT INTO src.companies VALUES (?, ?, ?, ?, ?)", rows)
+        _refresh(_store(con), keys, book=here)
+        _refresh(_store(other), keys, book=there)
+        con.execute("DELETE FROM src.companies")
+        _refresh(_store(con), keys, book=here)
+        con.executemany("INSERT INTO src.companies VALUES (?, ?, ?, ?, ?)", rows)
+        _refresh(_store(con), keys, book=here)
+        _refresh(_store(other), keys, book=there)
+        assert _links(con, _store(con)) == _links(other, _store(other))
+
+
+def test_the_org_keeps_the_keys_of_gone_rows(con, control_plane):
     keys, store = _org_keys(control_plane), _store(con)
-    other = _settled(control_plane, {"a": None}, entity="party", kind=hub_keys.ROW)
-    # A row another region's store alone holds.
-    elsewhere = _settled(control_plane, {"elsewhere": None}, kind=hub_keys.ROW)
-    _refresh(store, keys)
-    con.execute("DELETE FROM src.companies WHERE id = 3")
-    _refresh(store, keys)
 
     async def held() -> set[str]:
         async with control_plane.org().acquire() as conn:
             rows = await conn.fetch("SELECT row_key FROM entity_row_keys")
-            await hub_keys.forget_rows(conn, "company", pa.array([], pa.large_string()))
             return {str(r["row_key"]) for r in rows}
 
+    _refresh(store, keys)
     linked = {row for _, row in _links(con, store).values()}
-    assert len(linked) == 2
-    assert asyncio.run(held()) == {*linked, *other.values(), *elsewhere.values()}
+    assert len(linked) == 3 and asyncio.run(held()) == linked
+    con.execute("DELETE FROM src.companies WHERE id = 3")
+    _refresh(store, keys)
+    assert asyncio.run(held()) == linked
 
 
 def test_no_statement_holds_the_locator_of_a_gone_row(con):
