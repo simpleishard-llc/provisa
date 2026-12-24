@@ -654,6 +654,9 @@ export interface RegisteredTable {
   live: LiveDeliveryConfig | null;
   delta?: DeltaConfig | null; // REQ-874: incremental-reload declaration (absent on older fixtures)
   modelingRole?: "fact" | "dimension" | null; // REQ-1322: star-schema role for the Explore browser
+  // REQ-1443: what the table already is, computed by the server (fact, dimension, data_quality,
+  // entity_links, library): never assigned, stored or edited.
+  derivedTags: string[];
   modelingHistory?: unknown; // REQ-1322: server-owned modeling audit trail (shape not consumed by UI)
   viewMetrics?: ViewMetricsSpec | null; // REQ-1318: declarative metric-composed view (null = free-hand SQL)
   implicitMeasures: ImplicitMeasure[]; // REQ-1360: metadata-only, populated only when enableAggregates
@@ -683,6 +686,7 @@ export const LISTED_TABLE_FIELDS = [
   "timeTravel",
   "apiEndpoint",
   "modelingRole",
+  "derivedTags",
   "registeredAt",
   "viewMetrics",
   // REQ-2141 (amended 2026-12-07): a single-column unique constraint's column is a key its

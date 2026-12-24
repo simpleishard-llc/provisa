@@ -607,7 +607,13 @@ def _derived_model_tags(
         ref = table_ref(table)
         if ref.parts not in keep:
             continue
-        state = {"modeling_role": table.modeling_role, "dq_contract": table.dq_contract}
+        state = {
+            "modeling_role": table.modeling_role,
+            "dq_contract": table.dq_contract,
+            "generated_kind": config.generated_kinds.get(
+                (table.source_id, table.schema_name, table.table_name)
+            ),
+        }
         for tag_id in derived_tags_for_table(state, source_types.get(table.source_id)):
             tags.append(ModelTag(tag_id=tag_id, is_system=True, asset=ref))
     return tags

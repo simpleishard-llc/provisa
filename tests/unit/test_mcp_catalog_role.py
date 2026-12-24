@@ -60,6 +60,7 @@ class _Conn:
                     "description": "",
                     "modeling_role": None,
                     "modeling_history": None,
+                    "generated_kind": None,
                 }
                 for table_id, (domain, name, _) in _TABLES.items()
             ]

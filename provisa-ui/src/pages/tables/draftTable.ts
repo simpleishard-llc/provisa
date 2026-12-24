@@ -196,6 +196,7 @@ export function draftFromRegistration(r: Registration): RegisteredTable {
     live: null,
     delta: null,
     modelingRole: null,
+    derivedTags: [],
     viewMetrics: (i.viewMetrics as ViewMetricsSpec | undefined) ?? null,
     implicitMeasures: [],
     implicitDimensions: [],
