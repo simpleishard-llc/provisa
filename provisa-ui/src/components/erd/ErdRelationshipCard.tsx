@@ -46,7 +46,12 @@ export function ErdRelationshipCard({
   const target = sqlEnd(tables, r.targetTableId, r.targetColumn);
   // A name is code: left to right in every language.
   const code = (value: string | null) => value && <code dir="ltr">{value}</code>;
+  const state = [
+    r.needsReview && t("erdModal.cardNeedsReview"),
+    r.withdrawn && t("tablesPage.withdrawn"),
+  ].filter(Boolean);
   const rows = [
+    { key: "state", label: t("erdModal.cardState"), value: state.join(", ") },
     {
       key: "join",
       label: t("erdModal.cardJoin"),

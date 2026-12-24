@@ -70,6 +70,8 @@ vi.mock("../context/DomainFilterContext", () => ({
 }));
 vi.mock("../mcp/screenState", () => ({ useScreenInputs: () => undefined }));
 // Show withdrawn is offered by a right; this view is looked at without it.
+const READER = vi.hoisted(() => ({ capabilities: [], selectedRoles: [] }));
+vi.mock("../context/AuthContext", () => ({ useAuth: () => READER }));
 vi.mock("../hooks/useCapability", () => ({ useCapability: () => false }));
 vi.mock("../components/list/panelLeave", () => ({
   useLeaveGuard: () => (go: () => void) => go(),

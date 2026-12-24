@@ -79,6 +79,7 @@ function open(highlightTableIds?: number[]) {
       relationships={RELATIONSHIPS}
       domains={[{ id: "sales", description: "" } as never]}
       checkedDomains={null}
+      opens={{ table: () => true, relationships: true }}
       onTableClick={() => undefined}
       highlightTableIds={highlightTableIds}
     />,

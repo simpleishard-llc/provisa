@@ -46,6 +46,7 @@ def _row(**via: object) -> dict:
         "same_entity": False,
         "relation_kind": "related",
         "relation_kind_confirmed": False,
+        "needs_review": False,
         "parameters": {},
         "via_table_id": None,
         "via_table_name": None,
@@ -71,6 +72,12 @@ def _junction(**more: object) -> dict:
 def test_a_foreign_key_is_direct_and_has_no_properties():
     rel = _rel_from_row(_row(), ())
     assert (rel.shape, rel.properties) == ("direct", [])
+
+
+def test_an_edge_waiting_for_a_review_says_so():
+    """REQ-1531: the stored flag reaches the admin API as it is held."""
+    assert _rel_from_row(_row(needs_review=True), ()).needs_review is True
+    assert _rel_from_row(_row(), ()).needs_review is False
 
 
 def test_a_junction_is_a_junction_whose_other_columns_are_its_properties():

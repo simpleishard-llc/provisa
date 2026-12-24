@@ -10,7 +10,7 @@
 
 // Maintainer 2026-12-21: a term's or a product's graph, expanded from its page, opens with the
 // inline graph's options -- hops, Include parameterized tables, Include views, 2D/3D -- and a
-// change in either shows in the other: both keep them under the one surface's key, opening from the
+// change in either shows in the other: both keep them under the one graph's key, opening from the
 // same defaults. The rest of the expanded graph's settings stay its own.
 
 import { describe, expect, it, vi } from "vitest";
@@ -90,12 +90,16 @@ describe("an expanded graph's options", () => {
     expect(big.settingsKey).not.toEqual(inline.settingsKey);
   });
 
-  it("are one per surface, whichever term the graph is of", async () => {
+  // REQ-2174 (amended 2026-12-21, GRAPH OPTIONS PER GRAPH), superseding one set for every term's.
+  it.each([
+    ["term", termPreset(5), termPreset(6)],
+    ["product", productPreset("orders"), productPreset("returns")],
+  ])("are each %s graph's own", async (_, one, two) => {
     drawn.props.clear();
-    const first = render(<OntologySnippet preset={termPreset(5)} name="a" testId="snip" />);
-    const one = optionsOf(drawn.props.get("snip") as Drawn);
+    const first = render(<OntologySnippet preset={one} name="a" testId="snip" />);
+    const kept = optionsOf(drawn.props.get("snip") as Drawn);
     first.unmount();
-    render(<OntologySnippet preset={termPreset(6)} name="b" testId="snip" />);
-    expect(optionsOf(drawn.props.get("snip") as Drawn)).toEqual(one);
+    render(<OntologySnippet preset={two} name="b" testId="snip" />);
+    expect(optionsOf(drawn.props.get("snip") as Drawn)).not.toEqual(kept);
   });
 });

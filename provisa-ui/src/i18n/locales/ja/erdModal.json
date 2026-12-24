@@ -40,6 +40,8 @@
     "overCap": "選択には {{tables}} 個のテーブルが含まれており、図に描画できる {{cap}} 個を超えています。ドメインを減らすか、テーブルを絞り込んでください。",
     "overCapDomains": "ドメインを選択",
     "overCapFilter": "テーブルを絞り込む",
-    "cardJoin": "結合"
+    "cardJoin": "結合",
+    "cardState": "状態",
+    "cardNeedsReview": "要確認"
   }
 }

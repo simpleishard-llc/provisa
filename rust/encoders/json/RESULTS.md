@@ -94,7 +94,7 @@ Errors: `ValueRefused` -> `JsonValueRefused`, `ResponseRefused` -> `JsonResponse
    surface. `test_edm_boolean_reads_text_as_postgresql_does`,
    `test_edm_date_and_time_of_day_are_typed`, `test_odata_infinite_dates_are_infinity`;
    Rust: `odata::tests`.
-10. **A float's NaN and infinities are PostgreSQL's text** (REQ-2396): a real or double precision
+10. **A float's NaN and infinities are PostgreSQL's text** (REQ-1908, REQ-2171): a real or double precision
    value of NaN, Infinity or -Infinity, in a column or inside an array or a struct, is the JSON
    string float8out writes of it (`"NaN"`, `"Infinity"`, `"-Infinity"`), never `null`, which no
    client could tell from NULL. OData's Edm.Double and Edm.Single keep their own spelling.

@@ -24,6 +24,13 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView, keymap } from "@codemirror/view";
 import { Prec } from "@codemirror/state";
 import { CopySymbolButton } from "../CopyButton";
+import {
+  HOVER_BAR_HOST,
+  HOVER_BAR_ICON,
+  HoverBar,
+  HoverBarButton,
+  HoverBarDivider,
+} from "../HoverBar";
 import type { CypherSchema } from "./graph-schema-types";
 import { DEFAULT_QUERY, type GraphLanguage } from "./graph-persistence";
 import { sparqlLanguage } from "./sparqlLanguage";
@@ -147,7 +154,7 @@ export function QueryBar({
       {head}
       <div className="graph-query-bar">
         <div className="graph-query-prompt">$</div>
-        <div className="graph-query-editor-wrap">
+        <div className={`graph-query-editor-wrap gf-query-box ${HOVER_BAR_HOST}`}>
           {!focused && (
             <Tip text={query}>
               <div className="gf-header-query-collapsed" onClick={handleCollapsedClickWithFormat}>
@@ -220,19 +227,16 @@ export function QueryBar({
               placeholder={placeholder}
             />
           )}
-          <CopySymbolButton text={query} className="gf-copy-query-btn" title="Copy query" />
-          <Tip text={t("queryBar.clear")} named>
-            <ActionIcon
-              type="button"
-              variant="transparent"
-              className="gf-copy-query-btn gf-clear-query-btn"
-              aria-label={t("queryBar.clear")}
-              data-testid="clear-query-button"
+          <HoverBar testId="graph-query-actions">
+            <CopySymbolButton text={query} title={t("graphFrame.copyQuery")} />
+            <HoverBarDivider />
+            <HoverBarButton
+              label={t("queryBar.clear")}
+              icon={<Trash2 size={HOVER_BAR_ICON} aria-hidden />}
+              testId="clear-query-button"
               onClick={handleClear}
-            >
-              <Trash2 size={13} aria-hidden />
-            </ActionIcon>
-          </Tip>
+            />
+          </HoverBar>
         </div>
         {/* Imputing relationships between drawn nodes is Cypher's. */}
         {!sparql && (

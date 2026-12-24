@@ -2719,17 +2719,6 @@ main {
   margin-inline-end: 0.4em;
 }
 
-/* REQ-1811: a small copy button on each chat message bubble, visible only on hover — kept out of
-   the way of reading the conversation until you actually want to grab one message's text. */
-.chat-message-copy {
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-.chat-message:hover .chat-message-copy,
-.chat-message-copy:focus-visible {
-  opacity: 1;
-}
-
 /* REQ-1815: the send button's busy state is a pulsing red stop-square, not a spinner. */
 @keyframes chat-panel-pulse {
   0%,

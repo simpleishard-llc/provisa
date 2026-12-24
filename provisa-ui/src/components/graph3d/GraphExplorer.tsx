@@ -255,7 +255,7 @@ export function GraphExplorer({
     tags: [] as string[],
     sensitivities: [] as string[],
   });
-  // Its options (hops, Include parameterized tables, Include views, 2D/3D), per surface.
+  // Its options (hops, Include parameterized tables, Include views, 2D/3D), per graph.
   const options = useGraphOptions(optionsKey ?? settingsKey, opensFlat, initialDepth);
   const preset: PresetId = scope.presetOrder.includes(saved.preset as PresetId)
     ? (saved.preset as PresetId)

@@ -210,7 +210,8 @@ def kept_pool(url: Any, *, least: int, most: int, idle_s: float = POOL_IDLE_S) -
 
 
 class PoolTimeout(RuntimeError):
-    """No pooled connection was returned within the pool's wait bound."""
+    """No pooled connection was returned within the pool's wait bound. A wait the request's deadline
+    ended is the request's timeout instead (:class:`Wait`)."""
 
 
 @dataclass(frozen=True)
@@ -236,19 +237,53 @@ def line_waited(*, left_s: float, whole_s: float) -> Iterator[None]:
         _line_wait.reset(token)
 
 
-def waits(wait_s: float) -> tuple[float, float]:
-    """How long a borrower of a pool whose wait is ``wait_s`` waits for a connection, and the wait
-    it is told of when none is returned: no longer than the request's deadline, nor than what is
-    left of a wait that began in its source's line (``line_waited``, REQ-2404)."""
-    budget = request_deadline.remaining()
-    if budget is not None:
-        wait_s = min(wait_s, budget)
-    named_s = wait_s
+@dataclass(frozen=True)
+class Wait:
+    """A borrower's wait for a connection. Whether the request's deadline or the pool's own limit
+    ends it is settled as it begins, by which comes first: both may have passed by the time the
+    wait is over, and the answer is not left to which is seen first."""
+
+    s: float  # how long it waits
+    named_s: float  # the wait it is told of when none is returned
+    deadline: request_deadline.Deadline | None  # the request's, when that is what ends the wait
+
+    def ended(self, error: Exception) -> Exception:
+        """What the borrower raises when none was returned: the request's timeout when its deadline
+        ended the wait (REQ-1905), else ``error``, the pool's own."""
+        if self.deadline is None:
+            return error
+        timeout = self.deadline.spent()
+        timeout.__cause__ = error
+        return timeout
+
+
+def cut_by_deadline(waited_s: float, wait_s: float) -> bool:
+    """Whether a wait of ``waited_s`` in the line of a source whose pool's wait is ``wait_s`` was
+    ended by the request's deadline: the line has a run wait as long as the pool would, or until
+    the deadline when that comes first (REQ-2404)."""
+    return waited_s < wait_s
+
+
+def waits(wait_s: float) -> Wait:
+    """The wait of a borrower of a pool whose limit is ``wait_s``: no longer than the request's
+    deadline, nor than what is left of a wait that began in its source's line (``line_waited``,
+    REQ-2404)."""
+    deadline = request_deadline.current()
+    left_s = named_s = wait_s
+    cut = False
     line = _line_wait.get()
     if line is not None:
-        wait_s = min(wait_s, line.left_s)
-        named_s = line.whole_s
-    return wait_s, named_s
+        left_s, named_s = min(wait_s, line.left_s), line.whole_s
+        cut = cut_by_deadline(line.whole_s, wait_s)
+    if deadline is None:
+        return Wait(left_s, named_s, None)
+    budget = deadline.remaining()
+    if budget <= left_s:
+        cut = True
+        left_s = budget
+        if line is None:
+            named_s = budget
+    return Wait(left_s, named_s, deadline if cut else None)
 
 
 def no_connection(name: str, wait_s: float, maxsize: int) -> PoolTimeout:
@@ -322,8 +357,8 @@ class BlockingPool(Generic[C]):
         return conn
 
     def getconn(self) -> C:
-        wait_s, named_s = waits(self._wait_s)
-        deadline = time.monotonic() + wait_s
+        wait = waits(self._wait_s)
+        deadline = time.monotonic() + wait.s
         with self._cond:
             while True:
                 if self._closed:
@@ -339,7 +374,7 @@ class BlockingPool(Generic[C]):
                     break
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or not self._cond.wait(remaining):
-                    raise self.timed_out(named_s)
+                    raise wait.ended(self.timed_out(wait.named_s))
         try:
             return self._create()
         except BaseException:
