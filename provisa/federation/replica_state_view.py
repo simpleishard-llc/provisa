@@ -14,20 +14,24 @@ control-plane read (REQ-1661, REQ-1915, REQ-1920, REQ-2404).
 ``query_residency.ensure_resident`` runs before every statement on every surface. For each
 replica the statement reads it must know when the replica was last built. The facts are held in
 one table per org environment (``provisa._encoders.freshness.Table``, rust/ops/freshness): what
-each replica's record last said, the record itself beside them, and the permission to answer
-from an old copy while its refresh runs. A read takes its verdict from that table first.
+each replica's record last said, the record itself beside them, and whether the copy may be read
+once it is past its freshness. A read takes its verdict from that table first, and so does the
+compiled adapter, which asks nothing else.
 
-The rule that makes a copy safe: a copy can only be OLDER than the truth. A build completes,
-never un-completes, so a replica the copy says is fresh for a reader is at least that fresh. A
-replica the copy says is stale may have been rebuilt since: the caller re-reads that ONE
-record, under the per-replica lock here, before it asks for a build. So the mistake a copy can
-make is one extra read, never serving something staler than believed, and a burst of stale
-reads of one replica makes one control-plane read and one build request per process.
+The rule that makes a copy of the facts safe: it can only be OLDER than the truth. A build
+completes, never un-completes, so a replica it says is fresh for a reader is at least that fresh.
 
-An old copy is served from the table only while the permission Python gave it lasts
-(:data:`OLD_S`), and only the background reader (:func:`keep`) extends it, by re-reading the
-record and finding its refresh still asked for. When the reader stops, the permission lapses and
-reads go back to Python: an old copy is never served unless its refresh has been asked for.
+A replica it says is past its freshness (REQ-860, REQ-2404 amended 2026-12-24):
+
+- Its source gives no freshness guarantee: the read is answered from the copy it holds, at once.
+  The table remembers that it was, and the background reader (:func:`keep`) takes that up at its
+  next pass, off the request: it re-reads the record, which may have been rebuilt since, and asks
+  for the refresh if none is coming. A burst of reads makes one request; one that fails is owed
+  until it is made. A copy may be read so only while the reader runs (:attr:`ReplicaStateView.kept`):
+  an old copy is never served with nobody to ask for its refresh.
+- Its source gives the guarantee: the caller re-reads that ONE record, under the per-replica lock
+  here, asks for the build and waits. So does a read of a copy that is missing or cannot answer
+  the model, and any read in a process with no reader.
 
 The facts are derived state: never written anywhere, and rebuilt by the reads themselves.
 """
@@ -38,7 +42,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 import threading
 import time
 from dataclasses import dataclass
@@ -53,14 +56,7 @@ from provisa.core.database import PoolBusy, checkout_wait
 from provisa.core.request_context import current_env, current_org
 from provisa.core.runtime_gone import RuntimeNotBuilt, left_to_the_next_runtime
 from provisa.federation import replica_state
-from provisa.federation.replica_state import (
-    BUILDING,
-    FAILED,
-    IDLE,
-    REQUESTED,
-    ReplicaKey,
-    ReplicaRecord,
-)
+from provisa.federation.replica_state import FAILED, IDLE, ReplicaKey, ReplicaRecord
 
 log = logging.getLogger(__name__)
 
@@ -68,12 +64,9 @@ log = logging.getLogger(__name__)
 _Scope = tuple[str | None, str | None]
 _Scoped = tuple[str | None, ReplicaKey]
 
-#: How long a permission to answer from the old copy lasts: the window in which a burst joins the
-#: refresh one read asked for (``query_residency._BUILD_POLL_S``), so the reads that come while
-#: that read waits on the record are answered without it (REQ-2404, design section 3).
-OLD_S = 0.2
-#: How often the background reader wakes: it re-reads the records of the entries being served old
-#: every time, and of every entry read recently every :data:`EVERY_TICKS` times (once a second).
+#: How often the background reader wakes: it re-reads the records of the replicas read past their
+#: freshness since, and asks for their refresh, every time, and re-reads those of every replica
+#: read recently every :data:`EVERY_TICKS` times (once a second).
 TICK_S = 0.1
 EVERY_TICKS = 10
 #: A replica a read asked about within this many seconds is one the reader keeps current. An org
@@ -85,25 +78,24 @@ READ_BATCH = 200
 #: failed one, doubling up to :data:`DOWN_MAX_S`, instead of trying every :data:`TICK_S`.
 DOWN_FIRST_S = 0.5
 DOWN_MAX_S = 5.0
-#: The longest the reader waits for a control-plane connection. A pass that waits longer than a
-#: permission lasts extends none of them: past this, the pool is busy and the pass is given up.
-CHECKOUT_WAIT_S = OLD_S
+#: The longest the reader waits for a control-plane connection. Past this the pool is busy with
+#: requests: the pass is given up, and what it owed is the next one's.
+CHECKOUT_WAIT_S = 0.2
 #: The longest a pass's control-plane statements may run: the interval of the passes that re-read
 #: every entry (:data:`TICK_S` times :data:`EVERY_TICKS`). A control plane that takes a statement
 #: and then stalls holds the reader no longer; the pass fails as the control plane unreachable,
-#: and the org environment waits (:data:`DOWN_FIRST_S`). Not :data:`OLD_S`: a pass of many keys on
-#: a slow, working control plane still re-reads the facts reads are judged on.
+#: and the org environment waits (:data:`DOWN_FIRST_S`).
 READ_S = TICK_S * EVERY_TICKS
-
-#: A permission as published with a record: (until, warn, the build state it was given on).
-_Old = tuple[float, bool, str]
 
 
 @dataclass(frozen=True)
 class _Declared:
     """What this process's model declares of a table served from a replica."""
 
-    table: Any  #: the registered table it was taken from, one object for each registry generation
+    #: The registered source and table it was taken from, one object of each for each registry
+    #: generation.
+    source: Any
+    table: Any
     platform: str | None
     stamp: int | None  #: the stamp of the model
     #: The columns a build would land now; None while one has no resolved type.
@@ -125,6 +117,11 @@ class ReplicaStateView:
         #: What the model of each org environment declares of each replica read here. Kept when
         #: the environment's table is dropped: a read under way there still judges by it.
         self._declared: dict[tuple[_Scope, ReplicaKey], _Declared] = {}
+        #: Whether this worker's background reader runs (:func:`keep`).
+        self.kept = False
+        #: The replicas read past their freshness whose refresh has still to be asked for, each
+        #: with the rule of a read it was past for. The background reader's alone.
+        self._owed: dict[_Scope, dict[ReplicaKey, Any]] = {}
         #: Org environments whose re-read failed: when to try again (``time.monotonic()``), how
         #: long it waited last, and the cause last said.
         self._down: dict[_Scope, tuple[float, float, str]] = {}
@@ -193,14 +190,12 @@ class ReplicaStateView:
         record: ReplicaRecord | None,
         *,
         by_read: bool = True,
-        old: _Old | None = None,
         read_at: float | None = None,
         if_seq: int | None = None,
     ) -> None:
         """What the control plane just returned for this replica, published whole with its facts.
         ``by_read``: a read asked for it (False: the
-        background reader, which does not make the replica one read recently). ``old``: the
-        permission (until, warn, build state) published with it; none ends any held. ``read_at``:
+        background reader, which does not make the replica one read recently). ``read_at``:
         when the record was read (``time.monotonic()``); None: now. ``if_seq``: publish only in
         place of the entry that publish put in place (the third item of ``Table.known``), as the
         background reader listed it; a record published since by a read is newer than the
@@ -220,9 +215,7 @@ class ReplicaStateView:
             failed=record is not None and record.build_state == FAILED,
             read_at=time.monotonic() if read_at is None else read_at,
             judged_at=time.time() if by_read else None,
-            old_until=None if old is None else old[0],
-            old_warn=False if old is None else old[1],
-            old_state=None if old is None else old[2],
+            old=self._old(org_id, key, record),
             if_seq=if_seq,
         )
         if fits and not self.serves(org_id, key, record):
@@ -232,46 +225,25 @@ class ReplicaStateView:
             # one that says otherwise.
             table.forget(key)
 
-    def grant_old_on(
-        self,
-        org_id: str | None,
-        key: ReplicaKey,
-        record: ReplicaRecord,
-        *,
-        warn: bool,
-        now: float,
-    ) -> None:
-        """Python answered a read of ``key`` from its old copy by ``record``, with its refresh
-        asked for (and, when ``warn``, its last build failed): reads in the :data:`OLD_S` after
-        ``record`` was read do the same without asking Python. Given only while the entry held is
-        the one of ``record``: a record another read or the background reader published since
-        was never judged by this read, and gets no permission from it (the read goes on; the next
-        one asks Python). Reckoned from when ``record`` was read, not from ``now``: a read that
-        joined a record another read took moments before gives no longer a permission than that
-        read could have."""
-        table = self._table(org_id)
-        held = table.known(key)
-        if held is None or held[0] is not record:
-            return
-        self._grant(table, key, held, warn=warn, now=now)
+    def _old(
+        self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None
+    ) -> bool | None:
+        """Whether the copy ``record`` describes may be read once it is past its freshness, its
+        refresh asked for after the answer (REQ-860, REQ-2404 amended 2026-12-24): None when not,
+        else whether the answer warns that its last refresh failed. Not while nobody would ask
+        (:attr:`kept`), nor of a source with the freshness guarantee; and after a refresh that
+        failed, not of a feed whose failures refuse its reads, nor of a copy that refresh wrote to
+        (``written_in_place``: a copy of two builds is never served). That there is a copy, in the
+        reader's store and fitting the model, is the verdict's to judge."""
+        with self._guard:
+            declared = self._declared.get(((org_id, current_env.get()), key))
+        if not self.kept or declared is None or declared.source.freshness_gate or record is None:
+            return None
+        if record.last_error is None:
+            return False
+        from provisa.federation.query_residency import refuses_after_failure
 
-    @staticmethod
-    def _grant(table: Any, key: ReplicaKey, held: tuple, *, warn: bool, now: float) -> None:
-        """Grant onto the entry ``held`` (record, when it was read, the number of its publish)
-        if its record allows the permission (:func:`_allows`), and only while that entry is the
-        one held: the crate compares the number of its publish, under its lock. Not when it was
-        read: a clock of coarse ticks gives two publishes one instant. A warned permission given
-        on a failed build lasts no longer than the build's retry wait (:func:`_until`)."""
-        record, read_at, seq = held
-        if not _allows(record, warn=warn, now=now):
-            return
-        table.grant_old(
-            key,
-            seq=seq,
-            until=_until(record, now - (time.monotonic() - read_at) + OLD_S),
-            warn=warn,
-            state=record.build_state,
-        )
+        return None if refuses_after_failure(declared.source) or record.written_in_place else True
 
     def await_definition(self, org_id: str | None, key: ReplicaKey, wanted: str | None) -> None:
         """Convergence found that the standing replica cannot answer the model any more (a
@@ -295,12 +267,13 @@ class ReplicaStateView:
         self,
         org_id: str | None,
         key: ReplicaKey,
+        source: Any,
         table: Any,
         *,
         platform: str | None,
         stamp: int | None,
     ) -> None:
-        """The model a read of ``key`` runs under, at ``stamp``, registers ``table`` for it, on an
+        """The model a read of ``key`` runs under, at ``stamp``, registers ``table`` of ``source`` for it, on an
         engine of the dialect ``platform``. Every read says so before it judges the replica, so a
         worker that only answers queries, where no convergence runs, judges the copy by its own
         model too. An entry whose copy does not fit any more is dropped at once: the adapter reads
@@ -309,6 +282,7 @@ class ReplicaStateView:
         held = self._declared.get((scope, key))
         if (
             held is not None
+            and held.source is source
             and held.table is table
             and held.platform == platform
             and held.stamp == stamp
@@ -316,7 +290,7 @@ class ReplicaStateView:
             return
         from provisa.federation.residency import declared_columns
 
-        declared = _Declared(table, platform, stamp, declared_columns(table, platform))
+        declared = _Declared(source, table, platform, stamp, declared_columns(table, platform))
         with self._guard:
             self._declared[(scope, key)] = declared
         facts = self._table(org_id)
@@ -351,21 +325,17 @@ class ReplicaStateView:
             return self._locks.setdefault((org_id, key), CrossLoopLock())
 
     async def reread(self, state: Any, *, everything: bool) -> None:
-        """One pass of the background reader: in each org environment, one statement re-reads the
-        records of the replicas read in the last :data:`RECENT_S` (``everything``), or of those
-        among them being served old, and publishes them. A permission to serve an old copy is
-        extended while its record says the copy still may answer (:func:`_still_old`); otherwise
-        it lapses with the publish. An org environment none of whose replicas was read in the
-        last :data:`RECENT_S` is dropped, and so is one whose runtime this process no longer
-        holds: a read there builds its table again."""
+        """One pass of the background reader: in each org environment, the records of the replicas
+        read past their freshness since the last pass, and (``everything``) of those read in the
+        last :data:`RECENT_S`, are re-read in one statement and published, and the refresh of
+        those still past it is asked for. An org environment none of whose replicas was read in
+        the last :data:`RECENT_S`, and that owes no request, is dropped, and so is one whose
+        runtime this process no longer holds: a read there builds its table again."""
         for scope, table in self.scopes():
             org_id, env = scope
-            now = time.time()
-            since = now - RECENT_S
-            keys = [
-                tuple(k)
-                for k in (table.recent(since) if everything else table.served_old(since, now))
-            ]
+            owed = self._owe(scope, table)
+            recent = table.recent(time.time() - RECENT_S) if everything else []
+            keys = list(dict.fromkeys([*owed, *(tuple(k) for k in recent)]))
             if not keys:
                 if everything:
                     self._drop(scope, table)
@@ -376,16 +346,16 @@ class ReplicaStateView:
             # Bound as the reads that published them were: an org environment, or none.
             tokens = current_org.set(org_id), current_env.set(env)
             try:
-                await self._reread(state, org_id, table, keys)
+                await self._reread(state, org_id, table, keys, owed)
             except RuntimeNotBuilt as gone:
                 left_to_the_next_runtime(gone, "re-reading replica records")
                 self._drop(scope, table)
+                self._owed.pop(scope, None)
                 continue
             except Exception as e:  # noqa: BLE001 — design section 4 (REQ-2404), said below
-                # The entries of this org environment keep their last facts: timed ones expire to
-                # Python, which fails as it does without the reader, and permissions lapse. The
-                # other org environments are re-read as before. Said once per cause, tried again
-                # after a wait that doubles while it lasts, said again when it re-reads.
+                # The entries of this org environment keep their last facts, and what it owes is
+                # owed still. The other org environments are re-read as before. Said once per cause,
+                # tried again after a wait that doubles while it lasts, said again when it re-reads.
                 self._failed(scope, down, e)
                 continue
             finally:
@@ -422,21 +392,36 @@ class ReplicaStateView:
 
     def _drop(self, scope: _Scope, table: Any) -> None:
         """Drop the table of ``scope`` if it is still the one held for it. Nobody re-reads its
-        records from now on, so a kept read that holds it is Python's (``Table.retire``)."""
+        records from now on, so a kept read that holds it is Python's (``Table.retire``). A read
+        answered from an old copy just before is owed its request: a new table stands for it."""
         with self._guard:
             if self._tables.get(scope) is table:
                 del self._tables[scope]
                 table.retire()
+                if self._owe(scope, table):
+                    self._tables[scope] = _facts.Table()
+                else:
+                    del self._owed[scope]
             self._down.pop(scope, None)
 
-    async def _reread(self, state: Any, org_id: str | None, table: Any, keys: list) -> None:
-        from provisa.federation import replica_builds
+    def _owe(self, scope: _Scope, table: Any) -> dict[ReplicaKey, Any]:
+        """What ``scope`` owes a request for, with what its table was read past since."""
+        owed = self._owed.setdefault(scope, {})
+        owed.update((tuple(key), rule) for key, rule in table.take_past())
+        return owed
 
-        store = replica_builds.store_identity(state)
+    async def _reread(
+        self,
+        state: Any,
+        org_id: str | None,
+        table: Any,
+        keys: list[ReplicaKey],
+        owed: dict[ReplicaKey, Any],
+    ) -> None:
         # What each entry held before the records were read: a read that publishes one after this
         # read a newer record, and the reader leaves it (below).
         before = {key: table.known(key) for key in keys}
-        asked_wall, asked_at = time.time(), time.monotonic()
+        asked_at = time.monotonic()
         records: dict = {}
         with request_deadline.within(READ_S), checkout_wait(CHECKOUT_WAIT_S):
             async with state.tenant_db.acquire() as conn:
@@ -453,40 +438,59 @@ class ReplicaStateView:
                 now_held = table.known(key)
                 if now_held is None or now_held[2] != held[2]:
                     continue  # dropped, or published from a later read, since it was listed
-                record = records.get(key)
-                old = table.old(key)
-                # A permission that has lapsed stays lapsed: a read gives the next one.
-                now = time.time()
-                kept = (
-                    old is not None
-                    and now < old[0]
-                    and _still_old(
-                        org_id,
-                        key,
-                        held[0],
-                        record,
-                        store,
-                        warn=old[1],
-                        since=old[2],
-                        now=now,
-                        view=self,
-                    )
-                )
                 # Only in place of the entry listed: a read that published without the replica's
                 # lock (a read waiting on a build) since the check above read a newer record.
                 self.read(
                     org_id,
                     key,
-                    record,
+                    records.get(key),
                     by_read=False,
-                    old=(
-                        (_until(record, asked_wall + OLD_S), old[1], old[2])
-                        if kept and old is not None
-                        else None
-                    ),
                     read_at=asked_at,
                     if_seq=held[2],
                 )
+        due = [key for key, rule in owed.items() if self._due(org_id, key, records.get(key), rule)]
+        if due:
+            await self._ask(state, org_id, due)
+        owed.clear()
+
+    def _due(
+        self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None, rule: Any
+    ) -> bool:
+        """Whether a read past its freshness by ``rule`` has its refresh asked for, by the record
+        re-read since. Not when one is requested or running, or has completed since; not in the
+        retry wait of a failed one, whose retry the build runner makes when it is due; and never of
+        a table that never expires (REQ-2031), whose builds are the model's to ask for."""
+        from provisa.federation.role_ttl import never_expires
+
+        with self._guard:
+            declared = self._declared[((org_id, current_env.get()), key)]
+        if record is None or never_expires(declared.table, declared.source):
+            return False
+        now = time.time()
+        if record.build_state == FAILED:
+            if record.failed_at is None:
+                return True  # request_build retries it at once too
+            policy = replica_state.retry_policy()  # the module's: the settings are live
+            due_at = policy.next_attempt_at(record.failed_at, record.failed_attempts)
+            return due_at.timestamp() <= now
+        return record.build_state == IDLE and not rule.allows(_at(record.current_at), now=now)
+
+    async def _ask(self, state: Any, org_id: str | None, keys: list[ReplicaKey]) -> None:
+        """Ask for the refresh of ``keys``, as the read that waits for one does, and start this
+        process's build pass once a request is made."""
+        from provisa.federation import replica_builds
+
+        retry, made = replica_state.retry_policy(), False
+        try:
+            with request_deadline.within(READ_S), checkout_wait(CHECKOUT_WAIT_S):
+                async with state.tenant_db.acquire() as conn:
+                    for key in keys:
+                        made |= await replica_state.request_build(
+                            conn, key, replica_state.REASON_READ, retry=retry
+                        )
+        finally:
+            if made:
+                replica_builds.kick(org_id)
 
 
 def _answers(record: ReplicaRecord, declared: _Declared) -> bool:
@@ -513,75 +517,6 @@ def _answers(record: ReplicaRecord, declared: _Declared) -> bool:
     return still_answers(record.built_columns, declared.columns)
 
 
-def _still_old(
-    org_id: str | None,
-    key: ReplicaKey,
-    before: ReplicaRecord | None,
-    record: ReplicaRecord | None,
-    store: str,
-    *,
-    warn: bool,
-    since: str,
-    now: float,
-    view: ReplicaStateView,
-) -> bool:
-    """Whether the old copy a permission was given for may still answer, by the record just read
-    (``query_residency``'s rules for it, REQ-860): no build has completed since, the copy is in
-    this engine's store and fits the model, and the record allows the permission
-    (:func:`_allows`, at ``now``); a warned one also only while the build state is ``since``, the
-    one the permission was given on.
-
-    A warned permission lapses when the build state moves: a failed build whose retry is now asked
-    for or running is answered as the read answers it, which for a table read live while it builds
-    (``replica_routing.live_while_building``) is live, not the old copy."""
-    if record is None or _generation(before) != _generation(record):
-        return False
-    if not record.exists_in(store) or not view.serves(org_id, key, record):
-        return False
-    return _allows(record, warn=warn, now=now) and (not warn or record.build_state == since)
-
-
-def _allows(record: ReplicaRecord | None, *, warn: bool, now: float) -> bool:
-    """Whether ``record`` allows a permission to answer from the old copy at ``now``
-    (REQ-860): warned, its last build failed and left the copy as it was (``written_in_place``: a
-    copy of two builds is never served), and, while the build stands failed, its retry is not yet
-    due (:func:`_until`); unwarned, its refresh is asked for or running and has not failed."""
-    if record is None:
-        return False
-    if warn:
-        return (
-            record.last_error is not None
-            and not record.written_in_place
-            and now < _until(record, math.inf)
-        )
-    return record.last_error is None and record.build_state in (REQUESTED, BUILDING)
-
-
-def _until(record: ReplicaRecord | None, until: float) -> float:
-    """``until``, or the instant the retry of ``record``'s failed build is due if that is
-    sooner. A read in the retry wait answers from the old copy with the warning; once the retry
-    is due, the next read asks for it (``replica_state.request_build``) and is answered as the
-    read of a refresh asked for, which for a table read live while it builds is live. So the
-    permission a read in the wait gives, and the reader's extension of it, end with the wait."""
-    if record is None or record.build_state != FAILED:
-        return until
-    if record.failed_at is None:
-        # Due now: request_build retries a failed build with no failed_at at once
-        # (replica_state.py, ``_t.failed_at.is_(None)`` in its retriable predicate).
-        return -math.inf
-    policy = replica_state.retry_policy()  # the module's: the settings are live
-    due = policy.next_attempt_at(record.failed_at, record.failed_attempts).timestamp()
-    return min(until, due)
-
-
-def _generation(record: ReplicaRecord | None) -> tuple[Any, ...]:
-    """What a read of the replica is answered from and reckons its freshness by: the build that
-    made the copy, where it is, and when the copy was last found current."""
-    if record is None:
-        return ()
-    return (record.completed_at, record.built_store, record.current_at)
-
-
 _ATTR = "_req_1915_replica_state_view"
 
 
@@ -597,9 +532,20 @@ def view_for(state: Any) -> ReplicaStateView:
 
 async def keep(state: Any) -> None:
     """This worker's background reader of the replica records it has read recently
-    (:meth:`ReplicaStateView.reread`). Runs until the worker stops; cancelling it lets every
-    permission to serve an old copy lapse within :data:`OLD_S`."""
+    (:meth:`ReplicaStateView.reread`), which asks for the refresh of those read past their
+    freshness. Runs until the worker stops; from then on every read is Python's until it has read
+    the record itself, and no copy is served past its freshness without Python asking first."""
     view = view_for(state)
+    view.kept = True
+    try:
+        await _keep(view, state)
+    finally:
+        view.kept = False
+        for _scope, table in view.scopes():
+            table.clear()
+
+
+async def _keep(view: ReplicaStateView, state: Any) -> None:
     shield = request_deadline.shielded()
     tick = 0
     while True:
