@@ -303,6 +303,9 @@ async function readsTopDown(page: Page, shot: (name: string) => Promise<void>, w
   await expect(page.getByTestId("entity-instances-graph")).toBeVisible();
   await expect(page.getByTestId("entity-instances-reading")).toHaveCount(0);
   await page.waitForTimeout(1500);
+  // In the narrow panel the picked record goes under the graph, not beside it.
+  const graph = await page.getByTestId("entity-instances-graph").boundingBox();
+  expect(graph?.width, "the related graph has room to read").toBeGreaterThan(400);
   const parts = ["golden", "sources", "lineage", "related"];
   const tops: number[] = [];
   for (const part of parts)

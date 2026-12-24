@@ -391,7 +391,7 @@ export function EntityInstanceGraph({
     );
   const expandable = [...drawn.rows].some(([id, r]) => id !== rootId && canExpand(r));
   return (
-    <div className="p3d g3d" data-testid="entity-instances">
+    <div className="p3d g3d g3d-related" data-testid="entity-instances">
       {error !== null && (
         <Alert color="red" data-testid="entity-instances-error">
           {error}
