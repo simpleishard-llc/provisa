@@ -1300,7 +1300,15 @@ class TestTextBesideAToolCallIsNotShown:
         )
         _install_fake_anthropic(monkeypatch, [resp])
         convo = [{"role": "user", "content": "open the SQL page"}]
-        events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo)]
+        state = _state()
+        # REQ-2469: the SQL page is opened to who holds query_development.
+        state.roles["analyst"] = {
+            "id": "analyst",
+            "description": "Queries sales.",
+            "capabilities": ["chat", "query_development"],
+            "domain_access": ["sales"],
+        }
+        events = [ev async for ev in chat_mod.run_chat(state, "analyst", convo)]
         assert not [e for e in events if e["type"] == "text"]
         paused = next(e for e in events if e["type"] == "awaiting_client_tools")
         assert paused["assistant_content"][0]["text"].startswith("Done --")
