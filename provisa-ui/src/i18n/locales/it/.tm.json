@@ -4110,6 +4110,7 @@
   "it/graphSidebar.json::graphSidebar.sessionFailed": "Could not read the session: {{error}}",
   "it/graphSidebar.json::graphSidebar.sessionLabelTip": "{{nodes}} nodes in the session, {{tagged}} model nodes tagged",
   "it/graphSidebar.json::graphSidebar.sessionTypeTip": "{{count}} relationships in the session",
+  "it/graphSidebar.json::graphSidebar.noStatement": "Nothing to run for {{name}}: the selected domains hold nothing it reads without arguments.",
   "it/graphSidebar.json::graphSidebar.tabDatabase": "Database",
   "it/graphSidebar.json::graphSidebar.tabExport": "Export to Neo4j",
   "it/graphSidebar.json::graphSidebar.tabExportSparql": "Export RDF or SPARQL results",
