@@ -4352,6 +4352,7 @@ def _carry_by_source(statement: Any, marked: Any = None) -> Any:
     carry it."""
     import sqlglot.expressions as exp
 
+    from provisa.compiler.cte_utils import folded
     from provisa.compiler.sql_rewrite import RULE_FREE
 
     using = statement.args["using"]
@@ -4363,7 +4364,11 @@ def _carry_by_source(statement: Any, marked: Any = None) -> Any:
         marked = _aliased(exp.Subquery(this=wrapped), alias)
 
     target = statement.this
-    own = {target.alias_or_name, target.name}
+    # Its table's name, where it has an alias, is the USING's when the USING goes by it
+    # (stage2._WriteReads.names_target reads it so).
+    own = {folded(target.alias_or_name)}
+    if folded(target.name) != folded(alias):
+        own.add(folded(target.name))
     bare = target.copy()
     # REQ-039: the write's own target, read again for its row ids alone: admission governs it.
     bare.meta[RULE_FREE] = True
@@ -4374,7 +4379,8 @@ def _carry_by_source(statement: Any, marked: Any = None) -> Any:
     bare.meta[RULE_FREE] = True
     on = statement.args["on"].copy()
     for column in on.find_all(exp.Column):
-        if column.table in own:
+        named = folded(column.table)
+        if named in own or (column.args.get("db") and named == folded(target.name)):
             column.set("table", _ident(_MERGE_TARGET))
             column.set("db", None)  # an unaliased target is named schema-qualified
             column.set("catalog", None)

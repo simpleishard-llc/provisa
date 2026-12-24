@@ -244,7 +244,7 @@ class BoundStatement:
     @property
     def writes(self) -> bool:
         """Whether the statement changes the database, read from its tree (:attr:`lowered`,
-        REQ-913): anything but a query, an EXPLAIN, a PRAGMA, a DESCRIBE, a SHOW or an ANALYZE
+        REQ-913): anything but a query that leads with no CTE that writes, an EXPLAIN, a PRAGMA, a DESCRIBE, a SHOW or an ANALYZE
         (the optimizer's statistics, no row). A statement a driver composed itself has no tree
         and is refused: it never reaches a decision made from one. An EXPLAIN written around a
         statement (:class:`Explained`) reads, unless it runs the statement (EXPLAIN ANALYZE): then
@@ -258,6 +258,9 @@ class BoundStatement:
             tree = tree.this.this  # the explained Statement's own tree
         if isinstance(tree, exp.Command):
             return tree.name.upper() not in ("EXPLAIN", "ANALYZE")
+        led = tree.args.get("with_")
+        if led is not None and any(not isinstance(c.this, exp.Query) for c in led.expressions):
+            return True  # a write whose returned rows a query reads (stage2._read_returned)
         return not isinstance(tree, (exp.Query, exp.Pragma, exp.Describe, exp.Show, exp.Analyze))
 
     def wrapped(self, wrap: Callable[[exp.Expr], exp.Expr]) -> BoundStatement:
