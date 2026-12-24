@@ -363,7 +363,12 @@ def _trim_table(
             "id": table.id,
             "domain_id": table.domain_id,
             "columns": [
-                {"column_name": c.column_name, "visible_to": c.visible_to, "scope": c.scope}
+                {
+                    "column_name": c.column_name,
+                    "visible_to": c.visible_to,
+                    "scope": c.scope,
+                    "native_filter_type": c.native_filter_type,
+                }
                 for c in table.columns
             ],
         }

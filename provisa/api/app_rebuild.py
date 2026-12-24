@@ -230,12 +230,28 @@ def _defined_build(state: Any, row: dict) -> dict[str, Any]:
     }
 
 
+def _stated_definition(row: dict) -> dict[str, Any]:
+    """What the registered view ``row`` itself states of its definition row. The target, and the
+    interval of a view declaring none, are the running process's (its engine, its settings): the
+    row is shared by the org's regions and workers, and two that differ would rewrite it in turn,
+    each write a model change the other rebuilds on."""
+    stated: dict[str, Any] = {
+        "source_tables": [],
+        "enabled": not row["withdrawn"],
+        "custom_sql": _defined_sql(row),
+    }
+    if row["mv_refresh_interval"]:
+        stated["refresh_interval"] = int(row["mv_refresh_interval"])
+    return stated
+
+
 async def register_view_definitions(conn: "Connection", state: Any) -> None:
     """Write the definition row (``materialized_views``) of each registered view that is built and
-    has none yet, entity and library views among them. Run by a schema build before it reads the
+    has none yet, entity and library views among them, and bring each row already held in step
+    with its view as it is defined now, still built or not. Run by a schema build before it reads the
     model stamp (REQ-1914): written by the view's first build instead, the row advanced the stamp
     past the one the runtime was just loaded at."""
-    from provisa.mv.coordination import defined, register_definitions
+    from provisa.mv.coordination import defined, redefine, register_definitions
     from provisa.mv.models import MVDefinition
 
     t = _registered_tables_t.c
@@ -264,7 +280,13 @@ async def register_view_definitions(conn: "Connection", state: Any) -> None:
     if not rows:
         return
     held = await defined(conn)
-    absent = [r for r in rows if view_build_id(r["schema_name"], r["table_name"]) not in held]
+    absent = []
+    for r in rows:
+        definition = held.get(view_build_id(r["schema_name"], r["table_name"]))
+        if definition is None:
+            absent.append(r)
+        else:
+            await redefine(conn, definition, _stated_definition(r))
     if not absent:
         return
     names = await _landing_names(conn)
