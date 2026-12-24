@@ -168,6 +168,7 @@ BOOKKEEPING: dict[str, tuple[str, ...]] = {
     "user_org_memberships": ("acknowledged_at",),
     "user_profiles": ("last_seen",),
     "personal_access_tokens": ("last_used_at",),
+    "user_sign_ins": ("issued_at",),  # which sign-in is the last; what it said is the rest
     # What an environment holds and where it stands in its history: none decides who is served
     # it, until when, or what owning it confers (org_id, name, created_by, expires_at,
     # idle_ttl_seconds).

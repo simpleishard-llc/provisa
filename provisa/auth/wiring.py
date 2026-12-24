@@ -17,6 +17,7 @@ from fastapi import FastAPI
 
 from provisa.auth.models import AuthProvider
 from provisa.auth.superuser import resolve_superuser_config
+from provisa.core.assignments_source import CLAIMS
 from provisa.core.secrets import resolve_secrets
 from provisa.entitlements.lists import nested_claim_name
 
@@ -50,6 +51,7 @@ def build_auth_provider(
         provider.pat_store = PersonalAccessTokenStore(admin_pool)
         provider.pat_store.owners = provider
         provider.sign_ins = OwnerSignIns(admin_pool)
+        provider.supplies_roles = auth_config.get("assignments_source", CLAIMS) == CLAIMS
     return provider
 
 

@@ -309,7 +309,7 @@ class LdapAuthProvider(AuthProvider):  # REQ-1265
 
     def kept_of(self, identity: AuthIdentity) -> SignInKept:  # REQ-1263
         """The login name: the directory is searched by it, and a user id does not say it."""
-        return SignInKept(identity.raw_claims["username"], None, None)
+        return SignInKept(identity.raw_claims["username"], None, None, None)
 
     async def owner_now(self, user_id: str) -> AuthIdentity | None:  # REQ-1263
         """The directory entry of ``user_id``, asked for now by the name they last signed in by;

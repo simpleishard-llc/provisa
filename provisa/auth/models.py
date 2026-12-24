@@ -164,6 +164,10 @@ class AuthProvider(ABC):  # REQ-120
     # with the token store.
     sign_ins: OwnerSignIns | None = None
 
+    # REQ-1263: whether a person's roles are their sign-in's own (``auth.assignments_source:
+    # claims``), so that a token of theirs rests on the sign-in for them. Set with the token store.
+    supplies_roles: bool = True
+
     # REQ-812: whether this provider can say what a signed-in identity holds NOW, without the person
     # signing in again (:meth:`reread`). One that cannot -- an external identity provider's signed
     # token, a SAML assertion -- is trusted only until the sign-in's token expires.
@@ -188,10 +192,16 @@ class AuthProvider(ABC):  # REQ-120
         ``proven_until`` is how long that holds, as for a credential. Raises as :meth:`reread`.
 
         Here, for a provider that cannot be asked: the lists of the owner's last sign-in, until
-        that sign-in ends."""
+        that sign-in ends. One that carried none, where Provisa holds the roles, supplied nothing
+        a token of theirs reads by, so its end takes nothing from the token."""
         assert self.sign_ins is not None  # attached with the token store that knew the token
         kept = await self.sign_ins.of(self.provider_name, user_id)
-        if kept is None or kept.ends is None or time.time() >= kept.ends:
+        if kept is None:
+            return None
+        # Without the time it was issued, a kept sign-in may not be the last one: a later one that
+        # carried lists may have ended first.
+        supplied = self.supplies_roles or kept.lists != {} or kept.issued is None
+        if supplied and (kept.ends is None or time.time() >= kept.ends):
             return None
         if kept.lists is None:
             raise EntitlementClaimError("the last sign-in's entitlement lists could not be read")
@@ -202,7 +212,8 @@ class AuthProvider(ABC):  # REQ-120
             roles=[],
             raw_claims=_carried(kept.lists),
             entitlements_claim=OWNER_LISTS_CLAIM,
-            proven_until=kept.ends,
+            # A later sign-in that carries lists moves the access stamp (REQ-2404).
+            proven_until=kept.ends if supplied else NO_END,
         )
 
     async def with_owner_lists(self, token: AuthIdentity) -> AuthIdentity:  # REQ-1263, REQ-2219
@@ -256,7 +267,10 @@ class AuthProvider(ABC):  # REQ-120
             lists = parse_idp_entitlements(identity.raw_claims, identity.entitlements_claim)
         except EntitlementClaimError:
             lists = None  # a token of theirs is refused for it, as they are
-        return SignInKept(None, lists, identity.credential_ends)
+        issued = identity.raw_claims.get("iat")
+        return SignInKept(
+            None, lists, None if issued is None else int(issued), identity.credential_ends
+        )
 
     @abstractmethod
     async def validate_token(self, token: str) -> AuthIdentity:  # REQ-486

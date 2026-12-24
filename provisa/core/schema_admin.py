@@ -203,8 +203,9 @@ user_profiles = Table(
 # REQ-1263, REQ-2219: what each person's last sign-in with the identity provider said that a personal
 # access token of theirs is held to (provisa/auth/owner_sign_ins.py): the entitlement lists it
 # carried, NULL when they could not be read, until ``ends_at``; and the name they signed in by,
-# which a directory that can be asked again is asked by. Kept where the credential is validated,
-# on every transport; never administered.
+# which a directory that can be asked again is asked by. ``issued_at`` says which of two sign-ins is
+# the later one, NULL where the credential does not say when it was issued. Kept where the
+# credential is validated, on every transport; never administered.
 user_sign_ins = Table(
     "user_sign_ins",
     metadata,
@@ -212,6 +213,7 @@ user_sign_ins = Table(
     Column("provider", Text, nullable=False),
     Column("login_name", Text),
     Column("lists", JSON(none_as_null=True)),
+    Column("issued_at", DateTime(timezone=True)),
     Column("ends_at", DateTime(timezone=True)),
 )
 

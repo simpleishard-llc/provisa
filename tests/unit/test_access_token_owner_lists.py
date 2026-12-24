@@ -29,7 +29,7 @@ from starlette.testclient import TestClient
 
 from provisa.auth import standing
 from provisa.auth.middleware import AuthMiddleware
-from provisa.auth.models import DirectoryUnreachable, OwnerListsUnread
+from provisa.auth.models import NO_END, DirectoryUnreachable, OwnerListsUnread
 from provisa.auth.pat import PersonalAccessTokenStore, hash_token
 from provisa.auth.wiring import build_auth_provider
 from provisa.core.connection_loop import connection_loop
@@ -39,6 +39,9 @@ from provisa.entitlements.lists import parse_idp_entitlements
 from tests.jwks_double import rsa_key
 from tests.unit.test_auth_providers import TestOAuthProviderClaims as _OAuth
 from tests.unit.test_auth_providers import _signed
+from tests.unit.test_wire_standing import WHO as PERSON
+from tests.unit.test_wire_standing import Bolt, Pgwire
+from tests.unit.test_wire_standing import plane as plane  # the fixture
 
 ORG = "default"
 WHO = "ada"
@@ -63,13 +66,14 @@ class _Oidc:
         )
         self.plane = plane
 
-    def signs_in(self, lists: dict, *, seconds: int = 300, **claims: Any) -> Any:
+    def signs_in(self, lists: dict, *, seconds: int = 300, issued: int = -60, **claims: Any) -> Any:
         token = _signed(
             self.key,
             {
                 "sub": WHO,
                 "iss": _OAuth.ISSUER,
                 "aud": "provisa",
+                "iat": int(time.time()) + issued,
                 "exp": int(time.time()) + seconds,
                 "groups": _flat(lists),
                 **claims,
@@ -183,8 +187,9 @@ def _issue(plane, user_id: str = WHO, org_id: str = ORG) -> str:
     return asyncio.run(issued)[0]
 
 
-def _uses(plane, provider: str, secret: str) -> Any:
-    built = build_auth_provider({"provider": provider}, admin_pool=plane.platform)
+def _uses(plane, provider: str, secret: str, source: str = "claims") -> Any:
+    config = {"provider": provider, "assignments_source": source}
+    built = build_auth_provider(config, admin_pool=plane.platform)
     return asyncio.run(built.validate_credential(secret))
 
 
@@ -200,7 +205,7 @@ def test_a_token_carries_its_owners_lists_and_follows_them(control_plane, owner)
     assert (identity.credential, identity.raw_claims["scopes"]) == ("pat", ["analyst"])
     # Held at once where the provider can be asked; at the owner's next sign-in where it cannot.
     if owner.name == "oauth":
-        owner.signs_in(CUSTOMERS, seconds=600)
+        owner.signs_in(CUSTOMERS, seconds=600, issued=-30)
     else:
         owner.holds(CUSTOMERS)
     assert _lists(_uses(control_plane, owner.name, secret)) == CUSTOMERS
@@ -260,8 +265,8 @@ def test_a_token_is_refused_by_name_once_its_owners_sign_in_ends(control_plane, 
     secret = _issue(control_plane)
     with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
         _uses(control_plane, "oauth", secret)
-    signed_in = issuer.signs_in(ORDERS, seconds=1)
-    time.sleep(max(0.0, signed_in.credential_ends - time.time()) + 0.01)
+    issuer.signs_in(ORDERS)
+    _ended(control_plane)
     with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
         _uses(control_plane, "oauth", secret)
     ends = issuer.signs_in(ORDERS).credential_ends
@@ -274,10 +279,74 @@ def test_lists_that_cannot_be_read_refuse_the_token_by_name(control_plane, issue
         _uses(control_plane, "oauth", _issue(control_plane))
 
 
-def test_the_sign_in_that_ends_last_is_the_one_kept(control_plane, issuer):
-    issuer.signs_in(ORDERS, seconds=600)
-    issuer.signs_in(CUSTOMERS, seconds=60)
-    assert _lists(_uses(control_plane, "oauth", _issue(control_plane))) == ORDERS
+def _ended(control_plane) -> None:
+    """The kept sign-in's end has passed."""
+    with control_plane.engine().begin() as conn:
+        moved = conn.exec_driver_sql(
+            "UPDATE public.user_sign_ins SET ends_at = now() - interval '1 second'"
+        )
+        assert moved.rowcount == 1
+
+
+@pytest.mark.parametrize(
+    ("source", "lists", "works"),
+    [
+        ("provisa", {}, True),
+        ("provisa", ORDERS, False),
+        ("provisa", {"analyst": {"tables": ()}}, False),  # a list of nothing is a list
+        ("claims", {}, False),
+        ("claims", ORDERS, False),
+    ],
+)
+def test_a_sign_ins_end_ends_what_rests_on_it(control_plane, issuer, source, lists, works):
+    groups = _flat(lists) or [f"provisa:{r}:{k}:" for r, ks in lists.items() for k in ks]
+    issuer.signs_in(lists, groups=groups)
+    secret = _issue(control_plane)
+    assert _lists(_uses(control_plane, "oauth", secret, source)) == lists
+    _ended(control_plane)
+    if works:
+        after = _uses(control_plane, "oauth", secret, source)
+        assert _lists(after) == {}
+        assert after.proven_until == NO_END  # the token's row says when it ends
+    else:
+        with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
+            _uses(control_plane, "oauth", secret, source)
+
+
+def test_an_owner_never_seen_signing_in_leaves_the_token_refused(control_plane, issuer):
+    del issuer
+    with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
+        _uses(control_plane, "oauth", _issue(control_plane), "provisa")
+
+
+@pytest.mark.parametrize("last_first", [False, True])
+@pytest.mark.parametrize(("earlier", "last"), [(ORDERS, CUSTOMERS), ({}, ORDERS), (ORDERS, {})])
+def test_the_last_sign_in_is_the_one_kept(control_plane, issuer, earlier, last, last_first):
+    """The one issued last, whichever ends later and whichever is presented last."""
+    presented = [
+        lambda: issuer.signs_in(earlier, issued=-60, seconds=900),
+        lambda: issuer.signs_in(last, issued=-30, seconds=60),
+    ]
+    for present in reversed(presented) if last_first else presented:
+        present()
+    assert _lists(_uses(control_plane, "oauth", _issue(control_plane), "provisa")) == last
+
+
+@pytest.mark.parametrize("first", [ORDERS, {}])
+def test_of_two_issued_together_the_one_with_lists_is_kept(control_plane, issuer, first):
+    at = int(time.time()) - 60
+    for lists in (first, {} if first else ORDERS):
+        issuer.signs_in(lists, iat=at)
+    assert _lists(_uses(control_plane, "oauth", _issue(control_plane), "provisa")) == ORDERS
+
+
+def test_a_sign_in_that_does_not_say_when_it_was_issued_holds_until_it_ends(control_plane, issuer):
+    issuer.signs_in({}, iat=None)
+    secret = _issue(control_plane)
+    assert _lists(_uses(control_plane, "oauth", secret, "provisa")) == {}
+    _ended(control_plane)
+    with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
+        _uses(control_plane, "oauth", secret, "provisa")
 
 
 @pytest.mark.parametrize("kind", [_Ldap, _Firebase], ids=lambda kind: kind.name)
@@ -377,9 +446,9 @@ def test_only_a_sign_in_that_says_something_new_moves_the_access_stamp(control_p
 
     issuer.signs_in(ORDERS, seconds=300)
     before = _stamp()
-    issuer.signs_in(ORDERS, seconds=600)
+    issuer.signs_in(ORDERS, seconds=600, issued=-40)
     assert _stamp() == before
-    issuer.signs_in(CUSTOMERS, seconds=900)
+    issuer.signs_in(CUSTOMERS, seconds=900, issued=-20)
     assert _stamp() > before
 
 
@@ -445,20 +514,28 @@ def _state_of(plane) -> SimpleNamespace:
     )
 
 
-def _http(state, secret: str) -> str:
+def _answer(state, secret: str, db_pool: Any = None) -> Any:
     app = FastAPI()
     app.add_middleware(
         AuthMiddleware,
         provider=build_auth_provider(state.auth_config, admin_pool=state.admin_db),
         default_role="analyst",
         default_org_id=ORG,
+        assignments_source=state.auth_config.get("assignments_source", "claims"),
+        default_assignments=state.auth_config.get("default_assignments", []),
+        db_pool=db_pool,
+        admin_pool=None if db_pool is None else state.admin_db,
     )
 
     @app.get("/x")
     async def _x(request: Request):  # noqa: ARG001  # the route's
         return {}
 
-    answer = TestClient(app).get("/x", headers={"Authorization": f"Bearer {secret}"})
+    return TestClient(app).get("/x", headers={"Authorization": f"Bearer {secret}"})
+
+
+def _http(state, secret: str) -> str:
+    answer = _answer(state, secret)
     assert answer.status_code == 401
     return answer.json()["detail"]
 
@@ -485,8 +562,7 @@ def _pgwire(state, secret: str) -> str:
     handler._meter = handler.wfile = CountingWriter(io.BytesIO(), None)
     handler._send_pg_error = lambda *error: errors.append(error)
     ctx: Any = SimpleNamespace(params={"user": WHO}, session=ProvisaSession())
-    with connection_loop():
-        handler.handle_md5_password(ctx, secret.encode() + b"\x00")
+    handler.handle_md5_password(ctx, secret.encode() + b"\x00")
     [(severity, sqlstate, message)] = errors
     assert (severity, sqlstate) == ("FATAL", "28000")
     return message
@@ -531,7 +607,8 @@ def test_every_transport_says_why_a_token_is_refused(control_plane, issuer, monk
     state = _state_of(control_plane)
     monkeypatch.setattr("provisa.api.app.state", state)
     monkeypatch.setattr("provisa.pgwire.server.state", state)
-    said = surface(state, _issue(control_plane))
+    with connection_loop():
+        said = surface(state, _issue(control_plane))
     assert "'ci'" in said
     assert "sign in again" in said
 
@@ -554,8 +631,58 @@ def test_an_open_connection_resolves_its_token_again(control_plane, issuer):
     assert not open_one.holds()
     assert (signed_in.proven_until, signed_in.credential_ends) == (ends, None)
 
-    issuer.signs_in(CUSTOMERS, seconds=600)
+    issuer.signs_in(CUSTOMERS, seconds=600, issued=-40)
     assert _lists(asyncio.run(standing._identity_now(state, signed_in))) == CUSTOMERS
-    issuer.signs_in({}, seconds=900, groups=["provisa:analyst"])
+    issuer.signs_in({}, seconds=900, issued=-20, groups=["provisa:analyst"])
     with pytest.raises(standing.SignInEnded, match="'ci'"):
         asyncio.run(standing._identity_now(state, signed_in))
+
+
+@pytest.fixture
+def automation(plane, issuer):
+    """The deployment ``plane`` signing people in by ``issuer``, its person holding analyst by a
+    grant of Provisa's."""
+    plane.state.auth_config["provider"] = "oauth"
+    plane.grant("analyst")
+    return plane
+
+
+@pytest.mark.parametrize("surface", ["http", "pgwire", "bolt"])
+def test_a_token_that_rests_on_no_sign_in_outlasts_it(automation, control_plane, issuer, surface):
+    issuer.signs_in({}, sub=PERSON)
+    secret = automation.token("analyst")
+    _ended(control_plane)
+    if surface == "http":
+        answer = _answer(automation.state, secret, automation.model)
+        assert answer.status_code == 200, answer.text
+    else:
+        connection = {"pgwire": Pgwire, "bolt": Bolt}[surface](secret)
+        assert connection.acts_as == "analyst"
+        assert connection.asks() == "served"
+
+
+@pytest.mark.parametrize("surface", [_http, _pgwire, _bolt])
+@pytest.mark.parametrize(("source", "lists"), [("provisa", ORDERS), ("claims", {})])
+def test_a_token_that_rests_on_a_sign_in_ends_with_it(
+    automation, control_plane, issuer, surface, source, lists
+):
+    automation.state.auth_config["assignments_source"] = source
+    issuer.signs_in(lists, sub=PERSON)
+    secret = automation.token("analyst")
+    _ended(control_plane)
+    said = surface(automation.state, secret)
+    assert "'ci'" in said
+    assert "sign in again" in said
+
+
+def test_an_open_connection_takes_the_lists_of_a_later_sign_in(automation, control_plane, issuer):
+    issuer.signs_in({}, sub=PERSON)
+    connection = Pgwire(automation.token("analyst"))
+    _ended(control_plane)
+    automation.watched()
+    assert connection.asks() == "served"
+    assert _lists(connection.session.identity) == {}
+    issuer.signs_in(ORDERS, issued=-30, sub=PERSON)
+    automation.watched()
+    assert connection.asks() == "served"
+    assert _lists(connection.session.identity) == ORDERS

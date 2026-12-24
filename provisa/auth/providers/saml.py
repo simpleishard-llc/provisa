@@ -597,6 +597,7 @@ class SamlAuthProvider(AuthProvider):  # REQ-1265
                 # REQ-812: an assertion cannot be asked again what it holds, so what it grants is
                 # trusted until the session it was exchanged for expires.
                 "exp": claims["exp"],
+                "iat": claims["iat"],
             },
             proven_until=proven_until(claims),
             credential_ends=proven_until(claims),
