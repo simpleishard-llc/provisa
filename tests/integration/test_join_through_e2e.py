@@ -14,7 +14,9 @@ The ``test`` instance: the smoke check's isolated instance of the default demo. 
 relationship pairs share a middle table:
 
 - a junction: inquiries name a pet and a user (inquiries-to-pets, inquiries-to-users), so pets and
-  users are joined through inquiries, whose other columns are the joined relationship's attributes;
+  users are joined through inquiries, whose other columns are the joined relationship's attributes.
+  The demo ships that pair joined already (users-asked-about-pets), so the test first sees it
+  offered no join, then deletes the demo's and joins the pair itself;
 - a shared dimension: pets and the shelter's assignments both name a breed (pets-to-shelter-breed,
   shelter-assignments-to-breeds), so pets and assignments are joined through animal_breeds.
 
@@ -101,6 +103,11 @@ mutation Join($first: String!, $second: String!, $id: String!) {
 """
 
 
+_DELETE = """
+mutation Delete($id: String!) { deleteRelationship(id: $id) { success message code } }
+"""
+
+
 def _join(inst: Instance, first: str, second: str) -> dict[str, Any]:
     plan = _admin(inst, _PLAN, {"first": first, "second": second})["joinThrough"]
     assert plan is not None, (first, second)
@@ -147,6 +154,14 @@ def _pairs(rows: list[dict[str, Any]], key: str, field: str, inner: str) -> set[
 
 
 def test_a_junction_pair_is_joined_and_all_three_relationships_are_served(instance: Instance):
+    # The demo joins users to pets through inquiries itself: while it does, the pair is offered
+    # no join, whichever way round the join runs.
+    pair = {"first": "inquiries-to-pets", "second": "inquiries-to-users"}
+    assert set(_served(instance, ["users-asked-about-pets"])) == {"users-asked-about-pets"}
+    assert _admin(instance, _PLAN, pair)["joinThrough"] is None
+    gone = _admin(instance, _DELETE, {"id": "users-asked-about-pets"})["deleteRelationship"]
+    assert gone["success"] is True, gone
+
     plan = _join(instance, "inquiries-to-pets", "inquiries-to-users")
     assert plan["shape"] == "junction"
     assert (plan["sourceTable"], plan["viaTable"], plan["targetTable"]) == (
