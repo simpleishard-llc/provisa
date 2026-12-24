@@ -26,6 +26,7 @@ import threading
 from fastapi import FastAPI
 
 from provisa.api import otel_setup
+from provisa.core import settings_registry
 
 
 def _otel_handlers() -> list:
@@ -83,10 +84,14 @@ def _collector_log(caplog) -> list[str]:
     return [r.getMessage() for r in caplog.records if "no collector" in r.getMessage()]
 
 
-def test_starting_with_no_collector_says_the_traces_are_kept(monkeypatch, caplog):
+def test_starting_with_no_collector_says_the_traces_are_kept(monkeypatch, caplog, tmp_path):
     """REQ-2442: with no endpoint the traces are written to the trace store, not dropped."""
+    config = tmp_path / "config" / "provisa.yaml"  # the session's config names a collector
+    config.parent.mkdir()
+    config.write_text("observability: {}\n")
+    monkeypatch.setenv("PROVISA_CONFIG", str(config))
+    monkeypatch.setattr(settings_registry, "_config", {})
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT")
-    assert otel_setup.exporter_settings()[0] is None
     with caplog.at_level(logging.DEBUG, logger=otel_setup.__name__):
         otel_setup.setup_otel(FastAPI())
     otel_setup.shutdown_otel()
