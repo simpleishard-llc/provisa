@@ -34,7 +34,7 @@ import sqlalchemy as sa
 
 from tests import source_login
 from tests.embedded_pg import PASSWORD, ROLE
-from tests.integration.worker_boot_harness import WorkerBoot, _config
+from tests.integration.worker_boot_harness import WorkerBoot, _config, kept_reads_settled
 
 _PYTHONS = {"baggage": "a=b"}
 
@@ -187,6 +187,7 @@ def _launched(
     try:
         boot.start()
         boot.wait_all_ready(timeout=300)
+        kept_reads_settled(boot)
         yield boot
     finally:
         print(boot.log_text()[-6000:])
