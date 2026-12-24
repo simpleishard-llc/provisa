@@ -712,9 +712,10 @@ def _denied(message: str, statement: BoundStatement | None) -> bool:
 
 
 def _names(sql: str, name: str) -> bool:
-    """Whether the statement ``sql`` is written with ``name`` outside its single-quoted values."""
+    """Whether the statement ``sql`` is written with ``name`` outside its single-quoted values, in
+    whatever case its writer gave it."""
     written = re.sub(r"'(?:[^']|'')*'", "''", sql).replace('"', "")
-    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", written) is not None
+    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", written, re.IGNORECASE) is not None
 
 
 def _domain_named(fields: Mapping[str, str | None], names: _Names) -> bool:

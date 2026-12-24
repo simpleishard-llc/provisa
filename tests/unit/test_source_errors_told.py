@@ -319,7 +319,7 @@ def test_an_error_no_rule_reads_is_told_by_its_condition(raised, said):
 
 def test_a_refusal_names_what_the_statement_names():
     raised = _postgres("42501", "permission denied for function hidden")
-    named = BoundStatement("SELECT hidden() FROM t", (), None, lowered=None)
+    named = BoundStatement("SELECT HIDDEN() FROM t", (), None, lowered=None)
     quoted = BoundStatement("SELECT f('hidden') FROM t", (), None, lowered=None)
     assert told(raised, named) is raised
     for statement in (quoted, None):
