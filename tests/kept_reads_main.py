@@ -99,16 +99,21 @@ column_drift._check_logged = _counted_check
 async def _settled(_request: Request) -> JSONResponse:
     """Whether this worker is done with what its start leaves behind: its sources have been asked
     the types of their columns, and the model is built as stored. The types first recorded are a
-    change of the model (REQ-2320), and no read is kept while the build they cause runs."""
+    change of the model (REQ-2320), and no read is kept while the build they cause runs. Loaded
+    here where it is not yet: a server told to look for changes every ten minutes would else serve
+    another model than the worker beside it."""
     from provisa.api import model_reload
     from provisa.api.app import rebuild_in_progress, state
     from provisa.auth.wiring import resolve_default_org_id
     from provisa.core.request_context import current_org
 
     current_org.set(resolve_default_org_id(state.config))
+    checking = not _checks["asked"] or _checks["asked"] != _checks["ended"]
+    if not checking:
+        await model_reload.catch_up_within(state._active_runtime(), 30)
     model = (await model_reload.health())["model"]
     waits_on = {
-        "checks": not _checks["asked"] or _checks["asked"] != _checks["ended"],
+        "checks": checking or _checks["asked"] != _checks["ended"],
         "model": model["loaded"] != model["stored"],
         "build": rebuild_in_progress(),
         "passes": build_after_answer.pending() > 0,
