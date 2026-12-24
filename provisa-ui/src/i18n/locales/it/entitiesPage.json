@@ -112,6 +112,7 @@
     },
     "panelTabs": "Sezioni dell'entità",
     "panelTab": {
+      "records": "Record",
       "overview": "Panoramica",
       "sources": "Origini",
       "matching": "Corrispondenza",
@@ -161,8 +162,6 @@
     "attributesTitle": "Attributi",
     "attributesIntro": "Dal termine: le colonne delle tabelle delle sue classi tranne chiavi e identificatori, ciascuna denominata dalla proprietà ancorata in essa. Il valore di ogni attributo è scelto dalla propria regola.",
     "notASourceWithdrawn": "Non è una fonte: ritirata",
-    "linkCount_many": "{{count}} di collegamenti",
-    "savedRequested_many": "Salvato. {{count}} di modifiche di ruolo sono state inviate agli steward dei loro domini.",
     "notASourceGroup": "Non è una fonte ({{count}})",
     "goldenTitle": "Golden record",
     "goldenHelp": "Un dominio adotta i record di questa entità come golden record materializzandoli in una vista di sua proprietà. Schemi a stella, prodotti e report usano quella vista.",
@@ -226,6 +225,8 @@
     "crosswalkMappingSeparatorLabel": "Separatore",
     "addCrosswalkMapping": "Aggiungi associazione",
     "removeCrosswalkMapping": "Rimuovi associazione",
-    "addCrosswalk": "Aggiungi tabella di riferimento incrociato"
+    "addCrosswalk": "Aggiungi tabella di riferimento incrociato",
+    "linkCount_many": "{{count}} di collegamenti",
+    "savedRequested_many": "Salvato. {{count}} di modifiche di ruolo sono state inviate agli steward dei loro domini."
   }
 }

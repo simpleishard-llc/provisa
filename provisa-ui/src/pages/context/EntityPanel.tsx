@@ -14,7 +14,8 @@
 // alias tables in one section, amended 2026-12-09), exclusions, and
 // its edges -- a read-only list of the registered relationships that state them, each linking to
 // its relationship. A steward edits the rules (EntityEditForm); nothing here declares an edge.
-// Its body is in four tabs, the one shown named in the address (?section=): Overview, Sources
+// Its body is in five tabs, the one shown named in the address (?section=): Records (REQ-2450,
+// the first: the search for a record and the record open, ?record=), Overview, Sources
 // (groundings and roles, canonical sources), Matching (normalization, aliases, thresholds,
 // blocking, exclusions) and References (references and edges).
 
@@ -74,6 +75,7 @@ import {
 } from "../../lib/servedNames";
 import { crosswalkPlace } from "../../components/entities/crosswalks";
 import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
+import { RecordsTab } from "./RecordsTab";
 
 const SCAN_COLOR: Record<EntityScan["state"], string> = {
   never: "gray",
@@ -405,6 +407,8 @@ export function EntityPanel({
   entity,
   tab,
   onTab,
+  record,
+  onRecord,
   onEdit,
   onChanged,
 }: {
@@ -412,6 +416,9 @@ export function EntityPanel({
   /** The tab shown, as the address names it (useDetailParam): a link opens a section's tab. */
   tab: string;
   onTab: (tab: string) => void;
+  /** The record open on the Records tab, by its hub key, as the address names it. */
+  record: string | null;
+  onRecord: (key: string | null) => void;
   onEdit: () => void;
   onChanged: () => Promise<void>;
 }) {
@@ -467,6 +474,9 @@ export function EntityPanel({
       )}
       <Tabs value={tab} onChange={(next) => next !== null && onTab(next)} keepMounted={false}>
         <DetailTabList aria-label={t("entitiesPage.panelTabs")}>
+          <Tabs.Tab value="records" data-testid="entity-tab-records">
+            {t("entitiesPage.panelTab.records")}
+          </Tabs.Tab>
           <Tabs.Tab value="overview" data-testid="entity-tab-overview">
             {t("entitiesPage.panelTab.overview")}
           </Tabs.Tab>
@@ -480,6 +490,14 @@ export function EntityPanel({
             {t("entitiesPage.panelTab.references")}
           </Tabs.Tab>
         </DetailTabList>
+        <Tabs.Panel value="records" pt="sm">
+          <RecordsTab
+            key={`${entity.name}|${record ?? ""}`}
+            entity={entity.name}
+            record={record}
+            onRecord={onRecord}
+          />
+        </Tabs.Panel>
         <Tabs.Panel value="overview" pt="sm">
           <PanelBody>
             <DetailFields

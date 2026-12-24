@@ -68,6 +68,10 @@ export const EMBEDDED_WORK_SURFACES: Readonly<
     surface: "the ontology and graph views",
     control: "the Entities map: the ontology graph flipped, entities linked to the tables that feed them, and one record's graph",
   },
+  "pages/context/RecordView.tsx": {
+    surface: "the ontology and graph views",
+    control: "one record's lineage and its related records, as graphs (REQ-2450)",
+  },
   "components/SqlModelingModal.tsx": {
     surface: "the query editors",
     control: "the SQL modeling workbench's join canvas",

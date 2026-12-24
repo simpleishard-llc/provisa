@@ -114,11 +114,57 @@ function AdoptForm({
   );
 }
 
+/** Adopting ``entity``'s records as golden records in one of ``domains``, those the reader may adopt
+ * them in: nothing where there is none. */
+export function AdoptGoldenRecords({
+  entity,
+  domains,
+  onAdopted,
+}: {
+  entity: string;
+  domains: string[];
+  onAdopted: () => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [adopting, setAdopting] = useState(false);
+  if (domains.length === 0) return null;
+  return (
+    <>
+      <Group>
+        <Button
+          variant="light"
+          size="xs"
+          leftSection={<Plus size={14} />}
+          onClick={() => setAdopting(true)}
+          data-testid="entity-golden-adopt"
+        >
+          {t("entitiesPage.goldenAdopt")}
+        </Button>
+      </Group>
+      <ModalLayout
+        opened={adopting}
+        onClose={() => setAdopting(false)}
+        title={t("entitiesPage.goldenAdoptTitle", { entity })}
+        size="lg"
+      >
+        <AdoptForm
+          entity={entity}
+          domains={domains}
+          onCancel={() => setAdopting(false)}
+          onAdopted={async () => {
+            setAdopting(false);
+            await onAdopted();
+          }}
+        />
+      </ModalLayout>
+    </>
+  );
+}
+
 export function GoldenRecordsSection({ entity }: { entity: EntityDetail }) {
   const { t } = useTranslation();
   const [golden, setGolden] = useState<GoldenRecords | null>(null);
   const [problem, setProblem] = useState("");
-  const [adopting, setAdopting] = useState(false);
   const load = useCallback(
     () =>
       fetchGoldenRecords(entity.name)
@@ -175,36 +221,8 @@ export function GoldenRecordsSection({ entity }: { entity: EntityDetail }) {
           {t("entitiesPage.hiddenSources", { count: golden.hidden_count })}
         </Text>
       )}
-      {golden !== null && built && golden.domains.length > 0 && (
-        <Group>
-          <Button
-            variant="light"
-            size="xs"
-            leftSection={<Plus size={14} />}
-            onClick={() => setAdopting(true)}
-            data-testid="entity-golden-adopt"
-          >
-            {t("entitiesPage.goldenAdopt")}
-          </Button>
-        </Group>
-      )}
-      {golden !== null && (
-        <ModalLayout
-          opened={adopting}
-          onClose={() => setAdopting(false)}
-          title={t("entitiesPage.goldenAdoptTitle", { entity: entity.name })}
-          size="lg"
-        >
-          <AdoptForm
-            entity={entity.name}
-            domains={golden.domains}
-            onCancel={() => setAdopting(false)}
-            onAdopted={async () => {
-              setAdopting(false);
-              await load();
-            }}
-          />
-        </ModalLayout>
+      {golden !== null && built && (
+        <AdoptGoldenRecords entity={entity.name} domains={golden.domains} onAdopted={load} />
       )}
     </PanelSection>
   );
