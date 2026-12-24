@@ -55,6 +55,11 @@ _AUTH = {
     "allow_simple_auth": True,
     "jwt_secret": "apollo-subgraph-test-signing-key-0123456789",
     "default_role": _PARTNER,
+    # A user's token names their role, and nothing else of the request does.
+    "role_mapping": [
+        {"type": "contains", "claim": "roles", "value": role, "role": role}
+        for role in (_PUBLISHER, _PARTNER, _AUDITOR)
+    ],
     "simple": {
         # One user per role, each named as the role is.
         "users": [
@@ -295,6 +300,7 @@ def _graphql(provisa, headers: dict, query: str, variables: dict | None = None) 
 def provisa_sdl(provisa, tokens) -> str:
     resp = _graphql(provisa, tokens[_PUBLISHER], "query { _service { sdl } }")
     assert resp.status_code == 200, resp.text
+    assert "data" in resp.json(), resp.text
     return resp.json()["data"]["_service"]["sdl"]
 
 
