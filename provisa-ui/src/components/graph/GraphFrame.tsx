@@ -131,6 +131,8 @@ interface GraphFrameProps {
   onSelectedLabelChange?: (label: string | null) => void;
   onAddFavorite?: (query: string) => void;
   isFavorited?: (query: string) => boolean;
+  /** Whether the star can act: false until the favorites are read, and while one is saved. */
+  favoriteReady?: boolean;
   onPin?: (id: string) => void;
   /** Show the frame's ``index``th statement's result, of a query holding several. */
   onStatement?: (id: string, index: number) => void;
@@ -185,6 +187,7 @@ export function GraphFrame({
   onSelectedLabelChange,
   onAddFavorite,
   isFavorited,
+  favoriteReady = false,
   onPin,
   onStatement,
   onEffectiveDataChange,
@@ -607,6 +610,7 @@ export function GraphFrame({
                     : t("graphFrame.addToFavorites")
                 }
                 aria-current={isFavorited?.(editQuery.trim()) ? "true" : undefined}
+                disabled={!favoriteReady || editQuery.trim() === ""}
                 onClick={() => onAddFavorite(editQuery.trim())}
                 data-testid="graph-frame-favorite-btn"
               >

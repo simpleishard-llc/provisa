@@ -8,8 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2389 (amended 2026-12-19): how a PDF's structure was read, on its detail panel, and a
-// steward's correction of its reading profile, which replaces the profile until the file changes.
+// REQ-2389 (amended 2026-12-19): how a PDF's or plain text's structure was read, on its
+// detail panel, and a steward's correction of its reading profile, which replaces the profile until the file changes.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -19,22 +19,29 @@ import {
   correctReadingProfile,
   type HeadingStyle,
   type LibraryReading,
-  type PageSpan,
   type ReadingProfile,
+  type ReadingSpan,
 } from "../../api/referenceLibrary";
 import { Select } from "../../components/Select";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { CreateButton } from "../../components/CreateButton";
 
-const FLAGS = ["bold", "italic", "caps"] as const;
+/** Every style field a level's profile answers yes or no. */
+const FLAGS = ["bold", "italic", "caps", "alone", "lead"] as const;
 type Flag = (typeof FLAGS)[number];
+/** The ones each format carries: the server refuses a level naming another's. */
+const PDF_FLAGS: readonly Flag[] = ["bold", "italic", "caps"];
+const TEXT_FLAGS: readonly Flag[] = ["caps", "alone", "lead"];
+
+/** The media type whose profile is placed by line and names plain text's cues. */
+const PLAIN_TEXT = "text/plain";
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** One heading level's style, said in words: "size 14, bold, all capitals". */
+/** One heading level's style, said in words: "14 pt, bold, all capitals". */
 function useStyleWords(): (style: HeadingStyle) => string {
   const { t } = useTranslation();
   return (style) =>
@@ -45,6 +52,8 @@ function useStyleWords(): (style: HeadingStyle) => string {
           ? null
           : t(style[f] ? `referenceLibrary.readingFlag_${f}` : `referenceLibrary.readingNot_${f}`),
       ),
+      style.underline ? t("referenceLibrary.readingUnderlined", { mark: style.underline }) : null,
+      style.words !== undefined ? t("referenceLibrary.readingWords", { words: style.words }) : null,
       style.numbered ? t("referenceLibrary.readingNumbered", { form: style.numbered }) : null,
       style.font ? t("referenceLibrary.readingFont", { font: style.font }) : null,
     ]
@@ -52,14 +61,18 @@ function useStyleWords(): (style: HeadingStyle) => string {
       .join(", ");
 }
 
-/** How a PDF's structure was read: what decided it, who decided its profile, and the profile. */
+/** How a PDF's or plain text's structure was read: what decided it, who decided its profile, and the profile. */
 export function ReadingSummary({ reading }: { reading: LibraryReading }) {
   const { t } = useTranslation();
   const words = useStyleWords();
   const held = reading.profile;
   const profile = held?.profile ?? null;
-  const span = (key: string, pages: PageSpan | null) =>
-    pages ? t(key, { first: pages.first_page, last: pages.last_page }) : t(`${key}None`);
+  const span = (key: string, where: ReadingSpan | null) => {
+    if (!where) return t(`${key}None`);
+    return "first_line" in where
+      ? t(`${key}Lines`, { first: where.first_line, last: where.last_line })
+      : t(key, { first: where.first_page, last: where.last_page });
+  };
   return (
     <Stack gap={2} data-testid="reflib-reading">
       <Text size="sm" data-testid="reflib-reading-structure">
@@ -98,19 +111,19 @@ export function ReadingSummary({ reading }: { reading: LibraryReading }) {
 }
 
 type FlagChoice = "" | "yes" | "no";
+type Ends = [number | "", number | ""];
 
-interface LevelDraft {
+interface LevelDraft extends Record<Flag, FlagChoice> {
   size: number | "";
-  bold: FlagChoice;
-  italic: FlagChoice;
-  caps: FlagChoice;
   numbered: string;
   font: string;
+  underline: "" | "=" | "-";
+  words: number | "";
 }
 
 interface Draft {
-  contents: [number | "", number | ""];
-  index: [number | "", number | ""];
+  contents: Ends;
+  index: Ends;
   levels: LevelDraft[];
 }
 
@@ -119,8 +132,12 @@ const BLANK_LEVEL: LevelDraft = {
   bold: "",
   italic: "",
   caps: "",
+  alone: "",
+  lead: "",
   numbered: "",
   font: "",
+  underline: "",
+  words: "",
 };
 
 function flagChoice(value: boolean | undefined): FlagChoice {
@@ -128,51 +145,63 @@ function flagChoice(value: boolean | undefined): FlagChoice {
 }
 
 function draftOf(profile: ReadingProfile | null): Draft {
-  const pages = (p: PageSpan | null | undefined): [number | "", number | ""] =>
-    p ? [p.first_page, p.last_page] : ["", ""];
+  const ends = (where: ReadingSpan | null | undefined): Ends => {
+    if (!where) return ["", ""];
+    return "first_line" in where
+      ? [where.first_line, where.last_line]
+      : [where.first_page, where.last_page];
+  };
   return {
-    contents: pages(profile?.contents),
-    index: pages(profile?.index),
+    contents: ends(profile?.contents),
+    index: ends(profile?.index),
     levels: (profile?.levels ?? []).map((l) => ({
       size: l.size ?? "",
       bold: flagChoice(l.bold),
       italic: flagChoice(l.italic),
       caps: flagChoice(l.caps),
+      alone: flagChoice(l.alone),
+      lead: flagChoice(l.lead),
       numbered: l.numbered ?? "",
       font: l.font ?? "",
+      underline: l.underline ?? "",
+      words: l.words ?? "",
     })),
   };
 }
 
-function profileOf(draft: Draft): ReadingProfile {
-  const pages = ([first, last]: [number | "", number | ""]): PageSpan | null =>
-    first === "" && last === ""
-      ? null
-      : {
-          first_page: Number(first === "" ? last : first),
-          last_page: Number(last === "" ? first : last),
-        };
+function profileOf(draft: Draft, byLine: boolean): ReadingProfile {
+  const span = ([from, to]: Ends): ReadingSpan | null => {
+    if (from === "" && to === "") return null;
+    const first = Number(from === "" ? to : from);
+    const last = Number(to === "" ? from : to);
+    return byLine ? { first_line: first, last_line: last } : { first_page: first, last_page: last };
+  };
   return {
-    contents: pages(draft.contents),
-    index: pages(draft.index),
+    contents: span(draft.contents),
+    index: span(draft.index),
     levels: draft.levels.map((l) => {
       const style: HeadingStyle = {};
       if (l.size !== "") style.size = Number(l.size);
       for (const f of FLAGS) if (l[f] !== "") style[f] = l[f] === "yes";
       if (l.numbered.trim()) style.numbered = l.numbered.trim();
       if (l.font.trim()) style.font = l.font.trim();
+      if (l.underline !== "") style.underline = l.underline;
+      if (l.words !== "") style.words = Number(l.words);
       return style;
     }),
   };
 }
 
-/** A steward's correction of a PDF's reading profile, in a dialog. */
+/** A steward's correction of a reading profile, in a dialog: a PDF's by page and type style, a
+ * plain text's by line and the cues it carries. */
 export function CorrectReadingProfile({
   documentId,
+  mediaType,
   reading,
   onCorrected,
 }: {
   documentId: number;
+  mediaType: string;
   reading: LibraryReading;
   onCorrected: (reading: LibraryReading) => void;
 }) {
@@ -180,6 +209,12 @@ export function CorrectReadingProfile({
   const [opened, setOpened] = useState(false);
   const [draft, setDraft] = useState<Draft>(() => draftOf(reading.profile?.profile ?? null));
   const [problem, setProblem] = useState("");
+  const text = mediaType === PLAIN_TEXT;
+  const underlineOptions = [
+    { value: "", label: t("referenceLibrary.readingAny") },
+    { value: "=", label: t("referenceLibrary.readingUnderlineRow", { mark: "=" }) },
+    { value: "-", label: t("referenceLibrary.readingUnderlineRow", { mark: "-" }) },
+  ];
   const flagOptions = [
     { value: "", label: t("referenceLibrary.readingAny") },
     { value: "yes", label: t("referenceLibrary.readingYes") },
@@ -191,13 +226,13 @@ export function CorrectReadingProfile({
       ...d,
       levels: d.levels.map((l, k) => (k === i ? { ...l, ...change } : l)),
     }));
-  const setPages = (key: "contents" | "index", at: 0 | 1, value: number | "") =>
+  const setEnd = (key: "contents" | "index", at: 0 | 1, value: number | "") =>
     setDraft((d) => {
-      const next: [number | "", number | ""] = [...d[key]];
+      const next: Ends = [...d[key]];
       next[at] = value;
       return { ...d, [key]: next };
     });
-  const pageValue = (value: string | number): number | "" => (value === "" ? "" : Number(value));
+  const wholeNumber = (value: string | number): number | "" => (value === "" ? "" : Number(value));
 
   const close = () => {
     setOpened(false);
@@ -206,7 +241,7 @@ export function CorrectReadingProfile({
   const save = async () => {
     setProblem("");
     try {
-      const corrected = await correctReadingProfile(documentId, profileOf(draft));
+      const corrected = await correctReadingProfile(documentId, profileOf(draft, text));
       onCorrected(corrected.reading);
       setOpened(false);
     } catch (e) {
@@ -238,30 +273,38 @@ export function CorrectReadingProfile({
       >
         <FormLayout>
           <Text size="sm" c="dimmed">
-            {t("referenceLibrary.readingCorrectIntro")}
+            {t(
+              text
+                ? "referenceLibrary.readingCorrectIntroText"
+                : "referenceLibrary.readingCorrectIntro",
+            )}
           </Text>
           {(["contents", "index"] as const).map((key) => (
             <FieldGroup row key={key}>
               <FormField size="short">
                 <NumberInput
-                  label={t(`referenceLibrary.readingFirstPage_${key}`)}
+                  label={t(
+                    `referenceLibrary.${text ? "readingFirstLine" : "readingFirstPage"}_${key}`,
+                  )}
                   data-testid={`reflib-reading-${key}-first`}
                   min={1}
                   allowDecimal={false}
                   allowNegative={false}
                   value={draft[key][0]}
-                  onChange={(v) => setPages(key, 0, pageValue(v))}
+                  onChange={(v) => setEnd(key, 0, wholeNumber(v))}
                 />
               </FormField>
               <FormField size="short">
                 <NumberInput
-                  label={t(`referenceLibrary.readingLastPage_${key}`)}
+                  label={t(
+                    `referenceLibrary.${text ? "readingLastLine" : "readingLastPage"}_${key}`,
+                  )}
                   data-testid={`reflib-reading-${key}-last`}
                   min={1}
                   allowDecimal={false}
                   allowNegative={false}
                   value={draft[key][1]}
-                  onChange={(v) => setPages(key, 1, pageValue(v))}
+                  onChange={(v) => setEnd(key, 1, wholeNumber(v))}
                 />
               </FormField>
             </FieldGroup>
@@ -286,17 +329,29 @@ export function CorrectReadingProfile({
               </Group>
               <FieldGroup row>
                 <FormField size="short">
-                  <NumberInput
-                    label={t("referenceLibrary.readingSizeLabel")}
-                    data-testid={`reflib-reading-level-${i + 1}-size`}
-                    min={1}
-                    decimalScale={1}
-                    allowNegative={false}
-                    value={level.size}
-                    onChange={(v) => setLevel(i, { size: v === "" ? "" : Number(v) })}
-                  />
+                  {text ? (
+                    <NumberInput
+                      label={t("referenceLibrary.readingWordsLabel")}
+                      data-testid={`reflib-reading-level-${i + 1}-words`}
+                      min={1}
+                      allowDecimal={false}
+                      allowNegative={false}
+                      value={level.words}
+                      onChange={(v) => setLevel(i, { words: wholeNumber(v) })}
+                    />
+                  ) : (
+                    <NumberInput
+                      label={t("referenceLibrary.readingSizeLabel")}
+                      data-testid={`reflib-reading-level-${i + 1}-size`}
+                      min={1}
+                      decimalScale={1}
+                      allowNegative={false}
+                      value={level.size}
+                      onChange={(v) => setLevel(i, { size: v === "" ? "" : Number(v) })}
+                    />
+                  )}
                 </FormField>
-                {FLAGS.map((f: Flag) => (
+                {(text ? TEXT_FLAGS : PDF_FLAGS).map((f) => (
                   <FormField size="short" key={f}>
                     <Select
                       label={t(`referenceLibrary.readingFlagLabel_${f}`)}
@@ -320,12 +375,25 @@ export function CorrectReadingProfile({
                   />
                 </FormField>
                 <FormField size="medium">
-                  <TextInput
-                    label={t("referenceLibrary.readingFontLabel")}
-                    data-testid={`reflib-reading-level-${i + 1}-font`}
-                    value={level.font}
-                    onChange={(e) => setLevel(i, { font: e.currentTarget.value })}
-                  />
+                  {text ? (
+                    <Select
+                      label={t("referenceLibrary.readingUnderlineLabel")}
+                      data-testid={`reflib-reading-level-${i + 1}-underline`}
+                      data={underlineOptions}
+                      value={level.underline}
+                      allowDeselect={false}
+                      onChange={(v) =>
+                        setLevel(i, { underline: (v ?? "") as LevelDraft["underline"] })
+                      }
+                    />
+                  ) : (
+                    <TextInput
+                      label={t("referenceLibrary.readingFontLabel")}
+                      data-testid={`reflib-reading-level-${i + 1}-font`}
+                      value={level.font}
+                      onChange={(e) => setLevel(i, { font: e.currentTarget.value })}
+                    />
+                  )}
                 </FormField>
               </FieldGroup>
             </Stack>

@@ -42,11 +42,12 @@ WHY THE TOKEN IS READ FROM THE REMOTE AND NOWHERE ELSE
     to an API is by construction the one the push would send to the same host.
 """
 
-# Requirements: REQ-1537, REQ-1527, REQ-125, REQ-1525, REQ-294
+# Requirements: REQ-1537, REQ-1527, REQ-125, REQ-1525, REQ-294, REQ-1551
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -318,8 +319,14 @@ def _create_gitlab(owner: str, repo: str, token: str, private: bool) -> None:
     log.info("created GitLab project %s/%s", owner, repo)
 
 
-def open_pull_request(remote: str, *, head: str, base: str, title: str, body: str) -> dict:
+def open_pull_request(
+    remote: str, *, head: str, base: str, title: str, body: str, reviewers: Sequence[str]
+) -> dict:
     """Ask the git host to review *head* into *base*, and return where the review now lives.
+
+    *reviewers* are host usernames (REQ-1551: the touched domains' stewards). They are asked on the
+    request just opened and on one already open alike, and the answer's ``reviewers`` are those
+    asked. A host that opens the request and refuses a reviewer raises, naming the request.
 
     WHY THIS IS THE SAME ACT AS AN INTERNAL MERGE REQUEST (REQ-1551). A protected environment
     proposes rather than merges (REQ-1504), and the proposal is a row somebody in the org decides.
@@ -354,8 +361,12 @@ def open_pull_request(remote: str, *, head: str, base: str, title: str, body: st
             f"needs one -- store it as a secret reference in the URL"
         )
     if api == GITHUB:
-        return _pr_github(owner, repo, token, head=head, base=base, title=title, body=body)
-    return _pr_gitlab(owner, repo, token, head=head, base=base, title=title, body=body)
+        opened = _pr_github(owner, repo, token, head=head, base=base, title=title, body=body)
+        return {**opened, "reviewers": _ask_github(owner, repo, token, opened, reviewers)}
+    # Looked up first, so a git id GitLab does not know is refused with nothing opened.
+    ids = _gitlab_user_ids(token, reviewers)
+    opened = _pr_gitlab(owner, repo, token, head=head, base=base, title=title, body=body)
+    return {**opened, "reviewers": _ask_gitlab(owner, repo, token, opened, ids)}
 
 
 def _pr_github(
@@ -441,3 +452,108 @@ def _pr_gitlab(
         opened = made.json()
     log.info("opened GitLab merge request %s", redact_url_password(opened["web_url"]))
     return {"url": opened["web_url"], "number": opened["iid"], "new": True}
+
+
+def _ask_github(
+    owner: str, repo: str, token: str, opened: Mapping, reviewers: Sequence[str]
+) -> list[str]:
+    """Request *reviewers* on the pull request *opened* names, and return those asked.
+
+    The request's author is left out: GitHub refuses the whole list when it names them, and the
+    author is the account the remote's token belongs to, whoever is acting in Provisa.
+    """
+    import httpx
+
+    if not reviewers:
+        return []
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    url = f"https://api.github.com/repos/{owner}/{repo}/pulls/{opened['number']}"
+    with httpx.Client(timeout=TIMEOUT_S) as client:
+        pull = client.get(url, headers=headers)
+        if pull.status_code != 200:
+            raise _unasked("GitHub", opened, reviewers, pull)
+        author = pull.json()["user"]["login"].lower()
+        asked = [r for r in reviewers if r.lower() != author]
+        if not asked:
+            return []
+        answer = client.post(
+            f"{url}/requested_reviewers", headers=headers, json={"reviewers": asked}
+        )
+    if answer.status_code not in (200, 201):
+        raise _unasked("GitHub", opened, asked, answer)
+    return asked
+
+
+def _gitlab_user_ids(token: str, usernames: Sequence[str]) -> dict[str, int]:
+    """username -> the numeric id GitLab takes a reviewer by."""
+    import httpx
+
+    ids: dict[str, int] = {}
+    if not usernames:
+        return ids
+    with httpx.Client(timeout=TIMEOUT_S) as client:
+        for username in usernames:
+            found = client.get(
+                "https://gitlab.com/api/v4/users",
+                headers={"PRIVATE-TOKEN": token},
+                params={"username": username},
+            )
+            if found.status_code != 200:
+                raise RemoteError(
+                    f"GitLab could not look up the reviewer {username!r} "
+                    f"({found.status_code}): {found.text[:200]}"
+                )
+            users = found.json()
+            if not users:
+                raise RemoteError(
+                    f"GitLab has no user {username!r}; correct the git id on that person's record"
+                )
+            ids[username] = users[0]["id"]
+    return ids
+
+
+def _ask_gitlab(
+    owner: str, repo: str, token: str, opened: Mapping, reviewers: Mapping[str, int]
+) -> list[str]:
+    """Set *reviewers* on the merge request *opened* names, and return those asked.
+
+    GitLab replaces the list it is sent, so the reviewers the request already has are sent with it.
+    """
+    import httpx
+
+    if not reviewers:
+        return []
+    asked = list(reviewers)
+    headers = {"PRIVATE-TOKEN": token}
+    project = quote(f"{owner}/{repo}", safe="")
+    url = f"https://gitlab.com/api/v4/projects/{project}/merge_requests/{opened['number']}"
+    with httpx.Client(timeout=TIMEOUT_S) as client:
+        merge = client.get(url, headers=headers)
+        if merge.status_code != 200:
+            raise _unasked("GitLab", opened, asked, merge)
+        held = [r["id"] for r in merge.json()["reviewers"]]
+        wanted = [*held, *(i for i in reviewers.values() if i not in held)]
+        answer = client.put(url, headers=headers, json={"reviewer_ids": wanted})
+    if answer.status_code != 200:
+        raise _unasked("GitLab", opened, asked, answer)
+    # A project whose plan allows one reviewer answers 200 and keeps only one of them.
+    assigned = {r["id"] for r in answer.json()["reviewers"]}
+    left_out = [name for name, i in reviewers.items() if i not in assigned]
+    if left_out:
+        raise RemoteError(
+            f"{redact_url_password(opened['url'])} is open, but GitLab did not take as reviewers: "
+            f"{', '.join(left_out)}"
+        )
+    return asked
+
+
+def _unasked(host: str, opened: Mapping, reviewers: Sequence[str], answer) -> RemoteError:
+    """The request is open and its reviewers were not asked: where it is, and what the host said."""
+    return RemoteError(
+        f"{redact_url_password(opened['url'])} is open, but {host} refused to ask "
+        f"{', '.join(reviewers)} to review it ({answer.status_code}): {answer.text[:200]}"
+    )

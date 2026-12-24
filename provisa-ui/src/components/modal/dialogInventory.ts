@@ -134,10 +134,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
       files: ["components/telemetry/traceDetails.ts", "components/telemetry/TraceDetailsHost.tsx"],
     },
   },
-  "components/MyPinsModal.tsx::pins.title": {
+  "components/FavoritesModal.tsx::favorites.title": {
     kind: "detail",
-    what: "the viewer's own pins, by kind, each opened, renamed or removed (REQ-2425)",
-    link: { param: "pins", routes: "every page", files: ["components/NavBar.tsx"] },
+    what: "the viewer's own favorites, by kind, each opened, renamed or removed (REQ-2425)",
+    link: { param: "favorites", routes: "every page", files: ["components/NavBar.tsx"] },
   },
   "components/UserProfileModal.tsx::userProfileModal.title": {
     kind: "detail",
@@ -262,9 +262,9 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "prompt",
     what: "the name to save an ERD layout under",
   },
-  "components/MyPinsModal.tsx::pins.renameTitle": {
+  "components/FavoritesModal.tsx::favorites.renameTitle": {
     kind: "prompt",
-    what: "the new label of one of the viewer's pins",
+    what: "the new label of one of the viewer's favorites",
   },
   "components/spark/SparkClusterFields.tsx::sparkCluster.pasteTitle": {
     kind: "prompt",
@@ -286,7 +286,7 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
   },
   "pages/library/LibraryReading.tsx::referenceLibrary.readingCorrect": {
     kind: "form",
-    what: "the reading profile a document's PDF is read by, corrected",
+    what: "the reading profile a PDF or plain-text document is read by, corrected",
   },
   "pages/tables/ComputedColumnRows.tsx::computedColumns.editTitle": {
     kind: "form",

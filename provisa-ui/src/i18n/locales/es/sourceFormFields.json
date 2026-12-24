@@ -79,7 +79,7 @@
     "accessKey": "Clave de acceso",
     "sasToken": "Token SAS",
     "exasolTrustStoreDefault": "Ninguno (validar contra el truststore)",
-    "exasolTlsFingerprintPin": "Fijación de huella TLS",
+    "exasolTlsFingerprintPin": "Huella TLS",
     "tlsFingerprint": "Huella TLS (SHA-256)",
     "sqlserverCertTrust": "Confianza del certificado",
     "sqlserverTrustStoreDefault": "Ninguno (validar contra el truststore)",

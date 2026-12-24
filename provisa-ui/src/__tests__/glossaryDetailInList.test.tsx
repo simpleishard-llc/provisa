@@ -17,7 +17,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
 import { forgetDetailForEveryone } from "../components/list/useDetailParam";
-import type { GlossaryTermDetail, GlossaryTermSummary } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
 vi.mock("../components/graph3d/OntologyGraph", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../components/graph3d/OntologyGraph")>()),
@@ -62,13 +62,15 @@ const summary = (id: number, name: string, domains: string[]) =>
     grounding: "grounded",
     related_to: 0,
     findings: 0,
+    grounded_to: null,
+    relationships: 0,
     domains,
-  }) as unknown as GlossaryTermSummary;
+  }) as unknown as ListedGlossaryTerm;
 const CLINIC = summary(2, "clinic", ["pet-store"]);
 const RUNBOOK = summary(5, "runbook", ["ops"]);
 const ALL = [CLINIC, RUNBOOK];
 
-const detailOf = (term: GlossaryTermSummary) =>
+const detailOf = (term: ListedGlossaryTerm) =>
   ({
     ...term,
     definition: "",
@@ -87,12 +89,11 @@ const detailOf = (term: GlossaryTermSummary) =>
 
 beforeEach(() => {
   filter.checkedDomains = new Set(["ops"]);
-  // The server narrows the list to the domains asked for, and to the search.
+  // The server narrows the list to the domains asked for.
   vi.mocked(listGlossaryTerms).mockImplementation(async (q, _all, domains) =>
     ALL.filter(
       (term) =>
-        (!domains || term.domains.some((d) => domains.includes(d))) &&
-        term.name.includes(q),
+        (!domains || term.domains.some((d) => domains.includes(d))) && term.name.includes(q),
     ),
   );
   vi.mocked(fetchGlossaryTerm).mockImplementation(async (id) =>
@@ -114,7 +115,7 @@ describe("the ontology shows a term's detail only while its list shows the term"
     expect(notice).toHaveTextContent("its domain (pet-store) is not in view");
     expect(screen.queryByTestId("glossary-item-2")).toBeNull();
     expect(screen.queryByTestId("term-read-view")).toBeNull();
-    expect(screen.getByTestId("glossary-no-term")).toBeInTheDocument();
+    expect(screen.queryByTestId("glossary-detail")).toBeNull();
     expect(fetchGlossaryTerm).not.toHaveBeenCalled();
   });
 
@@ -134,7 +135,7 @@ describe("the ontology shows a term's detail only while its list shows the term"
     expect(await screen.findByTestId("term-read-view")).toBeInTheDocument();
     fireEvent.change(screen.getByTestId("glossary-search"), { target: { value: "zzz" } });
     await waitFor(() => expect(screen.queryByTestId("term-read-view")).toBeNull());
-    expect(screen.getByTestId("glossary-no-term")).toBeInTheDocument();
+    expect(screen.queryByTestId("glossary-detail")).toBeNull();
     expect(screen.queryByTestId("detail-out-of-list")).toBeNull();
   });
 });

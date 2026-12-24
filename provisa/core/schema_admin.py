@@ -193,6 +193,9 @@ user_profiles = Table(
     # because Firebase/OIDC ID tokens do not carry a first/last split.
     Column("given_name", Text),
     Column("family_name", Text),
+    # REQ-1551: the person's username on the org's git host, set on the Team page. Only a person
+    # with one is an eligible approver there. Like the names above, never written by the mirror.
+    Column("git_id", Text),
     Column("provider", Text),
     Column("last_seen", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )

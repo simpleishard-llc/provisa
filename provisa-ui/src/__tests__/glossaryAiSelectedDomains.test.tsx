@@ -16,7 +16,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
 import { TermEditForm } from "../components/admin/TermEditForm";
-import type { GlossaryTermDetail, GlossaryTermSummary } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
 vi.mock("../components/graph3d/OntologyGraph", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../components/graph3d/OntologyGraph")>()),
@@ -96,10 +96,19 @@ beforeEach(() => {
   vi.clearAllMocks();
   filter.checkedDomains = new Set(["sales"]);
   vi.mocked(listGlossaryTerms).mockResolvedValue([
-    { id: 1, name: "customer", status: "draft" } as GlossaryTermSummary,
+    {
+      id: 1,
+      name: "customer",
+      status: "draft",
+      grounded_to: null,
+      relationships: 0,
+    } as ListedGlossaryTerm,
   ]);
   vi.mocked(generateGlossaryRelationships).mockResolvedValue({ added: 0, review: [] });
-  vi.mocked(generateAllGlossaryDefinitions).mockResolvedValue({ generated: 0, tables_without_samples: [] });
+  vi.mocked(generateAllGlossaryDefinitions).mockResolvedValue({
+    generated: 0,
+    tables_without_samples: [],
+  });
   vi.mocked(generateGlossaryDefinition).mockResolvedValue({
     definition: "One who buys.",
     tables_without_samples: [],

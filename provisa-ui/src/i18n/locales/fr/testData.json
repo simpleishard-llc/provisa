@@ -7,7 +7,7 @@
     "syntheticRule": "Règle synthétique",
     "stable": "Stable",
     "stableHint": "La même valeur fictive sur chaque moteur et dans chaque région",
-    "stableVersion": "Épinglé à la version de définition {{version}} : ses valeurs restent les mêmes tant que sa valeur fictive ne change pas",
+    "stableVersion": "Fixé à la version de définition {{version}} : ses valeurs restent les mêmes tant que sa valeur fictive ne change pas",
     "stableNoFake": "Choisissez d'abord une valeur fictive : seule une valeur fictive peut être stable",
     "stableNever": "{{name}}() ne peut pas être stable : il n'est pas calculé de la même façon sur chaque moteur",
     "stableNoArguments": "Un {{name}}() stable ne prend aucun argument : effacez-les pour le rendre stable",

@@ -1183,12 +1183,12 @@
       "read_only": "此文档不在此处编辑：{{reason}}",
       "source_changed": "{{address}} 自打开编辑以来已在源头被更改；未被覆盖：请重新打开以编辑其当前内容"
     },
-    "pin": {
-      "database_unavailable": "固定项存储不可用",
-      "label_required": "固定项需要标签",
-      "not_found": "您没有这个固定项",
-      "sign_in_required": "请登录以保存固定项",
-      "target_invalid": "查询固定项保存语言及其文本；视图、指标或报告固定项指明所保存的对象",
+    "favorite": {
+      "database_unavailable": "收藏存储不可用",
+      "label_required": "收藏需要标签",
+      "not_found": "您没有这个收藏",
+      "sign_in_required": "请登录以保存收藏",
+      "target_invalid": "查询收藏保存语言及其文本；视图、指标或报告收藏指明所保存的对象",
       "target_not_found": "没有您可读取的此类 {{kind}}"
     }
   }

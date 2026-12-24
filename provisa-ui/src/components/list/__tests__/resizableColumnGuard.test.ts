@@ -131,9 +131,8 @@ describe("every fixed left list column is resizable (REQ-2277)", () => {
     expect(Object.keys(NOT_RESIZABLE).filter((rel) => !found.has(rel))).toEqual([]);
   });
 
-  it("the Ontology term list and the schema trees use the splitter", () => {
+  it("the schema trees use the splitter", () => {
     for (const rel of [
-      "components/admin/TermListColumn.tsx",
       "components/sql-modeling/SchemaSidebar.tsx",
       "pages/sql/SchemaBrowser.tsx",
     ]) {

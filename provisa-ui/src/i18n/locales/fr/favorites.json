@@ -1,0 +1,21 @@
+{
+  "favorites": {
+    "add": "Ajouter aux favoris",
+    "added": "{{label}} ajouté aux favoris",
+    "title": "Favoris",
+    "empty": "Aucun favori pour l'instant. Ajoutez une requête, une vue, une métrique ou un rapport avec son bouton étoile.",
+    "kind": {
+      "query": "Requêtes",
+      "view": "Vues",
+      "metric": "Métriques",
+      "report": "Rapports"
+    },
+    "unavailable": "Indisponible",
+    "unavailableHint": "Vous ne pouvez plus ouvrir cet élément : il a été supprimé ou il est hors de votre accès.",
+    "rename": "Renommer",
+    "remove": "Retirer",
+    "renameTitle": "Renommer le favori",
+    "label": "Libellé",
+    "copyFailed": "Certains favoris conservés dans ce navigateur n'ont pas été enregistrés sur le serveur. Ils restent ici et seront renvoyés à votre prochaine visite. {{reason}}"
+  }
+}

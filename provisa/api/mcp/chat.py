@@ -72,6 +72,7 @@ from provisa.api.mcp.polly_person import Person, person_of, profile
 from provisa.api.mcp.prompt_guide import CUT, Guide, about, whole
 from provisa.api.mcp.request_credentials import REQUEST_CREDENTIALS
 from provisa.api.mcp.sql_quoting import quote_identifiers
+from provisa.api.mcp.statement_changes import refuse_change, refuse_changing_arguments
 from provisa.nl.scope import Scope
 from provisa.core.org_secrets import (
     NO_KEY,
@@ -382,7 +383,8 @@ _TOOLS: list[Any] = [
     {
         "name": "run_sql",
         "description": (
-            "Execute SQL through the governed pipeline; returns row-capped JSON rows. Set "
+            "Run a SQL query through the governed pipeline; returns row-capped JSON rows. It only "
+            "reads: a write, or a call of a command of kind mutation, is refused. Set "
             "file_format only when the user asked for the data as a file (CSV or Parquet): the "
             "result is then also delivered as a file the user downloads in the chat, and you "
             "still get its first rows. A result with more rows than the cap, asked for without a "
@@ -1044,7 +1046,8 @@ _CLIENT_TOOLS: list[Any] = [
             "as soon as they open, with no autoRun, unless state.hold holds it unrun for the user "
             'to press Run: "write" for a statement that writes (a CREATE, MERGE, SET, REMOVE or DELETE on the graph session of the user, or a CALL of a command that writes), '
             '"parameters" for one that still carries placeholders the user must fill. The other '
-            "surfaces run it immediately when state.autoRun is true. See the system prompt's "
+            "surfaces run it immediately when state.autoRun is true, which a statement that writes is "
+            "refused with. See the system prompt's "
             "section on the query surfaces for which tool to call first to get each surface's real field/name identifiers before "
             "building the query. Explore's Python tab (/python) and Notebook tab (/notebook) run "
             "Python in the user's browser as the user, reading Provisa through provisa_client "
@@ -1629,7 +1632,9 @@ _GUIDANCE = (
     "from a node query and a relationship query, then call the algorithm with that graphName. A "
     "command of kind mutation is a change: call_command shows it to the user and waits for them "
     "to confirm it, so never ask a separate yes/no first, never run it through SQL or Cypher "
-    "instead, and say it ran only when its result does. "
+    "instead, and say it ran only when its result does. A statement that writes rows (INSERT, "
+    "UPDATE, DELETE, MERGE, a GraphQL mutation, a SPARQL update) is never run by a tool or on "
+    "opening a page: open it unrun on its page for the user to press Run. "
     "Never invent table, column, or schema names — discover them with the tools. If a "
     "tool returns an error or empty result, say so plainly. Keep answers concise and lead with the "
     "answer. Never narrate your steps ('Let me look at...', 'I'll check...') before or between "
@@ -2297,6 +2302,7 @@ async def _render_graph(state: Any, role: str, cypher: str, layout: str, *, requ
 
     from provisa.api import graph_session
 
+    refuse_change(state, role, "cypher", cypher)
     async with _users_graph_session(state, request):
         read = await check_graph_read(state, role, cypher)
         if read.problem is not None:
@@ -2359,6 +2365,7 @@ async def _offer_download(state: Any, role: str, args: dict, *, request: Any) ->
         if fmt not in ("csv", "xlsx"):
             raise ValueError(f"format {fmt!r} is not csv or xlsx")
         quoted, _quote_error = quote_identifiers(sql)
+        refuse_change(state, role, "sql", quoted)
         result = await mcp_tools.run_sql(state, role, quoted)
         if result["truncated"]:
             raise ValueError(
@@ -2543,6 +2550,7 @@ async def _dispatch_tool(
         # Polly's SQL runs with every identifier quoted; SQL that does not parse runs as written,
         # and the result says why it was not quoted.
         sql, quote_error = quote_identifiers(args["sql"])
+        refuse_change(state, role, "sql", sql)  # REQ-2114
         result = await _run_sql(state, role, sql, args)
         if quote_error is not None:
             result["sql_note"] = _unquoted_note(quote_error)
@@ -2553,12 +2561,17 @@ async def _dispatch_tool(
                 f"{args['name']} changes data, so the chat does not run it: it is shown to the "
                 "user, who must confirm it in their browser before it runs"
             )
+        called = command_tools.served(state, role, args["name"])
+        if called is not None:
+            refuse_changing_arguments(state, role, called, args["arguments"])
         return await _run_command(state, role, args["name"], args["arguments"], request=request)
     if name == "render_graph":
         return await _render_graph(
             state, role, args["cypher"], args.get("layout", "force"), request=request
         )
     if name == "explain_sql":
+        # Planning a statement runs the commands composed in it (REQ-1159).
+        refuse_change(state, role, "sql", args["sql"])
         return await mcp_tools.explain_sql(state, role, args["sql"])
     # REQ-2114: the admin API the UI uses, read and run as the user behind this chat.
     if name == "admin_schema":
@@ -2998,12 +3011,46 @@ def _active_org(request: Any) -> str | None:
     return None if request is None else getattr(request.state, "active_org_id", None)
 
 
-async def _refused_client_calls(calls: list[dict], request: Any) -> dict[str, str]:
+#: The pages a navigate hands a statement to: its language, the state key it is under, and
+#: whether the page runs it unless held (else only with autoRun).
+_STATEMENT_PAGES = {
+    "/sql": ("sql", "sql", False),
+    "/query": ("graphql", "query", False),
+    "/graph": ("cypher", "query", True),
+    "/sparql": ("sparql", "query", True),
+}
+
+
+def _refused_runs(state: Any, role: str, calls: list[dict]) -> dict[str, str]:
+    """REQ-2114: each navigate whose page would at once run a statement that changes something, by
+    call id, with why. One opened unrun waits for the user's Run, and is let through."""
+    refused: dict[str, str] = {}
+    for call in calls:
+        handed = call["input"].get("state")
+        if call["name"] != "navigate" or not isinstance(handed, dict):
+            continue
+        page = str(call["input"].get("route") or "").partition("?")[0].rstrip("/")
+        if page not in _STATEMENT_PAGES:
+            continue
+        language, key, runs_unless_held = _STATEMENT_PAGES[page]
+        runs = not handed.get("hold") if runs_unless_held else handed.get("autoRun") is True
+        if not runs or not isinstance(handed.get(key), str):
+            continue
+        try:
+            refuse_change(state, role, language, handed[key])
+        except ValueError as why:
+            refused[call["id"]] = client_text(f"Not navigated: {why}")
+    return refused
+
+
+async def _refused_client_calls(
+    state: Any, role: str, calls: list[dict], request: Any
+) -> dict[str, str]:
     """Each client call that cannot be put to the person, by call id, with why: a tag edit
-    _refused_tag_edits refuses, an upload_code with no organization or no usable files, a
-    credentials form that cannot be drawn, or a change that carries a credential or uses a secret
-    where its host is not checked (REQ-2457)."""
-    refused = _refused_tag_edits(calls)
+    _refused_tag_edits refuses, a navigate _refused_runs refuses, an upload_code with no
+    organization or no usable files, a credentials form that cannot be drawn, or a change that
+    carries a credential or uses a secret where only a person may send it (REQ-2457)."""
+    refused = _refused_tag_edits(calls) | _refused_runs(state, role, calls)
     for call in calls:
         if call["name"] == UPLOAD_CODE:
             why = code_upload.refusal(call["input"], _active_org(request))
@@ -3539,8 +3586,11 @@ async def _run_chat_anthropic(
         refused, confirmed = await _checked_graph_navigates(
             state, role, raw_blocks, scope=scope, request=request
         )
-        refused |= unproposed | await _refused_client_calls(
-            _as_proposed(raw_blocks, proposed), request
+        # A graph the check refused keeps that reason: it names what is wrong with the drawing.
+        refused = (
+            await _refused_client_calls(state, role, _as_proposed(raw_blocks, proposed), request)
+            | refused
+            | unproposed
         )
         for block in client_blocks:
             if block.id in refused:
@@ -3893,8 +3943,11 @@ async def _run_chat_aisuite(
         refused, confirmed = await _checked_graph_navigates(
             state, role, client_calls, scope=scope, request=request
         )
-        refused |= unproposed | await _refused_client_calls(
-            _as_proposed(client_calls, proposed), request
+        # A graph the check refused keeps that reason: it names what is wrong with the drawing.
+        refused = (
+            await _refused_client_calls(state, role, _as_proposed(client_calls, proposed), request)
+            | refused
+            | unproposed
         )
         for call in client_calls:
             if call["id"] in refused:

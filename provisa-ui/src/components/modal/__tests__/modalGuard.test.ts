@@ -76,8 +76,8 @@ const BUTTON_EXCEPTIONS: Readonly<Record<string, { marker: string; reason: strin
       reason: "the first of the dialog's two ways, set above the server fields it is the other to",
     },
   ],
-  "components/MyPinsModal.tsx": [
-    { marker: "my-pin-open-", reason: "each pin is a row whose name opens it" },
+  "components/FavoritesModal.tsx": [
+    { marker: "favorite-open-", reason: "each favorite is a row whose name opens it" },
   ],
   "components/OrgSelectionPrompt.tsx": [
     {

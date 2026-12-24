@@ -7,7 +7,7 @@
     "syntheticRule": "Synthetic rule",
     "stable": "Stable",
     "stableHint": "The same fake on every engine and in every region",
-    "stableVersion": "Pinned to definition version {{version}}: its values stay the same until its fake changes",
+    "stableVersion": "Fixed at definition version {{version}}: its values stay the same until its fake changes",
     "stableNoFake": "Choose a fake first: only a fake can be stable",
     "stableNever": "{{name}}() cannot be stable: it is not computed the same way on every engine",
     "stableNoArguments": "A stable {{name}}() takes no arguments: clear them to make it stable",
