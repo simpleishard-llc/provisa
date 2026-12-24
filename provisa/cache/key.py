@@ -106,8 +106,9 @@ def raw_sql_cache_key(  # REQ-1897
     the reader's entitlement mask (REQ-2219), empty when it narrows nothing: no answer reaches a
     narrower mask. ``zone`` is the TimeZone it is answered in (REQ-2171), which the governed text
     does not show either: None on UTC. ``computed`` is what is computed of its rows once they are
-    read (an ``embed()`` of rows, a column transform), which the governed text does not show: empty
-    where nothing is. Callers MUST gate on ``is_cacheable`` first (REQ-866)."""
+    read (an ``embed()`` of rows, with its models as they are registered; a column transform),
+    which the governed text does not show: empty where nothing is. Callers MUST gate on
+    ``is_cacheable`` first (REQ-866)."""
     parts = {
         "namespace": "raw_sql_rows",
         "sql": _normalize_sql(sql),

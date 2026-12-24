@@ -29,6 +29,7 @@ from sqlalchemy import bindparam, select, update
 from sqlalchemy.exc import IntegrityError
 
 from provisa.core.ir_types import CalendarText, infinity_of
+from provisa.core.numeric_type import FLOAT_SPECIALS
 from provisa.core.schema_org import node_ids, rel_ids
 from provisa.gql.translator_types import CUT_COLUMN, GraphVarKind, PathDepthExceeded
 
@@ -725,11 +726,14 @@ def non_finite(rows: list[dict], texts: NumberTexts) -> tuple[str, str] | None:
             if math.isfinite(value):
                 return None
             return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
-        if isinstance(value, Decimal) or (number and isinstance(value, str)):
-            digits = Decimal(value)
-            if digits.is_finite():
+        if isinstance(value, Decimal):
+            if value.is_finite():
                 return None
-            return "NaN" if digits.is_nan() else ("Infinity" if digits > 0 else "-Infinity")
+            return "NaN" if value.is_nan() else ("Infinity" if value > 0 else "-Infinity")
+        if isinstance(value, str):
+            # Compared, never read as a number: PostgreSQL's money is a number type whose text is
+            # its currency's ("$1,234.50").
+            return value if number and value in FLOAT_SPECIALS else None
         if isinstance(value, Node):
             return _held(value.properties, texts.nodes.get(value.label, ()))
         if isinstance(value, Edge):

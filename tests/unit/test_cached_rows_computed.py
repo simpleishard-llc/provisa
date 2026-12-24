@@ -17,6 +17,7 @@ it. A plan the cache answers says what the full path's says (REQ-2404)."""
 
 from __future__ import annotations
 
+import dataclasses
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -27,7 +28,8 @@ from provisa.executor.result import QueryResult
 from provisa.transpiler.router import Route
 from tests.unit.test_buffered_auto_threshold import _Source
 from tests.unit.test_cache_before_route import _CACHED, _raw, pipe  # noqa: F401
-from tests.unit.test_embed_fn import _Provider, _registry
+from provisa.vector.registry import VectorModel, VectorModelError
+from tests.unit.test_embed_fn import _MINI, _Provider, _registry
 
 pytestmark = pytest.mark.asyncio
 
@@ -158,3 +160,87 @@ async def test_a_pre_keyed_plan_says_what_the_statements_own_does(computed, sql)
     assert (plan.embedded is not None) == (sql == _EMBED)
     assert (plan.columns is not None) == (sql == _LOUDER)
     assert plan.shared
+
+
+class _Nines(_Provider):
+    """The model as its operator changed it: other vectors of the same texts."""
+
+    async def embed(self, texts, model):
+        self.batches.append(list(texts))
+        return [[9.0] * model.dimensions for _ in texts]
+
+
+_LITERAL = _asked("embed('mini', 'refund') AS vec")
+_UNCACHED = {sql: sql.split("\n", 1)[1] for sql in (_EMBED, _LITERAL)}
+_BY_NINES = {
+    _EMBED: [(1, [9.0, 9.0, 9.0]), (2, [9.0, 9.0, 9.0])],
+    # The literal's vector is in the statement; the source stand-in answers it with its texts.
+    _LITERAL: _TEXTS,
+}
+
+
+def _now_registered(p, monkeypatch, model: VectorModel, provider: Any = None) -> None:
+    monkeypatch.setattr(p.mod, "vector_registry", AsyncMock(return_value=_registry(model)))
+    if provider is not None:
+        monkeypatch.setattr(p.mod, "embedding_provider", lambda _m: provider)
+
+
+@pytest.mark.parametrize("sql", [_EMBED, _LITERAL], ids=["rows", "literal"])
+@pytest.mark.parametrize("cached", [True, False], ids=["cached", "uncached"])
+async def test_a_disabled_model_answers_no_more(computed, monkeypatch, sql, cached):
+    """REQ-2002: whether its answer is kept or not, from the next request on; enabled again as it
+    was, it answers."""
+    asked = sql if cached else _UNCACHED[sql]
+    _, first = await _ask(computed, asked)
+    await _ask(computed, asked)
+    ran = len(computed.state.federation_engine.statements)
+    _now_registered(computed, monkeypatch, dataclasses.replace(_MINI, enabled=False))
+    for _ in range(2):
+        with pytest.raises(VectorModelError, match="'mini' is disabled"):
+            await _ask(computed, asked)
+    assert len(computed.state.federation_engine.statements) == ran
+    _now_registered(computed, monkeypatch, _MINI)
+    assert (await _ask(computed, asked))[1] == first
+
+
+@pytest.mark.parametrize("sql", [_EMBED, _LITERAL], ids=["rows", "literal"])
+@pytest.mark.parametrize(
+    "change", [{"version": "2025-02"}, {"base_url": "http://other.test"}], ids=lambda c: [*c][0]
+)
+async def test_a_changed_model_embeds_the_texts_anew(computed, monkeypatch, sql, change):
+    await _ask(computed, sql)
+    nines = _Nines()
+    changed = dataclasses.replace(_MINI, **change)
+    _now_registered(computed, monkeypatch, changed, nines)
+    plan, (rows, _names) = await _ask(computed, sql)
+    assert plan.route == Route.DIRECT
+    assert rows == _BY_NINES[sql]
+    assert len(nines.batches) == 1
+    assert plan.embedded.audit[0]["version"] == changed.version
+    for _ in range(2):  # and that answer is kept as the changed model's
+        plan, (rows, _names) = await _ask(computed, sql)
+        assert (plan.route, rows) == (Route.CACHE, _BY_NINES[sql])
+        assert plan.embedded.audit[0]["version"] == changed.version
+    assert len(nines.batches) == 1
+
+
+async def test_a_statement_held_from_its_describe_is_embedded_by_the_model_as_it_is(
+    computed, monkeypatch
+):
+    """pgwire holds a prepared statement governed between its Describe and its Executes."""
+
+    async def _executed():
+        plan = await computed.mod.plan_pgwire_statement(held, None, deliver=None)
+        return plan, await computed.mod._execute_plan(plan, computed.state)
+
+    held = await computed.mod.govern_statement(_EMBED, "analyst")
+    await _executed()
+    assert (await _executed())[0].route == Route.CACHE
+    changed = dataclasses.replace(_MINI, version="2025-02")
+    _now_registered(computed, monkeypatch, changed, _Nines())
+    plan, result = await _executed()
+    assert plan.route == Route.DIRECT
+    assert [(i, list(v)) for i, v in result.rows] == _BY_NINES[_EMBED]
+    _now_registered(computed, monkeypatch, dataclasses.replace(_MINI, enabled=False))
+    with pytest.raises(VectorModelError, match="'mini' is disabled"):
+        await _executed()

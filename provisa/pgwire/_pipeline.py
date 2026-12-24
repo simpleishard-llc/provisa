@@ -2258,6 +2258,15 @@ async def vector_registry(state: Any) -> Any:  # REQ-419, REQ-423
     )
 
 
+async def _models_changed(folded: Any, state: Any) -> tuple[Any, ...] | None:  # REQ-2002
+    """The models a statement's ``embed()`` calls were resolved with (``embed_fn.Folded``; None: it
+    calls none), as they are registered now, where one is not as it was then; else None."""
+    if folded is None or not folded.models:
+        return None
+    now = folded.registered_now(await vector_registry(state))
+    return None if now == folded.models else now
+
+
 def _code_parameters(state: Any, table_ids: Any, tree: Any) -> set[str]:  # REQ-2100
     """The parameters of the code tables whose conditions stay in the statement: those the engine
     attaches (codesource.attach), which the engine hands to the host, and those of a statement
@@ -2932,6 +2941,14 @@ async def _govern_on_view(
     (_slot, governed, _shared), _lifted = await _by_statement_shape(
         sql, parsed, view, _key, _governed, shaped=_shaped
     )
+    _models = await _models_changed(governed.memo.get("embed"), state)
+    if _models is not None:
+        # REQ-2002: a kept statement holds what its models gave when it was governed. It is governed
+        # with them as they are registered now, which refuses a disabled one, and kept as theirs.
+        _key.append(("provisa.vector_models", repr(_models)))
+        (_slot, governed, _shared), _lifted = await _by_statement_shape(
+            sql, parsed, view, _key, _governed, shaped=_shaped
+        )
     if not _shared:
         return dataclasses.replace(
             governed, sql=sql, lifted=_lifted, session_vars=session_vars, reading=parsed
@@ -6545,8 +6562,11 @@ def _computed_of(embedded: Any, columns: Any) -> list[Any]:  # REQ-1897
     column transform (REQ-2131) to its input columns -- so an answer of one would be another's."""
     computed: list[Any] = []
     if embedded is not None and embedded.rows:
-        # Its models as its audit record names them, their versions among it.
-        computed.append(["embed", [[r.position, r.model] for r in embedded.rows], embedded.audit])
+        # Its models as they are registered and as its audit record names them, with the version a
+        # provider reports: an answer one gave is not the answer of the model as changed since.
+        models = [dataclasses.asdict(m) for m in embedded.models]
+        rows = [[r.position, r.model] for r in embedded.rows]
+        computed.append(["embed", rows, models, embedded.audit])
     if columns is not None:
         computed.append(["columns", [[c.command, c.inputs, c.outputs] for c in columns.calls]])
     return computed
@@ -6660,6 +6680,8 @@ async def _pre_keyed_plan(pending: Any, state: Any, role_id: str) -> _Plan | Non
     kept = pending.cached()
     if not isinstance(kept, _PreKeyed):
         return None
+    if await _models_changed(kept.embedded, state) is not None:
+        return None  # REQ-2002: it is governed with them as they are now
     # REQ-2253: asked per call, of an answer already kept too: the selection is not in the key.
     from provisa.security.selected_domains import refuse_outside
 
@@ -10102,6 +10124,17 @@ async def plan_pgwire_statement(  # REQ-589
     the time travel it was governed under (REQ-2110)."""
     from provisa.api.app import state
 
+    if await _models_changed(governed.memo.get("embed"), state) is not None:
+        # REQ-2002: held since a model its embed() calls were resolved with was changed.
+        governed = await govern_statement(
+            governed.sql,
+            governed.role_id,
+            session_vars=governed.session_vars,
+            product_statement=governed.product_statement,
+            as_of=governed.as_of,
+            relation_argument=governed.relation_argument,
+            parsed=governed.reading,
+        )
     plan = await _route_bounded(
         governed,
         params=params,

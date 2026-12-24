@@ -201,13 +201,12 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
 
     try:
         assembled = assemble_rows(rows, graph_vars)
+        # REQ-778: refused as Cypher over HTTP refuses it: JSON has no Infinity or NaN.
+        found = non_finite(
+            assembled, await number_texts(result, plan.result_shape, label_map, ctx.column_types)
+        )
     except Exception as exc:
         return _error_response(f"Assembly failed: {exc}", "DatabaseError")
-
-    # REQ-778: refused as Cypher over HTTP refuses it: JSON has no Infinity or NaN.
-    found = non_finite(
-        assembled, await number_texts(result, plan.result_shape, label_map, ctx.column_types)
-    )
     if found is not None:
         return _error_response(non_finite_message(*found), "ArgumentError")
 
