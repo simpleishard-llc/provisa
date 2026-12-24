@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 import { test, expect, type Page } from "./coverage";
-import type { Response } from "@playwright/test";
+import type { Route } from "@playwright/test";
 import { modelColumnLabel, modelTableLabel, type SqlNamedTable } from "../src/naming";
 
 /**
@@ -110,7 +110,8 @@ function nodeId(table: string, key: (property: string) => string): string {
   throw new Error(`no node of the graph is a ${table}`);
 }
 
-/** The nodes a Cypher answer holds, at any depth of its rows (a relationship's ends apart). */
+/** The nodes a Cypher answer holds, at any depth of its rows (a relationship's ends apart). A
+ * node's `_id` is the server's own key for it, given beside its properties. */
 function cypherNodes(rows: unknown, out = new Set<string>()): Set<string> {
   if (Array.isArray(rows)) for (const x of rows) cypherNodes(x, out);
   else if (rows !== null && typeof rows === "object") {
@@ -121,7 +122,7 @@ function cypherNodes(rows: unknown, out = new Set<string>()): Set<string> {
       out.add(
         nodeId(o.label, (wanted) => {
           const held = Object.keys(properties).filter(
-            (p) => p.replace(/_/g, "").toLowerCase() === wanted,
+            (p) => p !== "_id" && p.replace(/_/g, "").toLowerCase() === wanted,
           );
           if (held.length !== 1) throw new Error(`${o.label} has ${held.length} ${wanted}`);
           return String(properties[held[0]]);
@@ -143,28 +144,52 @@ function sparqlNodes(bindings: Record<string, { type: string; value: string }>[]
   return out;
 }
 
-/** The view's read: the Ontology operation, not the count it makes first. */
-const isOntologyRead = (r: Response) => {
-  if (new URL(r.url()).pathname !== "/data/graphql" || r.request().method() !== "POST")
-    return false;
-  const q = (r.request().postDataJSON() as { query?: string } | null)?.query ?? "";
-  return /^query Ontology[\s({]/.test(q);
-};
+/** One POST the page made to a query endpoint, with its answer. */
+interface Asked {
+  path: string;
+  posted: string;
+  status: number;
+  text: string;
+}
+
+/** Every POST the page makes to /data/graphql, /data/cypher and /data/sparql, as it is answered.
+ * Read in the test process before the page has the answer, as `answersTo` (response-body.ts)
+ * does: Chromium's inspector cache evicts bodies. */
+async function recordAsked(page: Page): Promise<Asked[]> {
+  const asked: Asked[] = [];
+  await page.context().route(
+    (url) => /^\/data\/(graphql|cypher|sparql)$/.test(url.pathname),
+    async (route: Route) => {
+      const request = route.request();
+      if (request.method() !== "POST") return route.fallback();
+      // No timeout of its own: the test's own deadline bounds the wait, as it bounds the page's.
+      const response = await route.fetch({ timeout: 0 });
+      const text = await response.text();
+      asked.push({
+        path: new URL(request.url()).pathname,
+        posted: request.postData() ?? "",
+        status: response.status(),
+        text,
+      });
+      await route.fulfill({ response, body: text });
+    },
+  );
+  return asked;
+}
+
+/** The graph's read: the Ontology operation, not the count it makes first. */
+const isOntologyRead = (a: Asked) =>
+  a.path === "/data/graphql" &&
+  /^query Ontology[\s({]/.test((JSON.parse(a.posted) as { query?: string }).query ?? "");
 
 /** The graph of TERM expanded, a hop around it, drawn in 3D with the terms, their columns, tables
  * and data products, by ``set``: the ids of the nodes drawn. */
-async function drawnNodes(page: Page, set: Settings): Promise<string[]> {
+async function drawnNodes(page: Page, asked: Asked[], set: Settings): Promise<string[]> {
   const res = await page.request.get(`/admin/glossary/terms?q=${encodeURIComponent(TERM)}`);
   expect(res.ok(), await res.text()).toBe(true);
   const term = ((await res.json()) as { id: number; name: string }[]).find((t) => t.name === TERM);
   if (!term) throw new Error(`no glossary term "${TERM}"`);
-  // The graph's last read names every node it can draw: it leaves nothing out, whatever the
-  // options.
-  let last: Response | null = null;
-  const read = (r: Response) => {
-    if (isOntologyRead(r)) last = r;
-  };
-  page.on("response", read);
+  asked.length = 0;
   await page.goto(`/context/ontology?term=${term.id}`);
   await page.getByTestId("glossary-term-dag-snippet").scrollIntoViewIfNeeded({ timeout: 90_000 });
   await page.getByTestId("glossary-term-dag-expand").click({ timeout: 60_000 });
@@ -216,10 +241,12 @@ async function drawnNodes(page: Page, set: Settings): Promise<string[]> {
     expect(settled, "the drawing has settled").toBe(true);
     expect(now.split("\n")).toContain(`term ${TERM}`);
   }).toPass({ timeout: 60_000, intervals: [1_000] });
-  page.off("response", read);
 
-  if (last === null) throw new Error("the graph read nothing");
-  const body = (await (last as Response).json()) as { data: { _terms: ReadTerm[] } };
+  // The graph's last read names every node it can draw: it leaves nothing out, whatever the
+  // options.
+  const last = asked.filter(isOntologyRead).at(-1);
+  if (last === undefined) throw new Error("the graph read nothing");
+  const body = JSON.parse(last.text) as { data: { _terms: ReadTerm[] } };
   const named = readNodes(body.data._terms);
   return seen
     .split("\n")
@@ -234,6 +261,7 @@ async function drawnNodes(page: Page, set: Settings): Promise<string[]> {
 /** The graph opened as ``language`` and run there: the nodes it answers. */
 async function answeredNodes(
   page: Page,
+  asked: Asked[],
   language: "graphql" | "cypher" | "sparql",
 ): Promise<string[]> {
   await page.getByTestId("graph3d-open-as-query").click();
@@ -248,17 +276,18 @@ async function answeredNodes(
     await expect(page.locator(".graphiql-query-editor")).toContainText("query Ontology", {
       timeout: 60_000,
     });
-  const answer = page.waitForResponse(
-    (r) =>
-      language === "graphql"
-        ? isOntologyRead(r)
-        : new URL(r.url()).pathname === `/data/${language}` && r.request().method() === "POST",
-    { timeout: 60_000 },
-  );
+  asked.length = 0;
   await run.click();
-  const response = await answer;
-  expect(response.status(), `the ${language} is answered`).toBe(200);
-  const body = await response.json();
+  const answers = () =>
+    asked.filter((a) =>
+      language === "graphql" ? isOntologyRead(a) : a.path === `/data/${language}`,
+    );
+  await expect
+    .poll(() => answers().length, { message: `the ${language} is run`, timeout: 60_000 })
+    .toBeGreaterThan(0);
+  const [answer] = answers();
+  expect(answer.status, `the ${language} is answered`).toBe(200);
+  const body = JSON.parse(answer.text);
   if (language === "graphql") {
     expect(body.errors).toBeUndefined();
     return [...readNodes(body.data._terms as ReadTerm[]).values()].sort();
@@ -317,8 +346,9 @@ test.describe("a term's graph draws what its query answers", () => {
       test(`parameterized tables ${parameterized ? "in" : "out"}, views ${views ? "in" : "out"}`, async ({
         page,
       }) => {
+        const asked = await recordAsked(page);
         for (const language of ["graphql", "cypher", "sparql"] as const) {
-          const drawn = await drawnNodes(page, { parameterized, views });
+          const drawn = await drawnNodes(page, asked, { parameterized, views });
           // Each option shows in the drawing, and a product goes with its one table.
           const shows = new Map([
             [STORED, true],
@@ -330,7 +360,7 @@ test.describe("a term's graph draws what its query answers", () => {
             expect(drawn.includes(`t:${tableIds.get(table)}`), `${table} is drawn`).toBe(shown);
           for (const { table, id } of PRODUCTS)
             expect(drawn.includes(`p:${id}`), `${table}'s product is drawn`).toBe(shows.get(table));
-          expect(await answeredNodes(page, language), `${language}'s answer`).toEqual(drawn);
+          expect(await answeredNodes(page, asked, language), `${language}'s answer`).toEqual(drawn);
         }
       });
 });
