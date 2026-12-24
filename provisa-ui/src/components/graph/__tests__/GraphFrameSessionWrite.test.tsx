@@ -32,15 +32,15 @@ const CREATE =
   "CREATE (a:Gizmo {name: 'g'}), (b:Wobble {name: 'w'}), (c:Sprocket {name: 's'}), " +
   "(a)-[r:FLONKS_TO]->(b), (b)-[q:ORBITS]->(c) RETURN ";
 
-function node(id: string, label: string, name: string) {
+function node(id: number, label: string, name: string) {
   return { id, label, tableLabel: label, properties: { name }, labels: [label] };
 }
 
-const G = node("e:1", "Gizmo", "g");
-const W = node("e:2", "Wobble", "w");
-const S = node("e:3", "Sprocket", "s");
+const G = node(-1, "Gizmo", "g");
+const W = node(-2, "Wobble", "w");
+const S = node(-3, "Sprocket", "s");
 
-function rel(identity: string, type: string, from: typeof G, to: typeof G) {
+function rel(identity: number, type: string, from: typeof G, to: typeof G) {
   return {
     identity,
     start: from.id,
@@ -65,7 +65,7 @@ const NODES = answer("a, b, c", {
 
 const RELS = answer("r, q", {
   columns: ["r", "q"],
-  rows: [{ r: rel("r:4", "FLONKS_TO", G, W), q: rel("r:5", "ORBITS", W, S) }],
+  rows: [{ r: rel(-4, "FLONKS_TO", G, W), q: rel(-5, "ORBITS", W, S) }],
   graph_columns: { r: "node", q: "node" },
 });
 
@@ -103,7 +103,7 @@ describe("a graph-session write's RETURN", () => {
     show(frameOf(NODES));
     expect(screen.getByTestId("graph-frame-view-graph-btn")).toBeTruthy();
     const drawn = canvas.props.nodes as Map<string, unknown>;
-    expect([...drawn.keys()].sort()).toEqual(["Gizmo:e:1", "Sprocket:e:3", "Wobble:e:2"]);
+    expect([...drawn.keys()].sort()).toEqual(["Gizmo:-1", "Sprocket:-3", "Wobble:-2"]);
   });
 
   it("of its two relationships draws two edges between the three nodes", () => {

@@ -20,6 +20,21 @@ from typing import Any
 # Requirements: REQ-120
 
 
+#: What an organization's public visitor is called, before the organization's id. The colon keeps it
+#: out of every account namespace (a Basic username cannot carry one).
+_VISITOR_PREFIX = "public:"
+
+
+def public_visitor_id(org_id: str) -> str:  # REQ-1058
+    """The user id of ``org_id``'s public visitor: every request with no credential on its host."""
+    return f"{_VISITOR_PREFIX}{org_id}"
+
+
+def is_public_visitor_id(user_id: str) -> bool:  # REQ-1058
+    """Whether ``user_id`` is a public visitor's: one identity many people share, no person's."""
+    return user_id.startswith(_VISITOR_PREFIX)
+
+
 @dataclass
 class AuthIdentity:  # REQ-120
     """Authenticated user identity extracted from a token.

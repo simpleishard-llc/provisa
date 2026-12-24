@@ -1883,9 +1883,9 @@ async def _impute_relationships(
 ) -> tuple[list[str], list[list[Any]]]:
     """Impute edges among the Browser's visible nodes (REQ-345).
 
-    The Browser sends integer node IDs in $existingNodeIds/$newNodeIds. Resolve them
-    to (label, pk) via node_ids, then for every relationship pair whose endpoints are
-    both visible run MATCH (a)-[r]->(b) WHERE a.pk IN [...] AND b.pk IN [...] RETURN r.
+    The Browser sends integer node IDs in $existingNodeIds/$newNodeIds. Read the label of
+    each from node_ids, then for every relationship pair whose endpoints are both visible
+    run MATCH (a)-[r]->(b) WHERE id(a) IN [...] AND id(b) IN [...] RETURN r.
     Each returned edge carries integer node IDs (re-registered idempotently), so they
     line up with the nodes already on the Browser canvas.
     """
@@ -1913,28 +1913,16 @@ async def _impute_relationships(
 
     async with model_db.acquire() as conn:
         result = await conn.execute_core(
-            select(node_ids.c.id, node_ids.c.label, node_ids.c.composite_id).where(
-                node_ids.c.id.in_(int_ids)
-            )
+            select(node_ids.c.id, node_ids.c.label).where(node_ids.c.id.in_(int_ids))
         )
         pg_rows = [dict(r._mapping) for r in result.fetchall()]
 
-    by_label: dict[str, list[Any]] = {}
+    by_label: dict[str, list[int]] = {}
     for r in pg_rows:
-        if nm_by_label.get(r["label"]) is None:
-            continue
-        pk_str = r["composite_id"].rsplit("|", 1)[-1]
-        val: Any = int(pk_str) if pk_str.lstrip("-").isdigit() else pk_str
-        by_label.setdefault(r["label"], []).append(val)
+        if r["label"] in nm_by_label:
+            by_label.setdefault(r["label"], []).append(r["id"])
 
     visible = set(by_label.keys())
-
-    def _cql_literal(v: Any) -> str:
-        if isinstance(v, bool):
-            return "true" if v else "false"
-        if isinstance(v, (int, float)):
-            return str(v)
-        return "'" + str(v).replace("\\", "\\\\").replace("'", "\\'") + "'"
 
     edges: list[list[Any]] = []
     seen: set[Any] = set()
@@ -1943,15 +1931,11 @@ async def _impute_relationships(
         tgt_label = label_map.nodes[rel.target_label].label
         if src_label not in visible or tgt_label not in visible:
             continue
-        src_nm = label_map.nodes[rel.source_label]
-        tgt_nm = label_map.nodes[rel.target_label]
-        src_prop = src_nm.property_of(src_nm.id_column)
-        tgt_prop = tgt_nm.property_of(tgt_nm.id_column)
-        src_ids = ", ".join(_cql_literal(i) for i in by_label[src_label])
-        tgt_ids = ", ".join(_cql_literal(i) for i in by_label[tgt_label])
+        src_ids = ", ".join(str(i) for i in by_label[src_label])
+        tgt_ids = ", ".join(str(i) for i in by_label[tgt_label])
         query = (
             f"MATCH (a:{src_label})-[r:{rel.rel_type}]->(b:{tgt_label})"
-            f" WHERE a.{src_prop} IN [{src_ids}] AND b.{tgt_prop} IN [{tgt_ids}] RETURN r"
+            f" WHERE id(a) IN [{src_ids}] AND id(b) IN [{tgt_ids}] RETURN r"
         )
         try:
             _cols, rrows, _ = await _execute_cypher(query, {}, role_id, include_ops=include_ops)
@@ -2139,8 +2123,6 @@ async def _execute_cypher(
     from provisa.gql.assembler import (
         answered_columns,
         assemble_rows,
-        register_node_ids,
-        register_rel_ids,
         take_overrun,
         to_serializable,
     )
@@ -2157,6 +2139,7 @@ async def _execute_cypher(
     )
     from provisa.gql.graph_rewriter import apply_graph_rewrites
     from provisa.gql.mistakes import UnservedHopRefused
+    from provisa.graph_analytics import node_numbers
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.pgwire._pipeline import _govern_and_route_compiled, _execute_plan
 
@@ -2231,11 +2214,13 @@ async def _execute_cypher(
         record_unserved_hop,
     )
 
+    # REQ-394: a file's node ids are the engine's own column, never numbered as an answer's.
+    landed = deliver is not None and not deliver.over_threshold
     kept = TranslationRequest(
         app_state,
         role_id,
         context=ctx,
-        surface="bolt-ops" if include_ops else "bolt",
+        surface=f"bolt{'-ops' if include_ops else ''}{'-landed' if landed else ''}",
         domain_access=_bolt_domain_access(app_state, role_id),
         cypher=cypher,
         params=parameters,
@@ -2266,10 +2251,11 @@ async def _execute_cypher(
         async def run_write(statement: str, values: dict) -> None:
             await _execute_write_cypher(statement, values, role_id, ctx, include_ops, app_state)
 
+        written_over = _bolt_label_map(ctx, role_id, include_ops, app_state, cypher)
         made = await seam.write(
             cypher,
             parameters,
-            _bolt_label_map(ctx, role_id, include_ops, app_state, cypher),
+            written_over,
             temp,
             app_state,
             run_read,
@@ -2287,7 +2273,7 @@ async def _execute_cypher(
                 )
                 held.wrote = True
             # A write followed by reads answers with the rest's rows (REQ-2176).
-            return (*seam.rows_of(made, temp), None)
+            return (*await seam.rows_of(made, app_state, temp, written_over), None)
     involved = ephemeral_read.involved(temp)
 
     sent = cypher
@@ -2351,14 +2337,25 @@ async def _execute_cypher(
             semantic = await put_command_rows(
                 semantic, role_id, app_state, [parameters.get(p) for p in ordered_params]
             )
+        # REQ-394: id(n), the number every graph client knows the node by.
+        put = await node_numbers.put(
+            semantic,
+            app_state,
+            role_id,
+            label_map,
+            ordered_params,
+            parameters,
+            landed=landed,
+        )
         made = CypherTranslation(
-            semantic=semantic,
-            ordered_params=tuple(ordered_params),
+            semantic=put.tree,
+            ordered_params=put.ordered_params,
             param_names=tuple(param_names),
             graph_vars=graph_vars,
             left_out=left_out,  # REQ-2426
+            node_ids=put.columns,
         )
-        return made, not composed
+        return made, put.kept and not composed
 
     translation = (
         (await translate(cypher, parameters))[0] if involved else await kept.planned(translate)
@@ -2383,8 +2380,9 @@ async def _execute_cypher(
     plan = await _govern_and_route_compiled(
         translation.statement(resolved_params),
         role_id,
-        deliver=deliver,
-        buffered=True,
+        # A read whose node ids are numbered as it is answered (REQ-394) is answered inline.
+        deliver=deliver if landed or not translation.node_ids else None,
+        buffered=not translation.node_ids,
         # REQ-544: the Cypher request's own `// @provisa cache` opt-in.
         cache_hint=cache_hint_for("cypher", cypher),
         # REQ-030: the statement's own `// @provisa route=...` comment.
@@ -2402,23 +2400,12 @@ async def _execute_cypher(
     serializable = [to_serializable(r, keep_values=True) for r in assembled]  # REQ-2173
 
     if not internal:
-        # REQ-2176: an ephemeral node is the session's alone, never registered in the model's
-        # node ids: a label or type the session overlays keeps its graph identities. Every other
-        # label is read as without the session, its nodes registered as then (REQ-394), as over
-        # HTTP.
-        kept_labels: frozenset[str] = frozenset()
-        kept_types: frozenset[str] = frozenset()
+        over = None
         if involved:
             model_map = _bolt_label_map(ctx, role_id, include_ops, app_state, sent)
-            kept_labels, kept_types = ephemeral_read.overlaid(seam.label_map(model_map, temp))
-        _model_db = getattr(app_state, "model_db", None)  # REQ-1922: graph ids are org-wide
-        await register_node_ids(serializable, _model_db, kept_labels=kept_labels)
-        await register_rel_ids(
-            serializable, _model_db, kept_types=kept_types, kept_labels=kept_labels
-        )
-        if involved and temp is not None:
-            # The session's own nodes as the session holds them: every label, no built-in _id.
-            serializable = seam.answered(serializable, temp)
+            over = seam.label_map(model_map, temp)
+        serializable = await seam.identified(serializable, app_state, temp, over)
+    serializable = await node_numbers.numbered(serializable, translation.node_ids, app_state)
 
     # A read of no rows names its columns too, as Cypher over HTTP does (REQ-347).
     columns = list(raw_rows[0].keys()) if raw_rows else answered_columns(list(result.column_names))
@@ -2452,7 +2439,7 @@ async def _execute_write_cypher(
 
     async def _write(statement: Any, bound: list) -> tuple[list[str], list[list[Any]], int | None]:
         # The one governed write statement every graph front door makes (REQ-2074).
-        result = await governed_statement(statement, bound, role_id, app_state)
+        result = await governed_statement(statement, bound, role_id, app_state, label_map)
         return result.column_names, [list(row) for row in result.rows], result.rowcount
 
     try:
