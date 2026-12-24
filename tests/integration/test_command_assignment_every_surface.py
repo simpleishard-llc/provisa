@@ -31,7 +31,6 @@ import sqlalchemy as sa
 
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.helpers import config_write_grants
-from tests.timed_answers import untimed
 
 pytestmark = [pytest.mark.integration]
 
@@ -265,11 +264,7 @@ def _grpc_typed(boot, role: str, rpc: str) -> tuple[bool, str]:
 
 def _graphql(boot, role: str, op: str, field: str) -> tuple[bool, str]:
     status, body = _http(boot, role, "/data/graphql", {"query": f"{op} {{ {field} }}"})
-    if status != 200:  # a refused request has no document, so no timings
-        return False, f"{status} {body}"
-    # The phase timings (REQ-2441) are measured anew on each request; all else is compared.
-    document = untimed(json.loads(body))
-    return "errors" not in document, f"{status} {json.dumps(document)}"
+    return status == 200 and '"errors"' not in body, f"{status} {body}"
 
 
 def _same_answer(a: tuple[bool, str], b: tuple[bool, str], name_a: str, name_b: str) -> None:
