@@ -17,6 +17,7 @@ import { resolve } from "node:path";
 import { RoleSchema, rootKey, type Introspection, type MetaReader } from "../../../api/metaGraph";
 import { ontologyGraph, type OntologyRows } from "../ontologyData";
 import type { GraphData, QueryScope } from "../graphModel";
+import { DERIVED_SOURCE_ID } from "../../../types/admin";
 
 const GOLDEN = resolve(__dirname, "../../../../../tests/fixtures/graphql_golden");
 
@@ -185,7 +186,18 @@ export const drawnTerms = (g: { nodes: string[] }) =>
  * its own; a term is in its tables' domains. */
 export interface WorldSpec {
   products: { id: string; name: string; domain?: string }[];
-  tables: { id: number; name: string; product: string; columns: string[]; domain?: string }[];
+  tables: {
+    id: number;
+    name: string;
+    /** The product holding it; none, held by none. */
+    product?: string;
+    columns: string[];
+    domain?: string;
+    /** Its parameter, a column of its own beside ``columns``: a parameterized table. */
+    parameter?: string;
+    /** A view, and those of ``columns`` passing a base column through. */
+    passes?: string[];
+  }[];
   terms: {
     id: number;
     name: string;
@@ -219,21 +231,29 @@ export function world(spec: WorldSpec): World {
       id,
       tableName: t.name,
       domainId: t.domain ?? "sales",
-      sourceId: "pg",
+      sourceId: t.passes === undefined ? "pg" : DERIVED_SOURCE_ID,
+      parameterized: t.parameter !== undefined,
+      passesThrough: t.passes !== undefined && t.columns.every((c) => t.passes?.includes(c)),
       description: null,
       dqContract: null,
       checkedBy: null,
       tags: [],
-      dataProductTables: [{ productId: t.product, dataProduct: product(t.product) }],
-      tableColumns: t.columns.map((c) => ({
-        columnName: c,
-        columnKey: `${id}:${c}`,
-        dataType: "text",
-        description: null,
-        masks: null,
-        tags: [],
-        glossaryRef: bound(id, c).map((term) => ({ termId: term.id })),
-      })),
+      dataProductTables:
+        t.product === undefined ? [] : [{ productId: t.product, dataProduct: product(t.product) }],
+      tableColumns: [...t.columns, ...(t.parameter === undefined ? [] : [t.parameter])].map(
+        (c) => ({
+          tableId: id,
+          parameterOpaque: c === t.parameter ? true : null,
+          passesThrough: t.passes?.includes(c) ?? false,
+          columnName: c,
+          columnKey: `${id}:${c}`,
+          dataType: "text",
+          description: null,
+          masks: null,
+          tags: [],
+          glossaryRef: bound(id, c).map((term) => ({ termId: term.id })),
+        }),
+      ),
     };
   };
   const terms = new Map<number, Row>();
@@ -272,6 +292,10 @@ export function world(spec: WorldSpec): World {
           tableName: table.tableName,
           domainId: table.domainId,
           dataProductTables: table.dataProductTables,
+          sourceId: table.sourceId,
+          parameterized: table.parameterized,
+          passesThrough: table.passesThrough,
+          tableColumns: table.tableColumns,
         };
       }),
       refs: t.columns.map(([tb, c]) => {
@@ -282,7 +306,17 @@ export function world(spec: WorldSpec): World {
           tableId: tb,
           tableName: table.tableName,
           domainId: table.domainId,
-          column: { dataType: "text", description: null, masks: null, sensitivity: [], tags: [] },
+          column: {
+            columnKey: `${tb}:${c}`,
+            tableId: tb,
+            dataType: "text",
+            description: null,
+            masks: null,
+            sensitivity: [],
+            tags: [],
+            passesThrough: (table.tableColumns as Row[]).find((x) => x.columnName === c)!
+              .passesThrough,
+          },
           registeredTable: table,
         };
       }),

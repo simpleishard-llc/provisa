@@ -336,6 +336,30 @@ def test_the_meta_view_of_tables_says_which_require_parameters(live):
     ]
 
 
+def test_the_meta_view_of_tables_says_which_have_a_parameter(live):
+    """REQ-2174 (amended 2026-12-05): parameterized is any parameter, required or not -- what a
+    graph leaves out -- and requires_parameters a required one."""
+    c = schema_org.table_columns
+    with live.connect() as conn:
+        # Undone with the connection: the plane is every test's.
+        conn.execute(
+            c.update()
+            .where(c.c.table_id == PETS_BY_STATUS)
+            .values(native_filter_required=False, required_by_steward=False)
+        )
+        rows = conn.exec_driver_sql(
+            "SELECT table_name, parameterized, requires_parameters FROM registered_tables_meta "
+            "ORDER BY id"
+        ).fetchall()
+        conn.rollback()
+    assert [tuple(r) for r in rows] == [
+        ("get_order_by_id", True, True),
+        ("orders", False, False),
+        ("find_pets_by_status", True, False),
+        ("events", True, True),
+    ]
+
+
 def test_the_meta_view_of_columns_states_each_parameters_limits(live):
     stated = _rows(
         live,
@@ -390,6 +414,7 @@ def test_every_new_meta_column_is_described():
     from provisa.api._catalog_descriptions import COLUMN_DESCRIPTIONS
 
     assert "requires_parameters" in COLUMN_DESCRIPTIONS["registered_tables"]
+    assert "parameterized" in COLUMN_DESCRIPTIONS["registered_tables"]
     for column in (
         "parameter_required_by_source",
         "parameter_required_by_steward",

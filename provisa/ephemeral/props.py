@@ -262,6 +262,19 @@ def _as_map(value: Any, var: str) -> dict[str, Any]:
     )
 
 
+def _written_map(item: PropItem) -> list[tuple[str, str]] | None:
+    """The entries of a map the item writes as a literal (``SET v += {k: e}``), each key with its
+    expression as written; None for any other item. Each is read as a value of its own: read as
+    one map, a date or a duration among them would be its text."""
+    from provisa.ephemeral.pattern import create_of
+
+    if item.property is not None or item.value is None or not item.value.startswith("{"):
+        return None
+    read = create_of(f"CREATE (_m {item.value})")
+    assert read is not None, "a map literal is a node pattern's properties"
+    return read.pattern.nodes[0].properties
+
+
 def refuse_unstorable(prop: str, value: Any) -> None:
     """Refuse a property value Cypher does not store: a map, or a list holding a map or a list."""
     if isinstance(value, dict) or (
@@ -306,9 +319,13 @@ async def write_props(
     named = sorted({item.variable for item in clause.items})
     variables = sorted(set(named) | set(keep))
     returned = [f"{v} AS _v_{v}" for v in variables]
+    maps = {i: m for i, item in enumerate(clause.items) if (m := _written_map(item)) is not None}
     returned += [
-        f"{item.value} AS _s{i}" for i, item in enumerate(clause.items) if item.value is not None
+        f"{item.value} AS _s{i}"
+        for i, item in enumerate(clause.items)
+        if item.value is not None and i not in maps
     ]
+    returned += [f"{e} AS _s{i}_{j}" for i, m in maps.items() for j, (_, e) in enumerate(m)]
     answer = await read(f"{clause.prefix} RETURN {', '.join(returned)}".strip(), params)
     nodes: dict[str, dict[str, Any]] = {}
     rels: dict[str, dict[str, Any]] = {}
@@ -325,7 +342,10 @@ async def write_props(
             held = objects[var]
             if held is None:
                 continue  # a null object takes no property
-            value = None if item.value is None else row[f"_s{i}"]
+            if i in maps:
+                value = {k: row[f"_s{i}_{j}"] for j, (k, _) in enumerate(maps[i])}
+            else:
+                value = None if item.value is None else row[f"_s{i}"]
             if held[0] == "n" and held[1] in graph.node_keys:
                 target = nodes.setdefault(held[1], {})
             elif held[0] == "r":

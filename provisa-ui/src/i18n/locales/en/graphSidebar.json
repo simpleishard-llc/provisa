@@ -16,6 +16,7 @@
     "sessionFailed": "Could not read the session: {{error}}",
     "sessionEmpty": "Nothing created in this session.",
     "sessionClear": "Clear session",
+    "sessionDownload": "Download the session as a Cypher script",
     "sessionLabelTip": "{{nodes}} nodes in the session, {{tagged}} model nodes tagged",
     "sessionTypeTip": "{{count}} relationships in the session",
     "loading": "Loading…",

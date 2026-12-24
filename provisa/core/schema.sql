@@ -3299,6 +3299,17 @@ CREATE TABLE IF NOT EXISTS graph_sessions (
     used_at    TIMESTAMPTZ NOT NULL
 );
 
+-- REQ-2446: state -- the write statements that built each principal's graph session, in the order
+-- they ran, deleted when the session ends (see schema_org.py). Never part of the model.
+CREATE TABLE IF NOT EXISTS graph_session_statements (
+    id        BIGSERIAL PRIMARY KEY,
+    user_id   TEXT NOT NULL,
+    statement TEXT NOT NULL,
+    params    JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_graph_session_statements_user
+    ON graph_session_statements (user_id, id);
+
 -- REQ-2448: state -- the named graphs each principal projected in its graph session, deleted when
 -- the session ends (see schema_org.py). Never part of the model.
 CREATE TABLE IF NOT EXISTS graph_projections (

@@ -376,7 +376,7 @@ Memory of the process per 1,000 connections, without the kernel's socket buffers
 
 ### What goes to Python
 
-Any of these headers or fields: `X-Provisa-Redirect*`, `X-Provisa-Stats`, `X-Provisa-Normalized`, `X-Provisa-Trace`, `X-Provisa-Env`, `X-Forwarded-*`, `Cache-Control`, `traceparent`, `baggage`, an `Accept` whose answer today is anything but `application/json`, persisted-query `extensions`, a federation subgraph role. Any mutation or subscription. Any miss.
+Any of these headers or fields: `X-Provisa-Redirect*`, `X-Provisa-Stats` on a SQL request, or of a role without `query_development`, `X-Provisa-Normalized`, `X-Provisa-Trace`, `X-Provisa-Env`, `X-Forwarded-*`, `Cache-Control`, `traceparent`, `baggage`, an `Accept` whose answer today is anything but `application/json`, persisted-query `extensions`, a federation subgraph role. Any mutation or subscription. Any miss.
 
 Every request of these is Python's too:
 
