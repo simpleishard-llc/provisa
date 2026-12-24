@@ -526,6 +526,8 @@ export function TagControl({
           width={500}
           middlewares={FIT_VIEWPORT}
           onOpen={() => setPickerOpened(true)}
+          // A tick whose form was not saved assigned nothing: it goes with the picker.
+          onClose={closeForm}
         >
           <Popover.Target>
             <Tip text={t("tagControl.editTags")} named>
