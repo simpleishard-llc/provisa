@@ -619,7 +619,9 @@ def _derived_model_tags(
                 (table.source_id, table.schema_name, table.table_name)
             ),
         }
-        for tag_id in derived_tags_for_table(state, source_types.get(table.source_id)):
+        for tag_id in derived_tags_for_table(
+            state, source_types.get(table.source_id), table.columns
+        ):
             tags.append(ModelTag(tag_id=tag_id, is_system=True, asset=ref))
     return tags
 
