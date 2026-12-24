@@ -349,8 +349,26 @@ async def land(
         await refuse_divergent_rule(conn, rule["pattern"], rule["replacement"], names)
 
     ordered = [t for t in org_metadata.sorted_tables if t.name in scope]
+    # REQ-2438: the metrics are compiled as the environment's next build compiles them, over its
+    # own rows once written; one the load brings or breaks refuses it whole.
+    from provisa.api.admin._metric_compile import MetricCheck
+    from provisa.compiler.metric_expand import MetricNotCompiled
+
+    async with conn.in_schema(schema):
+        compiled = await MetricCheck.begin(conn)
     await _apply(conn, ordered, schema, rows, delta)
     await _resync_sequences(conn, ordered, schema)
+    brought = {_name_of(p)[0] for p in [*delta.added, *delta.changed] if table_of(p) == "metrics"}
+    try:
+        async with conn.in_schema(schema):
+            await compiled.require(conn, saved=brought)
+    except MetricNotCompiled as refused:
+        raise DeployError(
+            [
+                f"metric {name!r} does not compile against the model this load makes: {why}"
+                for name, why in refused.broken.items()
+            ]
+        ) from refused
     return DeployReport(env or "prod", ref, seed, delta, base_sha, conflicts)
 
 

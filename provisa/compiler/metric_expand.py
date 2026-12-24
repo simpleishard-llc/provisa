@@ -38,6 +38,8 @@ import sqlglot
 from sqlglot import Expr
 from sqlglot import expressions as exp
 
+from provisa.compiler.context import ModelNotServable
+
 if TYPE_CHECKING:
     from provisa.core.models import Metric, ViewMetricsSpec
 
@@ -160,6 +162,18 @@ def metric_reference_tables(metric_name: str, expression: str) -> list[str]:  # 
     if _metric_calls(parsed) and not any(True for _ in parsed.find_all(exp.Column)):
         return []
     return _expression_tables(metric_name, parsed)
+
+
+def metric_reference_columns(metric_name: str, expression: str) -> dict[str, set[str]]:
+    """The columns a metric expression's own references name, by table
+    (:func:`metric_reference_tables`)."""
+    parsed = _parse_expression(metric_name, expression)
+    named: dict[str, set[str]] = {
+        t: set() for t in metric_reference_tables(metric_name, expression)
+    }
+    for column in parsed.find_all(exp.Column):
+        named[column.table].add(column.name)
+    return named
 
 
 def _metric_calls(parsed: Expr) -> list[str]:
@@ -728,8 +742,21 @@ def reads_metric(tree: Expr) -> bool:
     return any(t.db == METRICS_SCHEMA for t in tree.find_all(exp.Table))
 
 
-class MetricNotCompiled(ValueError):  # REQ-2438
-    """Metrics the model being built no longer compiles, each named with why."""
+class MetricNotCompiled(ModelNotServable):  # REQ-2438
+    """Metrics the model being built or saved does not compile: ``broken``, each metric's name and
+    why."""
+
+    code = "model.metric_not_compiled"
+
+    def __init__(self, broken: Mapping[str, str]) -> None:
+        self.broken = dict(broken)
+        self.params = {"metrics": ", ".join(self.broken)}
+        super().__init__(
+            "; ".join(
+                f"metric {name!r} does not compile against the model: {why}"
+                for name, why in self.broken.items()
+            )
+        )
 
 
 def compile_metrics(  # REQ-2438
@@ -739,20 +766,30 @@ def compile_metrics(  # REQ-2438
 ) -> None:
     """Compile every metric against the model's registered ``tables`` as a query of it is
     (:func:`expand_metric_query`), and refuse, naming each, those that do not compile."""
+    broken = uncompiled_metrics(metrics, tables, relationships)
+    if broken:
+        raise MetricNotCompiled(broken)
+
+
+def uncompiled_metrics(  # REQ-2438
+    metrics: Mapping[str, "Metric"],
+    tables: Sequence[Mapping[str, Any]],
+    relationships: Sequence[Mapping[str, Any]],
+) -> dict[str, str]:
+    """The metrics :func:`compile_metrics` refuses, by name, each with why."""
     from provisa.compiler.metric_dimensions import table_names
 
     named: dict[str, list[Mapping[str, Any]]] = {}
     for table in tables:
         for name in table_names(table):
             named.setdefault(name, []).append(table)
-    broken = []
+    broken: dict[str, str] = {}
     for name, metric in metrics.items():
         try:
             _compile_metric(name, metric, dict(metrics), named, relationships)
         except ValueError as exc:
-            broken.append(f"metric {name!r} does not compile against the model: {exc}")
-    if broken:
-        raise MetricNotCompiled("; ".join(broken))
+            broken[name] = str(exc)
+    return broken
 
 
 def _compile_metric(
@@ -764,7 +801,7 @@ def _compile_metric(
 ) -> None:
     """Compile one metric. A name tables of several domains hold (REQ-433) is whichever of them a
     reader is served, so the metric compiles when it does over one of them."""
-    from provisa.compiler.metric_dimensions import metric_table_entries
+    from provisa.compiler.metric_dimensions import columns_by_name, metric_table_entries
 
     columns = list(inlined_metric_expression(name, metric.expression, metrics).find_all(exp.Column))
     read = _expression_tables(name, exp.Tuple(expressions=[c.copy() for c in columns]))
@@ -776,7 +813,7 @@ def _compile_metric(
         over = dict(zip(read, chosen))
         try:
             for column in columns:
-                if column.name.lower() not in _column_names(over[column.table]):
+                if column.name.lower() not in columns_by_name(over[column.table]):
                     raise ValueError(f"table {column.table!r} has no column {column.name!r}")
             expand_metric_query(
                 metric_semantic_statement(name, []),
@@ -789,18 +826,6 @@ def _compile_metric(
             refused = exc
     assert refused is not None  # every table named is registered, so one choice was tried
     raise refused
-
-
-def _column_names(table: Mapping[str, Any]) -> set[str]:
-    """Every name a metric may give a column of the registered ``table``, in lower case."""
-    from provisa.compiler.naming import apply_sql_name
-
-    return {
-        said.lower()
-        for c in table["columns"]
-        for said in (c["column_name"], apply_sql_name(c["column_name"]), c.get("alias"))
-        if said
-    }
 
 
 def expand_metric_query(  # REQ-1317

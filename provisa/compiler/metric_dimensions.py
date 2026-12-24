@@ -77,6 +77,62 @@ def table_names(table: Mapping[str, Any]) -> set[str]:
     return set(tables_by_name([table]))
 
 
+def columns_by_name(table: Mapping[str, Any]) -> dict[str, str]:
+    """The registered ``table``'s columns under every name a metric may give one, in lower case:
+    its column name, over the name SQL reads it by and its alias where two columns share one."""
+    named: dict[str, str] = {}
+    for said in (
+        lambda c: c.get("alias"),
+        lambda c: apply_sql_name(c["column_name"]),
+        lambda c: c["column_name"],
+    ):
+        named.update({said(c).lower(): c["column_name"] for c in table["columns"] if said(c)})
+    return named
+
+
+def metrics_by_table(
+    metrics: Iterable[Mapping[str, Any]], tables: Sequence[Mapping[str, Any]]
+) -> dict[int, list[dict[str, Any]]]:  # REQ-1319
+    """Each registered table's id with the metrics whose expression reads that table alone, found
+    by any name a metric may give it (:func:`tables_by_name`). Each metric carries the name it
+    gives the table (``read_as``) and the table's columns by the names it may give them
+    (``columns``). Where tables of several domains share the name, it is on each that has the
+    columns it reads. An ontology Class carries none (REQ-2163)."""
+    from provisa.compiler.metric_expand import metric_reference_columns
+
+    metrics = list(metrics)
+    if not metrics:
+        return {}
+    named: dict[str, tuple[int, list[Mapping[str, Any]]]] = {}
+    for table in tables:
+        if "class_bindings" in table:
+            continue
+        ranked = {table["table_name"]: 2}
+        if table.get("alias"):
+            ranked[table["alias"]] = 1
+        ranked[served_table_name(table)] = 0
+        for name, rank in ranked.items():
+            held = named.get(name)
+            if held is None or rank < held[0]:
+                named[name] = (rank, [table])
+            elif rank == held[0]:
+                held[1].append(table)
+    out: dict[int, list[dict[str, Any]]] = {}
+    for metric in metrics:
+        read = metric_reference_columns(metric["name"], metric["expression"])
+        if len(read) != 1:
+            continue
+        ((name, columns),) = read.items()
+        _rank, over = named.get(name, (0, []))
+        having = [t for t in over if {c.lower() for c in columns} <= columns_by_name(t).keys()]
+        # None has them: laid on each, where its compile refuses it by the column's name.
+        for table in having or over:
+            out.setdefault(table["id"], []).append(
+                {**metric, "read_as": name, "columns": columns_by_name(table)}
+            )
+    return out
+
+
 def metric_table_entries(named: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     """The tables ``named`` as ``metric_expand.expand_metric_query`` takes them, each with the
     name it is served under."""

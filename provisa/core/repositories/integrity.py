@@ -57,6 +57,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from provisa.compiler.cte_utils import names_a_cte_in_scope
+from provisa.compiler.metric_dimensions import columns_by_name, table_names
 from provisa.compiler.sql_types import key_list
 from provisa.core.schema_org import metadata
 from provisa.core.view_builds import built_view, view_build_id
@@ -75,6 +76,7 @@ class Match(Enum):
     EQUALS = "equals"  # the column holds the object's key
     MEMBER = "member"  # the column holds a JSON list (or, with ``path``, an object holding one)
     MENTIONS = "mentions"  # the column holds SQL text that names the object
+    MENTIONS_ANY = "mentions_any"  # SQL text that names the object by any of its names
     MASK_TO = "mask_to"  # the column holds a mask list (REQ-2059); an entry's ``to`` names it
 
 
@@ -99,7 +101,8 @@ class Reference:
     """One column that refers to objects of kind ``to``.
 
     ``by`` is which attribute of the referred object the column holds (``"key"``, ``"name"``, or
-    for a table ``"view_mv_id"`` or ``"schema_table"``). A DEPENDENT reference names the object the referring row is,
+    for a table ``"view_mv_id"``, ``"schema_table"`` or ``"names"``, every name a metric may give
+    it). A DEPENDENT reference names the object the referring row is,
     or belongs to: its kind ``of`` and the column ``owner`` holding that object's key. A PART
     reference names them only when the part is itself an object with parts of its own, which
     then go too. ``ends`` groups the columns of one row that are the ends of a link; a row all
@@ -300,7 +303,7 @@ REFERENCES: tuple[Reference, ...] = (
         match=Match.MENTIONS,
         by="name",
     ),
-    _dep("metrics", "expression", "table", "metric", "name", match=Match.MENTIONS, by="name"),
+    _dep("metrics", "expression", "table", "metric", "name", match=Match.MENTIONS_ANY, by="names"),
     _dep("metrics", "from_fact", "table", "metric", "name", by="name"),
     # A command or webhook that returns the table's rows names it as "schema.table".
     _dep("tracked_functions", "returns", "table", "command", "name", by="schema_table"),
@@ -556,6 +559,8 @@ def _matches(reference: Reference, value: Any, wanted: Any) -> bool:
     if reference.match is Match.MASK_TO:
         return any(wanted in (entry.get("to") or ()) for entry in value)
     relations, metric_names = names_in_sql(value)
+    if reference.match is Match.MENTIONS_ANY:
+        return bool(relations & wanted)
     return wanted in (metric_names if reference.to == "metric" else relations)
 
 
@@ -567,7 +572,7 @@ async def _attributes(conn: "Connection", ref: ObjectRef) -> dict[str, Any]:
     table = metadata.tables[kind.table]
     columns = [table.c[kind.key]] + ([table.c[kind.name]] if kind.name else [])
     if ref.kind == "table":
-        columns.append(table.c.schema_name)
+        columns += [table.c.schema_name, table.c.alias]
     row = (await conn.execute_core(select(*columns).where(table.c[kind.key] == ref.id))).fetchone()
     if row is None:
         raise LookupError(f"no {ref.kind} {ref.id!r}")
@@ -577,6 +582,7 @@ async def _attributes(conn: "Connection", ref: ObjectRef) -> dict[str, Any]:
     if ref.kind == "table":
         attributes["view_mv_id"] = view_build_id(row[2], row[1])
         attributes["schema_table"] = f"{row[2]}.{row[1]}"
+        attributes["names"] = table_names({"table_name": row[1], "alias": row[3]})
     return attributes
 
 
@@ -1027,6 +1033,16 @@ async def rekey(conn: "Connection", kind: str, old: Any, new: Any) -> None:  # R
     await conn.execute_core(table.delete().where(key == old))
 
 
+def _metric_names_column(expression: str, tables: set[str], columns: set[str]) -> bool:
+    """Whether a metric's expression names one of ``columns`` (in lower case) of the table it may
+    call by any of ``tables``: its every column is qualified by its table (REQ-1317)."""
+    try:
+        parsed = sqlglot.parse_one(expression)
+    except SqlglotError as e:
+        raise ValueError(f"SQL could not be parsed, so what it reads is unknown: {e}") from e
+    return any(c.table in tables and c.name.lower() in columns for c in parsed.find_all(exp.Column))
+
+
 def _names_column(sql: str, table_name: str, column: str) -> bool:
     """Whether SQL text names ``column`` of ``table_name``: qualified by the table's name or by
     an alias the text gives it, or unqualified where the table is the only relation read. A
@@ -1076,6 +1092,19 @@ async def column_dependents(conn: "Connection", table_id: int, column: str) -> l
                         f"relationships.{named}"
                     )
 
+    # A metric names a table and its columns by any of their names (REQ-2438).
+    tc = metadata.tables["table_columns"]
+    held = await conn.execute_core(
+        select(tc.c.column_name, tc.c.alias).where(tc.c.table_id == table_id)
+    )
+    called = {
+        said
+        for said, name in columns_by_name(
+            {"columns": [dict(r._mapping) for r in held.fetchall()]}
+        ).items()
+        if name == column
+    }
+
     texts = (
         ("registered_tables", "view_sql", "table", "id"),
         ("materialized_views", "custom_sql", "materialized_view", "id"),
@@ -1089,7 +1118,13 @@ async def column_dependents(conn: "Connection", table_id: int, column: str) -> l
         for owner, text in found.fetchall():
             if kind == "table" and owner == table_id:
                 continue
-            if text and _names_column(text, table_name, column):
+            if not text:
+                continue
+            if (
+                _metric_names_column(text, attributes["names"], called)
+                if kind == "metric"
+                else _names_column(text, table_name, column)
+            ):
                 blocking.setdefault(ObjectRef(kind, owner), set()).add(f"{table}.{text_column}")
 
     # A row filter defined on the table whose predicate names the column: it would fail for
