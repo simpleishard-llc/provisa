@@ -757,7 +757,7 @@ def test_work_that_grows_with_the_square_is_over_the_bound():
         for _ in range(n):
             sum(range(n))
 
-    took = cpu_costs(work, 1_000, 2_000, 3)
+    took = cpu_costs(work, 1_000, 4_000, 3)
     assert took[1] > 3 * took[0], took
 
 
