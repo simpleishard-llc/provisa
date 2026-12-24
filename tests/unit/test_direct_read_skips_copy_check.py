@@ -184,8 +184,17 @@ async def test_a_probe_past_the_threshold_waits_for_the_copy_holding_no_permit(c
     assert plan.replicas_read == landing.read
 
 
-async def test_a_direct_read_is_still_held_to_the_home_region_of_its_table(copied):
-    """A table whose home keeps only the rows its own reads fetched by key is read nowhere else."""
+@pytest.mark.parametrize(
+    ("home_engine", "by_key", "refused"),
+    [("snowflake", True, True), ("duckdb", False, False)],
+    ids=["the home keeps rows by key", "the home reads the source in place"],
+)
+async def test_a_direct_read_is_still_held_to_the_home_region_of_its_table(
+    copied, home_engine, by_key, refused
+):
+    """A table whose home keeps only the rows its own reads fetched by key is read nowhere else.
+    One whose home keeps no copy is read at its source from every region: that this region's engine
+    could not read the source in place decides nothing of a read its driver answers."""
     from provisa.core import process_region
 
     launched = launch_state()
@@ -199,13 +208,16 @@ async def test_a_direct_read_is_still_held_to_the_home_region_of_its_table(copie
             },
             requested="us",
         )
-        copied.orders.region, copied.orders.row_materialize = "eu", True
+        copied.orders.region, copied.orders.row_materialize = "eu", by_key
         copied.state.foreign_regions = {
             "eu": ForeignRegion(
-                "eu", "postgresql://eu/db", None, "snowflake", "postgresql://eu/db", "replicas"
+                "eu", "postgresql://eu/db", None, home_engine, "postgresql://eu/db", "replicas"
             )
         }
-        with pytest.raises(HomeRegionUnavailable):
-            await copied.run()
+        if refused:
+            with pytest.raises(HomeRegionUnavailable):
+                await copied.run()
+        else:
+            assert (await copied.run())[1].rows == [(0,)]
     finally:
         restore_launch(launched)
