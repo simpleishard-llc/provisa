@@ -39,6 +39,8 @@ _STEWARD = "rule_steward"
 _BOTH = [_CLERK, _STEWARD]
 _RULE = "id IN (SELECT person_id FROM public.badges WHERE active)"
 _MODEL = "stand-in"
+# The vendor client is not built without a key; this test's endpoint reads none.
+_KEY_VARIABLE = "NL_TEST_ENDPOINT_KEY"
 
 _SQL = (
     "SELECT people.name, COUNT(parcels.id) AS parcel_count FROM sales.parcels "
@@ -120,7 +122,14 @@ def server(model):
         pg_host=os.environ.get("PG_HOST", "localhost"),
         pg_port=int(os.environ.get("PG_PORT", "5432")),
         extra_config={
-            "ai_endpoints": [{"id": "test-endpoint", "style": "openai", "base_url": model}],
+            "ai_endpoints": [
+                {
+                    "id": "test-endpoint",
+                    "style": "openai",
+                    "base_url": model,
+                    "api_key_env": _KEY_VARIABLE,
+                }
+            ],
             "ai_models": {"sql_generation": vendor, "table_selection": vendor},
             "tables": [
                 _table("people", {"id": "integer", "name": "varchar"}, _BOTH),
@@ -159,7 +168,7 @@ def server(model):
                 for role in _BOTH
             ],
         },
-        env={"PROVISA_REDIRECT_ENABLED": "false"},
+        env={"PROVISA_REDIRECT_ENABLED": "false", _KEY_VARIABLE: "unread"},
     )
     boot.create_database()
     try:
@@ -183,12 +192,13 @@ def server(model):
 
 
 def _ask(boot, role: str, *, strict: bool) -> dict[str, dict]:
-    """The branches the job's stream carries, by language."""
+    """The branches the job's stream carries, by language, asked as the page asks: the role, or
+    several, in the header alone."""
     base = f"http://127.0.0.1:{boot.ports['http']}/query/nl"
     headers = {"Content-Type": "application/json", "x-provisa-role": role}
     asked = urllib.request.Request(
         base,
-        data=json.dumps({"q": "parcels per person", "role": role, "strict": strict}).encode(),
+        data=json.dumps({"q": "parcels per person", "strict": strict}).encode(),
         headers=headers,
         method="POST",
     )
