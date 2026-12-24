@@ -2524,7 +2524,7 @@
   "de/discoverDialog.json::discoverDialog.targetDomains": "Target domains",
   "de/discoverDialog.json::discoverDialog.targetTables": "Target tables",
   "de/discoverDialog.json::discoverDialog.threshold": "Tick from",
-  "de/discoverDialog.json::discoverDialog.thresholdHint": "Suggestions scoring this or more start ticked. The model is told it.",
+  "de/discoverDialog.json::discoverDialog.thresholdHint": "Suggestions scoring this or more are checked against their data, and those that pass start ticked. The model is told it.",
   "de/discoverDialog.json::discoverDialog.title": "Discover relationships",
   "de/discoverDialog.json::discoverDialog.unreadTable": "{{table}}: {{reason}}",
   "de/discoverDialog.json::discoverDialog.unreadTitle_one": "{{count}} table could not be read and took no part in the run",
@@ -6705,7 +6705,7 @@
   "de/proposalsTable.json::proposalsTable.failed_other": "{{count}} could not be applied:",
   "de/proposalsTable.json::proposalsTable.hiddenByFilter_one": "{{count}} row is hidden by the filter.",
   "de/proposalsTable.json::proposalsTable.hiddenByFilter_other": "{{count}} rows are hidden by the filter.",
-  "de/proposalsTable.json::proposalsTable.intro": "Tick a row's first box to accept it when you apply, or Never suggest so it is never suggested again. Rows whose Score is at least the threshold start ticked to accept, unless only a key match scores them or they are likely a coincidence. A row with neither box ticked stays undecided.",
+  "de/proposalsTable.json::proposalsTable.intro": "Tick a row's first box to accept it when you apply, or Never suggest so it is never suggested again. Rows whose Score is at least the threshold and whose values passed their check against the data start ticked to accept, unless only a key match scores them or they are likely a coincidence. A row with neither box ticked stays undecided.",
   "de/proposalsTable.json::proposalsTable.keyMatchOnly": "Scored by its key match alone, so it does not start ticked.",
   "de/proposalsTable.json::proposalsTable.kind.foreign_keys": "Constraint",
   "de/proposalsTable.json::proposalsTable.kind.key_names": "Name match",
@@ -12982,5 +12982,11 @@
   "de/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "de/yourData.json::yourData.rest": "REST",
   "de/yourData.json::yourData.sql": "SQL",
-  "de/yourData.json::yourData.title": "Your data"
+  "de/yourData.json::yourData.title": "Your data",
+  "de/proposalsTable.json::proposalsTable.measure.notChecked": "Not checked against the data.",
+  "de/proposalsTable.json::proposalsTable.measure.unreadable": "It could not be read ({{reason}}).",
+  "de/proposalsTable.json::proposalsTable.measure.stopped": "The run was stopped before it was measured.",
+  "de/proposalsTable.json::proposalsTable.measure.underMeasured": "Its score is under what this run measures from.",
+  "de/proposalsTable.json::proposalsTable.measure.junction.notChecked": "One of its two legs was not measured. A leg already registered is not measured again.",
+  "de/proposalsTable.json::proposalsTable.measure.failed": "Failed its check against the data."
 }
