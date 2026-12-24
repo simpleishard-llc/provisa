@@ -617,8 +617,6 @@ _D_OF_O = "FROM s.dept d WHERE d.id = o.key"
         f"SELECT o.key AS id, (SELECT max(q.k) FROM (SELECT d.title AS note, upper(note) AS k {_D_OF_O}) q) AS a FROM s.other o",
         "SELECT o.key AS id, q.k AS a FROM s.other o, LATERAL (SELECT d.title AS note, note AS k "
         "FROM (SELECT * FROM s.dept) d WHERE d.id = o.key) q",
-        "SELECT o.key AS id, q.k AS a FROM s.other o JOIN s.other alias ON alias.key = o.key, "
-        f"LATERAL (SELECT d.title AS note, alias.note AS k {_D_OF_O}) q",
     ],
 )  # fmt: skip
 async def test_a_name_an_item_before_it_has_is_read_as_that_item_too(
@@ -626,6 +624,43 @@ async def test_a_name_an_item_before_it_has_is_read_as_that_item_too(
 ):
     ids = await _derives_from_title(engine, monkeypatch, "no alias", definition)
     assert ids == [(1,), (2,)]
+
+
+_FIELDS = "(SELECT key, struct_pack(v := note) AS note FROM s.other)"
+_TITLE_FIELD = "struct_pack(v := d.title) AS note"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "SELECT o.key AS id, q.k AS a FROM s.other o JOIN s.other alias ON alias.key = o.key, "
+        f"LATERAL (SELECT d.title AS note, alias.note AS k {_D_OF_O}) q",
+        f"SELECT o.key AS id, q.k AS a FROM {_FIELDS} alias JOIN s.other o ON o.key = alias.key, "
+        f"LATERAL (SELECT {_TITLE_FIELD}, alias.note.v AS k {_D_OF_O}) q",
+        f"SELECT o.key AS id, q.k AS a FROM {_FIELDS} alias JOIN s.other o ON o.key = alias.key, "
+        f"LATERAL (SELECT {_TITLE_FIELD}, lower(alias.note.v) AS k {_D_OF_O}) q",
+        f'SELECT o.key AS id, q.k AS a FROM {_FIELDS} "Alias" JOIN s.other o ON o.key = "Alias".key, '
+        f'LATERAL (SELECT {_TITLE_FIELD}, "Alias".note.v AS k {_D_OF_O}) q',
+        f"SELECT o.key AS id, (SELECT max(q.k) FROM (SELECT {_TITLE_FIELD}, alias.note.v AS k "
+        f"{_D_OF_O}) q) AS a FROM {_FIELDS} alias JOIN s.other o ON o.key = alias.key",
+        # no relation stands beside the items
+        "SELECT alias.key AS id, q.k AS a FROM s.other alias JOIN s.dept d ON d.id = alias.key, "
+        "LATERAL (SELECT d.title AS note, alias.note AS k) q",
+    ],
+)  # fmt: skip
+async def test_a_relation_named_as_the_items_are_is_read_as_that_relation(
+    engine, monkeypatch, definition
+):
+    """DuckDB reads ``alias.x`` as the select item ``x`` where the relation ``alias`` is of a
+    statement around it."""
+    view = _View(monkeypatch, "no alias", definition, history=True)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    assert await view.read(run, stored) == [("n",), ("n",)]
+    assert await view.read(run, stored, definition) == [(1, "n"), (2, "n")]
+    assert "title" not in str(await view.read(run, stored, masked=("title",)))
 
 
 @pytest.mark.asyncio
@@ -700,6 +735,12 @@ def test_what_is_not_placed_derives_from_everything_in_sight(said):
         ("SELECT o.key, q.a FROM s.other o, LATERAL (SELECT (SELECT max(title) FROM s.dept) "
          "AS note, note AS a) q", {(1, "title"), (2, "note")}),
         ("SELECT upper(note) AS note, note AS a FROM s.other", {(2, "note")}),
+        ("SELECT q.a FROM s.other alias, LATERAL (SELECT title AS note, alias.note AS a "
+         "FROM s.dept) q", {(1, "title"), (2, "note")}),
+        ("SELECT q.a FROM s.other alias, LATERAL (SELECT title AS note, alias.note.v AS a "
+         "FROM s.dept) q", {(1, "title"), (2, "note")}),
+        ("SELECT q.a FROM s.other alias, LATERAL (SELECT title AS note, alias.note.v.w AS a "
+         "FROM s.dept) q", {(1, "title"), (2, "note")}),
         ("SELECT q.a FROM s.other o, LATERAL (SELECT note AS a, title AS note FROM s.dept) q",
          {(2, "note")}),
     ],

@@ -49,6 +49,7 @@ from sqlglot import exp
 
 from provisa.compiler.cte_utils import is_a_group
 from provisa.compiler.sql_types import key_list
+from provisa.compiler.stage2 import ITEMS_NAME
 from provisa.compiler.view_expand import parsed_view, view_of
 from provisa.core.read_refusal import ReadRefused
 
@@ -233,8 +234,6 @@ _KNOWN_NODES = (
 )  # fmt: skip
 #: Calls of a function known by its name only, or whose value is of the relation it stands in.
 _CALLS_BY_NAME = (exp.Anonymous, exp.AnonymousAggFunc, exp.Columns)
-#: What DuckDB reads the items before one by: ``alias.x`` is the item named ``x``.
-_ITEMS = "alias"
 #: The name an engine gives the later of two columns of one name: it, with a number.
 _RENUMBERED = re.compile(r"[_:]\d+$")
 
@@ -729,7 +728,7 @@ class _Lineage:
                         held, sure = self._find(relation, exp.Column(this=read.copy()))
                     found |= relation.everything if held is None else held
                     settled = settled or sure
-            if len(parts) == 2 and _key(parts[0].name) == _ITEMS:
+            if _key(parts[0].name) == ITEMS_NAME:
                 found |= around.named.get(_key(parts[1].name)) or _NOTHING
             if settled and around.sure:
                 break

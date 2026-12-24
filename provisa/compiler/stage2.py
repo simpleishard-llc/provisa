@@ -3062,16 +3062,24 @@ def _own_alias(tree: exp.Expr, item: exp.Expr) -> None:  # pyright: ignore[repor
         item.meta[_RELATION] = dataclasses.replace(relation, alias=name.name)
 
 
+#: What DuckDB reads the select items before one by: ``alias.x`` is the item named ``x``, unless a
+#: relation ``alias`` stands in the very SELECT the reference does.
+ITEMS_NAME = "alias"
+
+
 def _misread(col: exp.Column) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
     """The FROM item the qualified ``col`` names, where an engine may read the reference
     elsewhere: a nearer item, or one it only stands beside, goes by the same alias or has a column
     of that name (its field, then); or the item is not known to have the column, and any other
-    does. None when it is read of its item alone."""
+    does; or the item, of a statement around the reference's own, goes by :data:`ITEMS_NAME`.
+    None when it is read of its item alone."""
     alias = _folded(col.args.get("table"))
     named = _named(col, alias)
     if named is None:
         return None
     item, others, scopes = named
+    if alias.lower() == ITEMS_NAME and not any(item is i for i in scopes[0].seen):
+        return item
     if not isinstance(col.this, exp.Star) and not _has_column(item, col.name):
         others = [i for s in scopes for i in (*s.seen, *s.beside)]
     elsewhere = any(
@@ -3118,7 +3126,9 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
         if any(_alias_of(i) == alias or _has_column(i, alias) for i in found.nearer):
             _own_alias(tree, found.item)
         col.set("table", exp.to_identifier(_alias_of(found.item), quoted=True))
-    alone_there = {id(c) for c, f in bound if not f.nearer}
+    alone_there = {
+        id(c) for c, f in bound if not f.nearer and _alias_of(f.item).lower() != ITEMS_NAME
+    }
     for col in list(tree.find_all(exp.Column)):
         if col.args.get("table") is None or id(col) in alone_there or _inside_governed(col):
             continue
