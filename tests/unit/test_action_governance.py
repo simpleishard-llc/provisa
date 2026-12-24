@@ -237,6 +237,21 @@ class TestGovern:
         assert governed == [{"customer_id": 1, "tax_id": "***", "region": "east"}]
         assert enf.masking_applied == ["ssn -> constant"]
 
+    async def test_a_name_with_capitals_and_a_json_column_come_back_as_declared(self):
+        """REQ-1679: gds.graph.project declares nodeCount, and maps."""
+        columns = [
+            {"name": "nodeCount", "type": "bigint"},
+            {"name": "nodeProjection", "type": "json"},
+            {"name": "tags", "type": "json"},
+        ]
+        rows = [
+            {"nodeCount": 2, "nodeProjection": {"Pet": {"label": "it's"}}, "tags": ["a", 1]},
+            {"nodeCount": 3, "nodeProjection": None, "tags": "plain"},
+        ]
+        fn = {**FN, "output_columns": columns}
+        out, _ = await govern_action_rows(rows, fn, "org_admin", _state())
+        assert out == rows
+
     async def test_admin_sees_everything_unmasked(self):
         rows, enf = await govern_action_rows(ROWS, FN, "org_admin", _state())
         assert len(rows) == 3 and rows[0]["ssn"] == "111" and rows[0]["amount"] == 10.0

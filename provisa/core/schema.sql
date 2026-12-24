@@ -3307,6 +3307,18 @@ CREATE TABLE IF NOT EXISTS graph_sessions (
     used_at    TIMESTAMPTZ NOT NULL
 );
 
+-- REQ-2448: state -- the named graphs each principal projected in its graph session, deleted when
+-- the session ends (see schema_org.py). Never part of the model.
+CREATE TABLE IF NOT EXISTS graph_projections (
+    user_id     TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    described   JSONB NOT NULL,
+    graph       BYTEA NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL,
+    modified_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (user_id, name)
+);
+
 -- Replica state (REQ-1912, REQ-826): one row per replica of a source table, shared by every
 -- worker and instance. ``promoted`` is the automatic-promotion decision (a Hot-N table past its
 -- threshold); the replica build's own state is added to this same row. Keyed by the table's

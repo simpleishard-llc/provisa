@@ -8,30 +8,30 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The graph catalog (REQ-2448): the named projections of each principal, held in memory as
-networkx graphs and bound to the principal's graph session (REQ-2176).
-
-A projection belongs to the session it was made in and ends with it. A session ends by a clear,
-its retention or a change of its principal's rights; each begins the next one at a generation no
-lower than the clock in microseconds when it begins (``graph_session._first_generation``), while
-a session that goes on advances its generation by one per statement that changes it. A
-projection therefore keeps the clock instant it was made at: it is the bound session's while that
-session's generation is below it, and a session begun after it -- its earlier one ended -- holds
-none of it.
+"""The graph catalog (REQ-2448): the named projections of each principal, each one row of the
+control plane (``graph_projections``) beside the principal's graph session (REQ-2176), so a call
+finds them on whichever worker it reaches. A projection belongs to the session it was made in:
+whatever ends the session -- a clear, its retention, a change of its principal's rights -- deletes
+them (:func:`free`, called by ``provisa.api.graph_session``).
 """
 
-# Requirements: REQ-2448
+# Requirements: REQ-2448, REQ-2176
 
 from __future__ import annotations
 
-import time
+import json
+import zlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
 import networkx as nx
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from provisa.api.errors import ApiError
+from provisa.api.errors import ApiError, refuse_shared_visitor
+from provisa.core.schema_org import graph_projections as rows
+from provisa.core.schema_org import graph_sessions
 
 #: What a node of a projection with no label of its own carries, and a relationship with no type
 #: of its own, as Neo4j names them.
@@ -41,7 +41,7 @@ ALL_RELATIONSHIPS = "__ALL__"
 
 @dataclass
 class Projection:
-    """One named projection: its graph (each node by its identity, carrying ``labels`` and
+    """One named projection: its graph (each node by its id, carrying ``labels`` and
     ``properties``; each relationship carrying ``type``), how it was projected, and when."""
 
     name: str
@@ -51,16 +51,39 @@ class Projection:
     configuration: dict[str, Any]
     #: Each relationship type's orientation: NATURAL, REVERSE or UNDIRECTED.
     orientations: dict[str, str]
-    born: int = field(default_factory=lambda: time.time_ns() // 1000)
     created: datetime = field(default_factory=lambda: datetime.now(UTC))
     modified: datetime = field(default_factory=lambda: datetime.now(UTC))
 
-    def touched(self) -> None:
-        self.modified = datetime.now(UTC)
+
+def _packed(graph: nx.MultiDiGraph) -> bytes:
+    held = {
+        "nodes": [[n, d["labels"], d["properties"]] for n, d in graph.nodes(data=True)],
+        "relationships": [[s, t, d["type"]] for s, t, d in graph.edges(data=True)],
+    }
+    return zlib.compress(json.dumps(held).encode())
 
 
-#: Every principal's projections, by its org environment (the tenant's schema) and its principal.
-_HELD: dict[tuple[str, str], dict[str, Projection]] = {}
+def _unpacked(data: bytes) -> nx.MultiDiGraph:
+    held = json.loads(zlib.decompress(data))
+    graph = nx.MultiDiGraph()
+    graph.add_nodes_from(
+        (n, {"labels": tuple(labels), "properties": properties})
+        for n, labels, properties in held["nodes"]
+    )
+    graph.add_edges_from((s, t, {"type": kind}) for s, t, kind in held["relationships"])
+    return graph
+
+
+def _projection(row: Any) -> Projection:
+    return Projection(
+        name=row.name,
+        graph=_unpacked(row.graph),
+        projected=row.described["projected"],
+        configuration=row.described["configuration"],
+        orientations=row.described["orientations"],
+        created=row.created_at,
+        modified=row.modified_at,
+    )
 
 
 def _session() -> Any:
@@ -78,48 +101,133 @@ def _session() -> Any:
     return held
 
 
-def _projections(state: Any) -> dict[str, Projection]:
-    """The bound principal's projections that are its graph session's; those of a session that
-    ended are let go."""
-    held = _session()
-    key = (state.tenant_db.search_path, held.user_id)
-    projections = _HELD.setdefault(key, {})
-    generation = held.session.generation
-    for name in [n for n, p in projections.items() if generation >= p.born]:
-        del projections[name]
-    return projections
+def _named(name: str) -> Any:
+    """The row of the caller's projection ``name``."""
+    return (rows.c.user_id == _session().user_id) & (rows.c.name == name)
 
 
-def names(state: Any) -> list[str]:
-    return list(_projections(state))
+def _not_found(name: str) -> ApiError:
+    return ApiError(
+        404,
+        "gds.graph_not_found",
+        f"Graph with name `{name}` does not exist in the caller's graph session",
+        graph=name,
+    )
 
 
-def get(state: Any, name: str) -> Projection:
+def _exists(name: str) -> ApiError:
+    return ApiError(
+        409, "gds.graph_exists", f"A graph with name '{name}' already exists.", graph=name
+    )
+
+
+async def names(state: Any) -> list[str]:
+    """The names of the caller's projections, in the order they were made."""
+    query = (
+        select(rows.c.name)
+        .where(rows.c.user_id == _session().user_id)
+        .order_by(rows.c.created_at, rows.c.name)
+    )
+    async with state.tenant_db.acquire() as conn:
+        return [r.name for r in (await conn.execute_core(query)).fetchall()]
+
+
+async def refuse_held(state: Any, name: str) -> None:
+    """Refused by name when the caller holds a projection ``name``: before one is read for it."""
+    if name in await names(state):
+        raise _exists(name)
+
+
+async def get(state: Any, name: str) -> Projection:
     """The projection ``name``; refused by name when the caller holds none of that name."""
-    projection = _projections(state).get(name)
-    if projection is None:
-        raise ApiError(
-            404,
-            "gds.graph_not_found",
-            f"Graph with name `{name}` does not exist in the caller's graph session",
-            graph=name,
+    async with state.tenant_db.acquire() as conn:
+        row = (await conn.execute_core(select(rows).where(_named(name)))).first()
+    if row is None:
+        raise _not_found(name)
+    return _projection(row)
+
+
+async def add(state: Any, projection: Projection) -> None:
+    """Hold ``projection``; refused by name when one of its name is held, or when the graph session
+    it was made in was ended by another statement meanwhile: it would outlive that session."""
+    held = _session()
+    refuse_shared_visitor(held.user_id)  # every other visitor would read it
+    async with state.tenant_db.acquire() as conn, conn.transaction():
+        if not held.locked:
+            session = await conn.execute_core(
+                select(graph_sessions.c.user_id)
+                .where(graph_sessions.c.user_id == held.user_id)
+                .with_for_update(read=True)
+            )
+            if session.first() is None:
+                raise ApiError(
+                    409,
+                    "gds.graph_session_ended",
+                    f"The graph session ended while '{projection.name}' was projected",
+                    graph=projection.name,
+                )
+        made = await conn.execute_core(
+            pg_insert(rows)
+            .values(
+                user_id=held.user_id,
+                name=projection.name,
+                described={
+                    "projected": projection.projected,
+                    "configuration": projection.configuration,
+                    "orientations": projection.orientations,
+                },
+                graph=_packed(projection.graph),
+                created_at=projection.created,
+                modified_at=projection.modified,
+            )
+            .on_conflict_do_nothing(index_elements=["user_id", "name"])
+            .returning(rows.c.name)
         )
-    return projection
+        if made.first() is None:
+            raise _exists(projection.name)
 
 
-def add(state: Any, projection: Projection) -> None:
-    """Hold ``projection``; refused by name when one of its name is held."""
-    projections = _projections(state)
-    if projection.name in projections:
-        raise ApiError(
-            409,
-            "gds.graph_exists",
-            f"A graph with name '{projection.name}' already exists.",
-            graph=projection.name,
+async def mutate(
+    state: Any, procedure: str, held: Projection, prop: str, values: dict[int, Any]
+) -> int:
+    """Each of ``values`` set as node property ``prop`` of the projection ``held`` was read from;
+    refused by name when the projection holds that property already, as Neo4j refuses it."""
+    async with state.tenant_db.acquire() as conn, conn.transaction():
+        row = (
+            await conn.execute_core(select(rows).where(_named(held.name)).with_for_update())
+        ).first()
+        if row is None or row.created_at != held.created:
+            # Dropped, or projected anew, since its nodes were read.
+            raise _not_found(held.name)
+        graph = _unpacked(row.graph)
+        if any(prop in properties for _, properties in graph.nodes(data="properties")):
+            raise ApiError(
+                409,
+                "gds.property_exists",
+                f"{procedure}: Node property `{prop}` already exists in the in-memory graph.",
+                procedure=procedure,
+                property=prop,
+            )
+        for node, value in values.items():
+            graph.nodes[node]["properties"][prop] = value
+        await conn.execute_core(
+            update(rows)
+            .where(_named(held.name))
+            .values(graph=_packed(graph), modified_at=datetime.now(UTC))
         )
-    projections[projection.name] = projection
+    return len(values)
 
 
-def drop(state: Any, name: str) -> Projection | None:
+async def drop(state: Any, name: str) -> Projection | None:
     """Let go of the projection ``name``: the one held, or None when there is none."""
-    return _projections(state).pop(name, None)
+    async with state.tenant_db.acquire() as conn:
+        row = (await conn.execute_core(delete(rows).where(_named(name)).returning(*rows.c))).first()
+    return None if row is None else _projection(row)
+
+
+async def free(state: Any, user_id: str) -> None:
+    """Let go of every projection of ``user_id``, whose graph session ends. Committed at once, on a
+    connection of its own: the statement that ended the session may project a graph of the same
+    name in the one that begins."""
+    async with state.tenant_db.acquire() as conn:
+        await conn.execute_core(delete(rows).where(rows.c.user_id == user_id))

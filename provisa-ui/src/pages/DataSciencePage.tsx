@@ -11,7 +11,6 @@ import { NoQueryMessage } from "../components/NoQueryMessage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  ActionIcon,
   Alert,
   Box,
   Button,
@@ -28,6 +27,13 @@ import {
 import CodeMirror from "@uiw/react-codemirror";
 import { Maximize2, Minimize2, Trash2 } from "lucide-react";
 import { CopySymbolButton } from "../components/CopyButton";
+import {
+  HOVER_BAR_HOST,
+  HOVER_BAR_ICON,
+  HoverBar,
+  HoverBarButton,
+  HoverBarDivider,
+} from "../components/HoverBar";
 import { Tip } from "../components/Tip";
 import { EditorTabStrip } from "../components/EditorTabStrip";
 import {
@@ -199,7 +205,7 @@ export function DataScienceHost({ makeWorker = defaultWorker }: { makeWorker?: M
     <Box
       data-testid={testId}
       data-maximized={isMax(panel) || undefined}
-      className={`ds-panel ds-pane${isMax(panel) ? " ds-max" : ""}`}
+      className={`ds-panel ${HOVER_BAR_HOST}${isMax(panel) ? " ds-max" : ""}`}
       style={{
         flex: 1,
         minHeight: 0,
@@ -211,24 +217,20 @@ export function DataScienceHost({ makeWorker = defaultWorker }: { makeWorker?: M
       <ExploreShell testId={`${testId}-shell`} className="ds-shell">
         {body}
       </ExploreShell>
-      <Group className="ds-controls ds-panel-controls" data-testid={`${testId}-controls`}>
-        <Tip text={t(isMax(panel) ? "dataScience.restore" : "dataScience.maximize")} named>
-          <ActionIcon
-            type="button"
-            variant="transparent"
-            className="ds-control"
-            aria-label={t(isMax(panel) ? "dataScience.restore" : "dataScience.maximize")}
-            data-testid={`${testId}-maximize`}
-            onClick={() => setMaximized(isMax(panel) ? null : panel)}
-          >
-            {isMax(panel) ? (
-              <Minimize2 size={12} aria-hidden />
+      <HoverBar testId={`${testId}-controls`}>
+        <HoverBarButton
+          label={t(isMax(panel) ? "dataScience.restore" : "dataScience.maximize")}
+          icon={
+            isMax(panel) ? (
+              <Minimize2 size={HOVER_BAR_ICON} aria-hidden />
             ) : (
-              <Maximize2 size={12} aria-hidden />
-            )}
-          </ActionIcon>
-        </Tip>
-      </Group>
+              <Maximize2 size={HOVER_BAR_ICON} aria-hidden />
+            )
+          }
+          testId={`${testId}-maximize`}
+          onClick={() => setMaximized(isMax(panel) ? null : panel)}
+        />
+      </HoverBar>
     </Box>
   );
   return (
@@ -738,7 +740,7 @@ function PythonTab({
               </Text>
             </Group>
             <Box
-              className="ds-pane"
+              className={HOVER_BAR_HOST}
               style={{ flex: 1, minHeight: 0, overflow: "hidden" }}
               onKeyDownCapture={(e) => {
                 // Ctrl+Enter (Cmd+Enter) runs, before the editor takes the Enter as a new line.
@@ -763,25 +765,16 @@ function PythonTab({
                 aria-label={t("dataScience.editorLabel")}
                 data-testid="data-science-editor"
               />
-              <Group className="ds-controls" data-testid="data-science-editor-controls">
-                <CopySymbolButton
-                  text={code}
-                  className="ds-control"
-                  title={t("dataScience.copyCode")}
+              <HoverBar testId="data-science-editor-controls">
+                <CopySymbolButton text={code} title={t("dataScience.copyCode")} />
+                <HoverBarDivider />
+                <HoverBarButton
+                  label={t("dataScience.clearCode")}
+                  icon={<Trash2 size={HOVER_BAR_ICON} aria-hidden />}
+                  testId="data-science-clear"
+                  onClick={() => setCode("")}
                 />
-                <Tip text={t("dataScience.clearCode")} named>
-                  <ActionIcon
-                    type="button"
-                    variant="transparent"
-                    className="ds-control"
-                    aria-label={t("dataScience.clearCode")}
-                    data-testid="data-science-clear"
-                    onClick={() => setCode("")}
-                  >
-                    <Trash2 size={12} aria-hidden />
-                  </ActionIcon>
-                </Tip>
-              </Group>
+              </HoverBar>
             </Box>
           </>
         }
@@ -792,11 +785,7 @@ function PythonTab({
             actions={
               output !== null && (
                 <Group gap={4} data-testid="data-science-output-controls">
-                  <CopySymbolButton
-                    text={outputText(output)}
-                    className="ds-control"
-                    title={t("dataScience.copyOutput")}
-                  />
+                  <CopySymbolButton text={outputText(output)} title={t("dataScience.copyOutput")} />
                 </Group>
               )
             }

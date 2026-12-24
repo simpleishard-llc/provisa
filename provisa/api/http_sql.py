@@ -21,7 +21,11 @@ WHAT EACH REQUEST GIVES. A ``$N`` compared by itself with a registered column of
 as a LIMIT does. A session variable the statement reads (REQ-1682) stands in the governed statement
 as a literal of the caller's own value, marked as one (``_pipeline.SESSION_VALUE``): each is taken
 out here and bound to the value of whoever sends the request. A literal that cannot be shown to be
-nothing but that value makes the read Python's, so no caller is ever answered by another's."""
+nothing but that value makes the read Python's, so no caller is ever answered by another's.
+
+A read the response cache answered is kept as that answer, encoded: every value given is in the
+cache's key, and so in the kept read's. One whose statement reads a session variable the caller
+decides stays Python's: its answer is that caller's."""
 
 # Requirements: REQ-2404, REQ-264, REQ-1682, REQ-1224, REQ-1937
 
@@ -31,7 +35,7 @@ import dataclasses
 import json
 import logging
 from collections import Counter
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -44,6 +48,8 @@ from provisa.api.http_graphql import (
     SQL_ANSWER_HEADERS,
     Begun,
     begun,
+    held_at,
+    hit_headers,
     refuse_from_now,
     serving_for,
 )
@@ -68,6 +74,9 @@ class ObservedSql(Begun):
     def answered(self, plan: Any, result: Any) -> None:
         self.ran.append((plan, result))
 
+    def hit_keeper(self, org: http_graphql.Org) -> Callable[..., bool]:
+        return org.keep_encoded
+
     async def keep(
         self,
         raw_request: Request,
@@ -76,10 +85,11 @@ class ObservedSql(Begun):
         sql: str,
         params: list[Any] | None,
         response: Any,
-        written: Written | None,
+        written: Written | str | None,
     ) -> None:
         """Keep the read just answered with ``response``, when another request of it is decided
-        the same way. ``written``: how its rows were written; None for an answer without them."""
+        the same way. ``written``: how its rows were written, or, of an answer of the response
+        cache, the field its encoded form is kept as; None for an answer with neither."""
         from provisa.api.errors import SourceBeingRebuilt
 
         try:
@@ -98,7 +108,7 @@ class ObservedSql(Begun):
         sql: str,
         params: list[Any] | None,
         response: Any,
-        written: Written | None,
+        written: Written | str | None,
     ) -> None:
         from provisa.compiler.directives import (
             QueryDirectives,
@@ -112,9 +122,16 @@ class ObservedSql(Begun):
         if len(self.ran) != 1 or written is None:
             raise kept_reads.Pythons("it was not answered with the rows of one statement")
         plan, result = self.ran[0]
+        self.hit = result.cache_entry
         if response.status_code != 200 or not kept_reads.only_old_copies(raised()):
             raise kept_reads.Pythons("it was refused, or answered with a warning")
-        if extract_directives_from_sql_comments(sql) != QueryDirectives():
+        said = extract_directives_from_sql_comments(sql)
+        if self.hit is not None:
+            if raised():
+                raise kept_reads.Pythons("the response cache's answer says something of itself")
+            # What asked for the answer the cache has given.
+            said = dataclasses.replace(said, cache_opt_in=False, cache_ttl=None)
+        if said != QueryDirectives():
             raise kept_reads.Pythons("it says how it is to be answered")
         kept_reads.check_deployment(state)
         org_id = require_current_org()
@@ -122,17 +139,38 @@ class ObservedSql(Begun):
         kept_reads.check_org(state, org_id, role, role_id)
         if has_windowed_views(state):
             raise kept_reads.Pythons("a view is read only within its window")  # REQ-2066
-        _check_plan(plan, result, state)
+        if self.hit is None:
+            _check_plan(plan, result, state)
+        else:
+            _check_hit(plan)
         if len(self.records) != 1:
             raise kept_reads.Pythons(f"{len(self.records)} audit records for one statement")
         length = str(len(response.body)).encode()
-        headers = [(k.lower(), length if v == LENGTH else v) for k, v in SQL_ANSWER_HEADERS]
-        if [(k.lower(), v) for k, v in response.raw_headers] != headers:
+        given = [(k.lower(), v) for k, v in response.raw_headers]
+        if self.hit is None:
+            headers = [(k, length if v == LENGTH else v) for k, v in SQL_ANSWER_HEADERS]
+        else:
+            # How old the answer is, it said as it was found.
+            headers = hit_headers(dict(given).get(b"x-provisa-cache-age", b""), length)
+        if given != headers:
             raise kept_reads.Pythons(f"its answer's headers are {response.raw_headers}")
         principal = role_id if self.secured else None
         if serving.settled(org_id, self.asked, principal):
             return
-        trace = kept_reads.template(org_id, [plan], cached=False, transport="sql", whole=True)
+        trace = kept_reads.template(org_id, [plan], cached=self.hit is not None, transport="sql")
+        if isinstance(written, str):
+            self.give(
+                serving,
+                raw_request,
+                state,
+                org_id,
+                principal,
+                (*held_at(serving, state, self.hit), written),
+                limit_s=_role_limit_s(role),
+                record=self.records[0],
+                trace=trace,
+            )
+            return
         with refuse_from_now(serving, self, org_id, principal):
             names, statement, slots, constants = self._bound(
                 plan, state, role, role_id, sql, params
@@ -211,6 +249,7 @@ def _check_plan(plan: Any, result: Any, state: Any) -> None:
     from provisa.transpiler.router import Route
 
     kept_reads.check_answer(plan, cached=False, probed=True)
+    _check_shared(plan)
     if plan.route != Route.DIRECT or plan.source_id == "provisa-admin":
         raise kept_reads.Pythons(f"its route is {plan.route}, its source {plan.source_id}")
     # What a front checks of itself or the adapter judges on each request; pgwire's kept plans,
@@ -224,6 +263,25 @@ def _check_plan(plan: Any, result: Any, state: Any) -> None:
     if kept_reads.run_by_python(plan.handles(state).get(plan.source_id)):
         raise kept_reads.Pythons("its source's Python driver runs its statement")
     kept_reads.check_route(plan, result.libpq_columns, state)
+
+
+def _check_shared(plan: Any) -> None:
+    """Whether the plan is one the role's callers share: a statement that names a registered
+    command holds the rows it gave its caller (REQ-1159, REQ-1679)."""
+    if not plan.shared:
+        raise kept_reads.Pythons("its answer is its caller's own: it runs a registered command")
+
+
+def _check_hit(plan: Any) -> None:
+    """Whether the response cache's answer is every caller's of the role."""
+    from provisa.transpiler.router import Route
+
+    kept_reads.check_answer(plan, cached=True, hit_planned=True)
+    _check_shared(plan)
+    if plan.route != Route.CACHE:
+        raise kept_reads.Pythons(f"its answer was the cache's, its route {plan.route}")
+    if own := plan.session_read - _decided_by_role():
+        raise kept_reads.Pythons(f"its answer is its caller's own: it reads {sorted(own)}")
 
 
 def _same(value: object, given: object) -> bool:
@@ -281,8 +339,12 @@ def _decided_by_role() -> frozenset[str]:
 
 
 def _session_values(plan: Any, before: int) -> tuple[Any, list[tuple[str, str | None]]]:
-    """``plan``'s statement with a parameter, numbered after its ``before`` values, in the place of
-    each literal of the caller's session, and for each the variable it is of and the value it was.
+    """``plan``'s statement with parameters, numbered after its ``before`` values, in the places of
+    the literals of the caller's session, and for each the variable it is of and the value it was.
+
+    One parameter stands in every place that reads the same variable the same way
+    (:func:`_place`): PostgreSQL groups by an expression, and orders a DISTINCT, only where the
+    select list holds the same one.
 
     ``Pythons`` unless every place such a value reached is known: each stands compared with a
     column, there are as many as the governed statement holds, and no other text of the statement
@@ -304,13 +366,34 @@ def _session_values(plan: Any, before: int) -> tuple[Any, list[tuple[str, str | 
     held = {node.name for _, node in marked if isinstance(node, exp.Literal)}
     if _unmarked(tree, held) != _unmarked(plan.governed_tree, held):
         raise kept_reads.Pythons("a session's value may stand in it unnamed")
-    values: list[tuple[str, str | None]] = []
-    for at, (name, node) in enumerate(marked, before + 1):
+    for name, node in marked:
         if not _compared(node):
             raise kept_reads.Pythons(f"it reads {name} otherwise than to compare a column with it")
-        values.append((name, node.name if isinstance(node, exp.Literal) else None))
+    # Each place as it is said before any is replaced: a comparison may hold two of them.
+    places = [(name, _place(node), node) for name, node in marked]
+    numbers: dict[tuple[str, tuple[exp.Expr, int | None]], int] = {}
+    values: list[tuple[str, str | None]] = []
+    for name, place, node in places:
+        at = numbers.get((name, place))
+        if at is None:
+            at = numbers[name, place] = before + len(numbers) + 1
+            values.append((name, node.name if isinstance(node, exp.Literal) else None))
         node.replace(exp.Parameter(this=exp.Literal.number(at)))
     return dataclasses.replace(plan.direct, tree=tree), values
+
+
+def _place(node: exp.Expr) -> tuple[exp.Expr, int | None]:
+    """What gives a session's value its type where ``node`` stands: the cast right around it, else
+    the comparison it is part of, whose column's type PostgreSQL takes for it, in the SELECT that
+    says which column that is. A parameter has one type in a whole statement, so only places that
+    are equal in this share one."""
+    above = node.parent
+    while isinstance(above, exp.Paren):
+        above = above.parent
+    if isinstance(above, exp.Cast):
+        return above.copy(), None
+    assert above is not None  # _compared(): a comparison encloses it
+    return above.copy(), id(above.find_ancestor(exp.Select))
 
 
 def _marked(tree: exp.Expr, names: Collection[str]) -> list[tuple[str, exp.Expr]]:

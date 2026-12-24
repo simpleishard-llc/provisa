@@ -97,7 +97,7 @@ def _config(procedure: str, given: Any, defaults: dict[str, Any]) -> dict[str, A
         raise ApiError(
             400,
             "gds.scaler",
-            f"{procedure}: scaler is not answered; scores are networkx's",
+            f"{procedure}: scaler is not answered; scores are not scaled",
             procedure=procedure,
         )
     if "mutateProperty" in defaults and not config["mutateProperty"]:
@@ -115,33 +115,22 @@ def _labels(value: Any) -> list[str]:
     return [str(v) for v in value] if isinstance(value, list) else [str(value)]
 
 
-def _graph_of(state: Any, procedure: str, graph_name: str, config: dict, clock: _Clock) -> Any:
-    held = catalog.get(state, graph_name)
+async def _graph_of(
+    state: Any, procedure: str, graph_name: str, config: dict, clock: _Clock
+) -> Any:
+    held = await catalog.get(state, graph_name)
     with clock.phase("preProcessingMillis"):
         return held, algorithms.subgraph(
             held, procedure, _labels(config["nodeLabels"]), _labels(config["relationshipTypes"])
         )
 
 
-def _mutated(
-    held: Projection, procedure: str, prop: str, values: dict[str, Any], clock: _Clock
+async def _mutated(
+    state: Any, held: Projection, procedure: str, prop: str, values: dict[int, Any], clock: _Clock
 ) -> int:
-    """Each of ``values`` set as node property ``prop`` of the projection; refused by name when
-    the projection holds that property already, as Neo4j refuses it."""
-    nodes = held.graph.nodes
-    if any(prop in nodes[n]["properties"] for n in nodes):
-        raise ApiError(
-            409,
-            "gds.property_exists",
-            f"{procedure}: Node property `{prop}` already exists in the in-memory graph.",
-            procedure=procedure,
-            property=prop,
-        )
+    """Each of ``values`` set as node property ``prop`` of the projection."""
     with clock.phase("mutateMillis"):
-        for node, value in values.items():
-            nodes[node]["properties"][prop] = value
-        held.touched()
-    return len(values)
+        return await catalog.mutate(state, procedure, held, prop, values)
 
 
 # --- the catalog -------------------------------------------------------------------------------
@@ -155,7 +144,7 @@ async def graph_project(args: dict, state: Any, role: str) -> list[dict]:
     """``gds.graph.project(graphName, nodeProjection, relationshipProjection, configuration)``."""
     start = time.perf_counter()
     name = str(args["graphName"])
-    catalog.names(state)  # the caller's graph session, bound, before anything is read
+    await catalog.refuse_held(state, name)
     held = await projection.project(
         state,
         role,
@@ -164,7 +153,7 @@ async def graph_project(args: dict, state: Any, role: str) -> list[dict]:
         args["relationshipProjection"],
         args.get("configuration"),
     )
-    catalog.add(state, held)
+    await catalog.add(state, held)
     return [
         {
             "nodeProjection": held.projected["nodeProjection"],
@@ -181,7 +170,7 @@ async def graph_project_cypher(args: dict, state: Any, role: str) -> list[dict]:
     """``gds.graph.project.cypher(graphName, nodeQuery, relationshipQuery, configuration)``."""
     start = time.perf_counter()
     name = str(args["graphName"])
-    catalog.names(state)
+    await catalog.refuse_held(state, name)
     held = await projection.project_cypher(
         state,
         role,
@@ -190,7 +179,7 @@ async def graph_project_cypher(args: dict, state: Any, role: str) -> list[dict]:
         str(args["relationshipQuery"]),
         args.get("configuration"),
     )
-    catalog.add(state, held)
+    await catalog.add(state, held)
     return [
         {
             "nodeQuery": held.projected["nodeQuery"],
@@ -259,9 +248,9 @@ def _listed(held: Projection, *, degrees: bool) -> dict[str, Any]:
 async def graph_list(args: dict, state: Any, _role: str) -> list[dict]:
     """``gds.graph.list(graphName)``: the caller's projections, or the one named."""
     name = args.get("graphName")
-    held = catalog.names(state)
+    held = await catalog.names(state)
     named = held if name in (None, "") else [n for n in held if n == name]
-    return [_listed(catalog.get(state, n), degrees=True) for n in named]
+    return [_listed(await catalog.get(state, n), degrees=True) for n in named]
 
 
 async def graph_drop(args: dict, state: Any, _role: str) -> list[dict]:
@@ -271,10 +260,10 @@ async def graph_drop(args: dict, state: Any, _role: str) -> list[dict]:
     fail = args.get("failIfMissing", True)
     if fail:
         for name in names:
-            catalog.get(state, name)
+            await catalog.get(state, name)
     out: list[dict] = []
     for name in names:
-        held = catalog.drop(state, name)
+        held = await catalog.drop(state, name)
         if held is not None:
             out.append(_listed(held, degrees=False))
     return out
@@ -283,7 +272,7 @@ async def graph_drop(args: dict, state: Any, _role: str) -> list[dict]:
 # --- PageRank ------------------------------------------------------------------------------------
 
 
-def _page_rank(
+async def _page_rank(
     args: dict, state: Any, procedure: str, defaults: dict
 ) -> tuple[Projection, algorithms.PageRank, dict, _Clock]:
     config = _config(procedure, args.get("configuration"), defaults)
@@ -304,7 +293,7 @@ def _page_rank(
             procedure=procedure,
         )
     clock = _Clock()
-    held, graph = _graph_of(state, procedure, str(args["graphName"]), config, clock)
+    held, graph = await _graph_of(state, procedure, str(args["graphName"]), config, clock)
     with clock.phase("computeMillis"):
         ranked = algorithms.page_rank(graph, float(damping), iterations, float(config["tolerance"]))
     return held, ranked, config, clock
@@ -319,7 +308,7 @@ def _centrality(ranked: algorithms.PageRank, clock: _Clock) -> dict:
 
 async def page_rank_stream(args: dict, state: Any, _role: str) -> list[dict]:
     """``gds.pageRank.stream(graphName, configuration)``: each node's score."""
-    _held, ranked, _settings, _clock = _page_rank(
+    _held, ranked, _settings, _clock = await _page_rank(
         args, state, "gds.pageRank.stream", _PAGE_RANK_CONFIG
     )
     return [{"nodeId": node, "score": score} for node, score in ranked.scores.items()]
@@ -327,7 +316,9 @@ async def page_rank_stream(args: dict, state: Any, _role: str) -> list[dict]:
 
 async def page_rank_stats(args: dict, state: Any, _role: str) -> list[dict]:
     """``gds.pageRank.stats(graphName, configuration)``: the run and its score distribution."""
-    _held, ranked, config, clock = _page_rank(args, state, "gds.pageRank.stats", _PAGE_RANK_CONFIG)
+    _held, ranked, config, clock = await _page_rank(
+        args, state, "gds.pageRank.stats", _PAGE_RANK_CONFIG
+    )
     distribution = _centrality(ranked, clock)
     return [
         {
@@ -346,11 +337,11 @@ async def page_rank_mutate(args: dict, state: Any, _role: str) -> list[dict]:
     """``gds.pageRank.mutate(graphName, configuration)``: each node's score set as
     ``mutateProperty`` in the projection."""
     procedure = "gds.pageRank.mutate"
-    held, ranked, config, clock = _page_rank(
+    held, ranked, config, clock = await _page_rank(
         args, state, procedure, {**_PAGE_RANK_CONFIG, **_MUTATE}
     )
     distribution = _centrality(ranked, clock)
-    written = _mutated(held, procedure, config["mutateProperty"], ranked.scores, clock)
+    written = await _mutated(state, held, procedure, config["mutateProperty"], ranked.scores, clock)
     return [
         {
             "nodePropertiesWritten": written,
@@ -369,25 +360,25 @@ async def page_rank_mutate(args: dict, state: Any, _role: str) -> list[dict]:
 # --- weakly connected components ---------------------------------------------------------------
 
 
-def _wcc(
+async def _wcc(
     args: dict, state: Any, procedure: str, defaults: dict
-) -> tuple[Projection, dict[str, int], dict, _Clock]:
+) -> tuple[Projection, dict[int, int], dict, _Clock]:
     config = _config(procedure, args.get("configuration"), defaults)
     clock = _Clock()
-    held, graph = _graph_of(state, procedure, str(args["graphName"]), config, clock)
+    held, graph = await _graph_of(state, procedure, str(args["graphName"]), config, clock)
     with clock.phase("computeMillis"):
         components = algorithms.weakly_connected_components(graph, bool(config["consecutiveIds"]))
     return held, components, config, clock
 
 
-def _sizes(components: dict[str, int]) -> dict[int, int]:
+def _sizes(components: dict[int, int]) -> dict[int, int]:
     sizes: dict[int, int] = {}
     for component in components.values():
         sizes[component] = sizes.get(component, 0) + 1
     return sizes
 
 
-def _component_distribution(components: dict[str, int], clock: _Clock) -> tuple[int, dict]:
+def _component_distribution(components: dict[int, int], clock: _Clock) -> tuple[int, dict]:
     with clock.phase("postProcessingMillis"):
         sizes = _sizes(components)
         return len(sizes), algorithms.distribution(
@@ -398,7 +389,7 @@ def _component_distribution(components: dict[str, int], clock: _Clock) -> tuple[
 async def wcc_stream(args: dict, state: Any, _role: str) -> list[dict]:
     """``gds.wcc.stream(graphName, configuration)``: each node's component, the nodes of a
     component smaller than ``minComponentSize`` left out."""
-    _held, components, config, _clock = _wcc(
+    _held, components, config, _clock = await _wcc(
         args, state, "gds.wcc.stream", {**_WCC_CONFIG, "minComponentSize": 0}
     )
     sizes = _sizes(components)
@@ -412,7 +403,7 @@ async def wcc_stream(args: dict, state: Any, _role: str) -> list[dict]:
 
 async def wcc_stats(args: dict, state: Any, _role: str) -> list[dict]:
     """``gds.wcc.stats(graphName, configuration)``: how many components, and their sizes."""
-    _held, components, config, clock = _wcc(args, state, "gds.wcc.stats", _WCC_CONFIG)
+    _held, components, config, clock = await _wcc(args, state, "gds.wcc.stats", _WCC_CONFIG)
     count, distribution = _component_distribution(components, clock)
     return [
         {
@@ -430,9 +421,9 @@ async def wcc_mutate(args: dict, state: Any, _role: str) -> list[dict]:
     """``gds.wcc.mutate(graphName, configuration)``: each node's component set as
     ``mutateProperty`` in the projection."""
     procedure = "gds.wcc.mutate"
-    held, components, config, clock = _wcc(args, state, procedure, {**_WCC_CONFIG, **_MUTATE})
+    held, components, config, clock = await _wcc(args, state, procedure, {**_WCC_CONFIG, **_MUTATE})
     count, distribution = _component_distribution(components, clock)
-    written = _mutated(held, procedure, config["mutateProperty"], components, clock)
+    written = await _mutated(state, held, procedure, config["mutateProperty"], components, clock)
     return [
         {
             "componentCount": count,

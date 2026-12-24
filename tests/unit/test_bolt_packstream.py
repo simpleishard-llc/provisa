@@ -105,6 +105,15 @@ def test_pack_node_dict_string_id_is_a_stable_element_id_of_its_own():
     assert 0 not in (first, other)
 
 
+def test_a_sessions_own_node_is_its_number_negated_under_any_label():
+    # REQ-2448: the nodeId a gds procedure answers for it, the same on every worker.
+    from provisa.bolt.packstream import unpack
+
+    for node_id in ("e:7", "Note|e:7", "|e:7"):
+        data = pack({"id": node_id, "label": "Note", "properties": {}})
+        assert unpack(data)["_fields"][0] == -7
+
+
 def test_a_relationship_s_ends_with_string_ids_are_their_nodes_elements():
     from provisa.bolt.packstream import unpack
 

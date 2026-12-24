@@ -30,6 +30,10 @@ from provisa.api.admin import favorites_router
 from provisa.api.errors import ApiError
 from provisa.core.repositories import favorite as favorite_repo
 from provisa.core.schema_org import domains, favorites, metrics, registered_tables, sources
+from tests.unit import org_deployment
+from tests.unit.test_auth_middleware_multitenancy import (  # noqa: F401 (an autouse fixture)
+    _no_owner_rewrite,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -429,3 +433,78 @@ async def test_the_dev_identity_is_the_favorites_alone(api):
     assert made.status_code == 200, made.text
     assert (await api.client.get("/whoami")).json() == {"user": "anonymous"}
     assert api.seen == ["anonymous", "anonymous"]
+
+
+# --- behind the auth middleware: two people of one role, two organizations, a public visitor --------
+
+_QUERY = {"kind": "query", "label": "Orders", "language": "sql", "text": _SQL}
+
+
+@pytest.fixture
+async def deployment(control_plane, monkeypatch):
+    """Two organizations behind the real auth middleware (tests/unit/org_deployment.py)."""
+    monkeypatch.setattr(favorites_router, "_reader", lambda _request: _Reads().reader())
+    served = await org_deployment.serve(control_plane, monkeypatch, favorites_router.router)
+
+    async def ask(method: str, path: str, *, user: str | None, org: str, **kwargs: Any):
+        return await served.ask(method, f"/admin/favorites{path}", user=user, org=org, **kwargs)
+
+    async def kept(org: str) -> list[tuple[int, str, str]]:
+        async with served.stores[org].acquire() as conn:
+            rows = await conn.execute_core(
+                select(favorites.c.id, favorites.c.user_id, favorites.c.label)
+            )
+            return [tuple(r) for r in rows.fetchall()]
+
+    return SimpleNamespace(ask=ask, kept=kept)
+
+
+async def test_two_people_of_one_role_do_not_reach_each_others_favorites(deployment):
+    made = await deployment.ask("POST", "", user="ada", org="birch", json=_QUERY)
+    assert made.status_code == 200, made.text
+    favorite = made.json()["id"]
+
+    listed = await deployment.ask("GET", "", user="bob", org="birch")
+    assert (listed.status_code, listed.json()) == (200, {"favorites": []})
+    for response in (
+        await deployment.ask("PATCH", f"/{favorite}", user="bob", org="birch", json={"label": "x"}),
+        await deployment.ask("DELETE", f"/{favorite}", user="bob", org="birch"),
+    ):
+        assert (response.status_code, response.json()["code"]) == (404, "favorite.not_found")
+    assert await deployment.kept("birch") == [(favorite, "ada", "Orders")]
+
+
+async def test_a_favorite_is_not_reached_from_another_organization(deployment):
+    """The same person, a member of both organizations, reaches in each only what they kept there."""
+    made = await deployment.ask("POST", "", user="ada", org="birch", json=_QUERY)
+    assert made.status_code == 200, made.text
+    favorite = made.json()["id"]
+
+    listed = await deployment.ask("GET", "", user="ada", org="default")
+    assert (listed.status_code, listed.json()) == (200, {"favorites": []})
+    for response in (
+        await deployment.ask(
+            "PATCH", f"/{favorite}", user="ada", org="default", json={"label": "x"}
+        ),
+        await deployment.ask("DELETE", f"/{favorite}", user="ada", org="default"),
+    ):
+        assert (response.status_code, response.json()["code"]) == (404, "favorite.not_found")
+    assert await deployment.kept("birch") == [(favorite, "ada", "Orders")]
+    assert await deployment.kept("default") == []
+
+
+async def test_a_public_visitor_keeps_no_favorites(deployment):
+    """A request with no credential on an organization's host is its public visitor (REQ-1058), one
+    identity for every visitor and no signed-in person: each act is refused, and nothing is kept."""
+    for method, path, body in (
+        ("GET", "", None),
+        ("POST", "", _QUERY),
+        ("PATCH", "/1", {"label": "x"}),
+        ("DELETE", "/1", None),
+    ):
+        response = await deployment.ask(method, path, user=None, org="birch", json=body)
+        assert (response.status_code, response.json().get("code")) == (
+            401,
+            "favorite.sign_in_required",
+        ), method
+    assert await deployment.kept("birch") == []

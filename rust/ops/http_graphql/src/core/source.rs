@@ -65,7 +65,7 @@ pub struct Said {
 /// Why rows were not written.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Unwritten {
-    /// They hold something only Python reads: none of them is written.
+    /// They are not as the plan's own were: none of them is written.
     Python,
     /// Python refuses them too, in these words.
     Refused(String),
@@ -86,11 +86,10 @@ pub trait Encoder: Send + Sync {
 
 /// One statement's answer, written as its rows arrive.
 pub trait Writing: Send {
-    /// Writes to `out` what `rows` complete. `python`: the GIL may be taken for a value only
-    /// Python reads, which is otherwise `Unwritten::Python`, and the rows may be given again.
-    fn push(&mut self, rows: &Arc<RawResult>, python: bool, out: &mut Vec<u8>) -> Result<(), Unwritten>;
+    /// Writes to `out` what `rows` complete.
+    fn push(&mut self, rows: &Arc<RawResult>, out: &mut Vec<u8>) -> Result<(), Unwritten>;
     /// Writes the rest, once every row has been pushed.
-    fn finish(&mut self, python: bool, out: &mut Vec<u8>) -> Result<Said, Unwritten>;
+    fn finish(&mut self, out: &mut Vec<u8>) -> Result<Said, Unwritten>;
     /// Whether `rows` are better written off the event loop.
     fn is_long(&self, rows: &RawResult) -> bool;
     /// How many rows `rows` holds.
@@ -515,38 +514,31 @@ async fn push<F: Frame>(
     out: &mut Out<F>,
 ) -> Result<Box<dyn Writing>, Stopped> {
     if !writer.is_long(&rows) {
-        match writer.push(&rows, false, &mut out.text) {
-            Err(Unwritten::Python) if out.begun => {}
-            pushed => return Ok(pushed.map(|()| writer)?),
-        }
+        writer.push(&rows, &mut out.text)?;
+        return Ok(writer);
     }
-    let (writer, ()) = off_the_loop(writer, out, move |writer, python, text| writer.push(&rows, python, text)).await?;
+    let (writer, ()) = off_the_loop(writer, out, move |writer, text| writer.push(&rows, text)).await?;
     Ok(writer)
 }
 
 /// The end of the answer, whose rows the source gave `read` of.
 async fn finish<F: Frame>(mut writer: Box<dyn Writing>, read: u64, out: &mut Out<F>) -> Result<Said, Stopped> {
     if read <= MANY {
-        match writer.finish(false, &mut out.text) {
-            Err(Unwritten::Python) if out.begun => {}
-            said => return Ok(said?),
-        }
+        return Ok(writer.finish(&mut out.text)?);
     }
-    let (_, said) = off_the_loop(writer, out, |writer, python, text| writer.finish(python, text)).await?;
+    let (_, said) = off_the_loop(writer, out, |writer, text| writer.finish(text)).await?;
     Ok(said)
 }
 
-/// `write` on a thread that may take as long as it needs. An answer already begun cannot be handed
-/// to Python, so a value only it reads is read there.
+/// `write` on a thread that may take as long as it needs.
 async fn off_the_loop<T: Send + 'static, F: Frame>(
     mut writer: Box<dyn Writing>,
     out: &mut Out<F>,
-    write: impl FnOnce(&mut dyn Writing, bool, &mut Vec<u8>) -> Result<T, Unwritten> + Send + 'static,
+    write: impl FnOnce(&mut dyn Writing, &mut Vec<u8>) -> Result<T, Unwritten> + Send + 'static,
 ) -> Result<(Box<dyn Writing>, T), Unwritten> {
-    let python = out.begun;
     let written = tokio::task::spawn_blocking(move || {
         let mut text = Vec::new();
-        write(&mut *writer, python, &mut text).map(|said| (writer, said, text))
+        write(&mut *writer, &mut text).map(|said| (writer, said, text))
     });
     let (writer, said, mut text) = written.await.map_err(|_| Unwritten::Python)??;
     out.text.append(&mut text);

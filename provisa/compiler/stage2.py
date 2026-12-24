@@ -17,7 +17,7 @@ from collections.abc import Set as AbstractSet
 import dataclasses
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn
 
 import sqlglot.expressions as exp
 
@@ -33,6 +33,7 @@ from provisa.compiler.cte_utils import (
     one_with,
     physical_tables,
     reads_of,
+    shown_to,
 )
 from provisa.compiler.governed_relation import (
     OWN_IDENTIFIER,
@@ -60,7 +61,12 @@ from provisa.compiler.rls import (
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
-from provisa.core.domain_policy import KEY_MARK, reserved_name_message, trusted_mark
+from provisa.core.domain_policy import (
+    KEY_MARK,
+    STORED_NAMES,
+    reserved_name_message,
+    trusted_mark,
+)
 from provisa.security.masking import mask_expression
 
 if TYPE_CHECKING:
@@ -137,6 +143,10 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     write_returns_rows: dict[int, bool] = field(default_factory=dict)
     # The statement forms a write to each table does not carry, from the same record.
     write_refused_forms: dict[int, frozenset[str]] = field(default_factory=dict)
+    # table_id -> the SQLGlot dialect of its source, which runs a write of it: what a name in the
+    # write reads is that dialect's to say (_WriteReads). A table with no entry is judged by the
+    # strictest of them.
+    dialects: dict[int, str] = field(default_factory=dict)
     # REQ-1494: per table, the columns this role reads as fakes (by the name a statement uses),
     # each read through the table's faked projection; and the fingerprint naming the platform key
     # the engine computes them under.
@@ -802,8 +812,8 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
         relationships: The user-defined relationship registry dicts (int source/target table ids),
               used for REQ-1132 row-level meta scoping. When None, meta rows are confined to the
               role's directly-accessible tables with NO 1-hop neighbour expansion (fail-closed).
-        source_types: {source_id: source_type}, e.g. {"sales-pg": "postgresql"}. Together with
-              ``engine``, enables the REQ-971 mask pushdown/streaming decision below. When either
+        source_types: {source_id: source_type}, e.g. {"sales-pg": "postgresql"}. Gives each
+              table's ``dialects`` entry; together with ``engine``, enables the REQ-971 mask pushdown/streaming decision below. When either
               is None, no capability check runs; the mask expression is inlined either way, and
               the engine computes whatever part of it the source cannot.
         engine: The bound FederationEngine, used to read each masked table's connector
@@ -1226,6 +1236,14 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
         else:
             continue  # the reader reaches no domain: every listed name is outside its reach
         _and_rule(gov, tm.table_id, predicate)
+
+    if source_types is not None:
+        from provisa.core.source_type_descriptor import dialects
+
+        for tbl in tables:
+            dialect = dialects().get(source_types.get(tbl.get("source_id") or "") or "")
+            if dialect is not None:
+                gov.dialects[tbl["id"]] = dialect
 
     # REQ-971: mask pushdown/streaming decision, read from each masked table's connector
     # capability. A mask is a projection expression in this governed statement, and the statement
@@ -2153,6 +2171,12 @@ def _from_items(select: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPr
     return items
 
 
+def _items_shown(select: exp.Select, node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """The FROM items of ``select`` that ``node``, which stands in it, may read
+    (``cte_utils.shown_to``); for ``select`` itself, those its ``*`` stands for."""
+    return [item for item in _from_items(select) if shown_to(item, node)]
+
+
 def _resolve(col: exp.Column, gov_ctx: GovernanceContext) -> tuple[_Relation, str] | None:
     """The governed relation ``col`` reads and the name it exposes the column under: the
     nearest scope with a relation of its qualifier, or, unqualified, one exposing its name."""
@@ -2162,7 +2186,7 @@ def _resolve(col: exp.Column, gov_ctx: GovernanceContext) -> tuple[_Relation, st
     qualifier = _folded(col.args.get("table"))
     scope = col.find_ancestor(exp.Select)
     while scope is not None:
-        for item in _from_items(scope):
+        for item in _items_shown(scope, col):
             relation = _relation(item)
             if qualifier:
                 if (
@@ -2262,7 +2286,7 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
     name = col.name.lower()
     scope = first
     while scope is not None:
-        items = _from_items(scope)
+        items = _items_shown(scope, col)
         if qualifier:
             for item in items:
                 alias = item.args.get("alias")
@@ -2351,7 +2375,7 @@ def _govern_whole_rows(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivate
         while scope is not None:
             hits = [
                 item
-                for item in _from_items(scope)
+                for item in _items_shown(scope, col)
                 if item.args.get("alias") is not None and _folded(item.args["alias"].this) == name
             ]
             if hits:
@@ -2443,7 +2467,7 @@ def _expand_stars(
             for e in select.expressions
         ):
             continue
-        items = _from_items(select)
+        items = _items_shown(select, select)
         expanded: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
         changed = False
         for expr in select.expressions:
@@ -3394,7 +3418,8 @@ def _refuse_hidden(col: exp.Column, tid: int, gov_ctx: GovernanceContext) -> Non
 
 
 def _served_returning(target: exp.Table, tid: int, gov_ctx: GovernanceContext) -> exp.Returning:
-    """The rows a write returns, as the role reads them: its served columns, masked."""
+    """The rows a write returns, as the role reads them: its served columns, masked, and none it
+    reads as a fake, which only the serving engine computes."""
     from provisa.compiler.naming import apply_sql_name
 
     alias = _alias_for(target)
@@ -3404,7 +3429,9 @@ def _served_returning(target: exp.Table, tid: int, gov_ctx: GovernanceContext) -
             continue
         value: exp.Expr = exp.column(apply_sql_name(physical), table=alias, quoted=True)  # pyright: ignore[reportPrivateImportUsage]
         entry = gov_ctx.masking_rules.get((tid, physical))
-        if entry is not None and not _is_fake(entry[0]):
+        if entry is not None:
+            if _is_fake(entry[0]):
+                continue  # read by no RETURNING (_judge_returned_reads)
             value = mask_expression(entry[0], value, entry[1])
         out = gov_ctx.published_name.get((tid, physical), apply_sql_name(physical))
         columns.append(exp.alias_(value, out, quoted=True))
@@ -3419,6 +3446,7 @@ def _read_returned(
     target: exp.Table,
     tid: int,
     gov_ctx: GovernanceContext,  # pyright: ignore[reportPrivateImportUsage]
+    beside: bool = False,
 ) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """The write's RETURNING read over the rows it returns as the role reads them: the write
     returns its served columns, masked, under an internal name, and the role's RETURNING list is
@@ -3426,16 +3454,43 @@ def _read_returned(
     becomes ``WITH <w> AS (<write> RETURNING <served>) SELECT <its list> FROM <w>``; one already
     in that shape (``WITH w AS (<write> RETURNING ...) SELECT ... FROM w``) keeps it. Either way
     the CTEs the write was led by lead the statement, every name reading what it read before
-    (``cte_utils.keep_reads``)."""
+    (``cte_utils.keep_reads``). ``beside``: the list reads the relations the write read too, so
+    each row written is joined, by its key, to the row of the key CTE that wrote it
+    (:func:`_keyed_write`), which holds what the list reads of them."""
     reads = reads_of(tree)
     returning = write.args["returning"]
-    write.set("returning", _served_returning(target, tid, gov_ctx))
+    served = _served_returning(target, tid, gov_ctx)
+    write.set("returning", served)
     alias = _alias_for(target)
     name = f"{KEY_MARK}w"
+    _as_exposed(returning, tid, gov_ctx)
+    if beside:
+        # The rows written carry their key here, which no star of the list stands for.
+        for star in [e for e in returning.expressions if _is_star(e)]:
+            star.replace(
+                [exp.column(e.alias, table=alias, quoted=True) for e in served.expressions]
+            )
     # The role's list itself, not a copy: ``reads`` holds its references.
     read = exp.select(*returning.expressions, copy=False).from_(
         exp.Table(this=exp.to_identifier(name, quoted=True), alias=_table_alias(alias)), copy=False
     )
+    if beside:
+        matched = []
+        for i, k in enumerate(_write_key(tid, gov_ctx)):
+            carried = _key_identifier(f"{KEY_MARK}w{i}")
+            served.append(
+                "expressions",
+                exp.Alias(this=exp.column(k, table=alias, quoted=True), alias=carried.copy()),
+            )
+            matched.append(
+                exp.EQ(
+                    this=exp.Column(this=carried, table=exp.to_identifier(alias, quoted=True)),
+                    expression=exp.column(f"k{i}", table=_KEYS, quoted=True),
+                )
+            )
+        read = read.join(
+            exp.Table(this=exp.to_identifier(_KEYS, quoted=True)), on=exp.and_(*matched), copy=False
+        )
     own = write.args.get("with_")
     hoisted = list(own.expressions) if own is not None else []
     write.set("with_", None)
@@ -3473,46 +3528,54 @@ def _plain_write(write: exp.Expr, role_where: exp.Where | None) -> bool:  # pyri
     return not any(p is not None and p.find(exp.Query) is not None for p in parts)
 
 
-def _govern_plain_write(
-    write: exp.Expr,
-    role_where: exp.Where | None,
-    target: exp.Table,
-    tid: int,
-    gov_ctx: GovernanceContext,  # pyright: ignore[reportPrivateImportUsage]
-) -> exp.Where | None:
-    """An UPDATE or DELETE whose expressions read only its target, governed in place: a column the
-    role is not served is refused (V003) and a masked one is its mask. Returns the role's WHERE."""
-    alias = _alias_for(target)
-    names = {_folded(target.this), folded(alias), alias}
-    values = [e.expression for e in write.expressions] if isinstance(write, exp.Update) else []
-    for part in [*values, role_where]:
+def _govern_plain_write(reads: _WriteReads, role_where: exp.Where | None) -> None:
+    """An UPDATE or DELETE whose expressions read only its target, governed in place: each name
+    they hold is a column of it the role is served, a masked one its mask, or is refused.
+
+    The rows it may write are its grant's (admission: the grant's rows, which are the role's read
+    row rule unless the grant states its own, and its U or D rule)."""
+    write = reads.write
+    parts = [_value_set(e) for e in write.expressions] if isinstance(write, exp.Update) else []
+    for part in [*parts, role_where]:
         if part is None:
             continue
-        for col in list(part.find_all(exp.Column)) if not isinstance(part, exp.Column) else [part]:
-            if col.table and _folded(col.args.get("table")) not in names:
+        _refuse_unnamed_reads(write, part)
+        for node, named in list(_names_read(part)):
+            if reads.reads_nothing(node, named):
                 continue
-            _refuse_hidden(col, tid, gov_ctx)
-            physical = registered_name(gov_ctx, tid, col.name)
-            if (tid, physical) in gov_ctx.masking_rules and _is_fake(
-                gov_ctx.masking_rules[(tid, physical)][0]
+            if not isinstance(node, exp.Column) or not (
+                reads.names_target(node) if node.table else reads.target_registers(node.name)
             ):
-                raise PermissionError(
-                    f"[V006] a write may not read the faked column {col.name!r}: its value is not "
-                    "the row's"
-                )
-            if _masked(gov_ctx, tid, physical):
-                masked = _maybe_mask_column(col, {alias: tid, col.table or alias: tid}, gov_ctx)
-                masked.meta[_GOVERNED] = True
-                if part is col:
-                    values[values.index(col)] = masked
-                    for e in write.expressions:
-                        if e.expression is col:
-                            e.set("expression", masked)
-                else:
-                    col.replace(masked)
-    # The rows it may write are its grant's (admission: the grant's rows, which are the role's
-    # read row rule unless the grant states its own, and its U or D rule).
-    return role_where
+                reads.refuse(named)
+            _read_masked(reads, node)
+
+
+def _value_set(assignment: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """What a SET item reads: its value, or, not an assignment, all of it."""
+    return assignment.expression if isinstance(assignment, exp.EQ) else assignment
+
+
+def _read_masked(reads: _WriteReads, col: exp.Column) -> None:
+    """Read ``col``, a column of the target, as the role is served it, in place: its mask where it
+    is masked (:func:`_target_column` refuses one it is not served)."""
+    physical = _target_column(reads.target, col, reads.tid, reads.gov_ctx)
+    if (reads.tid, physical) in reads.gov_ctx.masking_rules:
+        said = col.copy()
+        said.set("this", exp.Identifier(this=physical, quoted=True))
+        masked = _maybe_mask_column(said, {col.table: reads.tid}, reads.gov_ctx)
+        masked.meta[_GOVERNED] = True
+        col.replace(masked)
+
+
+#: The name of the CTE a write that reads beyond its target reads its keys in.
+_KEYS = f"{KEY_MARK}k"
+
+
+def _write_key(tid: int, gov_ctx: GovernanceContext) -> list[str]:
+    """The key a write of table ``tid`` finds its rows by; empty where none is registered."""
+    return list(
+        gov_ctx.pk_columns.get(tid) or (gov_ctx.kept[tid][1] if tid in gov_ctx.kept else [])
+    )
 
 
 def _keyed_write(
@@ -3521,18 +3584,23 @@ def _keyed_write(
     target: exp.Table,
     tid: int,
     gov_ctx: GovernanceContext,  # pyright: ignore[reportPrivateImportUsage]
+    brought: Sequence[exp.Expr] = (),  # pyright: ignore[reportPrivateImportUsage]
 ) -> exp.Where:
     """An UPDATE or DELETE whose expressions read beyond its target, governed by construction:
     the role's WHERE, SET values and FROM or USING are read in a leading CTE over the role's
     governed relation of the target (a CTE body cannot see the statement it leads), giving each
     row's key and new values; the write itself holds only compiler-written expressions -- the
-    key match and the grant (added by admission). Returns the WHERE it matches the keys by."""
+    key match and the grant (added by admission). Returns the WHERE it matches the keys by.
+
+    ``brought``: what its RETURNING reads of its FROM or USING (:func:`_returned_beside`), read
+    here with the keys. A row of the target several of their rows match is then written, and
+    returned, by one of them, as PostgreSQL writes it."""
     from provisa.compiler.write_admission import WriteFormNotSupported
 
     form = "update_from" if isinstance(write, exp.Update) else "delete_using"
     if form in gov_ctx.write_refused_forms.get(tid, frozenset()):
         raise WriteFormNotSupported(target.name, form)
-    key = list(gov_ctx.pk_columns.get(tid) or (gov_ctx.kept[tid][1] if tid in gov_ctx.kept else []))
+    key = _write_key(tid, gov_ctx)
     if not key:
         raise PermissionError(
             f"[V006] {target.name!r} has no registered primary key: a write that reads a "
@@ -3543,7 +3611,7 @@ def _keyed_write(
     relation = _governed_relation(holder.args["from_"].this, tid, gov_ctx, keys=set(key))
     rel = _relation(relation)
     assert rel is not None
-    name = f"{KEY_MARK}k"
+    name = _KEYS
     outputs: list[exp.Expr] = [  # pyright: ignore[reportPrivateImportUsage]
         exp.alias_(
             exp.Column(
@@ -3555,8 +3623,15 @@ def _keyed_write(
         )
         for i, k in enumerate(key)
     ]
+    keys = [o.this for o in outputs]
+    outputs += [exp.alias_(e.copy(), f"r{i}", quoted=True) for i, e in enumerate(brought)]
     if isinstance(write, exp.Update):
         assignments = list(write.expressions)
+        if brought and any(registered_name(gov_ctx, tid, a.this.name) in key for a in assignments):
+            raise PermissionError(
+                f"[V006] an UPDATE of {target.name!r} that sets its key returns its target's "
+                "columns only: name them in RETURNING"
+            )
         for i, assignment in enumerate(assignments):
             outputs.append(exp.alias_(assignment.expression.copy(), f"v{i}", quoted=True))
             assignment.set("expression", exp.column(f"v{i}", table=name, quoted=True))
@@ -3572,6 +3647,9 @@ def _keyed_write(
         body.append("joins", join.copy())
     if role_where is not None:
         body = body.where(role_where.this.copy())
+    if brought:
+        body = body.distinct(*(k.copy() for k in keys))
+    _as_exposed(body, tid, gov_ctx)
     ref = exp.Table(this=exp.to_identifier(name, quoted=True))
     if isinstance(write, exp.Update):
         write.set("from_", exp.From(this=ref))
@@ -3595,59 +3673,839 @@ def _keyed_write(
     )
 
 
-def _govern_conflict(write: exp.Insert, target: exp.Table) -> None:
+def _govern_conflict(reads: _WriteReads) -> None:
     """``INSERT ... ON CONFLICT DO UPDATE`` may read the row it inserts (``EXCLUDED``) and
-    constants, never the existing row: a column of it is refused, so no conflict update reads a
+    constants, never the existing row: any other name is refused, so no conflict update reads a
     value the role is not served (REQ-039)."""
-    conflict = write.args.get("conflict")
+    conflict = reads.write.args.get("conflict")
     if conflict is None:
         return
-    parts = [e.expression for e in conflict.expressions if isinstance(e, exp.EQ)]
-    parts.append(conflict.args.get("where"))
-    for part in parts:
+    for part in [*(_value_set(e) for e in conflict.expressions), conflict.args.get("where")]:
         if part is None:
             continue
         if part.find(exp.Query) is not None:
             raise PermissionError("[V006] ON CONFLICT DO UPDATE may not read a subquery")
-        for col in list(part.find_all(exp.Column)) if not isinstance(part, exp.Column) else [part]:
-            if _folded(col.args.get("table")) != "excluded":
+        _refuse_unnamed_reads(reads.write, part)
+        for node, named in _names_read(part):
+            if reads.reads_nothing(node, named):
+                continue
+            inserted = isinstance(node, exp.Column) and len(named) == 2
+            if (
+                not inserted
+                or folded(named[0].name) != "excluded"
+                or not reads.target_registers(named[1].name)
+            ):
                 raise PermissionError(
                     f"[V003] ON CONFLICT DO UPDATE may read EXCLUDED and constants, not the "
-                    f"existing row's {col.name!r}"
+                    f"existing row's {'.'.join(n.name for n in named)!r}"
                 )
 
 
-def _govern_merge(
-    write: exp.Merge, target: exp.Table, tid: int, gov_ctx: GovernanceContext
-) -> None:
-    """A MERGE's source is a read, governed as any is; its WHEN conditions and values may read
-    the source and constants, not the target row; its ON may read the target's served columns."""
+def _forms_of(gov_ctx: GovernanceContext, tid: int, physical: str) -> set[str]:
+    """Every name a reference reads the registered column ``physical`` by, folded."""
+    from provisa.compiler.naming import apply_sql_name
+
+    published = gov_ctx.published.get(tid, {})
+    forms = {
+        physical,
+        apply_sql_name(physical),
+        *(n for n, p in published.items() if p == physical),
+    }
+    return {folded(name) for name in forms}
+
+
+def _target_column(target: exp.Table, col: exp.Column, tid: int, gov_ctx: GovernanceContext) -> str:
+    """The physical name of the column of the written table ``col`` reads, ``col`` named, in
+    place, as it is registered whatever letter case it is written in. Refused as a hidden column
+    is (V003): one the role is not served, and a name the table registers no column by (its whole
+    row, a function of it, a field of a column, a column the model does not know), whether or not
+    the role has a list of columns. A faked one is refused too (V006): its value is the row's."""
+    db = col.args.get("db")
+    whole = db is None or (not target.alias and folded(db.name) == folded(target.db))
+    if _registered_column(col, {col.table: tid}, gov_ctx) is None:
+        col.set("this", exp.Identifier(this=folded(col.name), quoted=True))
+    _refuse_hidden(col, tid, gov_ctx)
+    registered = _registered_column(col, {col.table: tid}, gov_ctx)
+    physical = registered_name(gov_ctx, tid, col.name)
+    if not whole or registered is None or registered[1] != physical:
+        raise PermissionError(f"[V003] Column {col.name!r} is not visible to this role")
+    _refuse_faked(tid, physical, gov_ctx)
+    return physical
+
+
+#: On a column a write reads of its target: the registered column it is.
+_REGISTERED = trusted_mark("provisa_registered_column")
+
+
+def _exposed_name(tid: int, physical: str, gov_ctx: GovernanceContext) -> str:
+    """The name a read finds the registered column ``physical`` of table ``tid`` by."""
+    from provisa.compiler.naming import apply_sql_name
+
+    return gov_ctx.published_name.get((tid, physical), apply_sql_name(physical))
+
+
+def _registered_as(
+    name: exp.Expr, tid: int, gov_ctx: GovernanceContext, stored: bool
+) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The registered column of table ``tid`` a statement names ``name``, as a SELECT reads it
+    (:meth:`_Relation.exposed`): by the name it is published under, else by its own. ``stored``:
+    by its own alone. None where the table registers none."""
+    from provisa.compiler.naming import apply_sql_name
+
+    columns = [c for c, _ in gov_ctx.all_columns.get(tid, [])]
+    if not stored:
+        said = folded_identifier(name)
+        exact = isinstance(name, exp.Identifier) and name.quoted
+        out = {c: _exposed_name(tid, c, gov_ctx) for c in columns}
+        found = [c for c, o in out.items() if said == (o if exact else folded(o))]
+        if found:
+            return next((c for c in found if _served(gov_ctx, tid, c)), found[0])
+    registered = registered_name(gov_ctx, tid, name.name)
+    return next((c for c in columns if registered in (c, apply_sql_name(c))), None)
+
+
+def _name_as_registered(reads: _WriteReads, col: exp.Column, stored: bool) -> None:
+    """Name ``col``, a column of the target, by the registered column it reads, in place; one
+    RETURNING lists keeps the name it was written with as its output's."""
+    physical = _registered_as(col.this, reads.tid, reads.gov_ctx, stored)
+    if physical is None:
+        return  # judged where it is read
+    col.meta[_REGISTERED] = physical
+    if physical == col.name:
+        return
+    said = folded_identifier(col.this)
+    col.set("this", exp.Identifier(this=physical, quoted=True))
+    if isinstance(col.parent, exp.Returning):
+        col.replace(exp.alias_(col.copy(), said, quoted=True))
+
+
+def _name_target_columns(reads: _WriteReads) -> None:
+    """Name each column of its target a write names, one it writes or one it reads, by the
+    registered column a SELECT of that name reads, in place, before the write is admitted: what
+    the grant is judged on, what is written and what is read are then the one column. Left as
+    written: a name inside a query of the write, which is read over governed relations and bound
+    there, one another relation of the write may have, and one the table registers no column by."""
+    write, tid, gov_ctx = reads.write, reads.tid, reads.gov_ctx
+    stored = bool(write.meta.get(STORED_NAMES))
+    if isinstance(write.this, exp.Schema):
+        for listed in write.this.expressions:
+            physical = _registered_as(listed, tid, gov_ctx, stored)
+            if physical is not None and physical != listed.name:
+                listed.replace(exp.Identifier(this=physical, quoted=True))
+    assigned = {id(c) for part in _parts_assigned(write) for c in part.find_all(exp.Column)}
+    for col in list(write.find_all(exp.Column)):
+        if not isinstance(col.this, exp.Identifier):
+            continue
+        written = id(col) in assigned
+        if not written and col.table:
+            db = col.args.get("db")
+            if db is not None and folded(db.name) != folded(reads.target.db):
+                continue  # a field of a column
+            inserted = isinstance(write, exp.Insert) and folded(col.table) == "excluded"
+            if not inserted and not reads.names_target(col):
+                continue
+        elif not written:
+            if isinstance(write, exp.Merge) or col.find_ancestor(exp.Query, type(write)) != write:
+                continue
+            if reads.reads_nothing(col, [col.this]) or any(
+                reads.gives(item, col.this) is not False for item in reads.source
+            ):
+                continue
+        _name_as_registered(reads, col, stored)
+        if written:
+            col.meta.pop(_REGISTERED, None)
+
+
+def _parts_assigned(write: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """Where a write names the columns it writes, an INSERT's own list aside: the left side of
+    each item of a SET, and the columns a MERGE's INSERT lists."""
+    sets: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+    listed: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+    if isinstance(write, exp.Update):
+        sets += write.expressions
+    elif isinstance(write, exp.Insert) and write.args.get("conflict") is not None:
+        sets += write.args["conflict"].expressions
+    elif isinstance(write, exp.Merge):
+        whens = write.args.get("whens")
+        for when in whens.expressions if whens is not None else []:
+            then = when.args["then"]
+            if isinstance(then, exp.Update):
+                sets += then.expressions
+            elif isinstance(then, exp.Insert) and then.this is not None:
+                listed.append(then.this)
+    return [e.this for e in sets if isinstance(e, exp.EQ)] + listed
+
+
+def _as_exposed(tree: exp.Expr, tid: int, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]
+    """Name each column of the write's target ``tree`` reads (:func:`_name_as_registered`) as the
+    role's governed relation of the target exposes it, in place; one the role is not served is
+    refused (V003)."""
+    for col in tree.find_all(exp.Column):
+        physical = col.meta.pop(_REGISTERED, None)
+        if physical is None:
+            continue
+        if not _served(gov_ctx, tid, physical):
+            raise PermissionError(f"[V003] Column {col.name!r} is not visible to this role")
+        out = _exposed_name(tid, physical, gov_ctx)
+        if out != col.name:
+            col.set("this", exp.Identifier(this=out, quoted=True))
+
+
+def _refuse_faked(tid: int, physical: str, gov_ctx: GovernanceContext) -> None:
+    entry = gov_ctx.masking_rules.get((tid, physical))
+    if entry is not None and _is_fake(entry[0]):
+        raise PermissionError(
+            f"[V006] a write may not read the faked column {physical!r}: its value is not the "
+            "row's. Name the other columns to return them"
+        )
+
+
+#: Where the parser holds a name that reads nothing, by the node and the argument it stands in:
+#: an alias, a relation, a named argument, a collation, a joined column (of the joined relations),
+#: a window. Every other name outside a column is one, whatever node holds it.
+_NAMES_NO_READ: dict[type[exp.Expr], frozenset[str]] = {  # pyright: ignore[reportPrivateImportUsage]
+    exp.Alias: frozenset({"alias"}),
+    exp.TableAlias: frozenset({"this", "columns"}),
+    exp.ColumnDef: frozenset({"this"}),
+    exp.Table: frozenset({"this", "db", "catalog"}),
+    exp.PropertyEQ: frozenset({"this"}),
+    exp.Collate: frozenset({"expression"}),
+    exp.Join: frozenset({"using"}),
+    exp.Window: frozenset({"alias"}),
+}
+
+
+def _names_no_read(node: exp.Identifier) -> bool:
+    above = node.parent
+    if isinstance(above, exp.Window) and above.arg_key == "windows":
+        return True  # WINDOW w AS (...)
+    return above is not None and node.arg_key in _NAMES_NO_READ.get(type(above), ())
+
+
+def _names_read(part: exp.Expr) -> Iterable[tuple[exp.Expr, list[exp.Expr]]]:  # pyright: ignore[reportPrivateImportUsage]
+    """Each name ``part`` reads, with its parts: a column's, and those of each name the parser
+    holds outside a column -- the first of ``x.y.f()``, or ``x`` in ``g(x).f()`` -- with what
+    follows it. What governance itself put in is not the statement's."""
     from provisa.compiler.write_admission import ADMITTED
 
-    alias = _alias_for(target)
-    names = {_folded(target.this), folded(alias), alias}
+    for node in part.find_all(exp.Column, exp.Identifier):
+        if _inside_governed(node) or node.meta.get(_GOVERNED) or node.meta.get(ADMITTED):
+            continue
+        if isinstance(node, exp.Column):
+            yield node, list(node.parts)
+            continue
+        above = node.parent
+        if isinstance(above, exp.Column) or node.find_ancestor(exp.DataType) is not None:
+            continue
+        if _names_no_read(node) or (isinstance(above, exp.Dot) and above.expression is node):
+            continue
+        parts: list[exp.Expr] = [node]  # pyright: ignore[reportPrivateImportUsage]
+        below: exp.Expr = node  # pyright: ignore[reportPrivateImportUsage]
+        while isinstance(below.parent, exp.Dot) and below.parent.this is below:
+            below = below.parent
+            parts.append(below.expression)
+        yield node, parts
+
+
+def _refuse_unnamed_reads(write: exp.Expr, part: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
+    """Refuse (V003) a star or COLUMNS ``part`` of ``write`` holds outside a query, but for a star
+    that is itself what RETURNING lists (its served columns, :func:`_govern_returning`)."""
+    for star in part.find_all(exp.Star, exp.Columns):
+        if isinstance(star.parent, exp.Column):
+            continue  # judged by the relation it names
+        if isinstance(star, exp.Star) and isinstance(star.parent, exp.Returning):
+            continue
+        if star.find_ancestor(exp.Query, type(write)) is write:
+            raise PermissionError(
+                "[V003] a write names each column it reads, not * or COLUMNS inside an expression"
+            )
+
+
+def _items_given(item: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """The relations the FROM item ``item`` shows: itself, or those of the join in its parentheses,
+    which an alias hides; and those of the joins written on it, whatever it may read of them
+    (``cte_utils.shown_to``)."""
+    group = isinstance(item, exp.Subquery) and not isinstance(item.this, exp.Query)
+    items = _items_given(item.this) if group and not item.args.get("alias") else [item]
+    return items + [i for j in item.args.get("joins") or [] for i in _items_given(j.this)]
+
+
+def _shown(select: exp.Select, node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """The relations ``select`` shows ``node``, which stands in it: those in its reach
+    (:func:`_in_reach`) but for one a SEMI or ANTI join past which ``node`` stands joined."""
+    return [item for item in _in_reach(select, node) if shown_to(item, node)]
+
+
+def _in_reach(select: exp.Select, node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """Every relation of the FROM of ``select`` for ``node``, which stands in it, but in FROM
+    itself those before it where it is LATERAL (as a function is), or that its ON joins; none in
+    its WITH, nor in a derived table of its FROM."""
+    child = node
+    while child.parent is not select:
+        assert child.parent is not None
+        child = child.parent
+    from_ = select.args.get("from_")
+    first = _items_given(from_.this) if from_ is not None else []
+    joins = select.args.get("joins") or []
+    if child.arg_key in ("with_", "from_"):
+        return []
+    if child.arg_key != "joins":
+        return first + [i for j in joins for i in _items_given(j.this)]
+    at = next(i for i, j in enumerate(joins) if j is child)
+    within = node
+    while within.parent is not child:
+        assert within.parent is not None
+        within = within.parent
+    if within.arg_key == "this":
+        item = joins[at].this
+        lateral = isinstance(item, (exp.Lateral, exp.Unnest)) or (
+            isinstance(item, exp.Table) and not isinstance(item.this, exp.Identifier)
+        )
+        if not lateral or item.args.get("joins"):
+            return []
+        return first + [i for j in joins[:at] for i in _items_given(j.this)]
+    side = first
+    for join in joins[: at + 1]:
+        comma = not any(join.args.get(k) for k in ("on", "using", "kind", "side", "method"))
+        side = _items_given(join.this) if comma else side + _items_given(join.this)
+    return side
+
+
+#: DuckDB's functions of a list and a lambda: what stands after the list is a lambda, whose
+#: parameters read nothing. In any other call ``x -> y`` may be JSON's operator, reading ``x``.
+_LIST_LAMBDAS = frozenset(
+    f"{kind}_{does}"
+    for kind in ("list", "array")
+    for does in ("filter", "transform", "apply", "reduce")
+)
+
+
+@dataclass(frozen=True)
+class _WriteReads:  # REQ-039
+    """What the expressions of a write read by each name they hold: a relation of the queries they
+    stand in, nearest first, then the write's target or a MERGE's source. A name is answered only
+    where what it reads is known on every engine. DuckDB reads ``name.field`` as a field of a
+    column ``name`` where the relation of that name has no such column, and the target, which is
+    written as it is stored, has the columns the role is not served and those no model knows."""
+
+    write: exp.Expr  # pyright: ignore[reportPrivateImportUsage]
+    target: exp.Table
+    tid: int
+    gov_ctx: GovernanceContext
+
+    @cached_property
+    def source(self) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+        """The relations the write reads beside its target: a MERGE's source, an UPDATE's FROM, a
+        DELETE's USING."""
+        if isinstance(self.write, exp.Merge):
+            held = [self.write.args["using"]]
+        else:
+            from_ = self.write.args.get("from_")
+            held = [from_.this] if from_ is not None else []
+            held += self.write.args.get("using") or []
+            held += [j.this for j in self.write.args.get("joins") or []]
+        return [i for item in held for i in _items_given(item) if shown_to(i, self.write)]
+
+    @cached_property
+    def outer(self) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The query the write stands in, ``WITH w AS (<write>) SELECT ...``; None at the root."""
+        return self.write.find_ancestor(exp.Query)
+
+    @cached_property
+    def postgres(self) -> bool:
+        """Whether PostgreSQL, or one that reads a name as it does, runs the write."""
+        return self.gov_ctx.dialects.get(self.tid) == "postgres"
+
+    @cached_property
+    def model(self) -> Any:
+        from provisa.compiler.relation_columns import model_columns
+
+        return model_columns(self.gov_ctx)
+
+    def _registered(self, relation: exp.Expr) -> int | None:  # pyright: ignore[reportPrivateImportUsage]
+        if not isinstance(relation, exp.Table) or names_a_cte_in_scope(relation):
+            return None
+        return _table_id_for_node(relation, self.gov_ctx)
+
+    def gives(self, relation: exp.Expr, name: exp.Expr, *, any_case: bool = False) -> bool | None:  # pyright: ignore[reportPrivateImportUsage]
+        """Whether ``relation``, as it is governed, has a column ``name``; None where nothing
+        says. ``any_case``: compared without letter case, as DuckDB does; a registered table's
+        columns are, unquoted, on every engine (:meth:`_Relation.exposed`)."""
+        from provisa.compiler.relation_columns import columns_given
+
+        if isinstance(name, exp.Star):
+            return True
+        if not isinstance(name, exp.Identifier):
+            return None
+        said = folded_identifier(name)
+        tid = self._registered(relation)
+        if tid is not None:
+            any_case = any_case or not name.quoted
+            parameters = {folded(p) for p, _ in self.gov_ctx.parameter_columns.get(tid, [])}
+            if said in SERVED_WITH_EVERY_TABLE or said in parameters:
+                return True
+        return columns_given(relation, self.model).has_name(said, any_case=any_case)
+
+    def _around(self, node: exp.Expr) -> Iterable[list[exp.Expr]]:  # pyright: ignore[reportPrivateImportUsage]
+        """The relations each query round ``node`` within the write shows it, nearest first."""
+        scope = node.find_ancestor(exp.Select, type(self.write))
+        while isinstance(scope, exp.Select):
+            yield _shown(scope, node)
+            scope = scope.find_ancestor(exp.Select, type(self.write))
+
+    def near(self, node: exp.Expr, parts: list[exp.Expr]) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The relation of a query round ``node`` that its qualifier names: the nearest."""
+        for shown in self._around(node):
+            for item in shown:
+                if _relation_reads(item, parts):
+                    return item
+        return None
+
+    def near_gives(self, node: exp.Expr, name: exp.Expr) -> bool | None:  # pyright: ignore[reportPrivateImportUsage]
+        """Whether a query round ``node`` shows it a relation with a column ``name``, which every
+        engine then reads; None where one may."""
+        known = True
+        for shown in self._around(node):
+            has = [self.gives(item, name) for item in shown]
+            if True in has:
+                return True
+            known = known and None not in has
+        return False if known else None
+
+    def names_target(self, col: exp.Column) -> bool:
+        """Whether ``col`` is qualified by a name of the target, in any letter case (DuckDB
+        compares names so, quoted or not), its first part for a field of a column, and by none of
+        a query round it. The table's own name, where the target has an alias, is that of a
+        relation the write reads beside it when one goes by it."""
+        if not col.table or self.near(col, list(col.parts)) is not None:
+            return False
+        qualifier = folded(col.table)
+        alias = folded(_alias_for(self.target))
+        if alias in (qualifier, folded(col.parts[0].name)):
+            return True
+        if qualifier != folded(self.target.name):
+            return False
+        return bool(col.args.get("db")) or all(
+            qualifier != folded(item.alias_or_name) for item in self.source
+        )
+
+    def target_registers(self, name: str) -> bool:
+        """Whether the target registers a column by ``name``, served or not, in any letter case."""
+        return any(
+            folded(name) in _forms_of(self.gov_ctx, self.tid, c)
+            for c, _ in self.gov_ctx.all_columns.get(self.tid, [])
+        )
+
+    def reads_nothing(self, node: exp.Expr, parts: list[exp.Expr]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+        """Whether the name ``parts`` is no column: a function's, named in its schema (on
+        PostgreSQL ``x.f(...)`` is always one; DuckDB may read it as ``f(x, ...)``), or a
+        parameter of a lambda it stands in, by itself: ``x.c`` is a relation's column before it
+        is a field of the parameter."""
+        called = len(parts) > 1 and not isinstance(parts[1], (exp.Identifier, exp.Star))
+        if called and (self.postgres or folded(parts[0].name) == "pg_catalog"):
+            return True
+        said = folded(parts[0].name)
+        within = node.find_ancestor(exp.Lambda) if len(parts) == 1 else None
+        while within is not None and not self.postgres:
+            call = within.parent
+            if (
+                isinstance(call, exp.Anonymous)
+                and call.name.lower() in _LIST_LAMBDAS
+                and call.expressions[0] is not within
+                and any(folded(p.name) == said for p in within.expressions)
+            ):
+                return True
+            within = within.find_ancestor(exp.Lambda)
+        return False
+
+    def require(self, relation: exp.Expr | None, parts: list[exp.Expr]) -> None:  # pyright: ignore[reportPrivateImportUsage]
+        """Refuse (V003) the qualified name ``parts`` unless ``relation``, which its qualifier
+        names, has the column. One nothing says the columns of is read on PostgreSQL alone, where
+        its name can only be the relation's."""
+        if relation is not None:
+            at = 1 if folded(parts[0].name) == folded(relation.alias_or_name) else 2
+            given = self.gives(relation, parts[at], any_case=True) if at < len(parts) else False
+            if given or (given is None and self.postgres and self._registered(relation) is None):
+                return
+        self.refuse(parts)
+
+    def refuse(self, parts: list[exp.Expr]) -> NoReturn:  # pyright: ignore[reportPrivateImportUsage]
+        said = ".".join(p.name for p in parts)
+        raise PermissionError(
+            f"[V003] nothing says {said!r} is a column this statement may read: qualify a column "
+            "by its relation's name, name a query's output with AS, and call a function as "
+            "f(column)"
+        )
+
+    def qualify(self, col: exp.Column, relation: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
+        """Write the unqualified ``col`` as the column of ``relation`` it is, in place: bare, an
+        engine might read it as one of the target's that no model knows."""
+        alias = relation.args.get("alias")
+        name = alias.this if isinstance(alias, exp.TableAlias) else relation.this
+        if not isinstance(name, exp.Identifier) or self.near(col, [name]) is not None:
+            self.refuse([col.this])
+        col.set("table", name.copy())
+
+
+def _relation_reads(item: exp.Expr, parts: list[exp.Expr]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether a reference of ``parts``, its column last, is qualified by the FROM item ``item``:
+    by its name, or, unaliased, by its schema and name; in any letter case, as DuckDB reads it."""
+    name = folded(item.alias_or_name)
+    said = [folded(p.name) for p in parts[:2]]
+    if said[0] == name:
+        return True
+    return isinstance(item, exp.Table) and not item.alias and said == [folded(item.db), name]
+
+
+def _names_an_output_alone(col: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``col`` is by itself a key of its SELECT's ORDER BY and names one of its outputs,
+    which every engine reads first; inside a key's expression it is an input column."""
+    key = col.parent
+    select = col.find_ancestor(exp.Select)
+    if (
+        not isinstance(key, exp.Ordered)
+        or select is None
+        or key.parent is not select.args.get("order")
+    ):
+        return False
+    return isinstance(col, exp.Column) and any(
+        isinstance(e, exp.Alias)
+        and folded_identifier(e.args["alias"]) == folded_identifier(col.this)
+        for e in select.expressions
+    )
+
+
+def _conditions_of_whens(merge: exp.Merge) -> None:
+    """Write the WHERE of a WHEN's UPDATE or INSERT (Oracle's form, which no engine here takes) as
+    the condition of that WHEN, in place: the same rows are written. Refused (V006) where a later
+    WHEN of its kind follows, which a row failing a WHEN's condition would go on to and one
+    failing the WHERE would not."""
+    whens = merge.args.get("whens")
+    clauses = whens.expressions if whens is not None else []
+    for at, when in enumerate(clauses):
+        then = when.args["then"]
+        where = then.args.get("where") if isinstance(then, (exp.Update, exp.Insert)) else None
+        if where is None:
+            continue
+        kind = (bool(when.args.get("matched")), bool(when.args.get("source")))
+        if any(
+            (bool(w.args.get("matched")), bool(w.args.get("source"))) == kind
+            for w in clauses[at + 1 :]
+        ):
+            raise PermissionError(
+                "[V006] a MERGE's UPDATE or INSERT may not hold a WHERE where another WHEN of its "
+                "kind follows: state the condition as WHEN ... AND <condition>"
+            )
+        then.set("where", None)
+        stated = when.args.get("condition")
+        when.set("condition", where.this if stated is None else exp.and_(stated, where.this))
+
+
+def _govern_merge_when(reads: _WriteReads, when: exp.When) -> None:
+    """A WHEN writes the columns its UPDATE assigns and its INSERT lists; every other column in
+    it is read, whatever expression it stands in: the source's, or one of the target's the role is
+    served as it is. An unqualified name is written with the relation it is found in. Where no row
+    of the target matched, the target is in no scope of it."""
+    then = when.args["then"]
+    parts = [when.args.get("condition")]
+    if isinstance(then, exp.Update):
+        parts += [_value_set(e) for e in then.expressions]
+    elif isinstance(then, exp.Insert):
+        parts.append(then.args.get("expression"))
+    by_source = bool(when.args.get("source"))
+    source_only = not when.args.get("matched") and not by_source
+    for part in parts:
+        if part is None:
+            continue
+        if not source_only:
+            _refuse_unnamed_reads(reads.write, part)
+        for node, named in list(_names_read(part)):
+            if isinstance(node, exp.Column) and reads.names_target(node):
+                if source_only:
+                    raise PermissionError(
+                        f"[V003] a MERGE's WHEN NOT MATCHED may read its source and constants, not "
+                        f"the target's {node.name!r}"
+                    )
+                _served_as_it_is(reads, node)
+            elif source_only or reads.reads_nothing(node, named):
+                continue
+            elif len(named) > 1:
+                near = reads.near(node, named)
+                read = near or next((i for i in reads.source if _relation_reads(i, named)), None)
+                reads.require(read, named)
+            else:
+                _govern_bare(reads, node, by_source)
+    if isinstance(then, exp.Update):
+        # SQLGlot writes the left side of every ``=`` of an UPDATE as a column it assigns, without
+        # its relation's name; one inside a value is read, and in parentheses keeps it.
+        for value in [e.expression for e in then.expressions if isinstance(e, exp.EQ)]:
+            for compared in list(value.find_all(exp.EQ)):
+                if isinstance(compared.this, exp.Column):
+                    compared.set("this", exp.paren(compared.this, copy=False))
+
+
+def _served_as_it_is(reads: _WriteReads, col: exp.Column) -> None:
+    """Refuse ``col``, a reference to the MERGE's target, unless the role reads it as it is."""
+    physical = _target_column(reads.target, col, reads.tid, reads.gov_ctx)
+    if (reads.tid, physical) in reads.gov_ctx.masking_rules:
+        raise PermissionError(
+            f"[V003] a MERGE's WHEN may not read the target's masked column {col.name!r}"
+        )
+
+
+def _govern_bare(reads: _WriteReads, node: exp.Expr, by_source: bool) -> None:  # pyright: ignore[reportPrivateImportUsage]
+    """Judge an unqualified name of a WHEN: a column of a query round it, else the one of the
+    MERGE's source or target known to have it, whose name it is then given."""
+    name = node.this if isinstance(node, exp.Column) else node
+    near = reads.near_gives(node, name)
+    if near or _names_an_output_alone(node):
+        return
+    if near is None or not isinstance(node, exp.Column) or not isinstance(name, exp.Identifier):
+        reads.refuse([name])
+    has = [False if by_source else reads.gives(item, name) for item in reads.source]
+    if reads.target_registers(name.name):
+        if any(h is not False for h in has):
+            reads.refuse([name])
+        _name_as_registered(reads, node, bool(reads.write.meta.get(STORED_NAMES)))
+        reads.qualify(node, reads.target)
+        _served_as_it_is(reads, node)
+    elif has.count(True) == 1:
+        reads.qualify(node, reads.source[has.index(True)])
+    else:
+        reads.refuse([name])
+
+
+def _govern_returned_names(reads: _WriteReads, returning: exp.Returning) -> None:
+    """Name each column a write's RETURNING reads as the target registers it, by the one name
+    :func:`_govern_returning` reads the target under, and refuse any other name (V003): the rows
+    a write returns are the target's as it is stored, every column of it. A MERGE's may read its
+    source's on PostgreSQL; DuckDB reads the target alone there."""
+    alias = reads.target.args.get("alias")
+    said = alias.this if isinstance(alias, exp.TableAlias) else reads.target.this
+    source = reads.source if reads.postgres else []
+    _refuse_unnamed_reads(reads.write, returning)
+    for node, parts in list(_names_read(returning)):
+        col = node if isinstance(node, exp.Column) else None
+        if col is not None and isinstance(col.this, exp.Star) and col.parent is returning:
+            continue  # its served columns (_govern_returning)
+        if reads.reads_nothing(node, parts):
+            continue
+        targets = col is not None and (not col.table or reads.names_target(col))
+        if col is not None and targets and col.name in SERVED_WITH_EVERY_TABLE:
+            continue
+        if col is not None and targets and (col.table or reads.target_registers(col.name)):
+            if _REGISTERED not in col.meta:
+                # Left as written until its relation was known (_name_target_columns).
+                _name_as_registered(reads, col, bool(reads.write.meta.get(STORED_NAMES)))
+            _target_column(reads.target, col, reads.tid, reads.gov_ctx)
+            if col.table:
+                col.set("table", said.copy())
+                col.set("db", None)
+                col.set("catalog", None)
+        elif len(parts) > 1:
+            reads.require(next((i for i in source if _relation_reads(i, parts)), None), parts)
+        else:
+            has = [reads.gives(item, parts[0]) for item in source] if col is not None else []
+            if col is None or has.count(True) != 1:
+                raise PermissionError(
+                    f"[V003] Column {parts[0].name!r} is not visible to this role"
+                )
+            reads.qualify(col, source[has.index(True)])
+
+
+def _judge_returned_reads(reads: _WriteReads, returning: exp.Returning) -> None:
+    """Judge a RETURNING read over the rows written as the role reads them
+    (:func:`_read_returned`), which leave out a faked column: refuse (V006) one that reads a
+    faked column of them, by name, by a star or by the whole row; and, outside a query, an
+    unqualified name the target registers no column by (V003). Any other reads those rows, which
+    hold no column the role is not served."""
+    gov_ctx, tid = reads.gov_ctx, reads.tid
+    faked = [
+        c
+        for c, _ in gov_ctx.all_columns.get(tid, [])
+        if _served(gov_ctx, tid, c)
+        and (tid, c) in gov_ctx.masking_rules
+        and _is_fake(gov_ctx.masking_rules[(tid, c)][0])
+    ]
+    rows = {folded(_alias_for(reads.target)), folded(reads.target.name)}
+    names = {form: c for c in faked for form in _forms_of(gov_ctx, tid, c)}
+    if faked:
+        _refuse_unnamed_reads(reads.write, returning)
+        names |= dict.fromkeys(rows, faked[0])
+        for star in returning.find_all(exp.Star):
+            if not isinstance(star.parent, exp.Column) and star.find_ancestor(exp.Query) is None:
+                _refuse_faked(tid, faked[0], gov_ctx)
+    for node, parts in _names_read(returning):
+        if reads.reads_nothing(node, parts):
+            continue
+        said = [folded(p.name) for p in parts]
+        ours = said[0] in rows and len(parts) > 1
+        if reads.near(node, parts) if ours else reads.near_gives(node, _name_of(node)):
+            continue
+        if ours and isinstance(parts[1], exp.Star):
+            if faked:
+                _refuse_faked(tid, faked[0], gov_ctx)
+            continue
+        read = said[1] if ours else said[0]
+        if read in names:
+            _refuse_faked(tid, names[read], gov_ctx)
+        if len(parts) == 1 and node.find_ancestor(exp.Query) is reads.outer:
+            known = read in rows or read in SERVED_WITH_EVERY_TABLE
+            if not known and not reads.target_registers(read):
+                raise PermissionError(f"[V003] Column {read!r} is not visible to this role")
+
+
+def _is_star(expr: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    return isinstance(expr, exp.Star) or (
+        isinstance(expr, exp.Column) and isinstance(expr.this, exp.Star)
+    )
+
+
+def _columns_starred(reads: _WriteReads, item: exp.Expr) -> list[str]:  # pyright: ignore[reportPrivateImportUsage]
+    """The names of the columns ``*`` gives of ``item``, a relation the write reads beside its
+    target; refused (V006) where nothing says them."""
+    from provisa.compiler.relation_columns import columns_given
+
+    given = columns_given(item, reads.model)
+    tid = reads._registered(item)
+    served = [
+        c
+        for c, _ in reads.gov_ctx.all_columns.get(tid or 0, [])
+        if _served(reads.gov_ctx, tid or 0, c)
+    ]
+    names: list[str] = []
+    for i, said in enumerate(given.named):
+        if tid is not None and said and served[i] in said:
+            names.append(_exposed_name(tid, served[i], reads.gov_ctx))
+        elif len(said) == 1:
+            names.append(next(iter(said)))
+    if not given.whole or len(names) != len(given.named) or not names:
+        raise PermissionError(
+            f"[V006] nothing says what columns RETURNING * gives of {item.alias_or_name!r}: name "
+            "each column to return"
+        )
+    return names
+
+
+def _returned_beside(reads: _WriteReads, returning: exp.Returning) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """What the RETURNING of an UPDATE ... FROM or DELETE ... USING reads of the relations it
+    reads beside its target, each written in its place, in the list, as the output of the key CTE
+    that holds it (:func:`_keyed_write`), where it is read as any SELECT's column is. ``*`` is the
+    target's columns, then theirs, as PostgreSQL returns them."""
+    brought: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+    alias = _alias_for(reads.target)
+
+    def bring(col: exp.Column) -> exp.Column:
+        if col not in brought:
+            brought.append(col.copy())
+        held = exp.column(f"r{brought.index(col)}", table=_KEYS, quoted=True)
+        held.meta[_GOVERNED] = True
+        return held
+
+    def starred(item: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+        said = exp.to_identifier(item.alias_or_name, quoted=True)
+        return [
+            exp.alias_(bring(exp.column(c, table=said.copy(), quoted=True)), c, quoted=True)
+            for c in _columns_starred(reads, item)
+        ]
+
+    listed: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+    for expr in returning.expressions:
+        if isinstance(expr, exp.Star):
+            merged = any(
+                j.args.get("using") or j.args.get("method")
+                for item in reads.source
+                if (j := item.find_ancestor(exp.Join, type(reads.write))) is not None
+                and isinstance(j, exp.Join)
+            )
+            if merged or any(expr.args.values()):
+                raise PermissionError(
+                    "[V006] RETURNING * of a write that joins its relations by column names, or "
+                    "that leaves columns out, is not answered: name each column to return"
+                )
+            listed.append(exp.Column(this=exp.Star(), table=exp.to_identifier(alias, quoted=True)))
+            for item in reads.source:
+                listed += starred(item)
+            continue
+        item = None
+        if _is_star(expr) and not reads.names_target(expr):
+            item = next((i for i in reads.source if _relation_reads(i, list(expr.parts))), None)
+        listed += [expr] if item is None else starred(item)
+    returning.set("expressions", listed)
+
+    for node, parts in list(_names_read(returning)):
+        if not isinstance(node, exp.Column) or reads.reads_nothing(node, parts):
+            continue
+        if node.table:
+            if reads.near(node, parts) is not None or reads.names_target(node):
+                continue
+            item = next((i for i in reads.source if _relation_reads(i, parts)), None)
+            if item is None:
+                continue
+            at = 1 if folded(parts[0].name) == folded(item.alias_or_name) else 2
+            named = at == len(parts) - 1 and isinstance(node.this, exp.Identifier)
+            if not named or reads.gives(item, node.this) is False:
+                reads.refuse(parts)
+        else:
+            if reads.near_gives(node, node.this) is not False:
+                continue
+            if reads.target_registers(node.name):
+                continue  # the row written has it
+            has = [reads.gives(i, node.this) for i in reads.source]
+            if has.count(True) != 1 or None in has:
+                continue  # refused with every name the rows written do not have
+            reads.qualify(node, reads.source[has.index(True)])
+        held = bring(node)
+        in_list = isinstance(node.parent, exp.Returning)
+        node.replace(
+            exp.alias_(held, folded_identifier(node.this), quoted=True) if in_list else held
+        )
+    if brought:
+        _refuse_whole_rows_beside(reads, returning)
+    return brought
+
+
+def _refuse_whole_rows_beside(reads: _WriteReads, returning: exp.Returning) -> None:
+    """Refuse (V006) the target's whole row in a RETURNING that reads another relation too: the
+    rows written carry their key there (:func:`_read_returned`)."""
+    rows = {folded(_alias_for(reads.target)), folded(reads.target.name)}
+    for node, parts in _names_read(returning):
+        starred = _is_star(node) and node.parent is not returning
+        whole = len(parts) == 1 and not reads.target_registers(parts[0].name)
+        if folded(parts[0].name) in rows and (starred or whole):
+            raise PermissionError(
+                f"[V006] RETURNING may not read the whole row {parts[0].name!r} beside another "
+                "relation's columns: name each column to return"
+            )
+
+
+def _name_of(node: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    return node.this if isinstance(node, exp.Column) else node
+
+
+def _govern_merge(reads: _WriteReads) -> None:
+    """A MERGE's source is a read, governed as any is; its ON may read the target's served
+    columns, masked; its WHEN conditions and values, those the role is served as they are."""
+    write = reads.write
+    if write.args.get("using_cond"):
+        raise PermissionError("[V006] a MERGE's join is stated in ON, not as USING (columns)")
     on = write.args.get("on")
     if on is not None:
         if on.find(exp.Query) is not None:
             raise PermissionError("[V006] a MERGE's ON may not read a subquery")
-        for col in on.find_all(exp.Column):
-            if not col.table:
-                raise PermissionError(f"[V006] qualify {col.name!r} in the MERGE's ON")
-            if _folded(col.args.get("table")) in names:
-                _refuse_hidden(col, tid, gov_ctx)
+        _refuse_unnamed_reads(write, on)
+        for node, parts in list(_names_read(on)):
+            if isinstance(node, exp.Column) and not node.table:
+                raise PermissionError(f"[V006] qualify {node.name!r} in the MERGE's ON")
+            if isinstance(node, exp.Column) and reads.names_target(node):
+                _read_masked(reads, node)
+            elif not reads.reads_nothing(node, parts):
+                reads.require(
+                    next((i for i in reads.source if _relation_reads(i, parts)), None), parts
+                )
     whens = write.args.get("whens")
-    for col in whens.find_all(exp.Column) if whens is not None else []:
-        if col.meta.get(ADMITTED):
-            continue  # REQ-2001: the role's delete rule, which admission put there
-        if not col.table or _folded(col.args.get("table")) in names:
-            if isinstance(col.parent, exp.EQ) and col.parent.this is col:
-                continue  # the column a WHEN sets
-            if isinstance(col.parent, exp.Tuple) and isinstance(col.parent.parent, exp.Insert):
-                continue  # a column a WHEN NOT MATCHED inserts
-            raise PermissionError(
-                f"[V003] a MERGE's WHEN may read its source and constants, not the target's "
-                f"{col.name!r}"
-            )
+    for when in whens.expressions if whens is not None else []:
+        _govern_merge_when(reads, when)
 
 
 def _govern_write(
@@ -3665,6 +4523,11 @@ def _govern_write(
     from provisa.compiler.write_admission import _target, admit_write
 
     _name_target(write, gov_ctx)
+    if not isinstance(write, exp.TruncateTable):
+        named, _listed = _target(write)  # pyright: ignore[reportArgumentType]
+        named_id = _table_id_for_node(named, gov_ctx)
+        if named_id is not None:  # None: refused by admission
+            _name_target_columns(_WriteReads(write, named, named_id, gov_ctx))
     # The CTEs of the statement the write reads where it stands in one of them.
     ahead = ctes_read(write, tree.args["with_"]) if write is not tree else None
     role_where = write.args.get("where") if isinstance(write, (exp.Update, exp.Delete)) else None
@@ -3677,6 +4540,9 @@ def _govern_write(
         if kept.args.get("where") is not None:
             terms.append(kept.args["where"].this)
         kept.set("where", exp.Where(this=exp.and_(*terms)))
+    named_id = _table_id_for_node(_target(kept)[0], gov_ctx)  # pyright: ignore[reportArgumentType]
+    assert named_id is not None  # admitted
+    _as_exposed(kept, named_id, gov_ctx)  # it is read again as a statement is
     lead_with(kept, ahead)
     gov_ctx.admitted_write = kept
     if admitted is not write:
@@ -3690,6 +4556,8 @@ def _govern_write(
     assert tid is not None  # admitted
     returning = write.args.get("returning")
     reads = returning is not None and returning.find(exp.Query) is not None
+    written = _WriteReads(write, target, tid, gov_ctx)
+    brought: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     if isinstance(write, exp.Update):
         # REQ-039: a column the role is not served cannot be set.
         for assignment in write.expressions:
@@ -3698,27 +4566,33 @@ def _govern_write(
     if isinstance(write, (exp.Update, exp.Delete)):
         granted = write.args.get("where")
         if _plain_write(write, role_where):
-            where = _govern_plain_write(write, role_where, target, tid, gov_ctx)
+            _govern_plain_write(written, role_where)
+            where = role_where
         else:
-            where = _keyed_write(write, role_where, target, tid, gov_ctx)
+            if returning is not None and written.source:
+                brought = _returned_beside(written, returning)
+            where = _keyed_write(write, role_where, target, tid, gov_ctx, brought)
             reads = returning is not None
         terms = [w.this for w in (where, granted) if w is not None]
         write.set("where", exp.Where(this=exp.and_(*terms)) if terms else None)
     elif isinstance(write, exp.Insert):
-        _govern_conflict(write, target)
+        _govern_conflict(written)
     elif isinstance(write, exp.Merge):
-        _govern_merge(write, target, tid, gov_ctx)
+        _govern_merge(written)
     if returning is None:
         return tree
     if reads:
-        return _read_returned(tree, write, target, tid, gov_ctx)
+        _judge_returned_reads(written, returning)
+        return _read_returned(tree, write, target, tid, gov_ctx, beside=bool(brought))
+    _govern_returned_names(written, returning)
     _govern_returning(write, gov_ctx)
     return tree
 
 
 def _govern_returning(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]
     """The rows a write returns (``RETURNING``) are read like a SELECT's: a star is the role's
-    served columns, masked; a named column the role is not served is refused (V003); a served
+    served columns, masked; a named column the role is not served is refused (V003), and one it
+    reads as a fake (V006), by name or star, as only the serving engine computes it; a served
     column is masked, and any other expression computes over the masked values. Without this a
     write handed back what the role may not read -- ``DELETE ... RETURNING *`` every column."""
     from provisa.compiler.write_admission import _target  # noqa: PLC0415
@@ -3736,6 +4610,9 @@ def _govern_returning(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # py
         if isinstance(expr, exp.Star) or (
             isinstance(expr, exp.Column) and isinstance(expr.this, exp.Star)
         ):
+            for column, _dtype in gov_ctx.all_columns.get(tid, []):
+                if _served(gov_ctx, tid, column):
+                    _refuse_faked(tid, column, gov_ctx)
             governed.extend(_expand_star({_alias_for(table): tid}, gov_ctx))
             continue
         col = expr.this if isinstance(expr, exp.Alias) else expr
@@ -3843,6 +4720,8 @@ def govern(
     writes = write is not None
     gov_ctx.admitted_write = None
     if write is not None:
+        if isinstance(write, exp.Merge):
+            _conditions_of_whens(write)
         bind_written_columns(tree, model_columns(gov_ctx))
         tree = _govern_write(tree, write, gov_ctx, session_vars, params)
 

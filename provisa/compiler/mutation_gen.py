@@ -47,6 +47,7 @@ from provisa.compiler.sql_where import (
     _extract_value,
     exact_decimal_value,
 )
+from provisa.core.domain_policy import STORED_NAMES
 from provisa.transpiler.native_json import NestedColumn
 
 
@@ -257,9 +258,12 @@ def _on_conflict(keys: list[str], updates: list[str]) -> exp.OnConflict:
     return conflict
 
 
-def _returning(columns: list[str]) -> exp.Returning:
-    """``RETURNING <columns>``, ``RETURNING *`` for none."""
-    return exp.Returning(expressions=[col(c) for c in columns] or [exp.Star()])
+def _returning(columns: list[str]) -> exp.Returning:  # REQ-036, REQ-039
+    """``RETURNING <columns>``, the columns the mutation's answer selects. For none, a constant for
+    each row written, which the answer counts: a column the role is not served, or reads as a
+    fake, the key among them, is read only where the answer selects it."""
+    counted = exp.alias_(exp.Literal.number(1), "written", quoted=True)
+    return exp.Returning(expressions=[col(c) for c in columns] or [counted])
 
 
 def _written(statement: exp.Expr, ctx: CompilationContext) -> str:
@@ -270,6 +274,7 @@ def _written(statement: exp.Expr, ctx: CompilationContext) -> str:
     the column's type, which its source casts it into (REQ-2320)."""
     translate_epoch_temporal_columns_tree(statement, ctx.epoch_columns)
     mark_native_nested_reads_tree(statement, ctx.nested_columns)
+    statement.meta[STORED_NAMES] = True  # REQ-039: governance binds its names as it built them
     return statement.sql(dialect="postgres")
 
 
@@ -308,7 +313,7 @@ def compile_upsert(  # REQ-212, REQ-036
     update_cols = [c for c in columns if c not in on_conflict_cols]
     statement = _insert_into(table, columns, [values])
     statement.set("conflict", _on_conflict(on_conflict_cols, update_cols))
-    statement.set("returning", _returning(columns))
+    statement.set("returning", _returning([]))
     sql = _written(statement, ctx)
 
     return MutationResult(
@@ -318,7 +323,7 @@ def compile_upsert(  # REQ-212, REQ-036
         mutation_type="upsert",
         table_name=table.table_name,
         source_id=table.source_id,
-        returning_columns=columns,
+        returning_columns=[],
     )
 
 
@@ -346,8 +351,7 @@ def compile_insert(  # REQ-032, REQ-033, REQ-034, REQ-036
 
     columns = list(input_data.keys())
     statement = _insert_into(table, columns, [[param(collector, input_data[c]) for c in columns]])
-    # RETURNING all inserted columns
-    statement.set("returning", _returning(columns))
+    statement.set("returning", _returning([]))
     sql = _written(statement, ctx)
 
     return MutationResult(
@@ -357,7 +361,7 @@ def compile_insert(  # REQ-032, REQ-033, REQ-034, REQ-036
         mutation_type="insert",
         table_name=table.table_name,
         source_id=table.source_id,
-        returning_columns=columns,
+        returning_columns=[],
     )
 
 
@@ -388,12 +392,11 @@ def compile_update(  # REQ-032, REQ-033, REQ-034, REQ-035, REQ-036
     # SET clause, its values bound before the where's
     assignments = [exp.EQ(this=col(c), expression=param(collector, v)) for c, v in set_data.items()]
     where = _mutation_where(args["where"], table, ctx, collector)
-    updated_cols = list(set_data.keys())
     statement = exp.Update(
         this=_target(table),
         expressions=assignments,
         where=exp.Where(this=where),
-        returning=_returning(updated_cols),
+        returning=_returning([]),
     )
     sql = _written(statement, ctx)
 
@@ -404,7 +407,7 @@ def compile_update(  # REQ-032, REQ-033, REQ-034, REQ-035, REQ-036
         mutation_type="update",
         table_name=table.table_name,
         source_id=table.source_id,
-        returning_columns=updated_cols,
+        returning_columns=[],
     )
 
 
@@ -546,7 +549,6 @@ def compile_hasura(  # REQ-194
             statement.set(
                 "conflict", _hasura_on_conflict(args["on_conflict"], table, ctx, conv, phys)
             )
-        returning = returned or columns
     elif op == "update":
         set_data = _physical_keys(
             args.get("_set") or {}, phys, _column_types(table, ctx), _nested_of(table, ctx)
@@ -562,15 +564,13 @@ def compile_hasura(  # REQ-194
             expressions=assignments,
             where=exp.Where(this=_mutation_where(where, table, ctx, collector)),
         )
-        returning = returned or list(set_data)
     else:
         where = args["where"] if form == "many" else _key_where(args)
         statement = exp.Delete(
             this=_target(table),
             where=exp.Where(this=_mutation_where(where, table, ctx, collector)),
         )
-        returning = returned
-    statement.set("returning", _returning(returning))
+    statement.set("returning", _returning(returned))
     sql = _written(statement, ctx)
 
     return MutationResult(
@@ -580,7 +580,7 @@ def compile_hasura(  # REQ-194
         mutation_type=op,
         table_name=table.table_name,
         source_id=table.source_id,
-        returning_columns=returning,
+        returning_columns=returned,
         answer="response" if form == "many" else "row",
         response_key=field_node.alias.value if field_node.alias else field_node.name.value,
         response_fields=response_fields,

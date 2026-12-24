@@ -296,12 +296,12 @@ describe("the SPARQL panel's first look", () => {
   it("opens wider than Cypher's", async () => {
     const { container } = page();
     await screen.findByTestId("sparql-vocabulary");
-    expect(parseInt(sidebarWidth(container), 10)).toBeGreaterThan(240);
+    expect(parseInt(sidebarWidth(container), 10)).toBeGreaterThan(232);
   });
 
-  it("leaves Cypher's width as it was", () => {
+  it("opens Cypher's narrower, by what the strip of tabs gave up", () => {
     const { container } = page("cypher");
-    expect(sidebarWidth(container)).toBe("240px");
+    expect(sidebarWidth(container)).toBe("232px");
   });
 
   it("keeps a saved width", async () => {

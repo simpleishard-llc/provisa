@@ -928,13 +928,7 @@ def admit_write(
     _fold_insert_columns(tree)
     _spread_every_set_list(tree, name)
     table, listed = _target(tree)
-    if isinstance(tree, (exp.Insert, exp.Update, exp.Delete)) and gov.published.get(table_id):
-        # A column the write names by its published name is its physical column, which the
-        # grant states (REQ-2074): named so from here on, as lowering names it.
-        from provisa.compiler.sql_rewrite import rename_write_columns
-
-        rename_write_columns(tree, gov.published[table_id])
-        table, listed = _target(tree)
+    # Its columns are named as registered already (REQ-2074, stage2._name_target_columns).
     # The form is judged first: a MERGE on a table that takes no UPDATE is refused as a MERGE, the
     # statement the caller sent, not as the UPDATE it would perform.
     form = write_form(tree)

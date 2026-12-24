@@ -52,8 +52,9 @@ class Reader(Protocol):
         """Runs the statement with ``job``'s values, and hands ``job`` the statement's text."""
         ...
 
-    def no_connection(self, wait_s: float) -> BaseException:
-        """What the source's pool tells a borrower that waited ``wait_s`` for a connection."""
+    def no_connection(self, wait_s: float) -> BaseException | None:
+        """What the source's pool tells a borrower that waited ``wait_s`` for a connection; None
+        when the request's deadline ended that wait (``sync_pool.cut_by_deadline``)."""
         ...
 
 
@@ -177,11 +178,15 @@ OF_THE_RUN = frozenset(
 )
 
 
-def check_answer(plan: Any, *, cached: bool, probed: bool = False) -> None:
+def check_answer(
+    plan: Any, *, cached: bool, probed: bool = False, hit_planned: bool = False
+) -> None:
     """Whether the field's answer is one statement's and nothing more, or one the response cache
     keeps (``cached``), and the role's. ``probed``: the front answers a read whose rows are measured
     against the delivery threshold on its own source (``engine_landing``, REQ-1224) only while they
-    fit it, so ``auto_deliver`` alone does not make it Python's."""
+    fit it, so ``auto_deliver`` alone does not make it Python's. ``hit_planned``: the front keeps a
+    cached answer by the plan that found it before it was routed (``cache_hit``), and reads of that
+    plan which session variables decide it (``session_read``)."""
     if not cached:
         if plan.replicas_by_facts is None:
             raise Pythons("more than the replica facts decides whether its replicas answer it")
@@ -190,6 +195,8 @@ def check_answer(plan: Any, *, cached: bool, probed: bool = False) -> None:
             raise Pythons("it reads a replica the replica facts were not asked of")
     for name in MORE_THAN_A_READ:
         if not getattr(plan, name) or (cached and name in OF_THE_RUN):
+            continue
+        if name == "cache_hit" and cached and hit_planned:
             continue
         if name == "replicas_read" and not cached:
             continue  # REQ-2404: judged by the replica facts on each request (judged_replicas)
@@ -311,10 +318,10 @@ def owed(record: AuditRecord) -> AuditRecord | None:
 
 
 def template(
-    org_id: str, plans: list[Any], *, cached: bool, transport: str, whole: bool
+    org_id: str, plans: list[Any], *, cached: bool, transport: str
 ) -> ServedTemplate | None:
     """What the server span and the metrics of each request of the read are written from: this
-    request's. None when neither is. ``whole``: Python writes its answer as one message."""
+    request's. None when neither is."""
     from provisa.api import otel_setup
     from provisa.observability.request_facts import NO_ENGINE
 
@@ -334,7 +341,7 @@ def template(
         )
     if span is None and not statements:
         return None
-    return otel_setup.ServedTemplate(org_id, span, statements, transport, whole)
+    return otel_setup.ServedTemplate(org_id, span, statements, transport)
 
 
 def run_by_python(driver: Any) -> bool:
@@ -354,13 +361,17 @@ def run_by_python(driver: Any) -> bool:
 def untaken(job: Any, wait_s: float) -> None:  # noqa: ANN401 -- http_graphql.Job
     """A run no thread of its line took in ``wait_s``, as long as its source's pool has a borrower
     wait for a connection: its request raises what the pool raises at such a borrower
-    (``Reader.no_connection``), as Python's own path does (REQ-2404)."""
+    (``Reader.no_connection``), as Python's own path does (REQ-2404), and is timed out when its
+    deadline ended the wait."""
     read: Reader = job.reader
     try:
         error = read.no_connection(wait_s)
     except Exception as exc:  # noqa: BLE001 -- what failed in saying it is what the request raises
         error = exc
-    job.raised(str(error), error)
+    if error is None:
+        job.expired()
+    else:
+        job.raised(str(error), error)
 
 
 class Unwritten(Exception):  # noqa: N818 -- what it says, not an error's name
@@ -397,8 +408,8 @@ def now(call: Any) -> Any:  # noqa: ANN401 -- a driver's coroutine, and what it 
 def timed_out(deadline: Any, exc: Exception) -> bool:  # noqa: ANN401 -- request_deadline.Deadline
     """Whether a run's failure is its request's timeout, as Python's own path tells
     (``endpoint._answer_error``): its client left, or a timeout once its deadline has passed. Any
-    other failure is the read's, however late: a pool whose wait for a connection the deadline
-    bounds says none was returned as it passes (``BlockingPool.getconn``). A failure to write the
+    other failure is the read's, however late: a wait for a connection that the pool's own limit
+    ended is, and one the deadline ended is a timeout already (``sync_pool.Wait``). A failure to write the
     rows read is told by what failed: the deadline's own raise while a batch is written
     (``Deadline._at_expiry``) is the request's timeout there too (``_StreamedField.rows``)."""
     failed = exc.__cause__ if isinstance(exc, Unwritten) else exc

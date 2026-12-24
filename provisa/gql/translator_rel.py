@@ -143,7 +143,11 @@ class _RelJoinMixin:  # mixin for _Translator
         ) -> dict | None: ...
 
         def _build_domain_union(
-            self, var: str, domain_name: str, only: "NodeMapping | None" = None
+            self,
+            var: str,
+            domain_name: str,
+            only: "NodeMapping | None" = None,
+            apart_from: "list[NodeMapping] | None" = None,
         ) -> exp.Expression: ...
 
         def _build_all_rels_union(
@@ -157,7 +161,7 @@ class _RelJoinMixin:  # mixin for _Translator
             src_type: str | None = None,
             tgt_type: str | None = None,
             rel_type: str | None = None,
-            alias: str = "_all_rels",
+            alias: str | None = None,
             undirected: bool = False,
             src_props_of: str | None = None,
             tgt_props_of: str | None = None,
@@ -856,6 +860,7 @@ class _RelJoinMixin:  # mixin for _Translator
             len(rel.types) != 1
             or clause.optional
             or any(nm is None or nm.type_name in self._lm.label_sets for nm in ends)
+            or any(nm is not None and nm.type_name in self._lm.read_as for nm in ends)
         ):
             # REQ-2176: a graph session's hop of no one type, from or to a node of no one label,
             # or of an OPTIONAL MATCH (one join, which its WHERE conditions), read from its one
@@ -866,6 +871,10 @@ class _RelJoinMixin:  # mixin for _Translator
                 joins,
                 True,
             )
+        if any(nm is not None and nm.type_name in self._lm.read_as for nm in ends):
+            # REQ-2176: an end named by a label the session gave nodes of other types: its nodes'
+            # relationships are those types', each read from the part of the label it is of.
+            return every_rel_hop(*ends), joins, True
         if not rel.variable_length and self._reaches_several_labels(rel, *ends):
             # J198: a type that from the one labelled end reaches nodes of several labels, its
             # other end of none: every relationship of it, of each pair of labels it joins.
@@ -1270,6 +1279,9 @@ class _RelJoinMixin:  # mixin for _Translator
                 joins.extend(self._translate_triple(clause, clause.pattern))
                 continue
             if isinstance(clause.pattern, PathFunction):
+                self._hold_walk_ends(  # type: ignore[attr-defined]
+                    clause.pattern.pattern.nodes, set(self._var_table), from_expr, joins
+                )
                 pf_from, pf_joins = self._translate_path_function(clause)
                 if from_expr is None:
                     from_expr = pf_from
@@ -1388,6 +1400,9 @@ class _RelJoinMixin:  # mixin for _Translator
                     )
                     if rel.variable and path_variable and not carried:
                         self._varlen_rel_vars[rel.variable] = path_variable
+                    self._hold_walk_ends(  # type: ignore[attr-defined]
+                        pattern.nodes, joined, from_expr, joins
+                    )
                     pf_from, pf_joins = self._translate_path_function(pf_clause, joined)
                     if from_expr is None or from_expr is own_first:
                         # The path reads its own start (REQ-348): the end it walks from, which

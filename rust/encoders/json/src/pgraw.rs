@@ -16,7 +16,6 @@
 //! (`rows::RowsShape`), and its cell is the text of its JSON.
 
 use std::borrow::Cow;
-use std::cell::Cell;
 use std::ffi::{c_int, c_void};
 
 use ops_pgexec::libpq::Libpq;
@@ -24,7 +23,7 @@ use ops_pgexec::RawResult;
 use pyo3::prelude::*;
 use pyo3::types::PyList;
 
-use crate::pyrows::{clock_us, days, Cells, DAY_US};
+use crate::pyrows::{clock_us, days, DAY_US};
 use crate::pyval::{Dec, Dt, Error, Res, Tz, Zone, P};
 use crate::rows::Kind;
 
@@ -179,30 +178,6 @@ impl PgRead {
             kinds,
         })
     }
-}
-
-thread_local!(static WITHOUT_PYTHON: Cell<bool> = const { Cell::new(false) });
-
-/// `f`, where such a cell is refused instead (REQ-2404: the caller never takes the GIL).
-pub fn without_python<T>(f: impl FnOnce() -> T) -> T {
-    let outer = WITHOUT_PYTHON.replace(true);
-    let out = f();
-    WITHOUT_PYTHON.set(outer);
-    out
-}
-
-/// A cell PostgreSQL's text alone cannot give (a numeric NaN or infinity), read as the row reader
-/// reads the Python value psycopg loads: the one place the reader takes the GIL, and
-/// only for such a cell.
-fn through_python(f: impl for<'py> FnOnce(Python<'py>, &Cells<'py>) -> PyResult<P<'static>>) -> Res<P<'static>> {
-    if WITHOUT_PYTHON.get() {
-        return Err(refused("a value only Python reads"));
-    }
-    Python::with_gil(|py| {
-        let cells = Cells::new(py)?;
-        f(py, &cells)
-    })
-    .map_err(|e| Error::Value(e.to_string()))
 }
 
 /// Bytes a result's cells hold that are not one run in libpq's text (a fraction's digits, a
@@ -382,7 +357,7 @@ fn integer(text: &[u8]) -> Res<i128> {
 }
 
 /// A numeric: its digits and exponent, as Decimal(text).as_tuple() gives them (pyrows::decimal).
-/// NaN and the infinities are read as the Decimal they are, by the row reader's own rule.
+/// NaN and the infinities are PostgreSQL's text of them, as the row reader writes such a Decimal.
 fn numeric(text: &'static [u8], arena: &mut Arena) -> Res<P<'static>> {
     let s = ascii(text)?;
     let (neg, body) = match s.as_bytes().first() {
@@ -390,8 +365,10 @@ fn numeric(text: &'static [u8], arena: &mut Arena) -> Res<P<'static>> {
         _ => (false, s),
     };
     if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-        // NaN, Infinity, -Infinity
-        return through_python(|py, cells| cells.read(&cells.decimal_of(py, s)?, None));
+        return match s {
+            "NaN" | "Infinity" | "-Infinity" => Ok(P::Str(Cow::Borrowed(text))),
+            _ => Err(refused(format!("not a numeric: {s:?}"))),
+        };
     }
     let (int, frac) = match body.split_once('.') {
         Some((i, f)) => (i, f),
@@ -901,6 +878,24 @@ fn level(elem: i64, delim: u8, text: &'static [u8], mut at: usize, tz: Aware, ar
             Some(&c) if c == delim => at += 1,
             Some(b'}') => return Ok((P::List(items), at + 1)),
             _ => return Err(bad()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_numeric_that_is_no_number_is_its_text() {
+        let mut arena = Arena::with_capacity(16);
+        for text in [&b"NaN"[..], b"Infinity", b"-Infinity"] {
+            let Ok(P::Str(read)) = numeric(text, &mut arena) else { panic!("{text:?}") };
+            assert_eq!(&*read, text);
+        }
+        assert!(matches!(numeric(b"-1.50", &mut arena), Ok(P::Dec(Dec { neg: true, exp: -2, .. }))));
+        for text in [&b""[..], b"-", b"-NaN", b"nan", b"1e5"] {
+            assert!(numeric(text, &mut arena).is_err(), "{text:?}");
         }
     }
 }

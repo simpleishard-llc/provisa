@@ -7,8 +7,8 @@ use ops_redis::{Lent, Link};
 
 use crate::answer::{timings, Caller, Read};
 use crate::core::{pending, record, Pending, Recorder, Short};
-use crate::front::{Adapter, Cached, CachedTimes, Served};
-use crate::json::{self, Segment};
+use crate::front::{Adapter, Cached, CachedTimes, Encoded, Served};
+use crate::json::{self, Encoding, Kept, Segment};
 use crate::core::{Client, Limits};
 use crate::sending::Sending;
 
@@ -102,8 +102,7 @@ impl Adapter {
             }
         }
         let (read, writing) = (begun.elapsed(), Instant::now());
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-        let age = (now - kept.at) as u64; // whole seconds; 0 for one kept by a clock ahead of this one
+        let age = age(&kept);
         sending.frame.cache_age = Some(age);
 
         // Each field's record says what its own rows were read from; the request's, what they all were.
@@ -163,6 +162,69 @@ impl Adapter {
         sending.text.extend_from_slice(&[b",\"extensions\":{", timings.as_bytes(), b"}}"].concat());
         Ok(answer)
     }
+}
+
+impl Adapter {
+    /// The answer to a SQL request, as Python kept it encoded. Python's when the store does not
+    /// hold its entry and this form of it now, or it says something of itself.
+    pub(crate) async fn encoded<C: Client>(
+        &self,
+        held: &Encoded,
+        served: &Served,
+        caller: Caller,
+        started: Instant,
+        limits: &mut Limits<'_, C>,
+        sending: &mut Sending<'_>,
+    ) -> Result<Read, Short> {
+        let begun = Instant::now();
+        let mut lent: Lent = within(limits, held.store.lend()).await.map_err(|_| Short::Python)?;
+        let link = lent.link().ok_or(Short::Python)?;
+        let beside = link.beside(&held.entry, &held.meta, (&held.beside, &held.field));
+        let (meta, data) = within(limits, beside).await.map_err(|_| Short::Python)?;
+        lent.give_back();
+        let (meta, data) = (meta.ok_or(Short::Python)?, data.ok_or(Short::Python)?);
+        let kept = json::kept(&meta).ok_or(Short::Python)?;
+        let Encoding { rows: count, parts: [rows, columns, types] } = json::encoded(&data).ok_or(Short::Python)?;
+        let (read, writing) = (begun.elapsed(), Instant::now());
+        let age = age(&kept);
+        sending.frame.cache_age = Some(age);
+        for part in [
+            &b"{\"data\":{\"sql\":"[..],
+            rows,
+            b"},\"columns\":",
+            columns,
+            b",\"column_types\":",
+            types,
+            b"}",
+        ] {
+            sending.text.extend_from_slice(part);
+        }
+        let written = writing.elapsed();
+        // The statement's record is the request's, as a run statement's is (sql.rs).
+        let owed = Pending {
+            cache_age: Some(age),
+            cache_reads: Some(kept.all.into()),
+            ..pending(&caller, started, 200, Some(count))
+        };
+        let took = owed.duration;
+        if let Some(recorder) = served.recorder.as_deref() {
+            record(recorder, owed)?;
+        }
+        Ok(Read {
+            org: caller.org.id.clone(),
+            whole: true,
+            reads: vec![took],
+            rows: count,
+            cached: Some(CachedTimes { read, written }),
+            tracer: served.tracer.clone(),
+        })
+    }
+}
+
+/// How old an answer is, in whole seconds; 0 for one kept by a clock ahead of this one.
+fn age(kept: &Kept<'_>) -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+    (now - kept.at) as u64
 }
 
 /// Writes the store's next list, sending what is written of a long one. The outer error is the

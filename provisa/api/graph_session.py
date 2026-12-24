@@ -53,6 +53,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from provisa.api import graph_session_cache as cache
+from provisa.api.errors import refuse_shared_visitor
 from provisa.compiler import temp_tables
 from provisa.compiler.temp_tables import TempSession, TempTable
 from provisa.core.schema_org import graph_sessions as rows
@@ -85,6 +86,8 @@ class GraphSession:
     wrote: bool = False
     # Set once it is written back; the statement's answer says so.
     changed: bool = False
+    # Whether the statement holds its row's lock, so no other ends it meanwhile.
+    locked: bool = False
 
 
 # The graph session the statements of the current context belong to.
@@ -261,9 +264,12 @@ def _empty_row(
 
 
 async def _end(state: Any, user_id: str, stored: bool) -> None:
-    """Drop the principal's store schema, in the org environment bound now."""
+    """Drop the principal's projected graphs (REQ-2448) and its store schema, in the org
+    environment bound now."""
+    from provisa.graph_analytics import catalog
     from provisa.pgwire import temp_exec
 
+    await catalog.free(state, user_id)
     if stored:
         await temp_exec.end(TempSession(id=session_id(user_id), stored=True, kept=True), state)
 
@@ -366,6 +372,8 @@ async def session_for(
     if outer is not None:
         yield outer
         return
+    if writes:
+        refuse_shared_visitor(user_id)  # what it made, every other visitor would read
     fingerprint = rights(state, claims)
     if not writes:
         unlocked = await _unlocked(state, user_id, fingerprint)
@@ -419,7 +427,7 @@ async def _locked(
                     row = (await conn.execute_core(locking)).one()
                 await conn.execute_core(_written(state, user_id, row.generation))
                 wrote_row = True
-            held = GraphSession(user_id, _session_of(user_id, row), exclusive=writes)
+            held = GraphSession(user_id, _session_of(user_id, row), exclusive=writes, locked=True)
             before = _held(held.session)
             token = _bound.set(held)
             temp = temp_tables.bind(held.session)
@@ -498,11 +506,14 @@ async def clear(state: Any, user_id: str) -> None:
     dropped and its row deleted, and a later statement begins a new one. Called within one of
     the principal's statements (a Cypher procedure call), it empties the bound session, which
     that statement's exclusive lock writes back."""
+    refuse_shared_visitor(user_id)
     held = _bound.get()
     if held is not None and held.user_id == user_id:
         assert held.exclusive, "a graph session is cleared under its exclusive lock"
+        from provisa.graph_analytics import catalog
         from provisa.pgwire import temp_exec
 
+        await catalog.free(state, user_id)
         await temp_exec.end(held.session, state)
         return
     with cache.of(state.tenant_db).writing(_key(state, user_id)):

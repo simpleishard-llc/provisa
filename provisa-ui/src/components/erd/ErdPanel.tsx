@@ -47,6 +47,7 @@ export function ErdPanel({
   page = "tables",
   collapsed = null,
   onCollapsed,
+  opens,
   onTableClick,
   onRelationshipClick,
   savedLayout = null,
@@ -214,11 +215,14 @@ export function ErdPanel({
         options={graphOptions}
         collapsed={collapsedGroups}
         onCollapsedChange={setCollapsedGroups}
-        onNodeClick={(_id, data) =>
-          clicks.current.onTableClick(data("tableId") as number, data("tableName") as string)
-        }
-        onEdgeClick={(_id, data) =>
-          clicks.current.onRelationshipClick?.(data("relationshipId") as string)
+        onNodeClick={(_id, data) => {
+          const table = tables.find((tb) => tb.id === data("tableId"));
+          if (table && opens.table(table)) clicks.current.onTableClick(table.id, table.tableName);
+        }}
+        onEdgeClick={
+          opens.relationships
+            ? (_id, data) => clicks.current.onRelationshipClick?.(data("relationshipId") as string)
+            : undefined
         }
         hoverCard={hoverCard}
         focused={focused}
