@@ -159,6 +159,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         "epoch_unit, fake, fake_stable, fake_stable_version, synthetic_rule, "  # REQ-1908, REQ-1494
         "fake_why, "  # REQ-2094
         "array_depth, element_type, native_type, native_platform, "  # REQ-1965
+        "listed_type, listed_by, "  # REQ-2320
         "subtype, "  # REQ-2171
         "scope, "  # REQ-1959: who is served the column is decided from it (rights.column_served)
         "gql_selection, "  # REQ-308: how a remote GraphQL column is read, when not by its name
@@ -211,6 +212,8 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
                 "element_type": r.get("element_type"),
                 "native_type": r.get("native_type"),
                 "native_platform": r.get("native_platform"),
+                "listed_type": r["listed_type"],  # REQ-2320
+                "listed_by": r["listed_by"],
                 "subtype": r.get("subtype"),  # REQ-2171
                 "fake": r.get("fake"),  # REQ-1494
                 "fake_stable": bool(r.get("fake_stable") or False),

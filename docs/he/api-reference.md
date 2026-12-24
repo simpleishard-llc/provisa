@@ -424,14 +424,20 @@ X-Provisa-Redirect-Threshold: 1000
   "job_id": "<id>",
   "state": "complete",
   "branches": {
-    "cypher":  {"query": "MATCH ...", "result": [...], "error": null},
-    "graphql": {"query": "{ ... }",   "result": {...}, "error": null},
-    "sql":     {"query": "SELECT ...", "result": [...], "error": null}
+    "cypher":  {"query": "MATCH ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "graphql": {"query": "{ ... }",   "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "sql":     {"query": "SELECT ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"}
   }
 }
 ```
 
+`elapsed_ms` הוא משך הרצת השאילתה, ו-`route` הוא האופן שבו נענתה: `direct` (על ידי המקור שלה), `engine` (על ידי מנוע הפדרציה) או `cache`. שניהם `null` בענף ללא שאילתה; `route` הוא `null` גם בקריאת שורות של JSON:API או OpenAPI, שנקודת הקצה שלה עונה עליה.
+
 ענף שמיצה את האיטרציות שלו מחזיר `query: null`, `result: null` ומחרוזת `error`. כל שאילתה שנוצרת רצה תחת ההרשאות של הצרכן, עם הממשל של שלב 2; השירות לעולם לא עוקף את הממשל.
+
+#### הדף שאלו את הנתונים שלכם {: #the-ask-your-data-page }
+
+הדף **שאלו את הנתונים שלכם** תחת Explore שולח לכאן את השאלה, בתוך הדומיינים והתפקיד שנבחרו בתיבת השאלה. שולחים בכפתור השליחה או ב-Cmd/Ctrl+Enter. התשובה מופיעה ראשונה: תוצאת ה-SQL, או תוצאת ה-Cypher כשאין תוצאה ל-SQL. היא מוצגת כתרשים כשיש בה עמודת קטגוריה אחת ועמודה מספרית אחת, ואחרת כטבלה. מתחתיה לכל שפה יש לשונית שמציינת אם השאילתה שלה בהפקה, מוכנה או לא זמינה. הראשונה שמוכנה נפתחת, אלא אם כבר נבחרה שפה.
 
 #### קיבוץ NL עם פרטי ממד {: #nl-group-by-with-dimension-details }
 

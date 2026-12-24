@@ -105,7 +105,13 @@ PAGES: dict[str, PollyPage] = {
     "/graph": PollyPage("Cypher graph", "state.query, state.view", "editor"),
     "/sparql": PollyPage("SPARQL graph", "state.query", "editor"),
     "/sql": PollyPage("SQL editor", "state.sql", "editor, result grids"),
-    "/nl": PollyPage("Natural Language; type the question with actions"),
+    "/nl": PollyPage(
+        "Ask your data (Natural Language): type the question into nl-question-input and press "
+        "nl-submit-button with actions, or press an nl-example, which sends itself. The answer "
+        "comes first (nl-answer), as a chart or a table; under it one tab per language "
+        "(nl-tab-sql, -graphql, -cypher, -grpc, -jsonapi, -openapi) says whether its query is "
+        "generating, ready or not available, and the open one has nl-open-button-<language>"
+    ),
     "/grpc": PollyPage(
         "gRPC explorer",
         "state.grpcMethod, state.grpcBody",

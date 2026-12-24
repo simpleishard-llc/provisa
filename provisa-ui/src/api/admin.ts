@@ -3238,10 +3238,14 @@ export async function fetchNlMode(role: string): Promise<{ non_strict: boolean }
 }
 
 export interface NlBranchEvent {
-  target: "sql" | "graphql" | "cypher";
+  target: "sql" | "graphql" | "cypher" | "grpc" | "jsonapi" | "openapi";
   query: string | null;
   result: unknown | null;
   error: string | null;
+  /** REQ-2427: how long the query ran, and the route it was answered by: "direct", "engine" or
+   *  "cache", comma-separated when it took several. Null when it did not run. */
+  elapsed_ms: number | null;
+  route: string | null;
 }
 
 export function streamNlResult(
