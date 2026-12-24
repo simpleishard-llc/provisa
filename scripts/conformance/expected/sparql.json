@@ -968,22 +968,10 @@
       "reason": "400: A GRAPH pattern names its graph by a variable; name it by its IRI"
     },
     {
-      "case": "exists::exists01",
-      "job": "SPARQL-G5",
-      "since": "2026-11-22",
-      "reason": "answered 5 solutions, expected 3: [{\"o\": \"<http://www.example.org/o>\", \"p\": \"<http://www.example.org/p>\", \"s\": \"<http://www.example.org/s>\"}, {\"o\": \"<http://www.example.org/o1>\", \"p\": \"<http://www.example.org/p>\", \"s\": \"<http://www.example.org/s>\"}, {\"o\": \"<http://www.example.org/o2>\", \"p\": \"<http://www.example.org/p>\", \"s\": \"<http: expected [{\"o\": \"<http://www.example.org/o>\", \"p\": \"<http://www.example.org/p>\", \"s\": \"<http://www.example.org/s>\"}, {\"o\": \"<http://www.example.org/o1>\", \"p\": \"<http://www.example.org/p>\", \"s\": \"<http://www.example.org/s>\"}, {\"o\": \"<http://www.example.org/o2>\", \"p\": \"<http://www.example.org/p>\", \"s\": \"<http:"
-    },
-    {
       "case": "exists::exists03",
       "job": "SPARQL-G9",
       "since": "2026-11-22",
       "reason": "answered 0 solutions, expected 1: [] expected [{\"p\": \"<http://www.example.org/p>\", \"s\": \"<http://www.example.org/b>\"}]"
-    },
-    {
-      "case": "exists::exists05",
-      "job": "SPARQL-G5",
-      "since": "2026-11-22",
-      "reason": "answered 1 solutions, expected 0: [{\"p\": \"<http://www.example.org/p>\", \"s\": \"<http://www.example.org/s>\"}] expected []"
     },
     {
       "case": "functions::abs01",

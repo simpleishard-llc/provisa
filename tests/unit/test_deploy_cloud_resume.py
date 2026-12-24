@@ -914,6 +914,7 @@ _RELEASE_STAND_INS = (
     "verify_engine",
     "verify_org_base",
     "verify_commerce",
+    "release_reset_demo_tier",
     "verify_sandbox_demos",
     "push_site_env",
     "verify_site_env",
@@ -941,7 +942,7 @@ def test_a_release_resumed_at_configured_mounts_the_plugin_before_it_verifies_co
             _assignment("RELEASE_PHASES"),
             f'RELEASE_DIR="{tmp_path}" RELEASE_STATE="{tmp_path}/state"',
             "TAG=v0.1.0-alpha.519 SLOT=v0-1-0-alpha-519 OLD_SLOT=base CTL_COPY='' OBJ_COPY='' "
-            "HAS_SANDBOX=1 PHASE=configured CUTOVER_AT=''",
+            "HAS_SANDBOX=1 PHASE=configured CUTOVER_AT='' TIER_RESET=''",
             "NODE=coord SANDBOX_NODE=sandbox SITE_CONNECT=''",
             _function("phase_index"),
             _function("phase_reached"),

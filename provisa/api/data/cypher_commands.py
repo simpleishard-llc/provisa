@@ -31,7 +31,7 @@ from typing import Any, TypeVar, cast
 import sqlglot.expressions as exp
 
 from provisa.api.errors import ApiError
-from provisa.gql.translator_types import AS_NODE, CALL_MARKER
+from provisa.gql.translator_types import AS_NODE, AS_NODES, CALL_MARKER
 from provisa.graph_analytics import as_node
 
 
@@ -42,7 +42,7 @@ def _bound(state: Any, role_id: str) -> dict[str, dict]:
 
 
 #: What the statement's own rows are put in place of (put_command_rows), no function of the role's.
-_PUT_LATER = frozenset({CALL_MARKER.lower(), AS_NODE.lower()})
+_PUT_LATER = frozenset({CALL_MARKER.lower(), AS_NODE.lower(), AS_NODES.lower()})
 
 _E = TypeVar("_E", bound=exp.Expression)
 

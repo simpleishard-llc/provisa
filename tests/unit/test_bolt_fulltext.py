@@ -244,7 +244,7 @@ def state(monkeypatch):
                     out.append(
                         {
                             "r": {
-                                "identity": f"CITES:{key}",
+                                "identity": key,  # its registered number, as _execute_cypher answers it
                                 "type": "CITES",
                                 "properties": {"id": key, "reason": reason},
                                 "startNode": {"id": note, "properties": {"id": note}},

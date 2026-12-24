@@ -119,7 +119,13 @@ async def _execute_cypher(
     sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
     # Semantic refs on the tree (make_semantic_sql handles catalog-qualified refs); REQ-913: the
     # pipeline takes that tree as it is.
-    semantic = make_semantic_sql(sql_ast, ctx)
+    # REQ-394: id(n), the number every graph client knows the node by; a file's is the engine's own.
+    from provisa.graph_analytics import node_numbers
+
+    landed = deliver is not None and not deliver.over_threshold
+    put = await node_numbers.put(
+        make_semantic_sql(sql_ast, ctx), app_state, role, label_map, [], {}, landed=landed
+    )
 
     # Route through the ONE compiled pipeline (_govern_and_route_compiled → _execute_plan) —
     # same entrypoint the real Bolt/Cypher session uses (provisa/bolt/session.py) — so governance,
@@ -127,11 +133,12 @@ async def _execute_cypher(
     from provisa.compiler.params import entry_statement
 
     plan = await _govern_and_route_compiled(
-        entry_statement(semantic, []),
+        entry_statement(put.tree, []),
         role,
         state=app_state,
-        deliver=deliver,
-        buffered=True,
+        # A read whose node ids are numbered as it is answered is answered inline.
+        deliver=deliver if landed or not put.columns else None,
+        buffered=not put.columns,
         cache_hint=NO_CACHE_HINT,
         sdl_joins=False,
     )
@@ -155,7 +162,11 @@ async def _execute_cypher(
     numbered_edges = number_attributes(label_map)
     assembled = [number_graph_values(r, numbered, numbered_edges) for r in assembled]
     columns = list(rows[0].keys()) if rows else []
-    return {"columns": columns, "rows": [to_serializable(r) for r in assembled]}
+    answered = [to_serializable(r) for r in assembled]
+    return {
+        "columns": columns,
+        "rows": await node_numbers.numbered(answered, put.columns, app_state),
+    }
 
 
 async def _compile_and_execute_graphql(

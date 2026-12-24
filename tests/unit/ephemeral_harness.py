@@ -31,6 +31,7 @@ from provisa.gql.temporal import bindable
 from provisa.gql.translator import cypher_to_sql
 from provisa.pgwire import temp_exec
 from provisa.transpiler.transpile import transpile_to_duckdb
+from tests.unit import node_numbers_in_duckdb
 
 _DUCK = {
     "text": "TEXT",
@@ -146,6 +147,7 @@ class Session:
         relationships: list[Any] | None = None,
     ) -> None:
         self.duck = duckdb.connect()
+        node_numbers_in_duckdb.register(self.duck)
         self.duck.execute("SET TimeZone = 'UTC'")
         self.duck.execute("CREATE SCHEMA s")
         nodes = {}
