@@ -196,6 +196,7 @@ async def test_the_export_model_carries_the_stores_seeded_names(monkeypatch):
     from provisa.api.admin import config_export, schema_helpers
     from provisa.api.app import state
     from provisa.api.metadata_export.publishing import _model_for_export
+    from provisa.core import store_config
     from provisa.core.repositories import source as source_repo
     from provisa.core.repositories import table as table_repo
 
@@ -231,7 +232,12 @@ async def test_the_export_model_carries_the_stores_seeded_names(monkeypatch):
     monkeypatch.setattr(config_export, "build_live_config", build_live_config)
     monkeypatch.setattr(schema_helpers, "_get_pool", get_pool)
     monkeypatch.setattr(source_repo, "list_all", no_sources)
+
+    async def no_generated_kinds(conn):
+        return {}
+
     monkeypatch.setattr(table_repo, "list_all", list_all)
+    monkeypatch.setattr(store_config, "generated_kinds", no_generated_kinds)
     monkeypatch.setattr(state, "config", None)
 
     assert product_memberships(await _model_for_export()) == {}
