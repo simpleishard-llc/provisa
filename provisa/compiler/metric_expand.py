@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 import sqlglot
 from sqlglot import Expr
 from sqlglot import expressions as exp
+from sqlglot.errors import ParseError
 
 from provisa.compiler.context import ModelNotServable
 from provisa.core.json_refusal import JsonColumnDrift
@@ -99,8 +100,9 @@ def metric_semantic_statement(
     (no dims → ``SELECT value FROM metrics.<name>``). Every identifier is validated
     as a bare SQL identifier (a dimension may be table.column or a role-playing dimension's
     path.table.column) so callers (Bolt CALL args, NL resolution, Flight
-    tickets) cannot inject SQL through names; ``filters`` is a raw boolean SQL
-    string governed like any user predicate by the pipeline downstream.
+    tickets) cannot inject SQL through names; ``filters`` is one boolean SQL
+    condition, governed like any user predicate by the pipeline downstream. Any other text
+    (a second statement, a set operation) is a ``ParseError``.
     """
     if not _IDENT_RE.fullmatch(name):
         raise ValueError(f"invalid metric identifier {name!r}")
@@ -111,7 +113,11 @@ def metric_semantic_statement(
     query = exp.select(*dims, exp.column("value")).from_(exp.table_(name, db=METRICS_SCHEMA))
     if filters:
         # REQ-913: client-statement the caller's filter is the client's predicate, read once here.
-        query = query.where(sqlglot.parse_one(filters, read=_DIALECT))
+        condition = sqlglot.parse_one(filters, read=_DIALECT, into=exp.Condition)
+        if isinstance(condition, exp.Block):
+            raise ParseError(f"filters holds {len(condition.expressions)} conditions, not one")
+        # Not .where(): sqlglot's compiled build refuses a subquery there, which is no Condition.
+        query.set("where", exp.Where(this=condition))
     if dims:
         query = query.group_by(*(dim.copy() for dim in dims))
     return query

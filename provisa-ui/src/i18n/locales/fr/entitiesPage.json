@@ -112,6 +112,7 @@
     },
     "panelTabs": "Sections de l'entité",
     "panelTab": {
+      "records": "Enregistrements",
       "overview": "Aperçu",
       "sources": "Sources",
       "matching": "Correspondance",
@@ -161,8 +162,6 @@
     "attributesTitle": "Attributs",
     "attributesIntro": "Issus du terme : les colonnes des tables de ses classes hormis les clés et les identifiants, chacune nommée d'après la propriété qui y est ancrée. La valeur de chaque attribut est choisie selon sa propre règle.",
     "notASourceWithdrawn": "Pas une source : retirée",
-    "linkCount_many": "{{count}} de liens",
-    "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines.",
     "notASourceGroup": "Pas une source ({{count}})",
     "goldenTitle": "Golden records",
     "goldenHelp": "Un domaine adopte les enregistrements de cette entité comme golden records en les matérialisant dans une vue qui lui appartient. Les schémas en étoile, produits et rapports utilisent cette vue.",
@@ -226,6 +225,8 @@
     "crosswalkMappingSeparatorLabel": "Séparateur",
     "addCrosswalkMapping": "Ajouter une association",
     "removeCrosswalkMapping": "Retirer l'association",
-    "addCrosswalk": "Ajouter une table de références croisées"
+    "addCrosswalk": "Ajouter une table de références croisées",
+    "linkCount_many": "{{count}} de liens",
+    "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines."
   }
 }

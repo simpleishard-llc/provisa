@@ -2233,9 +2233,9 @@ async def _run_sql(state: Any, role: str, sql: str, args: dict) -> dict:
     return result
 
 
-def _users_graph_session(state: Any, request: Any) -> Any:
-    """The graph session of the user behind the chat (REQ-2176), for one statement with no write
-    clause: the one the Cypher page and Bolt use for that principal, under the user's own
+def _users_graph_session(state: Any, request: Any, *, writes: bool = False) -> Any:
+    """The graph session of the user behind the chat (REQ-2176), for one statement (``writes``:
+    one that writes to it): the one the Cypher page and Bolt use for that principal, under the user's own
     rights. A statement Polly checks or draws runs in it, so a label the session holds is matched
     as the page matches it, and no other principal's session is reached."""
     from provisa.api import graph_session
@@ -2246,14 +2246,16 @@ def _users_graph_session(state: Any, request: Any) -> Any:
             "carries no request"
         )
     user_id, claims = graph_session.principal(state, request.state.identity)
-    return graph_session.session_for(state, user_id, claims, writes=False)
+    return graph_session.session_for(state, user_id, claims, writes=writes)
 
 
 async def _run_command(state: Any, role: str, name: str, arguments: dict, *, request: Any) -> dict:
     """The rows of the command ``name`` (call_command's names), run as ``role`` now."""
-    if name in command_tools.cypher_only(state, role):
+    called = command_tools.cypher_only(state, role).get(name)
+    if called is not None:
         # As its Cypher CALL runs: in the user's graph session, which holds its projections.
-        async with _users_graph_session(state, request):
+        writes = called["kind"] == "mutation"
+        async with _users_graph_session(state, request, writes=writes):
             ran = await command_tools.call_cypher_only(state, role, name, arguments)
     else:
         ran = await command_tools.call_served(state, role, name, arguments)

@@ -24,6 +24,7 @@ import json
 import socket
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -321,10 +322,17 @@ def test_a_covered_read_is_answered_as_the_hook_says_and_the_rest_stay_kept(serv
     assert len(policy.asked) == (0 if hook == "is down" else 3)
 
 
-def _while_asking(boot: Any, query: str, variables: Any, change: Any) -> tuple[list, list]:
+#: The answers waited for on each side of a change: of a read that is kept, and of one the hook is
+#: asked for. Counted, not timed: while a save's model is built, one answer can take over a second.
+_KEPT_ANSWERS, _ASKED_ANSWERS = 1000, 20
+
+
+def _while_asking(
+    boot: Any, query: str, variables: Any, change: Any, *, before: int, after: int
+) -> tuple[list, list]:
     """Whether each answer to ``query`` was the hook's denial, asked for without a pause by a
-    client while ``change`` is made: those of the requests begun before it, and of those begun
-    once it returned."""
+    client while ``change`` is made: those of the requests begun before it, at least ``before`` of
+    them, and of those begun once it returned, at least ``after``."""
     answers: list[tuple[float, bool]] = []
     stop = threading.Event()
 
@@ -336,19 +344,27 @@ def _while_asking(boot: Any, query: str, variables: Any, change: Any) -> tuple[l
                 answer = _send(sock, "POST", "/data/graphql", body, {"X-Provisa-Role": "analyst"})
                 answers.append((began, _denied(answer)))
 
-    client = threading.Thread(target=asking)
-    client.start()
-    try:
-        time.sleep(0.5)
-        before = time.monotonic()
-        change()
-        done = time.monotonic()
-        time.sleep(1.0)
-    finally:
-        stop.set()
-        client.join()
+    def answered(count: int, since: float) -> None:
+        """Wait for ``count`` answers to requests begun after ``since``. A request that is not
+        answered ends the client (its socket's timeout), and the wait with the client's error."""
+        while sum(began > since for began, _ in answers) < count:
+            if client.done():
+                client.result()
+            time.sleep(0.01)
+
+    with ThreadPoolExecutor(1) as pool:
+        client = pool.submit(asking)
+        try:
+            answered(before, 0.0)
+            changing = time.monotonic()
+            change()
+            done = time.monotonic()
+            answered(after, done)
+        finally:
+            stop.set()
+        client.result()
     return (
-        [denied for began, denied in answers if began < before],
+        [denied for began, denied in answers if began < changing],
         [denied for began, denied in answers if began > done],
     )
 
@@ -359,7 +375,14 @@ def test_a_source_flag_set_while_requests_run_holds_for_every_request_after_it(s
     kept again, and the hook is not asked for it."""
     _kept(server, _TRIPS, _TWO)
     policy.deny()
-    before, after = _while_asking(server, _TRIPS, _TWO, lambda: _save_source(server, True))
+    before, after = _while_asking(
+        server,
+        _TRIPS,
+        _TWO,
+        lambda: _save_source(server, True),
+        before=_KEPT_ANSWERS,
+        after=_ASKED_ANSWERS,
+    )
     assert before and not any(before)
     assert after and all(after)
     assert len(policy.asked) >= len(after)
@@ -404,14 +427,28 @@ def test_a_tables_flag_cleared_and_set_while_requests_run(server, policy):
     query, _root = _covered(server)["itself"]
     policy.deny()
     try:
-        before, after = _while_asking(server, query, None, lambda: _save_parcels(server, False))
+        before, after = _while_asking(
+            server,
+            query,
+            None,
+            lambda: _save_parcels(server, False),
+            before=_ASKED_ANSWERS,
+            after=_KEPT_ANSWERS,
+        )
         assert before and all(before)
         assert after and not any(after)
         _kept(server, query)
         policy.asked.clear()
         _ask(server, query)
         assert policy.asked == []
-        before, after = _while_asking(server, query, None, lambda: _save_parcels(server, True))
+        before, after = _while_asking(
+            server,
+            query,
+            None,
+            lambda: _save_parcels(server, True),
+            before=_KEPT_ANSWERS,
+            after=_ASKED_ANSWERS,
+        )
         assert before and not any(before)
         assert after and all(after)
     finally:

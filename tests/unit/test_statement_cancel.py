@@ -158,6 +158,8 @@ _COUNTING = (
 def test_a_sqlite_statement_is_interrupted(read, tmp_path):
     from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
 
+    (tmp_path / "a.db").touch()  # REQ-1660: a read makes no file
+
     async def run() -> None:
         driver = SQLAlchemyDriver("sqlite")
         await driver.connect("", 0, str(tmp_path / "a.db"), "", "")

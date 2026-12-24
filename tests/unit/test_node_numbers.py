@@ -201,6 +201,18 @@ class TestCompared:
         assert {(r["n"], r["x"]) for r in rows} == {("rex", rex), ("bob", bob)}
         assert cypher.internal == []
 
+    async def test_a_value_made_from_one_of_each_row(self, ask, state):  # noqa: F811
+        rex, bob = await _id(state, "Pet|1"), await _id(state, "Owner|2")
+        by_index = await ask(
+            f"UNWIND [0, 1] AS i MATCH (n) WHERE id(n) = [{rex}, {bob}][i] RETURN n.name AS n, i"
+        )
+        assert {(r["n"], r["i"]) for r in by_index} == {("rex", 0), ("bob", 1)}
+        by_sum = await ask(
+            "UNWIND $xs AS x MATCH (n) WHERE id(n) = x + 1 RETURN n.name AS n",
+            xs=[rex - 1, bob - 1],
+        )
+        assert {r["n"] for r in by_sum} == {"rex", "bob"}
+
     async def test_a_value_the_engine_makes(self, ask, state):  # noqa: F811
         rex = await _id(state, "Pet|1")
         rows = await ask("MATCH (n:Pet) WHERE id(n) = toInteger($p) + 1 RETURN n", p=str(rex - 1))

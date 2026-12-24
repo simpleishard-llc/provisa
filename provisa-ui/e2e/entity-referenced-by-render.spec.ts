@@ -15,6 +15,7 @@
 // window.
 
 import { test, expect } from "./coverage";
+import { serveRecordsTab } from "./entityRecords";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -128,6 +129,7 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/entities/pet/references",
       (route) => route.fulfill({ json: { references: {}, hidden_count: 0 } }),
     );
+    await serveRecordsTab(page, "pet");
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/entities?entity=pet");
     const panel = page.getByTestId("entity-detail-pet");

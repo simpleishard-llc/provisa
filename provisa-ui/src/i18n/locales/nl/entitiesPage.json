@@ -112,6 +112,7 @@
     },
     "panelTabs": "Onderdelen van de entiteit",
     "panelTab": {
+      "records": "Records",
       "overview": "Overzicht",
       "sources": "Bronnen",
       "matching": "Overeenkomst",
